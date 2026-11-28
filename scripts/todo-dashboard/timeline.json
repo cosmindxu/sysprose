@@ -5608,9 +5608,9 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 41,
-   "POLISH": 33,
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 30,
    "HELD": 2
   },
   "new": 0,
@@ -5626,6 +5626,70 @@
    "FALSE": 0,
    "WEAKER": 0,
    "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 269
+ },
+ {
+  "idx": 176,
+  "sha": "cd8e1ed",
+  "when": "2026-11-28T21:37:07+01:00",
+  "day": "2026-11-28",
+  "subject": "Merge branch 'if-multi' into combine-w16b",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 30,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 269
+ },
+ {
+  "idx": 177,
+  "sha": "18c1bc4",
+  "when": "2026-11-28T21:37:07+01:00",
+  "day": "2026-11-28",
+  "subject": "Merge branch 'ag-compose' into combine-w16b",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 41,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
    "HELD": 0
   },
   "cum_new": 347,
