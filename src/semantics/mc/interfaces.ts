@@ -25,7 +25,8 @@
  * a send inside an entry/do/exit action or an effect it cannot read, a transition that accepts a port item and also
  * sends, more than one send in an effect, a guard, a dwell, a nested or parallel state, an `inout` item, ports that do
  * not conform, more than one machine on a part. A walk cut by the bound is `undecided`, never compatible.
- * Untimed: asynchronous queues, more than two parts and assume-guarantee contracts are not read.
+ * Untimed. More than two parts (one system of connections inside an enclosing part) and bounded FIFO queues are read by
+ * `checkInterfaceSystem` below (if-multi); assume-guarantee contracts are not read.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
@@ -169,9 +170,23 @@ function subactionSends(model: Model, sub: ElementRecord, name: string): Element
   return out;
 }
 
-function readSide(model: Model, port: ElementRecord): Side {
-  const owner = port.ownerId === null ? undefined : model.get(port.ownerId);
-  if (owner === undefined) return refuse('a connected port has no owner');
+/** A connected port of the part a side reads, and the prefix its items' keys carry ('' for a lone pair: the key is the item's name). */
+interface Mine {
+  port: ElementRecord;
+  prefix: string;
+}
+
+function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Side {
+  /** The key of item `name` of resolved port `p` when `p` is one of the connected ports, else undefined. */
+  const keyOf = (p: ElementRecord, name: string): string | undefined => {
+    const m = mine.find((x) => samePort(model, p, x.port));
+    return m === undefined ? undefined : m.prefix === '' ? name : `${m.prefix}|${name}`;
+  };
+  const portName = (key: string): string => {
+    const i = key.indexOf('|');
+    const m = i < 0 ? mine[0] : mine.find((x) => x.prefix === key.slice(0, i));
+    return m?.port.declaredName ?? '';
+  };
   const machine = machineOf(model, owner);
   const label = `\`${nameOf(model, machine)}\``;
   const view = machineRegion(model, machine);
@@ -232,7 +247,7 @@ function readSide(model: Model, port: ElementRecord): Side {
     const f = itemOf(model, p, sd.declaredName ?? '', name);
     if (f.direction === 'inout') return refuse(`${name}: item \`${f.name}\` is inout`);
     if (f.direction !== 'out') return refuse(`${name} sends \`${sd.declaredName}\` via \`${sv}\`, where it is an in item`);
-    return samePort(model, p, port) ? f.name : undefined;
+    return keyOf(p, f.name);
   };
   const phase = new Map<string, string[]>();
   for (const id of stateIds) {
@@ -279,7 +294,7 @@ function readSide(model: Model, port: ElementRecord): Side {
         const f = itemOf(model, p, trigger, name);
         if (f.direction === 'inout') return refuse(`${name}: item \`${f.name}\` is inout`);
         if (f.direction !== 'in') return refuse(`${name} accepts \`${trigger}\` via \`${via}\`, where it is an out item`);
-        if (samePort(model, p, port)) inItem = f.name;
+        inItem = keyOf(p, f.name);
         inLabel = `${trigger} via ${via}`;
       } else {
         const carried = effectiveFeatures(model, owner.id)
@@ -325,16 +340,16 @@ function readSide(model: Model, port: ElementRecord): Side {
       }
       for (let i = 0; i < seq.length; i++) {
         const dest = i === seq.length - 1 ? target : mids[i];
-        const lab = `${inItem === undefined && i === 0 && trigger !== undefined ? `${inLabel} / ` : ''}send ${seq[i]} via ${port.declaredName}`;
+        const lab = `${inItem === undefined && i === 0 && trigger !== undefined ? `${inLabel} / ` : ''}send ${seq[i].slice(seq[i].indexOf('|') + 1)} via ${portName(seq[i])}`;
         moves.get(source)!.push({ kind: 'out', item: seq[i], label: lab, to: dest, triggered: inItem === undefined && i === 0 && trigger !== undefined });
         source = dest;
       }
     }
   }
-  const items = directedFeaturesOf(model, port.id).map((f) => {
-    if (f.direction === 'inout') return refuse(`port \`${port.declaredName}\` carries inout item \`${f.name}\``);
+  const items = mine.flatMap((x) => directedFeaturesOf(model, x.port.id).map((f) => {
+    if (f.direction === 'inout') return refuse(`port \`${x.port.declaredName}\` carries inout item \`${f.name}\``);
     return f.name;
-  });
+  }));
   return { owner, start, moves, items, names, transient };
 }
 
@@ -389,8 +404,11 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
   let A: Side;
   let B: Side;
   try {
-    A = readSide(model, pa);
-    B = readSide(model, pb);
+    const oa = pa.ownerId === null ? undefined : model.get(pa.ownerId);
+    const ob = pb.ownerId === null ? undefined : model.get(pb.ownerId);
+    if (oa === undefined || ob === undefined) return refuse('a connected port has no owner');
+    A = readSide(model, oa, [{ port: pa, prefix: '' }]);
+    B = readSide(model, ob, [{ port: pb, prefix: '' }]);
   } catch (e) {
     if (e instanceof NoVerdict) return stop(e.message);
     throw e;
@@ -477,8 +495,264 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
   return { kind: 'incompatible', connection: connectionId, a: an, b: bn, states: nodes.length, findings };
 }
 
+/** One step of a system witness: `who` is the part acting (`sender -> receiver` for a joint output and input), `states` each part's state after it. */
+export interface SystemStep {
+  who: string;
+  label: string;
+  states: readonly string[];
+}
+
+export interface SystemFinding {
+  kind: 'unspecified-reception' | 'deadlock' | 'queue-overflow';
+  /** The connection the item travels (receptions and overflows). */
+  connection?: ElementId;
+  item?: string;
+  sender?: string;
+  receiver?: string;
+  forced?: boolean;
+  witness: readonly SystemStep[];
+}
+
+/**
+ * The outcome for a SYSTEM: several parts joined by port-to-port connections inside one enclosing part (P1), each part
+ * contributing one machine, each connection's items synchronised between its two ends only; with `queue` set, delivery is
+ * asynchronous over FIFO queues of that bound (P2).
+ */
+export type InterfaceSystemOutcome =
+  | { kind: 'no-verdict'; system: ElementId; connections: readonly ElementId[]; reason: string }
+  | { kind: 'undecided'; system: ElementId; connections: readonly ElementId[]; parts: readonly string[]; reason: string }
+  | { kind: 'compatible' | 'incompatible'; system: ElementId; connections: readonly ElementId[]; parts: readonly string[]; states: number; items: readonly string[]; queue?: number; findings: readonly SystemFinding[] };
+
+interface SysNode {
+  s: ElementId[];
+  q: string[][];
+  parent: number;
+  step: SystemStep;
+  unc: number[];
+}
+
+/**
+ * Check a set of port-to-port connections owned by one enclosing part as ONE system (P1), synchronously or, with
+ * `opts.queue = n`, over bounded FIFO queues (P2).
+ *
+ * Asynchronous reading (P2). A send enqueues the item on the receiving port's queue (one queue per receiving port, each of
+ * capacity n); a receiver step accepting an item takes it from the queue head only. A send into a full queue is a finding
+ * `queue-overflow` ("queue overflow at bound n"): an effect of the bound, never a verdict, and that send is not taken. An
+ * UNSPECIFIED RECEPTION is a head item the receiver can never accept without consuming: from its current state, over the
+ * receiver's own steps that do not read this queue (its internal, environment and output steps, and its reads of other
+ * queues), no state with a transition accepting that item is reachable, so the FIFO head blocks the port for good. This is
+ * the unspecified reception of communicating finite-state machines (Brand & Zafiropulo, "On Communicating Finite-State
+ * Machines", JACM 30(2), 1983), taken with the same forcedness fence as the synchronous reading: only a FORCED one (reached
+ * by the components' own steps) makes the system incompatible. Ambiguous routing (one port the end of two connections) gives no
+ * verdict, since which connection carries an item is then not determined (§7.12).
+ */
+export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds: readonly ElementId[], opts: { maxStates?: number; queue?: number } = {}): InterfaceSystemOutcome {
+  const max = opts.maxStates ?? MAX_INTERFACE_STATES;
+  const queueN = opts.queue;
+  const stop = (reason: string): InterfaceSystemOutcome => ({ kind: 'no-verdict', system: systemId, connections: connIds, reason });
+  const cn = (c: ElementId): string => nameOf(model, c);
+  const ports: { port: ElementRecord; peer: ElementRecord; ci: number }[] = [];
+  for (let ci = 0; ci < connIds.length; ci++) {
+    const ends = connectorEndsOf(model, connIds[ci]);
+    if (ends.length !== 2) return stop(`connection \`${cn(connIds[ci])}\` has ${ends.length} ends; only binary connections are read`);
+    const pa = model.get(ends[0]);
+    const pb = model.get(ends[1]);
+    if (pa?.eClass !== 'PortUsage' || pb?.eClass !== 'PortUsage') return stop(`the ends of \`${cn(connIds[ci])}\` are not both ports`);
+    if (pa.ownerId === pb.ownerId) return stop(`both ports of \`${cn(connIds[ci])}\` belong to one part`);
+    const mm = portMismatches(model, pa.id, pb.id);
+    if (mm === undefined) return stop(`the ports of \`${cn(connIds[ci])}\` carry no directed item`);
+    if (mm.length > 0) return stop(`the ports of \`${cn(connIds[ci])}\` do not conform (§7.12.1), so which item meets which is not read`);
+    ports.push({ port: pa, peer: pb, ci }, { port: pb, peer: pa, ci });
+  }
+  for (let i = 0; i < ports.length; i++) {
+    for (let j = i + 1; j < ports.length; j++) {
+      if (ports[i].ci !== ports[j].ci && samePort(model, ports[i].port, ports[j].port)) {
+        return stop(`port \`${ports[i].port.declaredName}\` is an end of both \`${cn(connIds[ports[i].ci])}\` and \`${cn(connIds[ports[j].ci])}\`, so which connection carries its items is ambiguous`);
+      }
+    }
+  }
+  // One side per owning part, in order of first appearance.
+  const owners: ElementId[] = [];
+  const mines: Mine[][] = [];
+  const sideOf = (pr: { port: ElementRecord }): number => owners.indexOf(pr.port.ownerId as ElementId);
+  for (const pr of ports) {
+    const o = pr.port.ownerId;
+    if (o === null) return stop('a connected port has no owner');
+    let k = owners.indexOf(o);
+    if (k < 0) (owners.push(o), mines.push([]), (k = owners.length - 1));
+    mines[k].push({ port: pr.port, prefix: `#${pr.ci}` });
+  }
+  const sides: Side[] = [];
+  try {
+    for (let k = 0; k < owners.length; k++) sides.push(readSide(model, model.get(owners[k])!, mines[k]));
+  } catch (e) {
+    if (e instanceof NoVerdict) return stop(e.message);
+    throw e;
+  }
+  const names = sides.map((sd) => nameOf(model, sd.owner.id));
+  // route: connection prefix -> its two side indexes
+  const route = new Map<string, [number, number]>();
+  for (let ci = 0; ci < connIds.length; ci++) {
+    const pr = ports.filter((x) => x.ci === ci);
+    route.set(`#${ci}`, [sideOf(pr[0]), sideOf(pr[1])]);
+  }
+  const prefixOf = (key: string): string => key.slice(0, key.indexOf('|'));
+  const itemName = (key: string): string => key.slice(key.indexOf('|') + 1);
+  const connOf = (key: string): ElementId => connIds[Number(prefixOf(key).slice(1))];
+  const receiverOf = (key: string, from: number): number => {
+    const r = route.get(prefixOf(key))!;
+    return r[0] === from ? r[1] : r[0];
+  };
+  const qid = (key: string, recv: number): string => `${prefixOf(key)}>${recv}`;
+  const qids: string[] = [];
+  for (const [pf, [x, y]] of route) qids.push(`${pf}>${x}`, `${pf}>${y}`);
+  const sn = (k: number, id: ElementId): string => model.get(id)?.declaredName ?? sides[k].names.get(id) ?? id;
+  const stateNames = (s: readonly ElementId[]): string[] => s.map((id, k) => sn(k, id));
+  const keyOfNode = (s: readonly ElementId[], q: readonly string[][]): string => `${s.join('|')}#${q.map((x) => x.join(',')).join(';')}`;
+
+  const open: SysNode = { s: sides.map((x) => x.start), q: qids.map(() => []), parent: -1, step: { who: '-', label: 'open', states: [] }, unc: [] };
+  open.step.states = stateNames(open.s);
+  const nodes: SysNode[] = [open];
+  const index = new Map<string, number>([[keyOfNode(open.s, open.q), 0]]);
+  const add = (s: ElementId[], q: string[][], parent: number, who: string, label: string): number => {
+    const k = keyOfNode(s, q);
+    const hit = index.get(k);
+    if (hit !== undefined) return hit;
+    nodes.push({ s, q, parent, step: { who, label, states: stateNames(s) }, unc: [] });
+    index.set(k, nodes.length - 1);
+    return nodes.length - 1;
+  };
+  const withState = (s: readonly ElementId[], k: number, to: ElementId): ElementId[] => s.map((x, i) => (i === k ? to : x));
+  // Can side k, from state `from`, reach (without reading the queue of prefix `pf`) a state with a transition accepting `key`?
+  const eventual = new Map<string, boolean>();
+  const canAccept = (k: number, from: ElementId, key: string): boolean => {
+    const ck = `${k}|${from}|${key}`;
+    const hit = eventual.get(ck);
+    if (hit !== undefined) return hit;
+    const pf = prefixOf(key);
+    const seen = new Set<ElementId>([from]);
+    let ok = false;
+    for (const q = [from]; q.length > 0 && !ok; ) {
+      const cur = q.shift()!;
+      for (const m of sides[k].moves.get(cur)!) {
+        if (m.kind === 'in') {
+          if (m.item === key) ok = true;
+          else if (prefixOf(m.item) !== pf && !seen.has(m.to)) (seen.add(m.to), q.push(m.to));
+        } else if (!seen.has(m.to)) (seen.add(m.to), q.push(m.to));
+      }
+    }
+    eventual.set(ck, ok);
+    return ok;
+  };
+  type Bad = { key: string; sender: number; receiver: number; label: string; triggered: boolean };
+  const illegal = new Map<number, Bad[]>();
+  const overflow = new Map<number, Bad[]>();
+  const noStep: number[] = [];
+  for (let head = 0; head < nodes.length; head++) {
+    if (nodes.length > max) return { kind: 'undecided', system: systemId, connections: connIds, parts: names, reason: `the product walk passed ${max} states` };
+    const n = nodes[head];
+    let enabled = 0;
+    let blocked = false;
+    const bad: Bad[] = [];
+    const over: Bad[] = [];
+    for (let i = 0; i < sides.length; i++) {
+      for (const m of sides[i].moves.get(n.s[i])!) {
+        if (m.kind === 'in') {
+          if (queueN === undefined) continue;
+          const qi = qids.indexOf(qid(m.item, i));
+          if (n.q[qi][0] !== m.item) continue;
+          const q = n.q.map((x, z) => (z === qi ? x.slice(1) : x));
+          n.unc.push(add(withState(n.s, i, m.to), q, head, names[i], `${names[i]}: ${m.label}`));
+          enabled++;
+          continue;
+        }
+        if (m.kind === 'internal' || m.kind === 'env') {
+          const k = add(withState(n.s, i, m.to), n.q, head, names[i], `${names[i]}: ${m.label}`);
+          if (m.kind === 'internal') n.unc.push(k);
+          enabled++;
+          continue;
+        }
+        const mo = m as Extract<Move, { item: string }>;
+        const j = receiverOf(mo.item, i);
+        const trig = mo.triggered === true;
+        const label = `${names[i]}: ${mo.label}`;
+        if (queueN !== undefined) {
+          const qi = qids.indexOf(qid(mo.item, j));
+          if (n.q[qi].length >= queueN) {
+            blocked = true;
+            over.push({ key: mo.item, sender: i, receiver: j, label: `${label}; ${names[j]}'s queue on ${cn(connOf(mo.item))} is full`, triggered: trig });
+            continue;
+          }
+          const q = n.q.map((x, z) => (z === qi ? [...x, mo.item] : x));
+          const k = add(withState(n.s, i, mo.to), q, head, names[i], label);
+          if (!trig) n.unc.push(k);
+          enabled++;
+          continue;
+        }
+        const takers = sides[j].moves.get(n.s[j])!.filter((o) => o.kind === 'in' && o.item === mo.item);
+        if (takers.length === 0) {
+          if (sides[j].transient.has(n.s[j])) continue; // the receiver is mid-step; the output waits for it
+          bad.push({ key: mo.item, sender: i, receiver: j, label: `${label}; ${names[j]}: no transition accepting ${itemName(mo.item)}`, triggered: trig });
+          continue;
+        }
+        for (const t of takers) {
+          const k = add(withState(withState(n.s, i, mo.to), j, t.to), n.q, head, `${names[i]} -> ${names[j]}`, `${label}; ${names[j]}: ${t.label}`);
+          if (!trig) n.unc.push(k);
+          enabled++;
+        }
+      }
+    }
+    if (queueN !== undefined) {
+      for (let qi = 0; qi < qids.length; qi++) {
+        const h = n.q[qi][0];
+        if (h === undefined) continue;
+        const recv = Number(qids[qi].slice(qids[qi].indexOf('>') + 1));
+        if (!canAccept(recv, n.s[recv], h)) {
+          const snd = receiverOf(h, recv);
+          bad.push({ key: h, sender: snd, receiver: recv, label: `${names[recv]}: the head ${itemName(h)} of its queue can never be accepted`, triggered: false });
+        }
+      }
+    }
+    if (bad.length > 0) illegal.set(head, bad);
+    if (over.length > 0) overflow.set(head, over);
+    const allFinal = sides.every((sd, k) => (sd.transient.has(n.s[k]) ? false : isFinalState(model, n.s[k])));
+    if (enabled === 0 && bad.length === 0 && !blocked && !(allFinal && n.q.every((x) => x.length === 0))) noStep.push(head);
+  }
+  const witness = (at: number): SystemStep[] => {
+    const chain: SystemStep[] = [];
+    for (let k = at; k >= 0; k = nodes[k].parent) chain.push(nodes[k].step);
+    return chain.reverse();
+  };
+  const forcedSet = new Set<number>([0]);
+  for (const q = [0]; q.length > 0; ) for (const k of nodes[q.shift()!].unc) if (!forcedSet.has(k)) (forcedSet.add(k), q.push(k));
+  const findings: SystemFinding[] = [];
+  for (const [i, list] of illegal) {
+    for (const b of list) {
+      findings.push({
+        kind: 'unspecified-reception', connection: connOf(b.key), item: itemName(b.key), sender: names[b.sender], receiver: names[b.receiver],
+        forced: forcedSet.has(i) && !b.triggered, witness: [...witness(i), { who: names[b.sender], label: b.label, states: nodes[i].step.states }],
+      });
+    }
+  }
+  for (const [i, list] of overflow) {
+    for (const b of list) {
+      findings.push({
+        kind: 'queue-overflow', connection: connOf(b.key), item: itemName(b.key), sender: names[b.sender], receiver: names[b.receiver],
+        forced: forcedSet.has(i) && !b.triggered, witness: [...witness(i), { who: names[b.sender], label: b.label, states: nodes[i].step.states }],
+      });
+    }
+  }
+  for (const i of noStep) findings.push({ kind: 'deadlock', forced: forcedSet.has(i), witness: witness(i) });
+  const items = [...new Set(sides.flatMap((sd) => sd.items))];
+  const kind = findings.some((f) => f.kind === 'unspecified-reception' && f.forced === true) ? 'incompatible' : 'compatible';
+  return { kind, system: systemId, connections: connIds, parts: names, states: nodes.length, items, ...(queueN !== undefined ? { queue: queueN } : {}), findings };
+}
+
 export interface InterfacesReport {
+  /** Connections judged on their own: two parts, synchronous. */
   pairs: readonly InterfacePairOutcome[];
+  /** Systems of several connected parts, or any connection when a queue bound is given. */
+  systems: readonly InterfaceSystemOutcome[];
 }
 
 /** Does the connection join a port of a part that holds machine `machineId`? */
@@ -496,17 +770,47 @@ function touches(model: Model, connectionId: ElementId, machineId: ElementId): b
   return false;
 }
 
-/** Every connection whose ends are ports (those touching `machineId` when given), each judged or given its reason. */
-export function interfacesReport(model: Model, opts: { maxStates?: number; machineId?: ElementId } = {}): InterfacesReport {
+/**
+ * Every connection whose ends are ports, each judged or given its reason. Connections of one enclosing part that share a part
+ * are composed as one system (P1); a lone connection is judged as a pair, unless `queue` is given (P2: every group is a system).
+ * With `machineId`, only the groups with a connection touching it.
+ */
+export function interfacesReport(model: Model, opts: { maxStates?: number; machineId?: ElementId; queue?: number } = {}): InterfacesReport {
   const pairs: InterfacePairOutcome[] = [];
+  const systems: InterfaceSystemOutcome[] = [];
+  const byOwner = new Map<ElementId | null, ElementId[]>();
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || !isConnector(el)) continue;
     const ends = connectorEndsOf(model, el.id);
     if (ends.length < 2 || !ends.every((e) => model.get(e)?.eClass === 'PortUsage')) continue;
-    if (opts.machineId !== undefined && !touches(model, el.id, opts.machineId)) continue;
-    pairs.push(checkInterfacePair(model, el.id, opts));
+    const list = byOwner.get(el.ownerId) ?? [];
+    list.push(el.id);
+    byOwner.set(el.ownerId, list);
   }
-  return { pairs };
+  for (const [owner, conns] of byOwner) {
+    // connected components over the parts the connections join
+    const comp: ElementId[][] = [];
+    const partsOf = (c: ElementId): ElementId[] => connectorEndsOf(model, c).map((e) => model.get(e)?.ownerId).filter((x): x is ElementId => x != null);
+    const sets: { parts: Set<ElementId>; conns: ElementId[] }[] = [];
+    for (const c of conns) {
+      const ps = partsOf(c);
+      const hit = sets.filter((s) => ps.some((p) => s.parts.has(p)));
+      const merged = { parts: new Set<ElementId>(ps), conns: [c] };
+      for (const h of hit) {
+        h.parts.forEach((p) => merged.parts.add(p));
+        merged.conns.unshift(...h.conns);
+        sets.splice(sets.indexOf(h), 1);
+      }
+      sets.push(merged);
+    }
+    for (const s of sets) comp.push(s.conns.sort((a, b) => conns.indexOf(a) - conns.indexOf(b)));
+    for (const group of comp) {
+      if (opts.machineId !== undefined && !group.some((c) => touches(model, c, opts.machineId!))) continue;
+      if (group.length === 1 && opts.queue === undefined) pairs.push(checkInterfacePair(model, group[0], opts));
+      else systems.push(checkInterfaceSystem(model, owner ?? group[0], group, opts));
+    }
+  }
+  return { pairs, systems };
 }
 
 /** Plain-text lines of the report. */
@@ -534,6 +838,38 @@ export function interfacesLines(model: Model, r: InterfacesReport): string[] {
         );
         for (const s of f.witness) out.push(`    ${s.who} ${s.label} -> (${s.a}, ${s.b})`);
       }
+    }
+  }
+  for (const p of r.systems) {
+    const c = nameOf(model, p.system);
+    const conns = p.connections.map((x) => nameOf(model, x)).join(', ');
+    if (p.kind === 'no-verdict') {
+      out.push(`system \`${c}\` (${conns}): no verdict, ${p.reason}`);
+      continue;
+    }
+    if (p.kind === 'undecided') {
+      out.push(`system \`${c}\` (${conns}): undecided for ${p.parts.join(', ')}, ${p.reason}`);
+      continue;
+    }
+    const mode = p.queue === undefined ? 'synchronous rendezvous' : `asynchronous FIFO queues of bound ${p.queue}`;
+    if (p.kind === 'compatible') {
+      out.push(
+        `system \`${c}\` (${conns}): ${p.parts.join(', ')} are compatible over {${p.items.join(', ')}} (${p.states} product state(s): an environment exists that avoids every unspecified reception; ${mode}, untimed)` +
+          (p.findings.length > 0 ? `; ${p.findings.length} finding(s) a helpful environment can still reach:` : ', nothing reachable to report'),
+      );
+    } else {
+      out.push(`system \`${c}\` (${conns}): ${p.parts.join(', ')} are NOT compatible: an unspecified reception is forced, no environment avoids it (${p.findings.length} finding(s) over ${p.states} product state(s); ${mode})`);
+    }
+    for (const f of p.findings) {
+      const on = f.connection === undefined ? '' : ` on \`${nameOf(model, f.connection)}\``;
+      if (f.kind === 'unspecified-reception') {
+        out.push(`  unspecified reception${on}: ${f.sender} can send ${f.item} where ${f.receiver} ${p.queue === undefined ? 'has no transition accepting it' : 'can never accept the head of its queue'}${f.forced ? ' (forced: no environment choice avoids it)' : ' (reachable only when the environment offers the events in the trace)'}`);
+      } else if (f.kind === 'queue-overflow') {
+        out.push(`  queue overflow at bound ${p.queue}${on}: ${f.sender} sends ${f.item} into the full queue of ${f.receiver} (a bound effect, not an incompatibility)`);
+      } else {
+        out.push(`  deadlock: no step is enabled and the machines are not all final${f.forced ? ' (reached with the environment offering nothing)' : ' (reachable when the environment offers the events in the trace)'}`);
+      }
+      for (const s of f.witness) out.push(`    ${s.who} ${s.label} -> (${s.states.join(', ')})`);
     }
   }
   if (out.length === 0) out.push('no port-to-port connection');

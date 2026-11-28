@@ -971,6 +971,13 @@ export const COMMANDS: readonly CommandSpec[] = [
         doc: 'Add the interface protocol compatibility of each binary port-to-port connection that touches the machine\'s part (de Alfaro and Henzinger, Interface Automata, 2001): the two parts\' machines are composed synchronously on the items the connected ports carry (`accept X via p` is an input, a `send X via p` in a transition\'s effect action or in a state\'s entry/exit action an output, several in one step taken in order with the other side\'s output waiting meanwhile; every other label comes from the environment) and walked exhaustively, reporting an unspecified reception (one side can send X, the other has no transition accepting it) or a deadlock, each with the product trace. A pair with a send or accept it cannot attribute to one port and item, a guard, a dwell, a send in a `do` action, a parallel or history state, a completion of a composite state, an enclosing and an enclosed state answering one trigger, or more than one machine; composite states are read through their leaves gets no verdict and the reason; a cut walk is undecided, never compatible. Off by default: it adds no default row and changes no exit code',
       },
       {
+        name: 'interfaces-queue',
+        kind: 'value',
+        metavar: 'N',
+        fallback: 'synchronous rendezvous',
+        doc: 'With `--interfaces`: deliver asynchronously over bounded FIFO queues of N (a whole number, at least 1), one per receiving port. A send enqueues; a receiver step accepting an item takes it from the queue head only; an unspecified reception is a head the receiver can never accept without consuming (no state reachable over its own steps that do not read that queue accepts it; Brand and Zafiropulo 1983); a send into a full queue is the finding `queue overflow at bound N`, an effect of the bound and never a verdict. Connections of one enclosing part that share a part are composed as one system whatever the flag says (a port that is the end of two connections gives no verdict: ambiguous routing)',
+      },
+      {
         name: 'cover-required',
         kind: 'boolean',
         doc: 'Exit 1 on a `cover` property that came back not covered, adding verification/cover-required (an error) beside the verification/not-covered line. It raises the exit code and NEVER the claim: the row still says `not covered`, never `fail`, because a missing behaviour is not a violated requirement. Not applied where the row is inconclusive under verification/guard-undetermined — the run says so beside the row, counting how many of the cover\'s unreached states sit behind a guard over an attribute with no declared value, and stays at exit 2',

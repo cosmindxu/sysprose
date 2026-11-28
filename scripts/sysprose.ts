@@ -3625,8 +3625,15 @@ function reportCheckBehaviour(model: Model, name: string, args: ParsedArgs): Rep
     conformance: flagGiven(args, 'conformance'),
   });
   let text = textOf(behaviourLines(r, { name, machineName: qname(model, machine.id) }));
+  if (flagValue(args, 'interfaces-queue') !== undefined && !flagGiven(args, 'interfaces')) throw new UsageError('--interfaces-queue applies with --interfaces.');
   if (flagGiven(args, 'interfaces')) {
-    const ir = interfacesReport(model, { machineId: machine.id });
+    const qraw = flagValue(args, 'interfaces-queue');
+    let queue: number | undefined;
+    if (qraw !== undefined && qraw.trim() !== '') {
+      queue = Number(qraw);
+      if (!Number.isInteger(queue) || queue < 1) throw new UsageError(`--interfaces-queue must be a whole number of at least 1 (the queue bound); got ${qraw}.`);
+    }
+    const ir = interfacesReport(model, { machineId: machine.id, ...(queue !== undefined ? { queue } : {}) });
     text += '\n' + ['Interface compatibility (opt-in, --interfaces):', ...interfacesLines(model, ir).map((l) => `  ${l}`)].join('\n');
     return { json: { ...r, interfaces: ir }, text, behaviour: r };
   }
