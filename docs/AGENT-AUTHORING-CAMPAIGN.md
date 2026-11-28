@@ -5458,7 +5458,7 @@ wrappers of `smt-z3.integration` and `verification.differential` refuse a
 timeout under 40 s when a case is declared, and both files end on a case that
 holds their `withZ3` cases and `beforeAll` hooks to the same floor for the
 largest budget each handed z3 (`test/support/z3-timeout-floor.ts`, over
-`z3BudgetWatch()`; the campaign file keeps its own, richer record). The campaign file's **91 `withZ3`
+`z3BudgetWatch()`; the campaign file keeps its own, richer record). The campaign file's **92 `withZ3`
 cases** and the plain cases that also drive the solver used to share one
 context from the first block to the last; each of its **14 solver blocks** now
 starts on a fresh module (`beforeAll(freshModule)`), which is +14 MB RSS per

@@ -4210,6 +4210,16 @@ describe('L8 — contracts --compose: a provider’s guarantee against a consume
     expect(row.detail).toMatch(/refused/);
   });
 
+  withZ3('another contract on the consumer’s own part is not a provider', async () => {
+    const own = PARTS.replace('bind Src::v = Sink::v;', '') +
+      `
+    requirement def Self { subject k : Sink; require constraint { k.v >= 25.0 [V] } }
+    satisfy Self by Sys::snk;`;
+    const r = await compose(pkg(own));
+    const need = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::Need')!;
+    expect(need.outcome, 'the consumer discharged its own assumption').toBe('open');
+  });
+
   const CHAIN = `
     part def Gen { attribute vOut : ISQ::ElectricPotentialValue = 24.0 [V]; }
     part def Mid { attribute inV : ISQ::ElectricPotentialValue = 24.0 [V]; attribute outV : ISQ::ElectricPotentialValue = 24.0 [V]; }

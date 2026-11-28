@@ -3660,7 +3660,8 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       }
 
       // The providers closure: contracts whose guarantee shares a γ class with this clause's
-      // symbols, then those of THEIR assumptions, to a fixpoint — never the consumer itself.
+      // symbols, then those of THEIR assumptions, to a fixpoint — never the consumer itself nor another contract of
+      // the consumer's own part (a part's other promises are not what the wiring delivers to it).
       const chain: EncodedContract[] = [];
       const seeds = new Set<string>(readsOf(a));
       const queue: string[][] = [readsOf(a)];
@@ -3670,7 +3671,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
         const viaClass = new Set<string>();
         for (const g of reachableGamma(gammaAll, symbols)) for (const s of readsOf(g.row)) viaClass.add(s);
         for (const p of enc) {
-          if (sameContractAt(p, u) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
+          if (sameContractAt(p, u) || (p.part !== null && p.part.id === u.part?.id) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
           const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s)));
           if (!touches) continue;
           if (p.hasRefusedAssumption) {
