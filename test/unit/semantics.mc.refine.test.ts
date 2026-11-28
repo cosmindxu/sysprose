@@ -321,4 +321,118 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(out.kind).toBe('no-verdict');
     if (out.kind === 'no-verdict') expect(out.reason).toContain('do action');
   });
+
+  // if-multi: several connected parts as one system (P1), and asynchronous bounded queues (P2).
+  const MSG = `
+  item def Msg;
+  port def OutP { out item m : Msg; }
+  port def InP { in item m : Msg; }`;
+  const partA = (trig: string) => `
+  part def A { port o : OutP; action snd { send Msg via o; }
+    exhibit state m { entry; then s0; state s0; state s1; transition t first s0 ${trig} do snd then s1; } }`;
+  const partB = `
+  part def B { port i : InP; port o : OutP; action fwd { send Msg via o; }
+    exhibit state m { entry; then s0; state s0; state s1; transition t first s0 accept Msg via i do fwd then s1; } }`;
+  const partC = (acc: string) => `
+  part def C { port i : InP; exhibit state m { entry; then s0; state s0; state s1; transition t first s0 ${acc} then s1; } }`;
+
+  async function runSys(body: string, opts: { queue?: number } = {}) {
+    const r = await loadModelText(`package P {${MSG}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
+    expect(r.report.diagnostics).toEqual([]);
+    const rep = interfacesReport(r.model!, opts);
+    return { rep, text: interfacesLines(r.model!, rep).join('\n'), model: r.model! };
+  }
+  const chain = `part sys { part a : A; part b : B; part c : C; connect a.o to b.i; connect b.o to c.i; }`;
+
+  it('a three-part chain is composed as one system, compatible when each link is ready', async () => {
+    const { rep, text } = await runSys(`${partA('accept go')} ${partB} ${partC('accept Msg via i')} ${chain}`);
+    expect(rep.pairs).toHaveLength(0);
+    expect(rep.systems).toHaveLength(1);
+    const o = rep.systems[0];
+    expect(o.kind).toBe('compatible');
+    expect(text).toContain('system `P::sys`');
+    expect(text).toContain('are compatible');
+  });
+
+  it('a forced reception on the second link is named with its connection and the product witness', async () => {
+    const { rep, model } = await runSys(`${partA('')} ${partB} ${partC('accept ping')} ${chain}`);
+    const o = rep.systems[0];
+    expect(o.kind).toBe('incompatible');
+    if (o.kind !== 'incompatible') return;
+    const f = o.findings.find((x) => x.kind === 'unspecified-reception')!;
+    expect(f).toMatchObject({ item: 'm', sender: 'P::sys::b', receiver: 'P::sys::c', forced: true });
+    expect(model.qualifiedName(f.connection!)).toContain('sys');
+    expect(f.witness.at(-1)!.label).toContain('no transition accepting m');
+  });
+
+  it('the same chain stays compatible when the first send waits on an environment event (not forced), listing the finding', async () => {
+    const { rep } = await runSys(`${partA('accept go')} ${partB} ${partC('accept ping')} ${chain}`);
+    const o = rep.systems[0];
+    expect(o.kind).toBe('compatible');
+    if (o.kind === 'compatible') expect(o.findings.some((x) => x.kind === 'unspecified-reception' && x.forced === false)).toBe(true);
+  });
+
+  it('a port that ends two connections is ambiguous routing: no verdict', async () => {
+    const { rep, text } = await runSys(`${partA('accept go')} ${partB} ${partC('accept Msg via i')}
+  part sys { part a : A; part b : B; part c : C; connect a.o to b.i; connect a.o to c.i; }`);
+    expect(rep.systems[0].kind).toBe('no-verdict');
+    expect(text).toContain('ambiguous');
+  });
+
+  it('two independent connections of one part stay separate pairs, as without the system reading', async () => {
+    const { rep } = await runSys(`${partA('accept go')} ${partB}
+  part def B2 { port i : InP; exhibit state m { entry; then s0; state s0; } }
+  part sys { part a : A; part b : B2; connect a.o to b.i; }`);
+    expect(rep.pairs).toHaveLength(1);
+    expect(rep.systems).toHaveLength(0);
+  });
+
+  // Sender emits two items in a row; the receiver needs an environment event between them.
+  const PAIR2 = `
+  part def Snd { port o : OutP; action snd { send Msg via o; }
+    exhibit state m { entry; then s0; state s0; state s1; state s2; transition t1 first s0 do snd then s1; transition t2 first s1 do snd then s2; } }
+  part def Rcv { port i : InP;
+    exhibit state m { entry; then s0; state s0; state s1; state s2; state s3;
+      transition t1 first s0 accept Msg via i then s1; transition t2 first s1 accept tick then s2; transition t3 first s2 accept Msg via i then s3; } }
+  part sys { part x : Snd; part y : Rcv; connect x.o to y.i; }`;
+
+  it('queue bound 1 and 2 differ: n=1 overflows on the second send, n=2 does not; synchronous is a forced reception', async () => {
+    const sync = await runSys(PAIR2);
+    expect(sync.rep.pairs[0].kind).toBe('incompatible');
+    const q1 = await runSys(PAIR2, { queue: 1 });
+    const o1 = q1.rep.systems[0];
+    expect(o1.kind).toBe('compatible');
+    if (o1.kind !== 'compatible') return;
+    const ov = o1.findings.find((x) => x.kind === 'queue-overflow')!;
+    expect(ov).toMatchObject({ item: 'm', sender: 'P::sys::x', receiver: 'P::sys::y' });
+    expect(ov.witness.length).toBeGreaterThan(1);
+    expect(q1.text).toContain('queue overflow at bound 1');
+    const q2 = await runSys(PAIR2, { queue: 2 });
+    const o2 = q2.rep.systems[0];
+    expect(o2.kind).toBe('compatible');
+    if (o2.kind === 'compatible') expect(o2.findings.some((x) => x.kind === 'queue-overflow')).toBe(false);
+  });
+
+  it('a queued head the receiver can never accept is an unspecified reception (forced), whatever the bound', async () => {
+    const { rep } = await runSys(`
+  part def Snd { port o : OutP; action snd { send Msg via o; }
+    exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 do snd then s1; } }
+  part def Rcv { port i : InP; exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 accept ping then s1; } }
+  part sys { part x : Snd; part y : Rcv; connect x.o to y.i; }`, { queue: 2 });
+    const o = rep.systems[0];
+    expect(o.kind).toBe('incompatible');
+    if (o.kind === 'incompatible') expect(o.findings.find((x) => x.kind === 'unspecified-reception')).toMatchObject({ forced: true, receiver: 'P::sys::y' });
+  });
+
+  it('a head the receiver reaches an accepting state for on its own steps is not an unspecified reception', async () => {
+    const { rep } = await runSys(`
+  part def Snd { port o : OutP; action snd { send Msg via o; }
+    exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 do snd then s1; } }
+  part def Rcv { port i : InP; exhibit state m { entry; then s0; state s0; state s1; state s2;
+    transition t0 first s0 accept wake then s1; transition t1 first s1 accept Msg via i then s2; } }
+  part sys { part x : Snd; part y : Rcv; connect x.o to y.i; }`, { queue: 1 });
+    const o = rep.systems[0];
+    expect(o.kind).toBe('compatible');
+    if (o.kind === 'compatible') expect(o.findings.some((x) => x.kind === 'unspecified-reception')).toBe(false);
+  });
 });

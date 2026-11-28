@@ -4930,8 +4930,18 @@ unspecified reception is `forced`: two interfaces are compatible when some
 environment avoids every unspecified reception, and the environment can always
 withhold its own events, so a reception reached only through them leaves the pair
 compatible and is listed as a finding a helpful environment reaches. A deadlock is
-listed, never a verdict. Assumptions: untimed, no guards, no queues
-(a send is received at once), two parts. A pair with a send or accept this
+listed, never a verdict. Connections of one enclosing part that share a part are
+composed as one system (several parts, each with one machine, each connection's
+items synchronised between its two ends only; findings name the connection, the
+state bound still gives `undecided`); a port that is the end of two connections
+is ambiguous routing and gives no verdict. `--interfaces-queue N` (N at least 1)
+delivers asynchronously instead: a send enqueues on the receiving port's FIFO
+queue, a receiver step accepting an item takes the queue head only, an
+unspecified reception is a head the receiver can never accept over its own steps
+that do not read that queue (Brand and Zafiropulo, 1983), and a send into a full
+queue is the finding `queue overflow at bound N`, an effect of the bound and never
+a verdict; the same forcedness fence applies. Assumptions: untimed, no guards,
+synchronous rendezvous unless `--interfaces-queue` is given. A pair with a send or accept this
 reading cannot attribute to one port and one item, a guard, a dwell, a send in a `do` action, a parallel or history
 state, a completion transition of a composite state, an enclosing and an enclosed
 state answering one trigger, an `inout` item, ports that do not conform or more than one
