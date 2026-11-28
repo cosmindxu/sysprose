@@ -156,8 +156,8 @@ export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFea
   const out: DirectedFeature[] = [];
   for (const f of effectiveFeatures(model, portId)) {
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
-    // A nested port is its own pair; a keyword-less `out x : T;` is a directed feature of this port, not a port.
-    if (f.eClass === 'PortUsage' && f.attrs.keywordless !== true) continue;
+    // A nested port is its own pair; a keyword-less `out x : T;` is a ReferenceUsage, a directed feature of this port.
+    if (f.eClass === 'PortUsage') continue;
     const d = declaredDirection(model, f.id);
     if (d === undefined) continue;
     out.push({ el: f, name: f.declaredName ?? `«${f.eClass}»`, direction: conj ? conjugateDirection(d) : d });
@@ -226,7 +226,7 @@ function featuresByKind(model: Model, portId: ElementId, acc: boolean): PortFeat
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
     const name = f.declaredName ?? undefined;
     const d = declaredDirection(model, f.id);
-    if (f.eClass === 'PortUsage' && f.attrs.keywordless !== true) {
+    if (f.eClass === 'PortUsage') {
       if (name !== undefined && !seen.has(`p:${name}`)) {
         seen.add(`p:${name}`);
         out.nested.push({ el: f, name });

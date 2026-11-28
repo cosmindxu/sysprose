@@ -3104,9 +3104,10 @@ class Mapper {
         eClass = KEYWORD_TO_ECLASS.get(node.keyword + (node.isDef ? 'def' : ''));
       }
     } else if (!node.isDef) {
-      // Keyword-less feature: `out fuelOut : Fuel;` (port) or `end p : T;` (ref), and one a user-defined keyword
-      // leads (`#situation batteryLow;`, `#k :>> L = 3;`: BNF ExtendedUsage), which is read as the same feature tagged.
-      eClass = direction ? 'PortUsage' : 'ReferenceUsage';
+      // Keyword-less feature: `out fuelOut : Fuel;` or `end p : T;`: a ReferenceUsage, directed or not (BNF
+      // DefaultReferenceUsage, SysML v2 §8.2.2.6), and one a user-defined keyword leads (`#situation batteryLow;`,
+      // `#k :>> L = 3;`: BNF ExtendedUsage), which is read as the same feature tagged.
+      eClass = 'ReferenceUsage';
     } else {
       // `#situation def Failure;` (BNF ExtendedDefinition): a plain Definition, which this tool models no metaclass
       // for. Kept verbatim, as an unsupported keyword is, so a save neither drops nor rewrites it.
@@ -3203,14 +3204,9 @@ class Mapper {
     // keyword; the serializer uses this marker to re-emit it keyword-less.
     // A `ref x :>> A;` declaration leads with the `ref` PREFIX (not a keyword),
     // so it keeps its keyword on re-emission.
-    if (!node.keyword && prefixes.length === 0 && eClass === 'ReferenceUsage') {
+    if (!node.keyword && eClass === 'ReferenceUsage' && prefixes.every((p) => DIRECTIONS.has(p))) {
       attrs.keywordless = true;
     }
-    // `out fuelOut : Fuel;` with no keyword: SysML v2 reads a directed reference
-    // feature (BNF DefaultReferenceUsage); this tool maps it to PortUsage, and
-    // marks it, so the rules about ports the author declared (port-typing) and
-    // the directed features of a port definition can tell it apart.
-    if (!node.keyword && eClass === 'PortUsage') attrs.keywordless = true;
 
     // Additive descriptors preserved on attrs (do not affect existing shapes:
     // each key is set only when the corresponding syntax is present).

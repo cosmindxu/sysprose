@@ -1845,13 +1845,10 @@ allocation of exchanges across layers, then the views, then the formal methods. 
 read from Voirin, *Conception architecturale des systèmes … Arcadia* (2018), §19.6–19.12, §20.2–20.5
 and §21.4–21.11.
 
-- [ ] **Map a keyword-less directed feature to a ReferenceUsage.** `in x : T;` with no keyword is a
-      directed reference feature in SysML v2 (BNF `DefaultReferenceUsage`, §8.2.2.6): an action's
-      parameter, an item of a port definition. The mapper makes it a `PortUsage` (map-to-model.ts,
-      "Keyword-less feature"), so every rule and view reads an action's parameters as ports. if-param
-      marks it `keywordless` so that port-typing skips it and a port definition's `out x : T;` counts as
-      a directed feature; the metaclass itself is still the departure. Changing it reaches the flow
-      ends, connectivity, the diagrams and the FMI import, which all read `PortUsage`. [if-param]
+- [x] **Map a keyword-less directed feature to a ReferenceUsage.** Done (spec-keywordless): `in x : T;` with no keyword
+      is a ReferenceUsage with a direction (BNF `DefaultReferenceUsage`, SysML v2 §8.2.2.6), written back unchanged.
+      The `keywordless` workarounds in port-typing and port-conformance are gone (a PortUsage is now always a port); the
+      remaining `keywordless` readers are the serializer, statement-kind and fault-tree (enum literals and bare features).
 - [x] **Map `perform x;` with a reference to the performed action.** Done (spec-perform): `perform x;` and
       `perform a.b;` (no `action` keyword, no short name) map to an unnamed `PerformActionUsage` with a
       ReferenceSubsetting to the performed action (SysML v2 §7.17.6), written back as `perform x;`; `perform action x

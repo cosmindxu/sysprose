@@ -3031,4 +3031,17 @@ describe('owned cross feature of an end (SysML v2 §8.4.9.1)', () => {
     expect(x.attrs.isEnd).toBe(true);
     expect(model.all().find((e) => e.declaredName === 'r')!.attrs.isEnd).toBeUndefined();
   });
+  it('reads a keyword-less directed feature as a ReferenceUsage and writes it back unchanged (SysML v2 8.2.2.6)', () => {
+    const src = 'package P { item def T; port def Pd { in a : T; out b : T; } action def A { in x : T; out y : T; } port q : Pd; }';
+    const { model } = parseModel(src);
+    const byName = (n: string) => model.all().find((e) => e.declaredName === n)!;
+    for (const n of ['a', 'b', 'x', 'y']) expect(byName(n).eClass).toBe('ReferenceUsage');
+    expect(byName('a').attrs.direction).toBe('in');
+    expect(byName('q').eClass).toBe('PortUsage');
+    const text = serializeModel(model);
+    expect(text).toContain('in a : T;');
+    expect(text).toContain('out y : T;');
+    expect(text).not.toMatch(/\bport (in|out) /);
+    expect(serializeModel(parseModel(text).model)).toBe(text);
+  });
 });
