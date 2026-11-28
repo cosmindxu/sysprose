@@ -1082,6 +1082,22 @@ examples/uav-isr.sysml: 2 contract(s) on 1 subject(s); 2 guarantee(s) in QF_LRA,
   ...
 ```
 
+`contracts --compose` adds one opt-in reading beside the inventory: assume–guarantee
+**composition across a connection** (Benveniste et al., "Contracts for System Design",
+2015). For each `assume` clause of a contract satisfied by a part, it asks the
+solver whether the guarantees of the contracts satisfied by the parts the model's
+own equalities reach (a `bind`, a directional item flow) entail it, in the
+saturated form `¬A ∨ G` — so a provider whose own assumption nothing discharges
+promises nothing, and a chain a←b←c is closed by c discharging b's assumption. A
+row reads **discharged** (proved), **refuted** (the providers keep their promises
+and the clause still fails, with a confirmed witness), **open** (no equality, or
+no guarantee, reaches it: an environment assumption, listed and never a failure)
+or **undecided** (a unit gate or an unsupported operator refused a relation that
+reaches it, or the solver did not answer). It needs no system contract, unlike
+`refine`, adds no validation rule and no default row, and is a reading rather than
+a verdict: no exit code moves. A bare `connect` is not an equality and reaches
+nothing.
+
 `obligations` is the worklist: what would have to be **shown**, what may be
 **assumed** while showing it, and which facts the model simply **states**. The
 three buckets are fixed, and the one worth knowing is the last:

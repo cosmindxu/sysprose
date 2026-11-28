@@ -555,6 +555,12 @@ export const COMMANDS: readonly CommandSpec[] = [
         kind: 'boolean',
         doc: 'Also inventory every `#keyword` in the file with what it resolves to — an inventory, which changes no obligation',
       },
+      {
+        name: 'compose',
+        kind: 'boolean',
+        fallback: 'the contracts are listed and no assumption is compared to a guarantee',
+        doc: "Also read each `assume` clause against the guarantees the model's `bind`s and item flows reach (assume–guarantee composition, Benveniste et al. 2015): discharged, refuted with a witness, open (an environment assumption), or undecided. Runs the solver; a reading, never a verdict, and no exit code moves",
+      },
     ],
   },
   {

@@ -94,6 +94,9 @@ import { BEHAVIOUR_CODES, BEHAVIOUR_WARNING_CODES } from '../semantics/mc/explor
 import { COVER_REQUIRED_CODE, SPECIALISATION_CODE, PROPERTY_PATTERN_CODES } from '../semantics/mc/patterns';
 import {
   checkRefinement,
+  checkCompose,
+  type ComposeResult,
+  type ComposeRow,
   faultInjectionTargets,
   refinementCensus,
   CONTRACT_SET_VACUOUS_CODE,
@@ -3426,4 +3429,52 @@ function faultTreeFindings(result: FaultTreeResult): Finding[] {
     });
   }
   return out;
+}
+
+/** Options of {@link composeReport}. */
+export interface ComposeReportOptions {
+  /** Only the assumptions of the contract(s) at this element. */
+  elementId?: ElementId;
+  timeoutMs?: number;
+}
+
+/**
+ * The payload of `contracts --compose`: every `assume` clause read against the guarantees the
+ * model's equalities reach (assume–guarantee composition; see `checkCompose`).
+ *
+ * A READING, NOT A VERDICT: it is opt-in, adds no validation rule and no default row, and its
+ * refutations and open assumptions do not move an exit code. With no solver, nothing is decided
+ * and the report says so.
+ */
+export interface ComposeReport {
+  toolAbsent: boolean;
+  /** Present when a solver ran. */
+  result: ComposeResult | null;
+  discharged: number;
+  refuted: number;
+  open: number;
+  undecided: number;
+  reason: string | null;
+}
+
+export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
+  const load = await loadZ3();
+  if (load.absent) {
+    return { toolAbsent: true, result: null, discharged: 0, refuted: 0, open: 0, undecided: 0, reason: load.reason };
+  }
+  const result = await checkCompose(model, {
+    backend: load,
+    ...(opts.elementId !== undefined ? { elementId: opts.elementId } : {}),
+    timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  });
+  const n = (o: ComposeRow['outcome']): number => result.rows.filter((r) => r.outcome === o).length;
+  return {
+    toolAbsent: false,
+    result,
+    discharged: n('discharged'),
+    refuted: n('refuted'),
+    open: n('open'),
+    undecided: n('undecided'),
+    reason: null,
+  };
 }
