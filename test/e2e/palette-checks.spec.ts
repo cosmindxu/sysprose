@@ -970,6 +970,7 @@ const carrier = (pattern: string, p: string): string =>
 const MISSION_FAIL = `package MissionDag { part def Mission { state def Modes { ${carrier('absence', 'state landed')} state takeoff; state cruise; state landed; transition takeoff then cruise; transition cruise then landed; } } }`;
 const MISSION_RESP =
   'package MissionDag { part def Mission { state def Modes { @SysproseVerification::PropertyPattern { attribute pattern = "response"; attribute scope = "globally"; attribute p = "state takeoff"; attribute s = "state landed"; } state takeoff; state cruise; state landed; transition takeoff then cruise; transition cruise then landed; } } }';
+const MISSION_RESP_UNDECIDED = MISSION_RESP.replace('transition cruise then landed;', 'transition cruise then landed if k > 0;');
 const A15_COVER = `package P { state def M { ${carrier('cover', 'state c')} state a; state b; state c; transition a_b first a then b; transition a_c first a accept e then c; transition b_a first b accept back then a; } }`;
 /** Review B's `nest6-prop`: a `state def` written inside the machine that carries the property. */
 const NEST6 = `package Nest6 { state def Outer { ${carrier('absence', 'state b')} state a; state b; transition ab first a accept e then b; state def Inner { state x; state y; transition xy first x accept go then y; } } }`;
@@ -994,7 +995,7 @@ test('the reach report is the terminal lines, machine by machine (latch)', async
 test('an inconclusive property shows its detail in the report (missionResp)', async ({ page }) => {
   const errors = captureErrors(page);
   await gotoApp(page);
-  await loadText(page, MISSION_RESP);
+  await loadText(page, MISSION_RESP_UNDECIDED);
   await page.getByTestId('tb-view-state').click();
   await selectByQualifiedName(page, 'MissionDag::Mission::Modes');
   await page
