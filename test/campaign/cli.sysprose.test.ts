@@ -808,17 +808,11 @@ describe('L7 — sysprose reporting command', () => {
         census: { signature: { constraintParametersCountedAsPorts: number } };
       };
     }>(await run(['connectivity', file, '--signature', '--json']));
-    // 4 of 6 "ports" are `in cap` / `in p` constraint parameters, and all four
-    // ports reported unconnected are those parameters. The census is what keeps
-    // the inventory from reading as a boundary.
-    expect(r.body.connectivity.portCount).toBe(6);
-    expect(r.body.connectivity.census.signature.constraintParametersCountedAsPorts).toBe(4);
-    expect(r.body.connectivity.unconnectedPorts.map((p) => p.qualifiedName)).toEqual([
-      'DroneDemo::EnduranceRule::cap',
-      'DroneDemo::EnduranceRule::p',
-      'DroneDemo::enduranceHolds::cap',
-      'DroneDemo::enduranceHolds::p',
-    ]);
+    // The `in cap` / `in p` constraint parameters are reference features (keyword-less, SysML v2 8.2.2.6), not
+    // ports: the inventory holds the two real ports and none is reported unconnected.
+    expect(r.body.connectivity.portCount).toBe(2);
+    expect(r.body.connectivity.census.signature.constraintParametersCountedAsPorts).toBe(0);
+    expect(r.body.connectivity.unconnectedPorts.map((p) => p.qualifiedName)).toEqual([]);
   }, 120_000);
 
   it('elements lists the reader\'s model, not the tool\'s re-derived copies', async () => {
