@@ -73,6 +73,8 @@ import {
   isUserElement,
   modelVersionOf,
   refinementReport,
+  composeReport,
+  contractReport,
   sha256Hex,
   toolVersion,
   traceabilityMatrix,
@@ -4145,6 +4147,100 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
     // The Integer twin is the same set and is consistent, at the point the Natural cannot take.
     const integer = await run('Integer');
     expect(integer.groups.map((g) => g.outcome)).toEqual(['consistent']);
+  });
+});
+
+/**
+ * L8 — `contracts --compose`: assume–guarantee composition across a connection (Benveniste et al.,
+ * "Contracts for System Design", 2015). A provider's guarantee, with the model's own equalities,
+ * must entail a consumer's assumption; the opt-in reading is a report and moves no exit code.
+ */
+describe('L8 — contracts --compose: a provider’s guarantee against a consumer’s assumption', () => {
+  beforeAll(freshModule);
+
+  const pkg = (body: string): string => `package Cmp {
+    ${body}
+}`;
+  const PARTS = `
+    part def Src { attribute v : ISQ::ElectricPotentialValue = 24.0 [V]; }
+    part def Sink { attribute v : ISQ::ElectricPotentialValue = 24.0 [V]; }
+    part def Sys { part src : Src; part snk : Sink; bind Src::v = Sink::v; }
+    requirement def Promise { subject s : Src; require constraint { s.v >= 22.0 [V] } }
+    requirement def Need { subject k : Sink; assume constraint { k.v >= 20.0 [V] } require constraint { k.v >= 0.0 [V] } }
+    satisfy Promise by Sys::src;
+    satisfy Need by Sys::snk;`;
+
+  async function compose(text: string) {
+    const { model } = await loadModelText(text, { fileName: 'compose.sysml' });
+    if (!model) throw new Error('compose.sysml produced no model');
+    return composeReport(model);
+  }
+
+  withZ3('discharged: the provider’s guarantee entails the consumer’s assumption', async () => {
+    const r = await compose(pkg(PARTS));
+    const rows = r.result!.rows;
+    expect(rows.map((x) => x.outcome)).toEqual(['discharged']);
+    expect(rows[0].providers.map((p) => p.contract.qualifiedName)).toEqual(['Cmp::Promise']);
+  });
+
+  withZ3('refuted with a confirmed witness when the guarantee falls short', async () => {
+    const r = await compose(pkg(PARTS.replace('k.v >= 20.0 [V]', 'k.v >= 30.0 [V]')));
+    const [row] = r.result!.rows;
+    expect(row.outcome).toBe('refuted');
+    expect(row.witnessConfirmed).toBe(true);
+    expect(row.witness.length).toBeGreaterThan(0);
+  });
+
+  withZ3('open: an assumption no equality reaches is an environment assumption, not a failure', async () => {
+    const r = await compose(pkg(PARTS.replace('bind Src::v = Sink::v;', '')));
+    const [row] = r.result!.rows;
+    expect(row.outcome).toBe('open');
+    expect(row.reason).toBe('unconnected');
+  });
+
+  withZ3('a unit mismatch across the bind is refused, never proved or refuted', async () => {
+    const text = pkg(
+      PARTS.replace('part def Sink { attribute v : ISQ::ElectricPotentialValue = 24.0 [V]; }', 'part def Sink { attribute v : ISQ::PowerValue = 24.0 [W]; }')
+        .replace('k.v >= 20.0 [V]', 'k.v >= 20.0 [W]')
+        .replace('k.v >= 0.0 [V]', 'k.v >= 0.0 [W]'),
+    );
+    const r = await compose(text);
+    const [row] = r.result!.rows;
+    expect(row.outcome).toBe('undecided');
+    expect(row.detail).toMatch(/refused/);
+  });
+
+  const CHAIN = `
+    part def Gen { attribute vOut : ISQ::ElectricPotentialValue = 24.0 [V]; }
+    part def Mid { attribute inV : ISQ::ElectricPotentialValue = 24.0 [V]; attribute outV : ISQ::ElectricPotentialValue = 24.0 [V]; }
+    part def Load { attribute inV : ISQ::ElectricPotentialValue = 24.0 [V]; }
+    part def Net { part g : Gen; part m : Mid; part l : Load; bind Gen::vOut = Mid::inV; bind Mid::outV = Load::inV; }
+    requirement def GenR { subject g : Gen; require constraint { g.vOut >= 22.0 [V] } }
+    requirement def MidR { subject m : Mid; assume constraint { m.inV >= 20.0 [V] } require constraint { m.outV >= 21.0 [V] } }
+    requirement def LoadR { subject l : Load; assume constraint { l.inV >= 20.0 [V] } require constraint { l.inV >= 0.0 [V] } }
+    satisfy GenR by Net::g;
+    satisfy MidR by Net::m;
+    satisfy LoadR by Net::l;`;
+
+  withZ3('a chain a←b←c: b’s own assumption is discharged by c, so a’s is too', async () => {
+    const r = await compose(pkg(CHAIN));
+    const byContract = Object.fromEntries(r.result!.rows.map((x) => [x.contract.qualifiedName, x]));
+    expect(byContract['Cmp::MidR'].outcome).toBe('discharged');
+    expect(byContract['Cmp::LoadR'].outcome).toBe('discharged');
+    expect(byContract['Cmp::LoadR'].providers.map((p) => p.contract.qualifiedName).sort()).toEqual(['Cmp::GenR', 'Cmp::MidR']);
+  });
+
+  withZ3('a chain whose head promises nothing leaves the tail open, not refuted', async () => {
+    const r = await compose(pkg(CHAIN.replace('require constraint { g.vOut >= 22.0 [V] }', '')));
+    const byContract = Object.fromEntries(r.result!.rows.map((x) => [x.contract.qualifiedName, x]));
+    expect(byContract['Cmp::MidR'].outcome).toBe('open');
+    expect(byContract['Cmp::LoadR'].outcome).toBe('open');
+    expect(byContract['Cmp::LoadR'].reason).toBe('conditional');
+  });
+
+  withZ3('the default contracts report carries no composition reading', async () => {
+    const { model } = await loadModelText(pkg(PARTS), { fileName: 'compose.sysml' });
+    expect(JSON.stringify(contractReport(model!))).not.toContain('compose');
   });
 });
 

@@ -99,6 +99,7 @@ import {
   CONTRACT_LEVEL_NOTE,
   consistencyReport,
   contractReport,
+  composeReport,
   CORE_SUFFICIENCY_NOTE,
   coreCount,
   coreLabelParts,
@@ -1460,6 +1461,36 @@ function keywordBlock(uses: readonly KeywordUse[]): string[] {
       ? ['    this model carries no #keyword at all']
       : uses.map(keywordLine)),
   ];
+}
+
+async function reportContractsCompose(model: Model, name: string, args: ParsedArgs): Promise<Report> {
+  const base = reportContracts(model, name, args);
+  const scope = verificationScope(model, args);
+  const c = await composeReport(model, scope ? { elementId: scope.id } : {});
+  const lines: string[] = [
+    '',
+    '  composition across connections (--compose): does the provider\'s guarantee discharge the consumer\'s assumption?',
+    '  a reading, not a verdict: it changes no exit code, and an open assumption is an environment assumption, never a failure',
+  ];
+  if (c.toolAbsent || c.result === null) {
+    lines.push(`  no solver ran, so nothing was decided: solver absent — ${c.reason}`);
+  } else {
+    const r = c.result;
+    lines.push(
+      `  ${r.rows.length} assumption(s) over ${r.contracts} part-bound contract(s), ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'} and ${r.itemFlows} item flow(s): ` +
+        `${c.discharged} discharged, ${c.refuted} refuted, ${c.open} open, ${c.undecided} undecided`,
+    );
+    for (const row of r.rows) {
+      lines.push(
+        `  ${row.outcome.padEnd(10)} ${row.contract.qualifiedName}${row.part ? ` at ${row.part.qualifiedName}` : ''}: ${row.assumption.expression}`,
+        `      ${row.detail}`,
+        ...(row.providers.length > 0
+          ? [`      providers ${row.providers.map((p) => p.contract.qualifiedName + (p.part ? ` at ${p.part.qualifiedName}` : '')).join(', ')}`]
+          : []),
+      );
+    }
+  }
+  return { json: { ...(base.json as object), compose: c }, text: `${base.text}\n${lines.join('\n')}` };
 }
 
 function reportContracts(model: Model, name: string, args: ParsedArgs): Report {
@@ -3670,7 +3701,7 @@ async function buildReport(
     case 'prompts':
       return reportPrompts(model, name, args);
     case 'contracts':
-      return reportContracts(model, name, args);
+      return flagGiven(args, 'compose') ? reportContractsCompose(model, name, args) : reportContracts(model, name, args);
     case 'obligations':
       return reportObligations(model, name, args);
     case 'property-draft':

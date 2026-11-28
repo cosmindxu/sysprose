@@ -3554,3 +3554,323 @@ function injectedOutcome(
     witnessConfirmed: true,
   };
 }
+
+/* ──────────────────── assume–guarantee composition (opt-in) ──────────────── */
+
+/*
+ * `contracts --compose`: does the provider's guarantee discharge the consumer's assumption?
+ *
+ * The reading is Benveniste et al., "Contracts for System Design" (Foundations and Trends in EDA,
+ * 2015): a contract is the pair (A, G) with the saturated form `nf(C) = ¬A ∨ G`, and two contracts
+ * composed over a connection are COMPATIBLE where the environment the one gives the other
+ * satisfies the other's assumption. Here, for one `assume` clause `a` of contract U (read at the
+ * part that satisfies it): the contracts of the parts reached through the model's own equalities
+ * (a `bind`, a directional item flow — {@link buildGamma}) together with those equalities must
+ * entail `a`. NO SYSTEM CONTRACT IS NEEDED: unlike `refine`'s obligation (4), which reads the
+ * siblings of one decomposition, this reads whatever the wiring reaches.
+ *
+ * Premises are normal forms `¬A_P ∨ G_P`, never bare guarantees: a provider whose own assumption
+ * nothing discharges promises nothing, so the chain a←b←c is closed by c's guarantee discharging
+ * b's assumption and not by b's guarantee alone. The consumer itself is never a premise (an
+ * assumption is not proved from the contract that makes it), which is also what stops two contracts
+ * discharging each other in a circle. A refused conjunct of a provider's `assume` withholds the
+ * provider (see {@link encodeContract}); a refused equality reaching the clause makes a non-proof
+ * undecided, never "open" or "refuted" — dropping a premise can only cost a proof.
+ */
+
+/** What one assumption came to under composition. */
+export type ComposeOutcome = 'discharged' | 'refuted' | 'open' | 'undecided';
+
+/** One `assume` clause, read against the guarantees the wiring reaches. */
+export interface ComposeRow {
+  /** The contract the clause belongs to, and the part it is read at. */
+  contract: ContractRef;
+  part: ContractRef | null;
+  assumption: { id: ElementId; qualifiedName: string; expression: string };
+  outcome: ComposeOutcome;
+  /** The contracts (at their parts) whose guarantees were premises of the answer. */
+  providers: Array<{ contract: ContractRef; part: ContractRef | null }>;
+  /** Branchable cause of an `open` / `undecided` row; `null` otherwise. */
+  reason: string | null;
+  detail: string;
+  /** The counterexample of a `refuted` row, in stored magnitudes. */
+  witness: WitnessValue[];
+  witnessConfirmed: boolean;
+  checks: number;
+}
+
+/** The run. */
+export interface ComposeResult {
+  rows: ComposeRow[];
+  bindEqualities: number;
+  itemFlows: number;
+  notEncoded: UnencodedConnection[];
+  contracts: number;
+  checks: number;
+  timeoutMs: number | undefined;
+}
+
+/** Options of {@link checkCompose}. */
+export interface ComposeOptions {
+  backend: Z3Backend;
+  /** Only the assumptions of the contract(s) at this element: a requirement, or a part that satisfies one. */
+  elementId?: ElementId;
+  timeoutMs?: number;
+}
+
+const sameContractAt = (a: EncodedContract, b: EncodedContract): boolean => a === b;
+
+/** The reads of one row's encoding. */
+const readsOf = (r: EncodedRow): string[] => r.encoded?.reads ?? [];
+
+/**
+ * Judge every `assume` clause of every part-bound contract against the guarantees the model's
+ * equalities reach. Asynchronous only because the solver is.
+ */
+export async function checkCompose(model: Model, opts: ComposeOptions): Promise<ComposeResult> {
+  const prepared = prepare(model, false);
+  const enc: EncodedContract[] = [];
+  for (const c of prepared.contracts) {
+    for (const part of satisfiersOf(model, c)) enc.push(encodeContract(c, refOf(model, part), prepared.rows));
+  }
+  const gammaAll = prepared.gamma.encoded;
+  const rows: ComposeRow[] = [];
+  let checks = 0;
+
+  for (const u of enc) {
+    if (opts.elementId !== undefined && u.contract.id !== opts.elementId && u.part?.id !== opts.elementId) continue;
+    for (const a of u.assumptions) {
+      const base = {
+        contract: contractRef(u.contract),
+        part: u.part,
+        assumption: { id: a.row.baseId, qualifiedName: a.row.qualifiedName, expression: a.row.expression },
+        witness: [] as WitnessValue[],
+        witnessConfirmed: false,
+      };
+      if (!a.encoded) {
+        rows.push({
+          ...base,
+          outcome: 'undecided',
+          providers: [],
+          reason: a.refusal?.reason ?? 'unparseable',
+          detail: `the clause was not read by a gate (${a.refusal?.reason ?? 'unparseable'}: ${a.refusal?.detail ?? 'no readable body'}), so no guarantee is compared to it`,
+          checks: 0,
+        });
+        continue;
+      }
+
+      // The providers closure: contracts whose guarantee shares a γ class with this clause's
+      // symbols, then those of THEIR assumptions, to a fixpoint — never the consumer itself.
+      const chain: EncodedContract[] = [];
+      const seeds = new Set<string>(readsOf(a));
+      const queue: string[][] = [readsOf(a)];
+      const withheld: EncodedContract[] = [];
+      while (queue.length > 0) {
+        const symbols = queue.shift()!;
+        const viaClass = new Set<string>();
+        for (const g of reachableGamma(gammaAll, symbols)) for (const s of readsOf(g.row)) viaClass.add(s);
+        for (const p of enc) {
+          if (sameContractAt(p, u) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
+          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s)));
+          if (!touches) continue;
+          if (p.hasRefusedAssumption) {
+            withheld.push(p);
+            continue;
+          }
+          chain.push(p);
+          for (const r of [...p.assumptions, ...p.guarantees]) for (const s of readsOf(r)) seeds.add(s);
+          for (const r of p.assumptions) queue.push(readsOf(r));
+        }
+      }
+      const gammaRows = reachableGamma(gammaAll, [...seeds]);
+      const reached = reachedOfScript([{ ...u, assumptions: [a], guarantees: [] }, ...chain], gammaRows);
+      const refusedGamma = refusedGammaIn(prepared.gamma, reached);
+      const withheldReach = withheldIn(withheld, reached);
+      const providers = chain.map((p) => ({ contract: contractRef(p.contract), part: p.part }));
+
+      if (chain.length === 0) {
+        if (refusedGamma.length > 0 || withheldReach.length > 0) {
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: refusedGamma[0]?.reason ?? 'withheld-provider',
+            detail: refusedDetail(refusedGamma, withheldReach, 'no guarantee could be compared to this assumption'),
+            checks: 0,
+          });
+        } else {
+          rows.push({
+            ...base,
+            outcome: 'open',
+            providers,
+            reason: gammaRows.length === 0 ? 'unconnected' : 'unpromised',
+            detail:
+              gammaRows.length === 0
+                ? 'no equality (a `bind` or an item flow) reaches what this assumption reads: it is an environment assumption, listed and never a failure'
+                : 'an equality reaches what this assumption reads, but no contract on the other side guarantees anything over it: it is an environment assumption, listed and never a failure',
+            checks: 0,
+          });
+        }
+        continue;
+      }
+
+      const variables = [...a.vars, ...chain.flatMap((p) => p.vars), ...gammaRows.flatMap((g) => g.row.vars)];
+      const nonlinear = a.encoded.nonlinear || chain.some((p) => p.nonlinear) || gammaRows.some((g) => g.row.encoded?.nonlinear === true);
+      const syntacticNonlinear = a.encoded.syntacticNonlinear || chain.some((p) => p.syntacticNonlinear) || gammaRows.some((g) => g.row.encoded?.syntacticNonlinear === true);
+      const gammaAssertions: ScriptAssertion[] = gammaRows.flatMap((g) =>
+        termsOf(g.row).map((t) => ({ kind: 'axiom' as const, name: g.edge.qualifiedName, term: t })),
+      );
+      const premises: ScriptAssertion[] = chain.map((p) => ({ kind: 'premise' as const, name: premiseName(p, enc), term: p.nf! }));
+      const goal: ScriptAssertion = { kind: 'goal', name: `${u.contract.qualifiedName}::assume`, term: notTerm(conjunction(termsOf(a))!) };
+      const run = async (assertions: ScriptAssertion[]): Promise<CheckOutcome> => {
+        checks += 1;
+        const script = scriptOf(assertions, variables, { nonlinear, syntacticNonlinear });
+        return opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols });
+      };
+      const own = { ...u, assumptions: [a], guarantees: [] as EncodedRow[] };
+      const before = checks;
+
+      const first = await run([...premises, ...gammaAssertions, goal]);
+      if (first.status === 'unsat') {
+        // A proof from premises nothing satisfies is a vacuity, not a discharge.
+        const alive = await run([...premises, ...gammaAssertions]);
+        if (alive.status === 'unsat') {
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: 'vacuous',
+            detail: 'the providers\' contracts and the equalities between them cannot hold together, so the entailment holds for nothing and none is claimed',
+            checks: checks - before,
+          });
+        } else if (alive.status === 'sat') {
+          rows.push({
+            ...base,
+            outcome: 'discharged',
+            providers,
+            reason: null,
+            detail: `discharged: the normal forms of ${chain.length} provider contract(s) and the connecting equalities entail it (negation unsat)`,
+            checks: checks - before,
+          });
+        } else {
+          rows.push(undecidedRow(base, providers, alive, checks - before));
+        }
+        continue;
+      }
+      if (first.status !== 'sat') {
+        rows.push(undecidedRow(base, providers, first, checks - before));
+        continue;
+      }
+      // A counterexample: dropped equalities or withheld providers could have closed it, so it is
+      // a finding only where none of them reaches this clause.
+      if (refusedGamma.length > 0 || withheldReach.length > 0) {
+        rows.push({
+          ...base,
+          outcome: 'undecided',
+          providers,
+          reason: refusedGamma[0]?.reason ?? 'withheld-provider',
+          detail: refusedDetail(refusedGamma, withheldReach, 'a counterexample was found without them, and they could remove it'),
+          checks: checks - before,
+        });
+        continue;
+      }
+      // Does the counterexample need a provider's own assumption to fail? Then it is an open
+      // dependency, not a broken promise.
+      const conditional = chain.some((p) => p.antecedent !== null);
+      let second: CheckOutcome = first;
+      if (conditional) {
+        second = await run([
+          ...chain.filter((p) => p.antecedent !== null).map((p) => ({ kind: 'premise' as const, name: `${p.contract.qualifiedName}::assume`, term: p.antecedent! })),
+          ...premises,
+          ...gammaAssertions,
+          goal,
+        ]);
+        if (second.status === 'unsat') {
+          rows.push({
+            ...base,
+            outcome: 'open',
+            providers,
+            reason: 'conditional',
+            detail:
+              'holds only where the providers\' own assumptions hold, and nothing here discharges them (' +
+              chain.filter((p) => p.antecedent !== null).map((p) => `\`${p.contract.qualifiedName}\``).join(', ') +
+              '): an environment assumption one level up, listed and never a failure',
+            checks: checks - before,
+          });
+          continue;
+        }
+        if (second.status !== 'sat') {
+          rows.push(undecidedRow(base, providers, second, checks - before));
+          continue;
+        }
+      }
+      const confirmation = confirmCounterexample(rereadPoint(second), {
+        assumed: chain.flatMap((p) => p.assumptions.filter((r) => r.encoded)),
+        premises: chain,
+        gamma: gammaRows.map((g) => g.row),
+        goalFalse: { antecedentOnly: true, contract: own },
+      });
+      if (!confirmation.ok) {
+        rows.push({
+          ...base,
+          outcome: 'undecided',
+          providers,
+          reason: 'witness-not-confirmed',
+          detail: `a counterexample was found and this tool's own evaluator would not confirm it: ${confirmation.why}`,
+          witness: second.witness,
+          checks: checks - before,
+        });
+        continue;
+      }
+      rows.push({
+        ...base,
+        outcome: 'refuted',
+        providers,
+        reason: null,
+        detail: `refuted: the providers keep their promises and the equalities hold, and this assumption fails — witness ${witnessSentence(second.witness)} (stored magnitudes), re-read in process`,
+        witness: second.witness,
+        witnessConfirmed: true,
+        checks: checks - before,
+      });
+    }
+  }
+  const binds = gammaAll.filter((g) => g.edge.kind === 'bind').length;
+  return {
+    rows,
+    bindEqualities: binds,
+    itemFlows: gammaAll.filter((g) => g.edge.kind === 'flow').length,
+    notEncoded: prepared.gamma.notEncoded,
+    contracts: enc.length,
+    checks,
+    timeoutMs: opts.timeoutMs,
+  };
+}
+
+function refusedDetail(refused: readonly RefusedClause[], withheld: readonly EncodedContract[], why: string): string {
+  return (
+    `${why}: ` +
+    [
+      ...refused.map((r) => `equality \`${r.expression}\` refused (${r.reason}: ${r.detail})`),
+      ...withheld.map((c) => `contract \`${c.contract.qualifiedName}\` withheld, an \`assume\` clause of it was refused`),
+    ].join('; ')
+  );
+}
+
+function undecidedRow(
+  base: Pick<ComposeRow, 'contract' | 'part' | 'assumption' | 'witness' | 'witnessConfirmed'>,
+  providers: ComposeRow['providers'],
+  out: CheckOutcome,
+  checks: number,
+): ComposeRow {
+  return {
+    ...base,
+    outcome: 'undecided',
+    providers,
+    reason: out.status === 'unknown' ? 'timeout' : 'solver-refused',
+    detail:
+      out.status === 'unknown'
+        ? `the solver did not answer (${out.reason || 'unknown'} after ${out.timeoutMs} ms); nothing is claimed`
+        : `the solver refused the script this tool produced: ${out.status === 'sat' || out.status === 'unsat' ? '' : out.reason}`,
+    checks,
+  };
+}

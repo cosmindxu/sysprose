@@ -315,6 +315,7 @@ export {
 // what is exported here is a pure function of the model and the options.
 export {
   checkRefinement,
+  checkCompose,
   faultInjectionTargets,
   refinementCensus,
   CONNECTION_HINT,
@@ -325,6 +326,10 @@ export {
   REFINEMENT_FAILED_CODE,
   REFINEMENT_UNDECIDED_CODE,
   UNCONNECTED_ASSUMPTION_CODE,
+  type ComposeOptions,
+  type ComposeOutcome,
+  type ComposeResult,
+  type ComposeRow,
   type GammaEdge,
   type GammaKind,
   type ObligationOutcome,

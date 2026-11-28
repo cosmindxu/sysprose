@@ -1930,7 +1930,12 @@ and §21.4–21.11.
       items their shared port carries (no unspecified reception, no deadlock), and assume–guarantee
       contracts on interface definitions (Benveniste et al. 2015); physical: capacity budgets per
       link through the SMT engine and link degradation fed to the fault tree; across: units and
-      quantity kinds along flows and bindings.
+      quantity kinds along flows and bindings. Done: assume–guarantee composition of requirement
+      contracts across a `bind` or item flow, opt-in as `contracts --compose` (discharged / refuted /
+      open / undecided). Still open: contracts on interface definitions (not on the satisfying
+      parts), a bare `connect` read as an equality under `--connections-as-equalities`, a
+      requirement with no `satisfy`, per-instance clauses of one requirement on several parts
+      sharing a bind, and a `--compose` verdict in the exit code or the app's Contracts view.
 
 
 - [ ] **Liveness (`existence`, `response`) is decided only over a whole graph with no completion

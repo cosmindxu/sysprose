@@ -258,6 +258,7 @@ npm run sysprose -- contracts <file.sysml|-> [options]
 |---|---|---|
 | `--element REF` | The element: an id, a qualified name, or a name unique in the model | every contract in the model |
 | `--keywords` | Also inventory every `#keyword` in the file with what it resolves to — an inventory, which changes no obligation | — |
+| `--compose` | Also read each `assume` clause against the guarantees the model's `bind`s and item flows reach (assume–guarantee composition, Benveniste et al. 2015): discharged, refuted with a witness, open (an environment assumption), or undecided. Runs the solver; a reading, never a verdict, and no exit code moves | the contracts are listed and no assumption is compared to a guarantee |
 
 Computed by `contractReport (src/api/verification.ts)`. With `--json` the answer is published under `contracts`, beside `ok` and `file`.
 
