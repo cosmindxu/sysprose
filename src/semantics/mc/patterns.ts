@@ -164,6 +164,7 @@ import { runStateMachine, type StateStep } from '../execute';
 import {
   CLAUSE_SENTENCE,
   DWELL_SENTENCE,
+  clockedRecoveryExactness,
   environmentSentence,
   SIMULATOR_SENTENCE,
   publishabilityOf,
@@ -3359,8 +3360,10 @@ function recoveryRow(
   }
 
   // (3) The gate, computed once; and the target set, read through
-  // `atomHolds`'s own selection for the kind.
-  const gate = walkIsExact(walk, bounds);
+  // `atomHolds`'s own selection for the kind. Recovery relaxes the gate for a
+  // machine whose dwells are literal and serial; every other clause is the
+  // shared gate's, unchanged.
+  const gate = clockedRecoveryExactness(walkIsExact(walk, bounds), walk, bounds, model, walk.machineId);
   const id = atom.elementId!;
   const targets: number[] = [];
   for (let i = 0; i < walk.configs; i++) {
@@ -3415,7 +3418,10 @@ function recoveryRow(
       break;
   }
 
-  const qualification = `exhaustive under ${boundsSentence(bounds)}`;
+  const qualification =
+    walk.timedTransitions.size > 0
+      ? `exhaustive under ${boundsSentence(bounds)}, with each dwell a literal positive-integer tick and at most one dwell enabled per configuration`
+      : `exhaustive under ${boundsSentence(bounds)}`;
   const decided = (claim: 'pass' | 'fail', code: string | null, detail: string, cannot: number, overlap: number): PropertyVerdict => ({
     ...shape,
     claim,

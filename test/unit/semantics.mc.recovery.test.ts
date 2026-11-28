@@ -969,7 +969,10 @@ describe('the register and the catalogue', () => {
     const a7 = ABSENCE_CLAIMS.find((r) => r.id === 'A7')!;
     expect(a7.polarity).toBe('increasing');
     expect(a7.walkRequires).toBe('walkIsExact');
-    expect(a7.alsoRequires).toEqual(['`recoverable` only where every configuration in `budgetStops` holds `p`']);
+    expect(a7.alsoRequires).toEqual([
+      '`recoverable` only where every configuration in `budgetStops` holds `p`',
+      '`recoverable` over literal dwells only where every dwell is a non-completion dwell with a literal positive-integer reading and no two can be enabled at one configuration',
+    ]);
     expect(a7.producedBy).toEqual({ file: 'src/semantics/mc/patterns.ts', symbol: 'recoveryRow' });
   });
 
@@ -1019,5 +1022,97 @@ describe('nothing else on the row moved: every non-recovery fixture is byte-iden
       expect(r.counts, label).toEqual(want.counts);
       expect(row.recovery, label).toBeUndefined();
     }
+  });
+});
+
+/* ═══════════ recovery over literal serial dwells (the clocked relaxation) ═══════════ */
+
+/** One literal dwell, and nothing else timed: the smallest admitted machine. */
+function oneDwellMachine(): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('OneDwell');
+  const s = f.state('S', sm.id);
+  const standby = f.state('standby', sm.id);
+  f.transition(s.id, standby.id, { ownerId: sm.id, trigger: 'after(5)' });
+  return { model: m, machineId: sm.id };
+}
+
+/** Three sequential dwells; `B` loops and cannot get back to `A`. */
+function serialRefutationMachine(): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('SerialRefute');
+  const s = f.state('S', sm.id);
+  const a = f.state('A', sm.id);
+  const b = f.state('B', sm.id);
+  f.transition(s.id, a.id, { ownerId: sm.id, trigger: 'after(5)' });
+  f.transition(a.id, b.id, { ownerId: sm.id, trigger: 'after(5)' });
+  f.transition(b.id, b.id, { ownerId: sm.id, trigger: 'after(5)' });
+  return { model: m, machineId: sm.id };
+}
+
+describe('recovery reads a literal serial dwell in both directions', () => {
+  it('passes over one literal dwell, and the shared gate still withholds it', () => {
+    const { model, machineId } = oneDwellMachine();
+    const walk = exploreMachine(model, machineId);
+    expect(walk.timedTransitions.size).toBe(1);
+    expect(walkIsExact(walk, walk.bounds).failedClause).toBe('time');
+
+    const v = behaviourReport(model, { machineId, pattern: `${RECOVERY}state standby` }).properties[0];
+    expect(v.claim).toBe('pass');
+    expect(v.code).toBeNull();
+    expect(v.exhaustive).toBe(true);
+    expect(v.recovery?.refusedByGate).toBeNull();
+    expect(v.qualification).toContain('at most one dwell enabled per configuration');
+  });
+
+  it('refutes over serial dwells when a reachable configuration cannot get back', () => {
+    const { model, machineId } = serialRefutationMachine();
+    const r = behaviourReport(model, { machineId, pattern: `${RECOVERY}state A` });
+    const v = r.properties[0];
+    expect(v.claim).toBe('fail');
+    expect(v.code).toBe('verification/refuted');
+    expect(r.exitCode).toBe(1);
+    expect(v.recovery?.refusedByGate).toBeNull();
+    expect(v.detail).toMatch(/^not recoverable: 1 configuration/);
+  });
+
+  it('still refuses two dwells from one state (the preemption the relation invents)', () => {
+    const { model, machineId } = twoDwellMachine();
+    const v = behaviourReport(model, { machineId, pattern: `${RECOVERY}state standby` }).properties[0];
+    expect(v.claim).toBe('inconclusive');
+    expect(v.recovery?.refusedByGate).toBe('time');
+    expect(v.detail).toContain(DWELL_SENTENCE);
+  });
+
+  it('refuses nested dwells whose sources can be active together', () => {
+    const m = new Model();
+    const f = new ModelFactory(m);
+    const sm = f.stateDef('NestedDwells');
+    const outer = f.state('Outer', sm.id);
+    const inner = f.state('Inner', outer.id);
+    const target = f.state('Target', sm.id);
+    f.transition(inner.id, inner.id, { ownerId: outer.id, trigger: 'after(5)' });
+    f.transition(outer.id, target.id, { ownerId: sm.id, trigger: 'after(5)' });
+    const v = behaviourReport(m, { machineId: sm.id, pattern: `${RECOVERY}state Target` }).properties[0];
+    expect(v.claim).toBe('inconclusive');
+    expect(v.recovery?.refusedByGate).toBe('time');
+  });
+
+  it('refuses dwells in different regions of one parallel state', () => {
+    const m = new Model();
+    const f = new ModelFactory(m);
+    const sm = f.stateDef('ParallelDwells');
+    m.update(sm.id, { attrs: { parallel: true } });
+    const r1 = f.state('R1', sm.id);
+    const r2 = f.state('R2', sm.id);
+    const a = f.state('a', r1.id);
+    const b = f.state('b', r2.id);
+    f.transition(a.id, a.id, { ownerId: r1.id, trigger: 'after(5)' });
+    f.transition(b.id, b.id, { ownerId: r2.id, trigger: 'after(7)' });
+    const v = behaviourReport(m, { machineId: sm.id, pattern: `${RECOVERY}state a` }).properties[0];
+    expect(v.claim).toBe('inconclusive');
+    expect(v.recovery?.refusedByGate).toBe('time');
   });
 });

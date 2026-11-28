@@ -756,8 +756,12 @@ describe('the registers are data, and every column is asserted', () => {
     // search runs on this path, and `searchComplete` has no value to read.
     const a7 = ABSENCE_CLAIMS.find((r) => r.id === 'A7')!;
     expect(a7.producedBy).toEqual({ file: 'src/semantics/mc/patterns.ts', symbol: 'recoveryRow' });
-    // One conjunct, the chase budget's, and it reads the walk — never `found`.
-    expect(a7.alsoRequires).toEqual(['`recoverable` only where every configuration in `budgetStops` holds `p`']);
+    // Two conjuncts, both about the walk — never `found`: the chase budget,
+    // and the literal serial dwell relaxation the recovery producer applies.
+    expect(a7.alsoRequires).toEqual([
+      '`recoverable` only where every configuration in `budgetStops` holds `p`',
+      '`recoverable` over literal dwells only where every dwell is a non-completion dwell with a literal positive-integer reading and no two can be enabled at one configuration',
+    ]);
     const src = read(a7.producedBy!.file);
     const body = /function recoveryRow\([\s\S]*?\n}\n/.exec(src);
     expect(body, 'patterns.ts no longer declares recoveryRow').not.toBeNull();

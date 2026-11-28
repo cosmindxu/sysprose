@@ -62,9 +62,9 @@
  * under (`./explore`, the note above `exploreMachine`).
  */
 
-import type { ElementId } from '@core/index';
+import type { ElementId, Model } from '@core/index';
 import type { BoundHit } from './explore';
-import { isDwellLabel } from './config';
+import { dwellTicks, isDwellLabel, isParallelState, machineRegion, triggerLabelOf } from './config';
 
 /* ══════════════════════ the decreasing side ══════════════════════ */
 
@@ -544,6 +544,98 @@ export function walkIsExact(
   };
 }
 
+/**
+ * The recovery-only relaxation of {@link walkIsExact} for literal serial dwells.
+ *
+ * `recovery` asks about CONFIGURATION reachability, and a clock-erased
+ * configuration is reached by a dwell at the same target whether the walk took
+ * the edge at once or the clock waited its ticks. The walk's relation is
+ * therefore the machine's for this question when every dwell has a literal
+ * positive-integer reading, is not a completion transition (a completion the
+ * interpreter fires at once, while the walk labels it `''`), and no two dwells
+ * can be enabled at one configuration. The last is what stops the preempted
+ * dwell: with `after(5)` and `after(60)` out of one state the walk keeps both
+ * edges, while the clock fires `after(5)` first and leaves the state.
+ *
+ * The test is STATIC and conservative: two dwell sources are coactive when they
+ * are the same state, one is an ancestor of the other, or their least common
+ * ancestor is a parallel state. A machine it over-refuses stays on the old
+ * `time` sentence; a machine it admits is admitted for both directions.
+ *
+ * Only a base failure on `time` is relaxed. A bound, unsupported, environment,
+ * store or budget failure — and an exact base — is returned unchanged, so every
+ * existing refusal sentence and code is preserved.
+ */
+export function clockedRecoveryExactness(
+  base: Exactness,
+  walk: ExactnessWalk,
+  bounds: { readonly alphabet: readonly string[] },
+  model: Model,
+  machineId: ElementId,
+): Exactness {
+  if (base.failedClause !== 'time' || !base.seenWhole) return base;
+  if (!literalSerialDwells(walk, bounds, model, machineId)) return base;
+  return {
+    ...base,
+    relationIsTheMachines: true,
+    walkIsExact: true,
+    failedClause: null,
+    sentence: EXACT_SENTENCE,
+  };
+}
+
+/** Does every dwell in the machine have a literal, non-completion, serial reading? */
+function literalSerialDwells(
+  walk: ExactnessWalk,
+  bounds: { readonly alphabet: readonly string[] },
+  model: Model,
+  machineId: ElementId,
+): boolean {
+  if (walk.timedTransitions.size === 0) return false;
+  if (bounds.alphabet.some((t) => !isDwellLabel(t) || !walk.timedLabels.has(t))) return false;
+  const region = machineRegion(model, machineId);
+  if (region.refused !== undefined) return false;
+  // Every dwell the region states must be one the walk retained; an off-stack
+  // dwell the walk never offered is exactly the edge a clock could still fire.
+  const dwells = region.transitions.filter((t) => t.attrs.after !== undefined || isDwellLabel(triggerLabelOf(t)));
+  for (const tr of dwells) {
+    if (!walk.timedTransitions.has(tr.id)) return false;
+    if (dwellTicks(tr, model) === undefined) return false;
+    const label = triggerLabelOf(tr);
+    if (label === '' || !isDwellLabel(label)) return false;
+    if (tr.source?.[0] === undefined) return false;
+  }
+  for (let i = 0; i < dwells.length; i++) {
+    for (let j = i + 1; j < dwells.length; j++) {
+      const a = dwells[i]!.source?.[0];
+      const b = dwells[j]!.source?.[0];
+      if (a !== undefined && b !== undefined && coactive(region, model, a, b)) return false;
+    }
+  }
+  return true;
+}
+
+/** Can two states be active in one configuration? */
+function coactive(
+  region: ReturnType<typeof machineRegion>,
+  model: Model,
+  a: ElementId,
+  b: ElementId,
+): boolean {
+  if (a === b) return true;
+  const ancestors = (id: ElementId): Set<ElementId> => {
+    const out = new Set<ElementId>([id]);
+    for (let p = region.parentOf(id); p !== null; p = region.parentOf(p)) out.add(p);
+    return out;
+  };
+  const aboveA = ancestors(a);
+  if (aboveA.has(b)) return true;
+  for (let p = region.parentOf(b); p !== null; p = region.parentOf(p)) {
+    if (aboveA.has(p)) return isParallelState(model, p);
+  }
+  return false;
+}
+
 /* ══════════════════════ the two registers ══════════════════════ */
 
 /** `A0`…`A15` for an absence row, `W1`…`W6` for a witness one. */
@@ -794,7 +886,10 @@ export const ABSENCE_CLAIMS: readonly AbsenceClaim[] = [
     // machine that names no trigger keeps: the relation follows a chase past
     // where every run of it ends, and a run that ends away from `p` gets back
     // to nothing (`ExploreResult.budgetStops`).
-    alsoRequires: ['`recoverable` only where every configuration in `budgetStops` holds `p`'],
+    alsoRequires: [
+      '`recoverable` only where every configuration in `budgetStops` holds `p`',
+      '`recoverable` over literal dwells only where every dwell is a non-completion dwell with a literal positive-integer reading and no two can be enabled at one configuration',
+    ],
     otherwise: 'inconclusive, naming the failed clause',
     producedBy: { file: 'src/semantics/mc/patterns.ts', symbol: 'recoveryRow' },
   },

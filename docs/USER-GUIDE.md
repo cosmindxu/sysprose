@@ -4749,7 +4749,10 @@ would send it (the latch
 fixture: `locked → nominal`
 exists only because the walk supplies `unlatch`, and the draft of this feature
 printed `recoverable` about it), an `after(n)` dwell the walk takes without
-advancing a clock, a run the interpreter's chase budget stops away from `p` —
+advancing a clock — unless its reading is a literal positive integer, it is not
+a completion transition, and no other dwell can be enabled at the same
+configuration, in which case `recovery` replays it by waiting its ticks — a run
+the interpreter's chase budget stops away from `p` —
 the walk follows the budget there, or, on a machine that names no trigger,
 the relation follows the chase past where the run ends (the flagship above).
 That last refusal is filed under its own code, `verification/recovery-budget-withheld`
@@ -4785,7 +4788,7 @@ is a decided *no*, not an unopened antecedent.
 | `bounded-existence` | safety | P *occurs* at most `n` times | yes |
 | `precedence` | safety | S holds before P ever does | yes |
 | `cover` | **guarantee** | P holds on some run | yes — `covered` with a witness, or `not covered` (exit 2; exit 1 under `--cover-required`) |
-| `recovery` | **branching** | P is reachable from every reachable configuration | yes — `recoverable`, or `not recoverable` naming the configurations that cannot (exit 1); withheld unless the walk's relation is the machine's, and `recoverable` withheld where the chase budget stops a run away from P; `state`/`node` atoms and `globally` only |
+| `recovery` | **branching** | P is reachable from every reachable configuration | yes — `recoverable`, or `not recoverable` naming the configurations that cannot (exit 1); withheld unless the walk's relation is the machine's, or every dwell is literal, non-completion and the only one enabled at its configuration; and `recoverable` withheld where the chase budget stops a run away from P; `state`/`node` atoms and `globally` only |
 | `existence` | **liveness** | P holds at some point | **no** |
 | `response` | **liveness** | every P is followed by an S | **no** |
 
