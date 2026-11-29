@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6385 total — 6385 passed, 0 failed, 0 skipped
+- **Tests:** 6390 total — 6390 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -135,7 +135,7 @@
 | test/unit/semantics.mc.publishable.test.ts | 47 | 0 | 0 |
 | test/unit/semantics.mc.quoted-atom.test.ts | 1 | 0 | 0 |
 | test/unit/semantics.mc.reach.test.ts | 147 | 0 | 0 |
-| test/unit/semantics.mc.recovery.test.ts | 27 | 0 | 0 |
+| test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
 | test/unit/semantics.mc.refine.test.ts | 26 | 0 | 0 |
