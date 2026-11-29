@@ -77,7 +77,7 @@ import { ColumnHeaders, columnStripTop } from './ColumnHeaders';
  */
 const MINIMAP_MIN_CANVAS = 1100;
 /** Lowest zoom: far enough out that Fit shows a whole large model. */
-const MIN_ZOOM = 0.02;
+const MIN_ZOOM = 0.015;
 
 /** A memoised decorated node plus the base node it was derived from (H5-b). */
 interface DecoratedNode {
@@ -334,17 +334,21 @@ function DiagramCanvasInner(): JSX.Element {
       const x0 = Math.min(boxes.x, ...columns.map((c) => c.x));
       const y0 = Math.min(boxes.y, ...columns.map((c) => c.y));
       const x1 = Math.max(boxes.x + boxes.width, ...columns.map((c) => c.x + c.w));
-      const y1 = Math.max(boxes.y + boxes.height, ...columns.map((c) => c.y + c.h));
+      // A column's own band is only its header: the piece runs to `bottom`, and
+      // a fit that read `y + h` left a lower row of pieces below the canvas.
+      const y1 = Math.max(boxes.y + boxes.height, ...columns.map((c) => c.bottom));
       const { width, height, minZoom, maxZoom, domNode } = rfStore.getState();
       const top = columnStripTop(domNode);
       const fitTo = (yTop: number, padTop: number) =>
         getViewportForBounds(
           { x: x0, y: yTop, width: x1 - x0, height: y1 - yTop },
           width,
-          height,
+          // The strip is RESERVED, not merely padded: a top padding the fit
+          // then centres under still leaves the last row below the canvas.
+          Math.max(1, height - padTop),
           minZoom,
           opts.maxZoom ?? maxZoom,
-          { top: `${padTop}px`, x: 0.15, bottom: 0.15 },
+          { top: 0, x: 0.15, bottom: 0.15 },
         );
       // Top-aligned, not centred in what the width leaves: the first row's headers must land in the strip.
       let viewport = fitTo(y0, top);
@@ -353,6 +357,15 @@ function DiagramCanvasInner(): JSX.Element {
         // The strip carries the top row's headers, over its first COLUMN_STRIP_H px: the boxes begin below that, not under a header.
         viewport = fitTo(boxes.y, top + COLUMN_STRIP_H);
         y = top + COLUMN_STRIP_H - boxes.y * viewport.zoom;
+      }
+      // The bottom tabs float over the canvas. Reserve their height explicitly:
+      // a fit that stops at the canvas edge leaves a lower row under the tabs.
+      const reserve = 26;
+      const room = Math.max(1, height - top - reserve);
+      const maxFitZoom = Math.max(minZoom, room / Math.max(1, y1 - y0));
+      if (viewport.zoom > maxFitZoom) {
+        viewport = { ...viewport, zoom: maxFitZoom };
+        y = top - y0 * maxFitZoom;
       }
       return rf.setViewport({ ...viewport, y }, { duration: opts.duration });
     },
@@ -434,7 +447,7 @@ function DiagramCanvasInner(): JSX.Element {
     // scoping changes it before the rebuild finishes, and reacting then marked
     // the OLD drawing as the scoped one, so the real one was never fitted.
     const scope = useAppStore.getState().diagramRootId;
-    const identity = `${diagram.viewKind}|${scope ?? ''}|${diagram.nodes.length > 0}`;
+    const identity = `${diagram.viewKind}|${scope ?? ''}|${diagram.nodes.length > 0}|${diagram.columns?.length ?? 0}`;
     if (fittedIdentity.current !== identity) {
       fittedIdentity.current = identity;
       pendingFit.current = rfNodes.map((n) => n.id);
