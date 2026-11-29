@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6409 total — 6409 passed, 0 failed, 0 skipped
+- **Tests:** 6411 total — 6411 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -89,7 +89,7 @@
 | test/unit/drive.test.ts | 179 | 0 | 0 |
 | test/unit/duplicate.test.ts | 6 | 0 | 0 |
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
-| test/unit/fmi-export.test.ts | 28 | 0 | 0 |
+| test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
@@ -184,7 +184,7 @@
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |
 | test/unit/text.rehome.test.ts | 17 | 0 | 0 |
 | test/unit/text.resolution.test.ts | 26 | 0 | 0 |
-| test/unit/text.roundtrip.test.ts | 251 | 0 | 0 |
+| test/unit/text.roundtrip.test.ts | 252 | 0 | 0 |
 | test/unit/text.save-end-names.test.ts | 14 | 0 | 0 |
 | test/unit/text.spec-7-18.test.ts | 18 | 0 | 0 |
 | test/unit/text.state-forms.test.ts | 16 | 0 | 0 |
