@@ -1932,10 +1932,16 @@ and §21.4–21.11.
       link through the SMT engine and link degradation fed to the fault tree; across: units and
       quantity kinds along flows and bindings. Done: assume–guarantee composition of requirement
       contracts across a `bind` or item flow, opt-in as `contracts --compose` (discharged / refuted /
-      open / undecided). Still open: contracts on interface definitions (not on the satisfying
-      parts), a bare `connect` read as an equality under `--connections-as-equalities`, a
-      requirement with no `satisfy`, per-instance clauses of one requirement on several parts
-      sharing a bind, and a `--compose` verdict in the exit code or the app's Contracts view.
+      open / undecided); and `links --budget`, which reads an explicit
+      `@SysproseVerification::LinkBudget` carrier on the link (`capacity`, `unit`) and on each carried
+      exchange (`demand`, its unit defaulting to the link's) and judges `sum(demands) > capacity` as a
+      QF_LRA script through Z3 — sat refutes, unsat proves, and a missing carrier, unit, dimension or
+      non-literal name is undecided, never zero. Still open: link degradation fed to the fault tree,
+      symbolic terms beyond a named literal, a configuration-varying budget, contracts on interface
+      definitions (not on the satisfying parts), a bare `connect` read as an equality under
+      `--connections-as-equalities`, a requirement with no `satisfy`, per-instance clauses of one
+      requirement on several parts sharing a bind, and a `--compose` verdict in the exit code or the
+      app's Contracts view.
 
 
 - [ ] **Liveness (`existence`, `response`) is decided only over a whole graph with no completion
