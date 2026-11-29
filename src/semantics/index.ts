@@ -202,6 +202,24 @@ export {
   type Prefix,
 } from './units';
 export {
+  LINK_BUDGET_FORGIVABLE_CODES,
+  LINK_BUDGET_QUALIFIED_CARRIER,
+  LINK_BUDGET_SHORT_CARRIER,
+  LinkBudgetOptionError,
+  linkBudgetLines,
+  linkBudgetReport,
+  linkBudgetScript,
+  validateLinkBudgetOptions,
+  type LinkBudgetCheck,
+  type LinkBudgetDemand,
+  type LinkBudgetOptions,
+  type LinkBudgetReport,
+  type LinkBudgetRow,
+  type LinkBudgetSolver,
+  type LinkBudgetVerdict,
+  type LinkBudgetVerdictCounts,
+} from './link-budgets';
+export {
   STATEMENT_KINDS,
   STATEMENT_KIND_PACKAGE,
   STATEMENT_KIND_DEFINITIONS,

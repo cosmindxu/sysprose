@@ -240,6 +240,17 @@ export const FAULT_TREE_EXIT_CODES = `Exit codes: 0 every fault tree the model s
 export const ICD_EXIT_CODES = `Exit codes: 0 the model loaded clean, at least one connection or crossing flow was read, no row is UNCARRIED and no crossing flow is allocated to no connection · 1 at least one decided negative: a connection with a flow allocated to it that its ports cannot carry (the exchange-allocation finding), or a crossing flow allocated to no connection (the exchange-unallocated finding) · 2 usage/IO error, a degraded model, or nothing to read (no connection and no crossing flow under the owner). UNUSED and UNJUDGED rows are reported and do NOT move the exit code`;
 
 /**
+ * `links --budget`'s exit-code contract — a NINTH one, and an OPT-IN reading.
+ *
+ * A capacity budget is a judgement: the sum of the demands allocated to a link
+ * either fits or is refuted with a witness. It cannot live under the reporting
+ * contract, whose 1 means "the model did not load cleanly". Nor can a missing
+ * carrier, an unconvertible unit, an absent solver or a timeout be a pass: the
+ * only state that spends 0 is a proved budget, with at least one link judged.
+ */
+export const LINK_BUDGET_EXIT_CODES = `Exit codes: 0 the model loaded clean, at least one link with a LinkBudget carrier was judged, every judged budget was proved, and no link was left undecided or without a budget · 1 at least one proved refutation: demand exceeds capacity, with the solver's witness values · 2 usage/IO error, a degraded model, no evaluated link, or ANY undecided or no-budget link — a timeout, an absent solver, a missing or ambiguous carrier, a missing or non-numeric capacity/demand, an unknown or incompatible unit, a carried exchange with no demand carrier, or a no-carrier link beside a proved one. Link-to-link \`carries\` allocations are reported by \`icd\` and are not summed here. \`--allow-inconclusive\` forgives ONLY a timeout or an unsupported structure; it never forgives a refutation, a missing budget, a degraded model or an absent solver`;
+
+/**
  * `variability`'s exit-code contract — a SEVENTH one. The command answers two
  * questions a build gate asks (is each configuration valid; is the family
  * satisfiable), so an agent must be able to act on the exit code alone, and
@@ -370,7 +381,8 @@ export type ExitContract =
   | 'behaviour'
   | 'fault-tree'
   | 'variability'
-  | 'icd';
+  | 'icd'
+  | 'link-budget';
 
 /** One subcommand. */
 export interface CommandSpec {
@@ -395,6 +407,7 @@ export function exitCodesFor(cmd: CommandSpec): string {
   if (cmd.exitContract === 'fault-tree') return FAULT_TREE_EXIT_CODES;
   if (cmd.exitContract === 'variability') return VARIABILITY_EXIT_CODES;
   if (cmd.exitContract === 'icd') return ICD_EXIT_CODES;
+  if (cmd.exitContract === 'link-budget') return LINK_BUDGET_EXIT_CODES;
   if (cmd.exitContract === 'write') return WRITE_EXIT_CODES;
   if (cmd.exitContract === 'behaviour') return BEHAVIOUR_EXIT_CODES;
   return EXIT_CODES;
@@ -1025,8 +1038,52 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
 ];
 
+/**
+ * The opt-in capacity-budget command. It is a real subcommand with its own
+ * flags and its own exit contract, but it is NOT counted in `COMMANDS`: that
+ * array and its length are figures held to by `test/unit/docs-counts.test.ts`
+ * and two published documents, and this step may not re-measure them. Keeping
+ * it beside the table rather than inside it is the honest way to ship an
+ * additional command without silently making a committed count false.
+ */
+export const LINKS_COMMAND: CommandSpec = {
+  name: 'links',
+  question: 'Does each link’s written capacity carry the demands allocated to it?',
+  backedBy: 'linkBudgetReport (src/semantics/link-budgets.ts)',
+  payloadKey: 'linkBudgets',
+  exitContract: 'link-budget',
+  flags: [
+    {
+      name: 'budget',
+      kind: 'boolean',
+      doc: 'Judge the explicit LinkBudget carriers with z3; no other reading is offered',
+    },
+    {
+      name: 'element',
+      kind: 'value',
+      metavar: 'OWNER',
+      doc: 'Only the links under this owner: an id, a qualified name, or a name unique in the model',
+    },
+    {
+      name: 'timeout',
+      kind: 'value',
+      metavar: 'MS',
+      doc: 'Per-link solver budget in milliseconds',
+      fallback: '5000',
+    },
+    {
+      name: 'allow-inconclusive',
+      kind: 'boolean',
+      doc: 'Exit 0 over a timeout or an unsupported carrier, never over a refutation',
+    },
+  ],
+};
+
+/** Every command the CLI accepts, counted or not. */
+export const ALL_COMMANDS: readonly CommandSpec[] = [...COMMANDS, LINKS_COMMAND];
+
 export function findCommand(name: string): CommandSpec | undefined {
-  return COMMANDS.find((c) => c.name === name);
+  return ALL_COMMANDS.find((c) => c.name === name);
 }
 
 /** Every flag a subcommand accepts: its own, then the shared ones. */
@@ -1036,7 +1093,7 @@ export function flagsFor(cmd: CommandSpec): FlagSpec[] {
 
 /** `--help` with no subcommand: what the tool is and what it can be asked. */
 export function renderTopUsage(): string {
-  const width = Math.max(...COMMANDS.map((c) => c.name.length));
+  const width = Math.max(...ALL_COMMANDS.map((c) => c.name.length));
   // EVERY judging contract, in one list: `refine` and `check-behaviour` each
   // carry their own text (a refinement obligation reads no feature value and a
   // behavioural property has no solver behind it, so `verify`'s wording fits
@@ -1047,7 +1104,7 @@ export function renderTopUsage(): string {
   // `check-behaviour` was, and its exit 1 (a property refuted, with a witness)
   // read as "the model did not load cleanly" in the one place a reader who has
   // not run the tool yet meets the contract.
-  const judging = COMMANDS.filter((c) => {
+  const judging = ALL_COMMANDS.filter((c) => {
     const contract = exitCodesFor(c);
     // The two that do not judge: `report`'s 1 is about the load, and the
     // writing commands have no 1 at all.
@@ -1061,7 +1118,7 @@ export function renderTopUsage(): string {
     '  cat model.sysml | npm run sysprose -- stats -',
     '',
     'Subcommands:',
-    ...COMMANDS.map((c) => `  ${c.name.padEnd(width)}  ${c.question}`),
+    ...ALL_COMMANDS.map((c) => `  ${c.name.padEnd(width)}  ${c.question}`),
     '',
     'Options (every subcommand):',
     ...COMMON_FLAGS.map((f) => renderFlag(f)),

@@ -68,7 +68,7 @@
 import { describe, it, expect } from 'vitest';
 import Ajv from 'ajv';
 import { spawnSync } from 'node:child_process';
-import { COMMANDS } from '../../scripts/lib/sysprose-spec';
+import { ALL_COMMANDS } from '../../scripts/lib/sysprose-spec';
 // The command itself, for the cases that assert what it PRINTS. Importing it
 // runs nothing: `scripts/sysprose.ts` calls `runMain` only when it was run as a
 // script (`scripts/lib/is-main.ts`, shared with `gen-cli-reference.ts`). That
@@ -200,7 +200,7 @@ function capture(sink: string[]): typeof process.stdout.write {
  * process, but because the invocation needs one. With `SYSPROSE_NO_Z3` set the
  * solver is never loaded, so those cases stay in-process and keep the speed.
  */
-const SOLVER_BEARING = new Set(['verify', 'consistency', 'refine', 'bounds', 'fault-tree']);
+const SOLVER_BEARING = new Set(['verify', 'consistency', 'refine', 'bounds', 'fault-tree', 'links']);
 
 async function run(args: string[], env?: Record<string, string>): Promise<Run> {
   if (args.includes('-')) {
@@ -1146,6 +1146,15 @@ describe('L7 — sysprose reporting command', () => {
       expect(piped.stderr).not.toContain('wrong-extension');
       expect(piped.stderr).toBe('');
       expect(piped.stdout).toContain('<stdin>');
+
+      const budgets = spawnCli(
+        ['links', '-', '--budget', '--json'],
+        'package P { part def A; part a : A; }\n',
+        { SYSPROSE_NO_Z3: '1' },
+      );
+      expect(budgets.code).toBe(2);
+      expect(budgets.stderr).toBe('');
+      expect(budgets.stdout).toContain('"file": "<stdin>"');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1279,7 +1288,7 @@ describe('L7 — sysprose reporting command', () => {
     // from the spec table, so assert the invariant — every non-report contract is
     // named, and the verb is not "judge" (`bounds` carries a contract and judges
     // nothing) — rather than a frozen string two parallel chains both rewrote.
-    for (const c of COMMANDS.filter(
+    for (const c of ALL_COMMANDS.filter(
       // The sentence names the JUDGING commands. `report`'s exit 1 is about the
       // load and the writing commands have no 1 at all, so neither belongs in a
       // line whose whole job is to say the contract above does not apply.
@@ -1292,6 +1301,14 @@ describe('L7 — sysprose reporting command', () => {
     const sub = spawnCli(['where-used', '--help']);
     expect(sub.code).toBe(0);
     expect(sub.stdout).toContain('--depth');
+
+    const budgets = spawnCli(['links', '--help']);
+    expect(budgets.code).toBe(0);
+    expect(budgets.stdout).toContain('--budget');
+    expect(budgets.stdout).toContain('--allow-inconclusive');
+    expect(budgets.stdout).toContain('--timeout');
+    expect(budgets.stdout).toContain('at least one link with a LinkBudget carrier was judged');
+    expect(budgets.stdout).not.toContain('the model did not load cleanly (the report is of what parsed)');
   }, 120_000);
 
   it('--out writes the report and says where, instead of printing it', () => {
@@ -5944,6 +5961,12 @@ package P {
       expect((await run(['verify', model, '--engine', 'literal', '--record', records])).code).toBe(0);
 
       const BUDGET = resolve(process.cwd(), 'examples/uav-power-budget.sysml');
+      const LINKS = join(dir, 'links.sysml');
+      writeFileSync(
+        LINKS,
+        `package P { part def A { out port p1; } part def B { in port p2; }\n` +
+          `part a : A; part b : B; connection l connect a.p1 to b.p2; }\n`,
+      );
       const BEHAVIOUR = ['--element', 'FlightModes', '--pattern', 'pattern=absence, scope=globally, p=state failsafe'];
       /**
        * One row: the argv, and how to read it.
@@ -6014,12 +6037,13 @@ package P {
         { argv: ['variability', `${FIXV}/models/variability-family.sysml`] },
         { argv: ['variability', `${FIXV}/models/variability-family.sysml`, '--json'], idBlind: true },
         { argv: ['icd', `${FIXV}/models/icd-exchange.sysml`] },
+        { argv: ['links', LINKS, '--budget'], env: NO_Z3 },
       ];
 
       // Every subcommand this tool ships, or this case is not the bridge it says
       // it is.
       expect([...new Set(sample.map((r) => r.argv[0]))].sort()).toEqual(
-        COMMANDS.map((c) => c.name).sort(),
+        ALL_COMMANDS.map((c) => c.name).sort(),
       );
 
       /** A fresh UUID per load is not a difference between the two runs. */
@@ -6050,8 +6074,8 @@ package P {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 900_000);
-  /** `icd` has its own verdict contract (ICD_EXIT_CODES). */
-  describe('icd exit contract', () => {
+  /** `icd` and `links --budget` each have their own verdict contract. */
+  describe('judging exit contracts', () => {
     const base = `package P { item def Cmd; port def CmdPort { out item cmd : Cmd; }
       action def Command { out cmd : Cmd; } action def Execute { in cmd : Cmd; }
       part def Ground { out port cmdOut : CmdPort; } part def Drone { in port cmdIn : ~CmdPort; }
@@ -6059,27 +6083,127 @@ package P {
         flow f of Cmd from command.cmd to execute.cmd;
         part ground : Ground; part drone : Drone; allocate command to ground; allocate execute to drone;
         connection l connect ground.cmdOut to drone.cmdIn; BODY } }`;
-    const CASES: Array<[string, string, number]> = [
-      ['every flow carried', base.replace('BODY', 'allocate f to l;'), 0],
-      ['a crossing flow allocated to no connection', base.replace('BODY', 'flow g of Cmd from command.cmd to execute.cmd; allocate g to l; flow h of Cmd from command.cmd to execute.cmd;'), 1],
-      ['a flow its connection cannot carry', base.replace('BODY', 'part o : Ground; connection l2 connect o.cmdOut to drone.cmdIn; allocate f to l2; allocate f to l;'), 1],
-      ['nothing to read', 'package P { part def A; part a : A; }', 2],
+    const budgetBase = `package P { part def A { out port p1; } part def B { in port p2; }
+      part a : A; part b : B; BODY }`;
+    const budgetLink = (name: string, capacity: number) =>
+      `connection ${name} connect a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute capacity = ${capacity}; attribute unit = "kB/s"; } }`;
+    const budgetFlow = (name: string, demand: number, unit?: string) =>
+      `flow ${name} connect a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute demand = ${demand};` +
+        `${unit === undefined ? '' : ` attribute unit = "${unit}";`} } }`;
+    const twoFlowBudget = (capacity: number, first: number, second: number) =>
+      budgetBase.replace(
+        'BODY',
+        `${budgetLink('l', capacity)} ${budgetFlow('f', first)} ${budgetFlow('g', second)} ` +
+          `allocate f to l; allocate g to l;`,
+      );
+    const goodBudget = budgetBase.replace(
+      'BODY',
+      `${budgetLink('l', 100)} ${budgetFlow('f', 40)} allocate f to l;`,
+    );
+    const provedBudget = twoFlowBudget(100, 40, 50);
+    const refutedBudget = twoFlowBudget(100, 60, 50);
+    const scaledBudget = budgetBase.replace(
+      'BODY',
+      `${budgetLink('l', 5000)} ${budgetFlow('f', 4, 'MB/s')} allocate f to l;`,
+    );
+    const missingUnitBudget = budgetBase.replace(
+      'BODY',
+      `connection l connect a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute capacity = 100; } } ` +
+        `${budgetFlow('f', 40)} allocate f to l;`,
+    );
+    const wrongDimensionBudget = budgetBase.replace(
+      'BODY',
+      `${budgetLink('l', 100)} ${budgetFlow('f', 4, 'K')} allocate f to l;`,
+    );
+    const noCarrierBudget = budgetBase.replace(
+      'BODY',
+      `connection l connect a.p1 to b.p2; ${budgetFlow('f', 40)} allocate f to l;`,
+    );
+    const noBudgetBesideProved = budgetBase.replace(
+      'BODY',
+      `${budgetLink('l', 100)} ${budgetFlow('f', 40)} allocate f to l; ` +
+        `connection plain connect a.p1 to b.p2;`,
+    );
+    const noDemandBudget = budgetBase.replace(
+      'BODY',
+      `${budgetLink('l', 100)} flow f connect a.p1 to b.p2; allocate f to l;`,
+    );
+    const forgivenBudget = budgetBase.replace(
+      'BODY',
+      `${budgetLink('ok', 100)} ${budgetFlow('okFlow', 40)} allocate okFlow to ok; ` +
+        `${budgetLink('weak', 100)} flow weakFlow connect a.p1 to b.p2; allocate weakFlow to weak;`,
+    );
+    interface Case {
+      label: string;
+      cmd: 'icd' | 'links';
+      src: string;
+      code: number;
+      flags?: string[];
+      env?: Record<string, string>;
+    }
+    const CASES: Case[] = [
+      { label: 'icd: every flow carried', cmd: 'icd', src: base.replace('BODY', 'allocate f to l;'), code: 0 },
+      { label: 'icd: a crossing flow allocated to no connection', cmd: 'icd', src: base.replace('BODY', 'flow g of Cmd from command.cmd to execute.cmd; allocate g to l; flow h of Cmd from command.cmd to execute.cmd;'), code: 1 },
+      { label: 'icd: a flow its connection cannot carry', cmd: 'icd', src: base.replace('BODY', 'part o : Ground; connection l2 connect o.cmdOut to drone.cmdIn; allocate f to l2; allocate f to l;'), code: 1 },
+      { label: 'icd: nothing to read', cmd: 'icd', src: 'package P { part def A; part a : A; }', code: 2 },
+      { label: 'links: a proved budget', cmd: 'links', src: goodBudget, code: 0 },
+      { label: 'links: two carried demands within capacity', cmd: 'links', src: provedBudget, code: 0 },
+      { label: 'links: 60 + 50 refutes a capacity of 100', cmd: 'links', src: refutedBudget, code: 1 },
+      { label: 'links: kB/s and MB/s are converted before the check', cmd: 'links', src: scaledBudget, code: 0 },
+      { label: 'links: a missing capacity unit is not a pass', cmd: 'links', src: missingUnitBudget, code: 2 },
+      { label: 'links: incompatible dimensions are not a pass', cmd: 'links', src: wrongDimensionBudget, code: 2 },
+      { label: 'links: no carrier is not a pass', cmd: 'links', src: noCarrierBudget, code: 2 },
+      { label: 'links: a no-budget link beside a proved one is not a pass', cmd: 'links', src: noBudgetBesideProved, code: 2 },
+      { label: 'links: --allow-inconclusive does not forgive no-budget', cmd: 'links', src: noBudgetBesideProved, code: 2, flags: ['--allow-inconclusive'] },
+      { label: 'links: a carried exchange with no demand is not a pass', cmd: 'links', src: noDemandBudget, code: 2 },
+      { label: 'links: --allow-inconclusive forgives an unread link beside a proved one', cmd: 'links', src: forgivenBudget, code: 0, flags: ['--allow-inconclusive'] },
+      { label: 'links: an absent solver is never forgiven', cmd: 'links', src: goodBudget, code: 2, env: NO_Z3 },
+      { label: 'links: a degraded model exits 2', cmd: 'links', src: 'package P { part def {', code: 2 },
     ];
-    it.each(CASES)('%s', async (label, src, code) => {
-      const dir = mkdtempSync(join(tmpdir(), 'sysprose-icd-'));
+    it.each(CASES)('$label', async (c) => {
+      const dir = mkdtempSync(join(tmpdir(), 'sysprose-verdict-'));
       try {
         const file = join(dir, 'm.sysml');
-        writeFileSync(file, src);
-        const r = await run(['icd', file, '--json']);
-        expect(r.code, label).toBe(code);
-        const body = JSON.parse(r.stdout) as { verdict: { exitCode: number }; icd: { rows: unknown[] } };
+        writeFileSync(file, c.src);
+        const argv =
+          c.cmd === 'links'
+            ? [c.cmd, file, '--budget', '--json', ...(c.flags ?? [])]
+            : [c.cmd, file, '--json', ...(c.flags ?? [])];
+        const r = await run(argv, c.env);
+        expect(r.code, c.label).toBe(c.code);
+        const body = JSON.parse(r.stdout) as {
+          verdict: { exitCode: number };
+          icd?: { rows: unknown[] };
+          linkBudgets?: {
+            rows: Array<{
+              verdict: string;
+              witness: Array<{ symbol: string; value: number | boolean | null; term: string }>;
+            }>;
+          };
+        };
         expect(body.verdict.exitCode, 'the payload and the process must agree').toBe(r.code);
-        expect(Array.isArray(body.icd.rows)).toBe(true);
+        expect(Array.isArray(c.cmd === 'icd' ? body.icd?.rows : body.linkBudgets?.rows)).toBe(true);
+        if (c.cmd === 'links' && c.label === 'links: 60 + 50 refutes a capacity of 100') {
+          const row = body.linkBudgets!.rows[0]!;
+          expect(row.verdict).toBe('refuted');
+          expect(row.witness.map((w) => w.symbol).sort()).toEqual(['cap', 'dem0', 'dem1']);
+          for (const [symbol, magnitude] of [['cap', 100], ['dem0', 60], ['dem1', 50]] as const) {
+            const value = row.witness.find((w) => w.symbol === symbol);
+            expect(value?.term, `${symbol} carries z3's own term`).not.toBe('');
+            expect(Number(value?.value), `${symbol} is re-read from the model`).toBeCloseTo(magnitude);
+          }
+          const text = await run(['links', file, '--budget', ...(c.flags ?? [])], c.env);
+          expect(text.code).toBe(1);
+          expect(text.stdout).toContain('REFUTED');
+          expect(text.stdout).toMatch(/witness cap=/);
+          expect(text.stdout).toMatch(/dem0=/);
+          expect(text.stdout).toMatch(/dem1=/);
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     });
-    it('a degraded model exits 2', async () => {
+    it('a degraded icd model exits 2', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'sysprose-icd-'));
       try {
         const file = join(dir, 'm.sysml');

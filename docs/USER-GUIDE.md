@@ -971,6 +971,7 @@ may legitimately differ, and the difference is spelled out under the table.
 | Are the requirements covered? | **Requirements** view | `npm run sysprose -- requirements model.sysml` |
 | What satisfies / allocates what? | **Allocation** view † | `npm run sysprose -- trace model.sysml --relation satisfy` |
 | Which ports are wired? | **Interconnection** view † | `npm run sysprose -- connectivity model.sysml` |
+| Does a link’s written capacity carry its allocated demands? | — | `npm run sysprose -- links model.sysml --budget` |
 | What breaks if I change this? | Properties → *Used by* † | `npm run sysprose -- where-used model.sysml --element X` |
 | What did I declare and never use? | Palette → Checks → **Unconnected definitions** → **Run** (`palette-check-run`) | `npm run sysprose -- orphans model.sysml` |
 | What guidance applies to this element? | — | `npm run sysprose -- prompts model.sysml --element X` |
@@ -5022,6 +5023,27 @@ degraded model or when there is nothing to read; `UNUSED` and `UNJUDGED` do not 
 `src/semantics/icd.ts` has the profile. In the app, the Interconnection view draws each
 connection in its ICD colour (green `CONSISTENT`, red `UNCARRIED`, dotted amber `UNUSED`; `UNJUDGED`
 keeps the plain line) and hovering it lists the allocated flows with their item and direction.
+
+### Physical capacity: `sysprose links --budget`
+
+`npm run sysprose -- links model.sysml --budget [--element OWNER] [--timeout MS]
+[--allow-inconclusive] [--json]` is an OPT-IN judgement over the physical links an
+ICD reads. It does not change `icd`, `verify`, `refine` or any app view. A link
+carries `@SysproseVerification::LinkBudget { attribute capacity = N; attribute
+unit = "U"; }`; each exchange allocated to that link carries the same annotation
+with `demand` and, if its unit differs, its own `unit`. A written name instead of
+a number names a direct numeric feature of the holder, one level deep. There is
+no inferred bandwidth and no assumed zero demand: a link with no budget, or a
+carried exchange with no demand, is not a pass.
+
+Each judged link spends exit **0** only when z3 proves the written demands fit
+the written capacity; **1** means a refutation with witness values, and **2**
+means a degraded model, usage/IO error, no evaluated link, or any undecided link
+(a timeout, absent solver, missing carrier, unknown unit, incompatible
+dimension). `--allow-inconclusive` forgives only a timeout or an unsupported
+carrier, never a refutation or a missing budget. `--json` publishes rows under
+`linkBudgets` and the counts and exit code under top-level `verdict`. The full
+contract and flag list are in [`CLI-REFERENCE.md`](CLI-REFERENCE.md).
 
 ### Variability: which configurations a family admits
 

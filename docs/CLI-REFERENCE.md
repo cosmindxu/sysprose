@@ -25,7 +25,7 @@ npm run sysprose -- --help                 # the subcommand list
 npm run sysprose -- <subcommand> --help    # the flags of one subcommand
 ```
 
-**The exit-code contract is per subcommand, and there are 9 of them.** Most
+**The exit-code contract is per subcommand, and there are 10 of them.** Most
 subcommands *report*: `stats`, `elements`, `requirements`, `trace`, `connectivity`, `where-used`, `orphans`, `prompts`, `contracts`, `obligations`, `property-draft`, `property-check`, `evidence-status`, `reach` — for those,
 0 clean · 1 the model did not load cleanly (the report is of what parsed) · 2 usage/IO error. `verify` and `consistency`
 *judge*, and their 1 means a **decided negative** — an
@@ -50,8 +50,10 @@ failure: 0 every fault tree the model states was enumerated to its order bound a
 because a violated configuration must not exit 0 under the reporting contract and an
 undecided one must not exit like a verdict: 0 the model loaded clean, every configuration HOLDS its selection constraints, every family has at least one valid configuration, and nothing was refused ('not read' or 'not established') · 1 at least one decided negative: an INVALID selection, a VIOLATED selection constraint, a connection that breaks in a configuration (a variant's redefined port no longer conforms to what a connector joins it to), or a VOID family (no valid configuration), which outranks a 2 · 2 usage/IO error, a degraded model, a model with no variation point this command reads, or ANY undecided result — a PARTIAL configuration, a selection or constraint refused as 'not read', an owner not read, a variation with no variants, a HOLDS only over the constraints read, or a family past the enumeration cap ('not established'). A dead variant or a false-optional point is reported as a warning and does NOT move the exit code. There is no solver and no --free here.
 `icd` judges the *interfaces* and carries the eighth,
-because a flow no connection can carry must not exit 0 under the reporting contract: 0 the model loaded clean, at least one connection or crossing flow was read, no row is UNCARRIED and no crossing flow is allocated to no connection · 1 at least one decided negative: a connection with a flow allocated to it that its ports cannot carry (the exchange-allocation finding), or a crossing flow allocated to no connection (the exchange-unallocated finding) · 2 usage/IO error, a degraded model, or nothing to read (no connection and no crossing flow under the owner). UNUSED and UNJUDGED rows are reported and do NOT move the exit code. Each section below states its own
-contract in full, and every section states which of the 9 it obeys.
+because a flow no connection can carry must not exit 0 under the reporting contract: 0 the model loaded clean, at least one connection or crossing flow was read, no row is UNCARRIED and no crossing flow is allocated to no connection · 1 at least one decided negative: a connection with a flow allocated to it that its ports cannot carry (the exchange-allocation finding), or a crossing flow allocated to no connection (the exchange-unallocated finding) · 2 usage/IO error, a degraded model, or nothing to read (no connection and no crossing flow under the owner). UNUSED and UNJUDGED rows are reported and do NOT move the exit code.
+`links` judges *physical capacity* when asked and carries the ninth,
+because a written demand that exceeds capacity must not exit 0 under the reporting contract, and an unread budget must not exit like a verdict: 0 the model loaded clean, at least one link with a LinkBudget carrier was judged, every judged budget was proved, and no link was left undecided or without a budget · 1 at least one proved refutation: demand exceeds capacity, with the solver's witness values · 2 usage/IO error, a degraded model, no evaluated link, or ANY undecided or no-budget link — a timeout, an absent solver, a missing or ambiguous carrier, a missing or non-numeric capacity/demand, an unknown or incompatible unit, a carried exchange with no demand carrier, or a no-carrier link beside a proved one. Link-to-link `carries` allocations are reported by `icd` and are not summed here. `--allow-inconclusive` forgives ONLY a timeout or an unsupported structure; it never forgives a refutation, a missing budget, a degraded model or an absent solver. Each section below states its own
+contract in full, and every section states which of the 10 it obeys.
 
 Under the reporting contract, exit **1** is about the *model*, not the report:
 those subcommands report and do not judge, so finding four unused definitions is
@@ -99,6 +101,7 @@ rather than reporting on the first one.
 | [`check-behaviour`](#check-behaviour) | Does this behaviour pattern hold on every reachable configuration, and can this design reach the situation I name? | `behaviour` | judges |
 | [`variability`](#variability) | Which configurations does this family admit, and does each configuration select validly? | `variability` | judges |
 | [`icd`](#icd) | For each connection: what do its ports carry each way, which functional exchanges are allocated to it, and which crossing flows are carried by none? | `icd` | judges |
+| [`links`](#links) | Does each link’s written capacity carry the demands allocated to it? | `linkBudgets` | judges |
 
 ### Options every subcommand takes
 
@@ -526,6 +529,25 @@ npm run sysprose -- icd <file.sysml|-> [options]
 Computed by `icdReport (src/semantics/icd.ts)`. With `--json` the answer is published under `icd`, beside `ok` and `file`.
 
 **Exit codes.** 0 the model loaded clean, at least one connection or crossing flow was read, no row is UNCARRIED and no crossing flow is allocated to no connection · 1 at least one decided negative: a connection with a flow allocated to it that its ports cannot carry (the exchange-allocation finding), or a crossing flow allocated to no connection (the exchange-unallocated finding) · 2 usage/IO error, a degraded model, or nothing to read (no connection and no crossing flow under the owner). UNUSED and UNJUDGED rows are reported and do NOT move the exit code.
+
+### `links`
+
+**Does each link’s written capacity carry the demands allocated to it?**
+
+```bash
+npm run sysprose -- links <file.sysml|-> [options]
+```
+
+| Flag | What it does | Default |
+|---|---|---|
+| `--budget` | Judge the explicit LinkBudget carriers with z3; no other reading is offered | — |
+| `--element OWNER` | Only the links under this owner: an id, a qualified name, or a name unique in the model | — |
+| `--timeout MS` | Per-link solver budget in milliseconds | `5000` |
+| `--allow-inconclusive` | Exit 0 over a timeout or an unsupported carrier, never over a refutation | — |
+
+Computed by `linkBudgetReport (src/semantics/link-budgets.ts)`. With `--json` the answer is published under `linkBudgets`, beside `ok` and `file`.
+
+**Exit codes.** 0 the model loaded clean, at least one link with a LinkBudget carrier was judged, every judged budget was proved, and no link was left undecided or without a budget · 1 at least one proved refutation: demand exceeds capacity, with the solver's witness values · 2 usage/IO error, a degraded model, no evaluated link, or ANY undecided or no-budget link — a timeout, an absent solver, a missing or ambiguous carrier, a missing or non-numeric capacity/demand, an unknown or incompatible unit, a carried exchange with no demand carrier, or a no-carrier link beside a proved one. Link-to-link `carries` allocations are reported by `icd` and are not summed here. `--allow-inconclusive` forgives ONLY a timeout or an unsupported structure; it never forgives a refutation, a missing budget, a degraded model or an absent solver.
 
 ### `trace` relationship presets
 

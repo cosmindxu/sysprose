@@ -194,6 +194,13 @@ import {
 // Deep imports rather than `../src/diagram/index`: the diagram barrel pulls the
 // layout engine in with it, and neither of these two builders needs it.
 import { icdLines, icdReport, type IcdReport } from '../src/semantics/icd';
+import {
+  linkBudgetLines,
+  linkBudgetReport,
+  validateLinkBudgetOptions,
+  type LinkBudgetReport,
+  type LinkBudgetVerdictCounts,
+} from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
@@ -203,7 +210,7 @@ import { flagGiven, flagValue, isArgError, parseArgs, type ParsedArgs } from './
 import { runMain } from './lib/exit';
 import { isMainModule } from './lib/is-main';
 import {
-  COMMANDS,
+  ALL_COMMANDS,
   DEFAULT_MAX_CONFIGS,
   STATEMENT_KIND_FLAG_VALUES,
   TRACE_PRESETS,
@@ -301,6 +308,8 @@ interface Report {
   variability?: VariabilityReport;
   /** The run of `icd`, which judges the interfaces (ICD_EXIT_CODES). */
   icd?: IcdReport;
+  /** The run of `links --budget`, which judges physical capacity (LINK_BUDGET_EXIT_CODES). */
+  linkBudgets?: LinkBudgetReport;
 }
 
 /** The four figures the verify exit contract is computed from, and the answer. */
@@ -509,6 +518,14 @@ interface VariabilityVerdict extends VariabilityVerdictCounts {
 /** The exit code of a variability run, degradation included (the rule of {@link judge}). */
 function judgeVariability(report: VariabilityReport, degraded: boolean): VariabilityVerdict {
   return { ...report.verdict, exitCode: degraded ? 2 : report.exitCode };
+}
+
+/** The verdict block of `links --budget`: its counts and the exit code. */
+type LinkBudgetVerdict = LinkBudgetVerdictCounts;
+
+/** A degraded load is never a capacity verdict, whatever the solver answered. */
+function judgeLinkBudget(report: LinkBudgetReport, degraded: boolean): LinkBudgetVerdict {
+  return { ...report.verdict, exitCode: degraded ? 2 : report.verdict.exitCode };
 }
 
 /* ────────────────────────────── small helpers ───────────────────────────── */
@@ -3735,6 +3752,25 @@ async function buildReport(
       return reportReach(model, name, args);
     case 'check-behaviour':
       return reportCheckBehaviour(model, name, args);
+    case 'links': {
+      if (!flagGiven(args, 'budget')) {
+        throw new UsageError('`links` needs --budget: this opt-in command has no other reading', true);
+      }
+      const ref = flagValue(args, 'element');
+      const rawTimeout = flagValue(args, 'timeout');
+      const timeoutMs = rawTimeout === undefined ? undefined : Number(rawTimeout);
+      try {
+        validateLinkBudgetOptions({ timeoutMs });
+      } catch (err) {
+        throw new UsageError(err instanceof Error ? err.message : String(err), true);
+      }
+      const r = await linkBudgetReport(model, {
+        ...(ref === undefined ? {} : { element: resolveElementRef(model, ref).id }),
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        allowInconclusive: flagGiven(args, 'allow-inconclusive'),
+      });
+      return { json: r, text: linkBudgetLines(r, name).join('\n'), linkBudgets: r };
+    }
     case 'icd': {
       const ref = flagValue(args, 'element');
       const r = icdReport(model, ref === undefined ? undefined : resolveElementRef(model, ref).id);
@@ -3830,6 +3866,20 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       behaviourElement(args);
       reachMaxConfigs(args);
       return;
+    case 'links': {
+      if (!flagGiven(args, 'budget')) {
+        throw new UsageError('`links` needs --budget: this opt-in command has no other reading', true);
+      }
+      const rawTimeout = flagValue(args, 'timeout');
+      if (rawTimeout !== undefined) {
+        try {
+          validateLinkBudgetOptions({ timeoutMs: Number(rawTimeout) });
+        } catch (err) {
+          throw new UsageError(err instanceof Error ? err.message : String(err), true);
+        }
+      }
+      return;
+    }
     default:
       return;
   }
@@ -3926,7 +3976,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const cmd = findCommand(argv[0]);
   if (!cmd) {
     process.stderr.write(
-      `sysprose: unknown subcommand: ${argv[0]} — one of ${COMMANDS.map((c) => c.name).join(', ')}\n\n${renderTopUsage()}\n`,
+      `sysprose: unknown subcommand: ${argv[0]} — one of ${ALL_COMMANDS.map((c) => c.name).join(', ')}\n\n${renderTopUsage()}\n`,
     );
     return 2;
   }
@@ -4027,6 +4077,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     | FaultTreeVerdict
     | VariabilityVerdict
     | IcdVerdict
+    | LinkBudgetVerdict
     | undefined = built.verify
     ? judge(built.verify, degraded)
     : built.consistency
@@ -4043,7 +4094,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
             ? judgeVariability(built.variability, degraded)
             : built.icd
               ? { ...built.icd.verdict, exitCode: degraded ? 2 : built.icd.verdict.exitCode }
-              : undefined;
+              : built.linkBudgets
+                ? judgeLinkBudget(built.linkBudgets, degraded)
+                : undefined;
 
   const body = flagGiven(parsed, 'json')
     ? JSON.stringify(

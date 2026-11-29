@@ -134,6 +134,29 @@ export type {
   VerifyOptions,
   VerifyReport,
 } from './verification';
+// The opt-in physical-capacity lane. Its report and types come through the
+// same barrel as the other judged readings, so an in-process caller can branch
+// on `verdict.exitCode` without reaching into the semantics layer.
+export {
+  LINK_BUDGET_FORGIVABLE_CODES,
+  LINK_BUDGET_QUALIFIED_CARRIER,
+  LINK_BUDGET_SHORT_CARRIER,
+  LinkBudgetOptionError,
+  linkBudgetLines,
+  linkBudgetReport,
+  linkBudgetScript,
+  validateLinkBudgetOptions,
+} from '../semantics';
+export type {
+  LinkBudgetCheck,
+  LinkBudgetDemand,
+  LinkBudgetOptions,
+  LinkBudgetReport,
+  LinkBudgetRow,
+  LinkBudgetSolver,
+  LinkBudgetVerdict,
+  LinkBudgetVerdictCounts,
+} from '../semantics';
 // Property authoring under gates (plan §3.3). The two halves of one loop — the
 // dictionary and template an agent writes a clause FROM, and the gates it is
 // judged by — so both come through the barrel, which the standing rule calls the

@@ -24,6 +24,7 @@ import {
 import { DEFAULT_MAX_CONFIGS as ENGINE_MAX_CONFIGS, PATTERNS, SCOPES } from '@api/index';
 import { renderCliReference } from '../../scripts/gen-cli-reference';
 import {
+  ALL_COMMANDS,
   BEHAVIOUR_EXIT_CODES,
   BOUNDS_EXIT_CODES,
   CHECK_EXIT_CODES,
@@ -35,6 +36,7 @@ import {
   EXIT_CODES,
   FAULT_TREE_EXIT_CODES,
   ICD_EXIT_CODES,
+  LINK_BUDGET_EXIT_CODES,
   VARIABILITY_EXIT_CODES,
   PATTERN_NAMES,
   REFINE_EXIT_CODES,
@@ -65,14 +67,14 @@ describe('the generated command reference', () => {
 
   it('gives every subcommand a section of its own', () => {
     const documented = new Set([...DOC.matchAll(/^### `([a-z-]+)`$/gm)].map((m) => m[1]));
-    const missing = COMMANDS.map((c) => c.name).filter((n) => !documented.has(n));
+    const missing = ALL_COMMANDS.map((c) => c.name).filter((n) => !documented.has(n));
     expect(missing, `subcommands with no section — run \`npm run commands\`:\n${missing.join('\n')}`)
       .toEqual([]);
   });
 
   it('documents every flag every subcommand accepts', () => {
     const missing: string[] = [];
-    for (const cmd of COMMANDS) {
+    for (const cmd of ALL_COMMANDS) {
       for (const f of flagsFor(cmd)) {
         // A shared flag is documented once, in the common table; an own flag is
         // documented in the subcommand's own table. Either way the reader of a
@@ -89,7 +91,7 @@ describe('the generated command reference', () => {
     // comparing against the escaped form would be comparing against the
     // renderer rather than against the spec.
     const plain = DOC.replace(/\\\|/g, '|').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
-    for (const cmd of COMMANDS) expect(plain, `${cmd.name}'s question`).toContain(cmd.question);
+    for (const cmd of ALL_COMMANDS) expect(plain, `${cmd.name}'s question`).toContain(cmd.question);
     for (const f of COMMON_FLAGS) expect(plain, `--${f.name}'s doc line`).toContain(f.doc);
   });
 
@@ -130,13 +132,14 @@ describe('the generated command reference', () => {
       'fault-tree': FAULT_TREE_EXIT_CODES,
       variability: VARIABILITY_EXIT_CODES,
       icd: ICD_EXIT_CODES,
+      'link-budget': LINK_BUDGET_EXIT_CODES,
     };
     expect(
-      COMMANDS.map((c) => c.exitContract).filter((v, i, a) => a.indexOf(v) === i).sort(),
+      ALL_COMMANDS.map((c) => c.exitContract).filter((v, i, a) => a.indexOf(v) === i).sort(),
       'the command table no longer declares every exit contract',
-    ).toEqual(['bounds', 'behaviour', 'fault-tree', 'icd', 'refine', 'report', 'variability', 'verify', 'write'].sort());
+    ).toEqual(['bounds', 'behaviour', 'fault-tree', 'icd', 'link-budget', 'refine', 'report', 'variability', 'verify', 'write'].sort());
 
-    for (const cmd of COMMANDS) {
+    for (const cmd of ALL_COMMANDS) {
       const section = sections.get(cmd.name);
       expect(section, `no section for \`${cmd.name}\``).toBeDefined();
       const body = (s: string) => s.replace('Exit codes: ', '');
@@ -327,7 +330,7 @@ describe('the generated command reference', () => {
     // contract cannot be added and quietly left out the same way.
     const usage = renderTopUsage();
     expect(usage).toContain(EXIT_CODES);
-    for (const cmd of COMMANDS) {
+    for (const cmd of ALL_COMMANDS) {
       const contract = exitCodesFor(cmd);
       // `report`'s 1 is about the load, and the writing commands have no 1.
       const judges = contract !== EXIT_CODES && contract !== WRITE_EXIT_CODES;

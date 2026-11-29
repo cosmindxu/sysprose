@@ -7,6 +7,13 @@ import { parseModel, resolveConnectorFeatureChains } from '@text/index';
 import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { icdReport } from '../../src/semantics/icd';
+import {
+  LINK_BUDGET_QUALIFIED_CARRIER,
+  linkBudgetReport,
+  linkBudgetScript,
+  validateLinkBudgetOptions,
+  LinkBudgetOptionError,
+} from '../../src/semantics/link-budgets';
 import type { Model } from '@core/index';
 
 async function bound(src: string): Promise<Model> {
@@ -84,5 +91,135 @@ describe('icd', () => {
     expect(r.rows.length).toBe(3);
     const none = icdReport(await bound('package P { part def A; part a : A; }'));
     expect(none.verdict.exitCode).toBe(2);
+  });
+});
+
+describe('link budgets', () => {
+  const BUDGET_PRELUDE = `
+    part def A { out port p1; }
+    part def B { in port p2; }
+    part a : A; part b : B;`;
+
+  async function budget(body: string, noZ3 = true) {
+    const prior = process.env.SYSPROSE_NO_Z3;
+    if (noZ3) process.env.SYSPROSE_NO_Z3 = '1';
+    try {
+      return await linkBudgetReport(await bound(`package P { ${BUDGET_PRELUDE} ${body} }`));
+    } finally {
+      if (prior === undefined) delete process.env.SYSPROSE_NO_Z3;
+      else process.env.SYSPROSE_NO_Z3 = prior;
+    }
+  }
+
+  it('reads literal and named quantities through the direct-child rule', async () => {
+    const r = await budget(`
+      connection l connect a.p1 to b.p2 {
+        attribute cap = 100 [kB/s];
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = cap; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        attribute d = 25 [kB/s];
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = d; }
+      }
+      allocate f to l;`);
+    expect(r.rows).toHaveLength(1);
+    const row = r.rows[0]!;
+    expect(row.link).toMatch(/::l$/);
+    expect(row.capacity).toBe(100);
+    expect(row.unit).toBe('kB/s');
+    expect(row.demands).toEqual([{ exchange: expect.stringMatching(/::f$/), value: 25, unit: 'kB/s' }]);
+    expect(row.sum).toBe(25);
+    expect(row.code).toBe('verification/tool-absent');
+    expect(r.verdict.exitCode).toBe(2);
+  });
+
+  it('converts demand units into the link unit and reads only attributed links', async () => {
+    const r = await budget(`
+      connection plain connect a.p1 to b.p2;
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 4 [MB/s]; }
+      }
+      allocate f to l;`);
+    expect(r.rows).toHaveLength(2);
+    const row = r.rows.find((x) => x.link.endsWith('::l'))!;
+    expect(row.capacity).toBe(100);
+    expect(row.demands).toEqual([{ exchange: expect.stringMatching(/::f$/), value: 4000, unit: 'MB/s' }]);
+    expect(row.sum).toBe(4000);
+    expect(r.rows.find((x) => x.link.endsWith('::plain'))!.verdict).toBe('no-budget');
+  });
+
+  it('refuses a bad timeout and writes the exact refutation check', () => {
+    expect(() => validateLinkBudgetOptions({ timeoutMs: 0 })).toThrow(LinkBudgetOptionError);
+    const script = linkBudgetScript(100, [40, 25]);
+    expect(script).toContain('(set-logic QF_LRA)');
+    expect(script).toContain('(assert (= cap 100.0))');
+    expect(script).toContain('(assert (= dem1 25.0))');
+    expect(script).toContain('(assert (> (+ dem0 dem1) cap))');
+    expect(script.trimEnd().endsWith('(exit)')).toBe(true);
+  });
+
+  it('never turns a missing carrier or an unallocated demand into a pass', async () => {
+    const r = await budget(`
+      connection plain connect a.p1 to b.p2;
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2;`);
+    const plain = r.rows.find((x) => x.link.endsWith('::plain'))!;
+    const attributed = r.rows.find((x) => x.link.endsWith('::l'))!;
+    expect(plain.verdict).toBe('no-budget');
+    expect(attributed.code).toBe('verification/unsupported-construct');
+    expect(attributed.detail).toContain('no-demand: no carried exchange');
+    expect(r.verdict.noBudget).toBe(1);
+    expect(r.verdict.exitCode).toBe(2);
+  });
+
+  it('refuses a missing unit, a dimension clash and a name that is not literal', async () => {
+    const missing = await budget(`
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 40; }
+      }
+      allocate f to l;`);
+    expect(missing.rows[0]!.detail).toContain('capacity has no carrier unit');
+    expect(missing.verdict.exitCode).toBe(2);
+
+    const clash = await budget(`
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 40; attribute unit = "K"; }
+      }
+      allocate f to l;`);
+    expect(clash.rows[0]!.detail).toContain('incompatible dimensions');
+    expect(clash.verdict.exitCode).toBe(2);
+
+    const named = await budget(`
+      connection l connect a.p1 to b.p2 {
+        attribute cap = "not-a-number";
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = cap; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 40; }
+      }
+      allocate f to l;`);
+    expect(named.rows[0]!.detail).toContain('cap: feature cap is not a literal number');
+    expect(named.verdict.exitCode).toBe(2);
+  });
+
+  it('never reads a magic attribute outside the carrier', async () => {
+    const r = await budget(`
+      connection l connect a.p1 to b.p2 { attribute bandwidth = 1000; }
+      flow f connect a.p1 to b.p2 { attribute demand = 40; }`);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]!.verdict).toBe('no-budget');
+    expect(r.rows[0]!.capacity).toBeNull();
+    expect(r.verdict.exitCode).toBe(2);
   });
 });
