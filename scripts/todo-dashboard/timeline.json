@@ -5672,6 +5672,38 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 30,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 269
+ },
+ {
+  "idx": 178,
+  "sha": "7c7024f",
+  "when": "2026-11-29T14:15:31+01:00",
+  "day": "2026-11-29",
+  "subject": "links --budget: docs counts, test summary and the action item",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 41,
    "POLISH": 33,
