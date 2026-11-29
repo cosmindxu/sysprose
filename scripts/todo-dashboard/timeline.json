@@ -5704,9 +5704,9 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 41,
-   "POLISH": 33,
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 30,
    "HELD": 2
   },
   "new": 0,
@@ -5726,5 +5726,37 @@
   },
   "cum_new": 347,
   "cum_closed": 269
+ },
+ {
+  "idx": 179,
+  "sha": "b43e3d6",
+  "when": "2026-11-29T21:32:08+01:00",
+  "day": "2026-11-29",
+  "subject": "Merge branch 'spec-keywordless' into hang-spec",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 41,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
  }
 ]
