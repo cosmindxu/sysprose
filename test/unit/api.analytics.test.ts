@@ -1409,8 +1409,8 @@ describe('analytics — the signature census', () => {
       // why §5's row says "internal parts WIRED to them" and this field means
       // it.
       userItemFlows: 1,
-      constraintParametersCountedAsPorts: 4,
-      importPorts: 5,
+      constraintParametersCountedAsPorts: 0,
+      importPorts: 1,
       exportPorts: 1,
       connectionsBetweenCountedPorts: 1,
       longestDirectedChain: {
@@ -1459,22 +1459,15 @@ describe('analytics — the signature census', () => {
     ]);
   });
 
-  it('labels a constraint parameter as a parameter rather than as a port', () => {
+  it('does not read a constraint parameter as a port (a keyword-less `in cap : T;` is a ReferenceUsage, SysML v2 8.2.2.6)', () => {
     const model = models.get('views-tour')!;
     const c = signatureCensus(model);
     const report = connectivityReport(model);
-    // 4 of the 6 "ports" on `views-tour` are `in cap` / `in p` constraint
-    // parameters, and all four ports the report calls unconnected are those
-    // parameters. A census that did not say so would publish a port inventory
-    // as a boundary.
-    expect(report.portCount).toBe(6);
-    expect(c.constraintParametersCountedAsPorts).toBe(4);
-    expect(report.unconnectedPorts.map((p) => p.qualifiedName)).toEqual([
-      'DroneDemo::EnduranceRule::cap',
-      'DroneDemo::EnduranceRule::p',
-      'DroneDemo::enduranceHolds::cap',
-      'DroneDemo::enduranceHolds::p',
-    ]);
+    // The four `in cap` / `in p` constraint parameters were once mapped to PortUsage and counted: 6 ports, all four
+    // unconnected ones parameters. They are reference features now; the two real ports stay.
+    expect(report.portCount).toBe(2);
+    expect(c.constraintParametersCountedAsPorts).toBe(0);
+    expect(report.unconnectedPorts.map((p) => p.qualifiedName)).toEqual([]);
   });
 
   it('names the connector kinds its own walk does not enumerate', () => {
@@ -1699,8 +1692,8 @@ describe('analytics — the signature census', () => {
       { fileName: 'vp.sysml' },
     );
     const c = signatureCensus(model as Model);
-    expect(connectivityReport(model as Model).portCount).toBe(1);
-    expect(c.constraintParametersCountedAsPorts).toBe(1);
+    expect(connectivityReport(model as Model).portCount).toBe(0);
+    expect(c.constraintParametersCountedAsPorts).toBe(0);
   });
 
   it('reads a directed feature a `port def` inherits rather than restates', async () => {

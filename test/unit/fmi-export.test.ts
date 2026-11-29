@@ -36,6 +36,15 @@ describe('fmiModelDescription — SysML block → FMI 3.0', () => {
     expect(md.variables.map((v) => v.valueReference).sort((a, b) => a - b)).toEqual([0, 1, 2]);
   });
 
+  it('exports a keyword-less directed feature (a ReferenceUsage, §8.2.2.6) with its causality', () => {
+    const { model: m } = parseModel('package K { part def Blk { in throttle : Real; out power : Real; } }');
+    const blk = m.all().find((e) => e.declaredName === 'Blk')!;
+    expect(m.children(blk.id).filter((c) => c.declaredName === 'throttle').map((c) => c.eClass)).toEqual(['ReferenceUsage']);
+    const byName = Object.fromEntries(fmiModelDescription(m, blk.id).variables.map((v) => [v.name, v]));
+    expect(byName.throttle?.causality).toBe('input');
+    expect(byName.power?.causality).toBe('output');
+  });
+
   it('emits a valid FMI 3.0 XML skeleton with CoSimulation, variables and structure', () => {
     const { m, blockId } = vehicleBlock();
     const md = fmiModelDescription(m, blockId);

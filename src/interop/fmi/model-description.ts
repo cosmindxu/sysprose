@@ -195,11 +195,19 @@ function variabilityOf(type: FmiType, causality: FmiVariable['causality']): FmiV
   return type === 'Float64' ? 'continuous' : 'discrete';
 }
 
-/** Interface features of a block: its direct Attribute/Port usages. */
+/**
+ * Interface features of a block: its direct Attribute/Port usages, and its directed reference features (a keyword-less
+ * `in x : Real;` is a ReferenceUsage with a direction, SysML v2 §8.2.2.6 DefaultReferenceUsage).
+ */
 function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
   return model
     .children(blockId)
-    .filter((c) => c.eClass === 'AttributeUsage' || c.eClass === 'PortUsage');
+    .filter(
+      (c) =>
+        c.eClass === 'AttributeUsage' ||
+        c.eClass === 'PortUsage' ||
+        (c.eClass === 'ReferenceUsage' && typeof c.attrs.direction === 'string' && c.attrs.isEnd !== true),
+    );
 }
 
 /**
