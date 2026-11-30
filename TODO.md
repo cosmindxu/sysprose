@@ -1919,8 +1919,8 @@ and §21.4–21.11.
 - [ ] **An interface table (ICD) and the Interconnection view — what is left.** Done: `sysprose icd` gives one row per
       connection with the ends, the port definition and `~`, the items each way and the status
       (src/semantics/icd.ts); the Interconnection overlay colours edges by that status and shows the flows on hover
-      (src/ui/icd-overlay.ts, test/unit/ui.icd-overlay.test.ts). Open: interface type, end names and `~` as edge LABELS on
-      the view (the overlay colours and hovers only); the functional/logical/physical exchange an interface belongs to is
+      (src/ui/icd-overlay.ts, test/unit/ui.icd-overlay.test.ts). Done: interface type, end names and `~` as edge LABELS on
+      the view (the overlay colours and hovers only before); the functional/logical/physical exchange an interface belongs to is
       not a column.
 - [ ] **Formal methods per kind of exchange.** Logical: interface protocol compatibility as
       interface automata (de Alfaro & Henzinger 2001) over the two parts' state machines and the
