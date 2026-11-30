@@ -4255,6 +4255,140 @@ describe('L8 — contracts --compose: a provider’s guarantee against a consume
 });
 
 /**
+ * IFC1 — contracts on interface definitions, instantiated at connected `interface` usages.
+ *
+ * The contract is written once over the interface definition (`subject link : I;
+ * assume { link.sender.rate <= 10.0 }`) and satisfied by the definition; each
+ * connected usage is one instance, its ends mapped to actual port usages. The
+ * clause is read at the actual feature (`a.p.rate`), never through an invented
+ * equality between the interface end and the port — so two usages of one part
+ * carry two symbols and cannot discharge each other.
+ */
+describe('IFC1 — contracts on interface definitions', () => {
+  beforeAll(freshModule);
+
+  const pkg = (body: string): string => `package Cmp {
+    ${body}
+}`;
+
+  const BASE = `
+    port def P { attribute rate : Real; }
+    interface def I { end sender : P; end receiver : ~P; }
+    part a { port p : P; }
+    part b { port q : ~P; }
+    interface l : I connect sender ::> a.p to receiver ::> b.q;
+    requirement def SrcOk { subject s : P; require constraint { s.rate <= 8.0 } }
+    requirement def Need { subject t : ~P; assume constraint { t.rate <= 10.0 } require constraint { t.rate >= 0.0 } }
+    requirement def LinkReq { subject link : I; assume constraint { link.sender.rate <= 10.0 } require constraint { link.receiver.rate <= 10.0 } }
+    satisfy SrcOk by a.p;
+    satisfy Need by b.q;
+    satisfy LinkReq by I;`;
+
+  async function compose(text: string) {
+    const { model } = await loadModelText(text, { fileName: 'ifc1.sysml' });
+    if (!model) throw new Error('ifc1.sysml produced no model');
+    return composeReport(model);
+  }
+
+  withZ3('the interface assumption is discharged at the usage’s source end', async () => {
+    const r = await compose(pkg(BASE));
+    const link = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!;
+    expect(link.part).toBeNull();
+    expect(link.interface?.qualifiedName).toBe('Cmp::l');
+    expect(link.outcome).toBe('discharged');
+    expect(link.providers.map((p) => p.contract.qualifiedName)).toEqual(['Cmp::SrcOk']);
+    expect(r.result!.interfaceContracts).toBe(1);
+    expect(r.result!.interfaceInstances).toBe(1);
+    expect(r.result!.uninstantiated).toBe(0);
+  });
+
+  withZ3('the interface guarantee is a premise of the consumer at the receiver end', async () => {
+    const r = await compose(pkg(BASE));
+    const need = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::Need')!;
+    expect(need.outcome).toBe('discharged');
+    expect(need.providers.map((p) => p.contract.qualifiedName)).toContain('Cmp::LinkReq');
+  });
+
+  withZ3('refuted through the interface when the provider’s guarantee falls short', async () => {
+    const r = await compose(pkg(BASE.replace('s.rate <= 8.0', 's.rate <= 12.0')));
+    const link = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!;
+    expect(link.outcome).toBe('refuted');
+    expect(link.witnessConfirmed).toBe(true);
+  });
+
+  withZ3('two usages read two actual ends: the unwired one is open, not discharged by the other', async () => {
+    const r = await compose(
+      pkg(
+        BASE.replace(
+          'interface l : I connect sender ::> a.p to receiver ::> b.q;',
+          `interface l1 : I connect sender ::> a.p to receiver ::> b.q;
+    interface l2 : I connect sender ::> c.r to receiver ::> d.s;`,
+        )
+          .replace('part b { port q : ~P; }', 'part b { port q : ~P; } part c { port r : P; } part d { port s : ~P; }')
+          .replace('satisfy Need by b.q;', ''),
+      ),
+    );
+    const byUsage = Object.fromEntries(
+      r.result!.rows.filter((x) => x.interface !== undefined).map((x) => [x.interface!.qualifiedName, x]),
+    );
+    expect(byUsage['Cmp::l1'].outcome).toBe('discharged');
+    expect(byUsage['Cmp::l2'].outcome).toBe('open');
+    expect(r.result!.interfaceInstances).toBe(2);
+  });
+
+  withZ3('a clause that names no end the definition has is refused, branchably', async () => {
+    const r = await compose(pkg(BASE.replace('link.sender.rate <= 10.0', 'link.bogus.rate <= 10.0')));
+    const link = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!;
+    expect(link.outcome).toBe('undecided');
+    expect(link.reason).toBe('unknown-end');
+  });
+
+  withZ3('an interface usage with no ends is refused, and one with three ends too', async () => {
+    const unbound = await compose(pkg(BASE.replace('connect sender ::> a.p to receiver ::> b.q', '')));
+    expect(unbound.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!.reason).toBe('unbound-interface');
+    const nary = await compose(pkg(BASE.replace('connect sender ::> a.p to receiver ::> b.q', 'connect (a.p, b.q, b.q)')));
+    expect(nary.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!.reason).toBe('nary-interface');
+  });
+
+  withZ3('an end filled by a non-conforming port is refused, never mapped', async () => {
+    const r = await compose(
+      pkg(
+        BASE.replace('part a { port p : P; }', 'part a { port p : P; } part c { port r : Q; }')
+          .replace('port def P { attribute rate : Real; }', 'port def P { attribute rate : Real; } port def Q { attribute rate : Real; }')
+          .replace('connect sender ::> a.p to receiver ::> b.q', 'connect sender ::> c.r to receiver ::> b.q'),
+      ),
+    );
+    expect(r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!.reason).toBe('end-not-conforming');
+  });
+
+  withZ3('a contract on an interface definition with no usage is one undecided row per assumption', async () => {
+    const r = await compose(pkg(BASE.replace('interface l : I connect sender ::> a.p to receiver ::> b.q;', '')));
+    const link = r.result!.rows.find((x) => x.contract.qualifiedName === 'Cmp::LinkReq')!;
+    expect(link.interface).toBeUndefined();
+    expect(link.outcome).toBe('undecided');
+    expect(link.reason).toBe('uninstantiated-interface');
+    expect(r.result!.interfaceInstances).toBe(0);
+    expect(r.result!.uninstantiated).toBe(1);
+  });
+
+  withZ3('the interface counts are absent when the model has no interface contract', async () => {
+    const r = await compose(
+      pkg(`
+    part def Src { attribute v : Real; }
+    part def Sink { attribute v : Real; }
+    part def Sys { part src : Src; part snk : Sink; bind Src::v = Sink::v; }
+    requirement def Promise { subject s : Src; require constraint { s.v >= 22.0 } }
+    requirement def Need { subject k : Sink; assume constraint { k.v >= 20.0 } require constraint { k.v >= 0.0 } }
+    satisfy Promise by Sys::src;
+    satisfy Need by Sys::snk;`),
+    );
+    expect('interfaceContracts' in r.result!).toBe(false);
+    expect('interfaceInstances' in r.result!).toBe(false);
+    expect('uninstantiated' in r.result!).toBe(false);
+  });
+});
+
+/**
  * L8 — `fault-tree`: which combinations of contract failures break the top event.
  *
  * A SUITE-LEVEL CASE for the reason the refinement block above is one: a

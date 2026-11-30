@@ -1495,14 +1495,26 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
     const r = c.result;
     lines.push(
       `  ${r.rows.length} assumption(s) over ${r.contracts} part-bound contract(s), ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'} and ${r.itemFlows} item flow(s): ` +
-        `${c.discharged} discharged, ${c.refuted} refuted, ${c.open} open, ${c.undecided} undecided`,
+        `${c.discharged} discharged, ${c.refuted} refuted, ${c.open} open, ${c.undecided} undecided` +
+        (r.interfaceContracts !== undefined
+          ? `; ${r.interfaceContracts} interface contract(s), ${r.interfaceInstances ?? 0} usage instance(s), ${r.uninstantiated ?? 0} uninstantiated`
+          : ''),
     );
     for (const row of r.rows) {
+      const where = row.part ? ` at ${row.part.qualifiedName}` : row.interface ? ` on ${row.interface.qualifiedName}` : '';
       lines.push(
-        `  ${row.outcome.padEnd(10)} ${row.contract.qualifiedName}${row.part ? ` at ${row.part.qualifiedName}` : ''}: ${row.assumption.expression}`,
+        `  ${row.outcome.padEnd(10)} ${row.contract.qualifiedName}${where}: ${row.assumption.expression}`,
         `      ${row.detail}`,
         ...(row.providers.length > 0
-          ? [`      providers ${row.providers.map((p) => p.contract.qualifiedName + (p.part ? ` at ${p.part.qualifiedName}` : '')).join(', ')}`]
+          ? [
+              `      providers ${row.providers
+                .map(
+                  (p) =>
+                    p.contract.qualifiedName +
+                    (p.part ? ` at ${p.part.qualifiedName}` : p.interface ? ` on ${p.interface.qualifiedName}` : ''),
+                )
+                .join(', ')}`,
+            ]
           : []),
       );
     }

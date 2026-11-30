@@ -1097,7 +1097,14 @@ or **undecided** (a unit gate or an unsupported operator refused a relation that
 reaches it, or the solver did not answer). It needs no system contract, unlike
 `refine`, adds no validation rule and no default row, and is a reading rather than
 a verdict: no exit code moves. A bare `connect` is not an equality and reaches
-nothing.
+nothing. A contract satisfied by an **interface definition** is read too: the
+definition's two ends are mapped to the actual port features at each connected
+`interface` usage, and each usage is one instance (its clause's path is
+substituted at the actual feature, never through an invented equality). A usage
+that cannot be mapped — no connection, three ends, a non-conforming or renamed
+end — is undecided with its reason, and a contract with no usage is listed with
+no instance. The interface's own guarantee is a premise for its neighbours, not
+a claim this reading proves.
 
 `obligations` is the worklist: what would have to be **shown**, what may be
 **assumed** while showing it, and which facts the model simply **states**. The

@@ -1933,12 +1933,14 @@ and §21.4–21.11.
       `@SysproseVerification::LinkBudget` carrier on the link (`capacity`, `unit`) and on each carried
       exchange (`demand`, its unit defaulting to the link's) and judges `sum(demands) > capacity` as a
       QF_LRA script through Z3 — sat refutes, unsat proves, and a missing carrier, unit, dimension or
-      non-literal name is undecided, never zero. Still open: link degradation fed to the fault tree,
-      symbolic terms beyond a named literal, a configuration-varying budget, contracts on interface
-      definitions (not on the satisfying parts), a bare `connect` read as an equality under
-      `--connections-as-equalities`, a requirement with no `satisfy`, per-instance clauses of one
-      requirement on several parts sharing a bind, and a `--compose` verdict in the exit code or the
-      app's Contracts view.
+      non-literal name is undecided, never zero. Done (interface contracts): a contract satisfied by an interface definition is
+      instantiated at each connected `interface` usage, its two ends mapped to the actual port features
+      by substitution (no synthetic equality), with unbound, n-ary, non-conforming, ambiguous and
+      renamed ends refused as undecided. Still open: link degradation fed to the fault tree, symbolic
+      terms beyond a named literal, a configuration-varying budget, a bare `connect` read as an
+      equality under `--connections-as-equalities`, a requirement with no `satisfy`, per-instance
+      clauses of one requirement on several parts sharing a bind, and a `--compose` verdict in the
+      exit code or the app's Contracts view.
 
 
 - [ ] **Liveness (`existence`, `response`) is decided only over a whole graph with no completion

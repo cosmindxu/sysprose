@@ -35,7 +35,7 @@
  */
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { effectiveFeatures, generalizationsOf } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf } from './inheritance';
 import { resolveName } from './resolve-names';
 
 export type Direction = 'in' | 'out' | 'inout';
@@ -380,8 +380,124 @@ export interface EndMismatch {
  * definition, and a port end's conjugation should agree with the related port's.
  */
 export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
+  return endMismatchesOfPairs(model, endPairs(model, connId));
+}
+
+/** The end features of an interface definition (`defId`), in declaration order. */
+export function definitionEndsFor(model: Model, defId: ElementId): ElementRecord[] {
+  return effectiveFeatures(model, defId).filter((f) => f.attrs.isEnd === true);
+}
+
+/** The name a feature is known by, for pairing a written connector end. */
+function pairedEndName(model: Model, end: ElementRecord): string | undefined {
+  return effectiveNameOf(model, end) ?? end.declaredName;
+}
+
+export interface PairedEnd {
+  end: ElementRecord;
+  related: ElementId;
+  written: 'name' | 'position';
+}
+
+/** Why a binary end mapping could not be made. */
+export type EndPairReason =
+  | 'end-count'
+  | 'unbound-interface'
+  | 'nary-interface'
+  | 'duplicate-end'
+  | 'self-connection'
+  | 'unknown-end'
+  | 'untyped-end';
+
+export type EndPairing = { pairs: PairedEnd[] } | { reason: EndPairReason; detail: string };
+
+/**
+ * Pair each related feature of an interface usage with the end of the supplied
+ * interface definition (`defId`) it fills, by the end name written in the usage
+ * (`interface i connect sender ::> a.p to receiver ::> b.q`) else by position.
+ *
+ * Unlike {@link endPairs}, this REFUSES rather than silently dropping a pair:
+ * the contract on the interface definition names an end in every clause path,
+ * so a usage that does not map both ends has no clause instance to judge. The
+ * refusal reason is stable for an agent to branch on.
+ */
+export function pairEndsAgainst(model: Model, usageId: ElementId, defId: ElementId): EndPairing {
+  const c = model.get(usageId);
+  if (!c) return { reason: 'unbound-interface', detail: `the interface usage \`${usageId}\` is not in the model` };
+  if (c.attrs.naryList === true) {
+    return { reason: 'nary-interface', detail: 'an interface usage with three or more ends has no two-end mapping' };
+  }
+  const ends = definitionEndsFor(model, defId);
+  if (ends.length !== 2) {
+    return {
+      reason: 'end-count',
+      detail: `the interface definition declares ${ends.length} end(s); a contract maps only the two-end shape`,
+    };
+  }
+  const src = c.source?.[0];
+  const tgt = c.target?.[0];
+  if (src === undefined || tgt === undefined) {
+    return { reason: 'unbound-interface', detail: 'the interface usage does not write both ends' };
+  }
+  if (src === tgt) {
+    return { reason: 'self-connection', detail: 'both ends name the same feature, so the two ends cannot be told apart' };
+  }
+  const srcName = typeof c.attrs.sourceEndName === 'string' ? c.attrs.sourceEndName : undefined;
+  const tgtName = typeof c.attrs.targetEndName === 'string' ? c.attrs.targetEndName : undefined;
+
+  const byName = (name: string, side: 'source' | 'target'): EndPairing => {
+    const hits = ends.filter((e) => pairedEndName(model, e) === name);
+    if (hits.length === 1) return { pairs: [{ end: hits[0]!, related: side === 'source' ? src : tgt, written: 'name' }] };
+    if (hits.length > 1) {
+      return { reason: 'duplicate-end', detail: `the \`${name}\` end name matches ${hits.length} ends of the definition` };
+    }
+    return { reason: 'unknown-end', detail: `\`${name}\` is not an end of the interface definition` };
+  };
+
+  const pick = (side: 'source' | 'target', name: string): EndPairing => byName(name, side);
+  let srcEnd: ElementRecord | undefined;
+  let tgtEnd: ElementRecord | undefined;
+  if (srcName !== undefined) {
+    const r = pick('source', srcName);
+    if ('reason' in r) return r;
+    srcEnd = r.pairs[0]!.end;
+  }
+  if (tgtName !== undefined) {
+    const r = pick('target', tgtName);
+    if ('reason' in r) return r;
+    tgtEnd = r.pairs[0]!.end;
+  }
+  if (srcEnd === undefined) srcEnd = ends.find((e) => e.id !== tgtEnd?.id);
+  if (tgtEnd === undefined) tgtEnd = ends.find((e) => e.id !== srcEnd?.id);
+  if (srcEnd === undefined || tgtEnd === undefined) {
+    return { reason: 'end-count', detail: 'the two written end names leave no end for the unnamed side' };
+  }
+  if (srcEnd.id === tgtEnd.id) {
+    return { reason: 'duplicate-end', detail: 'both related features map to the same end' };
+  }
+  for (const [end, related] of [
+    [srcEnd, src],
+    [tgtEnd, tgt],
+  ] as const) {
+    if (declaredDefinitions(model, related).length === 0) {
+      return {
+        reason: 'untyped-end',
+        detail: `\`${pairedEndName(model, end) ?? 'the end'}\` is filled by a feature with no declared typing, so conformance cannot be read`,
+      };
+    }
+  }
+  return {
+    pairs: [
+      { end: srcEnd, related: src, written: srcName !== undefined ? 'name' : 'position' },
+      { end: tgtEnd, related: tgt, written: tgtName !== undefined ? 'name' : 'position' },
+    ],
+  };
+}
+
+/** End conformance over an already paired pair list. */
+function endMismatchesOfPairs(model: Model, pairs: readonly PairedEnd[]): EndMismatch[] {
   const out: EndMismatch[] = [];
-  for (const { end, related } of endPairs(model, connId)) {
+  for (const { end, related } of pairs) {
     const required = declaredDefinitions(model, end.id);
     const actual = declaredDefinitions(model, related);
     if (required.length === 0 || actual.length === 0) continue;
@@ -398,6 +514,12 @@ export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
     }
   }
   return out;
+}
+
+/** KerML §7.4.6.1 end conformance of an interface usage against a supplied definition. */
+export function endMismatchesAgainst(model: Model, usageId: ElementId, defId: ElementId): EndMismatch[] {
+  const pairing = pairEndsAgainst(model, usageId, defId);
+  return 'pairs' in pairing ? endMismatchesOfPairs(model, pairing.pairs) : [];
 }
 
 /** The payload definition a flow names (`flow of T …`), resolved outward from the flow's owner; undefined if it does not resolve. */

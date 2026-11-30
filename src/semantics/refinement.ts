@@ -91,7 +91,7 @@ import {
   type RefusalReason,
   type VarSort,
 } from './contracts';
-import { readsContradictedDefinition, sharedDefinitions } from './defining-equation';
+import { readsContradictedDefinition, shadowedNamesOf, sharedDefinitions } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import {
   affineRational,
@@ -112,7 +112,7 @@ import {
   type ReachedSet,
   type RefusalReach,
 } from './obligations';
-import { NO_MARKERS } from './relations';
+import { lowerQualifiedLiterals, namesReadIn, NO_MARKERS } from './relations';
 import {
   attachClasses,
   classifyRow,
@@ -141,6 +141,15 @@ import {
   type Z3Backend,
 } from './smt/z3-bridge';
 import { type DerivationMemo } from './units-eval';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import {
+  declaredDefinitions,
+  definitionEndsFor,
+  endMismatchesAgainst,
+  pairEndsAgainst,
+  type EndMismatch,
+  type PairedEnd,
+} from './port-conformance';
 
 /* ─────────────────────────────── the codes ───────────────────────────────── */
 
@@ -628,6 +637,8 @@ function refusalOf(row: EncodedRow, contract: string | null): RefusedClause {
 interface EncodedContract {
   contract: Contract;
   part: ContractRef | null;
+  /** The interface usage this contract was instantiated at, when it is an interface contract. */
+  interface?: ContractRef;
   assumptions: EncodedRow[];
   guarantees: EncodedRow[];
   refused: RefusedClause[];
@@ -1068,6 +1079,11 @@ function satisfiersOf(model: Model, contract: Contract): ElementRecord[] {
   const out: ElementRecord[] = [];
   for (const ref of contract.satisfiedBy) {
     const el = model.get(ref.id);
+    // An interface definition is not a part. Its contract is instantiated at
+    // every connected interface USAGE instead (`interfaceBindings`), so reading
+    // it at the definition would judge the contract over the definition's
+    // generic ends — and file a `unread-binding` row for the unwired `s.<end>`.
+    if (el && el.eClass === 'InterfaceDefinition') continue;
     if (el && isUserModelElement(model, el) && !out.some((o) => o.id === el.id)) out.push(el);
   }
   return out;
@@ -3495,7 +3511,8 @@ function injectionTarget(
  */
 function premiseName(c: EncodedContract, all: readonly EncodedContract[]): string {
   const twice = all.filter((o) => o.contract.id === c.contract.id).length > 1;
-  return twice && c.part ? `${c.contract.qualifiedName} on ${c.part.qualifiedName}` : c.contract.qualifiedName;
+  const at = c.part ?? c.interface;
+  return twice && at ? `${c.contract.qualifiedName} on ${at.qualifiedName}` : c.contract.qualifiedName;
 }
 
 /**
@@ -3586,10 +3603,12 @@ export interface ComposeRow {
   /** The contract the clause belongs to, and the part it is read at. */
   contract: ContractRef;
   part: ContractRef | null;
+  /** The interface usage the clause was instantiated at, when it sits on an interface contract. */
+  interface?: ContractRef;
   assumption: { id: ElementId; qualifiedName: string; expression: string };
   outcome: ComposeOutcome;
-  /** The contracts (at their parts) whose guarantees were premises of the answer. */
-  providers: Array<{ contract: ContractRef; part: ContractRef | null }>;
+  /** The contracts (at their parts or interface usages) whose guarantees were premises of the answer. */
+  providers: Array<{ contract: ContractRef; part: ContractRef | null; interface?: ContractRef }>;
   /** Branchable cause of an `open` / `undecided` row; `null` otherwise. */
   reason: string | null;
   detail: string;
@@ -3605,7 +3624,14 @@ export interface ComposeResult {
   bindEqualities: number;
   itemFlows: number;
   notEncoded: UnencodedConnection[];
+  /** Part-bound contract instances — unchanged by interface contracts. */
   contracts: number;
+  /** Interface contracts that supplied an assumption, present only when there is at least one. */
+  interfaceContracts?: number;
+  /** `(interface contract, usage)` pairs instantiated, present only when there is at least one. */
+  interfaceInstances?: number;
+  /** Interface contracts with no accepted usage, present only when there is at least one. */
+  uninstantiated?: number;
   checks: number;
   timeoutMs: number | undefined;
 }
@@ -3616,6 +3642,295 @@ export interface ComposeOptions {
   /** Only the assumptions of the contract(s) at this element: a requirement, or a part that satisfies one. */
   elementId?: ElementId;
   timeoutMs?: number;
+}
+
+/* ─────────────────────── contracts on interface definitions ──────────────── */
+
+/** One accepted or refused instantiation of an interface contract at a usage. */
+interface InterfaceInstance {
+  usage: ElementRecord;
+  /** The end pairing, when the usage maps both ends. */
+  pairs?: PairedEnd[];
+  /** Why the usage has no clause instance; absent when it has one. */
+  reason?: string;
+  detail?: string;
+}
+
+/** A contract whose subject is an interface definition, and every usage typed by it. */
+interface InterfaceBinding {
+  contract: Contract;
+  definition: ElementRecord;
+  instances: InterfaceInstance[];
+}
+
+/** The end names a contract's clause paths pass through (`s.<end>…`). */
+function clauseEndNames(model: Model, contract: Contract): Set<string> {
+  const out = new Set<string>();
+  const subject = contract.subject?.name;
+  if (subject === undefined) return out;
+  for (const clause of [...contract.assumptions, ...contract.guarantees]) {
+    const body = parseRelationBody(clause.expression);
+    if (!body) continue;
+    for (const name of namesReadIn(body.node)) {
+      const segs = name.split('.');
+      if (segs.length >= 2 && segs[0] === subject) out.add(segs[1]!);
+    }
+  }
+  return out;
+}
+
+/** The name an end is written by, if it has one. */
+function endNameOf(model: Model, end: ElementRecord): string | undefined {
+  return effectiveNameOf(model, end) ?? end.declaredName;
+}
+
+/**
+ * Whether the usage's own definition `d` redefines an end a clause names.
+ *
+ * The clause names the subject definition's end; if the usage's type redefines
+ * that end, the quantity the clause maps to is not the one the contract was
+ * written about, and no substitution is sound.
+ */
+function redefinedUsedEnd(
+  model: Model,
+  d: ElementRecord,
+  subjectDef: ElementRecord,
+  usedNames: ReadonlySet<string>,
+): string | undefined {
+  if (d.id === subjectDef.id) return undefined;
+  const usageEnds = definitionEndsFor(model, d.id);
+  for (const name of usedNames) {
+    const declared = definitionEndsFor(model, subjectDef.id).find((e) => endNameOf(model, e) === name);
+    const redefined = usageEnds.find((e) => endNameOf(model, e) === name);
+    if (declared !== undefined && redefined !== undefined && redefined.id !== declared.id) return name;
+  }
+  return undefined;
+}
+
+/** Every contract whose subject is an interface definition, with its typed usages. */
+function interfaceBindings(model: Model, contracts: readonly Contract[]): InterfaceBinding[] {
+  const out: InterfaceBinding[] = [];
+  const usages = model.all().filter((e) => e.eClass === 'InterfaceUsage' && isUserModelElement(model, e));
+  for (const contract of contracts) {
+    let definition: ElementRecord | undefined;
+    for (const ref of contract.satisfiedBy) {
+      const el = model.get(ref.id);
+      if (el?.eClass === 'InterfaceDefinition') {
+        definition = el;
+        break;
+      }
+    }
+    if (definition === undefined) continue;
+    const usedNames = clauseEndNames(model, contract);
+    const instances: InterfaceInstance[] = [];
+    for (const usage of usages) {
+      const defs = declaredDefinitions(model, usage.id);
+      if (defs.length === 0) continue;
+      if (defs.length > 1) {
+        instances.push({
+          usage,
+          reason: 'multiple-typings',
+          detail: `the interface usage has ${defs.length} declared typings; one is needed to read the ends`,
+        });
+        continue;
+      }
+      const d = defs[0]!;
+      if (d.id !== definition.id && !generalizationsOf(model, d.id).some((g) => g.id === definition.id)) continue;
+      const redefined = redefinedUsedEnd(model, d, definition, usedNames);
+      if (redefined !== undefined) {
+        instances.push({
+          usage,
+          reason: 'redefined-end',
+          detail: `\`${model.qualifiedName(d.id)}\` redefines the \`${redefined}\` end the clause names, so the clause is not about this usage's end`,
+        });
+        continue;
+      }
+      const pairing = pairEndsAgainst(model, usage.id, definition.id);
+      if (!('pairs' in pairing)) {
+        instances.push({ usage, reason: pairing.reason, detail: pairing.detail });
+        continue;
+      }
+      const mismatches = endMismatchesAgainst(model, usage.id, definition.id);
+      if (mismatches.length > 0) {
+        instances.push({ usage, reason: 'end-not-conforming', detail: endMismatchDetail(model, mismatches) });
+        continue;
+      }
+      instances.push({ usage, pairs: pairing.pairs });
+    }
+    out.push({ contract, definition, instances });
+  }
+  return out;
+}
+
+/** The sentence a refused end mapping reads. */
+function endMismatchDetail(model: Model, mismatches: readonly EndMismatch[]): string {
+  return mismatches
+    .map(
+      (m) =>
+        `\`${endNameOf(model, m.end) ?? 'end'}\` ${m.reason === 'conjugation' ? 'needs the conjugate port' : 'is not classified by the end definition'}`,
+    )
+    .join('; ');
+}
+
+/** A feature named by `segs` on `baseId`, `'ambiguous'`, or `undefined`. */
+function resolveSuffixFeature(
+  model: Model,
+  baseId: ElementId,
+  segs: readonly string[],
+): ElementRecord | 'ambiguous' | undefined {
+  let cur = model.get(baseId);
+  for (const seg of segs) {
+    if (cur === undefined) return undefined;
+    const matches = effectiveFeatures(model, cur.id).filter((f) => (effectiveNameOf(model, f) ?? f.declaredName) === seg);
+    if (matches.length === 0) return undefined;
+    if (matches.length > 1) return 'ambiguous';
+    cur = matches[0];
+  }
+  return cur;
+}
+
+/** One clause instantiated at the actual end features, or why it could not be. */
+type InterfaceClauseInstantiation = { row: RelationRow } | { reason: string; detail: string };
+
+/**
+ * Read one clause of an interface contract at one usage's ends.
+ *
+ * The contract is written over the subject (`s.<end>…`); the usage maps each
+ * end to an actual feature (`a.p`, `b.q`). Every path is re-rooted at that
+ * feature's SUFFIX, and the variable symbol is the actual path
+ * (`Cmp::a::p::rate`) — per usage, so two usages of one part do not share a
+ * symbol. No equality between the interface end and the actual feature is
+ * invented: the clause is read at the actual feature itself.
+ */
+function instantiateInterfaceClause(
+  model: Model,
+  clause: Contract['assumptions'][number],
+  contract: Contract,
+  definition: ElementRecord,
+  pairs: readonly PairedEnd[],
+  memo: DerivationMemo,
+): InterfaceClauseInstantiation {
+  const body = parseRelationBody(clause.expression);
+  if (!body) return { reason: 'unread-clause', detail: `\`${clause.expression}\` does not parse as a relation` };
+  const subject = contract.subject?.name;
+  if (subject === undefined) {
+    return { reason: 'not-through-end', detail: 'the contract names no subject, so no clause path can be re-rooted at an end' };
+  }
+  const byEnd = new Map<string, PairedEnd>();
+  for (const p of pairs) {
+    const name = endNameOf(model, p.end);
+    if (name !== undefined) byEnd.set(name, p);
+  }
+  const names = namesReadIn(body.node);
+  const nameToId = new Map<string, ElementId>();
+  const roots = new Map<string, { related: ElementId; suffix: string[] }>();
+  for (const name of new Set(names)) {
+    const segs = name.split('.');
+    if (segs.length < 3 || segs[0] !== subject) {
+      return {
+        reason: 'not-through-end',
+        detail: `\`${name}\` is not a path through the contract subject \`${subject}\` and an end`,
+      };
+    }
+    const end = segs[1]!;
+    const pair = byEnd.get(end);
+    if (pair === undefined) {
+      return {
+        reason: 'unknown-end',
+        detail: `\`${end}\` is not an end of the interface definition \`${definition.declaredName ?? model.qualifiedName(definition.id)}\``,
+      };
+    }
+    const suffix = segs.slice(2);
+    const leaf = resolveSuffixFeature(model, pair.related, suffix);
+    if (leaf === 'ambiguous') {
+      return { reason: 'ambiguous-feature', detail: `\`${suffix.join('.')}\` names more than one feature on \`${model.qualifiedName(pair.related)}\`` };
+    }
+    if (leaf === undefined) {
+      return {
+        reason: 'unresolved-feature',
+        detail: `\`${suffix.join('.')}\` names no feature on \`${model.qualifiedName(pair.related)}\``,
+      };
+    }
+    nameToId.set(name, leaf.id);
+    roots.set(name, { related: pair.related, suffix });
+  }
+
+  const clauseEl = model.get(clause.id);
+  if (clauseEl !== undefined) {
+    const shadowed = shadowedNamesOf(model, clauseEl, names);
+    if (shadowed.length > 0) {
+      return {
+        reason: 'unread-clause',
+        detail: `\`${shadowed.join('`, `')}\` is shadowed by a feature the clause's own scope declares, so it is not read`,
+      };
+    }
+  }
+
+  const node = lowerQualifiedLiterals(model, body.node, clauseEl?.ownerId ?? clause.id);
+  const reading = gateRelation(
+    model,
+    node,
+    nameToId,
+    body.literals,
+    body.hadUnit,
+    memo,
+    body.node.kind === 'ref' && !body.hadUnit,
+    clause.expression,
+  );
+  for (const v of reading.variables) {
+    const root = roots.get(v.path);
+    if (root === undefined) continue;
+    v.qualifiedName = `${effectiveQualifiedName(model, root.related)}::${root.suffix.join('::')}`;
+    delete v.instance;
+    delete v.symbol;
+  }
+  return {
+    row: {
+      id: clause.id,
+      baseId: clause.id,
+      qualifiedName: clause.qualifiedName,
+      expression: clause.expression,
+      node: reading.node,
+      vars: reading.variables,
+      sortPerVar: reading.sortPerVar,
+      scaled: reading.scale !== undefined,
+      encodable: reading.encodable,
+    },
+  };
+}
+
+/** An interface contract instantiated at one usage, encoded like a part-bound contract. */
+function encodeInterfaceContract(
+  model: Model,
+  contract: Contract,
+  usage: ElementRecord,
+  rows: EncodedRow[],
+): EncodedContract {
+  const encoded = encodeContract(contract, null, new Map([[contract.id, rows]]));
+  return { ...encoded, interface: refOf(model, usage) };
+}
+
+/** The undecided row a refused interface instantiation is reported as, one per `assume` clause. */
+function interfaceRefusalRows(
+  model: Model,
+  contract: Contract,
+  usage: ElementRecord | undefined,
+  reason: string,
+  detail: string,
+): ComposeRow[] {
+  return contract.assumptions.map((clause) => ({
+    contract: contractRef(contract),
+    part: null,
+    ...(usage !== undefined ? { interface: refOf(model, usage) } : {}),
+    assumption: { id: clause.id, qualifiedName: clause.qualifiedName, expression: clause.expression },
+    outcome: 'undecided' as const,
+    providers: [],
+    reason,
+    detail,
+    witness: [],
+    witnessConfirmed: false,
+    checks: 0,
+  }));
 }
 
 const sameContractAt = (a: EncodedContract, b: EncodedContract): boolean => a === b;
@@ -3629,20 +3944,101 @@ const readsOf = (r: EncodedRow): string[] => r.encoded?.reads ?? [];
  */
 export async function checkCompose(model: Model, opts: ComposeOptions): Promise<ComposeResult> {
   const prepared = prepare(model, false);
-  const enc: EncodedContract[] = [];
+  const partEnc: EncodedContract[] = [];
   for (const c of prepared.contracts) {
-    for (const part of satisfiersOf(model, c)) enc.push(encodeContract(c, refOf(model, part), prepared.rows));
+    for (const part of satisfiersOf(model, c)) partEnc.push(encodeContract(c, refOf(model, part), prepared.rows));
   }
+
+  // Contracts on an interface definition are instantiated at every connected
+  // interface usage, not at the definition: the clause's `s.<end>` is re-rooted
+  // at the usage's actual feature (see `instantiateInterfaceClause`).
+  const memo: DerivationMemo = new Map();
+  const interfaceEnc: EncodedContract[] = [];
+  const interfaceRows: ComposeRow[] = [];
+  let interfaceContracts = 0;
+  let interfaceInstances = 0;
+  let uninstantiated = 0;
+  for (const binding of interfaceBindings(model, prepared.contracts)) {
+    const contractInScope = opts.elementId === undefined || binding.contract.id === opts.elementId;
+    const instances =
+      opts.elementId === undefined || contractInScope
+        ? binding.instances
+        : binding.instances.filter((i) => i.usage.id === opts.elementId);
+    if (!contractInScope && instances.length === 0) continue;
+    interfaceContracts += 1;
+    let accepted = 0;
+    if (instances.length === 0) {
+      interfaceRows.push(
+        ...interfaceRefusalRows(
+          model,
+          binding.contract,
+          undefined,
+          'uninstantiated-interface',
+          'no connected interface usage is typed by the contract subject, so the contract has no end mapping',
+        ),
+      );
+    }
+    for (const instance of instances) {
+      if (instance.reason !== undefined) {
+        interfaceRows.push(
+          ...interfaceRefusalRows(model, binding.contract, instance.usage, instance.reason, instance.detail ?? ''),
+        );
+        continue;
+      }
+      accepted += 1;
+      interfaceInstances += 1;
+      const encodedRows: EncodedRow[] = [];
+      for (const clause of [...binding.contract.assumptions, ...binding.contract.guarantees]) {
+        const instantiated = instantiateInterfaceClause(
+          model,
+          clause,
+          binding.contract,
+          binding.definition,
+          instance.pairs ?? [],
+          memo,
+        );
+        if ('reason' in instantiated) {
+          // A refused `assume` is a row; a refused `require` is dropped, which
+          // only weakens the normal form used as a premise.
+          if (clause.role === 'assume') {
+            interfaceRows.push(
+              ...interfaceRefusalRows(
+                model,
+                binding.contract,
+                instance.usage,
+                instantiated.reason,
+                instantiated.detail,
+              ),
+            );
+          }
+          continue;
+        }
+        encodedRows.push(encodeRow(instantiated.row));
+      }
+      interfaceEnc.push(encodeInterfaceContract(model, binding.contract, instance.usage, encodedRows));
+    }
+    if (accepted === 0) uninstantiated += 1;
+  }
+
+  const enc: EncodedContract[] = [...partEnc, ...interfaceEnc];
   const gammaAll = prepared.gamma.encoded;
-  const rows: ComposeRow[] = [];
+  const rows: ComposeRow[] = [...interfaceRows];
   let checks = 0;
 
   for (const u of enc) {
-    if (opts.elementId !== undefined && u.contract.id !== opts.elementId && u.part?.id !== opts.elementId) continue;
+    if (
+      opts.elementId !== undefined &&
+      u.contract.id !== opts.elementId &&
+      u.part?.id !== opts.elementId &&
+      u.interface?.id !== opts.elementId
+    ) {
+      continue;
+    }
     for (const a of u.assumptions) {
       const base = {
         contract: contractRef(u.contract),
         part: u.part,
+        ...(u.interface !== undefined ? { interface: u.interface } : {}),
         assumption: { id: a.row.baseId, qualifiedName: a.row.qualifiedName, expression: a.row.expression },
         witness: [] as WitnessValue[],
         witnessConfirmed: false,
@@ -3672,7 +4068,14 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
         for (const g of reachableGamma(gammaAll, symbols)) for (const s of readsOf(g.row)) viaClass.add(s);
         for (const p of enc) {
           if (sameContractAt(p, u) || (p.part !== null && p.part.id === u.part?.id) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
-          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s)));
+          // An interface instance reads actual feature symbols (`Cmp::a::p::rate`),
+          // so it can be matched directly with a contract that reads the same
+          // actual symbol: the equalities γ carries do not name interface ends.
+          // Two usages of one part still have distinct symbols, so this cannot
+          // join two different usages.
+          const direct =
+            u.interface !== undefined || p.interface !== undefined || chain.some((c) => c.interface !== undefined);
+          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s) || (direct && seeds.has(s))));
           if (!touches) continue;
           if (p.hasRefusedAssumption) {
             withheld.push(p);
@@ -3687,7 +4090,11 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       const reached = reachedOfScript([{ ...u, assumptions: [a], guarantees: [] }, ...chain], gammaRows);
       const refusedGamma = refusedGammaIn(prepared.gamma, reached);
       const withheldReach = withheldIn(withheld, reached);
-      const providers = chain.map((p) => ({ contract: contractRef(p.contract), part: p.part }));
+      const providers = chain.map((p) => ({
+        contract: contractRef(p.contract),
+        part: p.part,
+        ...(p.interface !== undefined ? { interface: p.interface } : {}),
+      }));
 
       if (chain.length === 0) {
         if (refusedGamma.length > 0 || withheldReach.length > 0) {
@@ -3722,7 +4129,8 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
         termsOf(g.row).map((t) => ({ kind: 'axiom' as const, name: g.edge.qualifiedName, term: t })),
       );
       const premises: ScriptAssertion[] = chain.map((p) => ({ kind: 'premise' as const, name: premiseName(p, enc), term: p.nf! }));
-      const goal: ScriptAssertion = { kind: 'goal', name: `${u.contract.qualifiedName}::assume`, term: notTerm(conjunction(termsOf(a))!) };
+      const where = u.interface !== undefined ? ` on ${u.interface.qualifiedName}` : '';
+      const goal: ScriptAssertion = { kind: 'goal', name: `${u.contract.qualifiedName}::assume${where}`, term: notTerm(conjunction(termsOf(a))!) };
       const run = async (assertions: ScriptAssertion[]): Promise<CheckOutcome> => {
         checks += 1;
         const script = scriptOf(assertions, variables, { nonlinear, syntacticNonlinear });
@@ -3841,7 +4249,8 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
     bindEqualities: binds,
     itemFlows: gammaAll.filter((g) => g.edge.kind === 'flow').length,
     notEncoded: prepared.gamma.notEncoded,
-    contracts: enc.length,
+    contracts: partEnc.length,
+    ...(interfaceContracts > 0 ? { interfaceContracts, interfaceInstances, uninstantiated } : {}),
     checks,
     timeoutMs: opts.timeoutMs,
   };
@@ -3858,7 +4267,7 @@ function refusedDetail(refused: readonly RefusedClause[], withheld: readonly Enc
 }
 
 function undecidedRow(
-  base: Pick<ComposeRow, 'contract' | 'part' | 'assumption' | 'witness' | 'witnessConfirmed'>,
+  base: Pick<ComposeRow, 'contract' | 'part' | 'interface' | 'assumption' | 'witness' | 'witnessConfirmed'>,
   providers: ComposeRow['providers'],
   out: CheckOutcome,
   checks: number,
