@@ -554,7 +554,7 @@ function DiagramCanvasInner(): JSX.Element {
     return edges.map((e) => {
       const elementId = (e.data as { elementId?: string } | undefined)?.elementId;
       const mark = elementId != null ? icd.get(elementId) : undefined;
-      if (mark !== undefined) return { ...e, className: mark.className, data: { ...e.data, icdTitle: mark.title } };
+      if (mark !== undefined) return { ...e, className: mark.className, data: { ...e.data, icdTitle: mark.title, icdLabel: mark.label } };
       const cls = elementId != null ? behaviour.edgeClasses.get(elementId) : undefined;
       if (cls === undefined) return e;
       const behMark = elementId != null ? behaviour.edgeMarks.get(elementId) : undefined;

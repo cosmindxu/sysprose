@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { parseModel, resolveConnectorFeatureChains } from '@text/index';
 import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
 import { resolveTypeReferences } from '../../src/library/resolve';
-import { icdEdgeClass, icdHoverText, icdOverlay } from '../../src/ui/icd-overlay';
+import { icdEdgeClass, icdEdgeLabel, icdHoverText, icdOverlay } from '../../src/ui/icd-overlay';
 import type { IcdRow } from '../../src/semantics/icd';
 
 const row = (o: Partial<IcdRow>): IcdRow => ({
@@ -27,6 +27,16 @@ describe('icd overlay', () => {
     expect(t).toContain('ICD: UNCARRIED');
     expect(t).toContain('flow P::f');
     expect(t).toContain('cannot carry f');
+  });
+  it('labels both ends with the end name, the interface type and `~`', () => {
+    const t = row({
+      status: 'CONSISTENT',
+      ends: [
+        { part: 'P::ground', port: 'P::ground::cmdOut', portDefinition: 'CmdPort', conjugated: false },
+        { part: 'P::drone', port: 'P::drone::cmdIn', portDefinition: 'CmdPort', conjugated: true },
+      ],
+    });
+    expect(icdEdgeLabel(t)).toBe('cmdOut : CmdPort — cmdIn : ~CmdPort');
   });
   it('UNUSED hover says what it carries and that nothing is allocated', () => {
     const t = icdHoverText(row({ status: 'UNUSED', items: [{ item: 'cmd', direction: 'A->B' }] }));
@@ -58,6 +68,7 @@ describe('icd overlay on a model', () => {
     expect(m).toHaveLength(1);
     expect(m[0]!.className).toBe('rf-icd-consistent');
     expect(m[0]!.title).toMatch(/flow .*cmdFlow : Cmd/);
+    expect(m[0]!.label).toContain('CmdPort');
     expect(await overlay('')).toHaveLength(0);
   });
 });

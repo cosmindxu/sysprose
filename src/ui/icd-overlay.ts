@@ -34,6 +34,20 @@ export function icdHoverText(row: IcdRow): string {
 export interface IcdEdgeMark {
   className: string;
   title: string;
+  /** The interface type, its end names and `~`, drawn on the edge. */
+  label: string;
+}
+
+/** `out : CmdPort` or `cmdIn : ~CmdPort`; the part when the end is not a port. */
+function endLabel(end: IcdRow['ends'][number]): string {
+  const name = (end.port ?? end.part).split('::').pop() ?? end.part;
+  if (end.portDefinition === undefined) return name;
+  return `${name} : ${end.conjugated ? '~' : ''}${end.portDefinition}`;
+}
+
+/** The edge label: both ends' names and interface types, `~` on a conjugated end. */
+export function icdEdgeLabel(row: IcdRow): string {
+  return `${endLabel(row.ends[0])} — ${endLabel(row.ends[1])}`;
 }
 
 /** Overlay per connection element id; empty when no row has a coloured status. */
@@ -45,7 +59,7 @@ export function icdOverlay(model: Model, owner?: ElementId): Map<ElementId, IcdE
   for (const el of model.all()) {
     if (!LINK_KINDS.has(el.eClass)) continue;
     const row = byName.get(model.qualifiedName(el.id));
-    if (row) out.set(el.id, { className: icdEdgeClass(row.status)!, title: icdHoverText(row) });
+    if (row) out.set(el.id, { className: icdEdgeClass(row.status)!, title: icdHoverText(row), label: icdEdgeLabel(row) });
   }
   return out;
 }

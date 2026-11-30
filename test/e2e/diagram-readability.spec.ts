@@ -529,3 +529,23 @@ test('the biggest hub that many dependency lines end on leads a one-layer Genera
   await expectOrthogonalEdges(page);
   expect(errors).toEqual([]);
 });
+
+test('the interconnection edge names both ends, the interface type and `~`', async ({ page }) => {
+  await gotoApp(page);
+  await page.getByTestId('tab-text').click();
+  const editor = page.getByTestId('text-editor');
+  await expect(editor).toBeVisible();
+  await editor.fill(`package P {
+  item def Cmd; port def CmdPort { out item cmd : Cmd; }
+  action def Command { out cmd : Cmd; } action def Execute { in cmd : Cmd; }
+  part def Ground { out port cmdOut : CmdPort; } part def Drone { in port cmdIn : ~CmdPort; }
+  part sys { action command : Command; action execute : Execute;
+    flow cmdFlow of Cmd from command.cmd to execute.cmd;
+    part ground : Ground; part drone : Drone;
+    allocate command to ground; allocate execute to drone;
+    connection cmdLink connect ground.cmdOut to drone.cmdIn; allocate cmdFlow to cmdLink; } }`);
+  await page.getByTestId('text-apply').click();
+  await page.getByTestId('tb-view-interconnection').click();
+  await expect(page.getByTestId('diagram-canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('icd-edge-label').first()).toHaveText('cmdOut : CmdPort — cmdIn : ~CmdPort', { timeout: 30_000 });
+});
