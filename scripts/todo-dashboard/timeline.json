@@ -5768,6 +5768,38 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 181,
+  "sha": "aeb5487",
+  "when": "2026-11-30T23:25:01+01:00",
+  "day": "2026-11-30",
+  "subject": "ifdef-contracts IFC1: read a contract on an interface definition at each connected usage",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 41,
    "POLISH": 32,
