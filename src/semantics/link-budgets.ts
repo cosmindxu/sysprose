@@ -22,13 +22,26 @@ import {
   LINK_KINDS,
 } from '../validation/rules-allocation';
 import { carriersOn } from './keywords';
-import { convert, dimEqual, resolveUnit } from './units';
+import { convert, dimEqual, resolveUnit, DIMENSIONLESS, type Unit } from './units';
 import {
   DEFAULT_TIMEOUT_MS,
   loadZ3,
   type CheckStatus,
   type WitnessValue,
 } from './smt/z3-bridge';
+import { readRelation, type ContractVariable, type VarSort } from './contracts';
+import { dimensionOfSide, type DerivationMemo } from './units-eval';
+import { mapExpr, refText, type ExprNode } from './expr';
+import { parseRelationBody } from './unit-literals';
+import { obligationsOf, type Obligation } from './obligations';
+import { judgeBySmt, type SmtJudgement } from './engines/smt';
+import {
+  checkConstraints,
+  checksByRow,
+  evaluateFeatureValue,
+  type ConstraintCheck,
+} from './evaluate-model';
+import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
 export const LINK_BUDGET_SHORT_CARRIER = 'LinkBudget';
@@ -48,10 +61,12 @@ export type LinkBudgetVerdict = 'proved' | 'refuted' | 'undecided' | 'no-budget'
 export interface LinkBudgetDemand {
   /** The exchange allocated to the link, qualified. */
   exchange: string;
-  /** Magnitude converted into the link's unit. */
-  value: number;
+  /** Magnitude converted into the link's unit. `null` on a symbolic demand with no model value. */
+  value: number | null;
   /** The unit as written on the demand (or inherited from the link). */
   unit: string;
+  /** The expression the cell writes, on a symbolic demand (absent on a literal one). */
+  expression?: string;
 }
 
 export interface LinkBudgetCheck {
@@ -76,6 +91,10 @@ export interface LinkBudgetRow {
   detail: string;
   witness: WitnessValue[];
   checks: LinkBudgetCheck;
+  /** The capacity cell's expression, on a symbolic row whose `capacity` is `null`. */
+  capacityExpr?: string;
+  /** The inequality actually judged on a symbolic row (`capacity >= demand + …`). */
+  goal?: string;
 }
 
 export interface LinkBudgetSolver {
@@ -127,10 +146,17 @@ interface QuantityRead {
   error?: string;
 }
 
+interface SymbolicBudget {
+  carrier: ElementRecord;
+  obligation: Obligation;
+  check: ConstraintCheck;
+}
+
 interface Prepared {
   row: LinkBudgetRow;
   capacity?: number;
   demands?: number[];
+  symbolic?: SymbolicBudget;
 }
 
 export function validateLinkBudgetOptions(opts: LinkBudgetOptions): void {
@@ -269,6 +295,319 @@ export function linkBudgetScript(capacity: number, demands: readonly number[]): 
   return lines.join('\n');
 }
 
+type CellClass = 'literal' | 'symbolic' | 'literal-refusal';
+
+/**
+ * What a carrier cell asks the budget to do. A number (or a bare name whose only direct feature holds a
+ * number) is the literal lane's, untouched; a name resolving to nothing worth converting, a dotted chain,
+ * an expression or an operator is for the solver; a bare name whose only direct feature holds something
+ * that is not a number keeps the literal lane's refusal.
+ */
+function classifyCell(model: Model, holder: ElementRecord, cell: Cell | undefined): CellClass {
+  if (cell === undefined) return 'literal';
+  const value = cell.value;
+  if (typeof value === 'number') return Number.isFinite(value) ? 'literal' : 'symbolic';
+  const written = cellText(value)?.trim() ?? '';
+  if (written === '') return 'literal';
+  if (written.startsWith('"')) return 'symbolic';
+  if (!/^[A-Za-z_]\w*$/.test(written)) return 'symbolic';
+  const hits = model.children(holder.id).filter((c) => c.declaredName === written);
+  if (hits.length !== 1) return hits.length === 0 ? 'symbolic' : 'literal';
+  const held = hits[0]!.attrs.value;
+  if (held === undefined || held === null) return 'symbolic';
+  if (typeof held === 'number') return Number.isFinite(held) ? 'literal' : 'symbolic';
+  if (typeof held === 'boolean') return 'literal-refusal';
+  // A quoted literal is a value that is not a number; a derivation (`d * 2.0`) is a relation
+  // the solver reads. Only the former keeps the literal lane's refusal.
+  if (typeof held === 'string' && held.trim().startsWith('"')) return 'literal-refusal';
+  return numericLiteral(held) !== undefined ? 'literal' : 'symbolic';
+}
+
+interface BudgetSide {
+  node: ExprNode;
+  reading: ReturnType<typeof readRelation>;
+  factorOf: (v: ContractVariable) => { factor: number; offset: number };
+}
+
+function readBudgetSide(
+  model: Model,
+  holder: ElementRecord,
+  cell: Cell,
+  cellUnit: Unit,
+  cellUnitName: string,
+  unit: Unit,
+  unitName: string,
+  memo: DerivationMemo,
+): BudgetSide | { refusal: string } {
+  const raw = cellText(cell.value)?.trim() ?? '';
+  if (raw === '') return { refusal: 'cell has no readable value' };
+  const reading = readRelation(model, holder, raw, memo);
+  if (reading.encodable !== true) return { refusal: `${raw}: ${reading.encodable.detail}` };
+  const node = reading.node;
+  if (node === null) return { refusal: `${raw}: the relation has no readable body` };
+  const parsed = parseRelationBody(raw);
+  if (parsed === undefined) return { refusal: `the body \`${raw}\` is not an expression this tool can read` };
+  const dim = dimensionOfSide(model, holder, parsed.node, { memo }, parsed.literals);
+  if ('unknown' in dim) {
+    return { refusal: `${raw}: the side has no readable dimension${dim.detail ? ` (${dim.detail})` : ''}` };
+  }
+  const factorOf = (v: ContractVariable) =>
+    reading.scale?.get(v.featureId) ?? { factor: v.siFactor, offset: v.siOffset };
+  const plain =
+    dimEqual(dim.dimension, DIMENSIONLESS) &&
+    parsed.literals.size === 0 &&
+    reading.variables.every((v) => {
+      const s = factorOf(v);
+      return s.factor === 1 && s.offset === 0;
+    });
+  if (plain) {
+    if (!dimEqual(cellUnit.dimension, unit.dimension)) {
+      return { refusal: `incompatible dimensions (${cellUnitName} vs ${unitName})` };
+    }
+    if ((cellUnit.offsetSI ?? 0) !== 0) {
+      return { refusal: `unit ${cellUnitName} is an offset scale, which a sum cannot use` };
+    }
+    // A whole-side wrap is what makes `k + 2.0` come out in the link's unit: wrapping each symbol
+    // alone would leave the added literal behind.
+    const wrapped: ExprNode =
+      cellUnit.factorToSI === 1
+        ? node
+        : { kind: 'binary', op: '*', left: node, right: { kind: 'num', value: cellUnit.factorToSI } };
+    return { node: wrapped, reading, factorOf: () => ({ factor: 1, offset: 0 }) };
+  }
+  if (!dimEqual(dim.dimension, unit.dimension)) {
+    return { refusal: `incompatible dimensions (${raw} vs ${unitName})` };
+  }
+  for (const v of reading.variables) {
+    const s = factorOf(v);
+    if (s.offset !== 0) {
+      return { refusal: `\`${v.path}\` is read on an offset scale, which a sum cannot use` };
+    }
+  }
+  return { node, reading, factorOf };
+}
+
+class BudgetRefusal extends Error {}
+
+function buildSymbolic(
+  model: Model,
+  link: ElementRecord,
+  carrier: ElementRecord,
+  cells: Map<string, Cell>,
+  flows: readonly ElementRecord[],
+  unit: Unit,
+  unitName: string,
+  memo: DerivationMemo,
+): Prepared {
+  const name = q(model, link.id);
+  const base = {
+    link: name,
+    capacity: null,
+    sum: null,
+    unit: unitName,
+    demands: [] as LinkBudgetDemand[],
+    witness: [] as WitnessValue[],
+  };
+  const refuse = (detail: string): Prepared => ({ row: undecided(base, CODE_UNSUPPORTED, detail) });
+
+  const capacityCell = cells.get('capacity');
+  if (capacityCell === undefined) return refuse('capacity: cell is missing');
+  const capacityExpr = cellText(capacityCell.value)?.trim() ?? '';
+  const capacityUnitName = capacityCell.unit ?? unitName;
+  const capacityUnit = resolveUnit(capacityUnitName);
+  if (capacityUnit === undefined) return refuse(`unknown capacity unit ${capacityUnitName}`);
+  if ((capacityUnit.offsetSI ?? 0) !== 0) {
+    return refuse(`capacity unit ${capacityUnitName} is an offset scale, which a sum cannot use`);
+  }
+  const capacitySide = readBudgetSide(model, link, capacityCell, capacityUnit, capacityUnitName, unit, unitName, memo);
+  if ('refusal' in capacitySide) return refuse(`capacity: ${capacitySide.refusal}`);
+
+  interface DemandSide {
+    flow: ElementRecord;
+    side: BudgetSide;
+    unitName: string;
+    expression: string;
+  }
+  const demandSides: DemandSide[] = [];
+  for (const flow of flows) {
+    const flowName = q(model, flow.id);
+    const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
+    if (flowCarriers.length !== 1) {
+      return refuse(`${flowName}: ${flowCarriers.length === 0 ? 'no' : 'several'} demand carrier(s)`);
+    }
+    const flowCells = cellsOf(model, flowCarriers[0]!);
+    if (flowCells.unknown.length > 0) {
+      return refuse(`${flowName}: unknown carrier cell(s): ${flowCells.unknown.join(', ')}`);
+    }
+    const demandCell = flowCells.cells.get('demand');
+    if (demandCell === undefined) return refuse(`${flowName}: demand: cell is missing`);
+    const stated = [demandCell.unit, flowCells.cells.has('unit') ? cellText(flowCells.cells.get('unit')!.value) : undefined]
+      .filter((u): u is string => u !== undefined && u.trim() !== '');
+    const distinct = [...new Set(stated)];
+    if (distinct.length > 1) {
+      return refuse(`${flowName}: demand states two different units (${distinct.join(', ')})`);
+    }
+    const demandUnitName = distinct[0] ?? unitName;
+    const demandUnit = resolveUnit(demandUnitName);
+    if (demandUnit === undefined) return refuse(`${flowName}: unknown unit ${demandUnitName}`);
+    if ((demandUnit.offsetSI ?? 0) !== 0) {
+      return refuse(`${flowName}: unit ${demandUnitName} is an offset scale, which a sum cannot use`);
+    }
+    const side = readBudgetSide(model, flow, demandCell, demandUnit, demandUnitName, unit, unitName, memo);
+    if ('refusal' in side) return refuse(`${flowName}: demand: ${side.refusal}`);
+    demandSides.push({
+      flow,
+      side,
+      unitName: demandUnitName,
+      expression: cellText(demandCell.value)?.trim() ?? '',
+    });
+  }
+
+  const byFeature = new Map<ElementId, ContractVariable>();
+  const mergedVars: ContractVariable[] = [];
+  const sortPerVar: Record<string, VarSort> = {};
+  let keyN = 0;
+  const rewrite = (side: BudgetSide, node: ExprNode): ExprNode => {
+    const keyOf = new Map<string, string>();
+    for (const v of side.reading.variables) {
+      const s = side.factorOf(v);
+      const existing = byFeature.get(v.featureId);
+      if (existing !== undefined) {
+        if (existing.siFactor !== s.factor || existing.siOffset !== s.offset) {
+          throw new BudgetRefusal(`\`${v.path}\` is read on two different scales across the budget's sides`);
+        }
+        keyOf.set(v.path, existing.path);
+        continue;
+      }
+      const key = `b${keyN++}`;
+      const copy: ContractVariable = { ...v, path: key, siFactor: s.factor, siOffset: s.offset };
+      byFeature.set(v.featureId, copy);
+      mergedVars.push(copy);
+      sortPerVar[key] = side.reading.sortPerVar[v.path] ?? 'Real';
+      keyOf.set(v.path, key);
+    }
+    return mapExpr(node, (ref) => {
+      const key = keyOf.get(refText(ref));
+      return key === undefined ? ref : { kind: 'ref', path: [key] };
+    });
+  };
+  let goal: ExprNode;
+  try {
+    const capacityNode = rewrite(capacitySide, capacitySide.node);
+    const demandNodes = demandSides.map((s) => rewrite(s.side, s.side.node));
+    const sum = demandNodes
+      .slice(1)
+      .reduce<ExprNode>((a, b) => ({ kind: 'binary', op: '+', left: a, right: b }), demandNodes[0]!);
+    goal = { kind: 'binary', op: '>=', left: capacityNode, right: sum };
+  } catch (e) {
+    if (e instanceof BudgetRefusal) return refuse(e.message);
+    throw e;
+  }
+  const goalText = `${capacityExpr || 'capacity'} >= ${demandSides.map((s) => `(${s.expression})`).join(' + ')}`;
+
+  const point = new Map<string, number | boolean>();
+  const readVars: ReadVariable[] = [];
+  for (const v of mergedVars) {
+    const held = evaluateFeatureValue(model, v.featureId);
+    if ('value' in held && (typeof held.value === 'number' || typeof held.value === 'boolean')) {
+      point.set(v.qualifiedName, held.value);
+    }
+    const readUnit = v.unit === null ? undefined : resolveUnit(v.unit);
+    const factorTerms =
+      readUnit?.factorTerms !== undefined && readUnit.factorToSI === v.siFactor ? readUnit.factorTerms : undefined;
+    readVars.push({
+      path: v.path,
+      qualifiedName: v.qualifiedName,
+      factor: v.siFactor,
+      offset: v.siOffset,
+      ...(factorTerms !== undefined ? { factorTerms } : {}),
+    });
+  }
+  const decided = rereadRelation(goal, readVars, point);
+  const result: ConstraintCheck['result'] =
+    'value' in decided ? (decided.value === true ? 'satisfied' : decided.value === false ? 'violated' : 'unknown') : 'unknown';
+  const check: ConstraintCheck = {
+    id: carrier.id,
+    ownerId: carrier.ownerId ?? null,
+    expression: goalText,
+    result,
+    message: result === 'unknown' ? 'the model gives no value for every feature the budget reads' : '',
+  };
+  const obligation: Obligation = {
+    requirement: null,
+    shortId: '',
+    subject: null,
+    role: 'obligation',
+    source: 'constraint',
+    element: {
+      id: carrier.id,
+      eClass: carrier.eClass,
+      ...(carrier.declaredName !== null ? { declaredName: carrier.declaredName } : {}),
+      qualifiedName: q(model, carrier.id),
+    },
+    expression: goalText,
+    node: goal,
+    vars: mergedVars,
+    sortPerVar,
+    scaled: true,
+    encodable: true,
+    nonlinear: capacitySide.reading.nonlinear || demandSides.some((s) => s.side.reading.nonlinear),
+    verifiedBy: [],
+    method: null,
+    evidence: [],
+    status: 'open',
+  };
+  const row: LinkBudgetRow = {
+    ...base,
+    demands: demandSides.map((s) => ({
+      exchange: q(model, s.flow.id),
+      value: null,
+      unit: s.unitName,
+      expression: s.expression,
+    })),
+    verdict: 'undecided',
+    code: CODE_UNSUPPORTED,
+    detail: 'not judged',
+    witness: [],
+    checks: { script: '', status: 'not-run', reason: 'not judged', timedOut: false, timeoutMs: 0, elapsedMs: 0 },
+    capacityExpr,
+    goal: goalText,
+  };
+  return { row, symbolic: { carrier, obligation, check } };
+}
+
+function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: number): LinkBudgetRow {
+  const { outcome, detail } = judgement;
+  const checks: LinkBudgetCheck = {
+    script: '',
+    status: outcome === 'proved' ? 'unsat' : outcome === 'refuted' ? 'sat' : 'unknown',
+    reason: detail,
+    timedOut: outcome === 'timeout',
+    timeoutMs,
+    elapsedMs: 0,
+  };
+  if (outcome === 'proved') {
+    return { ...row, verdict: 'proved', code: CODE_PROVED, detail: 'within capacity', checks };
+  }
+  if (outcome === 'refuted') {
+    return {
+      ...row,
+      verdict: 'refuted',
+      code: CODE_REFUTED,
+      detail: 'demand exceeds capacity',
+      witness: judgement.witness,
+      checks,
+    };
+  }
+  if (outcome === 'timeout') {
+    return { ...row, verdict: 'undecided', code: CODE_TIMEOUT, detail: `solver timed out after ${timeoutMs} ms`, checks };
+  }
+  if (outcome === 'unsupported') {
+    return { ...row, verdict: 'undecided', code: CODE_UNSUPPORTED, detail, checks };
+  }
+  return { ...row, verdict: 'undecided', code: CODE_NOT_EVALUABLE, detail, checks };
+}
+
 function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
   const out: Prepared[] = [];
   const links = model.all().filter(
@@ -317,6 +656,33 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       out.push({ row: undecided(base, CODE_UNSUPPORTED, `unknown unit ${unitName}`) });
       continue;
     }
+    const carried = allocations.filter((al) => al.target?.[0] === link.id && al.source?.[0] !== undefined);
+    const flows = carried
+      .map((al) => model.get(al.source![0]!))
+      .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));
+    const capacityClass = classifyCell(model, link, cells.get('capacity'));
+    let symbolicDemand = false;
+    for (const flow of flows) {
+      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
+      if (flowCarriers.length !== 1) continue;
+      const flowCells = cellsOf(model, flowCarriers[0]!);
+      if (flowCells.unknown.length > 0) continue;
+      if (classifyCell(model, flow, flowCells.cells.get('demand')) === 'symbolic') {
+        symbolicDemand = true;
+        break;
+      }
+    }
+    if (capacityClass === 'symbolic' || symbolicDemand) {
+      if (flows.length === 0) {
+        out.push({
+          row: undecided(base, CODE_UNSUPPORTED, 'no-demand: no carried exchange — zero demand is never assumed'),
+        });
+        continue;
+      }
+      out.push(buildSymbolic(model, link, carriers[0]!, cells, flows, unit, unitName, new Map()));
+      continue;
+    }
+
     const capacityRead = quantityOf(model, link, cells.get('capacity'));
     if (capacityRead.error !== undefined) {
       out.push({ row: undecided(base, CODE_UNSUPPORTED, `capacity: ${capacityRead.error}`) });
@@ -340,10 +706,6 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       continue;
     }
 
-    const carried = allocations.filter((al) => al.target?.[0] === link.id && al.source?.[0] !== undefined);
-    const flows = carried
-      .map((al) => model.get(al.source![0]!))
-      .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));
     if (flows.length === 0) {
       out.push({
         row: undecided(
@@ -454,7 +816,15 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
   const prepared = prepare(model, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const rows = prepared.map((p) => ({ ...p.row }));
-  const judged = prepared.map((p, i) => (p.capacity === undefined || p.demands === undefined ? -1 : i)).filter((i) => i >= 0);
+  const judged = prepared
+    .map((p, i) =>
+      p.symbolic !== undefined || (p.capacity !== undefined && p.demands !== undefined) ? i : -1,
+    )
+    .filter((i) => i >= 0);
+  const symbolic = prepared.map((p, i) => (p.symbolic !== undefined ? i : -1)).filter((i) => i >= 0);
+  const literal = prepared
+    .map((p, i) => (p.symbolic === undefined && p.capacity !== undefined && p.demands !== undefined ? i : -1))
+    .filter((i) => i >= 0);
   const solver: LinkBudgetSolver = { available: false };
   if (judged.length > 0) {
     const z3 = await loadZ3();
@@ -472,7 +842,7 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
       solver.available = true;
       solver.version = z3.version;
       const variables = (count: number) => ['cap', ...Array.from({ length: count }, (_, i) => `dem${i}`)];
-      for (const i of judged) {
+      for (const i of literal) {
         const p = prepared[i]!;
         const script = linkBudgetScript(p.capacity!, p.demands!);
         const out = await z3.check(script, { timeoutMs, variables: variables(p.demands!.length) });
@@ -505,6 +875,19 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
           };
         }
       }
+      if (symbolic.length > 0) {
+        // The model's own rows come first, so a symbolic obligation is judged beside the axioms,
+        // premises and values the rest of the file gives — never against a budget-only context.
+        const modelRows = obligationsOf(model).filter((r) => r.role !== 'obligation');
+        const pointChecks = new Map(checksByRow(checkConstraints(model)));
+        for (const i of symbolic) pointChecks.set(prepared[i]!.symbolic!.carrier.id, prepared[i]!.symbolic!.check);
+        const judgedRows = [...modelRows, ...symbolic.map((i) => prepared[i]!.symbolic!.obligation)];
+        const results = await judgeBySmt(model, judgedRows, { backend: z3, timeoutMs, pointChecks });
+        for (let k = 0; k < symbolic.length; k++) {
+          const i = symbolic[k]!;
+          rows[i] = symbolicRow(rows[i]!, results[k]!.judgement, timeoutMs);
+        }
+      }
     }
   }
   return {
@@ -531,8 +914,10 @@ export function linkBudgetLines(r: LinkBudgetReport, name: string): string[] {
         : `capacity ${realLiteral(row.capacity)} ${row.unit ?? '?'}, sum ${row.sum === null ? '?' : realLiteral(row.sum)} ${row.unit ?? '?'}`;
     out.push(`  ${row.verdict.toUpperCase().padEnd(9)} ${row.link}  ${money}  ${row.detail}`);
     for (const d of row.demands) {
-      out.push(`      demand ${d.exchange} ${realLiteral(d.value)} ${d.unit}`);
+      const magnitude = d.value === null ? (d.expression ?? '?') : realLiteral(d.value);
+      out.push(`      demand ${d.exchange} ${magnitude} ${d.unit}`);
     }
+    if (row.goal !== undefined) out.push(`      goal ${row.goal}`);
     if (row.witness.length > 0) {
       out.push(
         `      witness ${row.witness.map((w) => `${w.symbol}=${w.term}`).join(', ')}`,

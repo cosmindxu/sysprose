@@ -316,6 +316,12 @@ export interface SmtOptions {
   free?: ReadonlySet<string>;
   /** The per-check budget in ms. Every check in this file is bounded. */
   timeoutMs?: number;
+  /**
+   * The in-process readings the refuted-witness confirmation rereads this row against. A caller that
+   * judged rows other than the model's own constraints (a synthetic link budget) supplies them; when
+   * absent the model's own constraint checks are taken, exactly as before.
+   */
+  pointChecks?: ReadonlyMap<ElementId, ConstraintCheck>;
 }
 
 /* ─────────────────────────── resolving `--free` ──────────────────────────── */
@@ -592,7 +598,7 @@ export async function judgeBySmt(
   // One sweep of the numeric surface for the whole run — the same surface the
   // literal engine reads, which is what makes the differential gate of §5 a
   // comparison of two engines rather than of three evaluators.
-  const checks = checksByRow(checkConstraints(model));
+  const checks = opts.pointChecks ?? checksByRow(checkConstraints(model));
 
   const encodedRows = rows.map((row) => encodeRow(row, free));
   const byId = new Map<ElementId, EncodedRow>(encodedRows.map((e) => [e.row.element.id, e]));

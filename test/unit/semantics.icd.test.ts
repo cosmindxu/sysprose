@@ -213,6 +213,85 @@ describe('link budgets', () => {
     expect(named.verdict.exitCode).toBe(2);
   });
 
+  it('judges a symbolic capacity expression over a literal demand', async () => {
+    const r = await budget(
+      `
+      connection l connect a.p1 to b.p2 {
+        attribute k = 90;
+        attribute add = 10;
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = k + add; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 100 [kB/s]; }
+      }
+      allocate f to l;`,
+      false,
+    );
+    const row = r.rows[0]!;
+    expect(row.verdict).toBe('proved');
+    expect(row.capacity).toBeNull();
+    expect(row.capacityExpr).toBe('k + add');
+    expect(row.goal).toBe('k + add >= (100)');
+    expect(row.code).toBe('verification/proved');
+    expect(r.verdict.exitCode).toBe(0);
+  });
+
+  it('refutes a symbolic demand whose feature holds more than the capacity', async () => {
+    const r = await budget(
+      `
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100 [kB/s]; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        attribute d = 200 [kB/s];
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = d * 1.0; }
+      }
+      allocate f to l;`,
+      false,
+    );
+    const row = r.rows[0]!;
+    expect(row.verdict).toBe('refuted');
+    expect(row.code).toBe('verification/refuted');
+    expect(row.witness.length).toBeGreaterThan(0);
+    expect(r.verdict.exitCode).toBe(1);
+  });
+
+  it('never lets a symbolic demand with no model value pass or refute', async () => {
+    const r = await budget(
+      `
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100 [kB/s]; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = d; }
+      }
+      attribute d : Real;
+      allocate f to l;`,
+      false,
+    );
+    const row = r.rows[0]!;
+    expect(row.verdict).toBe('undecided');
+    expect(row.code).toBe('verification/not-evaluable');
+    expect(r.verdict.exitCode).toBe(2);
+  });
+
+  it('reports a symbolic row as tool-absent when no solver is loaded', async () => {
+    const r = await budget(`
+      connection l connect a.p1 to b.p2 {
+        attribute k = 90;
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = k + 10.0; attribute unit = "kB/s"; }
+      }
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 100 [kB/s]; }
+      }
+      allocate f to l;`);
+    const row = r.rows[0]!;
+    expect(row.capacity).toBeNull();
+    expect(row.capacityExpr).toBe('k + 10.0');
+    expect(row.code).toBe('verification/tool-absent');
+    expect(r.verdict.exitCode).toBe(2);
+  });
+
   it('never reads a magic attribute outside the carrier', async () => {
     const r = await budget(`
       connection l connect a.p1 to b.p2 { attribute bandwidth = 1000; }

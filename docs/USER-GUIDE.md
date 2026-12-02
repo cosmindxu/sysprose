@@ -5038,9 +5038,22 @@ keeps the plain line) and hovering it lists the allocated flows with their item 
 ICD reads. It does not change `icd`, `verify`, `refine` or any app view. A link
 carries `@SysproseVerification::LinkBudget { attribute capacity = N; attribute
 unit = "U"; }`; each exchange allocated to that link carries the same annotation
-with `demand` and, if its unit differs, its own `unit`. A written name instead of
-a number names a direct numeric feature of the holder, one level deep. There is
-no inferred bandwidth and no assumed zero demand: a link with no budget, or a
+with `demand` and, if its unit differs, its own `unit`. A written number is read
+directly; a written name of one direct feature that holds a number is read as
+that number (the direct-child rule, one level deep), and any other expression —
+a name resolved in the holder’s scope, a dotted chain, or a term such as
+`k + 10.0` — is handed to the solver as a symbolic side. Symbolic sides are
+judged in coherent SI against the model’s own values and axioms: a plain side
+(dimensionless, no `[unit]` literal, every feature at factor 1) is scaled as a
+whole by the cell’s unit, so `k + 2.0` means both terms in that unit, while a
+dimensioned side must match the link’s dimension and refuses an offset scale.
+`--json` rows keep `capacity: null` on a symbolic capacity and add
+`capacityExpr` (the cell as written), `goal` (the inequality judged), and each
+demand’s `expression` (its row also carries `value: null` unless the model states
+one). A symbolic judgement is `proved`, `refuted`, `timeout` or an unsupported
+structure; a side the model does not value, or a witness the in-process evaluator
+cannot confirm, stays `verification/not-evaluable` at exit 2 — never a pass. There
+is no inferred bandwidth and no assumed zero demand: a link with no budget, or a
 carried exchange with no demand, is not a pass.
 
 Each judged link spends exit **0** only when z3 proves the written demands fit
