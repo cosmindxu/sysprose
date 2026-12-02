@@ -111,6 +111,25 @@ describe('link budgets', () => {
     }
   }
 
+  it('does not sum exchanges that sit in exclusive variants (variant-dependent load is undecided)', async () => {
+    const C = LINK_BUDGET_QUALIFIED_CARRIER;
+    const r = await budget(
+      `part def M;
+      variation part mode : M {
+        variant part hi : M { flow f1 connect a.p1 to b.p2 { @${C} { attribute demand = 8; } } }
+        variant part lo : M { flow f2 connect a.p1 to b.p2 { @${C} { attribute demand = 8; } } }
+      }
+      connection l connect a.p1 to b.p2 { @${C} { attribute capacity = 10; attribute unit = "kB/s"; } }
+      allocate mode::hi::f1 to l;
+      allocate mode::lo::f2 to l;`,
+      false,
+    );
+    const row = r.rows.find((x) => /::l$/.test(x.link))!;
+    expect(row.verdict).toBe('undecided');
+    expect(row.code).toBe('verification/unsupported-construct');
+    expect(row.detail).toContain('variant-dependent load');
+  });
+
   it('reads literal and named quantities through the direct-child rule', async () => {
     const r = await budget(`
       connection l connect a.p1 to b.p2 {

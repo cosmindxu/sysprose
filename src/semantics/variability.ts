@@ -89,6 +89,7 @@
  */
 import type { ElementRecord, Model } from '@core/index';
 import { generalizationsOf } from './inheritance';
+import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf } from './connectors';
@@ -1469,6 +1470,19 @@ export function configurationsSelecting(model: Model, variantIds: string[]): { t
     return { total: fam.valid.length, selecting: selecting.map((s) => selText(fam.points, s)) };
   }
   return null;
+}
+
+/** The variants (usages marked `variant`) a feature sits in, innermost first, itself included: what must be selected for it to exist. */
+export function variantGuard(model: Model, el: ElementRecord): ElementRecord[] {
+  const out: ElementRecord[] = [];
+  const seen = new Set<string>();
+  let cur: ElementRecord | undefined = el;
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    if (cur.attrs.isVariant === true && isKindOf(cur.eClass, 'Usage')) out.push(cur);
+    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
+  }
+  return out;
 }
 
 /**

@@ -41,6 +41,7 @@ import {
   evaluateFeatureValue,
   type ConstraintCheck,
 } from './evaluate-model';
+import { variantGuard } from './variability';
 import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
@@ -675,6 +676,25 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
     const flows = carried
       .map((al) => model.get(al.source![0]!))
       .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));
+    // Fence: a guard anywhere (the link, an allocation, its exchange) makes the load a function of the configuration;
+    // a plain sum across exclusive variants is not a configuration.
+    const guarded =
+      variantGuard(model, link).length > 0 ||
+      carried.some(
+        (al) =>
+          variantGuard(model, al).length > 0 ||
+          variantGuard(model, model.get(al.source![0]!) ?? al).length > 0,
+      );
+    if (guarded) {
+      out.push({
+        row: undecided(
+          base,
+          CODE_UNSUPPORTED,
+          'variant-dependent load: carried exchanges sit in variants, and summing across variants is not a configuration',
+        ),
+      });
+      continue;
+    }
     const capacityClass = classifyCell(model, link, cells.get('capacity'));
     let symbolicDemand = false;
     for (const flow of flows) {

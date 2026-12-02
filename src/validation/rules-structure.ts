@@ -46,7 +46,7 @@ import { definitionEndsOf, endPairs } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
-import { configurationsSelecting, familyConfigurations, solveCutAny } from '../semantics/variability';
+import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
 import { effectiveNameOf, generalizationsOf } from '../semantics/inheritance';
@@ -306,19 +306,6 @@ export const subsetTypeConformance: ValidationRule = {
     return out;
   },
 };
-
-/** The variants (usages marked `variant`) a feature sits in, innermost first, itself included: what must be selected for it to exist. */
-function variantGuard(model: Model, el: ElementRecord): ElementRecord[] {
-  const out: ElementRecord[] = [];
-  const seen = new Set<string>();
-  let cur: ElementRecord | undefined = el;
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    if (cur.attrs.isVariant === true && isKindOf(cur.eClass, 'Usage')) out.push(cur);
-    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
-  }
-  return out;
-}
 
 /** Can two guards hold in one configuration? Not when they name two different variants of the one variation point (a sibling pair: one is chosen, §8.4.2.3). */
 function guardsCompatible(a: ElementRecord[], b: ElementRecord[]): boolean {
