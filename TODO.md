@@ -1936,11 +1936,11 @@ and §21.4–21.11.
       non-literal name is undecided, never zero. Done (interface contracts): a contract satisfied by an interface definition is
       instantiated at each connected `interface` usage, its two ends mapped to the actual port features
       by substitution (no synthetic equality), with unbound, n-ary, non-conforming, ambiguous and
-      renamed ends refused as undecided. Done (symbolic capacity): `links --budget` reads capacity and
+      renamed ends refused as undecided. Done (configuration-varying budget: `links --budget` judges a variant-dependent link per valid configuration, refuted iff one refutes, proved iff all prove; a capacity or demand value redefined inside a variant is not read). Done (symbolic capacity): `links --budget` reads capacity and
       demand expressions in the carrier holder's scope and judges SI `capacity >= sum(demands)` through
       the same SMT obligations engine, with free or unconfirmed terms undecided. Still open: link
       degradation modes, rates or probabilities in the fault tree (done as a binary `@SysproseVerification::LinkFailure`
-      event that withholds the carried equalities, every-path-failed rule), a configuration-varying budget, a bare `connect` read as an
+      event that withholds the carried equalities, every-path-failed rule), a bare `connect` read as an
       equality under `--connections-as-equalities`, a requirement with no `satisfy`, per-instance
       clauses of one requirement on several parts sharing a bind, and a `--compose` verdict in the
       exit code or the app's Contracts view.
