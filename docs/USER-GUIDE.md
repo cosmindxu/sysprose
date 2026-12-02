@@ -5317,11 +5317,12 @@ vocabulary Sysprose ships is a package you paste into your own file:
 
 ```sysml
 package SysproseVerification {
-    doc /* Four definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #exceptional says an outcome is a failure rather than an equally valid result. Evidence carries what a verification run showed, as an annotation on the requirement it is about. PropertyPattern carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. FaultHypothesis carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. All four are Sysprose extensions, not standard vocabulary. */
+    doc /* Five definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #exceptional says an outcome is a failure rather than an equally valid result. Evidence carries what a verification run showed, as an annotation on the requirement it is about. PropertyPattern carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. FaultHypothesis carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. LinkFailure marks a physical link as one whose failure is a credible basic event of the fault tree, as an annotation on the link. All five are Sysprose extensions, not standard vocabulary. */
     metadata def <exceptional> ExceptionalOutcome;
     metadata def Evidence;
     metadata def PropertyPattern;
     metadata def FaultHypothesis;
+    metadata def LinkFailure;
 }
 ```
 

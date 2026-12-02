@@ -155,6 +155,18 @@ export const PROPERTY_PATTERN_QUALIFIED_NAME = `${SYSPROSE_VERIFICATION_PACKAGE}
  */
 export const FAULT_HYPOTHESIS_DEFINITION = 'FaultHypothesis';
 
+/**
+ * The carrier a physical link declares its failure with: `@SysproseVerification::LinkFailure { }` on a link.
+ *
+ * Binary and nothing more: "this link does not carry its traffic". No modes, probabilities or rates, and a refuted
+ * `LinkBudget` never creates one — capacity adequacy and a credible fault are different facts. Read by
+ * `./link-failures`.
+ */
+export const LINK_FAILURE_DEFINITION = 'LinkFailure';
+
+/** `SysproseVerification::LinkFailure` — the spelling a carrier is written with. */
+export const LINK_FAILURE_QUALIFIED_NAME = `${SYSPROSE_VERIFICATION_PACKAGE}::${LINK_FAILURE_DEFINITION}`;
+
 /** `SysproseVerification::FaultHypothesis` — the spelling a carrier is written with. */
 export const FAULT_HYPOTHESIS_QUALIFIED_NAME = `${SYSPROSE_VERIFICATION_PACKAGE}::${FAULT_HYPOTHESIS_DEFINITION}`;
 
@@ -168,9 +180,10 @@ export const FAULT_HYPOTHESIS_QUALIFIED_NAME = `${SYSPROSE_VERIFICATION_PACKAGE}
  * `test/unit/semantics.keywords.test.ts`.
  */
 export const SYSPROSE_VERIFICATION_LIBRARY = `package ${SYSPROSE_VERIFICATION_PACKAGE} {
-    doc /* Four definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #${EXCEPTIONAL_KEYWORD} says an outcome is a failure rather than an equally valid result. ${EVIDENCE_DEFINITION} carries what a verification run showed, as an annotation on the requirement it is about. ${PROPERTY_PATTERN_DEFINITION} carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. ${FAULT_HYPOTHESIS_DEFINITION} carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. All four are Sysprose extensions, not standard vocabulary. */
+    doc /* Five definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #${EXCEPTIONAL_KEYWORD} says an outcome is a failure rather than an equally valid result. ${EVIDENCE_DEFINITION} carries what a verification run showed, as an annotation on the requirement it is about. ${PROPERTY_PATTERN_DEFINITION} carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. ${FAULT_HYPOTHESIS_DEFINITION} carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. ${LINK_FAILURE_DEFINITION} marks a physical link as one whose failure is a credible basic event of the fault tree, as an annotation on the link. All five are Sysprose extensions, not standard vocabulary. */
     metadata def <${EXCEPTIONAL_KEYWORD}> ${EXCEPTIONAL_DEFINITION};
     metadata def ${EVIDENCE_DEFINITION};
     metadata def ${PROPERTY_PATTERN_DEFINITION};
     metadata def ${FAULT_HYPOTHESIS_DEFINITION};
+    metadata def ${LINK_FAILURE_DEFINITION};
 }`;

@@ -74,7 +74,7 @@ import {
 // barrel does not re-export — `fault-tree.ts` imports it from the module
 // directly — so this file does the same rather than widening the barrel for a
 // test. Measured: the other three come through `@semantics/index`.
-import { FAULT_HYPOTHESIS_DEFINITION } from '@semantics/verification-vocabulary';
+import { FAULT_HYPOTHESIS_DEFINITION, LINK_FAILURE_DEFINITION } from '@semantics/verification-vocabulary';
 
 /** The one element a snippet declares, by name. */
 const byName = (model: Model, name: string) => {
@@ -208,6 +208,7 @@ describe('the shipped verification vocabulary', () => {
       EVIDENCE_DEFINITION,
       PROPERTY_PATTERN_DEFINITION,
       FAULT_HYPOTHESIS_DEFINITION,
+      LINK_FAILURE_DEFINITION,
     ]) {
       expect(names, `${exported} is exported but not declared in the package`).toContain(exported);
     }
@@ -216,7 +217,7 @@ describe('the shipped verification vocabulary', () => {
   /**
    * The count word in the doc string is a claim about the package, and it drifts.
    *
-   * *"Four definitions …"* and *"All four are Sysprose extensions"* are the two
+   * *"Five definitions …"* and *"All five are Sysprose extensions"* are the two
    * halves of one sentence a reader takes at face value, and a fifth definition
    * added without touching them leaves the package telling its own reader the
    * wrong number. This is that edit made mechanical: the commit that adds a
