@@ -657,6 +657,21 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       continue;
     }
     const carried = allocations.filter((al) => al.target?.[0] === link.id && al.source?.[0] !== undefined);
+    // Coordinator fence: a link allocated to this link (\`allocate logical to physical\`) carries that link's exchanges too,
+    // and their demand is not summed here — a pass without it would be a sum over part of the load.
+    const carriedLink = carried
+      .map((al) => model.get(al.source![0]!))
+      .find((el): el is ElementRecord => el !== undefined && LINK_KINDS.has(el.eClass));
+    if (carriedLink !== undefined) {
+      out.push({
+        row: undecided(
+          base,
+          CODE_UNSUPPORTED,
+          `carries the link ${q(model, carriedLink.id)}, whose exchanges' demand is not summed here — no verdict over part of the load`,
+        ),
+      });
+      continue;
+    }
     const flows = carried
       .map((al) => model.get(al.source![0]!))
       .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));

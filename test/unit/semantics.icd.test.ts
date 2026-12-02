@@ -177,6 +177,23 @@ describe('link budgets', () => {
     expect(r.verdict.exitCode).toBe(2);
   });
 
+  it('gives no verdict on a link that carries another link, whose demand is not summed', async () => {
+    const r = await budget(`
+      connection l connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute capacity = 100; attribute unit = "kB/s"; }
+      }
+      connection logical connect a.p1 to b.p2;
+      flow f connect a.p1 to b.p2 {
+        @${LINK_BUDGET_QUALIFIED_CARRIER} { attribute demand = 25 [kB/s]; }
+      }
+      allocate f to l;
+      allocate logical to l;`, false);
+    const row = r.rows.find((x) => x.link.endsWith('::l'))!;
+    expect(row.verdict).toBe('undecided');
+    expect(row.code).toBe('verification/unsupported-construct');
+    expect(row.detail).toContain('carries the link');
+  });
+
   it('refuses a missing unit, a dimension clash and a name that is not literal', async () => {
     const missing = await budget(`
       connection l connect a.p1 to b.p2 {
