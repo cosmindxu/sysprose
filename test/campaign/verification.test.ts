@@ -87,6 +87,7 @@ import {
 import { FAULT_TREE_EXIT_CODES, findCommand, flagsFor } from '../../scripts/lib/sysprose-spec';
 import {
   behaviouralLaneCensus,
+  faultTreeCensus,
   checkBounds,
   checkConstraints,
   checkConsistency,
@@ -5408,6 +5409,197 @@ package P {
     const bare = await tree(REDUNDANT);
     expect(bare.groups[0].maxOrderSource).toBe('default');
     expect(bare.diagnostics.some((d) => d.message.includes('FaultHypothesis'))).toBe(false);
+  });
+
+  // ── declared link failures (wave 23): one binary basic event per link ───────
+  const LINK = 'test/fixtures/verification/models/fault-tree-link.sysml';
+  const CARRIER = '@SysproseVerification::LinkFailure { }';
+  const linkSource = (variant: { carrier1?: boolean; second?: boolean; alloc?: boolean } = {}): string => {
+    const { carrier1 = true, second = false, alloc = true } = variant;
+    let text = read(LINK);
+    text = text.replace(
+      'connection link1 connect sensor to ctrl;',
+      `connection link1 connect sensor to ctrl${carrier1 ? ` { ${CARRIER} }` : ';'}` +
+        (second ? ` connection link2 connect sensor to ctrl { ${CARRIER} } allocate dataFlow to link2;` : ''),
+    );
+    if (!alloc) text = text.replace('allocate dataFlow to link1;', '');
+    return text;
+  };
+  const shortSets = (g: { cutSets: Array<{ shortIds: string[] }> }): string[] =>
+    g.cutSets.map((c) => `{${c.shortIds.join(', ')}}`);
+
+  withZ3('a declared link failure that carries the only path is an order-1 cut set named link:…', async () => {
+    const r = await tree(LINK, {}, linkSource());
+    const [g] = r.groups;
+    expect(shortSets(g)).toEqual(['{SensorOut}', '{link:link1}']);
+    const link = g.cutSets.find((c) => c.linkEvents !== undefined)!;
+    expect(link.order).toBe(1);
+    expect(link.events).toEqual(['FaultTreeLink::Station::link1']);
+    expect(link.linkEvents).toEqual(['FaultTreeLink::Station::link1']);
+    expect(g.cutSets.find((c) => c.shortIds[0] === 'SensorOut')!.linkEvents, 'a contract-only set grew a link field').toBeUndefined();
+    expect(g.linkEvents!.map((e) => e.shortId)).toEqual(['link:link1']);
+    expect(g.linkEvents![0].carried).toHaveLength(1);
+    expect(g.singlePointOfFailure).toBe(true);
+    expect(g.detail).toContain('1 declared link failure(s)');
+    expect(g.detail).toContain('a declared link failure');
+    expect(r.exitCode).toBe(1);
+  });
+
+  withZ3('two declared parallel links are redundant: either alone is no cut set, both together are', async () => {
+    const r = await tree(LINK, {}, linkSource({ second: true }));
+    const [g] = r.groups;
+    expect(shortSets(g)).toEqual(['{SensorOut}', '{link:link1, link:link2}']);
+    expect(g.cutSets.find((c) => c.order === 2)!.linkEvents).toHaveLength(2);
+    // The redundancy is the every-path-failed rule: a naive one-link mapping would list {link:link1} alone.
+    expect(shortSets(g)).not.toContain('{link:link1}');
+  });
+
+  withZ3('a link that is not declared as a failure is never a failure: only the declared one of two links counts', async () => {
+    // link2 carries the flow too but declares nothing, so it cannot fail and link1's failure withholds nothing.
+    const text = linkSource().replace('allocate dataFlow to link1;', 'allocate dataFlow to link1; connection link2 connect sensor to ctrl; allocate dataFlow to link2;');
+    const r = await tree(LINK, {}, text);
+    expect(shortSets(r.groups[0])).toEqual(['{SensorOut}']);
+    expect(r.groups[0].linkEvents).toHaveLength(1);
+  });
+
+  withZ3('a contract failure and a link failure together are an order-2 cut set when neither alone suffices', async () => {
+    // The controller's input is also bound to a backup's output: the flow and the bind both state it.
+    const text = linkSource()
+      .replace('part ctrl : Controller;', 'part ctrl : Controller;\n        part backup : Backup;\n        bind Controller::input = Backup::supply;')
+      .replace(
+        '    part def Station {',
+        '    part def Backup {\n        attribute supply : ISQ::ElectricPotentialValue = 24.0 [V];\n    }\n\n    part def Station {',
+      )
+      .replace(
+        '    satisfy Powered by Station;',
+        '    requirement def BackupOut {\n        attribute id = "R-LK-003";\n        subject b : Backup;\n        require constraint { b.supply >= 24.0 [V] }\n    }\n    satisfy BackupOut by Station::backup;\n    satisfy Powered by Station;',
+      );
+    const r = await tree(LINK, {}, text);
+    const [g] = r.groups;
+    expect(g.outcome).toBe('cut-sets');
+    expect(g.singlePointOfFailure).toBe(false);
+    expect(shortSets(g)).toContain('{BackupOut, link:link1}');
+    expect(shortSets(g)).toContain('{SensorOut, BackupOut}');
+    expect(shortSets(g)).not.toContain('{SensorOut, link:link1}');
+    expect(g.cutSets.filter((c) => c.order === 1)).toEqual([]);
+  });
+
+  withZ3('without a LinkFailure carrier the result carries no link field at all', async () => {
+    const r = await tree(LINK, {}, linkSource({ carrier1: false }));
+    const [g] = r.groups;
+    expect(shortSets(g)).toEqual(['{SensorOut}']);
+    const json = JSON.stringify(r);
+    expect(json, 'a contract-only run grew a link field').not.toMatch(/linkEvents|linkFailures|link:/);
+    expect(JSON.stringify(g)).not.toContain('declared link failure');
+  });
+
+  withZ3('a LinkFailure on a link that carries nothing encoded is listed, creates no cut set, and is never silent', async () => {
+    const r = await tree(LINK, {}, linkSource({ alloc: false }));
+    const [g] = r.groups;
+    expect(shortSets(g)).toEqual(['{SensorOut}']);
+    expect(g.linkEvents).toBeUndefined();
+    const row = r.diagnostics.find((d) => d.message.includes('declares a link failure but carries no encoded equality'));
+    expect(row, 'a link failure that withdraws nothing passed without a word').toBeDefined();
+    expect(row!.code).toBe('verification/not-evaluable');
+  });
+
+  withZ3('a LinkFailure carrier on something that is not a link is reported, never an event', async () => {
+    const text = linkSource({ carrier1: false }).replace(
+      'part def Sensor {',
+      `part def Sensor {\n        ${CARRIER}`,
+    );
+    const r = await tree(LINK, {}, text);
+    expect(shortSets(r.groups[0])).toEqual(['{SensorOut}']);
+    expect(r.groups[0].linkEvents).toBeUndefined();
+    const row = r.diagnostics.find((d) => d.message.includes('is not a link'));
+    expect(row, 'a misplaced carrier was silently ignored').toBeDefined();
+    expect(row!.code).toBe('verification/not-evaluable');
+  });
+
+  withZ3('a refuted LinkBudget without a LinkFailure carrier changes nothing in the fault tree', async () => {
+    const budget = (text: string): string =>
+      text.replace(
+        'connection link1 connect sensor to ctrl;',
+        'connection link1 connect sensor to ctrl { @SysproseVerification::LinkBudget { attribute capacity = 1; attribute unit = "kB/s"; } }',
+      );
+    const plain = await tree(LINK, {}, linkSource({ carrier1: false }));
+    const budgeted = await tree(LINK, {}, budget(linkSource({ carrier1: false })));
+    expect(JSON.stringify(budgeted.groups.map((g) => g.cutSets))).toBe(JSON.stringify(plain.groups.map((g) => g.cutSets)));
+    expect(budgeted.groups[0].linkEvents).toBeUndefined();
+    expect(JSON.stringify(budgeted)).not.toMatch(/linkEvents|linkFailures/);
+  });
+
+  it('an undecided order-1 check on a link leaves singlePointOfFailure null and the run exit 2', async () => {
+    const source = linkSource();
+    const { model } = await loadModelText(source, { fileName: LINK });
+    if (!model) throw new Error('the probe produced no model');
+    let call = 0;
+    // 1 step (0), 2 baseline, then the order-1 checks in event order: SensorOut, ControllerOk, link1.
+    const stub: Z3Backend = {
+      absent: false,
+      version: '0.0.0-stub',
+      fullVersion: 'stub',
+      seed: 0,
+      initMs: 0,
+      async check(_script, opts) {
+        call += 1;
+        const status = call === 1 ? 'sat' : call === 5 ? 'unknown' : 'unsat';
+        return {
+          status,
+          reason: status === 'unknown' ? 'stubbed' : '',
+          timedOut: false,
+          timeoutMs: opts?.timeoutMs ?? 0,
+          elapsedMs: 0,
+          witness: [],
+          completion: [],
+          core: [],
+        };
+      },
+      async optimize(_script, _sense, opts) {
+        return {
+          status: 'error',
+          reason: 'this stub answers checks only',
+          timedOut: false,
+          timeoutMs: opts?.timeoutMs ?? 0,
+          elapsedMs: 0,
+          bound: null,
+          witness: [],
+          completion: [],
+        };
+      },
+    };
+    const r = await computeFaultTree(model, { backend: stub });
+    const [g] = r.groups;
+    expect(g.linkEvents).toHaveLength(1);
+    expect(g.undecided.map((u) => u.events)).toEqual([['FaultTreeLink::Station::link1']]);
+    expect(g.singlePointOfFailure, 'an undecided link check was read as a link shown harmless').toBeNull();
+    expect(g.outcome).toBe('inconclusive');
+    expect(faultTreeVerdict(r).exitCode).toBe(2);
+  });
+
+  it('v9 states no link allocation: a carrier on its real link is found, carries nothing and moves no cut set', async () => {
+    const V9 = 'test/fixtures/drone-swarm-v9.sysml.txt';
+    const source = read(V9);
+    const load = async (text: string) => {
+      const { model } = await loadModelText(text, { fileName: V9 });
+      if (!model) throw new Error('v9 produced no model');
+      return model;
+    };
+    const bare = faultTreeCensus(await load(source), {}, { code: 'verification/tool-absent', detail: 'census only' });
+    expect(JSON.stringify(bare), 'v9 grew a link field with no carrier in it').not.toMatch(/linkEvents|linkFailures/);
+    const needle =
+      'connection meshRadioLinkAB : MeshRadioMedium connect memberA.meshRadio.rfOut to memberB.meshRadio.rfIn {';
+    expect(source).toContain(needle);
+    const withCarrier = faultTreeCensus(
+      await load(source.replace(needle, `${needle}\n            ${CARRIER}`)),
+      {},
+      { code: 'verification/tool-absent', detail: 'census only' },
+    );
+    expect(withCarrier.linkFailures?.declared.map((d) => d.link)).toEqual(['SurveillanceDroneSwarm::PA::meshRadioLinkAB']);
+    expect(withCarrier.linkFailures?.declared[0].carried).toEqual([]);
+    expect(withCarrier.linkFailures?.unread).toEqual([]);
+    expect(withCarrier.groups.every((g) => g.linkEvents === undefined), 'a link that carries nothing became an event').toBe(true);
+    expect(JSON.stringify(withCarrier.groups.map((g) => g.events))).toBe(JSON.stringify(bare.groups.map((g) => g.events)));
   });
 
   it('names every code it can file, borrowed ones included', () => {
