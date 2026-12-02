@@ -46,6 +46,7 @@ import {
   type StepCandidates,
   actionsNamed,
   regionDwellRefusal,
+  isDwellLabel,
   entryControlEdges,
   entryStartUnreadOf,
   hashConfig,
@@ -469,6 +470,10 @@ export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput,
         const nestedMacros = found.enabled[0].macro !== undefined;
         const innermost = found.enabled[0].level;
         const alts = nestedMacros ? found.enabled : found.enabled.filter((e) => e.level === innermost);
+        // A dwell is offered to each region independently: under the clock a region takes it only once its own state's
+        // count is met, so two regions carrying one dwell label need not fire together. The skip branch keeps the walk a
+        // superset of the clocked runs (an existential result still has to replay through the interpreter).
+        if (input.kind === 'trigger' && isDwellLabel(input.trigger)) next.push(b);
         if (oi === 0) regionChoices.push(...found.regionChoices);
         if (!nestedMacros && alts.length > 1 && oi === 0) regionChoices.push({ cfg: regionView(b.at, i), enabled: alts });
         for (const a of alts) {

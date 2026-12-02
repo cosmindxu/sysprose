@@ -1178,11 +1178,11 @@ export function isDwellLabel(label: string): boolean {
  * Why the dwells inside the regions of a parallel state cannot be run or walked, or `undefined` when they can
  * (SysML v2 §7.18.2, §7.18.3). A tick of the abstract discrete clock advances every active state's counter in every
  * region at once, and the dwells then enabled fire as an event offered to the regions does, in declaration order.
- * The walk offers a dwell as a named event at any time, to every region at once, so a dwell label that two regions
- * both carry would fire in both on one walk step while the clock can fire it in one region alone (the other was
- * entered later): that walk would miss a run, so that shape is refused. A dwell that is no literal positive integer
- * has no clocked reading and is refused as before. `regionTrs` are the transitions written inside `p`, `regionOf`
- * names the region (of `p`) holding a transition's source.
+ * The interpreter fires a dwell by each state's own entry time, so a dwell label two regions both carry fires in the
+ * region whose count is met and not in the other; the walk offers such a label to each region independently (each
+ * region may take it or not on one step, {@link candidatesOf} in parallel.ts), a superset of the clocked runs whose
+ * existential results still replay through the interpreter. A dwell that is no literal positive integer has no clocked
+ * reading and is refused. `regionTrs` are the transitions written inside `p`; `regionOf` is kept for callers.
  */
 export function regionDwellRefusal(
   model: Model,
@@ -1197,15 +1197,7 @@ export function regionDwellRefusal(
     const why = dwellWhyNot(bad, model);
     return `a region of its parallel state ${pName} has a timed (\`after\`) transition whose duration is not a literal positive integer, which the interpreter's abstract clock does not count${why ? ` (${why})` : ''}, so no verdict is given over it`;
   }
-  const seen = new Map<string, ElementId | undefined>();
-  for (const t of dwells) {
-    const label = triggerLabelOf(t);
-    const r = regionOf(t);
-    if (seen.has(label) && seen.get(label) !== r) {
-      return `two regions of its parallel state ${pName} carry the same dwell \`${label}\`, which a clock can fire in one region alone and an untimed walk would fire in both at once, so no verdict is given over it`;
-    }
-    seen.set(label, r);
-  }
+  void regionOf;
   return undefined;
 }
 

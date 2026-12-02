@@ -4996,10 +4996,15 @@ fires before) stays `inconclusive` under `verification/witness-not-replayed`.
 `existence` and `response` over a machine whose dwells are all such literals
 are decided on the same graph. Inside a parallel state a tick advances every
 region at once and the dwells then enabled fire as an event offered to the regions
-does (declaration order); a witness through one replays with the ticks inserted. Two
-regions carrying the same dwell label, and a region dwell that is no literal whole
-number, stay refused with the reason. Nothing is claimed about durations or real time:
-the tick is abstract and `5[min]` means five ticks.
+does (declaration order); a witness through one replays with the ticks inserted. Each
+region fires a dwell by its own state's entry time, so two regions carrying the same
+dwell label need not fire together: the walk offers that label to each region on its
+own (a superset of the clocked runs), so a pass holds for every timing, and a
+counterexample or cover through it is published only when it replays, otherwise
+`inconclusive` under `verification/witness-not-replayed`. A region dwell that is no
+literal whole number stays refused with the reason. Nothing is claimed about real
+time: the tick is abstract, and the dwells of one machine are scaled to their finest
+unit first (`1[s]` against `500[ms]` is two ticks against one).
 
 **Source of truth:** `src/semantics/mc/patterns.ts` (the catalogue, the monitor
 and the bad-prefix search), `src/semantics/mc/atoms.ts` (the five atom

@@ -139,14 +139,29 @@ describe('a dwell inside the regions of a parallel state (sm-par-dwell)', () => 
     expect(checkProperty(m.model, m.id, prop({ pattern: 'cover', scope: 'globally', p: 'state c1' })).claim).toBe('covered');
   });
 
-  it('the same dwell in two regions stays refused, by the walk and the interpreter, with the reason', async () => {
+  it('the same dwell in two regions: each region fires it by its own clock, the walk offers it to each region alone', async () => {
     const r2 = 'state r2 { entry; then a2; state a2; state b2; transition t2 first a2 accept after 2 then b2; }';
     const m = await load(par(R1, r2));
-    const u = exploreMachine(m.model, m.id).unsupported;
-    expect(u.map((x) => x.construct)).toEqual(['parallel-regions']);
-    expect(u[0].detail).toContain('the same dwell');
+    expect(exploreMachine(m.model, m.id).unsupported).toEqual([]);
     const run = runStateMachine(m.model, m.id, [{ advance: 2 }]);
-    expect(run.unopened ?? '').toContain('the same dwell');
+    expect(run.unopened).toBeUndefined();
+    expect(leaves(m, [{ advance: 2 }])).toEqual(['P::M::p::r1::b1', 'P::M::p::r2::b2']);
+    // entered together, they fire together: no run is in b1 with r2 still in a2
+    const lone = checkProperty(m.model, m.id, prop({ pattern: 'absence', scope: 'globally', p: 'state b1 and state a2' }));
+    // the walk's lone-region step does not replay, so no false counterexample is published
+    expect(lone.claim).not.toBe('fail');
+    expect(lone.code).toBe('verification/witness-not-replayed');
+    expect(checkProperty(m.model, m.id, prop({ pattern: 'cover', scope: 'globally', p: 'state b1 and state b2' })).claim).toBe('covered');
+  });
+
+  it('the same dwell in two regions, one re-entered later: the run where only one region fires is found', async () => {
+    const r2 = 'state r2 { entry; then a2; state a2; state b2; transition t2 first a2 accept after 2 then b2; transition rs first a2 accept e2 then a2; }';
+    const m = await load(par(R1, r2, 'item def e2;'));
+    expect(leaves(m, [{ advance: 1 }, 'e2', { advance: 1 }])).toEqual(['P::M::p::r1::b1', 'P::M::p::r2::a2']);
+    const abs = checkProperty(m.model, m.id, prop({ pattern: 'absence', scope: 'globally', p: 'state b1 and state a2' }));
+    // never a false pass; the shortest walk witness is not one the clock takes, so the fail is withheld, not invented
+    expect(abs.claim).not.toBe('pass');
+    expect(abs.code).toBe('verification/witness-not-replayed');
   });
 
   it('a region dwell that is no literal whole number is refused as before', async () => {
