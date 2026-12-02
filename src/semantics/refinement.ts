@@ -140,6 +140,7 @@ import {
   type WitnessValue,
   type Z3Backend,
 } from './smt/z3-bridge';
+import { linkFailureCensus, withheldEdges, type LinkFailureCensus, type LinkFailureEvent } from './link-failures';
 import { type DerivationMemo } from './units-eval';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import {
@@ -3242,7 +3243,17 @@ export interface InjectionTarget {
    * same one `bozzano-2014` calls a basic event. By index, not by contract: one
    * contract satisfied by two parts is two components, and two basic events.
    */
-  obligationThree(dropped: ReadonlySet<number>, opts: SolverOptions): Promise<InjectedOutcome>;
+  obligationThree(
+    dropped: ReadonlySet<number>,
+    opts: SolverOptions,
+    /** Links (by element id) whose `LinkFailure` is injected: the γ equalities every carrier path of which holds one are withheld. */
+    failedLinks?: ReadonlySet<ElementId>,
+  ): Promise<InjectedOutcome>;
+  /**
+   * The declared link failures whose carrier paths reach an equality of this group, in model order: one basic event
+   * each, after the sub-contracts. Empty (and the enumeration byte-identical to before) when the model declares none.
+   */
+  linkFaults: LinkFailureEvent[];
   /**
    * What this decomposition left out, as context refused: its contracts' refused clauses and every γ edge a gate
    * refused. For the constraint class of the enumeration (a label).
@@ -3270,6 +3281,8 @@ export interface InjectionCensus {
   notEncoded: UnencodedConnection[];
   /** Every relation nothing asserted, model-wide, listed once. */
   refused: RefusedClause[];
+  /** The `LinkFailure` carriers the model states, with the carrier paths of the encoded equalities. */
+  linkFailures: LinkFailureCensus;
 }
 
 /**
@@ -3287,9 +3300,10 @@ export function faultInjectionTargets(
 ): InjectionCensus {
   const connectionsAsEqualities = opts.connectionsAsEqualities === true;
   const prepared = prepare(model, connectionsAsEqualities);
+  const links = linkFailureCensus(model, prepared.gamma.encoded.map((g) => g.edge));
   const targets: InjectionTarget[] = [];
   for (const decomposition of decompositionsOf(model, prepared.contracts, opts.elementId)) {
-    targets.push(injectionTarget(model, decomposition, prepared, connectionsAsEqualities));
+    targets.push(injectionTarget(model, decomposition, prepared, connectionsAsEqualities, links));
   }
   const kinds = prepared.gamma.encoded.map((g) => g.edge.kind);
   const refused: RefusedClause[] = [];
@@ -3307,6 +3321,7 @@ export function faultInjectionTargets(
     connectionEqualities: kinds.filter((k) => k === 'connection').length,
     notEncoded: prepared.gamma.notEncoded,
     refused,
+    linkFailures: links,
   };
 }
 
@@ -3316,6 +3331,7 @@ function injectionTarget(
   decomposition: Decomposition,
   prepared: Prepared,
   connectionsAsEqualities: boolean,
+  links: LinkFailureCensus,
 ): InjectionTarget {
   const systemPartRef = refOf(model, decomposition.systemPart);
   const system = encodeContract(decomposition.system, systemPartRef, prepared.rows);
@@ -3409,6 +3425,8 @@ function injectionTarget(
       : [];
 
   const gammaRows = groupGamma.rows.map((g) => g.row);
+  const groupEdges = new Set(groupGamma.edges.map((e) => e.qualifiedName));
+  const linkFaults = links.events.filter((e) => e.carried.some((c) => groupEdges.has(c)));
   const run = async (
     assertions: ScriptAssertion[],
     clauses: readonly EncodedRow[],
@@ -3463,12 +3481,25 @@ function injectionTarget(
               'so whether the top event holds vacuously is undecided',
           };
     },
-    obligationThree: async (dropped, opts) => {
+    linkFaults,
+    obligationThree: async (dropped, opts, failedLinks) => {
       const kept = premises.filter((p) => !dropped.has(p.index));
+      // A failed link withholds the equalities every carrier path of which holds one; nothing else changes.
+      const withheld =
+        failedLinks === undefined || failedLinks.size === 0
+          ? new Set<ElementId>()
+          : withheldEdges(links.paths, failedLinks);
+      const keptGamma = withheld.size === 0 ? groupGamma.rows : groupGamma.rows.filter((g) => !withheld.has(g.edge.id));
+      const keptAssertions: ScriptAssertion[] =
+        withheld.size === 0
+          ? gammaAssertions
+          : keptGamma.flatMap((g) =>
+              termsOf(g.row).map((t) => ({ kind: 'axiom' as const, name: g.edge.qualifiedName, term: t })),
+            );
       const { outcome, logic, fragment } = await run(
         [
           ...kept.map(premiseAssertion),
-          ...gammaAssertions,
+          ...keptAssertions,
           {
             kind: 'goal',
             name: `${decomposition.system.qualifiedName}::nf`,
@@ -3482,7 +3513,7 @@ function injectionTarget(
         confirmCounterexample(values, {
           assumed: [],
           premises: kept.map((p) => p.contract),
-          gamma: groupGamma.rows.map((g) => g.row),
+          gamma: keptGamma.map((g) => g.row),
           goalFalse: system,
         }),
       );
