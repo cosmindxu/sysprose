@@ -3610,6 +3610,32 @@ guessed at, because inventing a bound would put a number nobody wrote onto every
 absence the command prints; instead the run says the carrier is there and was
 not read, and enumerates to the default.
 
+**A physical link that may fail.** The fault tree can take a link's failure as a
+basic event beside the sub-contracts. The model says which links by writing
+`@SysproseVerification::LinkFailure { }` on the connection or interface usage:
+
+```sysml
+connection meshRadioLinkAB : MeshRadioMedium
+    connect memberA.meshRadio.rfOut to memberB.meshRadio.rfIn {
+    @SysproseVerification::LinkFailure { }
+}
+```
+
+The event is binary — the link does not carry its traffic — with no mode, rate or
+probability. It acts by withholding the connection equalities the link carries:
+`allocate flow to link` makes the link a carrier path of that flow's equality, and
+`allocate link A to link B` extends the path through `B`. Where a flow has several
+carrier paths (parallel links) the equality is withheld only when *every* path has
+a failed link, so redundancy is not reported as a single point of failure. A link
+failure can be an order-1 cut set (a single point of failure), or pair with a
+contract failure; `--max-order` bounds combinations over contracts and link
+events together. A link that carries no encoded equality, and a carrier written on
+something that is not a link, are listed as `verification/not-evaluable` rather
+than ignored. **A refuted capacity budget is not a failure event:** `links
+--budget` judges whether the demand fits, a design-time adequacy fact; only the
+`LinkFailure` carrier says a failure is credible. A model with no carrier gets
+exactly the report it had before.
+
 The report says which of the four the number came from — `--max-order`, the
 carrier, an unreadable carrier, or the default.
 
@@ -5322,11 +5348,12 @@ vocabulary Sysprose ships is a package you paste into your own file:
 
 ```sysml
 package SysproseVerification {
-    doc /* Four definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #exceptional says an outcome is a failure rather than an equally valid result. Evidence carries what a verification run showed, as an annotation on the requirement it is about. PropertyPattern carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. FaultHypothesis carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. All four are Sysprose extensions, not standard vocabulary. */
+    doc /* Five definitions SysML v2 does not express, carried over metadata definitions (SysML v2 7.27.1, 7.27.4). #exceptional says an outcome is a failure rather than an equally valid result. Evidence carries what a verification run showed, as an annotation on the requirement it is about. PropertyPattern carries a behavioural property — a pattern, a scope and the atoms that fill them — as an annotation on the machine it is about. FaultHypothesis carries the order bound a cut-set enumeration is run to, which is an assumption about how many failures are credible at once rather than something the contracts state. LinkFailure marks a physical link as one whose failure is a credible basic event of the fault tree, as an annotation on the link. All five are Sysprose extensions, not standard vocabulary. */
     metadata def <exceptional> ExceptionalOutcome;
     metadata def Evidence;
     metadata def PropertyPattern;
     metadata def FaultHypothesis;
+    metadata def LinkFailure;
 }
 ```
 

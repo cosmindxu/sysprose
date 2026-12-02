@@ -861,7 +861,7 @@ export const COMMANDS: readonly CommandSpec[] = [
         kind: 'value',
         metavar: 'N',
         fallback: `order ${DEFAULT_MAX_ORDER}, or the FaultHypothesis carrier the model states`,
-        doc: 'How many sub-contracts may fail together. The enumeration costs the sum of C(n,k) solver checks and the count is reported, so the bound is a budget as well as a hypothesis; every absence is printed with it and nothing above it is explored. A `@SysproseVerification::FaultHypothesis { maxOrder = 2; }` carrier on the top requirement or its part pins the same number IN THE MODEL, where a reviewer can argue with it, and this flag overrides one; both cell spellings are read, with or without the `attribute` keyword, and a cell this tool cannot read is reported as such rather than passed off as the default',
+        doc: 'How many sub-contracts, and declared link failures (a `@SysproseVerification::LinkFailure` on a link), may fail together. The enumeration costs the sum of C(n,k) solver checks and the count is reported, so the bound is a budget as well as a hypothesis; every absence is printed with it and nothing above it is explored. A `@SysproseVerification::FaultHypothesis { maxOrder = 2; }` carrier on the top requirement or its part pins the same number IN THE MODEL, where a reviewer can argue with it, and this flag overrides one; both cell spellings are read, with or without the `attribute` keyword, and a cell this tool cannot read is reported as such rather than passed off as the default',
       },
     ],
   },

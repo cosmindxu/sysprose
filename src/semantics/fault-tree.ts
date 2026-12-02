@@ -67,6 +67,7 @@ import {
   type RefusedClause,
   type UnencodedConnection,
 } from './refinement';
+import { type LinkFailureEvent, type UnreadLinkFailure } from './link-failures';
 import { attachClasses, ClassRollup } from './smt/classes';
 import { sortedCore, type WitnessValue, type Z3Backend } from './smt/z3-bridge';
 import {
@@ -206,10 +207,34 @@ export interface CutSet {
    * showed that it is.
    */
   minimal: boolean;
+  /** The members of this set that are declared link failures, by event name. Absent on a contract-only set. */
+  linkEvents?: string[];
   /** The sentence a person reads, witness included. */
   detail: string;
   /** The implementation the remaining contracts admit and the top requirement forbids. */
   witness: WitnessValue[];
+}
+
+/**
+ * One declared link failure: a basic event after the sub-contracts, present only in a model that carries
+ * `@SysproseVerification::LinkFailure` on a link. Binary — "this link does not carry its traffic" — with no mode,
+ * probability or rate; its effect is to withhold the γ equalities every carrier path of which holds a failed link.
+ */
+export interface LinkBasicEvent {
+  link: ContractRef;
+  /** `link:<name>` — the spelling a cut set prints, apart from a contract that shares the name. */
+  shortId: string;
+  /** The encoded γ equalities this link carries, by qualified name. */
+  carried: string[];
+  detail: string;
+}
+
+/** The `LinkFailure` carriers of a run: what was declared, what became an event, what no link read. */
+export interface LinkFailureCensusReport {
+  declared: Array<{ link: string; carried: string[] }>;
+  /** Links that are a basic event of at least one group. */
+  used: string[];
+  unread: UnreadLinkFailure[];
 }
 
 /** One check the solver did not decide, with the fault set it was about. */
@@ -251,6 +276,8 @@ export interface FaultTreeGroup {
    */
   exceptional: boolean;
   events: BasicEvent[];
+  /** The declared link failures of this group, omitted when the model declares none that reach it. */
+  linkEvents?: LinkBasicEvent[];
   /** The minimal cut sets, by increasing order. Supersets are pruned, never listed. */
   cutSets: CutSet[];
   /** Every check the solver did not decide, with the fault set it was about. */
@@ -303,6 +330,8 @@ export interface FaultTreeResult {
   checks: number;
   /** The per-check budget every check ran under. */
   timeoutMs: number | undefined;
+  /** The `LinkFailure` census, omitted when the model states no carrier. */
+  linkFailures?: LinkFailureCensusReport;
 }
 
 /* ───────────────────────── the two lanes stay apart ──────────────────────── */
@@ -675,7 +704,7 @@ function boundFor(
           : 'default';
   const want = asked ?? pinned.value ?? DEFAULT_MAX_ORDER;
   return {
-    maxOrder: Math.max(1, Math.min(want, target.components.length)),
+    maxOrder: Math.max(1, Math.min(want, target.components.length + target.linkFaults.length)),
     maxOrderSource,
     asked: want,
   };
@@ -737,6 +766,7 @@ export async function computeFaultTree(
       refused: census.refused,
       checks,
       timeoutMs: opts.timeoutMs,
+      ...linkCensusOf(census, groups),
     },
     run.statement({ scope: 'run', basis: groups.some((g) => g.outcome !== 'inconclusive') ? 'solver' : 'none', z3: opts.backend.version }),
   );
@@ -782,7 +812,35 @@ export function faultTreeCensus(
     refused: census.refused,
     checks: 0,
     timeoutMs: undefined,
+    ...linkCensusOf(census, groups),
   };
+}
+
+/** The run-level carrier census, or `undefined` when the model states none (so contract-only JSON is unchanged). */
+function linkCensusOf(
+  census: { linkFailures: { events: LinkFailureEvent[]; unread: UnreadLinkFailure[] } },
+  groups: readonly FaultTreeGroup[],
+): { linkFailures?: LinkFailureCensusReport } {
+  const { events, unread } = census.linkFailures;
+  if (events.length === 0 && unread.length === 0) return {};
+  const used = new Set(groups.flatMap((g) => (g.linkEvents ?? []).map((e) => e.link.qualifiedName)));
+  return {
+    linkFailures: {
+      declared: events.map((e) => ({ link: e.link.qualifiedName, carried: e.carried })),
+      used: events.map((e) => e.link.qualifiedName).filter((n) => used.has(n)),
+      unread,
+    },
+  };
+}
+
+/** The declared link failures of one decomposition, as the events a report lists. */
+function linkEventsOf(target: InjectionTarget): LinkBasicEvent[] {
+  return target.linkFaults.map((f) => ({
+    link: f.link,
+    shortId: `link:${f.link.declaredName ?? f.link.qualifiedName}`,
+    carried: f.carried,
+    detail: `${f.carried.length} encoded equality(ies) of this group's connections are carried over this link`,
+  }));
 }
 
 /** The basic events of one decomposition, with the intermediate ones named. */
@@ -815,6 +873,7 @@ function emptyGroup(
     part: target.part,
     exceptional: hasKeyword(model, target.system.id, EXCEPTIONAL_QUALIFIED_NAME),
     events: eventsOf(target, all),
+    ...(target.linkFaults.length > 0 ? { linkEvents: linkEventsOf(target) } : {}),
     cutSets: [],
     undecided: [],
     singlePointOfFailure: null,
@@ -879,9 +938,10 @@ async function judgeTargetInner(
   // sub-contracts, so the bound a reader asked for is reported back CLAMPED
   // rather than silently enumerated to nothing.
   const { maxOrder, maxOrderSource, asked } = boundFor(model, target, opts.maxOrder);
-  const events = target.components.length;
+  const nContracts = target.components.length;
+  const events = nContracts + target.linkFaults.length;
   const base = emptyGroup(model, target, all, maxOrder, maxOrderSource);
-  const bound = `up to order ${maxOrder}${maxOrder < asked ? ` (asked for ${asked}; this decomposition has ${events} sub-contract(s))` : ''}`;
+  const bound = `up to order ${maxOrder}${maxOrder < asked ? ` (asked for ${asked}; this decomposition has ${events} ${target.linkFaults.length > 0 ? 'basic event(s)' : 'sub-contract(s)'})` : ''}`;
   const solverOpts = {
     backend: opts.backend,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
@@ -992,18 +1052,31 @@ async function judgeTargetInner(
   // is one basic event per part, named with the part.
   const twice = (c: (typeof target.components)[number]): boolean =>
     target.components.filter((o) => o.contract.id === c.contract.id).length > 1 && c.part !== null;
-  const names = target.components.map((c) =>
-    twice(c) ? `${c.contract.qualifiedName} on ${c.part!.qualifiedName}` : c.contract.qualifiedName,
-  );
+  const names = [
+    ...target.components.map((c) =>
+      twice(c) ? `${c.contract.qualifiedName} on ${c.part!.qualifiedName}` : c.contract.qualifiedName,
+    ),
+    // A link is named by its qualified name; its short id carries the `link:` prefix and `CutSet.linkEvents` marks it.
+    ...target.linkFaults.map((f) => f.link.qualifiedName),
+  ];
   // THE SHORT NAME A CUT SET IS PRINTED UNDER, in the three spellings a
   // requirement can carry: `<R-PWR-001>` where the file writes one, the
   // declared name where it does not, and the qualified name as the last resort.
   // A cut set is read as a SET — `{battery, radio}` — and a set whose members
   // are three-segment qualified names is one a reader has to decode before they
   // can act on it.
-  const shortIds = target.components.map((c) => {
-    const id = c.shortId || c.contract.declaredName || c.contract.qualifiedName;
-    return twice(c) ? `${id} on ${c.part!.declaredName ?? c.part!.qualifiedName}` : id;
+  const shortIds = [
+    ...target.components.map((c) => {
+      const id = c.shortId || c.contract.declaredName || c.contract.qualifiedName;
+      return twice(c) ? `${id} on ${c.part!.declaredName ?? c.part!.qualifiedName}` : id;
+    }),
+    ...target.linkFaults.map((f) => `link:${f.link.declaredName ?? f.link.qualifiedName}`),
+  ];
+  const hasLinks = target.linkFaults.length > 0;
+  /** A fault set, split into the sub-contracts withdrawn and the links failed. */
+  const split = (subset: readonly number[]): { dropped: Set<number>; failed: Set<string> } => ({
+    dropped: new Set(subset.filter((i) => i < nContracts)),
+    failed: new Set(subset.filter((i) => i >= nContracts).map((i) => target.linkFaults[i - nContracts]!.link.id)),
   });
   const found: number[][] = [];
   // THE SETS NOBODY DECIDED, kept beside the ones that failed and for the
@@ -1022,8 +1095,8 @@ async function judgeTargetInner(
       // it would spend a solver call to learn nothing and would print a set
       // whose failure is already explained by a smaller one.
       if (found.some((cut) => cut.every((i) => subset.includes(i)))) continue;
-      const dropped = new Set(subset);
-      const r = await target.obligationThree(dropped, solverOpts);
+      const { dropped, failed } = split(subset);
+      const r = await target.obligationThree(dropped, solverOpts, failed);
       checks += r.checks;
       logic = r.logic;
       fragment = r.fragment;
@@ -1036,6 +1109,9 @@ async function judgeTargetInner(
           order,
           events: subset.map((i) => names[i]),
           shortIds: subset.map((i) => shortIds[i]),
+          ...(subset.some((i) => i >= nContracts)
+            ? { linkEvents: subset.filter((i) => i >= nContracts).map((i) => names[i]) }
+            : {}),
           minimal,
           // The WITNESS IS NOT SPELLED INTO THIS SENTENCE, and it is not an
           // omission: it travels beside it, in `witness`, so that a renderer
@@ -1043,7 +1119,9 @@ async function judgeTargetInner(
           // as prose. What the sentence says is what the set MEANS.
           detail:
             `{${subset.map((i) => shortIds[i]).join(', ')}} is a cut set: with ` +
-            `${order === 1 ? 'this guarantee' : 'these guarantees'} withdrawn the remaining ` +
+            (subset.some((i) => i >= nContracts)
+              ? `${order === 1 ? 'this event' : 'these events'} occurring (a sub-contract guarantee withdrawn, or a link no longer carrying its equalities) the remaining `
+              : `${order === 1 ? 'this guarantee' : 'these guarantees'} withdrawn the remaining `) +
             'sub-contracts and the connections admit an implementation the top requirement ' +
             'forbids — a counterexample this tool re-read and confirmed before printing it' +
             (minimal
@@ -1095,6 +1173,7 @@ async function judgeTargetInner(
       cutSets,
       undecided,
       events,
+      linkEvents: target.linkFaults.length,
       bound,
       singlePointOfFailure,
       census: target.census,
@@ -1109,6 +1188,8 @@ function groupDetail(input: {
   cutSets: readonly CutSet[];
   undecided: readonly UndecidedCheck[];
   events: number;
+  /** Declared link failures among `events`; 0 keeps every sentence as it was. */
+  linkEvents: number;
   bound: string;
   singlePointOfFailure: boolean | null;
   census: string;
@@ -1122,21 +1203,24 @@ function groupDetail(input: {
   // print a set as irreducible while a smaller candidate sits unanswered two
   // lines below it.
   const notMinimal = input.cutSets.filter((c) => !c.minimal).length;
+  const count = `${input.events} basic event(s)${input.linkEvents > 0 ? ` (${input.linkEvents} declared link failure(s))` : ''}`;
   const head =
     input.outcome === 'cut-sets'
-      ? `${input.events} basic event(s); ${input.cutSets.length} ` +
+      ? `${count}; ${input.cutSets.length} ` +
         (notMinimal === 0
           ? 'minimal cut set(s) '
           : `cut set(s) (${notMinimal} of them NOT shown to be minimal — a proper subset was not decided) `) +
         `${input.bound}: ` +
         input.cutSets.map((c) => `{${c.shortIds.join(', ')}}`).join(', ')
       : input.outcome === 'inconclusive'
-        ? `${input.events} basic event(s); no cut set was found ${input.bound} and ` +
+        ? `${count}; no cut set was found ${input.bound} and ` +
           `${input.undecided.length} check(s) were NOT decided, so no absence is claimed`
-        : `${input.events} basic event(s); no cut set ${input.bound} — ${ORDERS_NOT_EXPLORED_NOTE}`;
+        : `${count}; no cut set ${input.bound} — ${ORDERS_NOT_EXPLORED_NOTE}`;
   const spof =
     input.singlePointOfFailure === true
-      ? 'there is a single point of failure: a sub-contract whose failure alone breaks the top requirement'
+      ? input.linkEvents > 0
+        ? 'there is a single point of failure: a basic event (a sub-contract or a declared link failure) whose occurrence alone breaks the top requirement'
+        : 'there is a single point of failure: a sub-contract whose failure alone breaks the top requirement'
       : input.singlePointOfFailure === false
         ? 'no single point of failure: every order-1 check was decided and none of them broke the top requirement'
         : 'nothing is claimed about single points of failure: an order-1 check was not decided, and a ' +

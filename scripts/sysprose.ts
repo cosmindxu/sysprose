@@ -3015,6 +3015,14 @@ function faultTreeLines(group: FaultTreeGroup): string[] {
     ...(group.events.length > 0
       ? [`    ${group.events.length} basic event(s) — "sub-contract not honoured":`, ...group.events.map(eventLine)]
       : ['    no sub-contract of this decomposition states a guarantee to withdraw']),
+    ...((group.linkEvents ?? []).length > 0
+      ? [
+          `    ${group.linkEvents!.length} declared link failure(s) — "the link does not carry its traffic", binary, no mode or rate:`,
+          ...group.linkEvents!.map(
+            (e) => `      ${e.shortId}  basic event — carries ${e.carried.length} encoded equality(ies)`,
+          ),
+        ]
+      : []),
     // The cut sets, one per line with the witness under it: a set a reader
     // cannot see the counterexample for is a set they cannot argue with.
     ...(group.cutSets.length > 0
@@ -3114,7 +3122,10 @@ async function reportFaultTree(
     // footnote, and the footnote is what decides the exit code.
     `${name}: ${r.singlePointsOfFailure} with a single point of failure, ${r.withCutSets} with cut sets, ` +
       `${r.noCutSet} with none up to the bound, ${r.vacuous} vacuous, ${r.topEventOpen + r.inconclusive} not enumerated — ` +
-      `${r.groups.length} tree(s) over ${r.contracts} contract(s)`,
+      `${r.groups.length} tree(s) over ${r.contracts} contract(s)` +
+      (r.groups.some((g) => (g.linkEvents ?? []).length > 0)
+        ? `, ${new Set(r.groups.flatMap((g) => (g.linkEvents ?? []).map((e) => e.link.id))).size} declared link failure(s)`
+        : ''),
     '  a basic event is "sub-contract not honoured", and a set of them is a CUT SET when obligation ' +
       '(3) — the same one `refine --via composition` proves — fails with those guarantees withdrawn',
     r.toolAbsent

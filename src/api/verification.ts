@@ -3318,6 +3318,8 @@ function faultTreeFindings(result: FaultTreeResult): Finding[] {
     const label = group.exceptional ? `${where} (#exceptional)` : where;
     if (group.outcome === 'cut-sets' && group.singlePointOfFailure === true) {
       const spof = group.cutSets.filter((c) => c.order === 1);
+      const basic = group.linkEvents !== undefined ? 'basic events (a sub-contract, or a declared link failure)' : 'sub-contracts';
+      const verb = group.linkEvents !== undefined ? 'occurring' : 'failing';
       out.push({
         severity: 'error',
         message:
@@ -3326,7 +3328,7 @@ function faultTreeFindings(result: FaultTreeResult): Finding[] {
         elementId: group.top.id,
         elementName: group.top.qualifiedName,
         code: SINGLE_POINT_OF_FAILURE_CODE,
-        hint: 'Each of these sub-contracts, failing alone, admits an implementation the top requirement forbids — read the witness on the row. A fix is redundancy (a second sub-contract that guarantees the same quantity, so the set becomes order 2), a stronger sibling guarantee, or a weaker top requirement. It is a decided finding about the model and the run exits 1; no flag forgives one. This is contract-level analysis: it says nothing about ordering, time, rates or probabilities.',
+        hint: `Each of these ${basic}, ${verb} alone, admits an implementation the top requirement forbids — read the witness on the row. A fix is redundancy (a second sub-contract that guarantees the same quantity, so the set becomes order 2), a stronger sibling guarantee, or a weaker top requirement. It is a decided finding about the model and the run exits 1; no flag forgives one. This is contract-level analysis: it says nothing about ordering, time, rates or probabilities.`,
       });
       // A TREE WHOSE CUT SETS ALL NEED TWO OR MORE FAILURES FILES NO ERROR, and
       // that is a decision rather than an omission: it is what redundancy looks
@@ -3407,6 +3409,31 @@ function faultTreeFindings(result: FaultTreeResult): Finding[] {
         hint: `Write the cell as a whole number of at least 1 — \`@${FAULT_HYPOTHESIS_QUALIFIED_NAME} { maxOrder = 2; }\`, or \`{ attribute maxOrder = 2; }\`; both spellings are read. The order bound is an assumption about how many independent failures are considered credible, so it is never guessed at from a malformed cell — but it is never silently attributed to the default either while the file states one.`,
       });
     }
+  }
+  // A `LinkFailure` carrier is never silently dropped: one on a non-link, and one on a link that carries no encoded
+  // equality, are listed under the lane's existing not-evaluable code (no new code).
+  for (const u of result.linkFailures?.unread ?? []) {
+    out.push({
+      severity: 'info',
+      message: `\`${u.holder}\`: ${u.reason}`,
+      elementId: u.carrierId,
+      elementName: u.holder,
+      code: 'verification/not-evaluable',
+      hint: 'Write `@SysproseVerification::LinkFailure { }` on the connection or interface usage that is the physical link. A carrier anywhere else is never read, so it creates no basic event and no cut set.',
+    });
+  }
+  for (const d of result.linkFailures?.declared ?? []) {
+    if (result.linkFailures!.used.includes(d.link)) continue;
+    out.push({
+      severity: 'info',
+      message:
+        d.carried.length === 0
+          ? `\`${d.link}\` declares a link failure but carries no encoded equality (no \`allocate\` of a flow or link onto it that this run encoded), so the event can withdraw nothing and creates no cut set`
+          : `\`${d.link}\` declares a link failure, but none of the ${d.carried.length} equality(ies) it carries is reached by a decomposition of this run, so it is a basic event of no tree`,
+      elementName: d.link,
+      code: 'verification/not-evaluable',
+      hint: 'A link failure is binary: the link does not carry its traffic, and it acts only by withholding the γ equalities every carrier path of which has failed. Allocate the flows the link carries onto it (`allocate flow to link`) so the event has something to withdraw. Capacity adequacy is `links --budget`, a separate judgement.',
+    });
   }
   for (const connection of result.notEncoded) {
     out.push({
