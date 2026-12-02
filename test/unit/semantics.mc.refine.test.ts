@@ -407,6 +407,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(ov).toMatchObject({ item: 'm', sender: 'P::sys::x', receiver: 'P::sys::y' });
     expect(ov.witness.length).toBeGreaterThan(1);
     expect(q1.text).toContain('queue overflow at bound 1');
+    expect(q1.text).toContain('holds at bound 1 only and a larger bound may differ');
     const q2 = await runSys(PAIR2, { queue: 2 });
     const o2 = q2.rep.systems[0];
     expect(o2.kind).toBe('compatible');

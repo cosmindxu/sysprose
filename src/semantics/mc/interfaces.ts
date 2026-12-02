@@ -851,7 +851,13 @@ export function interfacesLines(model: Model, r: InterfacesReport): string[] {
       out.push(`system \`${c}\` (${conns}): undecided for ${p.parts.join(', ')}, ${p.reason}`);
       continue;
     }
-    const mode = p.queue === undefined ? 'synchronous rendezvous' : `asynchronous FIFO queues of bound ${p.queue}`;
+    const overflows = p.findings.filter((f) => f.kind === 'queue-overflow').length;
+    // Coordinator fence: a full queue blocks its sender, so the runs past an overflow are those of the bounded system only.
+    const mode =
+      p.queue === undefined
+        ? 'synchronous rendezvous'
+        : `asynchronous FIFO queues of bound ${p.queue}` +
+          (overflows > 0 ? `; a full queue blocks its sender (${overflows} overflow(s)), so this holds at bound ${p.queue} only and a larger bound may differ` : '');
     if (p.kind === 'compatible') {
       out.push(
         `system \`${c}\` (${conns}): ${p.parts.join(', ')} are compatible over {${p.items.join(', ')}} (${p.states} product state(s): an environment exists that avoids every unspecified reception; ${mode}, untimed)` +
