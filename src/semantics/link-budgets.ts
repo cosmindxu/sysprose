@@ -43,7 +43,7 @@ import {
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
-import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
+import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
