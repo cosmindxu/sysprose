@@ -365,9 +365,11 @@ describe('variability: per-configuration evaluation (V4) and void explanation (V
     expect(ev.items[0].reason).toContain('eng.mass');
   });
 
-  it('an overridable default value is not read as the configuration\'s value', () => {
+  it('a default stands as the configuration\'s value (decision 2026-10-22), and a value bound with `=` is never redefined', () => {
     const src = car('assert constraint ok { eng.mass <= 500 }').replace('attribute :>> mass = 400;', 'attribute :>> mass default 400;');
-    expect(run(src).owners[0].evaluations[0].verdict).toBe('undecided');
+    expect(run(src).owners[0].evaluations[0].verdict).toBe('holds');
+    const over = car('assert constraint ok { eng.mass <= 500 }').replace('attribute :>> mass = 400;', 'attribute :>> mass default 600;');
+    expect(run(over).owners[0].evaluations[0].verdict).toBe('violated');
   });
 
   it('a requirement satisfied through the point is decided per configuration', () => {
@@ -908,5 +910,33 @@ describe('state machines per configuration (V6)', () => {
     expect(o.diagnostics.some((x) => x.message.includes('analysed on the superset only'))).toBe(true);
     expect(o.diagnostics.some((x) => x.message.includes('walked per configuration'))).toBe(false);
     expect(o.diagnostics.every((x) => x.code !== VARIABILITY_CODES.behaviourDead)).toBe(true);
+  });
+});
+
+describe('variability: per-configuration values read through the instances a path names', () => {
+  const ev = (src: string) => {
+    const r = variabilityReport(parseModel(src).model);
+    return Object.fromEntries(r.owners.flatMap((o) => o.evaluations.flatMap((e) => e.items.map((i) => [i.configuration, i.word]))));
+  };
+  const NET = 'part def Net { attribute bw default 10; }';
+
+  it('reads a value derived from one the variant redefines, and a variant typed by a specialised definition', () => {
+    expect(ev(`package P { part def Net { attribute base default 10; attribute bw = base; } part sys { variation part net : Net { variant part fast : Net { attribute :>> base = 20; } variant part slow : Net { attribute :>> base = 5; } } assert constraint { net.bw >= 8 } } }`)).toEqual({ 'net = net::slow': 'VIOLATED' });
+    expect(ev(`package P { ${NET} part def Slow :> Net { attribute :>> bw = 5; } part def Fast :> Net { attribute :>> bw = 20; } part sys { variation part net : Net { variant part fast : Fast; variant part slow : Slow; } assert constraint { net.bw >= 8 } } }`)).toEqual({ 'net = net::slow': 'VIOLATED' });
+  });
+
+  it('reads a variation attribute named alone as its selected variant', () => {
+    expect(ev('package P { part sys { variation attribute bw : Real { variant attribute hi = 20.0; variant attribute lo = 5.0; } assert constraint { bw >= 8 } } }')).toEqual({ 'bw = bw::lo': 'VIOLATED' });
+  });
+
+  it('reads a body with unit literals in SI, converting each variant\'s unit, and gives no verdict when dimensions disagree', () => {
+    const body = (lit: string) => `package P { part def Net { attribute bw default 10 [kB/s]; } part sys { variation part net : Net { variant part fast : Net { attribute :>> bw = 0.02 [MB/s]; } variant part slow : Net { attribute :>> bw = 5 [kB/s]; } } assert constraint { net.bw >= ${lit} } } }`;
+    expect(ev(body('8 [kB/s]'))).toEqual({ 'net = net::slow': 'VIOLATED' });
+    expect(Object.values(ev(body('8 [kg]')))).toEqual(['UNDECIDED', 'UNDECIDED']);
+  });
+
+  it('gives no verdict where a variant redefines a value bound with `=` (the model contradicts itself)', () => {
+    const r = ev(`package P { part def Net { attribute bw = 10; } part sys { variation part net : Net { variant part fast : Net { attribute :>> bw = 20; } variant part slow : Net { attribute :>> bw = 5; } } assert constraint { net.bw >= 8 } } }`);
+    expect(Object.values(r)).toEqual(['UNDECIDED', 'UNDECIDED']);
   });
 });

@@ -42,6 +42,7 @@ import {
   type ConstraintCheck,
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
+import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import { rereadRelation, type ReadVariable } from './exact';
 
@@ -233,107 +234,15 @@ function cellsOf(model: Model, carrier: ElementRecord): { cells: Map<string, Cel
   return { cells, unknown };
 }
 
-/** A feature's name, or the name of the nearest feature it redefines when it has none of its own. */
-function nameOf(model: Model, f: ElementRecord): string | undefined {
-  if (f.declaredName) return f.declaredName;
-  for (const g of redefinedClosure(model, f)) if (g.declaredName) return g.declaredName;
-  return undefined;
-}
-
-/** The feature named `name` that `inst` has: its own, else the nearest one it inherits (a redefinition masks). */
-function featureIn(model: Model, inst: ElementRecord, name: string): ElementRecord | undefined {
-  return effectiveFeatures(model, inst.id).find((f) => nameOf(model, f) === name);
-}
-
-/** A variation usage is, in the configuration, the variant selected for it; unknown when none or several are. */
-function asSelected(model: Model, u: ElementRecord): ElementRecord | undefined {
-  if (u.attrs.isVariation !== true || !isUsage(u.eClass)) return u;
-  const variants = model.children(u.id).filter((v) => v.attrs.isVariant === true);
-  const sel = variants.filter((v) => READ?.kept.has(v.id) === true);
-  return sel.length === 1 ? sel[0] : undefined;
-}
-
-type Read = { value: number | boolean } | { refusal: string } | undefined;
-
-/**
- * The value the dotted `segs` has, read from `inst` in the current configuration: each step the feature of that name
- * the instance has (its own redefinition first, then the nearest inherited one), a variation read as its selected
- * variant; the value in `unit` (the unit the read feature is declared in).
- */
-function readPath(model: Model, inst: ElementRecord, segs: readonly string[], unit: string, depth: number): Read {
-  if (depth > 24) return undefined;
-  let cur = inst;
-  for (let i = 0; i < segs.length; i++) {
-    const f = featureIn(model, cur, segs[i]!);
-    if (f === undefined) return undefined;
-    const g = asSelected(model, f);
-    if (g === undefined) return undefined;
-    if (i === segs.length - 1) return valueOf(model, g, cur, unit, depth);
-    cur = g;
-  }
-  return undefined;
-}
-
-/** The value `f` has in the instance `inst`: a number or a derivation over the instance's own features, in `unit`. */
-function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, unit: string, depth: number): Read {
-  // A value written with `=` binds the feature in every instance (KerML 8.3.4.10.2): another value redefining it
-  // makes the model contradict itself.
-  let holder: ElementRecord | undefined = f;
-  for (const g of redefinedClosure(model, f)) {
-    const bound = g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.initialValue !== true;
-    if (bound && f.attrs.value !== undefined && (g.attrs.value !== f.attrs.value || cellText(g.attrs.unit) !== cellText(f.attrs.unit))) {
-      return { refusal: `${q(model, g.id)} is bound with \`=\` in every instance, and ${q(model, f.id)} gives it another value: the model contradicts itself — no verdict (a \`default\` is the value a redefinition may replace)` };
-    }
-  }
-  if (f.attrs.value === undefined) holder = redefinedClosure(model, f).find((g) => g.attrs.value !== undefined);
-  if (holder === undefined) return undefined;
-  const raw = holder.attrs.value;
-  if (typeof raw === 'boolean') return { value: raw };
-  const lit = numericLiteral(raw);
-  if (lit !== undefined) {
-    const from = cellText(holder.attrs.unit)?.trim() ?? '';
-    if (from === '' || from === unit) return { value: lit };
-    const a = resolveUnit(from);
-    const b = unit === '' ? undefined : resolveUnit(unit);
-    if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) {
-      return { refusal: `${q(model, holder.id)} is stated in ${from}, which does not convert to ${unit === '' ? 'the unit it is declared without' : unit}` };
-    }
-    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI };
-  }
-  if (typeof raw !== 'string') return undefined;
-  let node: ExprNode;
-  try {
-    node = parseExpr(raw);
-  } catch {
-    return undefined;
-  }
-  let refusal: string | undefined;
-  const r = evaluate(node, (name) => {
-    const g = readPath(model, inst, name.split('.'), '', depth + 1);
-    if (g !== undefined && 'refusal' in g) refusal ??= g.refusal;
-    return g !== undefined && 'value' in g ? g.value : undefined;
-  });
-  if (refusal !== undefined) return { refusal };
-  if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value };
-  if ('value' in r && typeof r.value === 'boolean') return { value: r.value };
-  // What this walk cannot read (a unit literal in a derivation, an equation beside the feature) is the evaluator's,
-  // where the feature is read where it is declared.
-  if (inst.id === holder.ownerId) {
-    const e = evaluateFeatureValue(model, holder.id);
-    if ('value' in e && (typeof e.value === 'number' || typeof e.value === 'boolean')) return { value: e.value };
-  }
-  return undefined;
-}
-
 /** The value a read variable has in the current context: its path read from the context's instance or the link's scopes. */
-function readVariable(model: Model, v: ContractVariable): Read {
+function readVariable(model: Model, v: ContractVariable): InstanceRead {
   const segs = v.path.split('.');
   const declared = model.get(v.featureId);
   const unit = declared === undefined ? '' : (cellText(declared.attrs.unit)?.trim() ?? '');
   const starts = [...(READ?.context ? [READ.context] : []), ...(READ?.scopes ?? [])];
   for (const st of starts) {
     if (featureIn(model, st, segs[0]!) === undefined) continue;
-    return readPath(model, st, segs, unit, 0);
+    return readPath(model, st, segs, unit, READ?.kept ?? new Set());
   }
   return undefined;
 }

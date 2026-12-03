@@ -93,7 +93,10 @@ import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf } from './connectors';
-import { evaluate, exprRefusal, parseExpr } from './expr';
+import { asSelected, readPath, valueOf } from './instance-read';
+import { evaluate, exprRefusal, parseExpr, type ExprNode } from './expr';
+import { parseRelationBody, substituteLiterals } from './unit-literals';
+import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
 import { declaredDefinitions, definitionsConform, mismatchFeatureText, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
@@ -1077,20 +1080,113 @@ interface EvalScope {
   holder: ElementRecord;
 }
 
+/** The dimension an expression has over the read names' dimensions; null when two that must agree do not (or a form is not read). */
+function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
+  switch (node.kind) {
+    case 'num':
+    case 'bool':
+      return DIMENSIONLESS;
+    case 'ref':
+      return dims.get(node.path.join('.')) ?? null;
+    case 'unary':
+      return dimensionOf(node.operand, dims);
+    case 'if': {
+      const a = dimensionOf(node.then, dims);
+      const b = dimensionOf(node.else, dims);
+      return a !== null && b !== null && dimEqual(a, b) && dimensionOf(node.cond, dims) !== null ? a : null;
+    }
+    case 'binary': {
+      const a = dimensionOf(node.left, dims);
+      const b = dimensionOf(node.right, dims);
+      if (a === null || b === null) return null;
+      switch (node.op) {
+        case '*':
+          return multiplyDim(a, b);
+        case '/':
+          return divideDim(a, b);
+        case '+':
+        case '-':
+        case '%':
+          return dimEqual(a, b) ? a : null;
+        case '<': case '<=': case '>': case '>=': case '==': case '!=': case '=':
+          return dimEqual(a, b) ? DIMENSIONLESS : null;
+        case 'and': case 'or': case 'xor': case 'implies':
+          return dimEqual(a, DIMENSIONLESS) && dimEqual(b, DIMENSIONLESS) ? DIMENSIONLESS : null;
+        default:
+          return dimEqual(a, DIMENSIONLESS) && dimEqual(b, DIMENSIONLESS) ? DIMENSIONLESS : null;
+      }
+    }
+    default:
+      return null;
+  }
+}
+
 function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
   const configuration = selText([...sc.alias.values()], sel).join(', ');
   const read: string[] = [];
   let node;
+  // A body with `[unit]` literals is read in SI: each literal folded with its dimension, each value read converted
+  // from the unit it is stated in, and the dimensions checked to agree before any verdict.
+  let lowered: ReturnType<typeof parseRelationBody>;
   try {
     node = parseExpr(text);
   } catch {
-    return { configuration, word: 'UNDECIDED', values: [], reason: 'the body is not an expression this tool parses' };
+    lowered = parseRelationBody(text);
+    if (lowered === undefined || !lowered.resolved) {
+      return { configuration, word: 'UNDECIDED', values: [], reason: 'the body is not an expression this tool parses' };
+    }
+    node = substituteLiterals(lowered.node, lowered.literals);
   }
+  const dims = new Map<string, Dimension>();
   const refusal = exprRefusal(node);
   if (refusal !== undefined) return { configuration, word: 'UNDECIDED', values: [], reason: refusal.detail };
   const unread: string[] = [];
+  // The variants this configuration selects, for the instance reader: a path is walked through the instances it
+  // names, each variation as its selected variant, each step the nearest redefinition.
+  const kept = new Set<string>();
+  for (const [pid, key] of sel) {
+    if (key === null) continue;
+    const p = [...sc.alias.values()].find((x) => x.id === pid);
+    const variant = p?.variants.find((x) => x.key === key);
+    kept.add(variant?.referenced ?? KEY_ELEMENT(key));
+  }
   const scope = (name: string): unknown => {
     const parts = name.split('.');
+    const alias = sc.alias.get(parts[0]!);
+    const start = alias === undefined ? sc.holder : parts.length > 1 ? model.get(alias.id) : undefined;
+    const from = start === undefined || alias === undefined ? start : asSelected(model, start, kept);
+    // A point named alone (`variation attribute bw { variant attribute hi = 20.0; … }`) is its selected variant's value.
+    const alone = alias !== undefined && parts.length === 1 ? model.get(alias.id) : undefined;
+    const chosen = alone === undefined ? undefined : asSelected(model, alone, kept);
+    const walked =
+      chosen !== undefined && chosen.id !== alone!.id
+        ? valueOf(model, chosen, sc.holder, '', kept)
+        : from === undefined
+          ? undefined
+          : readPath(model, from, alias === undefined ? parts : parts.slice(1), '', kept);
+    if (walked !== undefined && 'refusal' in walked) {
+      unread.push(`${name} (${walked.refusal})`);
+      return undefined;
+    }
+    if (walked !== undefined && lowered !== undefined && typeof walked.value === 'number') {
+      const u = walked.unit === undefined ? undefined : walked.unit === '' ? null : resolveUnit(walked.unit);
+      if (u === undefined || (u !== null && u.offsetSI)) {
+        unread.push(`${name} (a value whose unit this reading does not know, in a body with units)`);
+        return undefined;
+      }
+      dims.set(name, u === null ? DIMENSIONLESS : u.dimension);
+      const si = u === null ? walked.value : walked.value * u.factorToSI;
+      read.push(`${name} = ${String(walked.value)}${walked.unit ? ` [${walked.unit}]` : ''}`);
+      return si;
+    }
+    if (walked !== undefined) {
+      read.push(`${name} = ${String(walked.value)}`);
+      return walked.value;
+    }
+    if (lowered !== undefined) {
+      unread.push(`${name} (not read in a body with units)`);
+      return undefined;
+    }
     let v: number | boolean | undefined;
     const p = sc.alias.get(parts[0]);
     if (p !== undefined) {
@@ -1107,6 +1203,12 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
   };
   const r = evaluate(node, scope);
   const values = [...new Set(read)];
+  if (lowered !== undefined && 'value' in r) {
+    for (const [k, l] of lowered.literals) dims.set(k, l.dimension);
+    if (dimensionOf(lowered.node, dims) === null) {
+      return { configuration, word: 'UNDECIDED', values, reason: 'the dimensions of the body do not agree' };
+    }
+  }
   if ('value' in r && typeof r.value === 'boolean') return { configuration, word: r.value ? 'HOLDS' : 'VIOLATED', values };
   return { configuration, word: 'UNDECIDED', values, reason: unread.length > 0 ? `not read: ${[...new Set(unread)].join('; ')}` : 'the body does not evaluate to a Boolean' };
 }
