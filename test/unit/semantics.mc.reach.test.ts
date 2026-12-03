@@ -4469,3 +4469,48 @@ describe('event completeness is a reading: one info line, never a finding', () =
     expect(text).toContain('a reading, not a defect');
   });
 });
+
+describe('reach and check-behaviour read a machine in each instance that redefines what its guards read', () => {
+  const text = (inst: string, bound = 'default') => `package P {
+    part def D { attribute speed ${bound} 5; state def M { entry; then a; state a; state b; transition a accept go if speed > 3 then b; } }
+    ${inst}
+  }`;
+  const loadP = async (t: string) => (await loadModelText(t, { fileName: 'inst.sysml', library: 'none' })).model!;
+  const rows = (r: ReturnType<typeof reachReport>) => r.diagnostics.map((d) => `${d.code}|${d.message}`);
+
+  it('an instance whose value disables the guard gets its own unreachable, dead and no-way-out rows, named for it', async () => {
+    const model = await loadP(text('part d1 : D { attribute :>> speed = 1; }'));
+    const r = reachReport(model);
+    expect(r.machines.map((m) => m.instance?.qualifiedName ?? '-')).toEqual(['-', 'P::d1']);
+    expect(rows(r).filter((x) => x.includes('in `P::d1`'))).toEqual([
+      expect.stringMatching(/^verification\/unreachable-state\|in `P::d1`: state `P::D::M::b`/),
+      expect.stringMatching(/^verification\/dead-transition\|in `P::d1`: /),
+      expect.stringMatching(/^verification\/deadlock\|in `P::d1`: state `P::D::M::a`/),
+    ]);
+    // The definition's own walk stands as before: b is entered over its default.
+    expect(r.machines[0]!.states.unreachable).toEqual([]);
+  });
+
+  it('an instance whose walk publishes the same rows adds no walk', async () => {
+    const r = reachReport(await loadP(text('part d1 : D { attribute :>> speed = 9; }')));
+    expect(r.machines.length).toBe(1);
+  });
+
+  it('a specialising definition and a nested instance are read in their own context too', async () => {
+    const r = reachReport(await loadP(text('part def D2 :> D { attribute :>> speed default 1; } part sys { part d1 : D { attribute :>> speed = 2; } }')));
+    expect(r.machines.map((m) => m.instance?.qualifiedName ?? '-')).toEqual(['-', 'P::D2', 'P::sys::d1']);
+  });
+
+  it('a redefinition of a value bound with `=` is not walked, and says so', async () => {
+    const r = reachReport(await loadP(text('part d1 : D { attribute :>> speed = 1; }', '=')));
+    expect(r.machines.length).toBe(1);
+    expect(rows(r)).toContainEqual(expect.stringMatching(/^verification\/behaviour-unsupported-construct\|`P::D::M` is not explored in `P::d1`: /));
+  });
+
+  it('check-behaviour adds a row for the instance where its verdict differs', async () => {
+    const model = await loadP(text('part d1 : D { attribute :>> speed = 1; }'));
+    const m = model.all().find((e) => e.declaredName === 'M')!;
+    const r = behaviourReport(model, { machineId: m.id, pattern: 'pattern=absence, scope=globally, p=state b' });
+    expect(r.properties.map((p) => `${p.machine.qualifiedName}:${p.claim}`)).toEqual(['P::D::M:fail', 'P::D::M in P::d1:pass']);
+  });
+});

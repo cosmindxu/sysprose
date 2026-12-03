@@ -319,10 +319,40 @@ export function inlineAssign(text: string, store: Map<string, unknown>, scope: S
   return true;
 }
 
+/**
+ * The instance a walk reads its machine in, when it reads one: `owner` is the type that owns the machine, `instance` a
+ * usage or type below it whose own features (redefinitions of what the machine's guards read) the walk sees in place
+ * of the owner's. Set only for the length of one walk ({@link inInstance}); every cache this module and the explorer
+ * keep is kept apart per instance.
+ */
+export interface InstanceContext {
+  readonly owner: ElementId;
+  readonly instance: ElementId;
+}
+let INSTANCE: InstanceContext | undefined;
+
+/** Run `fn` with the machine owned by `ctx.owner` read in `ctx.instance`. */
+export function inInstance<T>(ctx: InstanceContext, fn: () => T): T {
+  const prev = INSTANCE;
+  INSTANCE = ctx;
+  try {
+    return fn();
+  } finally {
+    INSTANCE = prev;
+  }
+}
+
+/** The instance the current walk reads its machine in, if any ({@link inInstance}). */
+export function currentInstance(): InstanceContext | undefined {
+  return INSTANCE;
+}
+
 /** Owner scope merged with the element's own scope (owner takes priority). */
 export function combinedScope(model: Model, el: ElementRecord): Scope {
   const own = scopeFor(model, el.id);
-  const owner = el.ownerId != null ? scopeFor(model, el.ownerId) : undefined;
+  // Read in an instance, the machine's owner is that instance: its redefinitions are the values the guards read.
+  const ownerId = el.ownerId != null && INSTANCE !== undefined && el.ownerId === INSTANCE.owner ? INSTANCE.instance : el.ownerId;
+  const owner = ownerId != null ? scopeFor(model, ownerId) : undefined;
   return (name: string) => {
     const v = own(name);
     if (v !== undefined) return v;
@@ -354,8 +384,19 @@ interface RegionCache {
   dwells: Map<ElementId, Map<ElementId, number | string>>;
 }
 const REGION_CACHE = new WeakMap<Model, RegionCache>();
+/** The caches of walks read in an instance ({@link inInstance}), by instance. */
+const INSTANCE_CACHE = new WeakMap<Model, Map<ElementId, RegionCache>>();
 
 function cacheFor(model: Model): RegionCache {
+  if (INSTANCE !== undefined) {
+    let byInstance = INSTANCE_CACHE.get(model);
+    if (byInstance === undefined) INSTANCE_CACHE.set(model, (byInstance = new Map()));
+    const hit = byInstance.get(INSTANCE.instance);
+    if (hit && hit.rev === model.rev) return hit;
+    const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map() };
+    byInstance.set(INSTANCE.instance, fresh);
+    return fresh;
+  }
   const hit = REGION_CACHE.get(model);
   if (hit && hit.rev === model.rev) return hit;
   const fresh: RegionCache = { rev: model.rev, scopes: new Map(), regions: new Map(), inherited: new Map(), merged: new Map(), dwells: new Map() };

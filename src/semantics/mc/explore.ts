@@ -92,7 +92,7 @@
  * which bounds.
  */
 
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
   CONTROL_EDGE_KINDS,
@@ -114,6 +114,9 @@ import {
   resumesHistory,
   seedStore,
   defaultsReadBy,
+  guardTextOf,
+  inInstance,
+  currentInstance,
   stepOutsideStates,
   isParallelState,
   triggerLabelOf,
@@ -154,7 +157,10 @@ import { payloadOf } from '../connectors';
 // A step written in a specialisation or a typed usage over the states it
 // inherits is a crossing like any other; the refusal names the inheritance,
 // because its remedy is not the one for a nested definition.
-import { generalizationsOf } from '../inheritance';
+import { effectiveNameOf, generalizationsOf, redefinedBy } from '../inheritance';
+import { parseExpr } from '../expr';
+import { namesReadIn } from '../relations';
+import { valueOf } from '../instance-read';
 
 /* ─────────────────────────────── the codes ──────────────────────────────── */
 
@@ -1774,6 +1780,7 @@ export function exploreMachine(
     Math.max(1, opts.maxConfigs ?? DEFAULT_MAX_CONFIGS),
     Math.max(0, opts.maxDepth ?? DEFAULT_MAX_DEPTH),
     Math.max(0, opts.maxCompletion ?? MAX_COMPLETION),
+    currentInstance()?.instance ?? '',
   ].join('|');
   let cache = WALK_CACHE.get(model);
   if (cache === undefined || cache.rev !== model.rev) {
@@ -3269,6 +3276,12 @@ function eventCompletenessOf(
 /** One machine's answer. */
 export interface MachineReach {
   machine: StateRef & { eClass: string };
+  /**
+   * The instance this walk read the machine in, when it is not the machine's own context: a usage or type below the
+   * machine's owner that redefines a value the machine's guards read ({@link reachReport}). Absent on the walk of the
+   * machine where it is written.
+   */
+  instance?: StateRef;
   bounds: ExploreBounds;
   configs: number;
   depth: number;
@@ -3864,12 +3877,103 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
  * requirement — which is why every row is a `verification/*` finding and none
  * of them is an error.
  */
+/** The rows a walk publishes, as one comparable string: an instance's walk with the same rows adds nothing. */
+function reachRows(m: MachineReach): string {
+  const ids = (xs: readonly { id: ElementId }[]): string => xs.map((x) => x.id).join(',');
+  return [
+    m.boundHit,
+    m.exhaustive,
+    ids(m.states.unreachable),
+    ids(m.transitions.dead),
+    m.deadlocks.map((d) => d.leaf.id).join(','),
+    m.traps.map((t) => ids(t.states)).join(';'),
+    m.livelocks.length,
+    m.nondeterminism.map((n) => n.state.id).join(','),
+    m.undeterminedGuards.map((g) => g.transition.id).join(','),
+    m.unsupported.length,
+  ].join('|');
+}
+
+/**
+ * The contexts a machine written in a definition is read in besides its own: every type or usage below the definition
+ * (not library content) that itself owns a redefinition of a name the machine's guards or effects read. `refusal` is
+ * set where such a redefinition contradicts a value bound with `=` above it.
+ */
+export function instanceContextsOf(model: Model, machine: ElementRecord): { owner: ElementId; holder: ElementRecord; refusal?: string }[] {
+  const owner = machine.ownerId == null ? undefined : model.get(machine.ownerId);
+  if (owner === undefined || owner.attrs.isLibrary === true || !owner.eClass.endsWith('Definition') || owner.eClass === 'StateDefinition') return [];
+  const read = new Set<string>();
+  const texts: string[] = [];
+  for (const tr of machineRegion(model, machine.id).transitions) {
+    const g = guardTextOf(tr);
+    if (g !== undefined) texts.push(g);
+    const e = tr.attrs.effect;
+    if (typeof e === 'string' && e.includes('=')) texts.push(e.slice(e.indexOf('=') + 1).replace(/^=/, ''));
+  }
+  for (const t of texts) {
+    try {
+      for (const n of namesReadIn(parseExpr(t))) read.add(n.split('.')[0]!);
+    } catch {
+      // Not an expression: it reads no value.
+    }
+  }
+  if (read.size === 0) return [];
+  const out: { owner: ElementId; holder: ElementRecord; refusal?: string }[] = [];
+  for (const x of model.all()) {
+    if (x.id === owner.id || x.attrs.isLibrary === true) continue;
+    if (!isUsage(x.eClass) && !x.eClass.endsWith('Definition')) continue;
+    const redefs = model
+      .children(x.id)
+      .filter((f) => isUsage(f.eClass) && redefinedBy(model, f).length > 0 && read.has(effectiveNameOf(model, f) ?? ''));
+    if (redefs.length === 0) continue;
+    if (!generalizationsOf(model, x.id).some((g) => g.id === owner.id)) continue;
+    let refusal: string | undefined;
+    for (const f of redefs) {
+      const r = valueOf(model, f, x, '', new Set());
+      if (r !== undefined && 'refusal' in r) {
+        refusal = r.refusal;
+        break;
+      }
+    }
+    out.push({ owner: owner.id, holder: x, ...(refusal !== undefined ? { refusal } : {}) });
+  }
+  return out;
+}
+
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
   const { scopeId, ...explore } = opts;
-  const machines = stateMachinesIn(model, scopeId).map((m) => reachOne(model, m, explore));
+  const roots = stateMachinesIn(model, scopeId);
+  const own = roots.map((m) => reachOne(model, m, explore));
   const findings: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [];
+  // EACH INSTANCE THAT CHANGES WHAT A GUARD READS IS WALKED IN ITS OWN CONTEXT. A machine written in a definition is
+  // walked over the definition's values; an instance (or a specialising type) redefining a value one of its guards
+  // reads runs the same machine over other values, and a finding of the definition's walk is not one of its. Its walk
+  // is published where its rows differ from the definition's; a redefinition the model contradicts (a value bound with
+  // `=` given another) is not walked, and says so.
+  const instances: MachineReach[] = [];
+  roots.forEach((root, i) => {
+    for (const c of instanceContextsOf(model, root)) {
+      const at: StateRef = { id: c.holder.id, name: c.holder.declaredName ?? c.holder.id, qualifiedName: model.qualifiedName(c.holder.id) };
+      if (c.refusal !== undefined) {
+        findings.push({
+          severity: 'info',
+          message: `\`${model.qualifiedName(root.id)}\` is not explored in \`${model.qualifiedName(c.holder.id)}\`: ${c.refusal}`,
+          elementId: c.holder.id,
+          elementName: model.qualifiedName(c.holder.id),
+          code: BEHAVIOUR_UNSUPPORTED_CODE,
+          hint: 'Nothing is claimed of this machine in that instance: its values contradict each other, so no walk over them is a reading of the model.',
+        });
+        continue;
+      }
+      const walked = inInstance({ owner: c.owner, instance: c.holder.id }, () => reachOne(model, root, explore));
+      if (reachRows(walked) === reachRows(own[i]!)) continue;
+      instances.push({ ...walked, instance: at });
+    }
+  });
+  const machines = [...own, ...instances];
 
   for (const m of machines) {
+    const firstRow = findings.length;
     // A state or step a machine read through its general is the general's own
     // element, so a finding about it names the machine it is a finding in.
     const region = machineRegion(model, m.machine.id);
@@ -4008,6 +4112,10 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
         hint: 'Declaration order is not a semantics: give the transitions guards that cannot both hold, or different triggers. Until then one of them is unreachable in simulation while the model admits both.',
       });
     }
+    // A row of a walk read in an instance says which instance it is about.
+    if (m.instance !== undefined)
+      for (let k = firstRow; k < findings.length; k++)
+        findings[k] = { ...findings[k]!, message: `in \`${m.instance.qualifiedName}\`: ${findings[k]!.message}` };
   }
 
   return {

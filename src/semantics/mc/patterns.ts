@@ -100,6 +100,7 @@ import {
   leafOf,
   activeLeavesOf,
   machineRegion,
+  inInstance,
   resumesHistory,
   seedStore,
   defaultsReadBy,
@@ -127,6 +128,7 @@ import {
   classifyBottoms,
   constructsOf,
   exploreMachine,
+  instanceContextsOf,
   hasChoice,
   livelockFinding,
   livelockWithheldFinding,
@@ -3802,6 +3804,34 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
     }
   }
   for (const text of texts) rows.push(checkProperty(model, machineId, text, explore));
+  // Each instance that redefines a value the machine's guards read checks the same properties over its own values
+  // (`instanceContextsOf`, as `reach` walks it); a row is added where its verdict is not the definition's.
+  const fenced: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [];
+  if (machine !== null && machineEl !== undefined) {
+    const own = rows.slice(rows.length - texts.length);
+    for (const c of instanceContextsOf(model, machineEl)) {
+      const where = model.qualifiedName(c.holder.id) || c.holder.id;
+      if (c.refusal !== undefined) {
+        fenced.push({
+          severity: 'info',
+          message: `\`${machine.qualifiedName}\` is not checked in \`${where}\`: ${c.refusal}`,
+          elementId: c.holder.id,
+          elementName: where,
+          code: BEHAVIOUR_UNSUPPORTED_CODE,
+          hint: 'Nothing is claimed of this machine in that instance: its values contradict each other, so no verdict over them is a reading of the model.',
+        });
+        continue;
+      }
+      inInstance({ owner: c.owner, instance: c.holder.id }, () => {
+        texts.forEach((text, k) => {
+          const row = checkProperty(model, machineId, text, explore);
+          const base = own[k];
+          if (base !== undefined && base.claim === row.claim && base.code === row.code) return;
+          rows.push({ ...row, machine: { ...row.machine, qualifiedName: `${row.machine.qualifiedName} in ${where}` } });
+        });
+      });
+    }
+  }
   if (conformance && machine !== null) {
     const verdict = conformanceVerdict(model, machineId, machine, bounds, explore);
     if (verdict !== null) rows.push(verdict);
@@ -3818,7 +3848,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   // §2.2's arithmetic, in one place so the page applies the same one.
   const exitCode = exitCodeOf(counts, rows.length, coverRequired);
 
-  const findings: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [];
+  const findings: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [...fenced];
   for (const row of rows) {
     if (row.claim === 'vacuous') {
       // Without the flag a vacuity is a ROW and not a finding — visible in the

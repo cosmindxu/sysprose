@@ -629,6 +629,8 @@ export function reachMarks(
   };
 
   for (const m of r.machines) {
+    // A walk read in an instance is about that instance, not the states drawn in the definition: its rows say so.
+    if (m.instance !== undefined) continue;
     at = m.machine.id;
     byMachine[at] ??= { marks: {}, edgeMarks: {} };
     const region = regionOf(at);

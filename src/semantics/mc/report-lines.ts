@@ -176,7 +176,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   const line = liner(block);
   const id = m.machine.id;
   const out: ReportLine[] = [
-    line('machine', `  ${m.machine.qualifiedName} [${m.machine.eClass}]`, { elementId: id }),
+    line('machine', `  ${m.machine.qualifiedName} [${m.machine.eClass}]${m.instance !== undefined ? ` in ${m.instance.qualifiedName}` : ''}`, { elementId: id }),
     line(
       'figures',
       `    ${m.configs} configuration(s) explored, depth ${m.depth} — ${m.qualification}`,
