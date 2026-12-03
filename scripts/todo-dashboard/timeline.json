@@ -5960,6 +5960,70 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 187,
+  "sha": "7171acb",
+  "when": "2026-12-03T10:57:29+01:00",
+  "day": "2026-12-03",
+  "subject": "links --budget: read every redefinition per instance; a value bound with `=` is never redefined",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 188,
+  "sha": "572441a",
+  "when": "2026-12-03T11:11:47+01:00",
+  "day": "2026-12-03",
+  "subject": "docs: budgets read paths through the instances they name",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 41,
    "POLISH": 32,
