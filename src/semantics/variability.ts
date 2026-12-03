@@ -111,6 +111,7 @@ export const VARIABILITY_CODES = {
   void: 'verification/variability-void',
   deadVariant: 'verification/variability-dead-variant',
   falseOptional: 'verification/variability-false-optional',
+  redundantConstraint: 'verification/variability-redundant-constraint',
   notEstablished: 'verification/variability-not-established',
   family: 'verification/variability-family',
   connectionBroken: 'verification/variability-connection-broken',
@@ -186,6 +187,8 @@ export interface FamilyAnalysis {
   connectionBroken: ConnectionBreak[];
   /** When void: a minimal set of the read constraints that conflict (empty: the structure alone), null when not computed. */
   voidCore: string[] | null;
+  /** Read constraints whose removal leaves the set of valid configurations unchanged (V3), in text order; empty unless the family is exactly analysed. */
+  redundant: string[];
   /** Dead variants with a minimal set of the read constraints that kills each, when computed. */
   deadWhy: Array<{ variant: string; killedBy: string[] }>;
 }
@@ -737,7 +740,7 @@ function buildFormula(points: VariabilityPoint[], read: Formula['read'], unread:
 
 function analyse(f: Formula, excluded: string[]): FamilyAnalysis {
   if (f.valid === null) {
-    return { established: false, reason: f.capReason, structural: 0, valid: 0, exact: false, void: false, core: [], dead: [], falseOptional: [], excludedPoints: excluded, configurations: [], connectionBroken: [], voidCore: null, deadWhy: [] };
+    return { established: false, reason: f.capReason, structural: 0, valid: 0, exact: false, void: false, core: [], dead: [], falseOptional: [], excludedPoints: excluded, configurations: [], connectionBroken: [], voidCore: null, redundant: [], deadWhy: [] };
   }
   const valid = f.valid;
   const core: string[] = [];
@@ -766,6 +769,7 @@ function analyse(f: Formula, excluded: string[]): FamilyAnalysis {
     configurations: valid.length <= 50 ? valid.map((s) => selText(f.points, s)) : [],
     connectionBroken: [],
     voidCore: null,
+    redundant: [],
     deadWhy: [],
   };
 }
@@ -1366,6 +1370,34 @@ function explain(f: Formula, a: FamilyAnalysis): void {
   }
 }
 
+/**
+ * Redundant constraints (the redundancy check of feature-model analysis, Benavides et al.; Thüm et al.): a read
+ * constraint whose removal leaves the set of valid configurations unchanged. Claimed only for a family whose
+ * enumeration is complete, that is not void (every constraint would be vacuously redundant) and whose constraints
+ * are all read (an unread constraint could make a read one matter). Greedy in reverse text order, so of two
+ * equivalent constraints the later one is reported and the earlier one stays.
+ */
+function redundantOf(f: Formula, a: FamilyAnalysis): void {
+  if (!a.established || a.void || f.unread > 0 || f.valid === null || f.read.length === 0) return;
+  const n = f.read.length;
+  const masks = new Set<string>();
+  enumerate(f.points, (sel) => {
+    masks.add(f.read.map((c) => (evalAst(c.ast, sel) ? '1' : '0')).join(''));
+  });
+  const rows = [...masks];
+  const active = new Set<number>(Array.from({ length: n }, (_, i) => i));
+  const found: number[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    // Dropping i changes the family iff some structural configuration holds every other active constraint but not i.
+    const matters = rows.some((r) => r[i] === '0' && [...active].every((j) => j === i || r[j] === '1'));
+    if (!matters) {
+      active.delete(i);
+      found.push(i);
+    }
+  }
+  a.redundant = found.sort((x, y) => x - y).map((i) => nameOrText(f.read[i].row.name, f.read[i].row.text));
+}
+
 /* ───────────────────────────────── driver ──────────────────────────────── */
 
 function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPoint[]): { rows: ConstraintRow[]; read: Formula['read'] } {
@@ -1607,6 +1639,7 @@ export function variabilityReport(model: Model): VariabilityReport {
     if (f.valid !== null) families.push({ variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), valid: f.valid, points: f.points });
     if (f.valid === null) cutFamilies.push({ unread: f.unread, variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), points: f.points, read: f.read });
     if (analysis.established) explain(f, analysis);
+    redundantOf(f, analysis);
     const breaksOf = connectionChecker(model, e);
     if (analysis.established && f.valid !== null) {
       for (const sel of f.valid) {
@@ -1620,6 +1653,7 @@ export function variabilityReport(model: Model): VariabilityReport {
       if (analysis.void) diagnostics.push({ code: VARIABILITY_CODES.void, severity: 'warning', message: `${name}: VOID — no configuration satisfies the variation structure and the selection constraints (AO10)${analysis.voidCore === null ? '' : analysis.voidCore.length === 0 ? '; the variation structure alone admits none' : `; conflicting constraints (a minimal set): ${analysis.voidCore.join(', ')}`}`, elementId: e.id });
       for (const d of analysis.dead) diagnostics.push({ code: VARIABILITY_CODES.deadVariant, severity: 'warning', message: `${name}: the variant ${d} is dead — no valid configuration selects it (AO14)${analysis.void ? '' : (w => w ? `; killed by ${w.killedBy.join(', ') || 'the variation structure'}` : '')(analysis.deadWhy.find((x) => x.variant === d))}`, elementId: e.id });
       for (const p of analysis.falseOptional) diagnostics.push({ code: VARIABILITY_CODES.falseOptional, severity: 'warning', message: `${name}: the optional point ${p} is selected in every valid configuration (AO15)`, elementId: e.id });
+      for (const c of analysis.redundant) diagnostics.push({ code: VARIABILITY_CODES.redundantConstraint, severity: 'info', message: `${name}: the constraint ${c} is redundant — removing it leaves the valid configurations unchanged (V3)`, elementId: e.id });
       diagnostics.push({ code: VARIABILITY_CODES.family, severity: 'info', message: `${name}: ${analysis.exact ? '' : 'at most '}${analysis.valid} valid configuration(s) of ${analysis.structural} structural (AO12)`, elementId: e.id });
     }
     const completeCfgs = new Map<string, { name: string; sel: Sel }>();
@@ -2179,6 +2213,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
         out.push(`    CONNECTION BROKEN in ${a.connectionBroken.length} valid configuration(s) (counted in \`valid\`: that figure answers the constraint question only):`);
         for (const b of a.connectionBroken.slice(0, 20)) out.push(`      ${b.configuration}: ${b.connector} — ${b.why}`);
       }
+      if (a.redundant.length > 0) out.push(`    redundant constraints: ${a.redundant.join(', ')} (removing one leaves the valid configurations unchanged)`);
       if (!a.exact) out.push('    (constraints not read: the count is an upper bound; dead, core and void remain sound)');
       for (const c of a.configurations) out.push(`    - ${c.join(', ')}`);
     }

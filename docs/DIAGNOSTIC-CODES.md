@@ -1132,6 +1132,13 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 - **Fires when:** A variant that no valid configuration selects (AO14), given the constraints read.
 - **Hint given:** Remove the variant or the constraint that excludes it.
 
+### `verification/variability-redundant-constraint`
+
+- **Severity:** info
+- **Source:** verification
+- **Fires when:** A selection constraint of a variability family whose removal leaves the set of valid configurations unchanged (a duplicate, a tautology, or one the structure and the other constraints already imply). Said only for a complete enumeration of a non-void family whose constraints are all read; of two equivalent constraints the later is named.
+- **Hint given:** Delete the constraint, or keep it as documentation; nothing about the valid configurations depends on it.
+
 ### `verification/variability-false-optional`
 
 - **Severity:** warning
@@ -1300,4 +1307,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*172 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*173 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

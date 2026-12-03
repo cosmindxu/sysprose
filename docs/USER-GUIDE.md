@@ -5167,7 +5167,12 @@ with no variants, a HOLDS only over the constraints read, or a family past the
 enumeration cap. A dead variant or a false-optional point is a warning in the
 report and does **not** move the exit code; gate on its
 `verification/variability-dead-variant` / `-false-optional` code if you want it
-to. **Per-configuration evaluation:** a non-selection `assert constraint` of the owner
+to. **Redundant constraints:** for a family whose enumeration is complete, that is not void and whose
+selection constraints are all read, each constraint whose removal leaves the set of valid configurations
+unchanged (a duplicate, a tautology, or one the one-of semantics of the points and the other constraints already
+imply) is an info line `verification/variability-redundant-constraint`; of two equivalent constraints the later in
+text order is named. Nothing is said for a void family, a cut enumeration, or a family with a constraint that is not
+read. **Per-configuration evaluation:** a non-selection `assert constraint` of the owner
 (`eng.mass <= limit`) and a requirement satisfied by a part on a path through a point
 (`satisfy R by c1.eng`) are evaluated in every enumerated configuration with the chosen
 variant's stated attribute values visible (`eng.mass` is the `mass` the selected variant

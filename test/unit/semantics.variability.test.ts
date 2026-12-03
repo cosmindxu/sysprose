@@ -953,3 +953,46 @@ describe('variability: per-configuration values read through the instances a pat
     expect(Object.values(ev(fam('attribute a default 1 [kB/s]; attribute t default 2 [s]; attribute bw = a + t;', 'net.bw >= 8 [kB/s]')))).toEqual(['UNDECIDED', 'UNDECIDED']);
   });
 });
+
+describe('variability — redundant constraints (V3)', () => {
+  const fam = (cons: string) => `package P { part def E; abstract part fam {
+    variation part a { variant part a1 : E; variant part a2 : E; }
+    variation part b { variant part b1 : E; variant part b2 : E; }
+    ${cons}
+  } }`;
+  const red = (src: string) => variabilityReport(parseModel(src).model).owners[0].analysis!.redundant;
+  const diag = (src: string) => variabilityReport(parseModel(src).model).diagnostics.filter((d) => d.code === VARIABILITY_CODES.redundantConstraint);
+
+  it('a duplicate: the later one in text order is reported', () => {
+    const s = fam('assert constraint c1 { a == a::a1 implies b == b::b1 } assert constraint c2 { a == a::a1 implies b == b::b1 }');
+    expect(red(s)).toEqual(['c2']);
+    expect(diag(s)).toHaveLength(1);
+    expect(variabilityLines(variabilityReport(parseModel(s).model), 'x').join('\n')).toContain('redundant constraints: c2');
+  });
+  it('a tautology is reported', () => {
+    expect(red(fam('assert constraint t { a == a::a1 or not (a == a::a1) }'))).toEqual(['t']);
+  });
+  it('one implied by the one-of semantics of a point is reported', () => {
+    expect(red(fam('assert constraint k { a == a::a1 or a == a::a2 }'))).toEqual(['k']);
+    expect(red(fam('assert constraint k { not (a == a::a1 and a == a::a2) } assert constraint m { a == a::a1 implies b == b::b1 }'))).toEqual(['k']);
+  });
+  it('a constraint that cuts a configuration is silent', () => {
+    expect(red(fam('assert constraint c { a == a::a1 implies b == b::b1 }'))).toEqual([]);
+    expect(diag(fam('assert constraint c { a == a::a1 implies b == b::b1 }'))).toEqual([]);
+  });
+  it('a void family is silent', () => {
+    const s = fam('assert constraint c1 { a == a::a1 } assert constraint c2 { a == a::a2 }');
+    expect(variabilityReport(parseModel(s).model).owners[0].analysis!.void).toBe(true);
+    expect(red(s)).toEqual([]);
+  });
+  it('a family with an unread constraint is silent', () => {
+    const s = fam('assert constraint t { a == a::a1 or not (a == a::a1) } assert constraint u { 1 == 1 }');
+    expect(red(s)).toEqual([]);
+  });
+  it('a cut enumeration is silent', () => {
+    const pts = Array.from({ length: 21 }, (_, i) => `variation part p${i} { variant part v${i}a : E; variant part v${i}b : E; }`).join(' ');
+    const o = variabilityReport(parseModel(`package P { part def E; abstract part fam { ${pts} assert constraint t { p0 == p0::v0a or not (p0 == p0::v0a) } } }`).model).owners[0];
+    expect(o.analysis!.established).toBe(false);
+    expect(o.analysis!.redundant).toEqual([]);
+  });
+});
