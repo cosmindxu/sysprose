@@ -56,7 +56,7 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { directedFeaturesOf, hasDirectedFeatureDeep } from '../semantics/port-conformance';
+import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
