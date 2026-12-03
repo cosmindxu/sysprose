@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-02T04:33:29+01:00",
+  "generated": "2026-12-03T04:30:23+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -2027,8 +2027,8 @@
    "source": "docs/CONSTRAINT-CLASSES.md (class register)",
    "note": "",
    "state": "decided",
-   "evidence": "class level `tested`; counted facts: rows 486",
-   "weight": 486,
+   "evidence": "class level `tested`; counted facts: rows 491",
+   "weight": 491,
    "clause_ids": [],
    "clauses": [],
    "rows_against": 2,
@@ -2038,7 +2038,7 @@
      "href": "../../docs/CONSTRAINT-CLASSES.md"
     }
    ],
-   "weight_used": 486,
+   "weight_used": 491,
    "weight_source": "counted rows"
   },
   {
@@ -2137,8 +2137,8 @@
    "source": "docs/CONSTRAINT-CLASSES.md (class register)",
    "note": "",
    "state": "decided",
-   "evidence": "class level `differential-tested`; counted facts: rows 100",
-   "weight": 100,
+   "evidence": "class level `differential-tested`; counted facts: rows 103",
+   "weight": 103,
    "clause_ids": [],
    "clauses": [],
    "rows_against": 0,
@@ -2148,7 +2148,7 @@
      "href": "../../docs/CONSTRAINT-CLASSES.md"
     }
    ],
-   "weight_used": 100,
+   "weight_used": 103,
    "weight_source": "counted rows"
   },
   {
@@ -2203,8 +2203,8 @@
    "source": "docs/CONSTRAINT-CLASSES.md (class register)",
    "note": "",
    "state": "decided",
-   "evidence": "class level `differential-tested`; counted facts: rows 311",
-   "weight": 311,
+   "evidence": "class level `differential-tested`; counted facts: rows 313",
+   "weight": 313,
    "clause_ids": [],
    "clauses": [],
    "rows_against": 0,
@@ -2214,7 +2214,7 @@
      "href": "../../docs/CONSTRAINT-CLASSES.md"
     }
    ],
-   "weight_used": 311,
+   "weight_used": 313,
    "weight_source": "counted rows"
   },
   {
@@ -2291,8 +2291,8 @@
    "source": "docs/CONSTRAINT-CLASSES.md (class register)",
    "note": "",
    "state": "decided",
-   "evidence": "class level `differential-tested`; counted facts: rows 236",
-   "weight": 236,
+   "evidence": "class level `differential-tested`; counted facts: rows 239",
+   "weight": 239,
    "clause_ids": [],
    "clauses": [],
    "rows_against": 0,
@@ -2302,7 +2302,7 @@
      "href": "../../docs/CONSTRAINT-CLASSES.md"
     }
    ],
-   "weight_used": 236,
+   "weight_used": 239,
    "weight_source": "counted rows"
   },
   {
@@ -2552,17 +2552,17 @@
   "rows": 87,
   "measured": 57,
   "unmeasured": 30,
-  "construct_weighted": 73.4,
+  "construct_weighted": 73.5,
   "construct_equal": 49.1,
   "construct_covered_rows": 28,
   "construct_measured_rows": 57,
-  "construct_weighted_num": 2865,
-  "construct_weighted_den": 3905,
-  "decision_weighted": 87.1,
+  "construct_weighted_num": 2878,
+  "construct_weighted_den": 3918,
+  "decision_weighted": 87.3,
   "decision_equal": 26.9,
-  "decision_weighted_num": 1185,
-  "decision_weighted_den": 1360,
-  "construct_coverage": 73.4,
+  "decision_weighted_num": 1198,
+  "decision_weighted_den": 1373,
+  "construct_coverage": 73.5,
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
