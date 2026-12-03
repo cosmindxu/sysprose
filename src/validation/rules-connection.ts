@@ -61,8 +61,20 @@ const CONNECTOR_KINDS = new Set(['ConnectionUsage', 'InterfaceUsage', 'Connector
  * reads `inner` conjugated. Read from the connector's owner; a step that does not resolve gives no conjugation (the
  * end is read as before).
  */
-function chainConjugation(model: Model, connector: ElementRecord, chain: string | undefined): boolean {
-  if (chain === undefined) return false;
+function chainConjugation(model: Model, connector: ElementRecord, chain: string | undefined, endId?: ElementId): boolean {
+  if (chain === undefined) {
+    // No path kept: the end's owners spell it. Each conjugated port between the end and the connector's scope flips it.
+    let parity = false;
+    const seen = new Set<string>();
+    let cur = endId === undefined ? undefined : model.get(endId);
+    cur = cur?.ownerId == null ? undefined : model.get(cur.ownerId);
+    while (cur !== undefined && cur.id !== connector.ownerId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.eClass === 'PortUsage' && portConjugated(model, cur.id)) parity = !parity;
+      cur = cur.ownerId === null ? undefined : model.get(cur.ownerId);
+    }
+    return cur !== undefined && cur.id === connector.ownerId ? parity : false;
+  }
   const segs = chain.split('.');
   let cur = connector.ownerId === null ? undefined : model.get(connector.ownerId);
   let parity = false;
@@ -145,7 +157,7 @@ export const connectionCompatibility: ValidationRule = {
       const name = qualifiedLabel(model, el);
       const nary = allEnds.length > 2;
       const chains = connectorEndChainsOf(model, el.id);
-      const along = allEnds.map((_, i) => chainConjugation(model, el, chains.length === allEnds.length ? chains[i] : undefined));
+      const along = allEnds.map((e, i) => chainConjugation(model, el, chains.length === allEnds.length ? chains[i] : undefined, e));
       const pairs: [ElementId, ElementId, number, number][] = [];
       for (let i = 0; i < allEnds.length; i++) for (let j = i + 1; j < allEnds.length; j++) pairs.push([allEnds[i], allEnds[j], i, j]);
       for (const [e0, e1, i0, i1] of pairs) {

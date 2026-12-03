@@ -625,6 +625,22 @@ export function resolveConnectorFeatureChains(model: Model): number {
   return resolved;
 }
 
+/**
+ * Does the dotted path `written` name its end through features the end's owners do not spell? A path such as
+ * `engine.fuelOut`, whose end is owned by `engine`, owned in turn by the connector's scope, is recovered from ownership;
+ * a path through a typed usage (`b.q.inner` resolving to a definition's `inner`) is not.
+ */
+function chainBeyondOwnership(model: Model, end: ElementRecord, written: string, scope: ElementId | null): boolean {
+  const segs = written.split('.');
+  if (segs.length < 2) return false;
+  let cur: ElementRecord | undefined = end;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (cur === undefined || (cur.declaredName ?? cur.declaredShortName) !== segs[i]) return true;
+    cur = cur.ownerId === null ? undefined : model.get(cur.ownerId);
+  }
+  return (cur?.id ?? null) !== scope;
+}
+
 /** Chain-resolve the still-textual endpoints of one connector. @returns count. */
 function resolveChainEndpointsOf(model: Model, el: ElementRecord): number {
   let n = 0;
@@ -637,8 +653,10 @@ function resolveChainEndpointsOf(model: Model, el: ElementRecord): number {
     const r = resolveChainEnd(model, el.attrs.sourceRef, scope, unsettled);
     if (r && r.id !== el.id) {
       model.update(el.id, { source: [r.id] });
-      // The path as written stays beside the end it resolved to: the ports along it conjugate what the end carries.
-      model.setAttrs(el.id, { sourceRef: undefined, ...(el.attrs.sourceRef.includes('.') ? { sourceChain: el.attrs.sourceRef } : {}) });
+      // A path the end's owners do not spell stays beside the end it resolved to: the ports along it conjugate what the
+      // end carries. A path ownership spells is read from the owners, and the model keeps no copy of it.
+      const written = el.attrs.sourceRef;
+      model.setAttrs(el.id, { sourceRef: undefined, ...(chainBeyondOwnership(model, r, written, scope) ? { sourceChain: written } : {}) });
       n++;
     }
   }
@@ -646,8 +664,10 @@ function resolveChainEndpointsOf(model: Model, el: ElementRecord): number {
     const r = resolveChainEnd(model, el.attrs.targetRef, scope, unsettled);
     if (r && r.id !== el.id) {
       model.update(el.id, { target: [r.id] });
-      // The path as written stays beside the end it resolved to: the ports along it conjugate what the end carries.
-      model.setAttrs(el.id, { targetRef: undefined, ...(el.attrs.targetRef.includes('.') ? { targetChain: el.attrs.targetRef } : {}) });
+      // A path the end's owners do not spell stays beside the end it resolved to: the ports along it conjugate what the
+      // end carries. A path ownership spells is read from the owners, and the model keeps no copy of it.
+      const written = el.attrs.targetRef;
+      model.setAttrs(el.id, { targetRef: undefined, ...(chainBeyondOwnership(model, r, written, scope) ? { targetChain: written } : {}) });
       n++;
     }
   }
