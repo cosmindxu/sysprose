@@ -652,6 +652,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A redefinition names a feature that the redefining feature’s own owner declares (`attribute mass default = 1.2; attribute :>> mass = 0.8;` in one `part def`). KerML lets a feature redefine only a feature its owner inherits, so it is not a legal redefinition. The finding is read from the shape alone, no value, and the model states the feature twice: every row read through it is could not be evaluated until it is fixed (the verify engines report `verification/not-evaluable`, reason `unread-binding`, and the check an info `validation/constraint-violation`, each in a sentence that names the redefinition), and where both sides are plain values (`=`) the conflict is reported too. It is a warning, like `redefinition-conformance`.
 - **Hint given:** Give the value on the feature where it is declared (`attribute mass = 0.8;`), or redefine it in a specialisation or a usage typed by the owner (`part b : Battery { attribute :>> mass = 0.8; }`).
 
+### `validation/redefinition-not-inherited`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A redefinition names a feature that the redefining feature’s owner neither declares nor inherits: the name resolves around the owner (`part sys { attribute bw = 10; variation part mode { variant part lo { attribute :>> bw = 4; } } }`), not through a type it specialises. KerML lets a feature redefine only a feature its owner inherits, so the text writes a change the model does not make; `links --budget` gives no verdict over a value read through it. It is a warning, like `redefinition-own-sibling`.
+- **Hint given:** Redefine the feature in a specialisation or a usage typed by its owner, or make the variant one of the owner (`variation part net : Net { variant part lo : Net { attribute :>> bw = 4; } }`).
+
 ### `validation/constraint-violation`
 
 - **Severity:** warning
@@ -1293,4 +1300,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*171 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*172 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

@@ -239,3 +239,27 @@ describe('validation/redefinition-own-sibling (its own rule, so the Problems pan
     expect(validate(m, { excludeRuleIds: ['redefinition-conformance'] }).some((d) => d.ruleId === 'redefinition-own-sibling')).toBe(true);
   });
 });
+
+describe('validation/redefinition-not-inherited', () => {
+  const CODE = 'validation/redefinition-not-inherited';
+  const findings = async (body: string) =>
+    (await loadModelText(`package P {\n${body}\n}`)).report.diagnostics.filter((d) => d.code === CODE);
+
+  it('reports a variant redefining a feature of the part around it, which it does not specialise', async () => {
+    const found = await findings('part sys { attribute bw = 10; variation part mode { variant part hi; variant part lo { attribute :>> bw = 4; } } }');
+    expect(found).toHaveLength(1);
+    expect(found[0].severity).toBe('warning');
+    expect(found[0].message).toContain('does not specialise');
+  });
+
+  it('is silent for inherited features: a specialisation, a typed usage, a variant of a typed variation, a nested redefinition, an own sibling', async () => {
+    expect(
+      await findings(`part def Base { attribute mass default = 1.2; part sub { attribute x default 1; } }
+        part def Battery :> Base { attribute :>> mass = 0.8; }
+        part b : Base { attribute :>> mass = 0.5; part :>> sub { attribute :>> x = 2; } }
+        variation part v : Base { variant part v1 : Base { attribute :>> mass = 0.3; } variant part v2 { attribute :>> mass = 0.4; } }
+        variation part def VB :> Base { variant part w1 { attribute :>> mass = 0.2; } }
+        part def B2 { attribute w default 1; attribute :>> w = 2; }`),
+    ).toEqual([]);
+  });
+});

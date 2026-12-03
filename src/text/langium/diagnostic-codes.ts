@@ -670,6 +670,13 @@ const CODES = [
     hint: 'Give the value on the feature where it is declared (`attribute mass = 0.8;`), or redefine it in a specialisation or a usage typed by the owner (`part b : Battery { attribute :>> mass = 0.8; }`).',
   },
   {
+    code: 'validation/redefinition-not-inherited',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A redefinition names a feature that the redefining feature’s owner neither declares nor inherits: the name resolves around the owner (`part sys { attribute bw = 10; variation part mode { variant part lo { attribute :>> bw = 4; } } }`), not through a type it specialises. KerML lets a feature redefine only a feature its owner inherits, so the text writes a change the model does not make; `links --budget` gives no verdict over a value read through it. It is a warning, like `redefinition-own-sibling`.',
+    hint: 'Redefine the feature in a specialisation or a usage typed by its owner, or make the variant one of the owner (`variation part net : Net { variant part lo : Net { attribute :>> bw = 4; } }`).',
+  },
+  {
     code: 'validation/constraint-violation',
     source: 'validation',
     severity: 'warning',

@@ -17,6 +17,7 @@ import {
   type ElementRecord,
   type Model,
   isRelationship,
+  isUsage,
   isRequirement,
   isSpecialization,
 } from '@core/index';
@@ -56,6 +57,7 @@ import {
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 import { directedFeaturesOf } from '../semantics/port-conformance';
+import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
   connectorEndMultiplicity,
@@ -1147,6 +1149,44 @@ const redefinitionOwnSibling: ValidationRule = {
 };
 
 /**
+ * (14c) A redefinition whose target its owner neither declares nor inherits (`part sys { attribute bw = 10;
+ * variation part mode { variant part lo { attribute :>> bw = 4; } } }`): the name resolves around the owner, not
+ * through a type it specialises. KerML lets a feature redefine only what its owner inherits, so it changes nothing by
+ * the letter of the spec while the text writes a change. A structural fact of the graph, read from no value.
+ */
+const redefinitionNotInherited: ValidationRule = {
+  id: 'redefinition-not-inherited',
+  description: "A redefinition names a feature its owner neither declares nor inherits.",
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    const out: Diagnostic[] = [];
+    for (const el of model.ofKind('Redefinition')) {
+      if (isLibraryElement(el)) continue;
+      const redefiningId = el.source?.[0];
+      const redefinedId = el.target?.[0];
+      if (!redefiningId || !redefinedId || redefiningId === redefinedId || !model.has(redefiningId) || !model.has(redefinedId)) continue;
+      const target = model.require(redefinedId);
+      if (target.attrs.isLibrary === true || target.ownerId === null) continue;
+      const ownerId = model.require(redefiningId).ownerId;
+      if (ownerId === null || ownerId === target.ownerId) continue; // own sibling: rule 14b
+      const owner = model.get(ownerId);
+      if (owner === undefined || !(isUsage(owner.eClass) || owner.eClass.endsWith('Definition'))) continue;
+      if (generalizationsOf(model, ownerId).some((g) => g.id === target.ownerId)) continue;
+      const ownerName = owner.declaredName ?? owner.declaredShortName ?? label(model, owner);
+      const targetOwner = model.get(target.ownerId);
+      out.push(
+        mk(
+          `Redefinition of "${target.declaredName ?? target.declaredShortName ?? redefinedId}" in ${ownerName} names a feature of ${targetOwner?.declaredName ?? 'another element'}, which ${ownerName} does not specialise: a feature redefines only a feature its owner inherits.`,
+          redefiningId,
+        ),
+      );
+    }
+    return out;
+  },
+};
+
+/**
  * (15) Constraint/requirement satisfaction, from {@link checkConstraints}: a
  * `violated` boolean constraint is a warning (message includes the expression);
  * an `unknown` (unevaluable) constraint is reported as info. Satisfied
@@ -1975,6 +2015,7 @@ export const RULES: ValidationRule[] = [
   connectorEndNotFeature,
   valueTypeMismatch,
   redefinitionOwnSibling,
+  redefinitionNotInherited,
   redefinitionConformance,
   constraintViolation,
   targetBySpecialisation,
