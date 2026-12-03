@@ -5095,8 +5095,24 @@ when some configuration refutes (the detail names its `point = variant` text and
 `proved` only when every configuration holding the link proves, otherwise `undecided`; a
 configuration with no kept demand is `no-demand`, never zero. When no family the variability
 report reads holds the variants, or its enumeration was cut, the row is `undecided` and says the
-configurations were not enumerated. `--json` adds `configurations` to such rows only. A capacity
-or demand value redefined inside a variant, weighting and probabilities are not read.
+configurations were not enumerated. `--json` adds `configurations` to such rows only.
+
+A value the budget reads can also vary: a variant that inherits the link's or an exchange's
+feature and redefines it (`variant part slow : Net { attribute :>> bw = 5; }` for a capacity
+`bw * 1.0` on `Net::l`, or `connection :>> l { attribute :>> cap = 4; }`), or a `variation
+attribute` whose variants are values. Each configuration is then read in its contexts: the
+selected variant's values standing in for the ones it redefines, and the values as declared
+only where some instance in that configuration still reads them (a plain usage of the
+definition, or a selected variant that redefines nothing); a declared placeholder that every
+instance redefines is never judged. A configuration holds when every context holds and fails
+when one fails; the detail names the context (`as declared`, `in <variant>`). A symbolic
+capacity or demand read this way is evaluated on the values the configuration fixes, not by
+the solver over the model's axioms (which hold every variant's value at once): a redefinition
+with `default`, `:=`, a derivation, or another unit than the feature's leaves that
+configuration `undecided`. Two selected variants redefining disjoint features the link reads
+are a combination not read (`undecided`). A variant that redefines a feature it does not
+inherit (a link or exchange of the variant's owner, not of its type) is fenced: the row is
+`undecided`, never a verdict over the declared value. Weighting and probabilities are not read.
 
 Each judged link spends exit **0** only when z3 proves the written demands fit
 the written capacity; **1** means a refutation with witness values, and **2**

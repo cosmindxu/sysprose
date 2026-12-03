@@ -13,6 +13,7 @@ import {
   linkBudgetScript,
   validateLinkBudgetOptions,
   LinkBudgetOptionError,
+  type LinkBudgetRow,
 } from '../../src/semantics/link-budgets';
 import type { Model } from '@core/index';
 
@@ -197,6 +198,116 @@ describe('link budgets', () => {
       const row = rowL(r);
       expect(row.verdict).toBe('undecided');
       expect(row.detail).toContain('not enumerated');
+    });
+
+    describe('values a variant redefines', () => {
+      const NET = (bw: string) =>
+        `part def Net { attribute bw ${bw}; connection l connect a.p1 to b.p2 { @${C} { attribute capacity = bw * 1.0; attribute unit = "kB/s"; } } }`;
+      const PT = (n: string, x: string, y: string) =>
+        `variation part ${n} : Net { variant part fast : Net { attribute :>> bw = ${x}; } variant part slow : Net { attribute :>> bw = ${y}; } }`;
+      const netL = (r: Awaited<ReturnType<typeof budget>>) => r.rows.find((x) => /Net::l$/.test(x.link))!;
+      const per = (r: LinkBudgetRow) => Object.fromEntries(r.configurations!.map((c) => [c.label.join(', '), c.verdict]));
+
+      it('reads the selected variant\'s capacity: refuted only where the slow variant holds 5 < 8', async () => {
+        const row = netL(await budget(`${NET('= 10')} part sys { ${PT('net', '20', '5')} } ${flow('f', 8)} allocate f to Net::l;`));
+        expect(row.verdict).toBe('refuted');
+        expect(per(row)).toEqual({ 'net = net::fast': 'proved', 'net = net::slow': 'refuted' });
+        expect(row.detail).toContain('net::slow');
+      });
+
+      it('never reads the declared value when every instance is a redefining variant (a placeholder 1 does not refute)', async () => {
+        const row = netL(await budget(`${NET('= 1')} part sys { ${PT('net', '20', '9')} } ${flow('f', 8)} allocate f to Net::l;`));
+        expect(row.verdict).toBe('proved');
+        expect(row.configurations).toHaveLength(2);
+      });
+
+      it('proves an abstract capacity the variants give values to', async () => {
+        const row = netL(await budget(`${NET(': Real')} part sys { ${PT('net', '20.0', '9.0')} } ${flow('f', 8)} allocate f to Net::l;`));
+        expect(row.verdict).toBe('proved');
+      });
+
+      it('still reads the declared value where a plain instance has it', async () => {
+        const row = netL(await budget(`${NET('= 10')} part sys { ${PT('net', '20', '30')} part other : Net; } ${flow('f', 12)} allocate f to Net::l;`));
+        expect(row.verdict).toBe('refuted');
+        expect(row.detail).toContain('as declared');
+      });
+
+      it('reads the declared value only in the configurations selecting a variant that does not redefine it', async () => {
+        const row = netL(
+          await budget(
+            `${NET('= 10')} part sys { variation part net : Net { variant part fast : Net { attribute :>> bw = 20; } variant part plain : Net; } } ${flow('f', 12)} allocate f to Net::l;`,
+          ),
+        );
+        expect(per(row)).toEqual({ 'net = net::fast': 'proved', 'net = net::plain': 'refuted' });
+      });
+
+      it('reads two points of one definition as two instances', async () => {
+        const row = netL(await budget(`${NET('= 10')} part sys { ${PT('net1', '20', '5')} ${PT('net2', '20', '30')} } ${flow('f', 8)} allocate f to Net::l;`));
+        expect(row.verdict).toBe('refuted');
+        expect(row.configurations!.filter((c) => c.verdict === 'refuted').every((c) => c.label.includes('net1 = net1::slow'))).toBe(true);
+      });
+
+      it('reads a link outside the definition through the point (`net.bw`)', async () => {
+        const r = await budget(
+          `part def Net { attribute bw = 10; }
+          part sys { ${PT('net', '20', '5')}
+            connection l connect a.p1 to b.p2 { @${C} { attribute capacity = net.bw * 1.0; attribute unit = "kB/s"; } }
+            ${flow('f', 8)} allocate f to l; }`,
+        );
+        expect(per(rowL(r))).toEqual({ 'net = net::fast': 'proved', 'net = net::slow': 'refuted' });
+      });
+
+      it('reads a literal named capacity a variant redefines on the link', async () => {
+        const row = netL(
+          await budget(
+            `part def Net { connection l connect a.p1 to b.p2 { attribute cap = 10; @${C} { attribute capacity = cap; attribute unit = "kB/s"; } } }
+            part sys { variation part net : Net { variant part fast : Net { connection :>> l { attribute :>> cap = 20; } } variant part slow : Net { connection :>> l { attribute :>> cap = 4; } } } }
+            ${flow('f', 8)} allocate f to Net::l;`,
+            false,
+          ),
+        );
+        expect(row.verdict).toBe('refuted');
+        expect(row.configurations!.map((c) => [c.label.join(','), c.verdict])).toEqual([
+          ['net = net::fast', 'proved'],
+          ['net = net::slow', 'refuted'],
+        ]);
+      });
+
+      it('reads a variation attribute as its selected variant', async () => {
+        const r = await budget(
+          `part sys {
+            variation attribute bw : Real { variant attribute hi = 20.0; variant attribute lo = 5.0; }
+            connection l connect a.p1 to b.p2 { @${C} { attribute capacity = bw * 1.0; attribute unit = "kB/s"; } }
+            ${flow('f', 8)} allocate f to l; }`,
+        );
+        expect(per(rowL(r))).toEqual({ 'bw = bw::hi': 'proved', 'bw = bw::lo': 'refuted' });
+      });
+
+      it('gives no verdict on a configuration whose variant redefines with a default', async () => {
+        const row = netL(
+          await budget(
+            `${NET('= 10')} part sys { variation part net : Net { variant part fast : Net { attribute :>> bw default = 20; } variant part slow : Net { attribute :>> bw = 9; } } } ${flow('f', 8)} allocate f to Net::l;`,
+          ),
+        );
+        expect(row.verdict).toBe('undecided');
+        expect(per(row)).toEqual({ 'net = net::fast': 'undecided', 'net = net::slow': 'proved' });
+      });
+
+      it('fences a variant redefining a link or exchange it does not inherit (no pass over 10 when a variant writes 4)', async () => {
+        for (const body of [
+          `connection l connect a.p1 to b.p2 { attribute cap = 10; @${C} { attribute capacity = cap; attribute unit = "kB/s"; } }
+           variation part mode { variant part hi { } variant part lo { connection :>> l { attribute :>> cap = 4; } } }
+           ${flow('f', 8)} allocate f to l;`,
+          `connection l connect a.p1 to b.p2 { @${C} { attribute capacity = 10; attribute unit = "kB/s"; } }
+           flow f connect a.p1 to b.p2 { attribute d = 8; @${C} { attribute demand = d; } }
+           variation part mode { variant part hi { flow :>> f { attribute :>> d = 12; } } variant part lo { } }
+           allocate f to l;`,
+        ]) {
+          const row = rowL(await budget(`part sys { ${body} }`, false));
+          expect(row.verdict).toBe('undecided');
+          expect(row.detail).toContain('does not inherit');
+        }
+      });
     });
 
     it('leaves a guard-free row without configurations', async () => {

@@ -15,7 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   ALLOCATION_KINDS,
   FLOW_KINDS,
@@ -42,6 +42,7 @@ import {
   type ConstraintCheck,
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
+import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
@@ -160,10 +161,24 @@ type Base = { link: string; capacity: null; sum: null; unit: null; demands: neve
 interface Prepared {
   row: LinkBudgetRow;
   /** One configuration's judgement of a variant-dependent link: collapsed into the link's single row after judging. */
-  config?: { group: string; label: string[] };
+  config?: { group: string; label: string[]; context?: string };
   capacity?: number;
   demands?: number[];
   symbolic?: SymbolicBudget;
+  /** A symbolic row read under a variant overlay: decided on the fixed values alone, never by the solver's axiom set. */
+  ground?: boolean;
+}
+
+/**
+ * The values a selected variant redefines, while one context of a link is read: the declared feature's id to the
+ * redefining feature whose value stands in for it. `null` outside a per-configuration read. Set and cleared around one
+ * synchronous `emitRow`, so nothing else ever sees it.
+ */
+let OVERLAY: Map<ElementId, ElementRecord> | null = null;
+
+/** The element whose value a read of `el` takes: the redefinition the current overlay puts in its place, else itself. */
+function valueHolder(el: ElementRecord): ElementRecord {
+  return OVERLAY?.get(el.id) ?? el;
 }
 
 export function validateLinkBudgetOptions(opts: LinkBudgetOptions): void {
@@ -201,13 +216,20 @@ function cellsOf(model: Model, carrier: ElementRecord): { cells: Map<string, Cel
   for (const cell of model.children(carrier.id)) {
     if (cell.eClass !== 'AttributeUsage') continue;
     const name = cell.declaredName ?? '';
-    const value = cellText(cell.attrs.value);
+    const held = valueHolder(cell);
+    const value = cellText(held.attrs.value);
     if (name === '' || value === undefined) continue;
-    const ownUnit = cellText(cell.attrs.unit);
-    cells.set(name, { name, value: cell.attrs.value, ...(ownUnit ? { unit: ownUnit } : {}) });
+    const ownUnit = cellText(held.attrs.unit);
+    cells.set(name, { name, value: held.attrs.value, ...(ownUnit ? { unit: ownUnit } : {}) });
     if (name !== 'capacity' && name !== 'demand' && name !== 'unit') unknown.push(name);
   }
   return { cells, unknown };
+}
+
+/** A number bound by `=` (not a `default`, not `:=`): a value no instance can override. */
+function fixedLiteral(el: ElementRecord): number | undefined {
+  if (el.attrs.defaultValue === true || el.attrs.initialValue === true) return undefined;
+  return numericLiteral(el.attrs.value);
 }
 
 function numericLiteral(value: unknown): number | undefined {
@@ -222,9 +244,10 @@ function namedQuantity(model: Model, holder: ElementRecord, name: string): Quant
   if (hits.length !== 1) {
     return { error: `${hits.length === 0 ? 'no' : 'several'} direct feature(s) named ${name}` };
   }
-  const value = numericLiteral(hits[0]!.attrs.value);
+  const hit = valueHolder(hits[0]!);
+  const value = numericLiteral(hit.attrs.value);
   if (value === undefined) return { error: `feature ${name} is not a literal number` };
-  const unit = cellText(hits[0]!.attrs.unit);
+  const unit = cellText(hit.attrs.unit);
   return { quantity: { value, ...(unit ? { unit } : {}) } };
 }
 
@@ -320,7 +343,7 @@ function classifyCell(model: Model, holder: ElementRecord, cell: Cell | undefine
   if (!/^[A-Za-z_]\w*$/.test(written)) return 'symbolic';
   const hits = model.children(holder.id).filter((c) => c.declaredName === written);
   if (hits.length !== 1) return hits.length === 0 ? 'symbolic' : 'literal';
-  const held = hits[0]!.attrs.value;
+  const held = valueHolder(hits[0]!).attrs.value;
   if (held === undefined || held === null) return 'symbolic';
   if (typeof held === 'number') return Number.isFinite(held) ? 'literal' : 'symbolic';
   if (typeof held === 'boolean') return 'literal-refusal';
@@ -514,10 +537,24 @@ function buildSymbolic(
 
   const point = new Map<string, number | boolean>();
   const readVars: ReadVariable[] = [];
+  const ground = OVERLAY !== null;
   for (const v of mergedVars) {
-    const held = evaluateFeatureValue(model, v.featureId);
-    if ('value' in held && (typeof held.value === 'number' || typeof held.value === 'boolean')) {
-      point.set(v.qualifiedName, held.value);
+    if (ground) {
+      // Under a variant overlay the solver's axiom set would hold every variant's value at once: the row is read on
+      // the values this configuration fixes, the selected variant's where it redefines one, the declared one else.
+      const declared = model.get(v.featureId);
+      const fixed = declared === undefined ? undefined : fixedLiteral(valueHolder(declared));
+      if (fixed !== undefined) {
+        if ((cellText(valueHolder(declared!).attrs.unit) ?? '') !== (cellText(declared!.attrs.unit) ?? '')) {
+          return refuse(`\`${v.qualifiedName}\` is redefined in another unit than it is declared in`);
+        }
+        point.set(v.qualifiedName, fixed);
+      }
+    } else {
+      const held = evaluateFeatureValue(model, v.featureId);
+      if ('value' in held && (typeof held.value === 'number' || typeof held.value === 'boolean')) {
+        point.set(v.qualifiedName, held.value);
+      }
     }
     const readUnit = v.unit === null ? undefined : resolveUnit(v.unit);
     const factorTerms =
@@ -540,6 +577,28 @@ function buildSymbolic(
     result,
     message: result === 'unknown' ? 'the model gives no value for every feature the budget reads' : '',
   };
+  if (ground) {
+    const reads = mergedVars
+      .map((v) => (point.has(v.qualifiedName) ? `${v.qualifiedName} = ${String(point.get(v.qualifiedName))}` : null))
+      .filter((x): x is string => x !== null);
+    const groundRow = (verdict: LinkBudgetVerdict, code: string, detail: string): LinkBudgetRow => ({
+      ...base,
+      demands: demandSides.map((s) => ({ exchange: q(model, s.flow.id), value: null, unit: s.unitName, expression: s.expression })),
+      verdict,
+      code,
+      detail,
+      witness: [],
+      checks: { script: '', status: 'not-run', reason: `evaluated on fixed values: ${reads.join(', ')}`, timedOut: false, timeoutMs: 0, elapsedMs: 0 },
+      capacityExpr,
+      goal: goalText,
+    });
+    if (result === 'satisfied') return { row: groundRow('proved', CODE_PROVED, 'within capacity'), ground: true };
+    if (result === 'violated') return { row: groundRow('refuted', CODE_REFUTED, 'demand exceeds capacity'), ground: true };
+    return {
+      row: groundRow('undecided', CODE_NOT_EVALUABLE, 'a feature the budget reads has no fixed value here (a default, a derivation or none)'),
+      ground: true,
+    };
+  }
   const obligation: Obligation = {
     requirement: null,
     shortId: '',
@@ -615,6 +674,19 @@ function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: num
   return { ...row, verdict: 'undecided', code: CODE_NOT_EVALUABLE, detail, checks };
 }
 
+/** Whether the capacity cell or a carried exchange's demand cell is for the solver's lane. */
+function symbolicCells(model: Model, link: ElementRecord, cells: Map<string, Cell>, flows: readonly ElementRecord[]): boolean {
+  if (classifyCell(model, link, cells.get('capacity')) === 'symbolic') return true;
+  for (const flow of flows) {
+    const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
+    if (flowCarriers.length !== 1) continue;
+    const flowCells = cellsOf(model, flowCarriers[0]!);
+    if (flowCells.unknown.length > 0) continue;
+    if (classifyCell(model, flow, flowCells.cells.get('demand')) === 'symbolic') return true;
+  }
+  return false;
+}
+
 /** Judge-ready row for a link and the exchanges it carries (one configuration's, or all when the load is not variant-dependent). */
 function emitRow(
   out: Prepared[],
@@ -627,19 +699,7 @@ function emitRow(
   unitName: string,
   base: Base,
 ): void {
-    const capacityClass = classifyCell(model, link, cells.get('capacity'));
-    let symbolicDemand = false;
-    for (const flow of flows) {
-      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
-      if (flowCarriers.length !== 1) continue;
-      const flowCells = cellsOf(model, flowCarriers[0]!);
-      if (flowCells.unknown.length > 0) continue;
-      if (classifyCell(model, flow, flowCells.cells.get('demand')) === 'symbolic') {
-        symbolicDemand = true;
-        break;
-      }
-    }
-    if (capacityClass === 'symbolic' || symbolicDemand) {
+    if (symbolicCells(model, link, cells, flows)) {
       if (flows.length === 0) {
         out.push({
           row: undecided(base, CODE_UNSUPPORTED, 'no-demand: no carried exchange — zero demand is never assumed'),
@@ -759,10 +819,145 @@ function emitRow(
     });
   }
 
+/** A feature inside a variant that redefines something a budget reads, with the declared feature(s) it stands in for. */
+interface Redefiner {
+  el: ElementRecord;
+  /** The read features it redefines (directly or through a chain of redefinitions). */
+  targets: ElementRecord[];
+  /** Its variant guard, innermost first: the innermost is the instance the redefinition holds in. */
+  guards: ElementRecord[];
+  /** A variant of a variation the budget reads (`variation attribute bw { variant attribute hi = 20.0; }`): its value is the variation's by rule (§7.6.7), no redefinition written. */
+  byRule?: boolean;
+}
+
+/** Every feature inside a variant together with what it redefines, once per model revision. */
+const variantRedefinitionMemo = new WeakMap<Model, { rev: number; list: { el: ElementRecord; closure: ElementRecord[]; guards: ElementRecord[] }[] }>();
+function variantRedefinitions(model: Model): { el: ElementRecord; closure: ElementRecord[]; guards: ElementRecord[] }[] {
+  const hit = variantRedefinitionMemo.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.list;
+  const list: { el: ElementRecord; closure: ElementRecord[]; guards: ElementRecord[] }[] = [];
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || !isUsage(el.eClass)) continue;
+    const closure = redefinedClosure(model, el);
+    if (closure.length === 0) continue;
+    const guards = variantGuard(model, el);
+    if (guards.length === 0) continue;
+    list.push({ el, closure, guards });
+  }
+  variantRedefinitionMemo.set(model, { rev: model.rev, list });
+  return list;
+}
+
+/**
+ * The features inside variants that redefine what this budget reads: the link, a carried exchange, any feature below
+ * them (a named capacity or demand, a carrier cell), or a feature a symbolic cell reads. A feature below the link or an
+ * exchange is the row's own, not a variant's change to it.
+ */
+function redefinersOf(model: Model, link: ElementRecord, flows: readonly ElementRecord[], read: ReadonlySet<ElementId>): Redefiner[] {
+  const roots = [link, ...flows];
+  const isRead = (f: ElementRecord): boolean => read.has(f.id) || roots.some((r) => within(model, f, r.id));
+  const out: Redefiner[] = [];
+  for (const r of variantRedefinitions(model)) {
+    if (roots.some((x) => within(model, r.el, x.id))) continue;
+    const targets = r.closure.filter(isRead);
+    if (targets.length > 0) out.push({ el: r.el, targets, guards: r.guards });
+  }
+  // A read variation usage takes the value of whichever of its variants is selected.
+  for (const id of read) {
+    const x = model.get(id);
+    if (x === undefined || x.attrs.isVariation !== true || !isUsage(x.eClass)) continue;
+    for (const v of model.children(x.id)) {
+      if (v.attrs.isVariant !== true) continue;
+      out.push({ el: v, targets: [x], guards: variantGuard(model, v), byRule: true });
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether the redefinition is one KerML allows: its owner inherits the feature it redefines (a type the owner
+ * specialises declares it, or a feature the owner redefines owns it). A variant redefining a feature it does not
+ * inherit (`variant part lo { connection :>> l { … } }` for a link of the variant's owner) changes nothing by the
+ * letter of the spec, yet is written to; it is fenced, never read either way.
+ */
+function inScope(model: Model, r: Redefiner): boolean {
+  if (r.byRule === true) return true;
+  const owner = r.el.ownerId === null ? undefined : model.get(r.el.ownerId);
+  if (owner === undefined) return false;
+  const above = new Set<ElementId>([
+    ...generalizationsOf(model, owner.id).map((g) => g.id),
+    ...redefinedClosure(model, owner).map((g) => g.id),
+  ]);
+  return r.targets.every((t) => t.ownerId !== null && above.has(t.ownerId));
+}
+
+/**
+ * Whether some instance reads `t` as declared: an owner that is itself a usage is one; a definition is instantiated by
+ * every usage it types and every definition below it; a variation by its variants alone. A variant counts as covering
+ * `t` only when it holds a redefinition of it; any other instance reads the declared value.
+ */
+function declaredValueRead(model: Model, t: ElementRecord, redefiners: readonly Redefiner[], kept: ReadonlySet<string>, seen = new Set<ElementId>()): boolean {
+  // A variation usage is, in every configuration, the variant selected for it: its own value is never read.
+  if (t.attrs.isVariation === true && isUsage(t.eClass)) return false;
+  const owner = t.ownerId === null ? undefined : model.get(t.ownerId);
+  if (owner === undefined) return true;
+  const covering = new Set(redefiners.filter((r) => r.targets.some((x) => x.id === t.id)).map((r) => r.guards[0]!.id));
+  // The variants of a variation that this configuration selects (all of them when it selects none: a point outside the
+  // family, or one left unselected, is read as any of them).
+  const variantsRead = (variation: ElementRecord): boolean => {
+    const variants = model.children(variation.id).filter((c) => c.attrs.isVariant === true);
+    const selected = variants.filter((v) => kept.has(v.id));
+    return variants.length === 0 || (selected.length > 0 ? selected : variants).some(instanceReads);
+  };
+  const instanceReads = (inst: ElementRecord): boolean => {
+    if (seen.has(inst.id)) return false;
+    seen.add(inst.id);
+    if (covering.has(inst.id)) return false;
+    // A variant this configuration leaves out (a sibling is selected) is no instance here.
+    const point = inst.attrs.isVariant === true && inst.ownerId !== null ? model.get(inst.ownerId) : undefined;
+    if (point?.attrs.isVariation === true && !kept.has(inst.id) && model.children(point.id).some((v) => kept.has(v.id))) return false;
+    if (inst.attrs.isVariation === true) return variantsRead(inst);
+    if (isUsage(inst.eClass)) return true;
+    // A definition below the owner: read through its own instances.
+    return instancesOf(model, inst).some(instanceReads);
+  };
+  if (owner.attrs.isVariation === true) return variantsRead(owner);
+  if (isUsage(owner.eClass)) return true;
+  return instancesOf(model, owner).some(instanceReads);
+}
+
+/** The non-library usages and definitions that specialise the definition `d` directly or through others. */
+function instancesOf(model: Model, d: ElementRecord): ElementRecord[] {
+  return model
+    .all()
+    .filter((e) => e.attrs.isLibrary !== true && e.id !== d.id && (isUsage(e.eClass) || e.eClass.endsWith('Definition')))
+    .filter((e) => model.typesOf(e.id).some((g) => g.id === d.id) || variantGeneral(model, e.id).some((g) => g.id === d.id));
+}
+
+/** A fixed literal number a redefinition gives, in the unit the feature it redefines is declared in, else why not. */
+function overlayRefusal(model: Model, r: Redefiner): string | undefined {
+  const name = q(model, r.el.id);
+  if (LINK_KINDS.has(r.el.eClass) || FLOW_KINDS.has(r.el.eClass)) {
+    return carriersOn(model, r.el.id, isLinkBudgetCarrier).length > 0
+      ? `${name} redefines a budgeted element with a LinkBudget carrier of its own, which is not read`
+      : undefined;
+  }
+  if (fixedLiteral(r.el) === undefined) return `${name} redefines a value the budget reads with no fixed literal number`;
+  const unit = cellText(r.el.attrs.unit) ?? '';
+  if (r.targets.some((t) => (cellText(t.attrs.unit) ?? '') !== unit)) {
+    return `${name} redefines a value the budget reads in another unit than the one it is declared in`;
+  }
+  return undefined;
+}
+
 const NOT_ENUMERATED =
   'variant-dependent load: carried exchanges sit in variants, but the configurations were not enumerated — no verdict over a sum across variants';
 
-/** Variant-dependent load: one prepared row per configuration holding the link, collapsed into the link's row by `collapseGroups`. */
+/**
+ * Variant-dependent load: one prepared row per configuration holding the link — and, where variants redefine a value
+ * the budget reads, one per context of the configuration (the declared values, when an instance reads them, and each
+ * selected variant's overlay) — collapsed into the link's row by `collapseGroups`.
+ */
 function emitVariantRows(
   out: Prepared[],
   model: Model,
@@ -774,6 +969,7 @@ function emitVariantRows(
   unit: Unit,
   unitName: string,
   base: Base,
+  redefiners: Redefiner[],
 ): void {
   const ids = (els: ElementRecord[]) => els.flatMap((e) => variantGuard(model, e).map((g) => g.id));
   const linkGuard = new Set(ids([link]));
@@ -785,9 +981,18 @@ function emitVariantRows(
   }
   const all = new Set<string>(linkGuard);
   for (const g of guardOf.values()) for (const x of g) all.add(x);
+  for (const r of redefiners) for (const g of r.guards) all.add(g.id);
   const configs = all.size === 0 ? null : familyConfigurations(model, [...all]);
   if (configs === null || configs.length === 0) {
-    out.push({ row: undecided(base, CODE_UNSUPPORTED, NOT_ENUMERATED) });
+    out.push({
+      row: undecided(
+        base,
+        CODE_UNSUPPORTED,
+        redefiners.length > 0
+          ? 'variant-dependent values: a value the budget reads is redefined in a variant, but the configurations were not enumerated — no verdict'
+          : NOT_ENUMERATED,
+      ),
+    });
     return;
   }
   const group = link.id;
@@ -796,9 +1001,53 @@ function emitVariantRows(
     if (![...linkGuard].every((g) => cfg.kept.has(g))) continue;
     any = true;
     const kept = flows.filter((f) => [...guardOf.get(f.id)!].every((g) => cfg.kept.has(g)));
-    const tmp: Prepared[] = [];
-    emitRow(tmp, model, link, carrier, cells, kept, unit, unitName, base);
-    for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label } });
+    const active = redefiners.filter((r) => r.guards.every((g) => cfg.kept.has(g.id)));
+    const declaredRead =
+      redefiners.length === 0 || redefiners.some((r) => r.targets.some((t) => declaredValueRead(model, t, redefiners, cfg.kept)));
+    const byVariant = new Map<ElementId, Redefiner[]>();
+    for (const r of active) byVariant.set(r.guards[0]!.id, [...(byVariant.get(r.guards[0]!.id) ?? []), r]);
+    const contexts: { name: string | undefined; overlay: Map<ElementId, ElementRecord> | null; refusal?: string }[] = [];
+    if (declaredRead || byVariant.size === 0) contexts.push({ name: byVariant.size === 0 ? undefined : 'as declared', overlay: null });
+    // Two selected variants redefining a common feature are two instances (one instance has one value of it): each is
+    // its own context. Variants redefining disjoint features may meet in one instance, a combination not read.
+    const targetSets = [...byVariant.values()].map((rs) => new Set(rs.flatMap((r) => r.targets.map((t) => t.id))));
+    const disjoint = targetSets.some((a, i) => targetSets.some((b, j) => j > i && ![...a].some((x) => b.has(x))));
+    if (disjoint) {
+      contexts.push({
+        name: 'variants together',
+        overlay: null,
+        refusal: `values the budget reads are redefined in several selected variants (${[...byVariant.keys()].map((v) => q(model, v)).join(', ')}): their combination is not read — no verdict`,
+      });
+    } else {
+      for (const [variant, rs] of byVariant) {
+        const overlay = new Map<ElementId, ElementRecord>();
+        let refusal: string | undefined;
+        for (const r of rs) {
+          refusal ??= overlayRefusal(model, r);
+          if (LINK_KINDS.has(r.el.eClass) || FLOW_KINDS.has(r.el.eClass)) continue;
+          for (const t of r.targets) {
+            if (overlay.has(t.id) && overlay.get(t.id)!.id !== r.el.id) refusal ??= `${q(model, t.id)} is redefined twice in ${q(model, variant)}`;
+            overlay.set(t.id, r.el);
+          }
+        }
+        contexts.push({ name: `in ${q(model, variant)}`, overlay, ...(refusal !== undefined ? { refusal } : {}) });
+      }
+    }
+    for (const ctx of contexts) {
+      const tmp: Prepared[] = [];
+      if (ctx.refusal !== undefined) {
+        tmp.push({ row: undecided(base, CODE_UNSUPPORTED, ctx.refusal) });
+      } else {
+        // An overlay, even an empty one, reads the symbolic lane on fixed values: the axiom set holds every variant's value.
+        OVERLAY = redefiners.length > 0 ? (ctx.overlay ?? new Map()) : null;
+        try {
+          emitRow(tmp, model, link, carrier, cells, kept, unit, unitName, base);
+        } finally {
+          OVERLAY = null;
+        }
+      }
+      for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label, ...(ctx.name !== undefined ? { context: ctx.name } : {}) } });
+    }
   }
   if (!any) {
     out.push({ row: undecided(base, CODE_UNSUPPORTED, 'variant-dependent load: no configuration holds the link — no verdict') });
@@ -806,7 +1055,40 @@ function emitVariantRows(
 }
 
 /** Replace each link's per-configuration rows by one row: refuted iff some configuration refutes, proved iff all prove. */
-function collapseGroups(prepared: Prepared[], rows: LinkBudgetRow[]): LinkBudgetRow[] {
+function collapseGroups(preparedIn: Prepared[], rowsIn: LinkBudgetRow[]): LinkBudgetRow[] {
+  // A configuration read in several contexts (as declared, in the selected variant) holds iff every context holds,
+  // fails iff one fails: folded into one row per configuration before the configurations are.
+  const prepared: Prepared[] = [];
+  const rows: LinkBudgetRow[] = [];
+  for (let i = 0; i < preparedIn.length; ) {
+    const cfg = preparedIn[i]!.config;
+    let j = i + 1;
+    if (cfg !== undefined) {
+      const key = (p: Prepared) => (p.config === undefined ? null : `${p.config.group}\u0000${p.config.label.join('\u0001')}`);
+      while (j < preparedIn.length && key(preparedIn[j]!) === key(preparedIn[i]!)) j++;
+    }
+    if (cfg === undefined || (j === i + 1 && cfg.context === undefined)) {
+      prepared.push(preparedIn[i]!);
+      rows.push(rowsIn[i]!);
+      i = j;
+      continue;
+    }
+    const rs = rowsIn.slice(i, j);
+    const names = preparedIn.slice(i, j).map((p) => p.config!.context ?? 'as declared');
+    const bad = rs.findIndex((r) => r.verdict === 'refuted');
+    const open = rs.findIndex((r) => r.verdict !== 'proved');
+    const pick = bad >= 0 ? bad : open >= 0 ? open : 0;
+    const r = rs[pick]!;
+    const detail =
+      bad >= 0
+        ? `${r.detail} (${names[bad]})`
+        : open >= 0
+          ? `${r.detail} (${names[open]})`
+          : `${r.detail} (${names.join('; ')})`;
+    prepared.push({ ...preparedIn[i]!, config: { group: cfg.group, label: cfg.label } });
+    rows.push({ ...r, detail });
+    i = j;
+  }
   const out: LinkBudgetRow[] = [];
   for (let i = 0; i < prepared.length; ) {
     const cfg = prepared[i]!.config;
@@ -831,7 +1113,7 @@ function collapseGroups(prepared: Prepared[], rows: LinkBudgetRow[]): LinkBudget
       verdict = 'refuted';
       code = CODE_REFUTED;
       const r = rs[refuted]!;
-      detail = `demand exceeds capacity in the configuration ${text(refuted)}${r.sum === null ? '' : ` (sum ${realLiteral(r.sum)} ${r.unit ?? ''})`}`;
+      detail = `${r.detail} in the configuration ${text(refuted)}${r.sum === null ? '' : ` (sum ${realLiteral(r.sum)} ${r.unit ?? ''})`}`;
     } else if (rs.every((r) => r.verdict === 'proved')) {
       pick = 0;
       verdict = 'proved';
@@ -927,8 +1209,24 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
           variantGuard(model, model.get(al.source![0]!) ?? al).length > 0,
       );
     const flows = flowsAll;
-    if (guarded) {
-      emitVariantRows(out, model, link, carriers[0]!, cells, carried, flows, unit, unitName, base);
+    // The features a symbolic cell reads, beside the link's and the exchanges' own: what a variant may redefine.
+    const read = new Set<ElementId>();
+    const symbolicRead = flows.length === 0 || !symbolicCells(model, link, cells, flows) ? undefined : buildSymbolic(model, link, carriers[0]!, cells, flows, unit, unitName, new Map()).symbolic;
+    for (const v of symbolicRead?.obligation.vars ?? []) read.add(v.featureId);
+    const redefiners = redefinersOf(model, link, flows, read);
+    const outOfScope = redefiners.find((r) => !inScope(model, r));
+    if (outOfScope !== undefined) {
+      out.push({
+        row: undecided(
+          base,
+          CODE_UNSUPPORTED,
+          `${q(model, outOfScope.el.id)} redefines ${outOfScope.targets.map((t) => q(model, t.id)).join(', ')}, which the variant it sits in does not inherit — no verdict over a value a variant may or may not change`,
+        ),
+      });
+      continue;
+    }
+    if (guarded || redefiners.length > 0) {
+      emitVariantRows(out, model, link, carriers[0]!, cells, carried, flows, unit, unitName, base, redefiners);
       continue;
     }
     emitRow(out, model, link, carriers[0]!, cells, flows, unit, unitName, base);
