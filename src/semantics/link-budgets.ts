@@ -42,7 +42,7 @@ import {
   type ConstraintCheck,
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
-import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
+import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
@@ -175,6 +175,12 @@ interface Prepared {
  * synchronous `emitRow`, so nothing else ever sees it.
  */
 let OVERLAY: Map<ElementId, ElementRecord> | null = null;
+/**
+ * Beside {@link OVERLAY}, for the symbolic lane: the configuration's selected variants, the instance the context reads
+ * in (`null`: the link where it is declared) and the elements a path is read from when that instance has no feature of
+ * its head (the link and the exchanges, then what encloses them).
+ */
+let READ: { kept: ReadonlySet<string>; context: ElementRecord | null; scopes: ElementRecord[] } | null = null;
 
 
 /** The element whose value a read of `el` takes: the redefinition the current overlay puts in its place, else itself. */
@@ -225,6 +231,111 @@ function cellsOf(model: Model, carrier: ElementRecord): { cells: Map<string, Cel
     if (name !== 'capacity' && name !== 'demand' && name !== 'unit') unknown.push(name);
   }
   return { cells, unknown };
+}
+
+/** A feature's name, or the name of the nearest feature it redefines when it has none of its own. */
+function nameOf(model: Model, f: ElementRecord): string | undefined {
+  if (f.declaredName) return f.declaredName;
+  for (const g of redefinedClosure(model, f)) if (g.declaredName) return g.declaredName;
+  return undefined;
+}
+
+/** The feature named `name` that `inst` has: its own, else the nearest one it inherits (a redefinition masks). */
+function featureIn(model: Model, inst: ElementRecord, name: string): ElementRecord | undefined {
+  return effectiveFeatures(model, inst.id).find((f) => nameOf(model, f) === name);
+}
+
+/** A variation usage is, in the configuration, the variant selected for it; unknown when none or several are. */
+function asSelected(model: Model, u: ElementRecord): ElementRecord | undefined {
+  if (u.attrs.isVariation !== true || !isUsage(u.eClass)) return u;
+  const variants = model.children(u.id).filter((v) => v.attrs.isVariant === true);
+  const sel = variants.filter((v) => READ?.kept.has(v.id) === true);
+  return sel.length === 1 ? sel[0] : undefined;
+}
+
+type Read = { value: number | boolean } | { refusal: string } | undefined;
+
+/**
+ * The value the dotted `segs` has, read from `inst` in the current configuration: each step the feature of that name
+ * the instance has (its own redefinition first, then the nearest inherited one), a variation read as its selected
+ * variant; the value in `unit` (the unit the read feature is declared in).
+ */
+function readPath(model: Model, inst: ElementRecord, segs: readonly string[], unit: string, depth: number): Read {
+  if (depth > 24) return undefined;
+  let cur = inst;
+  for (let i = 0; i < segs.length; i++) {
+    const f = featureIn(model, cur, segs[i]!);
+    if (f === undefined) return undefined;
+    const g = asSelected(model, f);
+    if (g === undefined) return undefined;
+    if (i === segs.length - 1) return valueOf(model, g, cur, unit, depth);
+    cur = g;
+  }
+  return undefined;
+}
+
+/** The value `f` has in the instance `inst`: a number or a derivation over the instance's own features, in `unit`. */
+function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, unit: string, depth: number): Read {
+  // A value written with `=` binds the feature in every instance (KerML 8.3.4.10.2): another value redefining it
+  // makes the model contradict itself.
+  let holder: ElementRecord | undefined = f;
+  for (const g of redefinedClosure(model, f)) {
+    const bound = g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.initialValue !== true;
+    if (bound && f.attrs.value !== undefined && (g.attrs.value !== f.attrs.value || cellText(g.attrs.unit) !== cellText(f.attrs.unit))) {
+      return { refusal: `${q(model, g.id)} is bound with \`=\` in every instance, and ${q(model, f.id)} gives it another value: the model contradicts itself — no verdict (a \`default\` is the value a redefinition may replace)` };
+    }
+  }
+  if (f.attrs.value === undefined) holder = redefinedClosure(model, f).find((g) => g.attrs.value !== undefined);
+  if (holder === undefined) return undefined;
+  const raw = holder.attrs.value;
+  if (typeof raw === 'boolean') return { value: raw };
+  const lit = numericLiteral(raw);
+  if (lit !== undefined) {
+    const from = cellText(holder.attrs.unit)?.trim() ?? '';
+    if (from === '' || from === unit) return { value: lit };
+    const a = resolveUnit(from);
+    const b = unit === '' ? undefined : resolveUnit(unit);
+    if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) {
+      return { refusal: `${q(model, holder.id)} is stated in ${from}, which does not convert to ${unit === '' ? 'the unit it is declared without' : unit}` };
+    }
+    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI };
+  }
+  if (typeof raw !== 'string') return undefined;
+  let node: ExprNode;
+  try {
+    node = parseExpr(raw);
+  } catch {
+    return undefined;
+  }
+  let refusal: string | undefined;
+  const r = evaluate(node, (name) => {
+    const g = readPath(model, inst, name.split('.'), '', depth + 1);
+    if (g !== undefined && 'refusal' in g) refusal ??= g.refusal;
+    return g !== undefined && 'value' in g ? g.value : undefined;
+  });
+  if (refusal !== undefined) return { refusal };
+  if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value };
+  if ('value' in r && typeof r.value === 'boolean') return { value: r.value };
+  // What this walk cannot read (a unit literal in a derivation, an equation beside the feature) is the evaluator's,
+  // where the feature is read where it is declared.
+  if (inst.id === holder.ownerId) {
+    const e = evaluateFeatureValue(model, holder.id);
+    if ('value' in e && (typeof e.value === 'number' || typeof e.value === 'boolean')) return { value: e.value };
+  }
+  return undefined;
+}
+
+/** The value a read variable has in the current context: its path read from the context's instance or the link's scopes. */
+function readVariable(model: Model, v: ContractVariable): Read {
+  const segs = v.path.split('.');
+  const declared = model.get(v.featureId);
+  const unit = declared === undefined ? '' : (cellText(declared.attrs.unit)?.trim() ?? '');
+  const starts = [...(READ?.context ? [READ.context] : []), ...(READ?.scopes ?? [])];
+  for (const st of starts) {
+    if (featureIn(model, st, segs[0]!) === undefined) continue;
+    return readPath(model, st, segs, unit, 0);
+  }
+  return undefined;
 }
 
 /**
@@ -575,15 +686,19 @@ function buildSymbolic(
     });
   }
 
-  const byFeature = new Map<ElementId, ContractVariable>();
+  // One feature read through two different instances (`net1.bw + net2.bw`) is two values: a dotted path is its own
+  // variable; a plain name is the feature where it is declared, one variable on every side.
+  const byFeature = new Map<string, ContractVariable>();
+  const mergeKey = (v: ContractVariable) => (v.path.includes('.') ? `${v.featureId}\u0000${v.path}` : v.featureId);
   const mergedVars: ContractVariable[] = [];
+  const pathOf = new Map<string, string>();
   const sortPerVar: Record<string, VarSort> = {};
   let keyN = 0;
   const rewrite = (side: BudgetSide, node: ExprNode): ExprNode => {
     const keyOf = new Map<string, string>();
     for (const v of side.reading.variables) {
       const s = side.factorOf(v);
-      const existing = byFeature.get(v.featureId);
+      const existing = byFeature.get(mergeKey(v));
       if (existing !== undefined) {
         if (existing.siFactor !== s.factor || existing.siOffset !== s.offset) {
           throw new BudgetRefusal(`\`${v.path}\` is read on two different scales across the budget's sides`);
@@ -593,7 +708,8 @@ function buildSymbolic(
       }
       const key = `b${keyN++}`;
       const copy: ContractVariable = { ...v, path: key, siFactor: s.factor, siOffset: s.offset };
-      byFeature.set(v.featureId, copy);
+      byFeature.set(mergeKey(v), copy);
+      pathOf.set(key, v.path);
       mergedVars.push(copy);
       sortPerVar[key] = side.reading.sortPerVar[v.path] ?? 'Real';
       keyOf.set(v.path, key);
@@ -615,6 +731,10 @@ function buildSymbolic(
     if (e instanceof BudgetRefusal) return refuse(e.message);
     throw e;
   }
+  // Two variables of one feature (read through two instances) are named apart by the path each is read by.
+  for (const v of mergedVars) {
+    if (mergedVars.some((o) => o !== v && o.featureId === v.featureId)) v.qualifiedName = `${v.qualifiedName} (as ${pathOf.get(v.path) ?? v.path})`;
+  }
   const goalText = `${capacityExpr || 'capacity'} >= ${demandSides.map((s) => `(${s.expression})`).join(' + ')}`;
 
   const point = new Map<string, number | boolean>();
@@ -625,7 +745,7 @@ function buildSymbolic(
       // Under a variant overlay the solver's axiom set would hold every variant's value at once: the row is read on
       // the values this configuration fixes, the selected variant's where it redefines one, the declared one else.
       const declared = model.get(v.featureId);
-      const held = declared === undefined ? undefined : groundValue(model, declared);
+      const held = READ !== null ? readVariable(model, { ...v, path: pathOf.get(v.path) ?? v.path }) : declared === undefined ? undefined : groundValue(model, declared);
       if (held !== undefined && 'refusal' in held) return refuse(held.refusal);
       if (held !== undefined) point.set(v.qualifiedName, held.value);
     } else {
@@ -1121,6 +1241,15 @@ function emitVariantRows(
     return;
   }
   const group = link.id;
+  const linkOwner = link.ownerId === null ? undefined : model.get(link.ownerId);
+  const chain = (e: ElementRecord): ElementRecord[] => {
+    const out: ElementRecord[] = [];
+    for (let x: ElementRecord | undefined = e; x !== undefined; x = x.ownerId === null ? undefined : model.get(x.ownerId)) {
+      if (isUsage(x.eClass) || x.eClass.endsWith('Definition')) out.push(x);
+    }
+    return out;
+  };
+  const scopes = [...chain(link), ...flows.flatMap(chain)];
   let any = false;
   for (const cfg of configs) {
     if (![...linkGuard].every((g) => cfg.kept.has(g))) continue;
@@ -1130,16 +1259,28 @@ function emitVariantRows(
     // Each instance holding a redefinition the budget reads is its own context: its overlay is every redefinition held
     // in it or in what it specialises, encloses it or it redefines, the nearest one winning. The declared values are a
     // context too while some instance holds no such redefinition.
-    const holders = [...new Map(active.map((r) => [r.holder.id, r.holder])).values()];
+    // An instance of the link's owner (a specialisation, a usage typed by it, a variant of one) is read on its own; a
+    // holder nested inside one instance (a variant of a part the link reads through `net.bw`) is part of that
+    // instance's reading, its value reached by the path in the configuration.
+    const instanceOfOwner = (h: ElementRecord) =>
+      chain(h).some((x) => generalizationsOf(model, x.id).some((g) => g.id === link.id || (linkOwner !== undefined && g.id === linkOwner.id)));
+    const inner = active.some((r) => !instanceOfOwner(r.holder));
+    const holders = [...new Map(active.filter((r) => instanceOfOwner(r.holder)).map((r) => [r.holder.id, r.holder])).values()];
     const covering = new Set(holders.map((h) => h.id));
     const above = new Map(holders.map((h) => [h.id, aboveOf(model, h)]));
     const declaredRead =
       redefiners.length === 0 || redefiners.some((r) => r.targets.some((t) => declaredValueRead(model, t, covering, cfg.kept)));
     const contexts: { name: string | undefined; overlay: Map<ElementId, ElementRecord> | null; holder?: ElementRecord; refusal?: string }[] = [];
-    if (declaredRead || holders.length === 0) contexts.push({ name: holders.length === 0 ? undefined : 'as declared', overlay: null });
+    if (declaredRead || holders.length === 0 || inner) contexts.push({ name: holders.length === 0 ? undefined : 'as declared', overlay: null });
     for (const h of holders) {
       // A usage refined further by a holder below it is read through that holder's context; a definition by its instances.
-      if (isUsage(h.eClass) && holders.some((o) => o.id !== h.id && above.get(o.id)!.has(h.id))) continue;
+      const hOwner = h.ownerId === null ? undefined : model.get(h.ownerId);
+      if (isUsage(h.eClass) && hOwner !== undefined && hOwner.eClass.endsWith('Definition')) {
+        // A usage a definition declares is in every instance of that definition: read while one of them does not
+        // redefine it again.
+        const again = new Set(holders.filter((o) => o.id !== h.id && redefinedClosure(model, o).some((g) => g.id === h.id)).map((o) => o.ownerId!));
+        if (!readAsHeld(model, hOwner, again, cfg.kept)) continue;
+      } else if (isUsage(h.eClass) && holders.some((o) => o.id !== h.id && above.get(o.id)!.has(h.id))) continue;
       if (!isUsage(h.eClass) && !readAsHeld(model, h, new Set([...covering].filter((x) => x !== h.id)), cfg.kept)) continue;
       const mine = above.get(h.id)!;
       const overlay = new Map<ElementId, ElementRecord>();
@@ -1176,10 +1317,13 @@ function emitVariantRows(
       } else {
         // An overlay, even an empty one, reads the symbolic lane on fixed values: the axiom set holds every variant's value.
         OVERLAY = redefiners.length > 0 ? (ctx.overlay ?? new Map()) : null;
+        const ctxLink = ctx.holder === undefined ? undefined : featureIn(model, ctx.holder, nameOf(model, link) ?? '');
+        READ = redefiners.length > 0 ? { kept: cfg.kept, context: ctx.holder ?? null, scopes: [...(ctxLink ? [ctxLink] : []), ...scopes] } : null;
         try {
           emitRow(tmp, model, link, carrier, cells, kept, unit, unitName, base);
         } finally {
           OVERLAY = null;
+          READ = null;
         }
       }
       for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label, ...(ctx.name !== undefined ? { context: ctx.name } : {}) } });

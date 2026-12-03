@@ -368,6 +368,47 @@ describe('link budgets', () => {
         expect(nearest.verdict).toBe('proved');
       });
 
+      it('reads one link over two variant points together, each through its own path (slow+small 6 < 8, fast+small 21 holds)', async () => {
+        for (const defs of ['part def Net { attribute bw default 10; }', 'part def Net { attribute bw default 10; } part def N2 :> Net;']) {
+          const t2 = defs.includes('N2') ? 'N2' : 'Net';
+          const r = await budget(
+            `${defs} part sys {
+              variation part net1 : Net { variant part fast : Net { attribute :>> bw = 20; } variant part slow : Net { attribute :>> bw = 5; } }
+              variation part net2 : ${t2} { variant part big : ${t2} { attribute :>> bw = 20; } variant part small : ${t2} { attribute :>> bw = 1; } }
+              connection l connect a.p1 to b.p2 { @${C} { attribute capacity = net1.bw + net2.bw; attribute unit = "kB/s"; } }
+              ${flow('f', 8)} allocate f to l; }`,
+          );
+          expect(per(rowL(r))).toEqual({
+            'net1 = net1::fast, net2 = net2::big': 'proved',
+            'net1 = net1::fast, net2 = net2::small': 'proved',
+            'net1 = net1::slow, net2 = net2::big': 'proved',
+            'net1 = net1::slow, net2 = net2::small': 'refuted',
+          });
+        }
+      });
+
+      it('reads a usage a definition declares in every instance that does not redefine it again', async () => {
+        const N = `part def Net { attribute bw default 10; connection l connect a.p1 to b.p2 { @${C} { attribute capacity = bw * 1.0; attribute unit = "kB/s"; } } }`;
+        const row = netL(
+          await budget(`${N} part def Sys { part n : Net { attribute :>> bw default 5; } } part s1 : Sys; part s2 : Sys { part :>> n { attribute :>> bw = 20; } } ${flow('f', 8)} allocate f to Net::l;`),
+        );
+        expect(row.verdict).toBe('refuted');
+        expect(row.detail).toContain('Sys::n');
+      });
+
+      it('reads a link an instance redefines as that instance\'s, in the symbolic and literal lanes alike', async () => {
+        for (const cap of ['bw * 1.0', 'bw']) {
+          const row = netL(
+            await budget(
+              `part def Net { connection l connect a.p1 to b.p2 { attribute bw default 10; @${C} { attribute capacity = ${cap}; attribute unit = "kB/s"; } } }
+              part sys { part n : Net { connection :>> l { attribute :>> bw = 5; } } } ${flow('f', 8)} allocate f to Net::l;`,
+              false,
+            ),
+          );
+          expect(row.verdict).toBe('refuted');
+        }
+      });
+
       it('fences a variant redefining a link or exchange it does not inherit (no pass over 10 when a variant writes 4)', async () => {
         for (const body of [
           `connection l connect a.p1 to b.p2 { attribute cap = 10; @${C} { attribute capacity = cap; attribute unit = "kB/s"; } }
