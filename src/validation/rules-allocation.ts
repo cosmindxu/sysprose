@@ -186,6 +186,57 @@ export const exchangeAllocation: ValidationRule = {
       out.push({ id: `exchange-allocation#${n++}`, ruleId: 'exchange-allocation', severity: 'warning', message, elementId });
     const idx = buildIndex(model);
     const flowTargets = new Map<ElementId, ElementId[]>();
+    // Items (§21.9): the payload leaves through an `out` feature and arrives through an `in` one.
+    const checkItems = (from: ElementRecord, ends: ElementId[], what: string, anchor: ElementId) => {
+      const payload = payloadOf(from);
+      const pdef = payload ? payloadDefinition(model, from.id, payload) : undefined;
+      if (!pdef) return;
+      const [sendEnd, recvEnd] = ends as [ElementId, ElementId];
+      for (const [port, want] of [
+        [sendEnd, 'out'],
+        [recvEnd, 'in'],
+      ] as const) {
+        const feats = directedFeaturesOf(model, port);
+        if (feats.length === 0) continue;
+        const conforming = feats.filter((f) => conformsTo(model, f.el, pdef));
+        const pname = pdef.declaredName ?? payload;
+        if (conforming.length === 0) {
+          mk(
+            `${what}: the flow carries ${pname}, but port ${label(model, port)} has no feature of that kind (it carries ${feats.map((f) => `${f.direction} ${f.name}`).join(', ')}); the items of an exchange are those of the interfaces on its ports (Arcadia §21.9, SysML v2 §7.12.1).`,
+            anchor,
+          );
+          break; // the other port says the same thing
+        } else if (!conforming.some((f) => f.direction === want || f.direction === 'inout')) {
+          mk(
+            `${what}: the flow's ${pname} ${want === 'out' ? 'leaves' : 'arrives'} through port ${label(model, port)}, where ${conforming[0]!.name} is \`${conforming[0]!.direction}\`; it must be \`${want}\` there (§7.12.1, read through \`~\`, §7.12.3; Arcadia §21.9).`,
+            anchor,
+          );
+        }
+      }
+    };
+
+    // A flow allocated to several DIFFERENT connections is judged as a set below (a path, §20.5).
+    for (const al of model.all()) {
+      if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
+      const f = al.source?.[0] ? model.get(al.source[0]) : undefined;
+      const t = al.target?.[0] ? model.get(al.target[0]) : undefined;
+      if (!f || !t || !FLOW_KINDS.has(f.eClass) || !LINK_KINDS.has(t.eClass)) continue;
+      const l = flowTargets.get(f.id);
+      if (l) l.push(t.id);
+      else flowTargets.set(f.id, [t.id]);
+    }
+    // A set that holds a connection joining the flow's own components directly is the §20.4 case:
+    // the extra ones are judged one by one and counted as "more than one".
+    const direct = (id: ElementId): boolean => {
+      const f = model.get(id)!;
+      const fh = [f.source?.[0], f.target?.[0]].map((e) => hostsOf(model, idx, endOwner(model, e)));
+      if (fh.some((h) => h.length === 0)) return true;
+      return [...new Set(flowTargets.get(id))].some((t) => {
+        const o = [model.get(t)?.source?.[0], model.get(t)?.target?.[0]].map((e) => endOwner(model, e));
+        return (matches(model, fh[0]!, o[0]) && matches(model, fh[1]!, o[1])) || (matches(model, fh[0]!, o[1]) && matches(model, fh[1]!, o[0]));
+      });
+    };
+    const multi = (id: ElementId) => new Set(flowTargets.get(id)).size > 1 && !direct(id);
 
     for (const al of model.all()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
@@ -202,9 +253,7 @@ export const exchangeAllocation: ValidationRule = {
 
       if (FLOW_KINDS.has(from.eClass)) {
         // ── a functional exchange onto a component exchange (§20.4, §21.9)
-        const l = flowTargets.get(from.id);
-        if (l) l.push(to.id);
-        else flowTargets.set(from.id, [to.id]);
+        if (multi(from.id)) continue;
         const fHosts = fEnds.map((e) => hostsOf(model, idx, endOwner(model, e)));
         if (fHosts.some((h) => h.length === 0)) continue;
         const forward = matches(model, fHosts[0]!, tOwners[0]) && matches(model, fHosts[1]!, tOwners[1]);
@@ -217,32 +266,7 @@ export const exchangeAllocation: ValidationRule = {
           );
           continue;
         }
-        // Items (§21.9): the payload leaves through an `out` feature and arrives through an `in` one.
-        const payload = payloadOf(from);
-        const pdef = payload ? payloadDefinition(model, from.id, payload) : undefined;
-        if (!pdef) continue;
-        const [sendEnd, recvEnd] = forward ? [tEnds[0]!, tEnds[1]!] : [tEnds[1]!, tEnds[0]!];
-        for (const [port, want] of [
-          [sendEnd, 'out'],
-          [recvEnd, 'in'],
-        ] as const) {
-          const feats = directedFeaturesOf(model, port);
-          if (feats.length === 0) continue;
-          const conforming = feats.filter((f) => conformsTo(model, f.el, pdef));
-          const pname = pdef.declaredName ?? payload;
-          if (conforming.length === 0) {
-            mk(
-              `${what}: the flow carries ${pname}, but port ${label(model, port)} has no feature of that kind (it carries ${feats.map((f) => `${f.direction} ${f.name}`).join(', ')}); the items of an exchange are those of the interfaces on its ports (Arcadia §21.9, SysML v2 §7.12.1).`,
-              al.id,
-            );
-            break; // the other port says the same thing
-          } else if (!conforming.some((f) => f.direction === want || f.direction === 'inout')) {
-            mk(
-              `${what}: the flow's ${pname} ${want === 'out' ? 'leaves' : 'arrives'} through port ${label(model, port)}, where ${conforming[0]!.name} is \`${conforming[0]!.direction}\`; it must be \`${want}\` there (§7.12.1, read through \`~\`, §7.12.3; Arcadia §21.9).`,
-              al.id,
-            );
-          }
-        }
+        checkItems(from, forward ? [tEnds[0]!, tEnds[1]!] : [tEnds[1]!, tEnds[0]!], what, al.id);
       } else {
         // ── a component exchange onto a physical link (§19.10–19.11): unordered ends.
         const fOwners = fEnds.map((e) => endOwner(model, e));
@@ -259,17 +283,73 @@ export const exchangeAllocation: ValidationRule = {
       }
     }
 
-    // One and only one (§20.4).
+    // One and only one (§20.4), or a PATH of exchanges (§20.5, §19.12).
     for (const [flow, targets] of flowTargets) {
       const distinct = [...new Set(targets)];
       if (distinct.length < 2) continue;
+      if (!multi(flow)) {
+        mk(`"${label(model, flow)}" is allocated to ${distinct.length} exchanges (${distinct.map((t) => label(model, t)).join(', ')}); a functional exchange is implemented by one and only one exchange (Arcadia §20.4).`, [...model.all()].find((a) => ALLOCATION_KINDS.has(a.eClass) && a.source?.[0] === flow && a.target?.[0] === distinct[1])?.id ?? flow);
+        continue;
+      }
       const anchor = [...model.all()].find(
         (a) => ALLOCATION_KINDS.has(a.eClass) && a.source?.[0] === flow && a.target?.[0] === distinct[1],
-      );
-      mk(
-        `"${label(model, flow)}" is allocated to ${distinct.length} exchanges (${distinct.map((t) => label(model, t)).join(', ')}); a functional exchange is implemented by one and only one exchange (Arcadia §20.4).`,
-        anchor?.id ?? flow,
-      );
+      )?.id ?? flow;
+      const f = model.get(flow)!;
+      const names = distinct.map((t) => label(model, t)).join(', ');
+      const what = `"${label(model, flow)}" allocated to ${distinct.length} exchanges (${names})`;
+      const conns = distinct.map((t) => model.get(t)!);
+      const ends = conns.map((c) => [endOwner(model, c.source?.[0]), endOwner(model, c.target?.[0])] as const);
+      if (ends.some(([x, y]) => !x || !y)) continue;
+      // Nodes: the components the connections join, merged when one is the other or contains it.
+      const nodes: ElementId[] = [];
+      const nodeOf = (o: ElementRecord) => {
+        let i = nodes.findIndex((n) => related(model, n, o.id));
+        if (i < 0) i = nodes.push(o.id) - 1;
+        return i;
+      };
+      const edges = ends.map(([x, y]) => [nodeOf(x!), nodeOf(y!)] as const);
+      const pair = (e: readonly [number, number]) => `${Math.min(...e)}-${Math.max(...e)}`;
+      if (new Set(edges.map(pair)).size === 1) {
+        mk(`"${label(model, flow)}" is allocated to ${distinct.length} exchanges (${names}); a functional exchange is implemented by one and only one exchange (Arcadia §20.4).`, anchor);
+        continue;
+      }
+      const deg = nodes.map((_, i) => edges.filter((e) => e[0] === i || e[1] === i).length);
+      const comp = nodes.map((_, i) => i);
+      const find = (i: number): number => (comp[i] === i ? i : (comp[i] = find(comp[i]!)));
+      for (const [x, y] of edges) comp[find(x)] = find(y);
+      const nameN = (i: number) => label(model, nodes[i]);
+      if (new Set(nodes.map((_, i) => find(i))).size > 1) {
+        mk(`${what} do not form a path: they leave a gap (${nodes.map((_, i) => i).filter((i) => find(i) !== find(0)).map(nameN).join(', ')} is not joined to ${nameN(0)}); an exchange carried by several component exchanges needs them to join end to end (Arcadia §20.5, §19.12).`, anchor);
+        continue;
+      }
+      const cyc = edges.length >= nodes.length;
+      if (deg.some((d) => d > 2) || cyc) {
+        const bad = deg.findIndex((d) => d > 2);
+        mk(`${what} do not form a path: ${cyc && bad < 0 ? 'they close a cycle' : `${nameN(bad)} is joined by ${deg[bad]} of them, a branch`}; an exchange is carried along a simple path of component exchanges (Arcadia §20.5, §19.12).`, anchor);
+        continue;
+      }
+      const extremes = deg.map((d, i) => (d === 1 ? i : -1)).filter((i) => i >= 0);
+      const fHosts = [f.source?.[0], f.target?.[0]].map((e) => hostsOf(model, idx, endOwner(model, e)));
+      if (fHosts.some((h) => h.length === 0)) continue;
+      const hostsNode = (h: ElementId[], i: number) => h.some((x) => related(model, x, nodes[i]!));
+      const start = extremes.find((i) => hostsNode(fHosts[0]!, i) && hostsNode(fHosts[1]!, extremes.find((j) => j !== i)!));
+      if (start === undefined) {
+        const on = (h: ElementId[]) => h.map((x) => label(model, x)).join(' or ');
+        mk(`${what} form the path ${nameN(extremes[0]!)} to ${nameN(extremes[1]!)}, but the flow runs from a function on ${on(fHosts[0]!)} to one on ${on(fHosts[1]!)}; the ends of the path must be the components its functions are allocated to (Arcadia §20.5, §20.4).`, anchor);
+        continue;
+      }
+      // Walk from the source's component, checking the items hop by hop.
+      let cur = start;
+      const left = new Set(edges.map((_, i) => i));
+      while (left.size > 0) {
+        const i = [...left].find((k) => edges[k]![0] === cur || edges[k]![1] === cur)!;
+        left.delete(i);
+        const c = conns[i]!;
+        const fwd = edges[i]![0] === cur;
+        const [s, t] = [c.source![0]!, c.target![0]!];
+        checkItems(f, fwd ? [s, t] : [t, s], `${what}, hop ${distinct.length - left.size} of ${distinct.length} (${label(model, c.id)})`, anchor);
+        cur = fwd ? edges[i]![1] : edges[i]![0];
+      }
     }
     return out;
   },

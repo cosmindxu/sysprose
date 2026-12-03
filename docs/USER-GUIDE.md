@@ -5072,6 +5072,14 @@ degraded model or when there is nothing to read; `UNUSED` and `UNJUDGED` do not 
 connection in its ICD colour (green `CONSISTENT`, red `UNCARRIED`, dotted amber `UNUSED`; `UNJUDGED`
 keeps the plain line) and hovering it lists the allocated flows with their item and direction.
 
+A flow may also be allocated to **several** connections that form a simple path between the components its
+two functions are on (`allocate f to ab; allocate f to bc;` with `a`-`b` and `b`-`c` connected; Arcadia §20.5,
+§19.12): `exchange-allocation` then judges the set, not each link. A gap, a branch (a component joined by
+three of them), a cycle, or a path whose ends are not the functions' components stays a finding that names which,
+and the item direction is checked on each hop. A flow allocated to one connection, or to several that include
+one joining its own components directly, is judged as before ("one and only one", §20.4). In `icd`, each
+connection of a path shows the flow as `(hop i of n)` (an optional `hop` field on the flow in `--json`).
+
 ### Physical capacity: `sysprose links --budget`
 
 `npm run sysprose -- links model.sysml --budget [--element OWNER] [--timeout MS]

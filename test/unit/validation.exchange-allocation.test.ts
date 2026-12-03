@@ -211,3 +211,61 @@ describe('exchange-unallocated and function-port-allocation', () => {
     expect(m[0]).toMatch(/parameter is `out` but cmd is `in`/);
   });
 });
+
+describe('exchange-allocation: a flow carried by a path of connections (Arcadia §20.5, §19.12)', () => {
+  const PDEFS = `item def M; port def PP { inout item m : M; } port def Pin { in item m : M; } port def Pout { out item m : M; }
+    action def Fa { out m : M; } action def Fc { in m : M; }
+    part def N { port p1 : PP; port p2 : PP; port p3 : PP; }
+    part def S { out port o : Pout; port q : PP; } part def T { in port i : Pin; port q : PP; }`;
+  const base = `action fa : Fa; action fc : Fc; flow f of M from fa.m to fc.m;
+    part a : N; part b : N; part c : N; part d : N;
+    allocate fa to a; allocate fc to c;
+    connection ab connect a.p1 to b.p1; connection bc connect b.p2 to c.p1;
+    connection cd connect c.p2 to d.p1; connection bd connect b.p3 to d.p2; connection ac connect a.p2 to c.p3;
+    connection ac2 connect a.p3 to c.p3; connection da connect d.p3 to a.p3;`;
+  const go = async (body: string) =>
+    (exchangeAllocation.run(await bound(`package P { ${PDEFS} part sys { ${base} ${body} } }`))).map((d) => d.message);
+  const un = async (body: string) =>
+    exchangeUnallocated.run(await bound(`package P { ${PDEFS} part sys { ${base} ${body} } }`)).map((d) => d.message);
+
+  it('accepts a simple path A-B-C (no finding, not unallocated)', async () => {
+    expect(await go('allocate f to ab; allocate f to bc;')).toEqual([]);
+    expect(await go('allocate f to bc; allocate f to ab;')).toEqual([]);
+    expect(await un('allocate f to ab; allocate f to bc;')).toEqual([]);
+  });
+  it('flags a gap', async () => {
+    const m = await go('allocate f to ab; allocate f to cd;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/leave a gap.*§20\.5/);
+  });
+  it('flags a branch', async () => {
+    const m = await go('allocate f to ab; allocate f to bc; allocate f to bd;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/a branch/);
+  });
+  it('flags a cycle', async () => {
+    const m = await go('allocate f to ab; allocate f to bc; allocate f to cd; allocate f to da;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/close a cycle/);
+  });
+  it('flags a path whose ends are not the functions\' components', async () => {
+    const m = await go('allocate f to bc; allocate f to cd;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/ends of the path must be the components its functions are allocated to/);
+  });
+  it('keeps two direct A-C connections as "more than one", and one direct connection silent', async () => {
+    const m = await go('allocate f to ac; allocate f to ac2;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/one and only one exchange/);
+    expect(await go('allocate f to ac;')).toEqual([]);
+  });
+  it('checks the item direction hop by hop (a flow against the item direction is a finding)', async () => {
+    const src = (fa: string, fc: string) => `package P { ${PDEFS} part sys { action fa : Fa; action fc : Fc; flow f of M from fa.m to fc.m;
+      part s : S; part b : N; part t : T; allocate fa to ${fa}; allocate fc to ${fc};
+      connection h1 connect s.o to b.p1; connection h2 connect b.p2 to t.i; allocate f to h1; allocate f to h2; } }`;
+    expect(exchangeAllocation.run(await bound(src('s', 't'))).map((d) => d.message)).toEqual([]);
+    const bad = exchangeAllocation.run(await bound(src('t', 's'))).map((d) => d.message);
+    expect(bad.length).toBeGreaterThan(0);
+    expect(bad[0]).toMatch(/hop \d of 2/);
+  });
+});

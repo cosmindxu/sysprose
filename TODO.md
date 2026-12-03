@@ -1914,8 +1914,10 @@ and §21.4–21.11.
 - [ ] **Allocate exchanges across layers — what is left.** Done (xalloc): `allocate <flow> to <connection>` and
       `allocate <interface/connection> to <link>` are judged by `exchange-allocation` (Arcadia §20.4, §21.9,
       §19.10–19.11), `exchange-unallocated` flags a flow carried by no connection, `function-port-allocation` judges
-      `allocate fn.p to comp.q`. Open: an exchange carried by a PATH of exchanges (§20.5, §19.12) is not read, only a
-      single exchange between the two components; v9 writes its carrying only in doc comments.
+      `allocate fn.p to comp.q`. Done (xpath): an exchange carried by a PATH of connections (§20.5, §19.12) is read: a set that
+      forms a simple path between the functions' components is silent, a gap/branch/cycle/wrong ends is a finding,
+      the item direction is checked per hop, `icd` marks `(hop i of n)`. Open: v9 writes its carrying only in doc
+      comments; a path through a component's sub-component delegation is not followed.
 - [ ] **An interface table (ICD) and the Interconnection view — what is left.** Done: `sysprose icd` gives one row per
       connection with the ends, the port definition and `~`, the items each way and the status
       (src/semantics/icd.ts); the Interconnection overlay colours edges by that status and shows the flows on hover

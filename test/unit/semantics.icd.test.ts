@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { parseModel, resolveConnectorFeatureChains } from '@text/index';
 import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
 import { resolveTypeReferences } from '../../src/library/resolve';
-import { icdReport } from '../../src/semantics/icd';
+import { icdLines, icdReport } from '../../src/semantics/icd';
 import {
   LINK_BUDGET_QUALIFIED_CARRIER,
   linkBudgetReport,
@@ -638,5 +638,22 @@ describe('link budgets', () => {
     expect(r.rows[0]!.verdict).toBe('no-budget');
     expect(r.rows[0]!.capacity).toBeNull();
     expect(r.verdict.exitCode).toBe(2);
+  });
+});
+
+describe('icd: a flow carried by a path of connections', () => {
+  it('marks each hop (hop i of n) and keeps the existing fields', async () => {
+    const m = await bound(`package P { item def M; port def PP { inout item m : M; }
+      action def Fa { out m : M; } action def Fc { in m : M; } part def N { port p1 : PP; port p2 : PP; }
+      part sys { action fa : Fa; action fc : Fc; flow f of M from fa.m to fc.m;
+        part a : N; part b : N; part c : N; allocate fa to a; allocate fc to c;
+        connection bc connect b.p2 to c.p1; connection ab connect a.p1 to b.p1;
+        allocate f to bc; allocate f to ab; } }`);
+    const r = icdReport(m);
+    const hop = (n: string) => r.rows.find((x) => x.connection.endsWith(`::${n}`))!.flows[0]!;
+    expect(hop('ab')).toMatchObject({ item: 'M', hop: { index: 1, of: 2 } });
+    expect(hop('bc')).toMatchObject({ hop: { index: 2, of: 2 } });
+    expect(icdLines(r, 'x').join('\n')).toMatch(/hop 1 of 2/);
+    expect(r.unallocated).toEqual([]);
   });
 });

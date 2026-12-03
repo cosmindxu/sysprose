@@ -27,7 +27,10 @@ import { payloadOf } from './connectors';
 import { declaredDefinitions, directedFeaturesOf, portConjugated } from './port-conformance';
 import {
   ALLOCATION_KINDS,
+  buildIndex,
   endOwner,
+  hostsOf,
+  related,
   exchangeAllocation,
   exchangeUnallocated,
   FLOW_KINDS,
@@ -58,6 +61,8 @@ export interface IcdFlow {
   item?: string;
   sender?: string;
   receiver?: string;
+  /** Set when the flow is carried by a path of connections: this connection is hop `index` of `of` (Arcadia §20.5). */
+  hop?: { index: number; of: number };
 }
 
 export interface IcdRow {
@@ -110,6 +115,38 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
   const findingsByAlloc = new Map<ElementId, string>();
   for (const d of exchangeAllocation.run(model)) if (d.elementId) findingsByAlloc.set(d.elementId, d.message);
 
+  // A flow allocated to several connections: number them along the path, from the source's component.
+  const pathFlows = new Map<ElementId, ElementId[]>();
+  for (const al of model.all()) {
+    const f = al.source?.[0] ? model.get(al.source[0]) : undefined;
+    const t = al.target?.[0] ? model.get(al.target[0]) : undefined;
+    if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass) || !f || !t || !FLOW_KINDS.has(f.eClass) || !LINK_KINDS.has(t.eClass)) continue;
+    const l = pathFlows.get(f.id) ?? [];
+    if (!l.includes(t.id)) l.push(t.id);
+    pathFlows.set(f.id, l);
+  }
+  const hopOf = new Map<string, { index: number; of: number }>();
+  const idx = buildIndex(model);
+  for (const [fid, conns] of pathFlows) {
+    if (conns.length < 2) continue;
+    const f = model.get(fid)!;
+    const src = hostsOf(model, idx, endOwner(model, f.source?.[0]));
+    const ends = (c: ElementId) => [endOwner(model, model.get(c)!.source?.[0]), endOwner(model, model.get(c)!.target?.[0])];
+    const todo = [...conns];
+    const order: ElementId[] = [];
+    let at: ElementRecord | undefined;
+    // the first hop touches the source's component; each next one shares the component the last one reached
+    while (todo.length > 0) {
+      const i = todo.findIndex((c) => ends(c).some((o) => o && (at ? related(model, at.id, o.id) : src.some((h) => related(model, h, o.id)))));
+      const pick = i < 0 ? 0 : i;
+      const c = todo.splice(pick, 1)[0]!;
+      const [x, y] = ends(c);
+      at = at ? (x && related(model, at.id, x.id) ? y : x) : x && src.some((h) => related(model, h, x.id)) ? y : x;
+      order.push(c);
+    }
+    order.forEach((c, k) => hopOf.set(`${fid}|${c}`, { index: k + 1, of: order.length }));
+  }
+
   const flowsOf = new Map<ElementId, IcdFlow[]>();
   const carries = new Map<ElementId, string[]>();
   const allocatedTo = new Map<ElementId, string[]>();
@@ -129,6 +166,7 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
       push(flowsOf, {
         flow: q(model, from.id),
         ...(payload ? { item: payload } : {}),
+        ...(hopOf.get(`${from.id}|${to.id}`) ? { hop: hopOf.get(`${from.id}|${to.id}`)! } : {}),
         ...(endOwner(model, from.source?.[0]) ? { sender: q(model, endOwner(model, from.source?.[0])!.id) } : {}),
         ...(endOwner(model, from.target?.[0]) ? { receiver: q(model, endOwner(model, from.target?.[0])!.id) } : {}),
       });
@@ -203,7 +241,7 @@ export function icdLines(r: IcdReport, name: string): string[] {
     const e = (x: IcdEnd) => `${x.port ?? x.part}${x.portDefinition ? ` : ${x.conjugated ? '~' : ''}${x.portDefinition}` : ''}`;
     out.push(`  ${w.status.padEnd(10)} ${w.connection}  ${e(w.ends[0])}  <->  ${e(w.ends[1])}`);
     for (const i of w.items) out.push(`      item ${i.item} ${i.direction}`);
-    for (const f of w.flows) out.push(`      flow ${f.flow}${f.item ? ` (${f.item})` : ''}: ${f.sender ?? '?'} -> ${f.receiver ?? '?'}`);
+    for (const f of w.flows) out.push(`      flow ${f.flow}${f.item ? ` (${f.item})` : ''}${f.hop ? ` (hop ${f.hop.index} of ${f.hop.of})` : ''}: ${f.sender ?? '?'} -> ${f.receiver ?? '?'}`);
     for (const c of w.carries) out.push(`      carries ${c}`);
     for (const m of w.findings) out.push(`      ! ${m}`);
   }
