@@ -637,7 +637,8 @@ function resolveChainEndpointsOf(model: Model, el: ElementRecord): number {
     const r = resolveChainEnd(model, el.attrs.sourceRef, scope, unsettled);
     if (r && r.id !== el.id) {
       model.update(el.id, { source: [r.id] });
-      model.setAttrs(el.id, { sourceRef: undefined });
+      // The path as written stays beside the end it resolved to: the ports along it conjugate what the end carries.
+      model.setAttrs(el.id, { sourceRef: undefined, ...(el.attrs.sourceRef.includes('.') ? { sourceChain: el.attrs.sourceRef } : {}) });
       n++;
     }
   }
@@ -645,7 +646,8 @@ function resolveChainEndpointsOf(model: Model, el: ElementRecord): number {
     const r = resolveChainEnd(model, el.attrs.targetRef, scope, unsettled);
     if (r && r.id !== el.id) {
       model.update(el.id, { target: [r.id] });
-      model.setAttrs(el.id, { targetRef: undefined });
+      // The path as written stays beside the end it resolved to: the ports along it conjugate what the end carries.
+      model.setAttrs(el.id, { targetRef: undefined, ...(el.attrs.targetRef.includes('.') ? { targetChain: el.attrs.targetRef } : {}) });
       n++;
     }
   }

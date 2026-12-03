@@ -93,6 +93,32 @@ export function connectorEndsOf(model: Model, connectorId: ElementId): ElementId
   return ends;
 }
 
+/**
+ * The feature chain each end of {@link connectorEndsOf} was written as (`b.q.inner`), in the same order; `undefined`
+ * where an end was named directly or its path is not kept. The ports along a chain conjugate what its end carries.
+ */
+export function connectorEndChainsOf(model: Model, connectorId: ElementId): (string | undefined)[] {
+  const c = model.get(connectorId);
+  if (!c) return [];
+  const text = (v: unknown) => (typeof v === 'string' && v.includes('.') ? v : undefined);
+  const out: (string | undefined)[] = [];
+  for (const _ of c.source ?? []) out.push((c.source?.length ?? 0) === 1 ? text(c.attrs.sourceChain) : undefined);
+  for (const _ of c.target ?? []) out.push((c.target?.length ?? 0) === 1 ? text(c.attrs.targetChain) : undefined);
+  if (out.length > 0) return out;
+  for (const child of model.children(connectorId)) {
+    const rf = child.attrs.referencedFeature ?? child.attrs.referent;
+    if (typeof rf === 'string' && model.has(rf)) {
+      out.push(undefined);
+      continue;
+    }
+    for (const r of model.relationshipsFrom(child.id)) {
+      if (!END_REFERENCE_KINDS.has(r.eClass)) continue;
+      for (const _ of r.target ?? []) out.push(text(r.attrs.chain));
+    }
+  }
+  return out;
+}
+
 /** Is `el` a connector metaclass (endpoint-bearing)? */
 export function isConnector(el: ElementRecord): boolean {
   return CONNECTOR_KINDS.has(el.eClass);

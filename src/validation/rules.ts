@@ -56,7 +56,7 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { directedFeaturesOf } from '../semantics/port-conformance';
+import { directedFeaturesOf, hasDirectedFeatureDeep } from '../semantics/port-conformance';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
@@ -453,7 +453,8 @@ const portDirection: ValidationRule = {
       // direction is optional. Only a port that says nothing about direction at
       // all — neither on itself nor on any feature, conjugation applied — is
       // reported.
-      if (dir === undefined && directedFeaturesOf(model, el.id).length > 0) continue;
+      // A port whose direction is on the features of the ports nested in it says something too.
+      if (dir === undefined && hasDirectedFeatureDeep(model, el.id)) continue;
       if (dir === undefined) {
         out.push(mk(`Port "${label(model, el)}" has no direction (expected in/out/inout).`, el.id, 'warning'));
       } else if (!VALID_DIRECTIONS.has(dir)) {
@@ -2015,7 +2016,6 @@ export const RULES: ValidationRule[] = [
   connectorEndNotFeature,
   valueTypeMismatch,
   redefinitionOwnSibling,
-  redefinitionNotInherited,
   redefinitionConformance,
   constraintViolation,
   targetBySpecialisation,
@@ -2050,6 +2050,7 @@ export const RULES: ValidationRule[] = [
   valueMultiplicityMismatch,
   specializationKindIncompatible,
   unresolvedValueChain,
+  redefinitionNotInherited,
 ];
 
 /** Rule lookup by id. */

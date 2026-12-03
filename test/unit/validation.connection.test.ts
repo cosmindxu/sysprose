@@ -9,6 +9,7 @@ import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/f
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { connectionCompatibility } from '../../src/validation/rules-connection';
 import type { Model } from '@core/index';
+import { loadModelText } from '@text/load';
 
 async function bound(src: string): Promise<Model> {
   const { model } = parseModel(src);
@@ -250,5 +251,27 @@ describe('connection-compatibility', () => {
       expect(findings(await wrap('connection i connect a.p to c.p;'))).toHaveLength(1);
       expect(findings(await wrap('interface i connect a.p to b.p;'))).toEqual([]);
     });
+  });
+});
+
+describe('connection-compatibility through a chain: the ports along it conjugate the end (§7.12.3)', () => {
+  const PD = 'attribute def Fuel; port def PD { out item x : Fuel; }';
+  const codes = async (body: string) =>
+    (await loadModelText(`package P { ${PD} ${body} }`)).report.diagnostics
+      .filter((d) => d.code === 'validation/connection-compatibility' || d.code === 'validation/port-direction')
+      .map((d) => d.code);
+  const S = (pt: string, qt: string, inner = 'PD', conn = 'connect a.p.inner to b.q.inner;') =>
+    `port def Outer { port inner : ${inner}; } part def A { port p : ${pt}; } part def B { port q : ${qt}; } part s { part a : A; part b : B; ${conn} }`;
+
+  it('reads a nested port through a conjugated outer port as conjugated, and a port whose direction is on nested ports as directed', async () => {
+    expect(await codes(S('Outer', '~Outer'))).toEqual([]);
+    expect(await codes(S('Outer', '~Outer', 'PD', 'connect a.p to b.q;'))).toEqual([]);
+    expect(await codes(S('Outer', '~Outer', '~PD'))).toEqual([]);
+    expect(await codes(S('Outer', '~Outer', 'PD', 'interface connect a.p.inner to b.q.inner;'))).toEqual([]);
+  });
+
+  it('still reports two nested ends on the same side', async () => {
+    expect(await codes(S('Outer', 'Outer'))).toEqual(['validation/connection-compatibility']);
+    expect(await codes(S('~Outer', '~Outer'))).toEqual(['validation/connection-compatibility']);
   });
 });

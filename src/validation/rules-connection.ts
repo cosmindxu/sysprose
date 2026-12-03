@@ -38,7 +38,8 @@
  */
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { connectorEndsOf, payloadOf } from '../semantics/connectors';
+import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/connectors';
+import { featureIn } from '../semantics/instance-read';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   directedFeaturesOf,
@@ -54,6 +55,26 @@ import {
 import type { Diagnostic, ValidationRule } from './types';
 
 const CONNECTOR_KINDS = new Set(['ConnectionUsage', 'InterfaceUsage', 'Connector']);
+
+/**
+ * The conjugation the ports BEFORE the last step of an end's chain compose (§7.12.3): `b.q.inner` with `q : ~Outer`
+ * reads `inner` conjugated. Read from the connector's owner; a step that does not resolve gives no conjugation (the
+ * end is read as before).
+ */
+function chainConjugation(model: Model, connector: ElementRecord, chain: string | undefined): boolean {
+  if (chain === undefined) return false;
+  const segs = chain.split('.');
+  let cur = connector.ownerId === null ? undefined : model.get(connector.ownerId);
+  let parity = false;
+  for (let i = 0; i < segs.length - 1; i++) {
+    if (cur === undefined) return false;
+    const f = featureIn(model, cur, segs[i]!);
+    if (f === undefined) return false;
+    if (f.eClass === 'PortUsage' && portConjugated(model, f.id)) parity = !parity;
+    cur = f;
+  }
+  return parity;
+}
 
 function qualifiedLabel(model: Model, el: ElementRecord): string {
   const parts: string[] = [];
@@ -123,9 +144,12 @@ export const connectionCompatibility: ValidationRule = {
       if (allEnds.length < 2) continue; // `connector-endpoints` owns that case
       const name = qualifiedLabel(model, el);
       const nary = allEnds.length > 2;
-      const pairs: [ElementId, ElementId][] = [];
-      for (let i = 0; i < allEnds.length; i++) for (let j = i + 1; j < allEnds.length; j++) pairs.push([allEnds[i], allEnds[j]]);
-      for (const ends of pairs) {
+      const chains = connectorEndChainsOf(model, el.id);
+      const along = allEnds.map((_, i) => chainConjugation(model, el, chains.length === allEnds.length ? chains[i] : undefined));
+      const pairs: [ElementId, ElementId, number, number][] = [];
+      for (let i = 0; i < allEnds.length; i++) for (let j = i + 1; j < allEnds.length; j++) pairs.push([allEnds[i], allEnds[j], i, j]);
+      for (const [e0, e1, i0, i1] of pairs) {
+      const ends: [ElementId, ElementId] = [e0, e1];
       const a = portFacets(model, ends[0]);
       const b = portFacets(model, ends[1]);
       if (!a || !b) continue; // not port-to-port (or unresolved): this pair is not judged
@@ -150,7 +174,7 @@ export const connectionCompatibility: ValidationRule = {
         a.direction !== 'inout' &&
         b.direction !== 'inout' &&
         a.direction === b.direction &&
-        a.conjugated === b.conjugated
+        (a.conjugated !== along[i0]) === (b.conjugated !== along[i1])
       ) {
         out.push(
           mk(
@@ -166,7 +190,7 @@ export const connectionCompatibility: ValidationRule = {
       //     the other (structural, so two port definitions with matching
       //     features conform, and `T` to `T` with `out` features does not).
       //     Where neither has one, it stays nominal: a port definition in common.
-      const mismatches = portMismatches(model, ends[0], ends[1]);
+      const mismatches = portMismatches(model, ends[0], ends[1], along[i0], along[i1]);
       if (mismatches !== undefined) {
         // n-ary: out/out and in/in are the legal fan-in and fan-out shapes
         const shown = nary ? mismatches.filter((m) => m.reason !== 'direction') : mismatches;

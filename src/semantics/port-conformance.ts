@@ -151,6 +151,13 @@ export interface DirectedFeature {
  * carry a direction, with the port's conjugation applied. Nested ports are not
  * descended into (their own conformance is a separate pair).
  */
+/** Whether the port, or a port nested in it (to a bounded depth), has a directed feature. */
+export function hasDirectedFeatureDeep(model: Model, portId: ElementId, depth = 0): boolean {
+  if (directedFeaturesOf(model, portId).length > 0) return true;
+  if (depth >= 8) return false;
+  return effectiveFeatures(model, portId).some((f) => f.eClass === 'PortUsage' && f.attrs.isLibrary !== true && hasDirectedFeatureDeep(model, f.id, depth + 1));
+}
+
 export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFeature[] {
   const conj = portConjugated(model, portId);
   const out: DirectedFeature[] = [];
@@ -274,7 +281,7 @@ function hasContent(model: Model, portId: ElementId, depth: number): boolean {
  * when neither port has a directed feature and nothing else mismatched (the
  * question is the nominal one the caller already asks); `[]` when they conform.
  */
-export function portMismatches(model: Model, a: ElementId, b: ElementId): PortMismatch[] | undefined {
+export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA = false, conjB = false): PortMismatch[] | undefined {
   const out: PortMismatch[] = [];
   let anyDirected = false;
   const visited = new Set<string>();
@@ -322,7 +329,8 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId): PortMi
       );
     }
   };
-  walk(a, b, false, false, [], 0);
+  // `conjA`/`conjB`: the conjugation the ports along each end's path compose (`b.q.inner` through `q : ~Outer`).
+  walk(a, b, conjA, conjB, [], 0);
   if (!anyDirected && out.length === 0) return undefined;
   return out;
 }
