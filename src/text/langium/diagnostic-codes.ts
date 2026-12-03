@@ -1283,6 +1283,13 @@ const CODES = [
     hint: 'Remove the variant or the constraint that excludes it.',
   },
   {
+    code: 'verification/variability-redundant-constraint',
+    source: 'verification',
+    severity: 'info',
+    when: 'A selection constraint of a variability family whose removal leaves the set of valid configurations unchanged (a duplicate, a tautology, or one the structure and the other constraints already imply). Said only for a complete enumeration of a non-void family whose constraints are all read; of two equivalent constraints the later is named.',
+    hint: 'Delete the constraint, or keep it as documentation; nothing about the valid configurations depends on it.',
+  },
+  {
     code: 'verification/variability-false-optional',
     source: 'verification',
     severity: 'warning',
