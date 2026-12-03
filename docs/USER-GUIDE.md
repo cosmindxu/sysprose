@@ -4997,7 +4997,7 @@ listed, never a verdict. Connections of one enclosing part that share a part are
 composed as one system (several parts, each with one machine, each connection's
 items synchronised between its two ends only; findings name the connection, the
 state bound still gives `undecided`); a port that is the end of two connections
-is ambiguous routing and gives no verdict. `--interfaces-queue N` (N at least 1)
+is ambiguous routing and gives no verdict. A delegating port of an enclosing part with exactly one connection (or binding) on each side (`connect a.o to sys.p; connect sys.p to b.i`, also through a nested part) is a relay: `a` and `b` are composed as if directly connected and the line names the relay port; a relay with fan-out or fan-in, a dangling hop, a chain of relay ports or both far ends on one part is not followed and gets its own `no verdict` line with the reason. Each hop's own port conformance stays `connection-compatibility`'s. `--interfaces-queue N` (N at least 1)
 delivers asynchronously instead: a send enqueues on the receiving port's FIFO
 queue, a receiver step accepting an item takes the queue head only, an
 unspecified reception is a head the receiver can never accept over its own steps

@@ -389,9 +389,9 @@ interface Node {
 }
 
 /** Check one connection, or say why it is not judged. */
-export function checkInterfacePair(model: Model, connectionId: ElementId, opts: { maxStates?: number } = {}): InterfacePairOutcome {
+export function checkInterfacePair(model: Model, connectionId: ElementId, opts: { maxStates?: number; relayEnds?: ReadonlyMap<ElementId, readonly ElementId[]> } = {}): InterfacePairOutcome {
   const max = opts.maxStates ?? MAX_INTERFACE_STATES;
-  const ends = connectorEndsOf(model, connectionId);
+  const ends = opts.relayEnds?.get(connectionId) ?? connectorEndsOf(model, connectionId);
   const stop = (reason: string): InterfacePairOutcome => ({ kind: 'no-verdict', connection: connectionId, reason });
   if (ends.length !== 2) return stop(`the connection has ${ends.length} ends; only a binary connection is read`);
   const pa = model.get(ends[0]);
@@ -546,14 +546,14 @@ interface SysNode {
  * by the components' own steps) makes the system incompatible. Ambiguous routing (one port the end of two connections) gives no
  * verdict, since which connection carries an item is then not determined (§7.12).
  */
-export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds: readonly ElementId[], opts: { maxStates?: number; queue?: number } = {}): InterfaceSystemOutcome {
+export function checkInterfaceSystem(model: Model, systemId: ElementId, connIds: readonly ElementId[], opts: { maxStates?: number; queue?: number; relayEnds?: ReadonlyMap<ElementId, readonly ElementId[]> } = {}): InterfaceSystemOutcome {
   const max = opts.maxStates ?? MAX_INTERFACE_STATES;
   const queueN = opts.queue;
   const stop = (reason: string): InterfaceSystemOutcome => ({ kind: 'no-verdict', system: systemId, connections: connIds, reason });
   const cn = (c: ElementId): string => nameOf(model, c);
   const ports: { port: ElementRecord; peer: ElementRecord; ci: number }[] = [];
   for (let ci = 0; ci < connIds.length; ci++) {
-    const ends = connectorEndsOf(model, connIds[ci]);
+    const ends = opts.relayEnds?.get(connIds[ci]) ?? connectorEndsOf(model, connIds[ci]);
     if (ends.length !== 2) return stop(`connection \`${cn(connIds[ci])}\` has ${ends.length} ends; only binary connections are read`);
     const pa = model.get(ends[0]);
     const pb = model.get(ends[1]);
@@ -753,11 +753,88 @@ export interface InterfacesReport {
   pairs: readonly InterfacePairOutcome[];
   /** Systems of several connected parts, or any connection when a queue bound is given. */
   systems: readonly InterfaceSystemOutcome[];
+  /** Relays through an enclosing part's delegating port: the relay port, and its reason when it is not followed. */
+  relays: readonly { port: ElementId; connections: readonly ElementId[]; reason?: string }[];
+  /** A connection that stands for a followed relay (a.o to sys.p, sys.p to b.i read as a.o to b.i) -> its relay port. */
+  relayVia: ReadonlyMap<ElementId, ElementId>;
+}
+
+const underOwner = (model: Model, id: ElementId, anc: ElementId): boolean => {
+  const seen = new Set<ElementId>();
+  let cur = model.get(id)?.ownerId ?? null;
+  while (cur !== null && !seen.has(cur)) {
+    if (cur === anc) return true;
+    seen.add(cur);
+    cur = model.get(cur)?.ownerId ?? null;
+  }
+  return false;
+};
+
+/**
+ * Delegation through an enclosing part's port (SysML v2 §7.12.2 connections, §7.13 binding; relays as in
+ * connection-compatibility's chain reading). A port `p` of a part `sys` that a connector OWNED BY `sys` joins to a port of a
+ * part inside `sys` is a relay port. Exactly two connections (or bindings) on `p` with distinct non-relay far ends are read as
+ * one connection between the far ends (the hops' own port conformance is `connection-compatibility`'s); any other shape
+ * (fan-out or fan-in, a dangling hop, a chain of relay ports, both far ends on one part) is not followed and is reported
+ * with its reason, never silently skipped.
+ */
+function resolveRelays(model: Model, conns: readonly ElementId[]): { ends: Map<ElementId, ElementId[]>; hidden: Set<ElementId>; via: Map<ElementId, ElementId>; relays: InterfacesReport['relays'] } {
+  const endsOf = new Map<ElementId, ElementId[]>();
+  for (const c of conns) endsOf.set(c, connectorEndsOf(model, c));
+  const relayPorts = new Set<ElementId>();
+  for (const c of conns) {
+    const ends = endsOf.get(c)!;
+    if (ends.length !== 2) continue;
+    const own = model.get(c)?.ownerId;
+    for (let i = 0; i < 2; i++) {
+      const me = model.get(ends[i]);
+      const other = ends[1 - i];
+      if (own != null && me?.ownerId === own && underOwner(model, other, own)) relayPorts.add(me.id);
+    }
+  }
+  const ends = new Map<ElementId, ElementId[]>();
+  const hidden = new Set<ElementId>();
+  const via = new Map<ElementId, ElementId>();
+  const relays: { port: ElementId; connections: readonly ElementId[]; reason?: string }[] = [];
+  const depth = (id: ElementId): number => {
+    let n = 0;
+    for (let cur = model.get(id)?.ownerId ?? null; cur !== null && n < 1000; cur = model.get(cur)?.ownerId ?? null) n++;
+    return n;
+  };
+  for (const rp of relayPorts) {
+    const hops = conns.filter((c) => endsOf.get(c)!.includes(rp));
+    hops.forEach((h) => hidden.add(h));
+    const fail = (reason: string): void => void relays.push({ port: rp, connections: hops, reason });
+    if (hops.length !== 2) {
+      fail(`${hops.length === 1 ? 'only one connection' : `${hops.length} connections`} on the delegating port, so which item reaches which part is not determined (a relay needs exactly one connection on each side)`);
+      continue;
+    }
+    const far = hops.map((h) => endsOf.get(h)!.find((e) => e !== rp));
+    if (far.some((f) => f === undefined || model.get(f)?.eClass !== 'PortUsage')) {
+      fail('a hop does not end at a port');
+      continue;
+    }
+    if (far.some((f) => relayPorts.has(f!))) {
+      fail('the relay passes through more than one delegating port');
+      continue;
+    }
+    const [f1, f2] = far as ElementId[];
+    if (model.get(f1)?.ownerId === model.get(f2)?.ownerId) {
+      fail('both far ends belong to one part');
+      continue;
+    }
+    const rep = depth(hops[0]) <= depth(hops[1]) ? hops[0] : hops[1];
+    ends.set(rep, [f1, f2]);
+    hidden.delete(rep);
+    via.set(rep, rp);
+    relays.push({ port: rp, connections: hops });
+  }
+  return { ends, hidden, via, relays };
 }
 
 /** Does the connection join a port of a part that holds machine `machineId`? */
-function touches(model: Model, connectionId: ElementId, machineId: ElementId): boolean {
-  for (const e of connectorEndsOf(model, connectionId)) {
+function touches(model: Model, connectionId: ElementId, machineId: ElementId, relayEnds?: ReadonlyMap<ElementId, readonly ElementId[]>): boolean {
+  for (const e of relayEnds?.get(connectionId) ?? connectorEndsOf(model, connectionId)) {
     const owner = model.get(e)?.ownerId;
     const o = owner == null ? undefined : model.get(owner);
     if (o === undefined) continue;
@@ -779,10 +856,18 @@ export function interfacesReport(model: Model, opts: { maxStates?: number; machi
   const pairs: InterfacePairOutcome[] = [];
   const systems: InterfaceSystemOutcome[] = [];
   const byOwner = new Map<ElementId | null, ElementId[]>();
+  const all: ElementId[] = [];
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || !isConnector(el)) continue;
     const ends = connectorEndsOf(model, el.id);
     if (ends.length < 2 || !ends.every((e) => model.get(e)?.eClass === 'PortUsage')) continue;
+    all.push(el.id);
+  }
+  const rl = resolveRelays(model, all);
+  const relayOpts = { ...opts, relayEnds: rl.ends };
+  for (const id of all) {
+    if (rl.hidden.has(id)) continue;
+    const el = model.get(id)!;
     const list = byOwner.get(el.ownerId) ?? [];
     list.push(el.id);
     byOwner.set(el.ownerId, list);
@@ -790,7 +875,7 @@ export function interfacesReport(model: Model, opts: { maxStates?: number; machi
   for (const [owner, conns] of byOwner) {
     // connected components over the parts the connections join
     const comp: ElementId[][] = [];
-    const partsOf = (c: ElementId): ElementId[] => connectorEndsOf(model, c).map((e) => model.get(e)?.ownerId).filter((x): x is ElementId => x != null);
+    const partsOf = (c: ElementId): ElementId[] => (rl.ends.get(c) ?? connectorEndsOf(model, c)).map((e) => model.get(e)?.ownerId).filter((x): x is ElementId => x != null);
     const sets: { parts: Set<ElementId>; conns: ElementId[] }[] = [];
     for (const c of conns) {
       const ps = partsOf(c);
@@ -805,19 +890,24 @@ export function interfacesReport(model: Model, opts: { maxStates?: number; machi
     }
     for (const s of sets) comp.push(s.conns.sort((a, b) => conns.indexOf(a) - conns.indexOf(b)));
     for (const group of comp) {
-      if (opts.machineId !== undefined && !group.some((c) => touches(model, c, opts.machineId!))) continue;
-      if (group.length === 1 && opts.queue === undefined) pairs.push(checkInterfacePair(model, group[0], opts));
-      else systems.push(checkInterfaceSystem(model, owner ?? group[0], group, opts));
+      if (opts.machineId !== undefined && !group.some((c) => touches(model, c, opts.machineId!, rl.ends))) continue;
+      if (group.length === 1 && opts.queue === undefined) pairs.push(checkInterfacePair(model, group[0], relayOpts));
+      else systems.push(checkInterfaceSystem(model, owner ?? group[0], group, relayOpts));
     }
   }
-  return { pairs, systems };
+  const relays = rl.relays.filter((r) => opts.machineId === undefined || r.connections.some((c) => touches(model, c, opts.machineId!, rl.ends)));
+  return { pairs, systems, relays, relayVia: rl.via };
 }
 
 /** Plain-text lines of the report. */
 export function interfacesLines(model: Model, r: InterfacesReport): string[] {
   const out: string[] = [];
+  const viaTag = (c: ElementId): string => (r.relayVia.has(c) ? ` (relay through \`${nameOf(model, r.relayVia.get(c)!)}\`)` : '');
+  for (const rl of r.relays) {
+    if (rl.reason !== undefined) out.push(`relay \`${nameOf(model, rl.port)}\` (${rl.connections.map((x) => nameOf(model, x)).join(', ')}): no verdict, ${rl.reason}`);
+  }
   for (const p of r.pairs) {
-    const c = nameOf(model, p.connection);
+    const c = nameOf(model, p.connection) + viaTag(p.connection);
     if (p.kind === 'no-verdict') out.push(`${c}: no verdict, ${p.reason}`);
     else if (p.kind === 'undecided') out.push(`${c}: undecided for ${p.a} and ${p.b}, ${p.reason}`);
     else {
@@ -842,7 +932,7 @@ export function interfacesLines(model: Model, r: InterfacesReport): string[] {
   }
   for (const p of r.systems) {
     const c = nameOf(model, p.system);
-    const conns = p.connections.map((x) => nameOf(model, x)).join(', ');
+    const conns = p.connections.map((x) => nameOf(model, x) + viaTag(x)).join(', ');
     if (p.kind === 'no-verdict') {
       out.push(`system \`${c}\` (${conns}): no verdict, ${p.reason}`);
       continue;
