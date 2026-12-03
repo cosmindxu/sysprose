@@ -5896,6 +5896,38 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 185,
+  "sha": "7f77248",
+  "when": "2026-12-03T04:33:36+01:00",
+  "day": "2026-12-03",
+  "subject": "Merge branch 'budget-variants' into combine-w24",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 41,
    "POLISH": 32,
