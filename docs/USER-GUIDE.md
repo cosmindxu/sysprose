@@ -5087,6 +5087,17 @@ cannot confirm, stays `verification/not-evaluable` at exit 2 — never a pass. T
 is no inferred bandwidth and no assumed zero demand: a link with no budget, or a
 carried exchange with no demand, is not a pass.
 
+A link whose carried exchanges (or the allocations to them, or the link itself) sit in
+variants is judged per configuration, never by one sum across exclusive variants: for each
+valid configuration of the variation family that holds the link, the demands of the exchanges
+kept there are checked against the capacity with the same machinery. The one row is `refuted`
+when some configuration refutes (the detail names its `point = variant` text and its sum),
+`proved` only when every configuration holding the link proves, otherwise `undecided`; a
+configuration with no kept demand is `no-demand`, never zero. When no family the variability
+report reads holds the variants, or its enumeration was cut, the row is `undecided` and says the
+configurations were not enumerated. `--json` adds `configurations` to such rows only. A capacity
+or demand value redefined inside a variant, weighting and probabilities are not read.
+
 Each judged link spends exit **0** only when z3 proves the written demands fit
 the written capacity; **1** means a refutation with witness values, and **2**
 means a degraded model, usage/IO error, no evaluated link, or any undecided link

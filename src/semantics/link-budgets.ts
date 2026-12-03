@@ -41,6 +41,7 @@ import {
   evaluateFeatureValue,
   type ConstraintCheck,
 } from './evaluate-model';
+import { familyConfigurations, variantGuard } from './variability';
 import { rereadRelation, type ReadVariable } from './exact';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
@@ -93,6 +94,8 @@ export interface LinkBudgetRow {
   checks: LinkBudgetCheck;
   /** The capacity cell's expression, on a symbolic row whose `capacity` is `null`. */
   capacityExpr?: string;
+  /** The per-configuration judgements, present ONLY on a variant-dependent row. */
+  configurations?: { label: string[]; verdict: LinkBudgetVerdict; sum: number | null; code: string | null }[];
   /** The inequality actually judged on a symbolic row (`capacity >= demand + …`). */
   goal?: string;
 }
@@ -152,8 +155,12 @@ interface SymbolicBudget {
   check: ConstraintCheck;
 }
 
+type Base = { link: string; capacity: null; sum: null; unit: null; demands: never[]; witness: never[] };
+
 interface Prepared {
   row: LinkBudgetRow;
+  /** One configuration's judgement of a variant-dependent link: collapsed into the link's single row after judging. */
+  config?: { group: string; label: string[] };
   capacity?: number;
   demands?: number[];
   symbolic?: SymbolicBudget;
@@ -608,6 +615,241 @@ function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: num
   return { ...row, verdict: 'undecided', code: CODE_NOT_EVALUABLE, detail, checks };
 }
 
+/** Judge-ready row for a link and the exchanges it carries (one configuration's, or all when the load is not variant-dependent). */
+function emitRow(
+  out: Prepared[],
+  model: Model,
+  link: ElementRecord,
+  carrier: ElementRecord,
+  cells: Map<string, Cell>,
+  flows: ElementRecord[],
+  unit: Unit,
+  unitName: string,
+  base: Base,
+): void {
+    const capacityClass = classifyCell(model, link, cells.get('capacity'));
+    let symbolicDemand = false;
+    for (const flow of flows) {
+      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
+      if (flowCarriers.length !== 1) continue;
+      const flowCells = cellsOf(model, flowCarriers[0]!);
+      if (flowCells.unknown.length > 0) continue;
+      if (classifyCell(model, flow, flowCells.cells.get('demand')) === 'symbolic') {
+        symbolicDemand = true;
+        break;
+      }
+    }
+    if (capacityClass === 'symbolic' || symbolicDemand) {
+      if (flows.length === 0) {
+        out.push({
+          row: undecided(base, CODE_UNSUPPORTED, 'no-demand: no carried exchange — zero demand is never assumed'),
+        });
+        return;
+      }
+      out.push(buildSymbolic(model, link, carrier, cells, flows, unit, unitName, new Map()));
+      return;
+    }
+
+    const capacityRead = quantityOf(model, link, cells.get('capacity'));
+    if (capacityRead.error !== undefined) {
+      out.push({ row: undecided(base, CODE_UNSUPPORTED, `capacity: ${capacityRead.error}`) });
+      return;
+    }
+    const capacityUnitName = capacityRead.quantity!.unit ?? unitName;
+    const capacityUnit = resolveUnit(capacityUnitName);
+    if (capacityUnit === undefined) {
+      out.push({ row: undecided(base, CODE_UNSUPPORTED, `unknown capacity unit ${capacityUnitName}`) });
+      return;
+    }
+    if (!dimEqual(capacityUnit.dimension, unit.dimension)) {
+      out.push({
+        row: undecided(base, CODE_UNSUPPORTED, `incompatible capacity unit (${capacityUnitName} vs ${unitName})`),
+      });
+      return;
+    }
+    const capacityValue = convert(capacityRead.quantity!.value, capacityUnit, unit);
+    if (!Number.isFinite(capacityValue)) {
+      out.push({ row: undecided(base, CODE_UNSUPPORTED, 'capacity does not convert to a finite number') });
+      return;
+    }
+
+    if (flows.length === 0) {
+      out.push({
+        row: undecided(
+          { ...base, capacity: capacityValue, unit: unitName },
+          CODE_UNSUPPORTED,
+          'no-demand: no carried exchange — zero demand is never assumed',
+        ),
+      });
+      return;
+    }
+
+    const demands: LinkBudgetDemand[] = [];
+    const values: number[] = [];
+    let failure: string | undefined;
+    for (const flow of flows) {
+      const flowName = q(model, flow.id);
+      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
+      if (flowCarriers.length !== 1) {
+        failure = `${flowName}: ${flowCarriers.length === 0 ? 'no' : 'several'} demand carrier(s)`;
+        break;
+      }
+      const flowCells = cellsOf(model, flowCarriers[0]!);
+      if (flowCells.unknown.length > 0) {
+        failure = `${flowName}: unknown carrier cell(s): ${flowCells.unknown.join(', ')}`;
+        break;
+      }
+      const demandRead = quantityOf(model, flow, flowCells.cells.get('demand'));
+      if (demandRead.error !== undefined) {
+        failure = `${flowName}: demand: ${demandRead.error}`;
+        break;
+      }
+      const statedUnits = [
+        flowCells.cells.get('demand')?.unit,
+        flowCells.cells.has('unit') ? cellText(flowCells.cells.get('unit')!.value) : undefined,
+        demandRead.quantity!.unit,
+      ].filter((u): u is string => u !== undefined && u.trim() !== '');
+      const distinctUnits = [...new Set(statedUnits)];
+      if (distinctUnits.length > 1) {
+        failure = `${flowName}: demand states two different units (${distinctUnits.join(', ')})`;
+        break;
+      }
+      const demandUnitName = distinctUnits[0] ?? unitName;
+      const demandUnit = resolveUnit(demandUnitName);
+      if (demandUnit === undefined) {
+        failure = `${flowName}: unknown unit ${demandUnitName}`;
+        break;
+      }
+      if (!dimEqual(demandUnit.dimension, unit.dimension)) {
+        failure = `${flowName}: incompatible dimensions (${demandUnitName} vs ${unitName})`;
+        break;
+      }
+      const value = convert(demandRead.quantity!.value, demandUnit, unit);
+      if (!Number.isFinite(value)) {
+        failure = `${flowName}: demand does not convert to a finite number`;
+        break;
+      }
+      demands.push({ exchange: flowName, value, unit: demandUnitName });
+      values.push(value);
+    }
+    if (failure !== undefined) {
+      out.push({
+        row: undecided(
+          { ...base, capacity: capacityValue, unit: unitName, demands },
+          CODE_UNSUPPORTED,
+          failure,
+        ),
+      });
+      return;
+    }
+    out.push({
+      row: {
+        ...base,
+        capacity: capacityValue,
+        sum: values.reduce((n, v) => n + v, 0),
+        unit: unitName,
+        demands,
+        verdict: 'undecided',
+        code: CODE_UNSUPPORTED,
+        detail: 'not judged',
+        checks: { script: '', status: 'not-run', reason: 'not judged', timedOut: false, timeoutMs: 0, elapsedMs: 0 },
+      },
+      capacity: capacityValue,
+      demands: values,
+    });
+  }
+
+const NOT_ENUMERATED =
+  'variant-dependent load: carried exchanges sit in variants, but the configurations were not enumerated — no verdict over a sum across variants';
+
+/** Variant-dependent load: one prepared row per configuration holding the link, collapsed into the link's row by `collapseGroups`. */
+function emitVariantRows(
+  out: Prepared[],
+  model: Model,
+  link: ElementRecord,
+  carrier: ElementRecord,
+  cells: Map<string, Cell>,
+  carried: ElementRecord[],
+  flows: ElementRecord[],
+  unit: Unit,
+  unitName: string,
+  base: Base,
+): void {
+  const ids = (els: ElementRecord[]) => els.flatMap((e) => variantGuard(model, e).map((g) => g.id));
+  const linkGuard = new Set(ids([link]));
+  const guardOf = new Map<ElementId, Set<string>>();
+  for (const f of flows) guardOf.set(f.id, new Set(ids([f])));
+  for (const al of carried) {
+    const src = guardOf.get(al.source![0]!);
+    if (src !== undefined) for (const g of ids([al])) src.add(g);
+  }
+  const all = new Set<string>(linkGuard);
+  for (const g of guardOf.values()) for (const x of g) all.add(x);
+  const configs = all.size === 0 ? null : familyConfigurations(model, [...all]);
+  if (configs === null || configs.length === 0) {
+    out.push({ row: undecided(base, CODE_UNSUPPORTED, NOT_ENUMERATED) });
+    return;
+  }
+  const group = link.id;
+  let any = false;
+  for (const cfg of configs) {
+    if (![...linkGuard].every((g) => cfg.kept.has(g))) continue;
+    any = true;
+    const kept = flows.filter((f) => [...guardOf.get(f.id)!].every((g) => cfg.kept.has(g)));
+    const tmp: Prepared[] = [];
+    emitRow(tmp, model, link, carrier, cells, kept, unit, unitName, base);
+    for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label } });
+  }
+  if (!any) {
+    out.push({ row: undecided(base, CODE_UNSUPPORTED, 'variant-dependent load: no configuration holds the link — no verdict') });
+  }
+}
+
+/** Replace each link's per-configuration rows by one row: refuted iff some configuration refutes, proved iff all prove. */
+function collapseGroups(prepared: Prepared[], rows: LinkBudgetRow[]): LinkBudgetRow[] {
+  const out: LinkBudgetRow[] = [];
+  for (let i = 0; i < prepared.length; ) {
+    const cfg = prepared[i]!.config;
+    if (cfg === undefined) {
+      out.push(rows[i]!);
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < prepared.length && prepared[j]!.config?.group === cfg.group) j++;
+    const rs = rows.slice(i, j);
+    const labels = prepared.slice(i, j).map((p) => p.config!.label);
+    const text = (k: number) => (labels[k]!.length === 0 ? 'the only configuration' : labels[k]!.join(', '));
+    const configurations = rs.map((r, k) => ({ label: labels[k]!, verdict: r.verdict, sum: r.sum, code: r.code }));
+    const refuted = rs.findIndex((r) => r.verdict === 'refuted');
+    let pick: number;
+    let verdict: LinkBudgetVerdict;
+    let code: string | null;
+    let detail: string;
+    if (refuted >= 0) {
+      pick = refuted;
+      verdict = 'refuted';
+      code = CODE_REFUTED;
+      const r = rs[refuted]!;
+      detail = `demand exceeds capacity in the configuration ${text(refuted)}${r.sum === null ? '' : ` (sum ${realLiteral(r.sum)} ${r.unit ?? ''})`}`;
+    } else if (rs.every((r) => r.verdict === 'proved')) {
+      pick = 0;
+      verdict = 'proved';
+      code = CODE_PROVED;
+      detail = `within capacity in every configuration holding the link (${rs.length})`;
+    } else {
+      pick = rs.findIndex((r) => r.verdict !== 'proved');
+      verdict = 'undecided';
+      code = rs[pick]!.code ?? CODE_UNSUPPORTED;
+      const bad = rs.map((r, k) => (r.verdict === 'proved' ? null : `${text(k)}: ${r.detail}`)).filter((x) => x !== null);
+      detail = `undecided in ${bad.length} configuration(s) — ${bad.join('; ')}`;
+    }
+    out.push({ ...rs[pick]!, verdict, code, detail, configurations });
+    i = j;
+  }
+  return out;
+}
+
 function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
   const out: Prepared[] = [];
   const links = model.all().filter(
@@ -672,139 +914,24 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       });
       continue;
     }
-    const flows = carried
+    const flowsAll = carried
       .map((al) => model.get(al.source![0]!))
       .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));
-    const capacityClass = classifyCell(model, link, cells.get('capacity'));
-    let symbolicDemand = false;
-    for (const flow of flows) {
-      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
-      if (flowCarriers.length !== 1) continue;
-      const flowCells = cellsOf(model, flowCarriers[0]!);
-      if (flowCells.unknown.length > 0) continue;
-      if (classifyCell(model, flow, flowCells.cells.get('demand')) === 'symbolic') {
-        symbolicDemand = true;
-        break;
-      }
-    }
-    if (capacityClass === 'symbolic' || symbolicDemand) {
-      if (flows.length === 0) {
-        out.push({
-          row: undecided(base, CODE_UNSUPPORTED, 'no-demand: no carried exchange — zero demand is never assumed'),
-        });
-        continue;
-      }
-      out.push(buildSymbolic(model, link, carriers[0]!, cells, flows, unit, unitName, new Map()));
+    // Fence: a guard anywhere (the link, an allocation, its exchange) makes the load a function of the configuration;
+    // a plain sum across exclusive variants is not a configuration.
+    const guarded =
+      variantGuard(model, link).length > 0 ||
+      carried.some(
+        (al) =>
+          variantGuard(model, al).length > 0 ||
+          variantGuard(model, model.get(al.source![0]!) ?? al).length > 0,
+      );
+    const flows = flowsAll;
+    if (guarded) {
+      emitVariantRows(out, model, link, carriers[0]!, cells, carried, flows, unit, unitName, base);
       continue;
     }
-
-    const capacityRead = quantityOf(model, link, cells.get('capacity'));
-    if (capacityRead.error !== undefined) {
-      out.push({ row: undecided(base, CODE_UNSUPPORTED, `capacity: ${capacityRead.error}`) });
-      continue;
-    }
-    const capacityUnitName = capacityRead.quantity!.unit ?? unitName;
-    const capacityUnit = resolveUnit(capacityUnitName);
-    if (capacityUnit === undefined) {
-      out.push({ row: undecided(base, CODE_UNSUPPORTED, `unknown capacity unit ${capacityUnitName}`) });
-      continue;
-    }
-    if (!dimEqual(capacityUnit.dimension, unit.dimension)) {
-      out.push({
-        row: undecided(base, CODE_UNSUPPORTED, `incompatible capacity unit (${capacityUnitName} vs ${unitName})`),
-      });
-      continue;
-    }
-    const capacityValue = convert(capacityRead.quantity!.value, capacityUnit, unit);
-    if (!Number.isFinite(capacityValue)) {
-      out.push({ row: undecided(base, CODE_UNSUPPORTED, 'capacity does not convert to a finite number') });
-      continue;
-    }
-
-    if (flows.length === 0) {
-      out.push({
-        row: undecided(
-          { ...base, capacity: capacityValue, unit: unitName },
-          CODE_UNSUPPORTED,
-          'no-demand: no carried exchange — zero demand is never assumed',
-        ),
-      });
-      continue;
-    }
-
-    const demands: LinkBudgetDemand[] = [];
-    const values: number[] = [];
-    let failure: string | undefined;
-    for (const flow of flows) {
-      const flowName = q(model, flow.id);
-      const flowCarriers = carriersOn(model, flow.id, isLinkBudgetCarrier);
-      if (flowCarriers.length !== 1) {
-        failure = `${flowName}: ${flowCarriers.length === 0 ? 'no' : 'several'} demand carrier(s)`;
-        break;
-      }
-      const flowCells = cellsOf(model, flowCarriers[0]!);
-      if (flowCells.unknown.length > 0) {
-        failure = `${flowName}: unknown carrier cell(s): ${flowCells.unknown.join(', ')}`;
-        break;
-      }
-      const demandRead = quantityOf(model, flow, flowCells.cells.get('demand'));
-      if (demandRead.error !== undefined) {
-        failure = `${flowName}: demand: ${demandRead.error}`;
-        break;
-      }
-      const statedUnits = [
-        flowCells.cells.get('demand')?.unit,
-        flowCells.cells.has('unit') ? cellText(flowCells.cells.get('unit')!.value) : undefined,
-        demandRead.quantity!.unit,
-      ].filter((u): u is string => u !== undefined && u.trim() !== '');
-      const distinctUnits = [...new Set(statedUnits)];
-      if (distinctUnits.length > 1) {
-        failure = `${flowName}: demand states two different units (${distinctUnits.join(', ')})`;
-        break;
-      }
-      const demandUnitName = distinctUnits[0] ?? unitName;
-      const demandUnit = resolveUnit(demandUnitName);
-      if (demandUnit === undefined) {
-        failure = `${flowName}: unknown unit ${demandUnitName}`;
-        break;
-      }
-      if (!dimEqual(demandUnit.dimension, unit.dimension)) {
-        failure = `${flowName}: incompatible dimensions (${demandUnitName} vs ${unitName})`;
-        break;
-      }
-      const value = convert(demandRead.quantity!.value, demandUnit, unit);
-      if (!Number.isFinite(value)) {
-        failure = `${flowName}: demand does not convert to a finite number`;
-        break;
-      }
-      demands.push({ exchange: flowName, value, unit: demandUnitName });
-      values.push(value);
-    }
-    if (failure !== undefined) {
-      out.push({
-        row: undecided(
-          { ...base, capacity: capacityValue, unit: unitName, demands },
-          CODE_UNSUPPORTED,
-          failure,
-        ),
-      });
-      continue;
-    }
-    out.push({
-      row: {
-        ...base,
-        capacity: capacityValue,
-        sum: values.reduce((n, v) => n + v, 0),
-        unit: unitName,
-        demands,
-        verdict: 'undecided',
-        code: CODE_UNSUPPORTED,
-        detail: 'not judged',
-        checks: { script: '', status: 'not-run', reason: 'not judged', timedOut: false, timeoutMs: 0, elapsedMs: 0 },
-      },
-      capacity: capacityValue,
-      demands: values,
-    });
+    emitRow(out, model, link, carriers[0]!, cells, flows, unit, unitName, base);
   }
   return out;
 }
@@ -905,11 +1032,12 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
       }
     }
   }
+  const collapsed = collapseGroups(prepared, rows);
   return {
     ...(opts.element !== undefined ? { element: q(model, opts.element) } : {}),
-    rows,
+    rows: collapsed,
     solver,
-    verdict: verdictOf(rows, opts.allowInconclusive === true),
+    verdict: verdictOf(collapsed, opts.allowInconclusive === true),
   };
 }
 
@@ -933,6 +1061,9 @@ export function linkBudgetLines(r: LinkBudgetReport, name: string): string[] {
       out.push(`      demand ${d.exchange} ${magnitude} ${d.unit}`);
     }
     if (row.goal !== undefined) out.push(`      goal ${row.goal}`);
+    for (const c of row.configurations ?? []) {
+      out.push(`      configuration ${c.label.join(', ') || '(only)'}: ${c.verdict}${c.sum === null ? '' : `, sum ${realLiteral(c.sum)}`}${c.code !== null && c.verdict === 'undecided' ? ` (${c.code})` : ''}`);
+    }
     if (row.witness.length > 0) {
       out.push(
         `      witness ${row.witness.map((w) => `${w.symbol}=${w.term}`).join(', ')}`,

@@ -111,6 +111,100 @@ describe('link budgets', () => {
     }
   }
 
+  it('does not sum exchanges that sit in exclusive variants (variant-dependent load is undecided)', async () => {
+    const C = LINK_BUDGET_QUALIFIED_CARRIER;
+    const r = await budget(
+      `part def M;
+      variation part mode : M {
+        variant part hi : M { flow f1 connect a.p1 to b.p2 { @${C} { attribute demand = 8; } } }
+        variant part lo : M { flow f2 connect a.p1 to b.p2 { @${C} { attribute demand = 8; } } }
+      }
+      connection l connect a.p1 to b.p2 { @${C} { attribute capacity = 10; attribute unit = "kB/s"; } }
+      allocate mode::hi::f1 to l;
+      allocate mode::lo::f2 to l;`,
+      false,
+    );
+    const row = r.rows.find((x) => /::l$/.test(x.link))!;
+    expect(row.verdict).toBe('undecided');
+    expect(row.code).toBe('verification/unsupported-construct');
+    expect(row.detail).toContain('variant-dependent load');
+  });
+
+  describe('variant-dependent load (per configuration)', () => {
+    const C = LINK_BUDGET_QUALIFIED_CARRIER;
+    const flow = (n: string, d: number) => `flow ${n} connect a.p1 to b.p2 { @${C} { attribute demand = ${d}; } }`;
+    const link = (extra = '') => `connection l connect a.p1 to b.p2 { @${C} { attribute capacity = 10; attribute unit = "kB/s"; } ${extra} }`;
+    const rowL = (r: Awaited<ReturnType<typeof budget>>) => r.rows.find((x) => /::l$/.test(x.link))!;
+
+    it('proves two exclusive variants of 8 against 10 (each configuration holds 8, never the sum 16)', async () => {
+      const r = await budget(
+        `part sys { variation part mode { variant part hi { ${flow('f1', 8)} } variant part lo { ${flow('f2', 8)} } } }
+        ${link()} allocate sys::mode::hi::f1 to l; allocate sys::mode::lo::f2 to l;`,
+        false,
+      );
+      const row = rowL(r);
+      expect(row.verdict).toBe('proved');
+      expect(row.configurations).toHaveLength(2);
+      expect(row.configurations!.every((c) => c.verdict === 'proved' && c.sum === 8)).toBe(true);
+    });
+
+    it('refutes in the configuration selecting the 12', async () => {
+      const r = await budget(
+        `part sys { variation part mode { variant part hi { ${flow('f1', 12)} } variant part lo { ${flow('f2', 8)} } } }
+        ${link()} allocate sys::mode::hi::f1 to l; allocate sys::mode::lo::f2 to l;`,
+        false,
+      );
+      const row = rowL(r);
+      expect(row.verdict).toBe('refuted');
+      expect(row.detail).toContain('mode = mode::hi');
+      expect(row.detail).toContain('12');
+    });
+
+    it('adds an unguarded exchange to each configuration: refuted only where 5 + 6 > 10', async () => {
+      const r = await budget(
+        `part sys { variation part mode { variant part hi { ${flow('f1', 6)} } variant part lo { ${flow('f2', 4)} } } }
+        ${flow('g', 5)} ${link()} allocate g to l; allocate sys::mode::hi::f1 to l; allocate sys::mode::lo::f2 to l;`,
+        false,
+      );
+      const row = rowL(r);
+      expect(row.verdict).toBe('refuted');
+      expect(row.configurations!.map((c) => [c.label.join(','), c.verdict, c.sum])).toEqual(
+        expect.arrayContaining([
+          ['mode = mode::hi', 'refuted', 11],
+          ['mode = mode::lo', 'proved', 9],
+        ]),
+      );
+    });
+
+    it('skips the configurations in which a link inside a variant does not exist', async () => {
+      const r = await budget(
+        `part sys { variation part mode { variant part hi { ${flow('f1', 8)} connection l connect a.p1 to b.p2 { @${C} { attribute capacity = 10; attribute unit = "kB/s"; } } } variant part lo { } } }
+        allocate sys::mode::hi::f1 to sys::mode::hi::l;`,
+        false,
+      );
+      const row = r.rows.find((x) => /::l$/.test(x.link))!;
+      expect(row.verdict).toBe('proved');
+      expect(row.configurations).toHaveLength(1);
+    });
+
+    it('is undecided, never refuted, when the family is not read', async () => {
+      const r = await budget(
+        `part def M;
+        variation part mode : M { variant part hi : M { ${flow('f1', 8)} } variant part lo : M { ${flow('f2', 8)} } }
+        ${link()} allocate mode::hi::f1 to l; allocate mode::lo::f2 to l;`,
+        false,
+      );
+      const row = rowL(r);
+      expect(row.verdict).toBe('undecided');
+      expect(row.detail).toContain('not enumerated');
+    });
+
+    it('leaves a guard-free row without configurations', async () => {
+      const r = await budget(`${flow('f', 8)} ${link()} allocate f to l;`, false);
+      expect(rowL(r).configurations).toBeUndefined();
+    });
+  });
+
   it('reads literal and named quantities through the direct-child rule', async () => {
     const r = await budget(`
       connection l connect a.p1 to b.p2 {
