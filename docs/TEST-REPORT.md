@@ -38,15 +38,15 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 | **E2E runner** | Playwright, headless Chromium (single worker, fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
 | **Date** | 2026-10-15 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **6425 passed / 0 failed / 0 skipped** across **195 files** |
-| &nbsp;&nbsp;— unit | 5256 passed across 156 files |
+| **Vitest checks** | **6437 passed / 0 failed / 0 skipped** across **195 files** |
+| &nbsp;&nbsp;— unit | 5258 passed across 156 files |
 | &nbsp;&nbsp;— integration | 481 passed across 22 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 51 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
-| &nbsp;&nbsp;— campaign (L6–L8) | 556 passed across 5 files |
+| &nbsp;&nbsp;— campaign (L6–L8) | 566 passed across 5 files |
 | **E2E scenarios** | **239 passed / 0 failed / 0 flaky / 0 skipped** across **84 spec files** |
-| **Grand total** | **6664 automated checks passed / 0 failed** |
+| **Grand total** | **6676 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -618,19 +618,19 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | `ground` | 1 | 1 | 1 | 0 | 4 (4) | 0 | none | `experimental` |
 | `bool` | 54 | 3 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `lra` | 486 | 72 | 2 | 6 | 783 (347) | 2 | none | `tested` |
+| `lra` | 491 | 73 | 2 | 6 | 783 (347) | 2 | none | `tested` |
 | `lira` | 15 | 13 | 1 | 1 | 0 (0) | 0 | none | `tested` |
 | `nra-poly/pinned` | 6 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `nra-poly/free` | 1 | 1 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
 | `nra-div/pinned` | 17 | 9 | 1 | 1 | 8 (6) | 0 | none | `tested` |
-| `units` | 100 | 40 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
+| `units` | 103 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
 | `text-as-real` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
 | `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 2 | none | `experimental` |
-| `stated-value` | 311 | 78 | 1 | 7 | 737 (314) | 0 | none | `differential-tested` |
+| `stated-value` | 313 | 79 | 1 | 7 | 737 (314) | 0 | none | `differential-tested` |
 | `defining-equation` | 20 | 15 | 1 | 2 | 69 (42) | 0 | none | `differential-tested` |
 | `bind-equality` | 9 | 5 | 1 | 0 | 237 (141) | 0 | none | `experimental` |
 | `asserted-fact` | 29 | 9 | 1 | 0 | 31 (18) | 0 | none | `experimental` |
-| `requirement-clause` | 236 | 61 | 1 | 7 | 458 (272) | 0 | none | `differential-tested` |
+| `requirement-clause` | 239 | 62 | 1 | 7 | 458 (272) | 0 | none | `differential-tested` |
 | `inherited-context` | 2 | 1 | 1 | 0 | 92 (84) | 0 | none | `experimental` |
 | `per-instance` | 1 | 1 | 1 | 0 | 327 (167) | 2 | none | `experimental` |
 | `fence/no-formal-clause` | 40 | 7 | 1 | — | — | — | none | `fenced` |
@@ -1009,8 +1009,8 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **6664 green automated
-checks** (**6425** unit/integration/conformance/server/interop/campaign across **195 files**,
+SysML v2 standard family — all six read **Covered** — with **6676 green automated
+checks** (**6437** unit/integration/conformance/server/interop/campaign across **195 files**,
 **0 skips**, + **239 E2E** across **84 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
@@ -1029,7 +1029,7 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (6425 passed /
+*End of report. Counts and verdicts derived from a live `vitest run` (6437 passed /
 0 skipped across 195 files) and Playwright (231/231 across 84 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live

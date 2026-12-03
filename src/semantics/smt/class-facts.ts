@@ -263,8 +263,8 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 2,
       "goldenCases": 5,
       "goldenDecided": 6,
-      "models": 72,
-      "rows": 486,
+      "models": 73,
+      "rows": 491,
       "tableAgree": 783,
       "tableDisagree": 2,
       "tableProbes": 347
@@ -384,8 +384,8 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 1,
       "goldenCases": 5,
       "goldenDecided": 7,
-      "models": 61,
-      "rows": 236,
+      "models": 62,
+      "rows": 239,
       "tableAgree": 458,
       "tableDisagree": 0,
       "tableProbes": 272
@@ -395,8 +395,8 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 1,
       "goldenCases": 5,
       "goldenDecided": 7,
-      "models": 78,
-      "rows": 311,
+      "models": 79,
+      "rows": 313,
       "tableAgree": 737,
       "tableDisagree": 0,
       "tableProbes": 314
@@ -417,8 +417,8 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 2,
       "goldenCases": 4,
       "goldenDecided": 5,
-      "models": 40,
-      "rows": 100,
+      "models": 41,
+      "rows": 103,
       "tableAgree": 28,
       "tableDisagree": 0,
       "tableProbes": 15
