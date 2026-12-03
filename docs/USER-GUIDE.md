@@ -5105,7 +5105,9 @@ usage of the link's definition (`part def FastNet :> Net { attribute :>> bw = 20
 values. Each instance holding such a redefinition is read in its own context: its redefinitions
 and those of what it specialises, encloses or redefines stand in for the declared values, the
 nearest one winning (`part n : FastNet { attribute :>> bw = 30; }` reads 30, a plain
-`part m : FastNet` reads FastNet's). The values as declared are a context only where some
+`part m : FastNet` reads FastNet's). A value read through a path (`net1.bw + net2.bw` on a
+link of `sys`) is read through the instances the path names, in the configuration: a variation
+as its selected variant, so two variation points the link reads are read together. The values as declared are a context only where some
 instance still reads them (a plain usage of the definition, or a selected variant that
 redefines nothing); a declared placeholder that every instance redefines is never judged. With
 variants, this is done per valid configuration. The row holds when every context holds and fails
