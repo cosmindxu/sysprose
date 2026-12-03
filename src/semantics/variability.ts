@@ -93,10 +93,10 @@ import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf } from './connectors';
-import { asSelected, readPath, valueOf } from './instance-read';
-import { evaluate, exprRefusal, parseExpr, type ExprNode } from './expr';
+import { asSelected, dimensionOf, readPath, valueOf } from './instance-read';
+import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
-import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
+import { DIMENSIONLESS, resolveUnit, type Dimension } from './units';
 import { declaredDefinitions, definitionsConform, mismatchFeatureText, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
@@ -1080,47 +1080,6 @@ interface EvalScope {
   holder: ElementRecord;
 }
 
-/** The dimension an expression has over the read names' dimensions; null when two that must agree do not (or a form is not read). */
-function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
-  switch (node.kind) {
-    case 'num':
-    case 'bool':
-      return DIMENSIONLESS;
-    case 'ref':
-      return dims.get(node.path.join('.')) ?? null;
-    case 'unary':
-      return dimensionOf(node.operand, dims);
-    case 'if': {
-      const a = dimensionOf(node.then, dims);
-      const b = dimensionOf(node.else, dims);
-      return a !== null && b !== null && dimEqual(a, b) && dimensionOf(node.cond, dims) !== null ? a : null;
-    }
-    case 'binary': {
-      const a = dimensionOf(node.left, dims);
-      const b = dimensionOf(node.right, dims);
-      if (a === null || b === null) return null;
-      switch (node.op) {
-        case '*':
-          return multiplyDim(a, b);
-        case '/':
-          return divideDim(a, b);
-        case '+':
-        case '-':
-        case '%':
-          return dimEqual(a, b) ? a : null;
-        case '<': case '<=': case '>': case '>=': case '==': case '!=': case '=':
-          return dimEqual(a, b) ? DIMENSIONLESS : null;
-        case 'and': case 'or': case 'xor': case 'implies':
-          return dimEqual(a, DIMENSIONLESS) && dimEqual(b, DIMENSIONLESS) ? DIMENSIONLESS : null;
-        default:
-          return dimEqual(a, DIMENSIONLESS) && dimEqual(b, DIMENSIONLESS) ? DIMENSIONLESS : null;
-      }
-    }
-    default:
-      return null;
-  }
-}
-
 function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
   const configuration = selText([...sc.alias.values()], sel).join(', ');
   const read: string[] = [];
@@ -1168,8 +1127,18 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
       unread.push(`${name} (${walked.refusal})`);
       return undefined;
     }
+    if (walked !== undefined && lowered !== undefined && typeof walked.value === 'number' && walked.dim !== undefined) {
+      // A derived quantity whose dimension no operand's unit carries: read in SI.
+      dims.set(name, walked.dim);
+      read.push(`${name} = ${String(walked.value)} (SI)`);
+      return walked.value;
+    }
+    if (walked !== undefined && walked.dim !== undefined) {
+      unread.push(`${name} (a derived quantity, in a body without units)`);
+      return undefined;
+    }
     if (walked !== undefined && lowered !== undefined && typeof walked.value === 'number') {
-      const u = walked.unit === undefined ? undefined : walked.unit === '' ? null : resolveUnit(walked.unit);
+      const u = walked.unit === undefined ? null : walked.unit === '' ? null : resolveUnit(walked.unit);
       if (u === undefined || (u !== null && u.offsetSI)) {
         unread.push(`${name} (a value whose unit this reading does not know, in a body with units)`);
         return undefined;

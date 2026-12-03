@@ -939,4 +939,17 @@ describe('variability: per-configuration values read through the instances a pat
     const r = ev(`package P { part def Net { attribute bw = 10; } part sys { variation part net : Net { variant part fast : Net { attribute :>> bw = 20; } variant part slow : Net { attribute :>> bw = 5; } } assert constraint { net.bw >= 8 } } }`);
     expect(Object.values(r)).toEqual(['UNDECIDED', 'UNDECIDED']);
   });
+
+  it('reads a derived quantity in SI: operands in other units converted, a new dimension carried, a mismatch undecided', () => {
+    const fam = (net: string, assert: string) =>
+      `package P { part def Net { ${net} } part sys { variation part net : Net { variant part fast : Net { attribute :>> a = 2000 [kB/s]; } variant part slow : Net { attribute :>> a = 3 [kB/s]; } } assert constraint { ${assert} } } }`;
+    // 3 kB/s + 1 MB/s is 1003 kB/s, not 4: each operand read in its own unit, the sum in SI.
+    expect(ev(fam('attribute a default 1 [kB/s]; attribute c default 1 [MB/s]; attribute bw = a + c;', 'net.bw >= 1500 [kB/s]'))).toEqual({ 'net = net::slow': 'VIOLATED' });
+    // kB/s times s is kB, a dimension no operand carries.
+    expect(ev(fam('attribute a default 1 [kB/s]; attribute t default 2 [s]; attribute vol = a * t;', 'net.vol >= 10 [kB]'))).toEqual({ 'net = net::slow': 'VIOLATED' });
+    // A unit literal inside the derivation.
+    expect(ev(fam('attribute a default 1 [kB/s]; attribute bw = a + 5 [kB/s];', 'net.bw >= 10 [kB/s]'))).toEqual({ 'net = net::slow': 'VIOLATED' });
+    // kB/s plus s: no verdict.
+    expect(Object.values(ev(fam('attribute a default 1 [kB/s]; attribute t default 2 [s]; attribute bw = a + t;', 'net.bw >= 8 [kB/s]')))).toEqual(['UNDECIDED', 'UNDECIDED']);
+  });
 });

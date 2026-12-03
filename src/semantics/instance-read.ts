@@ -11,7 +11,8 @@ import { isUsage, type ElementRecord, type Model } from '@core/index';
 import { evaluateFeatureValue } from './evaluate-model';
 import { evaluate, parseExpr, type ExprNode } from './expr';
 import { effectiveFeatures, redefinedClosure } from './inheritance';
-import { dimEqual, resolveUnit } from './units';
+import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
+import { parseRelationBody, substituteLiterals } from './unit-literals';
 
 function q(model: Model, id: string): string {
   return model.qualifiedName(id) || id;
@@ -57,8 +58,50 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
   return sel.length === 1 ? sel[0] : undefined;
 }
 
-/** A value read, with the unit its number is in when it is a stated quantity (absent for a derivation's result). */
-export type InstanceRead = { value: number | boolean; unit?: string } | { refusal: string } | undefined;
+/**
+ * A value read, with the unit its number is in when it is a quantity. A derivation over quantities whose dimension
+ * no operand's unit carries is given in SI with its `dim` and no `unit`; a derivation over plain numbers has neither.
+ */
+export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension } | { refusal: string } | undefined;
+
+/** The dimension of an expression whose names have the dimensions `dims`, or `null` where two that must agree do not. */
+export function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
+  switch (node.kind) {
+    case 'num':
+    case 'bool':
+      return DIMENSIONLESS;
+    case 'ref':
+      return dims.get(node.path.join('.')) ?? null;
+    case 'unary':
+      return dimensionOf(node.operand, dims);
+    case 'if': {
+      const a = dimensionOf(node.then, dims);
+      const b = dimensionOf(node.else, dims);
+      return a !== null && b !== null && dimEqual(a, b) && dimensionOf(node.cond, dims) !== null ? a : null;
+    }
+    case 'binary': {
+      const a = dimensionOf(node.left, dims);
+      const b = dimensionOf(node.right, dims);
+      if (a === null || b === null) return null;
+      switch (node.op) {
+        case '*':
+          return multiplyDim(a, b);
+        case '/':
+          return divideDim(a, b);
+        case '+':
+        case '-':
+        case '%':
+          return dimEqual(a, b) ? a : null;
+        case '<': case '<=': case '>': case '>=': case '==': case '!=': case '=':
+          return dimEqual(a, b) ? DIMENSIONLESS : null;
+        default:
+          return dimEqual(a, DIMENSIONLESS) && dimEqual(b, DIMENSIONLESS) ? DIMENSIONLESS : null;
+      }
+    }
+    default:
+      return null;
+  }
+}
 
 /**
  * The value the dotted `segs` has, read from `inst` in the current configuration: each step the feature of that name
@@ -112,18 +155,68 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   }
   if (typeof raw !== 'string') return undefined;
   let node: ExprNode;
+  // A derivation with `[unit]` literals is read in SI, each literal folded with its dimension.
+  let lowered: ReturnType<typeof parseRelationBody>;
   try {
     node = parseExpr(raw);
   } catch {
-    return undefined;
+    lowered = parseRelationBody(raw);
+    if (lowered === undefined || !lowered.resolved) return undefined;
+    node = substituteLiterals(lowered.node, lowered.literals);
   }
   let refusal: string | undefined;
-  const r = evaluate(node, (name) => {
+  // Each operand as read, in its own unit: a derivation over quantities is evaluated in SI, its dimension checked.
+  const operands = new Map<string, { value: number | boolean; unit?: string; dim?: Dimension }>();
+  const readOperand = (name: string) => {
     const g = readPath(model, inst, name.split('.'), '', kept, depth + 1);
     if (g !== undefined && 'refusal' in g) refusal ??= g.refusal;
-    return g !== undefined && 'value' in g ? g.value : undefined;
-  });
+    if (g !== undefined && 'value' in g) operands.set(name, g);
+    return g !== undefined && 'value' in g ? g : undefined;
+  };
+  evaluate(node, (name) => readOperand(name)?.value);
   if (refusal !== undefined) return { refusal };
+  const quantities = lowered !== undefined || [...operands.values()].some((o) => o.dim !== undefined || (o.unit ?? '') !== '');
+  if (quantities) {
+    const dims = new Map<string, Dimension>();
+    for (const [k, l] of lowered?.literals ?? []) dims.set(k, l.dimension);
+    const si = new Map<string, number | boolean>();
+    for (const [name, o] of operands) {
+      if (typeof o.value !== 'number') {
+        si.set(name, o.value);
+        dims.set(name, DIMENSIONLESS);
+        continue;
+      }
+      if (o.dim !== undefined) {
+        si.set(name, o.value);
+        dims.set(name, o.dim);
+        continue;
+      }
+      const u = (o.unit ?? '') === '' ? null : resolveUnit(o.unit!);
+      if (u === undefined || (u !== null && u.offsetSI)) {
+        return { refusal: `${q(model, holder.id)} is derived from ${name}, stated in ${o.unit}, which this reading does not convert` };
+      }
+      si.set(name, u === null ? o.value : o.value * u.factorToSI);
+      dims.set(name, u === null ? DIMENSIONLESS : u.dimension);
+    }
+    const d = dimensionOf(lowered?.node ?? node, dims);
+    if (d === null) return { refusal: `the derivation of ${q(model, holder.id)} combines values whose dimensions do not agree` };
+    const r = evaluate(node, (name) => si.get(name));
+    if (!('value' in r) || typeof r.value !== 'number' || !Number.isFinite(r.value)) return undefined;
+    // In the unit asked for, or else in the first operand unit of the result's dimension, or else in SI.
+    const target =
+      unit !== ''
+        ? unit
+        : [...operands.values()].map((o) => o.unit ?? '').find((x) => x !== '' && dimEqual(resolveUnit(x)?.dimension ?? DIMENSIONLESS, d) && resolveUnit(x) !== undefined);
+    if (target !== undefined && target !== '') {
+      const b = resolveUnit(target);
+      if (b === undefined || !dimEqual(b.dimension, d) || b.offsetSI) {
+        return { refusal: `the derivation of ${q(model, holder.id)} does not convert to ${target}` };
+      }
+      return { value: r.value / b.factorToSI, unit: target };
+    }
+    return dimEqual(d, DIMENSIONLESS) ? { value: r.value } : { value: r.value, dim: d };
+  }
+  const r = evaluate(node, (name) => operands.get(name)?.value);
   if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value };
   if ('value' in r && typeof r.value === 'boolean') return { value: r.value };
   // What this walk cannot read (a unit literal in a derivation, an equation beside the feature) is the evaluator's,

@@ -3969,6 +3969,16 @@ difference that is the whole point: where the simulator fires the FIRST enabled
 transition, this walks **every** enabled one. That is how it can say something a
 simulation cannot.
 
+**Each instance in its own context.** A machine written in a definition is walked over the definition's values. An
+instance of it, or a definition specialising it, that redefines a value one of the machine's guards or effects reads
+(`part d1 : D { attribute :>> speed = 1; }` beside `transition a accept go if speed > 3 then b`) runs the same machine
+over other values, so it is walked again in its own context, and its rows are printed under the machine header
+`… in P::d1` with every finding prefixed `in \`P::d1\`:`. An instance whose walk prints the same rows as the
+definition's adds nothing. A redefinition of a value bound with `=` makes the model contradict itself: that instance
+is not walked, and `verification/behaviour-unsupported-construct` names both values. `check-behaviour` does the same
+for each property, adding a row `M in P::d1` where the instance's verdict differs from the definition's. The diagram
+marks stay the definition's.
+
 ```console
 $ npm run sysprose -- reach examples/uav-isr.sysml
 examples/uav-isr.sysml: 1 state machine(s), 1 walked to exhaustion; 4 configuration(s) explored
@@ -5153,7 +5163,9 @@ to. **Per-configuration evaluation:** a non-selection `assert constraint` of the
 (`eng.mass <= limit`) and a requirement satisfied by a part on a path through a point
 (`satisfy R by c1.eng`) are evaluated in every enumerated configuration with the chosen
 variant's stated attribute values visible (`eng.mass` is the `mass` the selected variant
-redefines); the report says HOLDS, VIOLATED or UNDECIDED per configuration and gives a
+redefines; a value derived from it, `bw = base * 2`, is derived again from the selected variant's values, each
+operand in its own unit — `a + c` over kB/s and MB/s is summed in SI, `r * t` over kB/s and s is a quantity in kB, and a
+derivation adding values whose dimensions differ gives no verdict); the report says HOLDS, VIOLATED or UNDECIDED per configuration and gives a
 family verdict ("exact: all N enumerated", never a pass while one is undecided). A violating
 configuration is `verification/variability-configuration-violates` (error, exit 1). A void
 family lists a minimal conflicting set of its constraints, and a dead variant the
