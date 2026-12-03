@@ -336,9 +336,10 @@ describe('interface automata — check-behaviour --interfaces', () => {
   const partC = (acc: string) => `
   part def C { port i : InP; exhibit state m { entry; then s0; state s0; state s1; transition t first s0 ${acc} then s1; } }`;
 
-  async function runSys(body: string, opts: { queue?: number } = {}) {
+  async function runSys(body: string, opts: { queue?: number; warn?: boolean } = {}) {
     const r = await loadModelText(`package P {${MSG}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
-    expect(r.report.diagnostics).toEqual([]);
+    // a relay hop's own port conformance is connection-compatibility's warning, not this reading's
+    if (opts.warn !== true) expect(r.report.diagnostics).toEqual([]);
     const rep = interfacesReport(r.model!, opts);
     return { rep, text: interfacesLines(r.model!, rep).join('\n'), model: r.model! };
   }
@@ -395,6 +396,53 @@ describe('interface automata — check-behaviour --interfaces', () => {
     exhibit state m { entry; then s0; state s0; state s1; state s2; state s3;
       transition t1 first s0 accept Msg via i then s1; transition t2 first s1 accept tick then s2; transition t3 first s2 accept Msg via i then s3; } }
   part sys { part x : Snd; part y : Rcv; connect x.o to y.i; }`;
+
+  // if-relay: delegation through an enclosing part's port.
+  const relaySys = (accept: string, extra = '') => `${partA('accept go')} ${partC(accept)}
+  part sys { port p : OutP; part a : A; part b : C; ${extra} connect a.o to sys.p; connect sys.p to b.i; }`;
+
+  it('relay mismatch: a through sys.p to b is composed as a direct connection, finding names both parts and the relay', async () => {
+    const { rep, text } = await runSys(relaySys('accept ping'), { warn: true });
+    expect(rep.pairs).toHaveLength(1);
+    const o = rep.pairs[0];
+    expect(o.kind).toBe('compatible');
+    expect(text).toContain('relay through `P::sys::p`');
+    expect(text).toContain('P::sys::a and P::sys::b');
+    expect(text).toContain('unspecified reception');
+  });
+
+  it('relay compatible: nothing to report', async () => {
+    const { rep, text } = await runSys(relaySys('accept Msg via i'), { warn: true });
+    expect(rep.pairs[0].kind).toBe('compatible');
+    expect(text).not.toContain('unspecified reception:');
+  });
+
+  it('relay with a forced mismatch is incompatible, as the direct connection is', async () => {
+    const forced = await runSys(`${partA('')} ${partC('accept ping')}
+  part sys { port p : OutP; part a : A; part b : C; connect a.o to sys.p; connect sys.p to b.i; }`, { warn: true });
+    expect(forced.rep.pairs[0].kind).toBe('incompatible');
+    const direct = await runSys(`${partA('')} ${partC('accept ping')}
+  part sys { part a : A; part b : C; connect a.o to b.i; }`, { warn: true });
+    expect(direct.rep.pairs[0].kind).toBe('incompatible');
+    expect(direct.text).not.toContain('relay');
+  });
+
+  it('a fan-out relay port is no verdict with its reason, never silence', async () => {
+    const { rep, text } = await runSys(`${partA('accept go')} ${partC('accept Msg via i')}
+  part sys { port p : OutP; part a : A; part b : C; part c : C; connect a.o to sys.p; connect sys.p to b.i; connect sys.p to c.i; }`, { warn: true });
+    expect(rep.pairs).toHaveLength(0);
+    expect(rep.relays[0].reason).toMatch(/3 connections/);
+    expect(text).toContain('no verdict, 3 connections on the delegating port');
+  });
+
+  it('a relay whose far end is a part inside a nested part is followed; a longer path is followed too', async () => {
+    const nested = await runSys(`${partA('')} ${partC('accept ping')}
+  part sys { part sub { port q : OutP; part a : A; connect a.o to q; } part b : C; connect sub.q to b.i; }`, { warn: true });
+    expect(nested.rep.pairs[0].kind).toBe('incompatible');
+    const path = await runSys(`${partA('')} ${partC('accept ping')}
+  part sys { part sub { part a : A; } part b : C; connect sub.a.o to b.i; }`, { warn: true });
+    expect(path.rep.pairs[0].kind).toBe('incompatible');
+  });
 
   it('queue bound 1 and 2 differ: n=1 overflows on the second send, n=2 does not; synchronous is a forced reception', async () => {
     const sync = await runSys(PAIR2);
