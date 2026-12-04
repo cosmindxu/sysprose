@@ -5686,6 +5686,21 @@
  },
  {
   "id": 380,
+  "title": "Conformance compares actions as text only (sm-conf-actions)",
+  "first_title": "Conformance compares actions as text only (sm-conf-actions)",
+  "first": "2026-12-04",
+  "first_idx": 196,
+  "closed": "",
+  "closed_idx": null,
+  "tag": "",
+  "cls_first": "WEAKER",
+  "cls_last": "WEAKER",
+  "optional": false,
+  "split_from": null,
+  "provisional": true
+ },
+ {
+  "id": 381,
   "title": "Name the holder in reach's refusal (optional, low)",
   "first_title": "Name the holder in reach's refusal (optional, low)",
   "first": "2026-10-21",
@@ -5700,7 +5715,7 @@
   "provisional": false
  },
  {
-  "id": 381,
+  "id": 382,
   "title": "Read the subsetted feature where an instance redefines a usage that subsets it",
   "first_title": "Read the subsetted feature where an instance redefines a usage that subsets it",
   "first": "2026-10-22",

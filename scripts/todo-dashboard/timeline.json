@@ -6152,9 +6152,9 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 41,
-   "POLISH": 32,
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
    "HELD": 2
   },
   "new": 0,
@@ -6173,6 +6173,134 @@
    "HELD": 0
   },
   "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 193,
+  "sha": "5132df6",
+  "when": "2026-12-04T01:31:49+01:00",
+  "day": "2026-12-04",
+  "subject": "interfaces: a relay through a chain of delegating ports is followed to its two far ends",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 194,
+  "sha": "3ac5773",
+  "when": "2026-12-04T01:35:05+01:00",
+  "day": "2026-12-04",
+  "subject": "exchange-allocation: a link ending on an enclosing component's delegating port reaches the inner component (sibling not delegated to is foun",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 195,
+  "sha": "eb49641",
+  "when": "2026-12-04T05:34:13+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'var-flows' into w29",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 196,
+  "sha": "690ed2c",
+  "when": "2026-12-04T05:34:14+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'sm-conf-actions' into w29",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 348,
   "cum_closed": 270
  }
 ]
