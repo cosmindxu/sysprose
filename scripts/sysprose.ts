@@ -4133,7 +4133,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
               : built.linkBudgets
                 ? judgeLinkBudget(built.linkBudgets, degraded)
                 : built.compose
-                  ? { ...built.compose, exitCode: degraded ? 1 : built.compose.exitCode }
+                  ? { ...built.compose, exitCode: degraded ? 2 : built.compose.exitCode }
                   : undefined;
 
   const body = flagGiven(parsed, 'json')
