@@ -104,6 +104,7 @@ import {
   afterDuration,
   hashConfig,
   entryOpeningOf,
+  initialStateOf,
   isFinalState,
   isHistoryComposite,
   isHistoryPseudostate,
@@ -3398,6 +3399,12 @@ export interface MachineReach {
   deadlocksWithheld: readonly DeadlockRow[];
   unsupported: readonly UnsupportedConstruct[];
   /**
+   * Set when the machine has substates joined by transitions and no entry succession (and no `initial` node): the
+   * spec names no default initial state, so the reading is stated, and the walk's start is the first state declared.
+   * Absent otherwise. A note on the reach result only; not a validation finding.
+   */
+  startNote?: string;
+  /**
    * Every edge under this machine, walked or refused — see {@link edgeCensus}.
    *
    * Published on `--json` and not in the text block, because it is the kill
@@ -3904,7 +3911,39 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     unsupported: walk.unsupported,
     undeterminedGuards: walk.undeterminedGuards,
     suppressed: !publishable,
+    ...noEntryNote(model, machine),
   };
+}
+
+/**
+ * SysML v2 §7.18.2 names the initial state by a succession from the entry action and names no default. A machine
+ * with two or more substates joined by transitions and neither an entry action nor an `initial` node therefore has
+ * no stated start; the walk starts at the first state declared, and says so (a note, not a validation finding).
+ */
+function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string } {
+  if (isParallelState(model, machine.id)) return {};
+  const region = machineRegion(model, machine.id);
+  const direct = region.directStates(machine.id);
+  if (direct.length < 2) return {};
+  const owners = [region.root, ...(region.bases ?? [])];
+  if (owners.some((o) => model.children(o).some((c) => c.attrs.stateSubaction === 'entry'))) return {};
+  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return {};
+  const ids = new Set(direct.map((d) => d.id));
+  if (!region.descendants.some((e) => e.eClass === 'TransitionUsage' && e.source?.[0] !== undefined && ids.has(e.source[0]))) {
+    return {};
+  }
+  const first = entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined;
+  return {
+    startNote:
+      `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
+      `the walk starts at the first state declared${first ? ` ("${first}")` : ''}`,
+  };
+}
+
+function initialStateFirst(model: Model, region: MachineRegion, direct: readonly ElementRecord[]): string | undefined {
+  const id = initialStateOf(model, region, direct);
+  const el = id ? model.get(id) : undefined;
+  return el?.declaredName ?? undefined;
 }
 
 /**

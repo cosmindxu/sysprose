@@ -1496,6 +1496,12 @@ const MOVED_BY_THE_CENSUS = {
    * machines (each names no trigger, so there is no alphabet to read) — no row, count or finding moves.
    */
   eventsField: 'eventCompleteness',
+  /**
+   * sm-wf: a machine with substates joined by transitions and no entry succession carries `startNote` (SysML v2
+   * §7.18.2 names no default initial state, so the reach result says the walk starts at the first state declared).
+   * A note on the result: no row, count, list or finding moves; the field is absent on a machine with an entry.
+   */
+  startNoteField: 'startNote',
   trapCensusField: 'trapCensus',
   /**
    * O1 S4's one re-recorded sentence (review B's M1), the reason on every
@@ -1535,7 +1541,8 @@ function withoutLivelocks(report: { machines: unknown; totals: unknown; diagnost
   const machines = (report.machines as Record<string, unknown>[]).map((m) =>
     Object.fromEntries(
       Object.entries(m).filter(
-        ([k]) => !(machineFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField,
+        ([k]) => !(machineFields as readonly string[]).includes(k) && k !== MOVED_BY_THE_CENSUS.eventsField &&
+          k !== MOVED_BY_THE_CENSUS.startNoteField,
       ),
     ),
   );

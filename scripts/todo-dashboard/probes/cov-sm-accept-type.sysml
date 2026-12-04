@@ -3,7 +3,7 @@ package ProbeSmAccept {
     state def M {
         entry; then a;
         state a; state b;
-        transition t first a accept Ghost then b;
+        transition t first a accept g : Ghost then b;
         transition u first b accept Ghost via noPort then a;
     }
 }

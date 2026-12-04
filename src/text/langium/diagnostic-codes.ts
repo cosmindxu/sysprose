@@ -710,6 +710,27 @@ const CODES = [
     hint: 'Redefine the feature in a specialisation or a usage typed by its owner, or make the variant one of the owner (`variation part net : Net { variant part lo : Net { attribute :>> bw = 4; } }`).',
   },
   {
+    code: 'validation/state-action-duplicate',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A state definition or usage declares two entry actions, two do actions or two exit actions (SysML v2 §7.18.2: "at most one of each"). The finding is anchored on the second action.',
+    hint: 'Keep one entry, one do and one exit action per state; put the second action in a behaviour the one action performs.',
+  },
+  {
+    code: 'validation/accept-payload-unresolved',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A transition `accept` is typed with a payload type that resolves to no element in scope (`accept g : Ghost then b;`), or names a `via` port that does not resolve (`accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.18.2). A bare `accept name` is legal (it declares the payload name) and is never reported.',
+    hint: 'Declare the payload type (`item def Go;`) or the port, or correct the name.',
+  },
+  {
+    code: 'validation/guard-not-boolean',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.2: a guard is a Boolean expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).',
+    hint: 'Write a Boolean expression over features that exist (`if n > 1`).',
+  },
+  {
     code: 'validation/constraint-violation',
     source: 'validation',
     severity: 'warning',

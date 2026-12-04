@@ -263,3 +263,27 @@ describe('validation/redefinition-not-inherited', () => {
     ).toEqual([]);
   });
 });
+
+describe('state-machine well-formedness rules (SysML v2 §7.18.2)', () => {
+  const run = async (body: string, code: string) =>
+    (await loadModelText(`package P {\nitem def Go;\n${body}\n}`)).report.diagnostics.filter((d) => d.code === `validation/${code}`);
+
+  it('state-action-duplicate: two entry actions; silent for one of each', async () => {
+    expect(await run('state def Two { entry; then a; entry; then b; state a; state b; }', 'state-action-duplicate')).toHaveLength(1);
+    expect(await run('state def One { entry; then a; do action x; exit action y; state a; }', 'state-action-duplicate')).toEqual([]);
+  });
+
+  it('accept-payload-unresolved: a missing typed payload and a missing via port; silent for a bare accept name and when both resolve', async () => {
+    const bad = await run('state def M { entry; then a; state a; state b; transition t first a accept g : Ghost via noPort then b; }', 'accept-payload-unresolved');
+    expect(bad).toHaveLength(2);
+    expect(bad[0].severity).toBe('warning');
+    expect(await run('state def M { entry; then a; state a; state b; transition t first a accept Go then b; }', 'accept-payload-unresolved')).toEqual([]);
+    expect(await run('state def M { entry; then a; state a; state b; transition t first a accept Free then b; }', 'accept-payload-unresolved')).toEqual([]);
+  });
+
+  it('guard-not-boolean: a literal guard and an undeclared name; silent for a Boolean over a declared feature', async () => {
+    const bad = await run('state def M { attribute n : Integer = 3; entry; then a; state a; state b; transition t1 first a accept Go if 3 then b; transition t2 first b accept Go if nosuch > 1 then a; }', 'guard-not-boolean');
+    expect(bad).toHaveLength(2);
+    expect(await run('state def M { attribute n : Integer = 3; entry; then a; state a; state b; transition t1 first a accept Go if n > 1 then b; }', 'guard-not-boolean')).toEqual([]);
+  });
+});

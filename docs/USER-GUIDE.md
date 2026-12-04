@@ -4231,6 +4231,15 @@ is not "no run ever could". So `reach` withholds the two walk-wise absence lists
 for that machine (unreachable and dead), prints `undetermined under {…}` where
 it would otherwise print `exhaustive`, and raises
 `verification/guard-undetermined` naming the guard and the names nothing valued.
+A guard that is not a Boolean at all (`if 3`, or `if mode` over an Integer) is the same
+case: a malformed guard is never read as a false one, and the load says so with
+`validation/guard-not-boolean` (also raised for a name no element declares). The other
+state-machine shape rules, all warnings (SysML v2 §7.18.2):
+`validation/state-action-duplicate` (two entry, two do or two exit actions in one state),
+and `validation/accept-payload-unresolved` (an `accept x : T` whose type, or an `accept ... via`
+port, resolves to nothing; a bare `accept name` is legal). A machine with substates joined by
+transitions and no entry succession is not a load finding: `reach` states, on that machine, that
+no entry succession names an initial state and that the walk starts at the first state declared.
 A no-way-out row is withheld per CONFIGURATION rather than per machine: it goes
 only where the undecided guard is an edge out of the configuration the row is
 about (read over its whole active stack), and each row that goes leaves a
