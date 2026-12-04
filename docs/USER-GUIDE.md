@@ -729,7 +729,7 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (54 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (57 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5304,6 +5304,16 @@ any of these at the language level:
   (`in port taskingIn : TaskingOrder;`) is not a port in SysML v2 terms
   (§7.12.2: a port usage is defined only by port definitions). Declare a port
   definition whose directed features carry the item, and type the port by it.
+- **`connector-typing-kind`.** A connection usage typed by a part definition,
+  an interface usage typed by a plain connection definition, or a flow usage
+  typed by an item definition (§7.13.2, §7.14.2, §7.16.2: "must only be defined
+  by" connection, interface and flow definitions). A warning.
+- **`interface-end-not-port`.** An interface definition end typed by a part or
+  item definition, or an interface usage joining parts (§7.14.2: all the end
+  features of an interface must be port usages). A keyword-less end typed by a
+  port definition is a port. A warning.
+- **`succession-non-occurrence`.** `succession first x then y` where `x` or `y`
+  is an attribute (§7.13.5: a succession relates occurrences in time). A warning.
 - **`multiplicity-conformance`.** `part q [3..1]` (lower above upper) has no
   cardinality that satisfies it; `part x : D [5] :> fleet` over `fleet [4]` is a
   subset that can hold more values than its set (§7.6.1; a subsetter's lower

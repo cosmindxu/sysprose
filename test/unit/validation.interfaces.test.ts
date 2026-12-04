@@ -13,9 +13,12 @@ import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/f
 import { resolveTypeReferences } from '../../src/library/resolve';
 import {
   connectionCompatibility,
+  connectorTypingKind,
   flowEndCompatibility,
   interfaceEndConformance,
+  interfaceEndNotPort,
   portTyping,
+  successionNonOccurrence,
 } from '../../src/validation/rules-connection';
 import { RULES_BY_ID } from '@validation/index';
 import { effectiveDirection, endPairs } from '@semantics/port-conformance';
@@ -218,5 +221,98 @@ describe('named connector ends (SysML v2 §8.2.2.13 ConnectorEnd)', () => {
     const again = await bound(text);
     expect(on(again, interfaceEndConformance, 'P::sys::n1')).toEqual([]);
     expect(on(again, interfaceEndConformance, 'P::sys::n2')).toHaveLength(2);
+  });
+});
+
+describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succession ends', () => {
+  it('connector-typing-kind: interface typed by a connection def, connection by a part def, flow by an item def', async () => {
+    const m = await bound(`package P {
+    item def Water; part def Tank; part def Pump;
+    port def PO { out item w : Water; } port def PI { in item w : Water; }
+    connection def Link { end a : Tank; end b : Pump; }
+    part def Src { port o : PO; } part def Dst { port i : PI; }
+    part def Sys { part s : Src; part d : Dst;
+        interface i1 : Link connect s.o to d.i;
+        connection c1 : Tank connect s.o to d.i;
+        flow f1 : Water from s.o.w to d.i.w; }
+}`);
+    const f = connectorTypingKind.run(m).map((d) => d.message);
+    expect(f).toHaveLength(3);
+    expect(f.join('\n')).toMatch(/interface usage "P::Sys::i1" is typed by Link \(ConnectionDefinition\)/);
+    expect(f.join('\n')).toMatch(/connection usage "P::Sys::c1" is typed by Tank \(PartDefinition\)/);
+    expect(f.join('\n')).toMatch(/flow usage "P::Sys::f1" is typed by Water \(ItemDefinition\)/);
+  });
+
+  it('connector-typing-kind is silent on the right kinds (a connection typed by an interface, allocation or flow def too)', async () => {
+    const m = await bound(`package P {
+    item def Water; part def Tank; part def Pump;
+    port def PO { out item w : Water; } port def PI { in item w : Water; }
+    interface def If { end a : PO; end b : ~PO; }
+    flow def FD;
+    connection def Link { end a : Tank; end b : Pump; }
+    part def Src { port o : PO; } part def Dst { port i : ~PO; }
+    part def Sys { part s : Src; part d : Dst; part t : Tank; part p : Pump;
+        interface i1 : If connect s.o to d.i;
+        connection c1 : Link connect t to p;
+        connection c2 : If connect s.o to d.i;
+        flow f1 : FD from s.o.w to d.i.w; }
+}`);
+    expect(connectorTypingKind.run(m)).toEqual([]);
+  });
+
+  it('interface-end-not-port: part-typed definition ends and an interface joining parts; ports stay silent', async () => {
+    const m = await bound(`package P {
+    port def Pt { out item x; }
+    part def A; part def B;
+    interface def Bad { end a : A; end b : B; }
+    interface def Good { end a : Pt; end b : ~Pt; end port c : Pt; }
+    part def Sys { part a : A; part b : B; interface i : Bad connect a to b; }
+}`);
+    const f = interfaceEndNotPort.run(m);
+    expect(f.map((d) => d.message).join('\n')).toMatch(/end "P::Bad::a" of the interface definition is typed by A/);
+    expect(f).toHaveLength(4); // two ends of Bad, two parts joined by i
+    expect(f.some((d) => /Good/.test(d.message))).toBe(false);
+  });
+
+  it('interface-end-not-port is silent on an interface between ports', async () => {
+    const m = await bound(`package P {
+    item def M; port def Pt { out item x : M; }
+    interface def I { end a : Pt; end b : ~Pt; }
+    part def X { port o : Pt; } part def Y { port i : ~Pt; }
+    part def Sys { part x : X; part y : Y; interface l : I connect x.o to y.i; }
+}`);
+    expect(interfaceEndNotPort.run(m)).toEqual([]);
+  });
+
+  it('n-ary connection: the third end is checked against the definition end of its position', async () => {
+    const bad = await bound(`package P {
+    part def A; part def B; part def C; part def Other;
+    connection def Tri { end a : A; end b : B; end c : C; }
+    part def Sys { part pa : A; part pb : B; part po : Other;
+        connection t : Tri connect (pa, pb, po); }
+}`);
+    const f = interfaceEndConformance.run(bad).map((d) => d.message);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatch(/end `c : C`/);
+    const good = await bound(`package P {
+    part def A; part def B; part def C;
+    connection def Tri { end a : A; end b : B; end c : C; }
+    part def Sys { part pa : A; part pb : B; part pc : C;
+        connection t : Tri connect (pa, pb, pc); }
+}`);
+    expect(interfaceEndConformance.run(good)).toEqual([]);
+  });
+
+  it('succession-non-occurrence: first x then y over attributes; actions stay silent', async () => {
+    const bad = await bound(`package P { part def Q { attribute x : Real; attribute y : Real; succession first x then y; } }`);
+    expect(successionNonOccurrence.run(bad)).toHaveLength(2);
+    const good = await bound(`package P { action def Q { action a; action b; succession first a then b; } }`);
+    expect(successionNonOccurrence.run(good)).toEqual([]);
+  });
+
+  it('a flow keeps the definition that types it through a save', async () => {
+    const m = await bound(`package P { item def W; flow def FD; part def A { out item w : W; } part def B { in item w : W; }
+    part def S { part a : A; part b : B; flow f : FD from a.w to b.w; } }`);
+    expect(serializeModel(m)).toMatch(/flow f : FD from a\.w to b\.w;/);
   });
 });

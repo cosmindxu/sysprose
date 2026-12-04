@@ -3191,6 +3191,10 @@ class Mapper {
       if (node.ofPayload) flowAttrs.payload = node.ofPayload;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
       if (node.flowTo) flowAttrs.targetRef = node.flowTo;
+      // `flow f : FlowDef from … to …`: a Flow relationship is not a feature, so the typing is kept as the names written
+      // (`attrs.definedBy`), read by `connector-typing-kind` and written back by the serializer.
+      const definedBy = node.specializations.filter((sp) => sp.op === ':' && !sp.conjugated).flatMap((sp) => sp.types);
+      if (definedBy.length > 0) flowAttrs.definedBy = definedBy.join(', ');
       const flow = this.create('Flow', {
         ownerId: ownerId ?? undefined,
         declaredName: unquoteName(node.name),

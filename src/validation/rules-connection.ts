@@ -37,7 +37,8 @@
  * registry in `rules.ts` lists it.
  */
 
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { resolveName } from '../semantics/resolve-names';
 import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/connectors';
 import { featureIn } from '../semantics/instance-read';
 import { generalizationsOf } from '../semantics/inheritance';
@@ -402,3 +403,155 @@ export const portTyping: ValidationRule = {
     return out;
   },
 };
+
+const CONNECTION_DEF_KINDS = new Set(['ConnectionDefinition', 'InterfaceDefinition', 'AllocationDefinition', 'FlowDefinition']);
+
+/**
+ * `connector-typing-kind` — SysML v2 §7.13.2: "A connection usage must only be defined by connection definitions (of
+ * any kind) or KerML association structures"; §7.14.2: "An interface usage must only be defined by interface
+ * definitions"; §7.16.2: "A flow usage must only be defined by flow definitions or KerML interactions".
+ * A connection usage typed by a part definition, an interface usage typed by a plain connection definition, or a flow
+ * usage typed by an item definition is not what the spec says it may be; the typing makes the usage a link of
+ * something that is not an association, and its ends are never read. Only a typing target that is a SysML
+ * definition of the wrong kind is judged; a KerML library classifier (structure, association, interaction) is not.
+ * (A flow definition and an allocation definition are kinds of connection definition, and an interface definition is
+ * too, so a connection usage may be typed by any of them.) Warning.
+ */
+export const connectorTypingKind: ValidationRule = {
+  id: 'connector-typing-kind',
+  description: 'A connection, interface or flow usage is typed by a definition of a kind the spec does not allow.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
+      let allowed: Set<string>;
+      let kind: string;
+      let clause: string;
+      if (el.eClass === 'ConnectionUsage') {
+        allowed = CONNECTION_DEF_KINDS;
+        kind = 'connection';
+        clause = '§7.13.2: a connection usage is defined only by connection definitions';
+      } else if (el.eClass === 'InterfaceUsage') {
+        allowed = new Set(['InterfaceDefinition']);
+        kind = 'interface';
+        clause = '§7.14.2: an interface usage is defined only by interface definitions';
+      } else if (el.eClass === 'Flow' || el.eClass === 'FlowUsage' || el.eClass === 'SuccessionFlowUsage') {
+        allowed = new Set(['FlowDefinition']);
+        kind = 'flow';
+        clause = '§7.16.2: a flow usage is defined only by flow definitions';
+      } else continue;
+      const typed = declaredDefinitions(model, el.id);
+      // A `Flow` (written with `from … to …`) is a relationship: its typing is the names it was written with.
+      if (typeof el.attrs.definedBy === 'string') {
+        for (const nm of el.attrs.definedBy.split(', ')) {
+          const hit = resolveFrom(model, el.ownerId, nm);
+          if (hit !== undefined && isDefinition(hit.eClass)) typed.push(hit);
+        }
+      }
+      const wrong = typed.filter(
+        (d) => d.attrs.isLibrary !== true && d.eClass.endsWith('Definition') && !allowed.has(d.eClass),
+      );
+      if (wrong.length === 0) continue;
+      out.push({
+        id: `connector-typing-kind#${n++}`,
+        ruleId: 'connector-typing-kind',
+        severity: 'warning',
+        message: `The ${kind} usage "${qualifiedLabel(model, el)}" is typed by ${wrong.map((d) => `${d.declaredName ?? '«def»'} (${d.eClass})`).join(', ')} (SysML v2 ${clause}).`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `interface-end-not-port` — SysML v2 §7.14.2: "All the end features of an interface definition or usage must be port
+ * usages." An end of an interface definition that is not a port usage and is typed by definitions none of which is a
+ * port definition, or an interface usage joining a feature that is not a port (a part, an item, an attribute), says
+ * what is related but not through a port. A keyword-less end typed by a port definition IS a port (the `port` keyword is
+ * optional there), and an untyped end or one reaching an unresolved feature is not judged. Warning.
+ */
+export const interfaceEndNotPort: ValidationRule = {
+  id: 'interface-end-not-port',
+  description: 'An end of an interface definition or usage is not a port usage.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const push = (el: ElementRecord, text: string) =>
+      out.push({
+        id: `interface-end-not-port#${n++}`,
+        ruleId: 'interface-end-not-port',
+        severity: 'warning',
+        message: `${text} (SysML v2 §7.14.2: all the end features of an interface definition or usage must be port usages).`,
+        elementId: el.id,
+      });
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
+      if (el.eClass === 'InterfaceDefinition') {
+        for (const end of model.children(el.id)) {
+          if (end.attrs.isEnd !== true || end.eClass === 'PortUsage' || end.attrs.isLibrary === true) continue;
+          const defs = declaredDefinitions(model, end.id).filter((d) => d.attrs.isLibrary !== true);
+          if (defs.length === 0 || defs.some((d) => d.eClass === 'PortDefinition')) continue;
+          push(end, `The end "${qualifiedLabel(model, end)}" of the interface definition is typed by ${defNames(defs)}, not a port definition`);
+        }
+      } else if (el.eClass === 'InterfaceUsage') {
+        for (const id of connectorEndsOf(model, el.id)) {
+          const end = model.get(id);
+          if (!end || end.eClass === 'PortUsage' || end.eClass === 'ReferenceUsage' || !end.eClass.endsWith('Usage')) continue;
+          const shown = end.attrs.implicit === true && end.ownerId !== null ? model.get(end.ownerId) : end;
+          push(el, `The interface usage "${qualifiedLabel(model, el)}" joins ${shown ? qualifiedLabel(model, shown) : id}, a ${end.eClass.replace(/Usage$/, '').toLowerCase()} rather than a port`);
+        }
+      }
+    }
+    return out;
+  },
+};
+
+const NON_OCCURRENCE_KINDS = new Set(['AttributeUsage', 'EnumerationUsage']);
+
+/**
+ * `succession-non-occurrence` — SysML v2 §7.13.5: a succession usage "is a kind of connection usage ... that
+ * relates occurrences in time"; its ends are occurrence usages. `first x then y` where `x` or `y` is an attribute
+ * (a value, not an occurrence) orders nothing in time. Only an end that resolves to an attribute or enumeration usage
+ * is judged; a plain reference whose kind is not read is not. Warning.
+ */
+export const successionNonOccurrence: ValidationRule = {
+  id: 'succession-non-occurrence',
+  description: 'A succession relates an attribute, which is not an occurrence.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || el.eClass !== 'Succession') continue;
+      for (const id of [...(el.source ?? []), ...(el.target ?? [])]) {
+        const end = model.get(id);
+        if (!end || !NON_OCCURRENCE_KINDS.has(end.eClass)) continue;
+        out.push({
+          id: `succession-non-occurrence#${n++}`,
+          ruleId: 'succession-non-occurrence',
+          severity: 'warning',
+          message: `The succession "${qualifiedLabel(model, el)}" relates ${qualifiedLabel(model, end)}, an ${end.eClass.replace(/Usage$/, '').toLowerCase()} usage, which is not an occurrence (SysML v2 §7.13.5: a succession relates occurrences in time).`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};
+
+/** The element a name written inside `scope` denotes, looked up outward through the owners. */
+function resolveFrom(model: Model, scope: ElementId | null, name: string): ElementRecord | undefined {
+  const seen = new Set<ElementId>();
+  let cur = scope;
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    const hit = resolveName(model, cur, name);
+    if (hit) return hit;
+    cur = model.get(cur)?.ownerId ?? null;
+  }
+  return resolveName(model, null, name);
+}
