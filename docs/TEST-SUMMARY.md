@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6478 total — 6478 passed, 0 failed, 0 skipped
+- **Tests:** 6498 total — 6498 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -122,7 +122,7 @@
 | test/unit/semantics.execution-full.test.ts | 22 | 0 | 0 |
 | test/unit/semantics.expr.test.ts | 22 | 0 | 0 |
 | test/unit/semantics.featuring.test.ts | 11 | 0 | 0 |
-| test/unit/semantics.icd.test.ts | 42 | 0 | 0 |
+| test/unit/semantics.icd.test.ts | 43 | 0 | 0 |
 | test/unit/semantics.inheritance.test.ts | 14 | 0 | 0 |
 | test/unit/semantics.keywords.test.ts | 48 | 0 | 0 |
 | test/unit/semantics.mc.after.test.ts | 22 | 0 | 0 |
@@ -138,7 +138,7 @@
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
-| test/unit/semantics.mc.refine.test.ts | 26 | 0 | 0 |
+| test/unit/semantics.mc.refine.test.ts | 31 | 0 | 0 |
 | test/unit/semantics.mc.scc.test.ts | 28 | 0 | 0 |
 | test/unit/semantics.mc.successors.test.ts | 40 | 0 | 0 |
 | test/unit/semantics.mc.traps.test.ts | 31 | 0 | 0 |
@@ -164,7 +164,7 @@
 | test/unit/semantics.statement-kind.test.ts | 37 | 0 | 0 |
 | test/unit/semantics.units-eval.test.ts | 52 | 0 | 0 |
 | test/unit/semantics.units.test.ts | 81 | 0 | 0 |
-| test/unit/semantics.variability.test.ts | 91 | 0 | 0 |
+| test/unit/semantics.variability.test.ts | 98 | 0 | 0 |
 | test/unit/simulate.test.ts | 32 | 0 | 0 |
 | test/unit/smt-z3-bridge-death.test.ts | 42 | 0 | 0 |
 | test/unit/store.library-refresh.test.ts | 6 | 0 | 0 |
@@ -200,7 +200,7 @@
 | test/unit/ui.text-editor.test.ts | 9 | 0 | 0 |
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
-| test/unit/validation.exchange-allocation.test.ts | 21 | 0 | 0 |
+| test/unit/validation.exchange-allocation.test.ts | 28 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 16 | 0 | 0 |
 | test/unit/validation.rules.test.ts | 144 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 19 | 0 | 0 |
