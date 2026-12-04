@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-04T07:52:16+01:00",
+  "generated": "2026-12-04T08:09:55+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -37,6 +37,12 @@
     "document": "OMG Systems Modeling API and Services 1.0, 2026",
     "file": "omg-systems-modeling-api-1.0-2026__Systems-Modeling-Application-Programming-Interface-API-and-Services.pdf",
     "clauses": "7.2 API services (PIM) and 8.1.3 REST/HTTP PSM endpoint mapping."
+   },
+   {
+    "kind": "VAR / IF / BD / SM",
+    "document": "OMG Systems Modeling Language (SysML) v2.0 Part 1 Language, 2026",
+    "file": "omg-sysml-2.0-part1-2026__OMG-Systems-Modeling-Language-SysML-Version-2-0-Part-1-Language.pdf",
+    "clauses": "7.6.7 variations and variants, 7.8 to 7.11 definitions and usages, 7.12 to 7.16 ports, connections, interfaces, allocations and flows, 7.18 states. One row per construct, in the four areas the validation rules and the analyses read."
    }
   ],
   "areas": [
@@ -44,12 +50,20 @@
    "Textual notation",
    "Graphical notation",
    "API & services",
-   "Constraints & parametrics"
+   "Constraints & parametrics",
+   "Variability",
+   "Interfaces",
+   "Block diagrams (structure)",
+   "State machines"
   ],
   "notes": {
    "KerML kernel": "the 26 metaclass rows are the KerML 8.3 abstract-syntax metaclasses this tool stands on; where SysML v2 Part 1 \u00a77 defines the same construct, its textual clause is attached beside the KerML clause (and one row, ItemFlow, cites KerML Flow beside SysML 7.16.2). The four annotation primitives the earlier 02 \u00a72.2 extraction dropped are rows here (8.3.2.3.3\u20138.3.2.3.6). No test pins a metaclass itself, so the rows stay unmeasured (CU-4 is their probe)",
    "Textual notation": "each TXT row is read or partial from a pinned probe under scripts/todo-dashboard/probes/ (reported by probes/run.ts over the four decision surfaces); a construct that files no row, or only a structural read, says so and is partial, never read",
    "Graphical notation": "the 11 view rows cover 11 of the app's 17 views; each is rendered where an E2E spec asserts its panel (test/e2e/), and each cites a SysML v2 Part 1 Standard View Definition (9.2.20) and/or a graphical clause (8.2.3) where one exists",
+   "Variability": "one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, partial where a shape is refused as not read",
+   "Interfaces": "ports, connections, bindings, successions, interfaces, flows and allocations (7.12 to 7.16); each partial row names the shape no command reports, and TODO.md lists those silent passes",
+   "Block diagrams (structure)": "the structural constructs the validation rules read (parts, attributes, items, references, multiplicity, specialisation, subsetting, redefinition, values, enumerations, units); the three unmeasured rows loaded a legal probe clean and have no test",
+   "State machines": "states, transitions, triggers, guards, effects, parallel and composite states, exhibit and specialisation (7.18); refused shapes (`accept at`, `accept when`, `do send`) say so, and the silent shapes are listed in TODO.md",
    "API & services": "the service groups are decided where the API conformance tests assert their contracts (CONFORMANCE \u00a73); the \"Other\" group's POST /transform and /validate are not shipped here and have no clause in the API and Services specification, so it stays unmeasured; the OSLC PSM has its own suite (CONFORMANCE \u00a74, test/conformance/oslc-conformance.test.ts)"
   },
   "gaps": [
@@ -63,7 +77,7 @@
     "area": "Textual notation",
     "clause": "SysML v2 Part 1 7.6.7",
     "title": "Variations and Variants",
-    "reason": "no row of its own; variability is a later item"
+    "reason": "carried by the Variability area (the VAR rows), not by a TXT row"
    },
    {
     "area": "Textual notation",
@@ -111,16 +125,24 @@
   "false": {
    "by_area": {
     "API & services": 0,
+    "Block diagrams (structure)": 0,
     "Constraints & parametrics": 7,
     "Graphical notation": 0,
+    "Interfaces": 0,
     "KerML kernel": 0,
-    "Textual notation": 0
+    "State machines": 0,
+    "Textual notation": 0,
+    "Variability": 0
    },
    "by_area_tier": {
     "KerML kernel": 0,
     "Textual notation": 0,
     "Graphical notation": 0,
     "API & services": 0,
+    "Variability": 0,
+    "Interfaces": 0,
+    "Block diagrams (structure)": 0,
+    "State machines": 0,
     "Constraints & parametrics": 0
    },
    "by_area_register": {
@@ -1976,6 +1998,2150 @@
    "weight_source": "unmeasured"
   },
   {
+   "id": "VAR:variation-definition",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation definition (`variation part def`)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "the family report enumerates the variants; a variation specialising a variation is a validation error",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'extracts points, nesting and the variation-definition variants'; test/unit/validation.variability.test.ts 'a variation specializing a variation')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-definition#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-definition#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A definition marked `variation`: its variant members are the choices a point selects among."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "test/unit/validation.variability.test.ts",
+     "href": "../../test/unit/validation.variability.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-usage",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation usage (a variation point)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'family: 3 valid of 6 structural, nothing core or dead, sunroof left out'; probe scripts/todo-dashboard/probes/cov-var-item.sysml (VIOLATED configuration, dead variant, exit 1))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-usage#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A usage marked `variation`: each variant is one choice, exactly one is selected per configuration."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-item.sysml",
+     "href": "probes/cov-var-item.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variant-usage",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variant usage (`variant`) and its selection",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a name that is no variant, or a variant of another point, is invalid')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variant-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variant-usage#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variant is a usage declared with `variant` inside a variation; a selection names one variant of the point."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variant-placement",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variant placement (variant only inside a variation)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.variability.test.ts 'variant outside a variation'; 'a member of a variation that is not a variant'; probe scripts/todo-dashboard/probes/cov-var-misplaced.sysml (two errors))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variant-placement#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variant-placement#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "Every variant is owned by a variation and every member of a variation is a variant."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.variability.test.ts",
+     "href": "../../test/unit/validation.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-misplaced.sysml",
+     "href": "probes/cov-var-misplaced.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variant-reference-form",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variant reference form (`variant x;`)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a variant reference form takes the referenced name'; test/unit/text.variability.test.ts 'relates the variant to the declared usage by reference subsetting')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variant-reference-form#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variant-reference-form#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variant may be written as a reference to a usage declared elsewhere; it takes that usage name."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "test/unit/text.variability.test.ts",
+     "href": "../../test/unit/text.variability.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:nested-variation-points",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Nested variation points",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a selection under an unselected variant is invalid (P3)'; probe scripts/todo-dashboard/probes/cov-var-nested.sysml (inactive selection INVALID))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:nested-variation-points#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:nested-variation-points#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variant may itself own variation points, active only where the variant is selected."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-nested.sysml",
+     "href": "probes/cov-var-nested.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-multiplicity",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation point with a multiplicity above one",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "only none, [1] and [0..1] are read; the refusal names the point and the multiplicity",
+   "state": "refused",
+   "evidence": "refused (test/unit/semantics.variability.test.ts 'refuses a point with a multiplicity that allows several variants'; probe scripts/todo-dashboard/probes/cov-var-multiplicity.sysml (verification/variability-owner-not-read, exit 2))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-multiplicity#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-multiplicity#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variation point whose multiplicity admits several variants at once."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-multiplicity.sysml",
+     "href": "probes/cov-var-multiplicity.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:configuration-selection",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Configuration (selection by `=`, `:>`)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts '4Cyl + automatic is VIOLATED'; '4Cyl alone is PARTIAL, completes, forced manual')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:configuration-selection#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:configuration-selection#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A configuration selects one variant per active variation point."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:selection-constraint",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Selection constraint over the variants",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "read where a body compares a point with one of its variants; every other shape is reported \"NOT READ\" with the operand named, and the family count becomes an upper bound",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.variability.test.ts 'constraint over the chosen variant: one configuration holds, one violates, the family is VIOLATED'; probe scripts/todo-dashboard/probes/cov-var-activity.sysml (constraint NOT READ, exit 2))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:selection-constraint#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:selection-constraint#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "An assert constraint over the variation points restricts which configurations are valid."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-activity.sysml",
+     "href": "probes/cov-var-activity.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-keyword-fences",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation keyword misuse (abstract, enumeration)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.variability.test.ts 'abstract with variation (p1) is flagged; variation alone and abstract alone are silent'; 'a keyword on an enumeration (p5) is flagged; a plain enum def is silent'; probe scripts/todo-dashboard/probes/cov-var-abstract-enum.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-keyword-fences#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-keyword-fences#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variation is implicitly abstract; `variation` does not apply to an enumeration definition (7.8.2)."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.variability.test.ts",
+     "href": "../../test/unit/validation.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-abstract-enum.sysml",
+     "href": "probes/cov-var-abstract-enum.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-point-kinds",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation points of kinds other than part",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "attribute, item and port points are decided; an action point is enumerated but a constraint over it is refused as not read",
+   "state": "partial",
+   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-var-item.sysml and scripts/todo-dashboard/probes/cov-var-port.sysml (a violated selection is found); probe scripts/todo-dashboard/probes/cov-var-activity.sysml (action point: constraint NOT READ); probe scripts/todo-dashboard/probes/cov-var-requirement.sysml (requirement point enumerated, no constraint to decide))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-point-kinds#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-point-kinds#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "The variation keyword applies to any usage kind: attribute, item, port, action, requirement, state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-item.sysml",
+     "href": "probes/cov-var-item.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-port.sysml",
+     "href": "probes/cov-var-port.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-activity.sysml",
+     "href": "probes/cov-var-activity.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-requirement.sysml",
+     "href": "probes/cov-var-requirement.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-state",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variation state (variants that are states)",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "reachability is per configuration where a variant adds members; a variant that is itself the state is stated as superset-only",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.variability.test.ts 'a variation state: a state reached only through one variant is unreachable where the other is chosen'; probe scripts/todo-dashboard/probes/cov-var-state.sysml (variant that is a state: behaviour analysed on the superset only, exit 0))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-state#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-state#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A variation state usage whose variants are states of one machine."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-state.sysml",
+     "href": "probes/cov-var-state.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variant-connection-typing",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variant retyping a connected port",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a variant retyping a port to an incompatible type breaks the connection in that configuration only'; probe scripts/todo-dashboard/probes/cov-var-conn.sysml (CONNECTION BROKEN, exit 1))",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variant-connection-typing#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variant-connection-typing#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A configuration is a model: a connector must still join conforming ports once the variant redefines one end."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-conn.sysml",
+     "href": "probes/cov-var-conn.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variant-value-redefinition",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Variant redefining a value",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.icd.test.ts 'reads the selected variant\\'s capacity: refuted only where the slow variant holds 5 < 8')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variant-value-redefinition#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variant-value-redefinition#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A selected variant may redefine a feature value; the configuration reads the redefined value."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.icd.test.ts",
+     "href": "../../test/unit/semantics.icd.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "VAR:variation-requirement-satisfy",
+   "area": "Variability",
+   "kind": "VAR",
+   "name": "Requirement satisfied through a variation point",
+   "source": "SysML v2 Part 1 7.6.7",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a requirement satisfied through the point is decided per configuration')",
+   "weight": 0,
+   "clause_ids": [
+    "VAR:variation-requirement-satisfy#1"
+   ],
+   "clauses": [
+    {
+     "id": "VAR:variation-requirement-satisfy#1",
+     "clause": "SysML v2 Part 1 7.6.7",
+     "construct": "A satisfy relationship reaching a point is read per configuration."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:port-definition-usage",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Port definition and port usage",
+   "source": "SysML v2 Part 1 7.12.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'G1: an interface whose related ports are of another port definition'; 'port-typing: a port typed by an item definition (\u00a77.12.2)')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:port-definition-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:port-definition-usage#1",
+     "clause": "SysML v2 Part 1 7.12.1",
+     "construct": "A port definition and a port usage; the features of a port definition carry a direction."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:port-direction",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Port feature direction (in / out / inout)",
+   "source": "SysML v2 Part 1 7.12.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'rule 5 \u2014 port-direction'; test/unit/validation.interfaces.test.ts 'a keyword-less `out x : T;` in a port definition is one of its directed features (\u00a77.12.1)')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:port-direction#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:port-direction#1",
+     "clause": "SysML v2 Part 1 7.12.1",
+     "construct": "The directed features of a port definition give the direction in which items flow through it."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:conjugated-port",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Conjugated port definition and usage (`~P`)",
+   "source": "SysML v2 Part 1 7.12.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.connection.test.ts 'accepts the canonical conjugate pair T \u2194 ~T, out \u2192 in'; test/unit/validation.interfaces.test.ts 'G2: an interface connected the wrong way round (conjugation disagrees with the end)'; probe scripts/todo-dashboard/probes/cov-if-conjugate.sysml (two unconjugated ends flagged))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:conjugated-port#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:conjugated-port#1",
+     "clause": "SysML v2 Part 1 7.12.3",
+     "construct": "A conjugated port reverses the direction of every directed feature."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.connection.test.ts",
+     "href": "../../test/unit/validation.connection.test.ts"
+    },
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-conjugate.sysml",
+     "href": "probes/cov-if-conjugate.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:nested-ports",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Nested ports",
+   "source": "SysML v2 Part 1 7.12.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.connection.test.ts 'flags a nested port missing on the other end, naming the path')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:nested-ports#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:nested-ports#1",
+     "clause": "SysML v2 Part 1 7.12.1",
+     "construct": "A port definition may own ports; conformance reads them along the path."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.connection.test.ts",
+     "href": "../../test/unit/validation.connection.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:port-delegation",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Port delegation (bind to an inner port)",
+   "source": "SysML v2 Part 1 7.13.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.exchange-allocation.test.ts 'a path ending on the delegating port of the enclosing component reaches the inner component (silent)'; 'a wrong far component is still found'; probe scripts/todo-dashboard/probes/cov-if-delegation.sysml (binding-conformance warning))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:port-delegation#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:port-delegation#1",
+     "clause": "SysML v2 Part 1 7.13.3",
+     "construct": "A binding joins an enclosing port to the inner port it delegates to; both must carry the same features."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.exchange-allocation.test.ts",
+     "href": "../../test/unit/validation.exchange-allocation.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-delegation.sysml",
+     "href": "probes/cov-if-delegation.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:connection-binary",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Connection definition and usage (binary)",
+   "source": "SysML v2 Part 1 7.13.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.connection.test.ts 'flags out\u2192out and a type mismatch, on the connector'; probe scripts/todo-dashboard/probes/cov-if-conn-ends.sysml (interface-end-conformance warning))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:connection-binary#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:connection-binary#1",
+     "clause": "SysML v2 Part 1 7.13.2",
+     "construct": "A binary connection relates two features through its two end features, each typed by the end of its definition."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.connection.test.ts",
+     "href": "../../test/unit/validation.connection.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-conn-ends.sysml",
+     "href": "probes/cov-if-conn-ends.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:connection-nary",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Connection with more than two ends",
+   "source": "SysML v2 Part 1 7.13.2",
+   "note": "SILENT PASS: end typing of an n-ary connection usage is not read; only the binary case and port pairs are",
+   "state": "partial",
+   "evidence": "partial (test/unit/validation.connection.test.ts 'reports each incompatible pair once, naming both ends' (interface ends); probe scripts/todo-dashboard/probes/cov-if-nary.sysml (a three-end connection joining a part of an unrelated type: no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:connection-nary#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:connection-nary#1",
+     "clause": "SysML v2 Part 1 7.13.2",
+     "construct": "A connection definition or usage may have more than two end features, each related element conforming to its end."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.connection.test.ts",
+     "href": "../../test/unit/validation.connection.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-nary.sysml",
+     "href": "probes/cov-if-nary.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:binding-connector",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Binding connector (`bind`)",
+   "source": "SysML v2 Part 1 7.13.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'multiplicity-conformance and binding-conformance (BD2, BD4)'; probe scripts/todo-dashboard/probes/cov-if-binding.sysml (binding-conformance warning))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:binding-connector#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:binding-connector#1",
+     "clause": "SysML v2 Part 1 7.13.3",
+     "construct": "A binding makes its two related features equal; their types must be compatible."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-binding.sysml",
+     "href": "probes/cov-if-binding.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:succession-usage",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Succession usage (ends are occurrence usages)",
+   "source": "SysML v2 Part 1 7.13.5",
+   "note": "SILENT PASS: successions are read as step order in actions and states; the kind of their ends is never checked",
+   "state": "partial",
+   "evidence": "partial (test/unit/text.forms-7-18-rest.test.ts (successions are read as step edges); probe scripts/todo-dashboard/probes/cov-if-succession.sysml (a succession between two attributes: no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:succession-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:succession-usage#1",
+     "clause": "SysML v2 Part 1 7.13.5",
+     "construct": "The two related features of a succession must be occurrence usages."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/text.forms-7-18-rest.test.ts",
+     "href": "../../test/unit/text.forms-7-18-rest.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-succession.sysml",
+     "href": "probes/cov-if-succession.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:interface-definition-usage",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Interface definition and usage (ends are port usages)",
+   "source": "SysML v2 Part 1 7.14.2",
+   "note": "SILENT PASS: end conformance is judged between ports; ends that are not ports are not flagged",
+   "state": "partial",
+   "evidence": "partial (test/unit/validation.interfaces.test.ts 'G1: an interface whose related ports are of another port definition'; probe scripts/todo-dashboard/probes/cov-if-interface-ends.sysml (interface definition with part ends joining two parts: no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:interface-definition-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:interface-definition-usage#1",
+     "clause": "SysML v2 Part 1 7.14.2",
+     "construct": "All the end features of an interface definition or usage must be port usages."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-interface-ends.sysml",
+     "href": "probes/cov-if-interface-ends.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:interface-protocol",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Interface protocol over send / accept via a port",
+   "source": "SysML v2 Part 1 7.14.2",
+   "note": "binary port-to-port connections only; a guard, a dwell, a send in a do action, a parallel state, a port on two connections give no verdict and the reason is printed (check-behaviour --help)",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.mc.refine.test.ts (check-behaviour --interfaces: unspecified reception, deadlock))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:interface-protocol#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:interface-protocol#1",
+     "clause": "SysML v2 Part 1 7.14.2",
+     "construct": "A transfer sent via a port reaches the port at the other end of the interface."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.mc.refine.test.ts",
+     "href": "../../test/unit/semantics.mc.refine.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:flow-payload",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Flow and its payload",
+   "source": "SysML v2 Part 1 7.16.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'G4: a flow whose payload conforms to neither end feature')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:flow-payload#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:flow-payload#1",
+     "clause": "SysML v2 Part 1 7.16.2",
+     "construct": "A flow transfers a payload from the output of its source to the input of its target; the payload must conform to both."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:flow-definition",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Flow definition and usage typed by it",
+   "source": "SysML v2 Part 1 7.16.2",
+   "note": "probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (loads clean, no diagnostic, icd lists no connection); no test reads a flow definition; the probe model is legal so the silence is not a wrong answer",
+   "state": "unmeasured",
+   "evidence": "",
+   "weight": 0,
+   "clause_ids": [
+    "IF:flow-definition#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:flow-definition#1",
+     "clause": "SysML v2 Part 1 7.16.2",
+     "construct": "A flow usage must only be defined by flow definitions; a non-abstract flow definition has exactly two ends."
+    }
+   ],
+   "evidence_links": [],
+   "weight_used": null,
+   "weight_source": "unmeasured"
+  },
+  {
+   "id": "IF:message",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Message (`message of X from a to b`)",
+   "source": "SysML v2 Part 1 7.16.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (probe scripts/todo-dashboard/probes/cov-if-message.sysml (flow-end-compatibility warning on a message whose payload matches neither end))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:message#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:message#1",
+     "clause": "SysML v2 Part 1 7.16.2",
+     "construct": "A message declares a payload and, optionally, the source and target events."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-message.sysml",
+     "href": "probes/cov-if-message.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:allocation-exchange",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Allocation of a flow to a connection",
+   "source": "SysML v2 Part 1 7.15.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.exchange-allocation.test.ts 'flags a flow put on a link between other components (\u00a720.4)'; 'I1: one allocated and one not gives exactly one finding')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:allocation-exchange#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:allocation-exchange#1",
+     "clause": "SysML v2 Part 1 7.15.1",
+     "construct": "An allocation relates a source element to the target element it is allocated to; a flow allocated to a connection must be carried by it."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.exchange-allocation.test.ts",
+     "href": "../../test/unit/validation.exchange-allocation.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:allocation-function-port",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Allocation of a function parameter to a port",
+   "source": "SysML v2 Part 1 7.15.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.exchange-allocation.test.ts 'I2: a port on another component is flagged'; 'I2: wrong direction and wrong item are flagged')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:allocation-function-port#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:allocation-function-port#1",
+     "clause": "SysML v2 Part 1 7.15.1",
+     "construct": "A function parameter allocated to a port must be carried by that port in the same direction."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.exchange-allocation.test.ts",
+     "href": "../../test/unit/validation.exchange-allocation.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:allocation-path",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Allocation of an exchange to a path of connections",
+   "source": "SysML v2 Part 1 7.15.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.exchange-allocation.test.ts 'flags a gap'; 'flags a branch'; 'flags a cycle')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:allocation-path#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:allocation-path#1",
+     "clause": "SysML v2 Part 1 7.15.1",
+     "construct": "An exchange allocated to a path of component exchanges is carried hop by hop."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.exchange-allocation.test.ts",
+     "href": "../../test/unit/validation.exchange-allocation.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:allocation-keywords",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Allocation definition and `allocation` usage keyword",
+   "source": "SysML v2 Part 1 7.15.2",
+   "note": "the bare `allocate x to y;` form is read (see IF:allocation-exchange); the `allocation def` and `allocation x : T allocate ...` forms are refused with a named keyword",
+   "state": "refused",
+   "evidence": "refused (probe scripts/todo-dashboard/probes/cov-if-allocdef.sysml (mapper/unsupported-keyword `allocation`, error, exit 2 degraded))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:allocation-keywords#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:allocation-keywords#1",
+     "clause": "SysML v2 Part 1 7.15.2",
+     "construct": "allocation def and allocation usage: the declared form of an allocation with its own ends."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-allocdef.sysml",
+     "href": "probes/cov-if-allocdef.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:allocation-other-kinds",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Allocation between elements of other kinds",
+   "source": "SysML v2 Part 1 7.15.1",
+   "note": "read by the trace report; only flow/function/node pairs have a judging rule, and the clause prescribes none for other kinds, so the silence is not a wrong answer",
+   "state": "partial",
+   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-if-allocation.sysml (an attribute allocated to an action, an element to itself: loads clean))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:allocation-other-kinds#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:allocation-other-kinds#1",
+     "clause": "SysML v2 Part 1 7.15.1",
+     "construct": "An allocation may relate any two elements; no kind is prescribed by the clause."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-allocation.sysml",
+     "href": "probes/cov-if-allocation.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:usage-definition-kind",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Usage typed by a definition of the wrong kind",
+   "source": "SysML v2 Part 1 7.14.2",
+   "note": "SILENT PASS: only a port is checked against the kind of its type",
+   "state": "partial",
+   "evidence": "partial (test/unit/validation.interfaces.test.ts 'port-typing: a port typed by an item definition (\u00a77.12.2)'; probe scripts/todo-dashboard/probes/cov-if-typing-kind.sysml (an interface usage typed by a connection definition, a connection typed by a part definition, a flow typed by an item definition: only end conformance is reported, never the kind))",
+   "weight": 0,
+   "clause_ids": [
+    "IF:usage-definition-kind#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:usage-definition-kind#1",
+     "clause": "SysML v2 Part 1 7.14.2",
+     "construct": "An interface usage must only be defined by interface definitions; likewise a flow usage by flow definitions (7.16.2) and a connection usage by connection definitions (7.13.2)."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-typing-kind.sysml",
+     "href": "probes/cov-if-typing-kind.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "IF:connector-end-multiplicity",
+   "area": "Interfaces",
+   "kind": "IF",
+   "name": "Connector end multiplicity",
+   "source": "SysML v2 Part 1 7.13.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD5 connector-end-multiplicity'; 'flags an end multiplicity above the connected part')",
+   "weight": 0,
+   "clause_ids": [
+    "IF:connector-end-multiplicity#1"
+   ],
+   "clauses": [
+    {
+     "id": "IF:connector-end-multiplicity#1",
+     "clause": "SysML v2 Part 1 7.13.2",
+     "construct": "Constraining multiplicities may be declared on connection ends, within what the connected feature admits."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:part-usage-definition",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Part definition and part usage (names and containment)",
+   "source": "SysML v2 Part 1 7.11.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'negative: two siblings with the same name are flagged, and a name a refused clause swallowed is none'; probe scripts/todo-dashboard/probes/cov-bd-duplicate.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:part-usage-definition#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:part-usage-definition#1",
+     "clause": "SysML v2 Part 1 7.11.2",
+     "construct": "A part definition and the part usages it owns; names within one owner are distinct."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-duplicate.sysml",
+     "href": "probes/cov-bd-duplicate.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:usage-typing-kind",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Usage typed by a definition of another kind",
+   "source": "SysML v2 Part 1 7.8.2",
+   "note": "SILENT PASS: only a typing target that is no type at all is flagged",
+   "state": "partial",
+   "evidence": "partial (test/unit/validation.rules.test.ts 'rule 12 \u2014 feature-typing-non-type' (a target that is no type); probe scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (a part typed by an attribute definition, an attribute typed by a part definition, an item typed by an action definition: no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:usage-typing-kind#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:usage-typing-kind#1",
+     "clause": "SysML v2 Part 1 7.8.2",
+     "construct": "An attribute usage may only be defined by attribute definitions or data types; the same line holds for each usage kind."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml",
+     "href": "probes/cov-bd-typing-kind.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:attribute-value-typing",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Attribute value against its type",
+   "source": "SysML v2 Part 1 7.7.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.conformance.test.ts 'flags a non-integer value on an Integer feature as mismatch'; probe scripts/todo-dashboard/probes/cov-bd-value.sysml (value-type-mismatch on a string for an Integer and on 3 for a Boolean))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:attribute-value-typing#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:attribute-value-typing#1",
+     "clause": "SysML v2 Part 1 7.7.1",
+     "construct": "The value of an attribute usage conforms to the type of the attribute."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.conformance.test.ts",
+     "href": "../../test/unit/semantics.conformance.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-value.sysml",
+     "href": "probes/cov-bd-value.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:reference-usage",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Reference usage (`ref`) and its subsetting",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD3 subset-type-conformance: flags a subsetter whose type does not specialise the subsetted type'; probe scripts/todo-dashboard/probes/cov-bd-ref-usage.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:reference-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:reference-usage#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A reference usage; a subsetting ref usage takes its type from a type that specialises the subsetted one."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-ref-usage.sysml",
+     "href": "probes/cov-bd-ref-usage.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:multiplicity",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Multiplicity bounds",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'flags lower above upper, a subset above its superset, a widening redefinition'; probe scripts/todo-dashboard/probes/cov-bd-multiplicity.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:multiplicity#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:multiplicity#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A multiplicity gives a lower and an upper bound; the lower bound is not above the upper."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-multiplicity.sysml",
+     "href": "probes/cov-bd-multiplicity.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:specialization-cycle",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Specialisation without a cycle",
+   "source": "SysML v2 Part 1 7.6.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'rule 10b \u2014 specialization-cycle (finding H8)'; probe scripts/todo-dashboard/probes/cov-bd-cycles.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:specialization-cycle#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:specialization-cycle#1",
+     "clause": "SysML v2 Part 1 7.6.2",
+     "construct": "A definition may not specialise itself, directly or through its generals."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-cycles.sysml",
+     "href": "probes/cov-bd-cycles.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:specialization-kind",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Specialisation along one line of the hierarchy",
+   "source": "SysML v2 Part 1 7.6.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD9 specialization-kind-incompatible: flags item def :> attribute def, part def :> port def, enum :> enum')",
+   "weight": 0,
+   "clause_ids": [
+    "BD:specialization-kind#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:specialization-kind#1",
+     "clause": "SysML v2 Part 1 7.6.2",
+     "construct": "A definition specialises definitions of its own kind (item def :> attribute def is not allowed)."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:subsetting",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Subsetting (`:>` between usages)",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD3 subset-type-conformance: flags a subsetter whose type does not specialise the subsetted type'; probe scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml (a subset above its superset))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:subsetting#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:subsetting#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A subsetting usage is a subset of the subsetted one: type and multiplicity do not exceed it."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml",
+     "href": "probes/cov-bd-redef-mult.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:redefinition",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Redefinition (`:>>`)",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'negative: a redefinition with a missing target is flagged'; probe scripts/todo-dashboard/probes/cov-bd-duplicate.sysml (a redefinition of nothing))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:redefinition#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:redefinition#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A redefinition names a feature the owner inherits."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-duplicate.sysml",
+     "href": "probes/cov-bd-duplicate.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:redefinition-multiplicity",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Redefinition narrowing the multiplicity",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'flags lower above upper, a subset above its superset, a widening redefinition'; probe scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:redefinition-multiplicity#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:redefinition-multiplicity#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A redefinition may narrow, never widen, the redefined multiplicity."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml",
+     "href": "probes/cov-bd-redef-mult.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:feature-value-multiplicity",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Feature value against the multiplicity",
+   "source": "SysML v2 Part 1 7.13.4",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD8 value-multiplicity-mismatch: flags a list over a [1], and a literal below the lower bound'; probe scripts/todo-dashboard/probes/cov-bd-value.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:feature-value-multiplicity#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:feature-value-multiplicity#1",
+     "clause": "SysML v2 Part 1 7.13.4",
+     "construct": "A value gives as many values as the multiplicity of the feature admits."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-value.sysml",
+     "href": "probes/cov-bd-value.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:value-contradiction",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Value bound with `=` redefined by a different value",
+   "source": "SysML v2 Part 1 7.13.4",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'rule 15 \u2014 constraint-violation'; probe scripts/todo-dashboard/probes/cov-bd-readonly-derived.sysml (constraint-violation warning))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:value-contradiction#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:value-contradiction#1",
+     "clause": "SysML v2 Part 1 7.13.4",
+     "construct": "A bound value is fixed; a redefinition giving another value contradicts it."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-readonly-derived.sysml",
+     "href": "probes/cov-bd-readonly-derived.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:enumeration",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Enumeration definition and value",
+   "source": "SysML v2 Part 1 7.8.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD7 enum-value-not-member: flags a literal the enum lacks, another enum literal, a number'; probe scripts/todo-dashboard/probes/cov-bd-enum.sysml)",
+   "weight": 0,
+   "clause_ids": [
+    "BD:enumeration#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:enumeration#1",
+     "clause": "SysML v2 Part 1 7.8.2",
+     "construct": "An enumerated attribute takes one of the literals of its enumeration definition."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-enum.sysml",
+     "href": "probes/cov-bd-enum.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:quantity-units",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Quantity values and units",
+   "source": "SysML v2 Part 1 7.7.1",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'rule 16 \u2014 unknown-unit'; 'rule 17 \u2014 derived-dimension-mismatch'; probe scripts/todo-dashboard/probes/cov-bd-units.sysml (dimension mismatch and two unknown units))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:quantity-units#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:quantity-units#1",
+     "clause": "SysML v2 Part 1 7.7.1",
+     "construct": "A quantity attribute carries a unit of its dimension."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-units.sysml",
+     "href": "probes/cov-bd-units.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:ordered-nonunique",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Ordered and nonunique features",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "SILENT PASS: the modifiers parse and a nonunique list reads; a repeated value for a unique feature is not flagged",
+   "state": "partial",
+   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-bd-ordered.sysml (a unique [2] feature given the repeated list (1.0, 1.0): no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:ordered-nonunique#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:ordered-nonunique#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "A feature is unique unless declared nonunique; a unique feature holds no repeated value."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-ordered.sysml",
+     "href": "probes/cov-bd-ordered.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:abstract",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Abstract definition and usage",
+   "source": "SysML v2 Part 1 7.6.3",
+   "note": "probe scripts/todo-dashboard/probes/cov-bd-abstract.sysml (loads clean, nothing reported); the clause forbids no usage of an abstract definition, so the silence is not a wrong answer; no test pins the reading",
+   "state": "unmeasured",
+   "evidence": "",
+   "weight": 0,
+   "clause_ids": [
+    "BD:abstract#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:abstract#1",
+     "clause": "SysML v2 Part 1 7.6.3",
+     "construct": "An abstract definition is not instantiated directly; abstract usages are placeholders."
+    }
+   ],
+   "evidence_links": [],
+   "weight_used": null,
+   "weight_source": "unmeasured"
+  },
+  {
+   "id": "BD:individual",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Individual definition",
+   "source": "SysML v2 Part 1 7.9.4",
+   "note": "probe scripts/todo-dashboard/probes/cov-bd-individual.sysml (loads clean, nothing reported); a plain usage of an individual definition is legal, so the silence is not a wrong answer",
+   "state": "unmeasured",
+   "evidence": "",
+   "weight": 0,
+   "clause_ids": [
+    "BD:individual#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:individual#1",
+     "clause": "SysML v2 Part 1 7.9.4",
+     "construct": "An individual definition has a single individual; an individual usage names it."
+    }
+   ],
+   "evidence_links": [],
+   "weight_used": null,
+   "weight_source": "unmeasured"
+  },
+  {
+   "id": "BD:time-slice-snapshot",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Time slices and snapshots",
+   "source": "SysML v2 Part 1 7.9.3",
+   "note": "probe scripts/todo-dashboard/probes/cov-bd-occurrence.sysml (loads clean, nothing reported); read as parts; no rule on their time semantics",
+   "state": "unmeasured",
+   "evidence": "",
+   "weight": 0,
+   "clause_ids": [
+    "BD:time-slice-snapshot#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:time-slice-snapshot#1",
+     "clause": "SysML v2 Part 1 7.9.3",
+     "construct": "timeslice and snapshot usages inside an individual."
+    }
+   ],
+   "evidence_links": [],
+   "weight_used": null,
+   "weight_source": "unmeasured"
+  },
+  {
+   "id": "SM:state-definition-usage",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "State definition and state usage",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.mc.reach.test.ts 'walks the machine to exhaustion: 4 of 4 states reachable, 0 dead transitions'; probe scripts/todo-dashboard/probes/cov-sm-nondet.sysml (an unreachable state is named))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:state-definition-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:state-definition-usage#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "States and the exclusive substates they own; the machine is walked from its initial state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.mc.reach.test.ts",
+     "href": "../../test/unit/semantics.mc.reach.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-nondet.sysml",
+     "href": "probes/cov-sm-nondet.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:entry-do-exit",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Entry, do and exit actions",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "assign and reference actions run; `do send` is refused; the at-most-one rule is not a load diagnostic",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.state-effects.test.ts 'a step: exit s (x*2), the effect (+5), entry t (x*3), do t (+1)'; '`send` stays refused'; probe scripts/todo-dashboard/probes/cov-sm-two-entries.sysml (a second entry succession: no load diagnostic, the walk refuses with edge-not-walked))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:entry-do-exit#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:entry-do-exit#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "At most one entry, one do and one exit action per state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.state-effects.test.ts",
+     "href": "../../test/unit/semantics.state-effects.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-two-entries.sysml",
+     "href": "probes/cov-sm-two-entries.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:transition-usage",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Transition usage",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.mc.reach.test.ts 'reports the nondeterministic choice at `autonomous`, with no invented trigger label'; test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on')",
+   "weight": 0,
+   "clause_ids": [
+    "SM:transition-usage#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:transition-usage#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "A transition from a source state to a target state, with an optional trigger, guard and effect."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.mc.reach.test.ts",
+     "href": "../../test/unit/semantics.mc.reach.test.ts"
+    },
+    {
+     "path": "test/unit/text.target-transition.test.ts",
+     "href": "../../test/unit/text.target-transition.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:accept-trigger",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Accept trigger (event, via a port)",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "SILENT PASS: an accepted name or port that resolves to nothing is read as an event label instead of reported",
+   "state": "partial",
+   "evidence": "partial (test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on'; probe scripts/todo-dashboard/probes/cov-sm-accept-type.sysml (accept of an undeclared type, accept via an unresolved port: no diagnostic, 2 of 2 transitions fired))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:accept-trigger#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:accept-trigger#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "accept names the payload type received, optionally via a port."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/text.target-transition.test.ts",
+     "href": "../../test/unit/text.target-transition.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-accept-type.sysml",
+     "href": "probes/cov-sm-accept-type.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:time-trigger-after",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Time trigger `accept after`",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "a discrete tick clock; no real time is claimed",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.mc.after.test.ts 'the machine is walked to exhaustion, the dwell edge fires, and the timing is stated'; 'a duration that is not a positive whole number keeps the old reading: no liveness verdict, interpreter refuses')",
+   "weight": 0,
+   "clause_ids": [
+    "SM:time-trigger-after#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:time-trigger-after#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "accept after <duration> fires once the duration has passed in the state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.mc.after.test.ts",
+     "href": "../../test/unit/semantics.mc.after.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:time-trigger-at-when",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Triggers `accept at` and `accept when`",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "",
+   "state": "refused",
+   "evidence": "refused (probe scripts/todo-dashboard/probes/cov-sm-at-when.sysml (mapper/accept-delay-unread: a time trigger is written `accept after <duration>`; the machine is not explored))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:time-trigger-at-when#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:time-trigger-at-when#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "An absolute-time trigger (at) and a change trigger (when)."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-at-when.sysml",
+     "href": "probes/cov-sm-at-when.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:guard",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Transition guard",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "SILENT PASS: a guard that is not Boolean, or names a feature that does not exist, is read as never taken and the result is stated as a dead transition",
+   "state": "partial",
+   "evidence": "partial (test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: no load diagnostic; reach reports the transitions dead and the targets unreachable))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:guard#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:guard#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "A guard is a Boolean expression over the state and its owner; the transition fires only where it is true."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/text.state-forms.test.ts",
+     "href": "../../test/unit/text.state-forms.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml",
+     "href": "probes/cov-sm-nonbool-guard.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:transition-effect",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Transition effect",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "`do send` as an effect is refused with a reason",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.state-effects.test.ts '`do action eff`, guards, delays and `state off; accept E then on;` still read'; '`send` stays refused'; test/unit/text.spec-7-18.test.ts 'OnOff4: the guard written BEFORE the accepter is read the same; the typed effect is kept; the `do send` transition is refused')",
+   "weight": 0,
+   "clause_ids": [
+    "SM:transition-effect#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:transition-effect#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "A transition may carry an effect action: assign, send, or a referenced action."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.state-effects.test.ts",
+     "href": "../../test/unit/semantics.state-effects.test.ts"
+    },
+    {
+     "path": "test/unit/text.spec-7-18.test.ts",
+     "href": "../../test/unit/text.spec-7-18.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:parallel-state",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Parallel state and its regions",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.parallel-root.test.ts 'reach decides it: every state of every region reachable, none dead, exhaustive'; test/unit/validation.rules.test.ts 'validation \u2014 transition-in-parallel-state (the 29th rule)'; probe scripts/todo-dashboard/probes/cov-sm-cross-region.sysml (error plus the walk refused))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:parallel-state#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:parallel-state#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "No transitions are allowed between the concurrent states nested in a parallel state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.parallel-root.test.ts",
+     "href": "../../test/unit/semantics.parallel-root.test.ts"
+    },
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-cross-region.sysml",
+     "href": "probes/cov-sm-cross-region.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:composite-state",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Composite (nested) state and completion",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.composite-completion.test.ts 'a final substate lets the composite complete'; probe scripts/todo-dashboard/probes/cov-sm-composite.sysml (a transition out of and into a nested state, 3 of 3 fired))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:composite-state#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:composite-state#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "A state may contain substates; a completion out of a composite state waits for its final substate."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.composite-completion.test.ts",
+     "href": "../../test/unit/semantics.composite-completion.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-composite.sysml",
+     "href": "probes/cov-sm-composite.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:exhibit-state",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Exhibit state usage",
+   "source": "SysML v2 Part 1 7.18.4",
+   "note": "SILENT PASS: the kind of the type behind an exhibit state is not checked",
+   "state": "partial",
+   "evidence": "partial (test/unit/semantics.parallel-root.test.ts 'exhibit state m parallel { \u2026 } is performed and explored the same way'; probe scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml (an exhibit state typed by a part definition: no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:exhibit-state#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:exhibit-state#1",
+     "clause": "SysML v2 Part 1 7.18.4",
+     "construct": "An exhibit state usage is a state usage whose exhibited state is a state."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.parallel-root.test.ts",
+     "href": "../../test/unit/semantics.parallel-root.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml",
+     "href": "probes/cov-sm-exhibit-nonstate.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:state-specialization",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "State definition specialisation",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "a redefined state of the specialising machine is an inconclusive row, not silence",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.mc.refine.test.ts 'a re-targeted transition fails with a witness that replays on the general machine'; probe scripts/todo-dashboard/probes/cov-sm-state-spec.sysml (check-behaviour --conformance: PASS))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:state-specialization#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:state-specialization#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "A state definition can be specialised and a state usage subsetted or redefined."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/semantics.mc.refine.test.ts",
+     "href": "../../test/unit/semantics.mc.refine.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-state-spec.sysml",
+     "href": "probes/cov-sm-state-spec.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:initial-state",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Initial state (entry succession)",
+   "source": "SysML v2 Part 1 7.18.2",
+   "note": "SILENT PASS (reading, spec silent on a default): a machine with no entry succession starts at its first state without saying so",
+   "state": "partial",
+   "evidence": "partial (test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: the first state is taken as initial with no diagnostic))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:initial-state#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:initial-state#1",
+     "clause": "SysML v2 Part 1 7.18.2",
+     "construct": "The initial state is the target of a succession from the entry action."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/text.state-forms.test.ts",
+     "href": "../../test/unit/text.state-forms.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-no-entry.sysml",
+     "href": "probes/cov-sm-no-entry.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "SM:transition-target-resolution",
+   "area": "State machines",
+   "kind": "SM",
+   "name": "Transition ends resolve",
+   "source": "SysML v2 Part 1 7.18.3",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (probe scripts/todo-dashboard/probes/cov-sm-unresolved.sysml (ref/unresolved-transition-end warning; the walk is withheld, not a verdict))",
+   "weight": 0,
+   "clause_ids": [
+    "SM:transition-target-resolution#1"
+   ],
+   "clauses": [
+    {
+     "id": "SM:transition-target-resolution#1",
+     "clause": "SysML v2 Part 1 7.18.3",
+     "construct": "The source and the target of a transition are states of the machine."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-unresolved.sysml",
+     "href": "probes/cov-sm-unresolved.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
    "id": "CON:ground",
    "area": "Constraints & parametrics",
    "kind": "CON",
@@ -2549,20 +4715,20 @@
   }
  ],
  "metrics": {
-  "rows": 87,
-  "measured": 57,
-  "unmeasured": 30,
-  "construct_weighted": 73.5,
-  "construct_equal": 49.1,
-  "construct_covered_rows": 28,
-  "construct_measured_rows": 57,
-  "construct_weighted_num": 2878,
-  "construct_weighted_den": 3918,
+  "rows": 155,
+  "measured": 121,
+  "unmeasured": 34,
+  "construct_weighted": 73.4,
+  "construct_equal": 59.5,
+  "construct_covered_rows": 72,
+  "construct_measured_rows": 121,
+  "construct_weighted_num": 2922,
+  "construct_weighted_den": 3982,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
   "decision_weighted_num": 1198,
   "decision_weighted_den": 1373,
-  "construct_coverage": 73.5,
+  "construct_coverage": 73.4,
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
@@ -2579,16 +4745,24 @@
   "false_unattributed": 0,
   "false_by_area": {
    "API & services": 0,
+   "Block diagrams (structure)": 0,
    "Constraints & parametrics": 7,
    "Graphical notation": 0,
+   "Interfaces": 0,
    "KerML kernel": 0,
-   "Textual notation": 0
+   "State machines": 0,
+   "Textual notation": 0,
+   "Variability": 0
   },
   "false_by_area_tier": {
    "KerML kernel": 0,
    "Textual notation": 0,
    "Graphical notation": 0,
    "API & services": 0,
+   "Variability": 0,
+   "Interfaces": 0,
+   "Block diagrams (structure)": 0,
+   "State machines": 0,
    "Constraints & parametrics": 0
   },
   "false_by_area_register": {

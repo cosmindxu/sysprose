@@ -339,7 +339,8 @@ def apply_false_counts(rows):
 # the class register's counted worklist rows; API and GRAPH rows have no corpus or
 # generator count, so they carry the floor of 1, the same weight as equal-weight.
 WEIGHT_SOURCE = {'TXT': 'corpus usage', 'CON': 'counted rows', 'API': 'equal',
-                 'GRAPH': 'equal', 'KERML': 'equal'}
+                 'GRAPH': 'equal', 'KERML': 'equal', 'VAR': 'equal', 'IF': 'equal',
+                 'BD': 'equal', 'SM': 'equal'}
 
 
 def weight_of(row):
@@ -445,6 +446,10 @@ def build_universe():
                               'an E2E spec asserts its panel (test/e2e/), and each cites a SysML v2 Part 1 '
                               'Standard View Definition (9.2.20) and/or a graphical clause (8.2.3) where '
                               'one exists',
+        'Variability': 'one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, partial where a shape is refused as not read',
+        'Interfaces': 'ports, connections, bindings, successions, interfaces, flows and allocations (7.12 to 7.16); each partial row names the shape no command reports, and TODO.md lists those silent passes',
+        'Block diagrams (structure)': 'the structural constructs the validation rules read (parts, attributes, items, references, multiplicity, specialisation, subsetting, redefinition, values, enumerations, units); the three unmeasured rows loaded a legal probe clean and have no test',
+        'State machines': 'states, transitions, triggers, guards, effects, parallel and composite states, exhibit and specialisation (7.18); refused shapes (`accept at`, `accept when`, `do send`) say so, and the silent shapes are listed in TODO.md',
         'API & services': 'the service groups are decided where the API conformance tests assert '
                           'their contracts (CONFORMANCE §3); the "Other" group\'s POST /transform '
                           'and /validate are not shipped here and have no clause in the API and Services '
@@ -462,6 +467,7 @@ def build_universe():
             'rows': rows}
     measure_txt(rows)
     measure_known(rows)
+    measure_matrix(rows)
     apply_evidence_links(rows)
     apply_weights(rows)
     data['meta']['false'] = apply_false_counts(rows)
@@ -659,6 +665,249 @@ def measure_known(rows):
     unmeasured = [r['id'] for r in rows if r['kind'] in ('API', 'GRAPH') and r['state'] == 'unmeasured']
     if unmeasured:
         print(f'coverage: no asserting test yet, left unmeasured: {unmeasured}')
+
+
+# Rows of the four focus areas (Variability, Interfaces, Block diagrams, State machines), keyed by row id.
+# One entry per construct: its state and the evidence it rests on. `decided` names a test (file and title)
+# that shows the construct read AND a wrong model answered with a finding; `partial` names the shapes that are
+# refused, undecided or silent; `refused` cites the refusal text; `unmeasured` cites the probe that loaded clean
+# and found no wrong answer to give. A `SILENT PASS` in a note is a probe model that is wrong for that construct
+# and that no command says anything about; none is fixed here (TODO.md lists them). Evidence is checked by
+# apply_evidence_links, so a renamed test or probe fails the build.
+MATRIX = {
+    'VAR:variation-definition': ('decided',
+        "test/unit/semantics.variability.test.ts 'extracts points, nesting and the variation-definition variants'; test/unit/validation.variability.test.ts 'a variation specializing a variation'",
+        'the family report enumerates the variants; a variation specialising a variation is a validation error'),
+    'VAR:variation-usage': ('decided',
+        "test/unit/semantics.variability.test.ts 'family: 3 valid of 6 structural, nothing core or dead, sunroof left out'; probe scripts/todo-dashboard/probes/cov-var-item.sysml (VIOLATED configuration, dead variant, exit 1)",
+        ''),
+    'VAR:variant-usage': ('decided',
+        "test/unit/semantics.variability.test.ts 'a name that is no variant, or a variant of another point, is invalid'",
+        ''),
+    'VAR:variant-placement': ('decided',
+        "test/unit/validation.variability.test.ts 'variant outside a variation'; 'a member of a variation that is not a variant'; probe scripts/todo-dashboard/probes/cov-var-misplaced.sysml (two errors)",
+        ''),
+    'VAR:variant-reference-form': ('decided',
+        "test/unit/semantics.variability.test.ts 'a variant reference form takes the referenced name'; test/unit/text.variability.test.ts 'relates the variant to the declared usage by reference subsetting'",
+        ''),
+    'VAR:nested-variation-points': ('decided',
+        "test/unit/semantics.variability.test.ts 'a selection under an unselected variant is invalid (P3)'; probe scripts/todo-dashboard/probes/cov-var-nested.sysml (inactive selection INVALID)",
+        ''),
+    'VAR:variation-multiplicity': ('refused',
+        "test/unit/semantics.variability.test.ts 'refuses a point with a multiplicity that allows several variants'; probe scripts/todo-dashboard/probes/cov-var-multiplicity.sysml (verification/variability-owner-not-read, exit 2)",
+        'only none, [1] and [0..1] are read; the refusal names the point and the multiplicity'),
+    'VAR:configuration-selection': ('decided',
+        "test/unit/semantics.variability.test.ts '4Cyl + automatic is VIOLATED'; '4Cyl alone is PARTIAL, completes, forced manual'",
+        ''),
+    'VAR:selection-constraint': ('partial',
+        "test/unit/semantics.variability.test.ts 'constraint over the chosen variant: one configuration holds, one violates, the family is VIOLATED'; probe scripts/todo-dashboard/probes/cov-var-activity.sysml (constraint NOT READ, exit 2)",
+        'read where a body compares a point with one of its variants; every other shape is reported "NOT READ" with the operand named, and the family count becomes an upper bound'),
+    'VAR:variation-keyword-fences': ('decided',
+        "test/unit/validation.variability.test.ts 'abstract with variation (p1) is flagged; variation alone and abstract alone are silent'; 'a keyword on an enumeration (p5) is flagged; a plain enum def is silent'; probe scripts/todo-dashboard/probes/cov-var-abstract-enum.sysml",
+        ''),
+    'VAR:variation-point-kinds': ('partial',
+        'probe scripts/todo-dashboard/probes/cov-var-item.sysml and scripts/todo-dashboard/probes/cov-var-port.sysml (a violated selection is found); probe scripts/todo-dashboard/probes/cov-var-activity.sysml (action point: constraint NOT READ); probe scripts/todo-dashboard/probes/cov-var-requirement.sysml (requirement point enumerated, no constraint to decide)',
+        'attribute, item and port points are decided; an action point is enumerated but a constraint over it is refused as not read'),
+    'VAR:variation-state': ('partial',
+        "test/unit/semantics.variability.test.ts 'a variation state: a state reached only through one variant is unreachable where the other is chosen'; probe scripts/todo-dashboard/probes/cov-var-state.sysml (variant that is a state: behaviour analysed on the superset only, exit 0)",
+        'reachability is per configuration where a variant adds members; a variant that is itself the state is stated as superset-only'),
+    'VAR:variant-connection-typing': ('decided',
+        "test/unit/semantics.variability.test.ts 'a variant retyping a port to an incompatible type breaks the connection in that configuration only'; probe scripts/todo-dashboard/probes/cov-var-conn.sysml (CONNECTION BROKEN, exit 1)",
+        ''),
+    'VAR:variant-value-redefinition': ('decided',
+        "test/unit/semantics.icd.test.ts 'reads the selected variant\\'s capacity: refuted only where the slow variant holds 5 < 8'",
+        ''),
+    'VAR:variation-requirement-satisfy': ('decided',
+        "test/unit/semantics.variability.test.ts 'a requirement satisfied through the point is decided per configuration'",
+        ''),
+    'IF:port-definition-usage': ('decided',
+        "test/unit/validation.interfaces.test.ts 'G1: an interface whose related ports are of another port definition'; 'port-typing: a port typed by an item definition (§7.12.2)'",
+        ''),
+    'IF:port-direction': ('decided',
+        "test/unit/validation.rules.test.ts 'rule 5 — port-direction'; test/unit/validation.interfaces.test.ts 'a keyword-less `out x : T;` in a port definition is one of its directed features (§7.12.1)'",
+        ''),
+    'IF:conjugated-port': ('decided',
+        "test/unit/validation.connection.test.ts 'accepts the canonical conjugate pair T ↔ ~T, out → in'; test/unit/validation.interfaces.test.ts 'G2: an interface connected the wrong way round (conjugation disagrees with the end)'; probe scripts/todo-dashboard/probes/cov-if-conjugate.sysml (two unconjugated ends flagged)",
+        ''),
+    'IF:nested-ports': ('decided',
+        "test/unit/validation.connection.test.ts 'flags a nested port missing on the other end, naming the path'",
+        ''),
+    'IF:port-delegation': ('decided',
+        "test/unit/validation.exchange-allocation.test.ts 'a path ending on the delegating port of the enclosing component reaches the inner component (silent)'; 'a wrong far component is still found'; probe scripts/todo-dashboard/probes/cov-if-delegation.sysml (binding-conformance warning)",
+        ''),
+    'IF:connection-binary': ('decided',
+        "test/unit/validation.connection.test.ts 'flags out→out and a type mismatch, on the connector'; probe scripts/todo-dashboard/probes/cov-if-conn-ends.sysml (interface-end-conformance warning)",
+        ''),
+    'IF:connection-nary': ('partial',
+        "test/unit/validation.connection.test.ts 'reports each incompatible pair once, naming both ends' (interface ends); probe scripts/todo-dashboard/probes/cov-if-nary.sysml (a three-end connection joining a part of an unrelated type: no diagnostic)",
+        'SILENT PASS: end typing of an n-ary connection usage is not read; only the binary case and port pairs are'),
+    'IF:binding-connector': ('decided',
+        "test/unit/validation.rules.test.ts 'multiplicity-conformance and binding-conformance (BD2, BD4)'; probe scripts/todo-dashboard/probes/cov-if-binding.sysml (binding-conformance warning)",
+        ''),
+    'IF:succession-usage': ('partial',
+        'test/unit/text.forms-7-18-rest.test.ts (successions are read as step edges); probe scripts/todo-dashboard/probes/cov-if-succession.sysml (a succession between two attributes: no diagnostic)',
+        'SILENT PASS: successions are read as step order in actions and states; the kind of their ends is never checked'),
+    'IF:interface-definition-usage': ('partial',
+        "test/unit/validation.interfaces.test.ts 'G1: an interface whose related ports are of another port definition'; probe scripts/todo-dashboard/probes/cov-if-interface-ends.sysml (interface definition with part ends joining two parts: no diagnostic)",
+        'SILENT PASS: end conformance is judged between ports; ends that are not ports are not flagged'),
+    'IF:interface-protocol': ('partial',
+        'test/unit/semantics.mc.refine.test.ts (check-behaviour --interfaces: unspecified reception, deadlock)',
+        'binary port-to-port connections only; a guard, a dwell, a send in a do action, a parallel state, a port on two connections give no verdict and the reason is printed (check-behaviour --help)'),
+    'IF:flow-payload': ('decided',
+        "test/unit/validation.interfaces.test.ts 'G4: a flow whose payload conforms to neither end feature'",
+        ''),
+    'IF:flow-definition': ('unmeasured',
+        'probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (loads clean, no diagnostic, icd lists no connection)',
+        'no test reads a flow definition; the probe model is legal so the silence is not a wrong answer'),
+    'IF:message': ('decided',
+        'probe scripts/todo-dashboard/probes/cov-if-message.sysml (flow-end-compatibility warning on a message whose payload matches neither end)',
+        ''),
+    'IF:allocation-exchange': ('decided',
+        "test/unit/validation.exchange-allocation.test.ts 'flags a flow put on a link between other components (§20.4)'; 'I1: one allocated and one not gives exactly one finding'",
+        ''),
+    'IF:allocation-function-port': ('decided',
+        "test/unit/validation.exchange-allocation.test.ts 'I2: a port on another component is flagged'; 'I2: wrong direction and wrong item are flagged'",
+        ''),
+    'IF:allocation-path': ('decided',
+        "test/unit/validation.exchange-allocation.test.ts 'flags a gap'; 'flags a branch'; 'flags a cycle'",
+        ''),
+    'IF:allocation-keywords': ('refused',
+        'probe scripts/todo-dashboard/probes/cov-if-allocdef.sysml (mapper/unsupported-keyword `allocation`, error, exit 2 degraded)',
+        'the bare `allocate x to y;` form is read (see IF:allocation-exchange); the `allocation def` and `allocation x : T allocate ...` forms are refused with a named keyword'),
+    'IF:allocation-other-kinds': ('partial',
+        'probe scripts/todo-dashboard/probes/cov-if-allocation.sysml (an attribute allocated to an action, an element to itself: loads clean)',
+        'read by the trace report; only flow/function/node pairs have a judging rule, and the clause prescribes none for other kinds, so the silence is not a wrong answer'),
+    'IF:usage-definition-kind': ('partial',
+        "test/unit/validation.interfaces.test.ts 'port-typing: a port typed by an item definition (§7.12.2)'; probe scripts/todo-dashboard/probes/cov-if-typing-kind.sysml (an interface usage typed by a connection definition, a connection typed by a part definition, a flow typed by an item definition: only end conformance is reported, never the kind)",
+        'SILENT PASS: only a port is checked against the kind of its type'),
+    'IF:connector-end-multiplicity': ('decided',
+        "test/unit/validation.rules.test.ts 'BD5 connector-end-multiplicity'; 'flags an end multiplicity above the connected part'",
+        ''),
+    'BD:part-usage-definition': ('decided',
+        "test/unit/validation.rules.test.ts 'negative: two siblings with the same name are flagged, and a name a refused clause swallowed is none'; probe scripts/todo-dashboard/probes/cov-bd-duplicate.sysml",
+        ''),
+    'BD:usage-typing-kind': ('partial',
+        "test/unit/validation.rules.test.ts 'rule 12 — feature-typing-non-type' (a target that is no type); probe scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (a part typed by an attribute definition, an attribute typed by a part definition, an item typed by an action definition: no diagnostic)",
+        'SILENT PASS: only a typing target that is no type at all is flagged'),
+    'BD:attribute-value-typing': ('decided',
+        "test/unit/semantics.conformance.test.ts 'flags a non-integer value on an Integer feature as mismatch'; probe scripts/todo-dashboard/probes/cov-bd-value.sysml (value-type-mismatch on a string for an Integer and on 3 for a Boolean)",
+        ''),
+    'BD:reference-usage': ('decided',
+        "test/unit/validation.rules.test.ts 'BD3 subset-type-conformance: flags a subsetter whose type does not specialise the subsetted type'; probe scripts/todo-dashboard/probes/cov-bd-ref-usage.sysml",
+        ''),
+    'BD:multiplicity': ('decided',
+        "test/unit/validation.rules.test.ts 'flags lower above upper, a subset above its superset, a widening redefinition'; probe scripts/todo-dashboard/probes/cov-bd-multiplicity.sysml",
+        ''),
+    'BD:specialization-cycle': ('decided',
+        "test/unit/validation.rules.test.ts 'rule 10b — specialization-cycle (finding H8)'; probe scripts/todo-dashboard/probes/cov-bd-cycles.sysml",
+        ''),
+    'BD:specialization-kind': ('decided',
+        "test/unit/validation.rules.test.ts 'BD9 specialization-kind-incompatible: flags item def :> attribute def, part def :> port def, enum :> enum'",
+        ''),
+    'BD:subsetting': ('decided',
+        "test/unit/validation.rules.test.ts 'BD3 subset-type-conformance: flags a subsetter whose type does not specialise the subsetted type'; probe scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml (a subset above its superset)",
+        ''),
+    'BD:redefinition': ('decided',
+        "test/unit/validation.rules.test.ts 'negative: a redefinition with a missing target is flagged'; probe scripts/todo-dashboard/probes/cov-bd-duplicate.sysml (a redefinition of nothing)",
+        ''),
+    'BD:redefinition-multiplicity': ('decided',
+        "test/unit/validation.rules.test.ts 'flags lower above upper, a subset above its superset, a widening redefinition'; probe scripts/todo-dashboard/probes/cov-bd-redef-mult.sysml",
+        ''),
+    'BD:feature-value-multiplicity': ('decided',
+        "test/unit/validation.rules.test.ts 'BD8 value-multiplicity-mismatch: flags a list over a [1], and a literal below the lower bound'; probe scripts/todo-dashboard/probes/cov-bd-value.sysml",
+        ''),
+    'BD:value-contradiction': ('decided',
+        "test/unit/validation.rules.test.ts 'rule 15 — constraint-violation'; probe scripts/todo-dashboard/probes/cov-bd-readonly-derived.sysml (constraint-violation warning)",
+        ''),
+    'BD:enumeration': ('decided',
+        "test/unit/validation.rules.test.ts 'BD7 enum-value-not-member: flags a literal the enum lacks, another enum literal, a number'; probe scripts/todo-dashboard/probes/cov-bd-enum.sysml",
+        ''),
+    'BD:quantity-units': ('decided',
+        "test/unit/validation.rules.test.ts 'rule 16 — unknown-unit'; 'rule 17 — derived-dimension-mismatch'; probe scripts/todo-dashboard/probes/cov-bd-units.sysml (dimension mismatch and two unknown units)",
+        ''),
+    'BD:ordered-nonunique': ('partial',
+        'probe scripts/todo-dashboard/probes/cov-bd-ordered.sysml (a unique [2] feature given the repeated list (1.0, 1.0): no diagnostic)',
+        'SILENT PASS: the modifiers parse and a nonunique list reads; a repeated value for a unique feature is not flagged'),
+    'BD:abstract': ('unmeasured',
+        'probe scripts/todo-dashboard/probes/cov-bd-abstract.sysml (loads clean, nothing reported)',
+        'the clause forbids no usage of an abstract definition, so the silence is not a wrong answer; no test pins the reading'),
+    'BD:individual': ('unmeasured',
+        'probe scripts/todo-dashboard/probes/cov-bd-individual.sysml (loads clean, nothing reported)',
+        'a plain usage of an individual definition is legal, so the silence is not a wrong answer'),
+    'BD:time-slice-snapshot': ('unmeasured',
+        'probe scripts/todo-dashboard/probes/cov-bd-occurrence.sysml (loads clean, nothing reported)',
+        'read as parts; no rule on their time semantics'),
+    'SM:state-definition-usage': ('decided',
+        "test/unit/semantics.mc.reach.test.ts 'walks the machine to exhaustion: 4 of 4 states reachable, 0 dead transitions'; probe scripts/todo-dashboard/probes/cov-sm-nondet.sysml (an unreachable state is named)",
+        ''),
+    'SM:entry-do-exit': ('partial',
+        "test/unit/semantics.state-effects.test.ts 'a step: exit s (x*2), the effect (+5), entry t (x*3), do t (+1)'; '`send` stays refused'; probe scripts/todo-dashboard/probes/cov-sm-two-entries.sysml (a second entry succession: no load diagnostic, the walk refuses with edge-not-walked)",
+        'assign and reference actions run; `do send` is refused; the at-most-one rule is not a load diagnostic'),
+    'SM:transition-usage': ('decided',
+        "test/unit/semantics.mc.reach.test.ts 'reports the nondeterministic choice at `autonomous`, with no invented trigger label'; test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on'",
+        ''),
+    'SM:accept-trigger': ('partial',
+        "test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on'; probe scripts/todo-dashboard/probes/cov-sm-accept-type.sysml (accept of an undeclared type, accept via an unresolved port: no diagnostic, 2 of 2 transitions fired)",
+        'SILENT PASS: an accepted name or port that resolves to nothing is read as an event label instead of reported'),
+    'SM:time-trigger-after': ('decided',
+        "test/unit/semantics.mc.after.test.ts 'the machine is walked to exhaustion, the dwell edge fires, and the timing is stated'; 'a duration that is not a positive whole number keeps the old reading: no liveness verdict, interpreter refuses'",
+        'a discrete tick clock; no real time is claimed'),
+    'SM:time-trigger-at-when': ('refused',
+        'probe scripts/todo-dashboard/probes/cov-sm-at-when.sysml (mapper/accept-delay-unread: a time trigger is written `accept after <duration>`; the machine is not explored)',
+        ''),
+    'SM:guard': ('partial',
+        "test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: no load diagnostic; reach reports the transitions dead and the targets unreachable)",
+        'SILENT PASS: a guard that is not Boolean, or names a feature that does not exist, is read as never taken and the result is stated as a dead transition'),
+    'SM:transition-effect': ('partial',
+        "test/unit/semantics.state-effects.test.ts '`do action eff`, guards, delays and `state off; accept E then on;` still read'; '`send` stays refused'; test/unit/text.spec-7-18.test.ts 'OnOff4: the guard written BEFORE the accepter is read the same; the typed effect is kept; the `do send` transition is refused'",
+        '`do send` as an effect is refused with a reason'),
+    'SM:parallel-state': ('decided',
+        "test/unit/semantics.parallel-root.test.ts 'reach decides it: every state of every region reachable, none dead, exhaustive'; test/unit/validation.rules.test.ts 'validation — transition-in-parallel-state (the 29th rule)'; probe scripts/todo-dashboard/probes/cov-sm-cross-region.sysml (error plus the walk refused)",
+        ''),
+    'SM:composite-state': ('decided',
+        "test/unit/semantics.composite-completion.test.ts 'a final substate lets the composite complete'; probe scripts/todo-dashboard/probes/cov-sm-composite.sysml (a transition out of and into a nested state, 3 of 3 fired)",
+        ''),
+    'SM:exhibit-state': ('partial',
+        "test/unit/semantics.parallel-root.test.ts 'exhibit state m parallel { … } is performed and explored the same way'; probe scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml (an exhibit state typed by a part definition: no diagnostic)",
+        'SILENT PASS: the kind of the type behind an exhibit state is not checked'),
+    'SM:state-specialization': ('decided',
+        "test/unit/semantics.mc.refine.test.ts 'a re-targeted transition fails with a witness that replays on the general machine'; probe scripts/todo-dashboard/probes/cov-sm-state-spec.sysml (check-behaviour --conformance: PASS)",
+        'a redefined state of the specialising machine is an inconclusive row, not silence'),
+    'SM:initial-state': ('partial',
+        "test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: the first state is taken as initial with no diagnostic)",
+        'SILENT PASS (reading, spec silent on a default): a machine with no entry succession starts at its first state without saying so'),
+    'SM:transition-target-resolution': ('decided',
+        'probe scripts/todo-dashboard/probes/cov-sm-unresolved.sysml (ref/unresolved-transition-end warning; the walk is withheld, not a verdict)',
+        ''),
+}
+
+MATRIX_KINDS = ('VAR', 'IF', 'BD', 'SM')
+
+
+def measure_matrix(rows):
+    """Set the states of the four focus areas from MATRIX; every such row must have an entry.
+
+    A stale id or a missing entry is a hard error, so a row cannot sit in these areas with no
+    evidence and no stated reason. An `unmeasured` entry keeps the state and puts its probe
+    sentence in the note, so the row says what was tried.
+    """
+    by_id = {r['id']: r for r in rows}
+    stale = [k for k in MATRIX if k not in by_id]
+    if stale:
+        raise SystemExit(f'coverage.measure_matrix: ids with no row: {sorted(stale)}')
+    missing = [r['id'] for r in rows if r['kind'] in MATRIX_KINDS and r['id'] not in MATRIX]
+    if missing:
+        raise SystemExit(f'coverage.measure_matrix: rows with no MATRIX entry: {missing}')
+    for rid, (state, evidence, note) in MATRIX.items():
+        r = by_id[rid]
+        if state == 'unmeasured':
+            append_note(r, f'{evidence}' + (f'; {note}' if note else ''))
+            continue
+        r['state'], r['evidence'] = state, f'{state} ({evidence})'
+        if note:
+            r['note'] = note
+        elif r['note']:
+            r['note'] = ''
 
 
 # The repo-relative paths a row's evidence can name. The lookbehind keeps a fragment like
