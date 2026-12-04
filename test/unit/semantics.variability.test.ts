@@ -318,6 +318,45 @@ describe('variability — per-configuration connection typing (p12)', () => {
   });
 });
 
+describe('variability — per-configuration flows (var-flows)', () => {
+  const FLOWCAR = (bItem: string, flow = 'flow of Fuel from eng.p.f to ecu.q.f;') => `package P {
+    port def Pw { out item f : Fuel; } port def Qw { in item f : Fuel; }
+    item def Fuel; item def Heat; item def Petrol :> Fuel;
+    part def Eng { port p : Pw; }
+    part def Ecu { port q : Qw; }
+    part def Car {
+      variation part eng : Eng { variant part a : Eng; variant part b : Eng { port :>> p { out item :>> f : ${bItem}; } } }
+      part ecu : Ecu;
+      ${flow}
+    }
+    part c1 : Car { part :>> eng = eng::a; }
+    part c2 : Car { part :>> eng = eng::b; }
+  }`;
+
+  it('a variant retyping the flow end to an unrelated item breaks the flow in that configuration only', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Heat')).model);
+    const o = r.owners[0];
+    expect(o.analysis!.connectionBroken).toHaveLength(1);
+    expect(o.analysis!.connectionBroken[0].kind).toBe('flow');
+    expect(o.analysis!.connectionBroken[0].configuration).toContain('b');
+    expect(o.configurations.find((c) => c.name.endsWith('c2'))!.connectionBroken).toHaveLength(1);
+    expect(o.configurations.find((c) => c.name.endsWith('c1'))!.connectionBroken).toBeUndefined();
+    expect(r.exitCode).toBe(1);
+    expect(variabilityLines(r, 'x').join('\n')).toContain('FLOW BROKEN');
+  });
+
+  it('a variant narrowing the end to a specialisation of the payload leaves every configuration clean', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Petrol')).model);
+    expect(r.owners[0].analysis!.connectionBroken).toEqual([]);
+    expect(r.exitCode).toBe(0);
+  });
+
+  it('a flow whose ends never pass a variation point is not re-read', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Heat', 'flow of Fuel from ecu.q.f to ecu.q.f;')).model);
+    expect(r.owners[0].analysis!.connectionBroken).toEqual([]);
+  });
+});
+
 describe('variability: per-configuration evaluation (V4) and void explanation (V3)', () => {
   const car = (body: string, tail = '') => `package P {
   part def Engine { attribute mass : Real; }

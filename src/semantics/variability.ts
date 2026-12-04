@@ -92,12 +92,12 @@ import { generalizationsOf } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
-import { connectorEndsOf } from './connectors';
-import { asSelected, dimensionOf, readPath, valueOf } from './instance-read';
+import { connectorEndsOf, payloadOf } from './connectors';
+import { asSelected, dimensionOf, featureIn, readPath, valueOf } from './instance-read';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit, type Dimension } from './units';
-import { declaredDefinitions, definitionsConform, mismatchFeatureText, portMismatches } from './port-conformance';
+import { declaredDefinitions, definitionsConform, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
 export const VARIABILITY_CODES = {
@@ -226,6 +226,8 @@ export interface ConnectionBreak {
   configuration: string;
   connector: string;
   why: string;
+  /** `flow` for an item flow whose end the selected variant changes; absent for a connection. */
+  kind?: 'flow';
 }
 
 export type SelectionStatus = 'valid' | 'invalid' | 'not-read';
@@ -818,6 +820,8 @@ function pairBreak(model: Model, a: string, b: string): string | undefined {
   return `${label(a)} : ${nm(da)} and ${label(b)} : ${nm(db)} do not conform (neither port definition specializes the other)`;
 }
 
+type ConnectionBreakBase = { connector: string; why: string; kind?: 'flow' };
+
 /** The connectors of `owner` that are well-typed in the superset but ill-typed under a selection; memoised on the selections the connector ends pass through. */
 function connectionChecker(model: Model, owner: ElementRecord): (sel: Sel) => Array<{ connector: string; why: string }> {
   const connectors = members(model, owner.id)
@@ -838,6 +842,88 @@ function connectionChecker(model: Model, owner: ElementRecord): (sel: Sel) => Ar
       if (under[0] === ends[0] && under[1] === ends[1]) continue;
       const why = pairBreak(model, under[0], under[1]);
       if (why !== undefined) out.push({ connector: model.qualifiedName(c.id) || c.declaredName || c.id, why });
+    }
+    cache.set(key, out);
+    return out;
+  };
+}
+
+/* ───────────────────────── per-configuration item flows ────────────────────── */
+
+const FLOW_KINDS = new Set(['Flow', 'FlowUsage', 'SuccessionFlowUsage']);
+
+const definitionsAgree = (model: Model, defs: ElementRecord[], pdef: ElementRecord): boolean =>
+  defs.some((d) => d.id === pdef.id || generalizationsOf(model, d.id).some((g) => g.id === pdef.id) || generalizationsOf(model, pdef.id).some((g) => g.id === d.id));
+
+/**
+ * The flows of `owner` that hold in the superset but not under a selection (SysML v2 §7.16, KerML §8.3.4.9: a flow
+ * transfers its payload from the source feature to the target feature; each end is the feature the path names, read
+ * in the instance the configuration selects). An end written through a variation point (`flow of F from eng.p.f to
+ * ...`) is re-walked from the chosen variant by the names along the path: a feature the variant does not have is a
+ * flow without that end, and the payload must still conform to the definitions of the feature found. A path that
+ * does not pass a point, or a flow already ill-typed in the superset, is not judged here.
+ */
+function flowChecker(model: Model, owner: ElementRecord): (sel: Sel) => Array<{ connector: string; why: string; kind: 'flow' }> {
+  type End = { role: 'source' | 'target'; names: string[]; point: string; end: string };
+  const chainOf = (end: string): { names: string[]; point: string } | undefined => {
+    const names: string[] = [];
+    let cur = model.get(end);
+    while (cur && cur.ownerId !== null && cur.ownerId !== owner.id) {
+      if (!cur.declaredName) return undefined;
+      names.unshift(cur.declaredName);
+      cur = model.get(cur.ownerId);
+    }
+    if (!cur || cur.ownerId !== owner.id || !cur.declaredName || names.length === 0) return undefined;
+    return { names, point: cur.id };
+  };
+  const flows = model.children(owner.id)
+    .filter((c) => FLOW_KINDS.has(c.eClass) && c.attrs.isLibrary !== true && c.source?.length === 1 && c.target?.length === 1)
+    .map((c) => {
+      const ends: End[] = [];
+      for (const [role, id] of [['source', c.source![0]], ['target', c.target![0]]] as const) {
+        const ch = chainOf(id);
+        if (ch !== undefined) ends.push({ role, names: ch.names, point: ch.point, end: id });
+      }
+      const payload = payloadOf(c);
+      const pdef = payload === undefined ? undefined : payloadDefinition(model, c.id, payload);
+      return { c, ends, pdef };
+    })
+    .filter((x) => x.ends.length > 0);
+  const relevant = [...new Set(flows.flatMap((x) => x.ends.map((e) => e.point)))];
+  const cache = new Map<string, Array<{ connector: string; why: string; kind: 'flow' }>>();
+  return (sel) => {
+    if (flows.length === 0) return [];
+    const key = relevant.map((id) => sel.get(id) ?? '-').join('|');
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const out: Array<{ connector: string; why: string; kind: 'flow' }> = [];
+    for (const { c, ends, pdef } of flows) {
+      for (const e of ends) {
+        const vkey = sel.get(e.point);
+        if (!vkey) continue;
+        let cur = model.get(vkey.slice(vkey.indexOf('/') + 1));
+        if (cur === undefined) continue;
+        let missing: string | undefined;
+        for (const n of e.names) {
+          const f = featureIn(model, cur, n);
+          if (f === undefined) {
+            missing = n;
+            break;
+          }
+          cur = f;
+        }
+        const label = c.declaredName ? model.qualifiedName(c.id) || c.declaredName : `carrying ${payloadOf(c) ?? 'its payload'}`;
+        const path = `${model.get(e.point)?.declaredName ?? '?'}.${e.names.join('.')}`;
+        if (missing !== undefined) {
+          out.push({ kind: 'flow', connector: label, why: `its ${e.role} ${path}: the selected variant ${model.qualifiedName(cur.id) || cur.declaredName || cur.id} has no feature \`${missing}\`, so the flow has no ${e.role} there (SysML v2 §7.16)` });
+          continue;
+        }
+        const defs = declaredDefinitions(model, cur.id);
+        const was = declaredDefinitions(model, e.end);
+        if (pdef !== undefined && defs.length > 0 && !definitionsAgree(model, defs, pdef) && (was.length === 0 || definitionsAgree(model, was, pdef))) {
+          out.push({ kind: 'flow', connector: label, why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? d.id).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
+        }
+      }
     }
     cache.set(key, out);
     return out;
@@ -940,7 +1026,7 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
   return { rows, chosen };
 }
 
-function configurations(model: Model, owner: ElementRecord, f: Formula, diags: VariabilityDiagnostic[], breaksOf: (sel: Sel) => Array<{ connector: string; why: string }>, completeOut: Map<string, { name: string; sel: Sel }>): ConfigurationReport[] {
+function configurations(model: Model, owner: ElementRecord, f: Formula, diags: VariabilityDiagnostic[], breaksOf: (sel: Sel) => ConnectionBreakBase[], completeOut: Map<string, { name: string; sel: Sel }>): ConfigurationReport[] {
   const out: ConfigurationReport[] = [];
   const cfgs = model
     .all()
@@ -1024,7 +1110,7 @@ function configurations(model: Model, owner: ElementRecord, f: Formula, diags: V
         const broken = breaksOf(sel);
         if (broken.length > 0) {
           rep.connectionBroken = broken.map((b) => ({ configuration: name, ...b }));
-          for (const b of rep.connectionBroken) diags.push({ code: VARIABILITY_CODES.connectionBroken, severity: 'error', message: `${name}: the connection ${b.connector} breaks under ${selText(f.points, sel).join(', ')} — ${b.why}`, elementId: cfg.id });
+          for (const b of rep.connectionBroken) diags.push({ code: VARIABILITY_CODES.connectionBroken, severity: 'error', message: `${name}: the ${b.kind ?? 'connection'} ${b.connector} breaks under ${selText(f.points, sel).join(', ')} — ${b.why}`, elementId: cfg.id });
         }
         rep.status = f.unread === 0 ? 'holds' : 'holds-over-read-constraints';
       }
@@ -1640,12 +1726,14 @@ export function variabilityReport(model: Model): VariabilityReport {
     if (f.valid === null) cutFamilies.push({ unread: f.unread, variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), points: f.points, read: f.read });
     if (analysis.established) explain(f, analysis);
     redundantOf(f, analysis);
-    const breaksOf = connectionChecker(model, e);
+    const connBreaks = connectionChecker(model, e);
+    const flowBreaks = flowChecker(model, e);
+    const breaksOf = (sel: Sel): ConnectionBreakBase[] => [...connBreaks(sel), ...flowBreaks(sel)];
     if (analysis.established && f.valid !== null) {
       for (const sel of f.valid) {
         for (const b of breaksOf(sel)) analysis.connectionBroken.push({ configuration: selText(f.points, sel).join(', '), ...b });
       }
-      for (const b of analysis.connectionBroken.slice(0, 50)) diagnostics.push({ code: VARIABILITY_CODES.connectionBroken, severity: 'error', message: `${name}: in the configuration ${b.configuration} the connection ${b.connector} breaks — ${b.why}`, elementId: e.id });
+      for (const b of analysis.connectionBroken.slice(0, 50)) diagnostics.push({ code: VARIABILITY_CODES.connectionBroken, severity: 'error', message: `${name}: in the configuration ${b.configuration} the ${b.kind ?? 'connection'} ${b.connector} breaks — ${b.why}`, elementId: e.id });
     }
     if (!analysis.established) {
       diagnostics.push({ code: VARIABILITY_CODES.notEstablished, severity: 'warning', message: `${name}: family analyses not established — ${analysis.reason}`, elementId: e.id });
@@ -2211,7 +2299,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       out.push(`    core variants: ${a.core.join(', ') || 'none'}`, `    dead variants: ${a.dead.join(', ') || 'none'}`, `    false-optional: ${a.falseOptional.join(', ') || 'none'}`);
       if (a.connectionBroken.length > 0) {
         out.push(`    CONNECTION BROKEN in ${a.connectionBroken.length} valid configuration(s) (counted in \`valid\`: that figure answers the constraint question only):`);
-        for (const b of a.connectionBroken.slice(0, 20)) out.push(`      ${b.configuration}: ${b.connector} — ${b.why}`);
+        for (const b of a.connectionBroken.slice(0, 20)) out.push(`      ${b.configuration}: ${b.kind === 'flow' ? 'FLOW BROKEN ' : ''}${b.connector} — ${b.why}`);
       }
       if (a.redundant.length > 0) out.push(`    redundant constraints: ${a.redundant.join(', ')} (removing one leaves the valid configurations unchanged)`);
       if (!a.exact) out.push('    (constraints not read: the count is an upper bound; dead, core and void remain sound)');
@@ -2243,7 +2331,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       if (c.completes !== undefined) out.push(`    completes: ${c.completes ? `yes, e.g. ${c.completion!.join(', ')}` : `NO (${c.blockedBy!.join(', ')})`}`);
       if (c.forced) out.push(`    forced: ${c.forced.join(', ') || 'nothing'}`);
       if (c.violated) out.push(`    violated: ${c.violated.join(', ')}`);
-      for (const b of c.connectionBroken ?? []) out.push(`    CONNECTION BROKEN: ${b.connector} — ${b.why}`);
+      for (const b of c.connectionBroken ?? []) out.push(`    ${b.kind === 'flow' ? 'FLOW' : 'CONNECTION'} BROKEN: ${b.connector} — ${b.why}`);
       if (c.note) out.push(`    ${c.note}`);
     }
   }
