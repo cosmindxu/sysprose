@@ -18,6 +18,8 @@ The dashboard (a claude.ai Artifact, not hosted here) charts how this repo's `TO
 | `standalone.py` | Builds `standalone.html`: the same page, self-contained (datasets embedded, no artifact runtime). |
 | `standalone.html` | The standalone dashboard; open it in any browser or serve it statically. |
 
+The coverage universe also carries one row per construct for Variability, Interfaces, Block diagrams (structure) and State machines (the `VAR:`, `IF:`, `BD:` and `SM:` rows), each decided, partial, refused or unmeasured from a named test or a probe under `probes/` (`cov-*.sysml`), and a probe whose wrong model no command reports is listed in `TODO.md` under "Coverage matrix — silent passes found".
+
 Run from this folder: `python3 refresh.py --force` for the TODO dashboard, and `python3 coverage.py` to regenerate the coverage page. The repo root is found two levels up, so run it inside a full checkout with `main`'s history.
 
 Notes:

@@ -1989,3 +1989,42 @@ and §21.4–21.11.
       that need names, and non-equal trees that are equal by algebra. A send is reachable in a compared step only
       through an inherited state's entry/exit action (the walk refuses a send in a transition effect), where it is
       the same element on both sides, so the sends-differ verdict has no model that reaches it today.
+
+## Coverage matrix — silent passes found (cov-matrix)
+
+The coverage page now carries 68 rows for Variability, Interfaces, Block diagrams (structure) and State
+machines (`scripts/todo-dashboard/coverage-universe-source.json`, evidence in `coverage.py` MATRIX). Each shape
+below is a model that is wrong for its construct, written as a probe under `scripts/todo-dashboard/probes/`;
+`npx tsx scripts/sysprose.ts stats <probe>` prints nothing and exits 0 (and the named analysis command decides
+nothing about the fault). No code was changed in that branch; each is open.
+
+- [ ] **A usage typed by a definition of another kind is accepted** (`cov-bd-typing-kind.sysml`: `part m : Mass`
+      with an attribute definition, `attribute e : Eng` with a part definition, `item r : Run` with an action
+      definition; spec 7.8.2 "an attribute usage may only be defined by attribute definitions or data types").
+      Only a typing target that is no type at all (`feature-typing-non-type`) and a port (`port-typing`) are read.
+- [ ] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
+      (`cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be defined by ..."): only the end
+      conformance of the interface is reported, never that its type is a connection definition.
+- [ ] **A connection with more than two ends is not checked against its end types** (`cov-if-nary.sysml`:
+      `connection t : Tri connect (pa, pb, po)` with `po` of an unrelated type; no diagnostic).
+- [ ] **A succession between non-occurrences is accepted** (`cov-if-succession.sysml`: `first x then y` over two
+      attributes; spec 7.13.5 "the related features of a succession must be occurrence usages").
+- [ ] **An interface definition or usage whose ends are not ports is accepted** (`cov-if-interface-ends.sysml`;
+      spec 7.14.2 "all the end features ... must be port usages").
+- [ ] **`accept` of an undeclared payload type, or `accept ... via` an unresolved port, is read as an event
+      label** (`cov-sm-accept-type.sysml`; `reach` walks it, 2 of 2 transitions fired, no diagnostic).
+- [ ] **A transition guard that is not Boolean, or names a feature that does not exist, is read as never taken**
+      (`cov-sm-nonbool-guard.sysml`: `if 3`, `if nosuch > 1`; no load diagnostic, `reach` states the transitions
+      dead and the targets unreachable).
+- [ ] **An exhibit state usage typed by a part definition is accepted** (`cov-sm-exhibit-nonstate.sysml`; spec
+      7.18.4 "the exhibited state is a state usage").
+- [ ] **A second entry (or do, exit) action in one state is not a load diagnostic** (`cov-sm-two-entries.sysml`;
+      spec 7.18.2 "at most one of each"); only `reach` refuses the machine (`edge-not-walked`).
+- [ ] **A machine with no entry succession starts at its first state without saying so**
+      (`cov-sm-no-entry.sysml`; the spec names no default initial state, so this is a stated reading to confirm).
+- [ ] **A unique feature given a repeated value list is accepted** (`cov-bd-ordered.sysml`: `attribute ys : Real
+      [2] = (1.0, 1.0)`; low confidence, the clause on uniqueness of a value list was not re-read).
+
+Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-delay-unread`),
+`allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a
+multiplicity above one (`verification/variability-owner-not-read`), `do send` as a transition effect.
