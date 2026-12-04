@@ -435,6 +435,33 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(text).toContain('no verdict, 3 connections on the delegating port');
   });
 
+  // if-relay2: a chain of delegating ports (a.o -> sub.p -> sys.q -> b.i).
+  const chainSys = (accept: string, mid = '', trig = 'accept go') => `${partA(trig)} ${partC(accept)}
+  part sys { port q : OutP; part sub { port p : OutP; part a : A; connect a.o to p; } part b : C; ${mid}
+    connect sub.p to q; connect q to b.i; }`;
+
+  it('a chain of two delegating ports: a forced mismatch is found at the two far ends', async () => {
+    const { rep, text } = await runSys(chainSys('accept ping', '', ''), { warn: true });
+    expect(rep.pairs).toHaveLength(1);
+    expect(rep.pairs[0].kind).toBe('incompatible');
+    expect(text).toContain('P::sys::sub::a and P::sys::b');
+    expect(rep.relays.every((r) => r.reason === undefined)).toBe(true);
+  });
+
+  it('a chain of two delegating ports: compatible ends pass, with no unspecified reception', async () => {
+    const { rep, text } = await runSys(chainSys('accept Msg via i', '', ''), { warn: true });
+    expect(rep.pairs[0].kind).toBe('compatible');
+    expect(text).not.toContain('unspecified reception:');
+  });
+
+  it('a chain with a fan-out in the middle stays no verdict, with the reason', async () => {
+    const { rep } = await runSys(chainSys('accept ping', 'part c : C; connect q to c.i;', ''), { warn: true });
+    expect(rep.pairs).toHaveLength(0);
+    expect(rep.relays.length).toBeGreaterThan(0);
+    expect(rep.relays.every((r) => r.reason !== undefined)).toBe(true);
+    expect(rep.relays.some((r) => /3 connections/.test(r.reason!))).toBe(true);
+  });
+
   it('a relay whose far end is a part inside a nested part is followed; a longer path is followed too', async () => {
     const nested = await runSys(`${partA('')} ${partC('accept ping')}
   part sys { part sub { port q : OutP; part a : A; connect a.o to q; } part b : C; connect sub.q to b.i; }`, { warn: true });

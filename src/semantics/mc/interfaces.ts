@@ -774,8 +774,8 @@ const underOwner = (model: Model, id: ElementId, anc: ElementId): boolean => {
  * Delegation through an enclosing part's port (SysML v2 §7.12.2 connections, §7.13 binding; relays as in
  * connection-compatibility's chain reading). A port `p` of a part `sys` that a connector OWNED BY `sys` joins to a port of a
  * part inside `sys` is a relay port. Exactly two connections (or bindings) on `p` with distinct non-relay far ends are read as
- * one connection between the far ends (the hops' own port conformance is `connection-compatibility`'s); any other shape
- * (fan-out or fan-in, a dangling hop, a chain of relay ports, both far ends on one part) is not followed and is reported
+ * one connection between the far ends, also through a chain of relay ports each with exactly one connection on each side (the hops' own port conformance is `connection-compatibility`'s); any other shape
+ * (fan-out or fan-in, a dangling hop, a cycle, both far ends on one part) is not followed and is reported
  * with its reason, never silently skipped.
  */
 function resolveRelays(model: Model, conns: readonly ElementId[]): { ends: Map<ElementId, ElementId[]>; hidden: Set<ElementId>; via: Map<ElementId, ElementId>; relays: InterfacesReport['relays'] } {
@@ -801,33 +801,68 @@ function resolveRelays(model: Model, conns: readonly ElementId[]): { ends: Map<E
     for (let cur = model.get(id)?.ownerId ?? null; cur !== null && n < 1000; cur = model.get(cur)?.ownerId ?? null) n++;
     return n;
   };
+  const hopsOf = (rp: ElementId): ElementId[] => conns.filter((c) => endsOf.get(c)!.includes(rp));
+  for (const rp of relayPorts) hopsOf(rp).forEach((h) => hidden.add(h));
+  const done = new Set<ElementId>();
   for (const rp of relayPorts) {
-    const hops = conns.filter((c) => endsOf.get(c)!.includes(rp));
-    hops.forEach((h) => hidden.add(h));
-    const fail = (reason: string): void => void relays.push({ port: rp, connections: hops, reason });
+    if (done.has(rp)) continue;
+    const hops = hopsOf(rp);
+    const fail = (reason: string, port: ElementId = rp, cs: readonly ElementId[] = hops): void => void relays.push({ port, connections: cs, reason });
     if (hops.length !== 2) {
+      done.add(rp);
       fail(`${hops.length === 1 ? 'only one connection' : `${hops.length} connections`} on the delegating port, so which item reaches which part is not determined (a relay needs exactly one connection on each side)`);
       continue;
     }
-    const far = hops.map((h) => endsOf.get(h)!.find((e) => e !== rp));
-    if (far.some((f) => f === undefined || model.get(f)?.eClass !== 'PortUsage')) {
-      fail('a hop does not end at a port');
+    // Walk both ways from rp along relay ports with exactly one connection on each side (cycle-guarded) to the two far ends.
+    const chain: ElementId[] = [rp];
+    const chainHops = new Set<ElementId>(hops);
+    let reason: string | undefined;
+    const far: ElementId[] = [];
+    for (const h0 of hops) {
+      let hop = h0;
+      let cur = rp;
+      for (;;) {
+        const f = endsOf.get(hop)!.find((e) => e !== cur);
+        if (f === undefined || model.get(f)?.eClass !== 'PortUsage') {
+          reason = 'a hop does not end at a port';
+          break;
+        }
+        if (!relayPorts.has(f)) {
+          far.push(f);
+          break;
+        }
+        if (chain.includes(f)) {
+          reason = 'the delegating ports form a cycle';
+          break;
+        }
+        const next = hopsOf(f);
+        if (next.length !== 2) {
+          reason = `the relay passes through a delegating port with ${next.length} connection(s) (a relay needs exactly one connection on each side)`;
+          break;
+        }
+        chain.push(f);
+        next.forEach((n) => chainHops.add(n));
+        hop = next.find((n) => n !== hop)!;
+        cur = f;
+      }
+      if (reason !== undefined) break;
+    }
+    chain.forEach((c) => done.add(c));
+    if (reason !== undefined) {
+      fail(reason, rp, [...chainHops]);
       continue;
     }
-    if (far.some((f) => relayPorts.has(f!))) {
-      fail('the relay passes through more than one delegating port');
+    const [f1, f2] = far;
+    if (f1 === f2 || model.get(f1)?.ownerId === model.get(f2)?.ownerId) {
+      fail('both far ends belong to one part', rp, [...chainHops]);
       continue;
     }
-    const [f1, f2] = far as ElementId[];
-    if (model.get(f1)?.ownerId === model.get(f2)?.ownerId) {
-      fail('both far ends belong to one part');
-      continue;
-    }
-    const rep = depth(hops[0]) <= depth(hops[1]) ? hops[0] : hops[1];
+    const all = [...chainHops];
+    const rep = all.reduce((best, c) => (depth(c) < depth(best) ? c : best), all[0]);
     ends.set(rep, [f1, f2]);
     hidden.delete(rep);
     via.set(rep, rp);
-    relays.push({ port: rp, connections: hops });
+    relays.push({ port: rp, connections: all });
   }
   return { ends, hidden, via, relays };
 }
