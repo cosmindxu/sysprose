@@ -6056,6 +6056,102 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 190,
+  "sha": "8ffd8b1",
+  "when": "2026-12-03T18:56:44+01:00",
+  "day": "2026-12-03",
+  "subject": "exchange-allocation: a flow carried by a path of connections is judged as a set (gap, branch, cycle, wrong ends found; item direction per ho",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 191,
+  "sha": "e99884b",
+  "when": "2026-12-03T22:04:15+01:00",
+  "day": "2026-12-03",
+  "subject": "Merge branch 'if-relay' into w28",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 347,
+  "cum_closed": 270
+ },
+ {
+  "idx": 192,
+  "sha": "b5601fc",
+  "when": "2026-12-03T22:04:34+01:00",
+  "day": "2026-12-03",
+  "subject": "Merge branch 'var-redundant' into w28",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 41,
    "POLISH": 32,
