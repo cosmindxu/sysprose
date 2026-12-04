@@ -28,6 +28,10 @@
  * contains the other, or one subsets the other (a representative member of a
  * fleet). An end whose component is unknown is not judged.
  *
+ * DELEGATION. A link ending on a port of an enclosing component whose only other connection, owned by that component, runs
+ * one-to-one to a port of a component inside it (SysML v2 §7.12.2) reaches that inner component, so a function on the inner
+ * one is carried and a function on a sibling the port does not delegate to is not (Arcadia §20.5). Any other shape reads as before.
+ *
  * SEVERITY. Warning: the allocation is legal SysML v2; Arcadia's consistency is
  * a method rule. Findings are anchored on the allocation.
  */
@@ -186,6 +190,41 @@ export const exchangeAllocation: ValidationRule = {
       out.push({ id: `exchange-allocation#${n++}`, ruleId: 'exchange-allocation', severity: 'warning', message, elementId });
     const idx = buildIndex(model);
     const flowTargets = new Map<ElementId, ElementId[]>();
+    // Delegation (SysML v2 §7.12.2; Arcadia §20.5): a link that ends on a port of an enclosing component whose only other
+    // connection, owned by that component, runs one-to-one to a port of a component inside it reaches THAT inner component.
+    const portLinks = new Map<ElementId, ElementId[]>();
+    for (const c of model.all()) {
+      if (c.attrs.isLibrary === true || !LINK_KINDS.has(c.eClass)) continue;
+      for (const e of [c.source?.[0], c.target?.[0]]) if (e) portLinks.set(e, [...(portLinks.get(e) ?? []), c.id]);
+    }
+    const underOf = (id: ElementId, anc: ElementId): boolean => {
+      const seen = new Set<ElementId>();
+      for (let cur = model.get(id)?.ownerId ?? null; cur !== null && !seen.has(cur); cur = model.get(cur)?.ownerId ?? null) {
+        if (cur === anc) return true;
+        seen.add(cur);
+      }
+      return false;
+    };
+    const linkOwner = (linkId: ElementId, endId: ElementId | undefined): ElementRecord | undefined => {
+      let owner = endOwner(model, endId);
+      let port = endId ? model.get(endId) : undefined;
+      let from = linkId;
+      const seen = new Set<ElementId>();
+      while (owner && port?.eClass === 'PortUsage' && !seen.has(port.id)) {
+        seen.add(port.id);
+        const hops = portLinks.get(port.id) ?? [];
+        if (hops.length !== 2 || !hops.includes(from)) break;
+        const inner = model.get(hops.find((h) => h !== from)!);
+        if (!inner || inner.ownerId !== owner.id) break;
+        const nextPort = [inner.source?.[0], inner.target?.[0]].find((e) => e !== port!.id);
+        const nextOwner = nextPort ? endOwner(model, nextPort) : undefined;
+        if (!nextPort || !nextOwner || !underOf(nextOwner.id, owner.id)) break;
+        owner = nextOwner;
+        port = model.get(nextPort);
+        from = inner.id;
+      }
+      return owner;
+    };
     // Items (§21.9): the payload leaves through an `out` feature and arrives through an `in` one.
     const checkItems = (from: ElementRecord, ends: ElementId[], what: string, anchor: ElementId) => {
       const payload = payloadOf(from);
@@ -232,7 +271,7 @@ export const exchangeAllocation: ValidationRule = {
       const fh = [f.source?.[0], f.target?.[0]].map((e) => hostsOf(model, idx, endOwner(model, e)));
       if (fh.some((h) => h.length === 0)) return true;
       return [...new Set(flowTargets.get(id))].some((t) => {
-        const o = [model.get(t)?.source?.[0], model.get(t)?.target?.[0]].map((e) => endOwner(model, e));
+        const o = [model.get(t)?.source?.[0], model.get(t)?.target?.[0]].map((e) => linkOwner(t, e));
         return (matches(model, fh[0]!, o[0]) && matches(model, fh[1]!, o[1])) || (matches(model, fh[0]!, o[1]) && matches(model, fh[1]!, o[0]));
       });
     };
@@ -249,7 +288,7 @@ export const exchangeAllocation: ValidationRule = {
       const fEnds = [from.source?.[0], from.target?.[0]];
       const tEnds = [to.source?.[0], to.target?.[0]];
       if (fEnds.some((e) => e === undefined) || tEnds.some((e) => e === undefined)) continue;
-      const tOwners = tEnds.map((e) => endOwner(model, e));
+      const tOwners = tEnds.map((e) => linkOwner(to.id, e));
 
       if (FLOW_KINDS.has(from.eClass)) {
         // ── a functional exchange onto a component exchange (§20.4, §21.9)
@@ -298,7 +337,7 @@ export const exchangeAllocation: ValidationRule = {
       const names = distinct.map((t) => label(model, t)).join(', ');
       const what = `"${label(model, flow)}" allocated to ${distinct.length} exchanges (${names})`;
       const conns = distinct.map((t) => model.get(t)!);
-      const ends = conns.map((c) => [endOwner(model, c.source?.[0]), endOwner(model, c.target?.[0])] as const);
+      const ends = conns.map((c) => [linkOwner(c.id, c.source?.[0]), linkOwner(c.id, c.target?.[0])] as const);
       if (ends.some(([x, y]) => !x || !y)) continue;
       // Nodes: the components the connections join, merged when one is the other or contains it.
       const nodes: ElementId[] = [];

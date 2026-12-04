@@ -5081,6 +5081,9 @@ three of them), a cycle, or a path whose ends are not the functions' components 
 and the item direction is checked on each hop. A flow allocated to one connection, or to several that include
 one joining its own components directly, is judged as before ("one and only one", §20.4). In `icd`, each
 connection of a path shows the flow as `(hop i of n)` (an optional `hop` field on the flow in `--json`).
+A connection that ends on a port of an enclosing component, which delegates one-to-one (one connection owned by that
+component) to a port of a component inside it, reaches that inner component: a function on the inner one is carried
+(a legal allocation is not flagged), and a function on a sibling the port does not delegate to is a finding.
 
 ### Physical capacity: `sysprose links --budget`
 

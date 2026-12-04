@@ -269,3 +269,32 @@ describe('exchange-allocation: a flow carried by a path of connections (Arcadia 
     expect(bad[0]).toMatch(/hop \d of 2/);
   });
 });
+
+describe('exchange-allocation: an end on an enclosing component that delegates to an inner one (Arcadia §20.5; SysML v2 §7.12.2)', () => {
+  const D = `item def M; port def PP { inout item m : M; }
+    action def Fa { out m : M; } action def Fc { in m : M; }
+    part def N { port p1 : PP; port p2 : PP; }`;
+  const src = (body: string) => `package P { ${D} part sys { action fa : Fa; action fc : Fc; flow f of M from fa.m to fc.m;
+    part a : N; part b : N;
+    part big { port q : PP; part inner : N; connect q to inner.p1; part other : N; }
+    allocate fa to a; ${body} } }`;
+  const go = async (body: string) => exchangeAllocation.run(await bound(src(body))).map((d) => d.message);
+
+  it('a path ending on the delegating port of the enclosing component reaches the inner component (silent)', async () => {
+    expect(await go('allocate fc to big::inner; connection ab connect a.p1 to b.p1; connection bq connect b.p2 to big.q; allocate f to ab; allocate f to bq;')).toEqual([]);
+  });
+  it('a single exchange to the delegating port is silent too', async () => {
+    expect(await go('allocate fc to big::inner; connection aq connect a.p1 to big.q; allocate f to aq;')).toEqual([]);
+  });
+  it('a wrong far component is still found', async () => {
+    // fc on a sibling inside `big` that q does not delegate to: the path reaches `inner`, not `other`
+    const m = await go('allocate fc to big::other; connection aq connect a.p1 to big.q; allocate f to aq;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/the link joins .*a and .*inner/);
+  });
+  it('a single exchange to a component outside is still found', async () => {
+    const m = await go('allocate fc to b; connection aq connect a.p1 to big.q; allocate f to aq;');
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatch(/implemented by an exchange between the components/);
+  });
+});
