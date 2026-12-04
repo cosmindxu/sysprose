@@ -411,6 +411,20 @@ const CODES = [
     hint: 'Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).',
   },
   {
+    code: 'validation/usage-typing-kind',
+    source: 'validation',
+    severity: 'warning',
+    when: 'An attribute, item, part, action, state or exhibit state usage is defined by a definition of a kind it may not be defined by (SysML v2 Part 1 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18).',
+    hint: 'Type the usage by a definition of its own kind (a part by a part or item definition, an attribute by an attribute definition or data type, an action by an action definition, a state by a state definition), or change the usage keyword to match the definition.',
+  },
+  {
+    code: 'validation/unique-value-repeated',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A literal value list repeats a value on a feature that is not `nonunique` (SysML v2 Part 1 §7.6.3: no two values of a unique feature may be the same).',
+    hint: 'Remove the repeated value, or declare the feature `nonunique` if the repeat is intended.',
+  },
+  {
     code: 'validation/duplicate-name',
     source: 'validation',
     severity: 'error',

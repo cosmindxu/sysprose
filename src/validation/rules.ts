@@ -1003,6 +1003,111 @@ const featureTypingNonType: ValidationRule = {
 };
 
 /**
+ * (12a) `usage-typing-kind` — a usage defined by a definition of a kind its own
+ * kind may not be defined by. SysML v2 Part 1 clauses, read from the text:
+ * §7.9.2 (attribute usage "may only be defined by attribute definitions or KerML
+ * data types"), §7.10.2 (item usage "must only be defined by item definitions (of
+ * any kind)"), §7.11.1 (a part usage is a usage of part definitions, "but may
+ * also be a usage of item definitions that are not part definitions"),
+ * §7.17.2 (action usage "must only be defined by action definitions (of any
+ * kind) or KerML behaviors") and §7.18.1/§7.18.4 (a state usage is a usage of a
+ * state definition; an exhibit state usage is a state usage). Ports are
+ * `port-typing`; connection/interface/flow usages are another branch's. Only a
+ * Definition target outside the library is judged (library and KerML types are
+ * allowed as the spec allows), only the usage's own typing is read, and only
+ * the exact usage kinds below, so a specialised kind is never over-fenced.
+ */
+const USAGE_TYPING_ALLOWED: Record<string, { by: string[]; text: string }> = {
+  AttributeUsage: { by: ['AttributeDefinition'], text: 'attribute definitions or data types (§7.9.2)' },
+  ItemUsage: { by: ['ItemDefinition'], text: 'item definitions (§7.10.2)' },
+  PartUsage: { by: ['ItemDefinition'], text: 'part or item definitions (§7.11.1)' },
+  ActionUsage: { by: ['ActionDefinition'], text: 'action definitions (§7.17.2)' },
+  StateUsage: { by: ['StateDefinition'], text: 'state definitions (§7.18.1)' },
+  ExhibitStateUsage: { by: ['StateDefinition'], text: 'state definitions (§7.18.4: the exhibited state is a state usage)' },
+};
+const KIND_PHRASE: Record<string, string> = {
+  AttributeUsage: 'an attribute usage',
+  ItemUsage: 'an item usage',
+  PartUsage: 'a part usage',
+  ActionUsage: 'an action usage',
+  StateUsage: 'a state usage',
+  ExhibitStateUsage: 'an exhibit state usage',
+};
+const usageTypingKind: ValidationRule = {
+  id: 'usage-typing-kind',
+  description: 'A usage is defined by a definition of a kind its usage kind may not be defined by.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      const rule = USAGE_TYPING_ALLOWED[el.eClass];
+      if (!rule || isLibraryElement(el) || el.attrs.implicit === true) continue;
+      for (const r of model.relationshipsFrom(el.id)) {
+        if (r.eClass !== 'FeatureTyping') continue;
+        for (const t of r.target ?? []) {
+          const d = model.get(t);
+          if (!d || isLibraryElement(d) || !d.eClass.endsWith('Definition')) continue;
+          if (rule.by.some((k) => isKindOf(d.eClass, k))) continue;
+          out.push(
+            mk(
+              `«${el.eClass}» ${label(model, el)} is defined by «${d.eClass}» ${label(model, d)}; ${KIND_PHRASE[el.eClass]} is defined only by ${rule.text}.`,
+              el.id,
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * (12c) `unique-value-repeated` — SysML v2 Part 1 §7.6.3: "The default is that
+ * the usage is unique, meaning that no two values of the usage may be the same";
+ * `nonunique` lifts that. A literal value list `(a, a)` on a unique feature
+ * repeats a value. Only a feature that specialises nothing is read (a
+ * redefinition may inherit `nonunique`), and only lists of plain number, string
+ * or Boolean literals; numbers compare by value (`1` and `1.0` are the same).
+ */
+const uniqueValueRepeated: ValidationRule = {
+  id: 'unique-value-repeated',
+  description: 'A literal value list repeats a value on a feature that is not nonunique.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (isLibraryElement(el) || el.attrs.implicit === true || !isKindOf(el.eClass, 'Usage')) continue;
+      const v = el.attrs.value;
+      if (typeof v !== 'string') continue;
+      const mods = el.attrs.modifiers;
+      if (Array.isArray(mods) && mods.includes('nonunique')) continue;
+      const m = /^\s*\((.*)\)\s*$/s.exec(v);
+      if (!m) continue;
+      const items = m[1]!.split(',').map((x) => x.trim());
+      const keys: string[] = [];
+      let plain = items.length > 1;
+      for (const it of items) {
+        if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(it)) keys.push(`n${Number(it)}`);
+        else if (/^"[^"]*"$/.test(it)) keys.push(`s${it}`);
+        else if (it === 'true' || it === 'false') keys.push(`b${it}`);
+        else plain = false;
+      }
+      if (!plain || new Set(keys).size === keys.length) continue;
+      if (model.relationshipsFrom(el.id).some((r) => r.eClass !== 'FeatureTyping')) continue;
+      out.push(
+        mk(
+          `${label(model, el)} is unique (not \`nonunique\`) but its value list ${v} repeats a value; no two values of a unique feature may be the same (§7.6.3).`,
+          el.id,
+        ),
+      );
+    }
+    return out;
+  },
+};
+
+/**
  * (12b) A connector / binding-connector endpoint that is not a `Feature`.
  *
  * KerML connectors (Connector, ConnectionUsage, InterfaceUsage, binding
@@ -2037,6 +2142,8 @@ export const RULES: ValidationRule[] = [
   interfaceEndConformance,
   flowEndCompatibility,
   portTyping,
+  usageTypingKind,
+  uniqueValueRepeated,
   exchangeAllocation,
   exchangeUnallocated,
   functionPortAllocation,

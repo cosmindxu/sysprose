@@ -393,6 +393,20 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A port usage is typed by a definition that is not a port definition (SysML v2 §7.12.2: a port usage is defined only by port definitions).
 - **Hint given:** Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).
 
+### `validation/usage-typing-kind`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An attribute, item, part, action, state or exhibit state usage is defined by a definition of a kind it may not be defined by (SysML v2 Part 1 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18).
+- **Hint given:** Type the usage by a definition of its own kind (a part by a part or item definition, an attribute by an attribute definition or data type, an action by an action definition, a state by a state definition), or change the usage keyword to match the definition.
+
+### `validation/unique-value-repeated`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A literal value list repeats a value on a feature that is not `nonunique` (SysML v2 Part 1 §7.6.3: no two values of a unique feature may be the same).
+- **Hint given:** Remove the repeated value, or declare the feature `nonunique` if the repeat is intended.
+
 ### `validation/duplicate-name`
 
 - **Severity:** error
@@ -1314,4 +1328,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*174 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*176 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
