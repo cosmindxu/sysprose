@@ -4971,10 +4971,16 @@ transitions conforms; re-targeting or replacing a step of `Y` fails under
 `verification/specialisation-not-preserved`, an **error** with the trace of `Y`
 `X` cannot follow (it replays on `Y`). A matched step must also do
 the same: the effect of each transition it fires and the entry/do/exit actions
-of the states it leaves and enters are compared as text, so a redefined effect
-fails with the action each side performs (an action whose body is more than
-assignments gives `inconclusive`, never a pass; actions `X` performs only on
-its own events are not compared). It is never a claim that `X` refines `Y`,
+of the states it leaves and enters are compared by meaning where the reading
+can decide it (an assignment by target and value: values that evaluate with no
+name are compared as numbers, so `1 + 1` and `2` or `1.0` and `1` agree, and
+operands of `*`, `==`, `and`, `or` may swap; a send by item and port; a
+performed action by element, else by body, position by position), so a redefined
+effect fails with the action each side performs only where the two are proved
+different; two steps spelled differently that the reading cannot decide give
+`inconclusive` (an action whose body is more than assignments and sends gives
+`inconclusive` too, never a pass; actions `X` performs only on its own events
+are not compared). It is never a claim that `X` refines `Y`,
 stores are not compared, and a walk that was cut, held an undecided
 guard, a dwell or a parallel state, or a machine the walk refuses gives
 `inconclusive` and says why (`no conformance claimed`). Without the flag nothing

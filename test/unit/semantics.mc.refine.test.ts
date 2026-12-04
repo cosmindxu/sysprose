@@ -87,7 +87,7 @@ describe('S5 — a specialisation that changes a step of the general does not', 
 describe('sm-conf-actions — a specialisation that changes an effect is not preserved', () => {
   const withEffect = async (xEffect: string | null, extra = '') => {
     const { model, id } = await load(`
-  state def Y { attribute n : Integer = 0; entry; then a; state a; state b; transition t1 first a accept go then b; }
+  state def Y { attribute n : Integer = 0; attribute p : Integer = 1; attribute q : Integer = 2; entry; then a; state a; state b; transition t1 first a accept go then b; }
   state def X :> Y { ${extra} transition t1 :>> t1 first a accept go then b; }`);
     const set = (qn: string, effect: string | null) => {
       const el = model.all().find((e) => e.eClass === 'TransitionUsage' && model.qualifiedName(e.id) === qn)!;
@@ -115,6 +115,30 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
     expect(row(model, id('P::X'))!.claim).toBe('pass');
   });
 
+  const setBoth = (model: any, y: string, x: string) => {
+    for (const [qn, effect] of [['P::Y::t1', y], ['P::X::t1', x]]) {
+      const el = model.all().find((e: any) => e.eClass === 'TransitionUsage' && model.qualifiedName(e.id) === qn)!;
+      model.setAttrs(el.id, { effect });
+    }
+  };
+  it('equivalent spellings never fail: 1 + 1 vs 2 and 1.0 vs 1 pass, p + q vs q + p is not decided', async () => {
+    for (const [y, x, claim] of [['n = 1 + 1', 'n = 2', 'pass'], ['n = 1.0', 'n = 1', 'pass'], ['n = p + q', 'n = q + p', 'inconclusive'], ['n = p * q', 'n = q * p', 'pass']]) {
+      const { model, id } = await withEffect('n = 1');
+      setBoth(model, y, x);
+      const r = row(model, id('P::X'))!;
+      expect(r.claim, `${y} vs ${x}`).toBe(claim);
+      if (claim === 'inconclusive') expect(r.detail).toContain('spell differently, and this reading does not decide');
+    }
+  });
+
+  it('values proved different or other targets still fail', async () => {
+    for (const [y, x] of [['n = 1 + 1', 'n = 3'], ['n = 1', 'm = 1']]) {
+      const { model, id } = await withEffect('n = 1');
+      setBoth(model, y, x);
+      expect(row(model, id('P::X'))!.claim, `${y} vs ${x}`).toBe('fail');
+    }
+  });
+
   it('an effect dropped is refused by the machine view (not a pass)', async () => {
     const { model, id } = await withEffect(null);
     const r = row(model, id('P::X'))!;
@@ -129,14 +153,22 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
     expect(row(model, id('P::X'))!.claim).toBe('pass');
   });
 
-  it('an effect naming an action whose body is not assignments gives no verdict, never a pass', async () => {
+  it('a send in an inherited state action is the same action on both sides: a pass (the walk reads sends in entry actions)', async () => {
+    const { model, id } = await load(`
+  item def Req; port def PD { out item rq : Req; }
+  part def H { port c : PD;
+    state def Y { entry; then a; state a { entry action r { send Req via c; } } state b; transition t1 first a accept go then b; }
+    state def X :> Y { transition t1 :>> t1 first a accept go then b; } }`);
+    expect(row(model, id('P::H::X'))!.claim).toBe('pass');
+  });
+
+  it('an effect naming an action whose body holds a send is not walked: no verdict, never a pass', async () => {
     const { model, id } = await load(`
   item def Req; port def PD { out item rq : Req; }
   part def H { port c : PD; action ask { send Req via c; }
     state def Y { entry; then a; state a; state b; transition t1 first a accept go do ask then b; }
     state def X :> Y { transition t1 :>> t1 first a accept go do ask then b; } }`);
-    const r = row(model, id('P::H::X'))!;
-    expect(r.claim).toBe('inconclusive');
+    expect(row(model, id('P::H::X'))!.claim).toBe('inconclusive');
   });
 
   it('a redefined state of X is refused: an inconclusive row, not silence', async () => {
