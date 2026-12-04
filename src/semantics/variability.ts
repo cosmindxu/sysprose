@@ -945,6 +945,8 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
         if (e.start.kind === 'variant' && vid !== e.start.id) continue;
         let cur = model.get(vid);
         if (cur === undefined) continue;
+        // A variant-owned flow may also name something outside the variant (`ecu.q.f`): not read from the variant.
+        if (e.start.kind === 'variant' && featureIn(model, cur, e.names[0]!) === undefined) continue;
         let missing: string | undefined;
         let conj = false;
         let viaPort = false;

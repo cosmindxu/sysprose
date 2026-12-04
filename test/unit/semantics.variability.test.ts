@@ -372,6 +372,12 @@ describe('variability — flow residuals per configuration (var-flows2)', () => 
     expect(broken(mk('Fuel'))).toEqual([]);
   });
 
+  it('a variant-owned flow whose other end lies outside the variant is not misread as a missing end', () => {
+    const src = `package P { ${HEAD} part def B { port p : Pw; }
+      part def Car { part ecu { port q : Qw; } variation part x : B { variant part a : B; variant part b : B { flow of Fuel from p.f to ecu.q.f; } } } ${cars} }`;
+    expect(broken(src)).toEqual([]);
+  });
+
   it('a flow whose end is nested deeper under the point is broken where the variant redefines the nested part', () => {
     const mk = (item: string) => `package P { ${HEAD} part def Sub { port p : Pw; } part def Sub2 { port p : Pw { out item :>> f : ${item}; } }
       part def Eng { part sub : Sub; }
