@@ -2003,6 +2003,12 @@ nothing about the fault). No code was changed in that branch; each is open.
       definition; spec 7.8.2 "an attribute usage may only be defined by attribute definitions or data types").
       Only a typing target that is no type at all (`feature-typing-non-type`) and a port (`port-typing`) are read.
 - [x] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
+- [x] **A usage typed by a definition of another kind is accepted** — `usage-typing-kind` (warning): attribute,
+      item, part, action, state and exhibit state usages against their definition kinds (§7.9.2, §7.10.2,
+      §7.11.1 a part may also be defined by item definitions, §7.17.2, §7.18). Open: other usage kinds
+      (calculation, constraint, requirement, case, view...: "must be defined by a single ..." clauses) and the
+      interface/connection/flow kinds (if-wf branch) are not read.
+- [ ] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
       (`cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be defined by ..."): only the end
       conformance of the interface is reported, never that its type is a connection definition.
 - [x] **A connection with more than two ends is not checked against its end types** (`cov-if-nary.sysml`:
@@ -2016,14 +2022,15 @@ nothing about the fault). No code was changed in that branch; each is open.
 - [ ] **A transition guard that is not Boolean, or names a feature that does not exist, is read as never taken**
       (`cov-sm-nonbool-guard.sysml`: `if 3`, `if nosuch > 1`; no load diagnostic, `reach` states the transitions
       dead and the targets unreachable).
-- [ ] **An exhibit state usage typed by a part definition is accepted** (`cov-sm-exhibit-nonstate.sysml`; spec
+- [x] **An exhibit state usage typed by a part definition is accepted** (now `usage-typing-kind`) (`cov-sm-exhibit-nonstate.sysml`; spec
       7.18.4 "the exhibited state is a state usage").
 - [ ] **A second entry (or do, exit) action in one state is not a load diagnostic** (`cov-sm-two-entries.sysml`;
       spec 7.18.2 "at most one of each"); only `reach` refuses the machine (`edge-not-walked`).
 - [ ] **A machine with no entry succession starts at its first state without saying so**
       (`cov-sm-no-entry.sysml`; the spec names no default initial state, so this is a stated reading to confirm).
-- [ ] **A unique feature given a repeated value list is accepted** (`cov-bd-ordered.sysml`: `attribute ys : Real
-      [2] = (1.0, 1.0)`; low confidence, the clause on uniqueness of a value list was not re-read).
+- [x] **A unique feature given a repeated value list is accepted** — `unique-value-repeated` (warning; §7.6.3 "no two
+      values of the usage may be the same"). Reads only a list of plain number/string/Boolean literals on a
+      feature that specialises nothing; a list built from expressions or an inherited modifier is not read.
 
 Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-delay-unread`),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a

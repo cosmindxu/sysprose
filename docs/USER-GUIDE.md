@@ -730,6 +730,7 @@ guarantee, as a test).
 | Button | What it runs | What you get |
 |---|---|---|
 | **Validate** | the rule engine (57 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (56 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5314,6 +5315,15 @@ any of these at the language level:
   port definition is a port. A warning.
 - **`succession-non-occurrence`.** `succession first x then y` where `x` or `y`
   is an attribute (§7.13.5: a succession relates occurrences in time). A warning.
+- **`usage-typing-kind`.** `part m : Mass` over an attribute definition,
+  `attribute e : Eng` over a part definition, `item r : Run` over an action
+  definition, or `exhibit state e2 : Eng` over a part definition: a usage is
+  defined only by definitions of its own kind (§7.9.2, §7.10.2, §7.11.1 a part
+  also by item definitions, §7.17.2, §7.18). Library and KerML types are
+  allowed; ports are `port-typing`.
+- **`unique-value-repeated`.** `attribute ys : Real [2] = (1.0, 1.0)` repeats a
+  value on a unique feature (§7.6.3: no two values of a unique feature may be
+  the same); add `nonunique` if the repeat is meant.
 - **`multiplicity-conformance`.** `part q [3..1]` (lower above upper) has no
   cardinality that satisfies it; `part x : D [5] :> fleet` over `fleet [4]` is a
   subset that can hold more values than its set (§7.6.1; a subsetter's lower
@@ -5798,7 +5808,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:603-620`, `1205-1235` (the two rules that ask),
+`src/validation/rules.ts:603-620`, `1310-1340` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

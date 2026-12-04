@@ -24,8 +24,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 57 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(57);
+  it('exposes all 59 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(59);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -2179,5 +2179,27 @@ describe('BD5 connector-end-multiplicity', () => {
     const text = serializeModel(r.model!);
     expect(text).toContain('connect [2] a to [1] b');
     expect(text).toMatch(/connect \[3\] x ::> a to b/);
+  });
+});
+
+describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18, §7.6.3)', () => {
+  const run = async (src: string, id: string) => {
+    const r = await loadModelText(src);
+    return RULES_BY_ID.get(id)!.run(r.model!).map((d) => d.message);
+  };
+  const DEFS = 'attribute def Mass; part def Eng; item def Fuel; action def Run; state def St; calc def Cl; ';
+  it('fires for each wrong kind pair', async () => {
+    const f = await run(`package P { ${DEFS} part def C { part a : Mass; attribute b : Eng; item c : Run; action d : Eng; state e : Run; exhibit state g : Eng; item h : Mass; } }`, 'usage-typing-kind');
+    expect(f).toHaveLength(7);
+    expect(f.some((m) => /exhibit state usage is defined only by state definitions/.test(m))).toBe(true);
+  });
+  it('stays silent on the allowed pairs and on library types', async () => {
+    const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; } }`, 'usage-typing-kind');
+    expect(f).toEqual([]);
+  });
+  it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {
+    const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');
+    expect(f).toHaveLength(2);
+    expect(f[0]).toMatch(/ys is unique/);
   });
 });
