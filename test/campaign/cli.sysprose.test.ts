@@ -6197,6 +6197,36 @@ package P {
         rmSync(dir, { recursive: true, force: true });
       }
     });
+    describe('contracts --compose', () => {
+      const parts = (need: string, bind: string) => `package Cmp {
+        part def Src { attribute v : ISQ::ElectricPotentialValue = 24.0 [V]; }
+        part def Sink { attribute v : ISQ::ElectricPotentialValue = 24.0 [V]; }
+        part def Sys { part src : Src; part snk : Sink; ${bind} }
+        requirement def Promise { subject s : Src; require constraint { s.v >= 22.0 [V] } }
+        requirement def Need { subject k : Sink; assume constraint { k.v >= ${need} [V] } require constraint { k.v >= 0.0 [V] } }
+        satisfy Promise by Sys::src; satisfy Need by Sys::snk; }`;
+      const COMPOSE_CASES: Array<[string, string, number]> = [
+        ['discharged exits 0', parts('20.0', 'bind Src::v = Sink::v;'), 0],
+        ['refuted exits 1', parts('30.0', 'bind Src::v = Sink::v;'), 1],
+        ['an open environment assumption exits 0', parts('20.0', ''), 0],
+      ];
+      it.each(COMPOSE_CASES)('%s', async (_l, src, code) => {
+        const dir = mkdtempSync(join(tmpdir(), 'sysprose-compose-'));
+        try {
+          const file = join(dir, 'm.sysml');
+          writeFileSync(file, src);
+          const r = await run(['contracts', file, '--compose', '--json']);
+          expect(r.code).toBe(code);
+          const body = JSON.parse(r.stdout) as { verdict?: { exitCode: number } };
+          expect(body.verdict?.exitCode, 'the payload and the process must agree').toBe(code);
+          // without --compose nothing is judged
+          const plain = await run(['contracts', file, '--json']);
+          expect(plain.code).toBe(0);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+    });
     it('a degraded icd model exits 2', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'sysprose-icd-'));
       try {

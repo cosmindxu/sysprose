@@ -1096,7 +1096,9 @@ no guarantee, reaches it: an environment assumption, listed and never a failure)
 or **undecided** (a unit gate or an unsupported operator refused a relation that
 reaches it, or the solver did not answer). It needs no system contract, unlike
 `refine`, adds no validation rule and no default row, and is a reading rather than
-a verdict: no exit code moves. A bare `connect` is not an equality and reaches
+a model-wide verdict, with one exception: a **refuted** row is a decided negative and
+the run exits 1 (`--json` carries a `verdict` block with the counts and the exit code);
+discharged, open and undecided rows move no exit code. A bare `connect` is not an equality and reaches
 nothing. A contract satisfied by an **interface definition** is read too: the
 definition's two ends are mapped to the actual port features at each connected
 `interface` usage, and each usage is one instance (its clause's path is

@@ -310,6 +310,17 @@ interface Report {
   icd?: IcdReport;
   /** The run of `links --budget`, which judges physical capacity (LINK_BUDGET_EXIT_CODES). */
   linkBudgets?: LinkBudgetReport;
+  /** The run of `contracts --compose`: a refuted composition is the one decided negative that moves the exit (1). */
+  compose?: ComposeVerdict;
+}
+
+/** The verdict block of `contracts --compose`: its counts and the exit code (refuted 1, anything else the reporting contract's). */
+interface ComposeVerdict {
+  discharged: number;
+  refuted: number;
+  open: number;
+  undecided: number;
+  exitCode: number;
 }
 
 /** The four figures the verify exit contract is computed from, and the answer. */
@@ -1487,7 +1498,7 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
   const lines: string[] = [
     '',
     '  composition across connections (--compose): does the provider\'s guarantee discharge the consumer\'s assumption?',
-    '  a reading, not a verdict: it changes no exit code, and an open assumption is an environment assumption, never a failure',
+    '  a refuted assumption exits 1 (a decided negative); discharged, open (an environment assumption, never a failure) and undecided rows move no exit code',
   ];
   if (c.toolAbsent || c.result === null) {
     lines.push(`  no solver ran, so nothing was decided: solver absent — ${c.reason}`);
@@ -1519,7 +1530,8 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
       );
     }
   }
-  return { json: { ...(base.json as object), compose: c }, text: `${base.text}\n${lines.join('\n')}` };
+  const compose: ComposeVerdict = { discharged: c.discharged, refuted: c.refuted, open: c.open, undecided: c.undecided, exitCode: c.refuted > 0 ? 1 : 0 };
+  return { json: { ...(base.json as object), compose: c }, text: `${base.text}\n${lines.join('\n')}`, compose };
 }
 
 function reportContracts(model: Model, name: string, args: ParsedArgs): Report {
@@ -4101,6 +4113,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     | VariabilityVerdict
     | IcdVerdict
     | LinkBudgetVerdict
+    | ComposeVerdict
     | undefined = built.verify
     ? judge(built.verify, degraded)
     : built.consistency
@@ -4119,7 +4132,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
               ? { ...built.icd.verdict, exitCode: degraded ? 2 : built.icd.verdict.exitCode }
               : built.linkBudgets
                 ? judgeLinkBudget(built.linkBudgets, degraded)
-                : undefined;
+                : built.compose
+                  ? { ...built.compose, exitCode: degraded ? 1 : built.compose.exitCode }
+                  : undefined;
 
   const body = flagGiven(parsed, 'json')
     ? JSON.stringify(

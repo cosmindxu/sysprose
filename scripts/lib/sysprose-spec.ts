@@ -572,7 +572,7 @@ export const COMMANDS: readonly CommandSpec[] = [
         name: 'compose',
         kind: 'boolean',
         fallback: 'the contracts are listed and no assumption is compared to a guarantee',
-        doc: "Also read each `assume` clause against the guarantees the model's `bind`s and item flows reach (assume–guarantee composition, Benveniste et al. 2015): discharged, refuted with a witness, open (an environment assumption), or undecided. A contract satisfied by an interface definition is instantiated at each connected `interface` usage, its ends mapped to the actual port features; no synthetic equality is asserted. Runs the solver; a reading, never a verdict, and no exit code moves",
+        doc: "Also read each `assume` clause against the guarantees the model's `bind`s and item flows reach (assume–guarantee composition, Benveniste et al. 2015): discharged, refuted with a witness, open (an environment assumption), or undecided. A contract satisfied by an interface definition is instantiated at each connected `interface` usage, its ends mapped to the actual port features; no synthetic equality is asserted. Runs the solver; a refuted assumption is a decided negative and exits 1 (with a `verdict` block in `--json`); discharged, open and undecided rows move no exit code",
       },
     ],
   },
