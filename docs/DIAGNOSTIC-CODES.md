@@ -1164,7 +1164,7 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 
 - **Severity:** error
 - **Source:** verification
-- **Fires when:** A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`'s finding and is not repeated.
+- **Fires when:** A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`'s finding and is not repeated. A flow of the owner whose end is written through a variation point breaks the same way (FLOW BROKEN: its payload no longer conforms to the end the chosen variant gives, or the variant lacks the end; SysML v2 §7.16).
 - **Hint given:** Make the variant keep the port type (or a conforming one), or choose a different variant for that configuration.
 
 ### `verification/variability-configuration-violates`

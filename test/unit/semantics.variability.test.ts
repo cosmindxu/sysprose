@@ -318,6 +318,83 @@ describe('variability — per-configuration connection typing (p12)', () => {
   });
 });
 
+describe('variability — per-configuration flows (var-flows)', () => {
+  const FLOWCAR = (bItem: string, flow = 'flow of Fuel from eng.p.f to ecu.q.f;') => `package P {
+    port def Pw { out item f : Fuel; } port def Qw { in item f : Fuel; }
+    item def Fuel; item def Heat; item def Petrol :> Fuel;
+    part def Eng { port p : Pw; }
+    part def Ecu { port q : Qw; }
+    part def Car {
+      variation part eng : Eng { variant part a : Eng; variant part b : Eng { port :>> p { out item :>> f : ${bItem}; } } }
+      part ecu : Ecu;
+      ${flow}
+    }
+    part c1 : Car { part :>> eng = eng::a; }
+    part c2 : Car { part :>> eng = eng::b; }
+  }`;
+
+  it('a variant retyping the flow end to an unrelated item breaks the flow in that configuration only', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Heat')).model);
+    const o = r.owners[0];
+    expect(o.analysis!.connectionBroken).toHaveLength(1);
+    expect(o.analysis!.connectionBroken[0].kind).toBe('flow');
+    expect(o.analysis!.connectionBroken[0].configuration).toContain('b');
+    expect(o.configurations.find((c) => c.name.endsWith('c2'))!.connectionBroken).toHaveLength(1);
+    expect(o.configurations.find((c) => c.name.endsWith('c1'))!.connectionBroken).toBeUndefined();
+    expect(r.exitCode).toBe(1);
+    expect(variabilityLines(r, 'x').join('\n')).toContain('FLOW BROKEN');
+  });
+
+  it('a variant narrowing the end to a specialisation of the payload leaves every configuration clean', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Petrol')).model);
+    expect(r.owners[0].analysis!.connectionBroken).toEqual([]);
+    expect(r.exitCode).toBe(0);
+  });
+
+  it('a flow whose ends never pass a variation point is not re-read', () => {
+    const r = variabilityReport(parseModel(FLOWCAR('Heat', 'flow of Fuel from ecu.q.f to ecu.q.f;')).model);
+    expect(r.owners[0].analysis!.connectionBroken).toEqual([]);
+  });
+});
+
+describe('variability — deeper value chains per configuration (var-flows)', () => {
+  const chain = (mult: string, expr: string) => `package P {
+    part def Cyl { attribute d : Real; }
+    part def Engine { attribute mass : Real; part cyl : Cyl${mult}; }
+    part def Car {
+      variation part eng : Engine {
+        variant part small : Engine { part :>> cyl { attribute :>> d = 5; } }
+        variant part big : Engine { part :>> cyl { attribute :>> d = 9; } }
+      }
+      attribute limit : Real = 6;
+      assert constraint ok { ${expr} }
+    }
+    part c1 : Car { part :>> eng = eng::big; } part c2 : Car { part :>> eng = eng::small; }
+  }`;
+  const items = (src: string) => variabilityReport(parseModel(src).model).owners[0].evaluations[0].items;
+
+  it('a two-level chain through single-valued segments is decided per configuration', () => {
+    const ev = variabilityReport(parseModel(chain('', 'eng.cyl.d <= limit')).model).owners[0].evaluations[0];
+    expect(ev.verdict).toBe('violated');
+    expect(ev.holds).toBe(1);
+    expect(ev.violated).toBe(1);
+    expect(ev.items[0].values).toContain('eng.cyl.d = 9');
+  });
+
+  it('a segment with multiplicity other than 1 stays undecided in every configuration', () => {
+    const it2 = items(chain(' [2]', 'eng.cyl.d <= limit'));
+    expect(it2).toHaveLength(2);
+    for (const i of it2) {
+      expect(i.word).toBe('UNDECIDED');
+      expect(i.reason).toContain('multiplicity [2]');
+    }
+  });
+
+  it('an explicit [1] is the same as none', () => {
+    expect(items(chain(' [1]', 'eng.cyl.d <= limit'))[0].word).toBe('VIOLATED');
+  });
+});
+
 describe('variability: per-configuration evaluation (V4) and void explanation (V3)', () => {
   const car = (body: string, tail = '') => `package P {
   part def Engine { attribute mass : Real; }
