@@ -414,6 +414,20 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A succession (`first x then y`) relates an attribute, which is not an occurrence (SysML v2 §7.13.5: a succession relates occurrences in time).
 - **Hint given:** Order occurrences: name the actions, states or parts the steps are (`first start then step1;`), not an attribute.
 
+### `validation/usage-typing-kind`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An attribute, item, part, action, state or exhibit state usage is defined by a definition of a kind it may not be defined by (SysML v2 Part 1 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18).
+- **Hint given:** Type the usage by a definition of its own kind (a part by a part or item definition, an attribute by an attribute definition or data type, an action by an action definition, a state by a state definition), or change the usage keyword to match the definition.
+
+### `validation/unique-value-repeated`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A literal value list repeats a value on a feature that is not `nonunique` (SysML v2 Part 1 §7.6.3: no two values of a unique feature may be the same).
+- **Hint given:** Remove the repeated value, or declare the feature `nonunique` if the repeat is intended.
+
 ### `validation/duplicate-name`
 
 - **Severity:** error
@@ -1356,4 +1370,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*177 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*182 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

@@ -430,6 +430,8 @@ const CODES = [
     severity: 'warning',
     when: 'A succession (`first x then y`) relates an attribute, which is not an occurrence (SysML v2 §7.13.5: a succession relates occurrences in time).',
     hint: 'Order occurrences: name the actions, states or parts the steps are (`first start then step1;`), not an attribute.',
+  },
+  {
     code: 'validation/usage-typing-kind',
     source: 'validation',
     severity: 'warning',
