@@ -150,9 +150,8 @@ export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope
  * below still drives every step, and `'undetermined'` is what the report reads.
  *
  * WHERE THE LINE ACTUALLY FALLS, measured rather than assumed. `'fails'` means
- * the expression EVALUATED and the value was not `true` — `if mode` where `mode`
- * is `3` is decided, and inventing an undetermined row for it would fire this
- * gate on a model nothing in which is unknown. `'undetermined'` means the
+ * the expression EVALUATED to a Boolean that was not `true`. A non-Boolean value (`if mode` where `mode`
+ * is `3`) is undetermined: a malformed guard, not a false one. `'undetermined'` means the
  * expression yielded no value at all, and `evaluate` yields none in more cases
  * than an unresolved name: a non-boolean operand under `not`/`and`/`or`, a
  * mixed-type comparison, non-finite arithmetic (`src/semantics/expr.ts`). So
@@ -184,6 +183,11 @@ export function guardVerdictStore(
   const v = evalStr(g, store, scope);
   if (v === true) return 'holds';
   if (v === undefined) return 'undetermined';
+  // A guard is a Boolean expression (SysML v2 Part 1 §7.18.2, guard expression
+  // of a transition). A value that is not a Boolean (`if 3`, `if mode`) is a
+  // malformed guard, not a guard that evaluated to false: no dead/unreachable
+  // claim may rest on it.
+  if (typeof v !== 'boolean') return 'undetermined';
   return 'fails';
 }
 

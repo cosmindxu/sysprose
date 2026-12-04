@@ -2048,12 +2048,10 @@ describe('a guard the walk could not evaluate is not a guard that is false', () 
     ]);
   });
 
-  it('a guard that yields a value which is not a boolean stays DECIDED', () => {
-    // The other side of the line, and the reason the gate is written on
-    // "could not evaluate" rather than on "is not true". `mode` HAS a value
-    // here; it is 3, which is not `true`, and the walk decided that by reading
-    // it. Calling that undetermined would fire this gate on a model nothing in
-    // which is unknown.
+  it('a guard that yields a value which is not a boolean is UNDETERMINED (a malformed guard, not a false one)', () => {
+    // Superseded reading (wave 31): `mode` has the value 3, which is not a
+    // Boolean; the guard of a transition is a Boolean expression (SysML v2
+    // Part 1 §7.18.2), so no absence claim may rest on it.
     const m = new Model();
     const f = new ModelFactory(m);
     const sm = f.stateDef('NotAPredicate');
@@ -2062,9 +2060,9 @@ describe('a guard the walk could not evaluate is not a guard that is false', () 
     const s1 = f.state('s1', sm.id);
     f.transition(s0.id, s1.id, { ownerId: sm.id, trigger: 'go', guard: 'mode' });
     const only = reachReport(m).machines[0];
-    expect(only.undeterminedGuards).toEqual([]);
-    expect(only.exhaustive).toBe(true);
-    expect(only.states.unreachable.map((s) => s.name)).toEqual(['s1']);
+    expect(only.undeterminedGuards.map((g) => g.guard)).toEqual(['mode']);
+    expect(only.exhaustive).toBe(false);
+    expect(only.states.unreachable).toEqual([]);
   });
 });
 
@@ -4513,4 +4511,15 @@ describe('reach and check-behaviour read a machine in each instance that redefin
     const r = behaviourReport(model, { machineId: m.id, pattern: 'pattern=absence, scope=globally, p=state b' });
     expect(r.properties.map((p) => `${p.machine.qualifiedName}:${p.claim}`)).toEqual(['P::D::M:fail', 'P::D::M in P::d1:pass']);
   });
+});
+
+describe('a guard that is not a Boolean is undetermined, never false (SysML v2 Part 1 §7.18.2)', () => {
+  const PROBE = 'scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml';
+  it('`if 3` withholds the dead and unreachable claims and names the guard', async () => {
+    const loaded = await loadModelText(read(PROBE), { fileName: PROBE });
+    const m = reachReport(loaded.model!).machines.find((x) => x.machine.qualifiedName === 'ProbeSmGuard::M')!;
+    expect(m.undeterminedGuards.map((g) => g.guard)).toContain('3');
+    expect(m.states.unreachable).toEqual([]);
+    expect(m.transitions.dead).toEqual([]);
+  }, 90_000);
 });
