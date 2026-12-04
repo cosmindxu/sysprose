@@ -659,6 +659,34 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A redefinition names a feature that the redefining feature’s owner neither declares nor inherits: the name resolves around the owner (`part sys { attribute bw = 10; variation part mode { variant part lo { attribute :>> bw = 4; } } }`), not through a type it specialises. KerML lets a feature redefine only a feature its owner inherits, so the text writes a change the model does not make; `links --budget` gives no verdict over a value read through it. It is a warning, like `redefinition-own-sibling`.
 - **Hint given:** Redefine the feature in a specialisation or a usage typed by its owner, or make the variant one of the owner (`variation part net : Net { variant part lo : Net { attribute :>> bw = 4; } }`).
 
+### `validation/state-action-duplicate`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A state definition or usage declares two entry actions, two do actions or two exit actions (SysML v2 §7.18.2: "at most one of each"). The finding is anchored on the second action.
+- **Hint given:** Keep one entry, one do and one exit action per state; put the second action in a behaviour the one action performs.
+
+### `validation/accept-payload-unresolved`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A transition `accept` names a payload type, or a `via` port, that resolves to no element in scope (`accept Ghost then b;`, `accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.18.2).
+- **Hint given:** Declare the payload type (`item def Go;`) or the port, or correct the name.
+
+### `validation/guard-not-boolean`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.2: a guard is a Boolean expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).
+- **Hint given:** Write a Boolean expression over features that exist (`if n > 1`).
+
+### `validation/state-machine-no-entry`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A state has two or more substates joined by transitions, and no entry action and no `initial` node: SysML v2 §7.18.2 names the initial state by a succession from the entry action, and none is written. Stated reading: the walk starts at the first state declared. An info line only; no verdict moves.
+- **Hint given:** Write `entry; then <state>;` to say which state the machine starts in.
+
 ### `validation/constraint-violation`
 
 - **Severity:** warning
@@ -1314,4 +1342,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*174 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*178 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

@@ -2011,17 +2011,20 @@ nothing about the fault). No code was changed in that branch; each is open.
       attributes; spec 7.13.5 "the related features of a succession must be occurrence usages").
 - [ ] **An interface definition or usage whose ends are not ports is accepted** (`cov-if-interface-ends.sysml`;
       spec 7.14.2 "all the end features ... must be port usages").
-- [ ] **`accept` of an undeclared payload type, or `accept ... via` an unresolved port, is read as an event
+- [x] **`accept` of an undeclared payload type, or `accept ... via` an unresolved port, is read as an event
       label** (`cov-sm-accept-type.sysml`; `reach` walks it, 2 of 2 transitions fired, no diagnostic).
-- [ ] **A transition guard that is not Boolean, or names a feature that does not exist, is read as never taken**
+- [x] **A transition guard that is not Boolean, or names a feature that does not exist, is read as never taken**
       (`cov-sm-nonbool-guard.sysml`: `if 3`, `if nosuch > 1`; no load diagnostic, `reach` states the transitions
       dead and the targets unreachable).
 - [ ] **An exhibit state usage typed by a part definition is accepted** (`cov-sm-exhibit-nonstate.sysml`; spec
       7.18.4 "the exhibited state is a state usage").
-- [ ] **A second entry (or do, exit) action in one state is not a load diagnostic** (`cov-sm-two-entries.sysml`;
+- [x] **A second entry (or do, exit) action in one state is not a load diagnostic** (`cov-sm-two-entries.sysml`;
       spec 7.18.2 "at most one of each"); only `reach` refuses the machine (`edge-not-walked`).
-- [ ] **A machine with no entry succession starts at its first state without saying so**
+- [x] **A machine with no entry succession starts at its first state without saying so**
       (`cov-sm-no-entry.sysml`; the spec names no default initial state, so this is a stated reading to confirm).
+      Done in sm-wf: info `validation/state-machine-no-entry`; the guard P0 fenced in `guardVerdictStore` (non-Boolean = undetermined); rules
+      `guard-not-boolean`, `accept-payload-unresolved`, `state-action-duplicate`. Open: `accept-payload-unresolved` reads a bare event name as an
+      unresolved payload, so free event labels (test/fixtures/verification/models/latch.sysml `unlatch`, cover-reachable.sysml `abort`) now warn.
 - [ ] **A unique feature given a repeated value list is accepted** (`cov-bd-ordered.sysml`: `attribute ys : Real
       [2] = (1.0, 1.0)`; low confidence, the clause on uniqueness of a value list was not re-read).
 

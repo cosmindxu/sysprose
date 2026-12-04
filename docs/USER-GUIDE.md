@@ -729,7 +729,7 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (54 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (58 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -4230,6 +4230,14 @@ is not "no run ever could". So `reach` withholds the two walk-wise absence lists
 for that machine (unreachable and dead), prints `undetermined under {…}` where
 it would otherwise print `exhaustive`, and raises
 `verification/guard-undetermined` naming the guard and the names nothing valued.
+A guard that is not a Boolean at all (`if 3`, or `if mode` over an Integer) is the same
+case: a malformed guard is never read as a false one, and the load says so with
+`validation/guard-not-boolean` (also raised for a name no element declares). The other
+state-machine shape rules, all warnings except the last (SysML v2 §7.18.2):
+`validation/state-action-duplicate` (two entry, two do or two exit actions in one state),
+`validation/accept-payload-unresolved` (an `accept` whose payload type or `via` port
+resolves to nothing), and the info `validation/state-machine-no-entry` (substates joined by
+transitions, no entry succession: the walk starts at the first state declared).
 A no-way-out row is withheld per CONFIGURATION rather than per machine: it goes
 only where the undecided guard is an edge out of the configuration the row is
 about (read over its whole active stack), and each row that goes leaves a
