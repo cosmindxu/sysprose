@@ -1678,7 +1678,7 @@ export function actionsNamed(model: Model, from: ElementRecord, text: string): E
 }
 
 /** The single action a transition's effect text names, or undefined when the text is not a bare name. Throws when it names none/several. */
-function namedEffectAction(model: Model, tr: ElementRecord, effect: string): ElementRecord | undefined {
+export function namedEffectAction(model: Model, tr: ElementRecord, effect: string): ElementRecord | undefined {
   const text = effect.trim();
   if (!NAME_EFFECT.test(text)) return undefined;
   const hits = actionsNamed(model, tr, text);

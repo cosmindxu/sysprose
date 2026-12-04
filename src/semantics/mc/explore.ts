@@ -127,7 +127,8 @@ import {
   type StepInput,
   type UndeterminedGuard,
 } from './config';
-import { advanceConfig, candidatesOf, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
+import type { PerformedAction } from '../execute';
+import { advanceConfig, candidatesOf, firesApplied, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
 // `./patterns`, so the two cannot drift apart again. `walkIsExact` is the OTHER
@@ -544,6 +545,12 @@ export interface UnsupportedConstruct {
 }
 
 /** What one walk found. */
+/** What one step does besides moving the configuration: the transitions it fires and the state actions it performs. */
+export interface StepActs {
+  readonly fired: readonly ElementId[];
+  readonly performed: readonly { readonly stateId: ElementId; readonly phase: string; readonly actionId: ElementId }[];
+}
+
 export interface ExploreResult {
   machineId: ElementId;
   bounds: ExploreBounds;
@@ -646,6 +653,13 @@ export interface ExploreResult {
    * completion step. Read by `./conformance` (a specialisation's walk against its general's).
    */
   successorLabels: readonly (readonly string[])[];
+  /**
+   * The actions of each edge of {@link successors}, parallel to it: an index into {@link actTable}. Read by
+   * `./conformance` (the effects and the entry/do/exit actions a step performs).
+   */
+  successorActs: readonly (readonly number[])[];
+  /** The distinct (transitions fired in order, state actions performed in order) pairs the edges carry. */
+  actTable: readonly StepActs[];
   /**
    * The ACTIVE STACK per node number — not the leaf.
    *
@@ -1866,6 +1880,8 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
       // `boundHit`.
       successors: [],
       successorLabels: [],
+      successorActs: [],
+      actTable: [],
       configStates: [],
       configLeaves: [],
       configRegionLeaves: [],
@@ -1921,6 +1937,8 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     undeterminedGuards: walked.undeterminedGuards,
     successors: walked.successors,
     successorLabels: walked.successorLabels,
+    successorActs: walked.successorActs,
+    actTable: walked.actTable,
     configStates: walked.configStates,
     configLeaves: walked.configLeaves,
     configRegionLeaves: walked.configRegionLeaves,
@@ -1950,6 +1968,8 @@ interface Walked {
   undeterminedGuards: UndeterminedGuardRow[];
   successors: number[][];
   successorLabels: string[][];
+  successorActs: number[][];
+  actTable: StepActs[];
   configStates: (readonly ElementId[])[];
   configLeaves: (ElementId | null)[];
   configRegionLeaves: (readonly ElementId[])[];
@@ -2084,6 +2104,20 @@ function walkConfigurations(
   // `seen.size` stay equal.
   const succ: number[][] = [[]];
   const succLabel: string[][] = [[]];
+  const succActs: number[][] = [[]];
+  const actTable: StepActs[] = [];
+  const actIndex = new Map<string, number>();
+  const actsOf = (choice: EnabledTransition, performed: readonly PerformedAction[]): number => {
+    const fired = firesApplied(choice).ids;
+    const key = `${fired.join(',')}|${performed.map((a) => `${a.stateId}.${a.phase}.${a.actionId}`).join(',')}`;
+    let at = actIndex.get(key);
+    if (at === undefined) {
+      at = actTable.length;
+      actIndex.set(key, at);
+      actTable.push({ fired, performed: performed.map((a) => ({ stateId: a.stateId, phase: String(a.phase), actionId: a.actionId })) });
+    }
+    return at;
+  };
   const labelOf = (i: StepInput): string => (i.kind === 'trigger' ? i.trigger : '');
   const completionSucc: number[][] = [[]];
   const configStates: (readonly ElementId[])[] = [activeStatesOf(opening.config)];
@@ -2255,6 +2289,7 @@ function walkConfigurations(
         if (known !== undefined) {
           succ[here.index].push(known);
           succLabel[here.index].push(labelOf(input));
+          succActs[here.index].push(actsOf(choice, next.effects.performed));
           if (input.kind === 'completion') completionSucc[here.index].push(known);
           recordSim(choice, known);
           recordChase(choice, known);
@@ -2300,10 +2335,12 @@ function walkConfigurations(
         nodeConfig.push(intern(hash));
         succ.push([]);
         succLabel.push([]);
+        succActs.push([]);
         completionSucc.push([]);
         nodeRun.push(run);
         succ[here.index].push(to);
         succLabel[here.index].push(labelOf(input));
+        succActs[here.index].push(actsOf(choice, next.effects.performed));
         if (input.kind === 'completion') completionSucc[here.index].push(to);
         recordSim(choice, to);
         recordChase(choice, to);
@@ -2339,6 +2376,8 @@ function walkConfigurations(
     undeterminedGuards: [...undeterminedGuards.values()],
     successors: succ,
     successorLabels: succLabel,
+    successorActs: succActs,
+    actTable,
     configStates,
     configLeaves,
     configRegionLeaves,
