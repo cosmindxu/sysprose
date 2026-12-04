@@ -13,11 +13,13 @@
  * `Y`), a rest of `Y` (no completion step due) is a rest of `X` too, and an event `Y` drops (no transition accepts it) is no step of `Y`, so `X` may take it up.
  *
  * THE ACTIONS OF A STEP. A matched step must also do the same: the effect of each transition it fires and the
- * entry/do/exit actions of the states it leaves and enters, compared as canonical text (an assignment by target and
- * value, an action it performs by name and body, a typed effect by name and type). A step of `X` that stands in the
- * same states under the same label but performs other actions is not a step of `Y`: the row fails and says which
- * action each side performs. An action this reading cannot put in canonical text (a body made of more than
- * assignments) makes the row `inconclusive`, never a pass. Actions `X` performs on events `Y` never offers are not
+ * entry/do/exit actions of the states it leaves and enters, compared position by position by meaning where the reading
+ * decides it (an assignment: other targets differ, values with no free name compare as numbers, equal expression trees
+ * agree up to the order of `*`, `==`, `and`, `or`, `xor` operands; a send: item and port; a performed action: the same
+ * element, else its body) and otherwise as canonical text. A step of `X` that stands in the same states under the
+ * same label but PROVED to perform other actions is not a step of `Y`: the row fails and says which action each side
+ * performs. Spelled differently and not decided either way (`p + q` against `q + p`) is `inconclusive`, never a fail;
+ * an action this reading cannot read (a body of more than assignments and sends) is `inconclusive`, never a pass. Actions `X` performs on events `Y` never offers are not
  * compared (the walk is restricted to A). A state's own entry/exit actions are inherited with the state, so they
  * differ between the two machines only where a state is redefined, which the machine view refuses.
  *
@@ -186,7 +188,7 @@ function sameAssignment(a: NonNullable<Item['asg']>, b: NonNullable<Item['asg']>
   if (ca !== undefined && cb !== undefined) return ca === cb ? 'same' : 'different';
   if (typeof a.value === 'string' && typeof b.value === 'string') {
     try {
-      if (a.value === b.value) return 'same';
+      if (treeKey(parseExpr(a.value)) === treeKey(parseExpr(b.value))) return 'same';
     } catch {
       return 'unknown';
     }
@@ -227,7 +229,11 @@ function sameItem(model: Model, a: Item, b: Item): Same {
   if ((a.at ?? '') !== (b.at ?? '')) return 'different';
   if (a.text === b.text) return 'same';
   if (a.asg !== undefined && b.asg !== undefined) return sameAssignment(a.asg, b.asg);
-  
+  if (a.send !== undefined && b.send !== undefined) return sameSend(model, a.send, b.send);
+  if (a.performs !== undefined && b.performs !== undefined) {
+    if (a.performs.id === b.performs.id) return 'same';
+    return sameSequence(model, a.performs.body, b.performs.body);
+  }
   return 'unknown';
 }
 
