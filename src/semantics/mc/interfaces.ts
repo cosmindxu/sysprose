@@ -109,7 +109,7 @@ function portChain(model: Model, id: ElementId): Set<ElementId> {
   return out;
 }
 
-function samePort(model: Model, a: ElementRecord, b: ElementRecord): boolean {
+export function samePort(model: Model, a: ElementRecord, b: ElementRecord): boolean {
   return a.id === b.id || portChain(model, a.id).has(b.id) || portChain(model, b.id).has(a.id);
 }
 

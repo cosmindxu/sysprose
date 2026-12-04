@@ -115,6 +115,20 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
     expect(row(model, id('P::X'))!.claim).toBe('pass');
   });
 
+  it('spelled differently but not proved different: never a fail (1 + 1 vs 2, a + b vs b + a, 1.0 vs 1)', async () => {
+    for (const [y, x] of [['n = 1 + 1', 'n = 2'], ['n = a + b', 'n = b + a'], ['n = 1.0', 'n = 1']]) {
+      const { model, id } = await withEffect('n = 1');
+      const set = (qn: string, effect: string) => {
+        const el = model.all().find((e) => e.eClass === 'TransitionUsage' && model.qualifiedName(e.id) === qn)!;
+        model.setAttrs(el.id, { effect });
+      };
+      set('P::Y::t1', y);
+      set('P::X::t1', x);
+      const r = row(model, id('P::X'))!;
+      expect(r.claim, `${y} vs ${x}`).not.toBe('fail');
+    }
+  });
+
   it('an effect dropped is refused by the machine view (not a pass)', async () => {
     const { model, id } = await withEffect(null);
     const r = row(model, id('P::X'))!;
