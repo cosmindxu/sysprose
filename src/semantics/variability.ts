@@ -88,7 +88,7 @@
  * configuration where it is active, and active in at least one.
  */
 import type { ElementRecord, Model } from '@core/index';
-import { generalizationsOf } from './inheritance';
+import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
@@ -1163,6 +1163,25 @@ function pointValue(model: Model, p: VariabilityPoint, attr: string, sel: Sel): 
   return pel ? statedValue(model, pel, attr) : undefined;
 }
 
+/**
+ * Why a dotted path cannot be read as one value in the instance `inst` (undefined when it can): each segment must be a
+ * feature of multiplicity exactly 1 (none written = 1), since `a.b.c` through a feature with other bounds names several
+ * values, not one (SysML v2 §7.6.6 feature chains).
+ */
+function chainRefusal(model: Model, inst: ElementRecord, segs: readonly string[], kept: ReadonlySet<string>): string | undefined {
+  let cur = inst;
+  for (const seg of segs) {
+    const f = featureIn(model, cur, seg);
+    if (f === undefined) return undefined;
+    const m = [f, ...redefinedClosure(model, f)].map(multiplicityOf).find((x) => x !== null);
+    if (m !== undefined && m !== null && !/^1(\.\.1)?$/.test(m)) return `${seg} has multiplicity [${m}], so the path names more than one value`;
+    const g = asSelected(model, f, kept);
+    if (g === undefined) return undefined;
+    cur = g;
+  }
+  return undefined;
+}
+
 interface EvalScope {
   /** The simple name the expression uses for the point's selected part (`eng`, or a requirement's subject). */
   alias: Map<string, VariabilityPoint>;
@@ -1207,6 +1226,11 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
     // A point named alone (`variation attribute bw { variant attribute hi = 20.0; … }`) is its selected variant's value.
     const alone = alias !== undefined && parts.length === 1 ? model.get(alias.id) : undefined;
     const chosen = alone === undefined ? undefined : asSelected(model, alone, kept);
+    const multiple = from === undefined || alias === undefined || parts.length < 2 ? undefined : chainRefusal(model, from, parts.slice(1), kept);
+    if (multiple !== undefined) {
+      unread.push(`${name} (${multiple})`);
+      return undefined;
+    }
     const walked =
       chosen !== undefined && chosen.id !== alone!.id
         ? valueOf(model, chosen, sc.holder, '', kept)

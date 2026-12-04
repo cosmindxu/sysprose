@@ -357,6 +357,44 @@ describe('variability — per-configuration flows (var-flows)', () => {
   });
 });
 
+describe('variability — deeper value chains per configuration (var-flows)', () => {
+  const chain = (mult: string, expr: string) => `package P {
+    part def Cyl { attribute d : Real; }
+    part def Engine { attribute mass : Real; part cyl : Cyl${mult}; }
+    part def Car {
+      variation part eng : Engine {
+        variant part small : Engine { part :>> cyl { attribute :>> d = 5; } }
+        variant part big : Engine { part :>> cyl { attribute :>> d = 9; } }
+      }
+      attribute limit : Real = 6;
+      assert constraint ok { ${expr} }
+    }
+    part c1 : Car { part :>> eng = eng::big; } part c2 : Car { part :>> eng = eng::small; }
+  }`;
+  const items = (src: string) => variabilityReport(parseModel(src).model).owners[0].evaluations[0].items;
+
+  it('a two-level chain through single-valued segments is decided per configuration', () => {
+    const ev = variabilityReport(parseModel(chain('', 'eng.cyl.d <= limit')).model).owners[0].evaluations[0];
+    expect(ev.verdict).toBe('violated');
+    expect(ev.holds).toBe(1);
+    expect(ev.violated).toBe(1);
+    expect(ev.items[0].values).toContain('eng.cyl.d = 9');
+  });
+
+  it('a segment with multiplicity other than 1 stays undecided in every configuration', () => {
+    const it2 = items(chain(' [2]', 'eng.cyl.d <= limit'));
+    expect(it2).toHaveLength(2);
+    for (const i of it2) {
+      expect(i.word).toBe('UNDECIDED');
+      expect(i.reason).toContain('multiplicity [2]');
+    }
+  });
+
+  it('an explicit [1] is the same as none', () => {
+    expect(items(chain(' [1]', 'eng.cyl.d <= limit'))[0].word).toBe('VIOLATED');
+  });
+});
+
 describe('variability: per-configuration evaluation (V4) and void explanation (V3)', () => {
   const car = (body: string, tail = '') => `package P {
   part def Engine { attribute mass : Real; }
