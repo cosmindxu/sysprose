@@ -1255,6 +1255,13 @@ const CODES = [
     hint: 'Restate it over `p == p::v` atoms with explicit parentheses.',
   },
   {
+    code: 'verification/variability-flow-not-read',
+    source: 'verification',
+    severity: 'info',
+    when: 'A flow of a variability owner has an end that does not resolve and does not start at a member of the owner, so it cannot be re-read in each configuration.',
+    hint: 'Write the end through a member of the owner (`flow of F from eng.p.f to ...`).',
+  },
+  {
     code: 'verification/variability-owner-not-read',
     source: 'verification',
     severity: 'info',
@@ -1314,7 +1321,7 @@ const CODES = [
     code: 'verification/variability-connection-broken',
     source: 'verification',
     severity: 'error',
-    when: 'A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`\'s finding and is not repeated. A flow of the owner whose end is written through a variation point breaks the same way (FLOW BROKEN: its payload no longer conforms to the end the chosen variant gives, or the variant lacks the end; SysML v2 §7.16).',
+    when: 'A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`\'s finding and is not repeated. A flow of the owner whose end is written through a variation point, or a flow written inside a variant, breaks the same way (FLOW BROKEN: its payload no longer conforms to the end the chosen variant gives, the variant lacks the end, or a conjugated port flips the direction of the end; SysML v2 §7.16, §7.12.3).',
     hint: 'Make the variant keep the port type (or a conforming one), or choose a different variant for that configuration.',
   },
   {

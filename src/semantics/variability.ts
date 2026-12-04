@@ -97,7 +97,7 @@ import { asSelected, dimensionOf, featureIn, readPath, valueOf } from './instanc
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit, type Dimension } from './units';
-import { declaredDefinitions, definitionsConform, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
+import { conjugateDirection, declaredDefinitions, declaredDirection, definitionsConform, effectiveDirection, portConjugated, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
 export const VARIABILITY_CODES = {
@@ -107,6 +107,7 @@ export const VARIABILITY_CODES = {
   selectionNotRead: 'verification/variability-selection-not-read',
   constraintNotRead: 'verification/variability-constraint-not-read',
   ownerNotRead: 'verification/variability-owner-not-read',
+  flowNotRead: 'verification/variability-flow-not-read',
   noVariants: 'verification/variability-no-variants',
   void: 'verification/variability-void',
   deadVariant: 'verification/variability-dead-variant',
@@ -863,35 +864,74 @@ const definitionsAgree = (model: Model, defs: ElementRecord[], pdef: ElementReco
  * flow without that end, and the payload must still conform to the definitions of the feature found. A path that
  * does not pass a point, or a flow already ill-typed in the superset, is not judged here.
  */
-function flowChecker(model: Model, owner: ElementRecord): (sel: Sel) => Array<{ connector: string; why: string; kind: 'flow' }> {
-  type End = { role: 'source' | 'target'; names: string[]; point: string; end: string };
-  const chainOf = (end: string): { names: string[]; point: string } | undefined => {
+function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
+  type Start = { kind: 'point'; id: string } | { kind: 'variant'; id: string; point: string };
+  type End = { role: 'source' | 'target'; names: string[]; start: Start; end?: string };
+  const pointNames = new Map(members(model, owner.id).filter((m) => m.declaredName).map((m) => [m.declaredName!, m.id]));
+  const chainFrom = (end: string, stop: string): string[] | undefined => {
     const names: string[] = [];
     let cur = model.get(end);
-    while (cur && cur.ownerId !== null && cur.ownerId !== owner.id) {
+    while (cur && cur.ownerId !== null && cur.ownerId !== stop) {
       if (!cur.declaredName) return undefined;
       names.unshift(cur.declaredName);
       cur = model.get(cur.ownerId);
     }
-    if (!cur || cur.ownerId !== owner.id || !cur.declaredName || names.length === 0) return undefined;
-    return { names, point: cur.id };
+    if (!cur || cur.ownerId !== stop || !cur.declaredName) return undefined;
+    return [cur.declaredName, ...names];
   };
-  const flows = model.children(owner.id)
-    .filter((c) => FLOW_KINDS.has(c.eClass) && c.attrs.isLibrary !== true && c.source?.length === 1 && c.target?.length === 1)
-    .map((c) => {
-      const ends: End[] = [];
-      for (const [role, id] of [['source', c.source![0]], ['target', c.target![0]]] as const) {
-        const ch = chainOf(id);
-        if (ch !== undefined) ends.push({ role, names: ch.names, point: ch.point, end: id });
+  const unreadNotes: Array<{ connector: string; why: string }> = [];
+  const label = (c: ElementRecord): string => (c.declaredName ? model.qualifiedName(c.id) || c.declaredName : `carrying ${payloadOf(c) ?? 'its payload'}`);
+  const endsOf = (c: ElementRecord, mk: (names: string[]) => Start | undefined, stop: string, pointOnly: boolean): End[] => {
+    const ends: End[] = [];
+    for (const [role, ids, ref, written] of [['source', c.source, c.attrs.sourceRef, c.attrs.sourceChain], ['target', c.target, c.attrs.targetRef, c.attrs.targetChain]] as const) {
+      const id = ids?.[0];
+      if (id !== undefined) {
+        // Inside a variant the end is often an anonymous redefinition: the path as written is then the path read.
+        const ch = pointOnly ? chainFrom(id, stop) : typeof written === 'string' ? written.split('.') : undefined;
+        if (ch === undefined) continue;
+        if (pointOnly) {
+          const start = mk(ch.slice(0, 1));
+          if (start !== undefined && ch.length > 1) ends.push({ role, names: ch.slice(1), start, end: id });
+        } else {
+          const start = mk([]);
+          if (start !== undefined) ends.push({ role, names: ch, start, end: id });
+        }
+      } else if (typeof ref === 'string' && pointOnly) {
+        // An end the superset cannot resolve (a feature only one variant has): read through the point it starts at.
+        const ch = ref.split('.');
+        const start = ch.length > 1 ? mk(ch.slice(0, 1)) : undefined;
+        if (start !== undefined) ends.push({ role, names: ch.slice(1), start });
+        else if (ch.length > 1 && !pointNames.has(ch[0]!)) unreadNotes.push({ connector: label(c), why: `its ${role} ${ref} does not resolve and does not start at a member of ${model.qualifiedName(owner.id) || owner.declaredName || owner.id}, so it is not read per configuration` });
       }
-      const payload = payloadOf(c);
-      const pdef = payload === undefined ? undefined : payloadDefinition(model, c.id, payload);
-      return { c, ends, pdef };
-    })
-    .filter((x) => x.ends.length > 0);
-  const relevant = [...new Set(flows.flatMap((x) => x.ends.map((e) => e.point)))];
+    }
+    return ends;
+  };
+  const flows: Array<{ c: ElementRecord; ends: End[]; pdef: ElementRecord | undefined }> = [];
+  const pdefOf = (c: ElementRecord): ElementRecord | undefined => {
+    const payload = payloadOf(c);
+    return payload === undefined ? undefined : payloadDefinition(model, c.id, payload);
+  };
+  const isFlow = (c: ElementRecord): boolean => FLOW_KINDS.has(c.eClass) && c.attrs.isLibrary !== true;
+  for (const c of model.children(owner.id).filter(isFlow)) {
+    const ends = endsOf(c, (n) => {
+      const id = pointNames.get(n[0]!);
+      return id === undefined ? undefined : { kind: 'point', id };
+    }, owner.id, true);
+    if (ends.length > 0) flows.push({ c, ends, pdef: pdefOf(c) });
+  }
+  // A flow owned by a variant: its ends are read from that variant, in the configurations that select it.
+  for (const pt of members(model, owner.id)) {
+    for (const v of members(model, pt.id).filter(isVariantUsage)) {
+      for (const c of model.children(v.id).filter(isFlow)) {
+        const ends = endsOf(c, () => ({ kind: 'variant', id: v.id, point: pt.id }), v.id, false);
+        if (ends.length > 0) flows.push({ c, ends, pdef: pdefOf(c) });
+      }
+    }
+  }
+  const relevant = [...new Set(flows.flatMap((x) => x.ends.map((e) => (e.start.kind === 'point' ? e.start.id : e.start.point))))];
   const cache = new Map<string, Array<{ connector: string; why: string; kind: 'flow' }>>();
-  return (sel) => {
+  const violates = (role: 'source' | 'target', d: string | undefined): boolean => (role === 'source' ? d === 'in' : d === 'out');
+  const breaks = (sel: Sel): Array<{ connector: string; why: string; kind: 'flow' }> => {
     if (flows.length === 0) return [];
     const key = relevant.map((id) => sel.get(id) ?? '-').join('|');
     const hit = cache.get(key);
@@ -899,36 +939,58 @@ function flowChecker(model: Model, owner: ElementRecord): (sel: Sel) => Array<{ 
     const out: Array<{ connector: string; why: string; kind: 'flow' }> = [];
     for (const { c, ends, pdef } of flows) {
       for (const e of ends) {
-        const vkey = sel.get(e.point);
+        const vkey = e.start.kind === 'point' ? sel.get(e.start.id) : sel.get(e.start.point);
         if (!vkey) continue;
-        let cur = model.get(vkey.slice(vkey.indexOf('/') + 1));
+        const vid = vkey.slice(vkey.indexOf('/') + 1);
+        if (e.start.kind === 'variant' && vid !== e.start.id) continue;
+        let cur = model.get(vid);
         if (cur === undefined) continue;
         let missing: string | undefined;
+        let conj = false;
+        let viaPort = false;
         for (const n of e.names) {
           const f = featureIn(model, cur, n);
           if (f === undefined) {
             missing = n;
             break;
           }
+          if (cur.id !== vid && cur.eClass === 'PortUsage') {
+            viaPort = true;
+            if (portConjugated(model, cur.id)) conj = !conj;
+          }
           cur = f;
         }
-        const label = c.declaredName ? model.qualifiedName(c.id) || c.declaredName : `carrying ${payloadOf(c) ?? 'its payload'}`;
-        const path = `${model.get(e.point)?.declaredName ?? '?'}.${e.names.join('.')}`;
+        const pointName = model.get(e.start.kind === 'point' ? e.start.id : e.start.point)?.declaredName ?? '?';
+        const path = e.start.kind === 'point' ? `${pointName}.${e.names.join('.')}` : e.names.join('.');
         if (missing !== undefined) {
-          out.push({ kind: 'flow', connector: label, why: `its ${e.role} ${path}: the selected variant ${model.qualifiedName(cur.id) || cur.declaredName || cur.id} has no feature \`${missing}\`, so the flow has no ${e.role} there (SysML v2 §7.16)` });
+          out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path}: the selected variant ${model.qualifiedName(vid) || vid} has no feature \`${missing}\`, so the flow has no ${e.role} there (SysML v2 §7.16)` });
           continue;
         }
+        const guard = e.start.kind === 'point' && e.end !== undefined;
         const defs = declaredDefinitions(model, cur.id);
-        const was = declaredDefinitions(model, e.end);
+        const was = guard ? declaredDefinitions(model, e.end!) : [];
         if (pdef !== undefined && defs.length > 0 && !definitionsAgree(model, defs, pdef) && (was.length === 0 || definitionsAgree(model, was, pdef))) {
-          out.push({ kind: 'flow', connector: label, why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? d.id).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
+          out.push({ kind: 'flow', connector: label(c), why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? d.id).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
+          continue;
+        }
+        // Direction (§7.16, §7.12.3): the end's declared direction, conjugated once per conjugated port walked through.
+        const dd = declaredDirection(model, cur.id);
+        if (viaPort && dd !== undefined) {
+          const d = conj ? conjugateDirection(dd) : dd;
+          const wasD = guard && model.get(e.end!)?.ownerId !== null && model.get(model.get(e.end!)!.ownerId!)?.eClass === 'PortUsage' ? effectiveDirection(model, e.end!) : undefined;
+          if (violates(e.role, d) && !violates(e.role, wasD)) {
+            out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path} is an \`${d}\` feature in this configuration; a flow's ${e.role} is ${e.role === 'source' ? 'an output' : 'an input'} (SysML v2 §7.16, §7.12.3)` });
+          }
         }
       }
     }
     cache.set(key, out);
     return out;
   };
+  return { breaks, notRead: unreadNotes };
 }
+
+type FlowChecker = { breaks: (sel: Sel) => Array<{ connector: string; why: string; kind: 'flow' }>; notRead: Array<{ connector: string; why: string }> };
 
 /* ───────────────────────────── configurations ──────────────────────────── */
 
@@ -1752,7 +1814,8 @@ export function variabilityReport(model: Model): VariabilityReport {
     redundantOf(f, analysis);
     const connBreaks = connectionChecker(model, e);
     const flowBreaks = flowChecker(model, e);
-    const breaksOf = (sel: Sel): ConnectionBreakBase[] => [...connBreaks(sel), ...flowBreaks(sel)];
+    const breaksOf = (sel: Sel): ConnectionBreakBase[] => [...connBreaks(sel), ...flowBreaks.breaks(sel)];
+    for (const n of flowBreaks.notRead) diagnostics.push({ code: VARIABILITY_CODES.flowNotRead, severity: 'info', message: `${name}: the flow ${n.connector} is not read per configuration — ${n.why}`, elementId: e.id });
     if (analysis.established && f.valid !== null) {
       for (const sel of f.valid) {
         for (const b of breaksOf(sel)) analysis.connectionBroken.push({ configuration: selText(f.points, sel).join(', '), ...b });

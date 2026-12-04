@@ -357,6 +357,60 @@ describe('variability — per-configuration flows (var-flows)', () => {
   });
 });
 
+describe('variability — flow residuals per configuration (var-flows2)', () => {
+  const HEAD = `item def Fuel; item def Heat; port def Pw { out item f : Fuel; } port def Qw { in item f : Fuel; }`;
+  const cars = `part c1 : Car { part :>> x = x::a; } part c2 : Car { part :>> x = x::b; }`;
+  const broken = (src: string) => variabilityReport(parseModel(src).model).owners[0].analysis!.connectionBroken;
+
+  it('a flow owned by a variant is read in the configurations that select it (payload)', () => {
+    const mk = (item: string) => `package P { ${HEAD} part def B { port p : Pw; port q : Qw; }
+      part def Car { variation part x : B { variant part a : B; variant part b : B { port :>> p { out item :>> f : ${item}; } flow of Fuel from p.f to q.f; } } } ${cars} }`;
+    const b = broken(mk('Heat'));
+    expect(b).toHaveLength(1);
+    expect(b[0].configuration).toContain('b');
+    expect(b[0].kind).toBe('flow');
+    expect(broken(mk('Fuel'))).toEqual([]);
+  });
+
+  it('a flow whose end is nested deeper under the point is broken where the variant redefines the nested part', () => {
+    const mk = (item: string) => `package P { ${HEAD} part def Sub { port p : Pw; } part def Sub2 { port p : Pw { out item :>> f : ${item}; } }
+      part def Eng { part sub : Sub; }
+      part def Car { variation part x : Eng { variant part a : Eng; variant part b : Eng { part :>> sub : Sub2; } }
+        part ecu { port q : Qw; } flow of Fuel from x.sub.p.f to ecu.q.f; } ${cars} }`;
+    expect(broken(mk('Heat'))).toHaveLength(1);
+    expect(broken(mk('Fuel'))).toEqual([]);
+  });
+
+  it('an end naming a feature only one variant has is broken in the other configurations, never silent', () => {
+    const mk = (extra: string) => `package P { ${HEAD} part def Eng { port p : Pw; }
+      part def Car { variation part x : Eng { variant part a : Eng { ${extra} } variant part b : Eng { port extra : Pw; } }
+        part ecu { port q : Qw; } flow of Fuel from x.extra.f to ecu.q.f; } ${cars} }`;
+    const b = broken(mk(''));
+    expect(b).toHaveLength(1);
+    expect(b[0].configuration).toContain('a');
+    expect(b[0].why).toContain('no feature `extra`');
+    expect(broken(mk('port extra : Pw;'))).toEqual([]);
+  });
+
+  it('a flow end that does not start at a member of the owner is reported as not read', () => {
+    const src = `package P { ${HEAD} part def Eng { port p : Pw; }
+      part def Car { variation part x : Eng { variant part a : Eng; variant part b : Eng; } part ecu { port q : Qw; } flow of Fuel from nothing.p.f to ecu.q.f; } ${cars} }`;
+    const r = variabilityReport(parseModel(src).model);
+    expect(r.diagnostics.some((d) => d.code === VARIABILITY_CODES.flowNotRead)).toBe(true);
+  });
+
+  it('a variant conjugating the port flips the flow end direction in that configuration only', () => {
+    const mk = (typing: string) => `package P { ${HEAD} port def PD { out item f : Fuel; } part def Eng { port p : PD; }
+      part def Car { variation part x : Eng { variant part a : Eng; variant part b : Eng { port :>> p : ${typing}; } }
+        part ecu { port q : Qw; } flow of Fuel from x.p.f to ecu.q.f; } ${cars} }`;
+    const b = broken(mk('~PD'));
+    expect(b).toHaveLength(1);
+    expect(b[0].configuration).toContain('b');
+    expect(b[0].why).toContain('`in`');
+    expect(broken(mk('PD'))).toEqual([]);
+  });
+});
+
 describe('variability — deeper value chains per configuration (var-flows)', () => {
   const chain = (mult: string, expr: string) => `package P {
     part def Cyl { attribute d : Real; }

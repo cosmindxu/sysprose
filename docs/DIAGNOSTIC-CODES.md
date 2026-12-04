@@ -1104,6 +1104,13 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 - **Fires when:** An `assert constraint` of a superset owner outside the supported atoms/operators (`p == p::v`; and, or, xor, implies, not ( ), parentheses). It is treated as absent: the count becomes an upper bound and a HOLDS is qualified.
 - **Hint given:** Restate it over `p == p::v` atoms with explicit parentheses.
 
+### `verification/variability-flow-not-read`
+
+- **Severity:** info
+- **Source:** verification
+- **Fires when:** A flow of a variability owner has an end that does not resolve and does not start at a member of the owner, so it cannot be re-read in each configuration.
+- **Hint given:** Write the end through a member of the owner (`flow of F from eng.p.f to ...`).
+
 ### `verification/variability-owner-not-read`
 
 - **Severity:** info
@@ -1164,7 +1171,7 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 
 - **Severity:** error
 - **Source:** verification
-- **Fires when:** A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`'s finding and is not repeated. A flow of the owner whose end is written through a variation point breaks the same way (FLOW BROKEN: its payload no longer conforms to the end the chosen variant gives, or the variant lacks the end; SysML v2 §7.16).
+- **Fires when:** A connector of a superset owner is ill-typed (SysML v2 §7.12.1 port conformance, or no shared port definition) once the chosen variants of a valid configuration, or of a configuration usage, redefine the ports it joins. A connector already ill-typed in the superset is `connection-compatibility`'s finding and is not repeated. A flow of the owner whose end is written through a variation point, or a flow written inside a variant, breaks the same way (FLOW BROKEN: its payload no longer conforms to the end the chosen variant gives, the variant lacks the end, or a conjugated port flips the direction of the end; SysML v2 §7.16, §7.12.3).
 - **Hint given:** Make the variant keep the port type (or a conforming one), or choose a different variant for that configuration.
 
 ### `verification/variability-configuration-violates`
@@ -1307,4 +1314,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*173 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*174 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
