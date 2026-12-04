@@ -102,11 +102,16 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
     const { model, id } = await withEffect('n = 2');
     const r = row(model, id('P::X'))!;
     expect(r.claim).toBe('fail');
-    expect(r.detail).toContain('the step under `go` performs `effect n = 2` where the general performs `effect n = 1`');
+    expect(r.detail).toContain('the step under `go` performs `effect n=2` where the general performs `effect n=1`');
   });
 
   it('the same effect passes', async () => {
     const { model, id } = await withEffect('n = 1');
+    expect(row(model, id('P::X'))!.claim).toBe('pass');
+  });
+
+  it('the same effect spelled with other spacing passes (canonical text, not a false fail)', async () => {
+    const { model, id } = await withEffect('n=1');
     expect(row(model, id('P::X'))!.claim).toBe('pass');
   });
 

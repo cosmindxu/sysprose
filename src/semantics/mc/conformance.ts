@@ -54,10 +54,16 @@ function observation(model: Model, walk: ExploreResult, i: number): string {
   return walk.configStates[i].map((id) => nameOf(model, id)).join('/') + '|' + walk.configRegionLeaves[i].length;
 }
 
+/** Effect text in canonical spacing: none around punctuation, one space between words (`x:=1` and `x := 1` are one text). */
+const canon = (t: string): string => t.trim().replace(/\s*([^\w\s])\s*/g, '$1').replace(/\s+/g, ' ');
+
 /** The text of an action element's body: assignments by name and value, a reference by its target, an effect text; `null` where it holds more. */
 function behaviourText(model: Model, el: ElementRecord, depth = 0): string | null {
   const parts: string[] = [];
-  const asg = (a: ElementRecord): string => `assign ${a.declaredName ?? ''} := ${JSON.stringify(a.attrs.value ?? a.attrs.expression ?? null)}`;
+  const asg = (a: ElementRecord): string => {
+    const v = a.attrs.value ?? a.attrs.expression ?? null;
+    return `assign ${a.declaredName ?? ''} := ${typeof v === 'string' ? canon(v) : JSON.stringify(v)}`;
+  };
   if (el.attrs.stateSubactionRef === true) {
     const subs = model.children(el.id).filter((c) => c.eClass === 'Subsetting').flatMap((c) => c.target ?? []);
     const x = subs.length === 1 ? model.get(subs[0]) : undefined;
@@ -66,7 +72,7 @@ function behaviourText(model: Model, el: ElementRecord, depth = 0): string | nul
     return body === null ? null : `performs ${model.qualifiedName(x.id) || x.declaredName} {${body}}`;
   }
   const effect = strAttr(el, 'effect');
-  if (effect !== undefined) parts.push(`effect ${effect.trim().replace(/\s+/g, ' ')}`);
+  if (effect !== undefined) parts.push(`effect ${canon(effect)}`);
   if (el.eClass === 'AssignmentActionUsage') parts.push(asg(el));
   for (const c of model.children(el.id)) {
     if (c.eClass === 'AssignmentActionUsage') parts.push(asg(c));
@@ -88,7 +94,7 @@ function actionsText(model: Model, walk: ExploreResult, acts: number): string | 
     if (effect === undefined) continue;
     const type = strAttr(tr, 'effectType');
     if (type !== undefined) {
-      out.push(`effect ${effect} : ${type}`);
+      out.push(`effect ${canon(effect)} : ${type}`);
       continue;
     }
     if (tr.attrs.effectRef === true) {
@@ -103,7 +109,7 @@ function actionsText(model: Model, walk: ExploreResult, acts: number): string | 
       out.push(`effect performs ${effect} {${body}}`);
       continue;
     }
-    out.push(`effect ${effect.trim().replace(/\s+/g, ' ')}`);
+    out.push(`effect ${canon(effect)}`);
   }
   for (const p of a.performed) {
     const el = model.get(p.actionId);
