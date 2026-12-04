@@ -393,6 +393,27 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A port usage is typed by a definition that is not a port definition (SysML v2 §7.12.2: a port usage is defined only by port definitions).
 - **Hint given:** Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).
 
+### `validation/connector-typing-kind`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A connection usage is typed by a definition that is not a connection definition, an interface usage by one that is not an interface definition, or a flow usage by one that is not a flow definition (SysML v2 §7.13.2, §7.14.2, §7.16.2: "must only be defined by ...").
+- **Hint given:** Type the usage by a definition of its own kind: `interface def Link { end a : PortA; end b : ~PortA; }` then `interface i : Link connect ...;` (`connection def` for a connection, `flow def` for a flow).
+
+### `validation/interface-end-not-port`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An end of an interface definition is typed by something that is not a port definition, or an interface usage joins a feature that is not a port (SysML v2 §7.14.2: all the end features of an interface definition or usage must be port usages).
+- **Hint given:** Give the interface ports to join: type the end by a port definition (`end a : DataPort;`) and connect port usages (`interface i : I connect a.p to b.q;`), or use a `connection` between parts.
+
+### `validation/succession-non-occurrence`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A succession (`first x then y`) relates an attribute, which is not an occurrence (SysML v2 §7.13.5: a succession relates occurrences in time).
+- **Hint given:** Order occurrences: name the actions, states or parts the steps are (`first start then step1;`), not an attribute.
+
 ### `validation/duplicate-name`
 
 - **Severity:** error
@@ -1314,4 +1335,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*174 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*177 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

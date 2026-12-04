@@ -2002,14 +2002,14 @@ nothing about the fault). No code was changed in that branch; each is open.
       with an attribute definition, `attribute e : Eng` with a part definition, `item r : Run` with an action
       definition; spec 7.8.2 "an attribute usage may only be defined by attribute definitions or data types").
       Only a typing target that is no type at all (`feature-typing-non-type`) and a port (`port-typing`) are read.
-- [ ] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
+- [x] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
       (`cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be defined by ..."): only the end
       conformance of the interface is reported, never that its type is a connection definition.
-- [ ] **A connection with more than two ends is not checked against its end types** (`cov-if-nary.sysml`:
+- [x] **A connection with more than two ends is not checked against its end types** (`cov-if-nary.sysml`:
       `connection t : Tri connect (pa, pb, po)` with `po` of an unrelated type; no diagnostic).
-- [ ] **A succession between non-occurrences is accepted** (`cov-if-succession.sysml`: `first x then y` over two
+- [x] **A succession between non-occurrences is accepted** (`cov-if-succession.sysml`: `first x then y` over two
       attributes; spec 7.13.5 "the related features of a succession must be occurrence usages").
-- [ ] **An interface definition or usage whose ends are not ports is accepted** (`cov-if-interface-ends.sysml`;
+- [x] **An interface definition or usage whose ends are not ports is accepted** (`cov-if-interface-ends.sysml`;
       spec 7.14.2 "all the end features ... must be port usages").
 - [ ] **`accept` of an undeclared payload type, or `accept ... via` an unresolved port, is read as an event
       label** (`cov-sm-accept-type.sysml`; `reach` walks it, 2 of 2 transitions fired, no diagnostic).

@@ -70,7 +70,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
-import { connectionCompatibility, flowEndCompatibility, interfaceEndConformance, portTyping } from './rules-connection';
+import { connectionCompatibility, connectorTypingKind, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
 // The one import this layer makes of `src/api`, and it is deliberate rather
 // than accidental. The evidence carrier and the canonical model digest are
@@ -2037,6 +2037,9 @@ export const RULES: ValidationRule[] = [
   interfaceEndConformance,
   flowEndCompatibility,
   portTyping,
+  connectorTypingKind,
+  interfaceEndNotPort,
+  successionNonOccurrence,
   exchangeAllocation,
   exchangeUnallocated,
   functionPortAllocation,

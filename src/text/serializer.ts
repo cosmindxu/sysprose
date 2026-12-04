@@ -1519,7 +1519,8 @@ function flowLine(model: Model, el: ElementRecord, pad: string): string {
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
   const payload = typeof el.attrs.payload === 'string' ? ` of ${el.attrs.payload}` : '';
-  return `${pad}flow${named}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
+  const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
+  return `${pad}flow${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {

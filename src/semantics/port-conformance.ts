@@ -37,6 +37,7 @@
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf } from './inheritance';
 import { resolveName } from './resolve-names';
+import { connectorEndsOf } from './connectors';
 
 export type Direction = 'in' | 'out' | 'inout';
 
@@ -388,6 +389,20 @@ export interface EndMismatch {
  * definition, and a port end's conjugation should agree with the related port's.
  */
 export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
+  const c = model.get(connId);
+  if (c?.attrs.naryList === true) {
+    // N-ary connection (three or more related features, written `connect (a, b, c)`): each related feature meets the
+    // definition end in the same position (KerML §7.4.6.2, "matched in order"). Fewer related features than ends, or
+    // a definition with fewer ends than features, pairs only the positions both have.
+    const ends = definitionEndsOf(model, connId);
+    const related = connectorEndsOf(model, connId);
+    if (ends.length < 3 || related.length < 3) return [];
+    const pairs: PairedEnd[] = [];
+    related.forEach((r, i) => {
+      if (ends[i]) pairs.push({ end: ends[i], related: r, written: 'position' });
+    });
+    return endMismatchesOfPairs(model, pairs);
+  }
   return endMismatchesOfPairs(model, endPairs(model, connId));
 }
 
