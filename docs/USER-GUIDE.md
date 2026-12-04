@@ -729,7 +729,7 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (58 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (57 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -4233,11 +4233,12 @@ it would otherwise print `exhaustive`, and raises
 A guard that is not a Boolean at all (`if 3`, or `if mode` over an Integer) is the same
 case: a malformed guard is never read as a false one, and the load says so with
 `validation/guard-not-boolean` (also raised for a name no element declares). The other
-state-machine shape rules, all warnings except the last (SysML v2 §7.18.2):
+state-machine shape rules, all warnings (SysML v2 §7.18.2):
 `validation/state-action-duplicate` (two entry, two do or two exit actions in one state),
-`validation/accept-payload-unresolved` (an `accept` whose payload type or `via` port
-resolves to nothing), and the info `validation/state-machine-no-entry` (substates joined by
-transitions, no entry succession: the walk starts at the first state declared).
+and `validation/accept-payload-unresolved` (an `accept x : T` whose type, or an `accept ... via`
+port, resolves to nothing; a bare `accept name` is legal). A machine with substates joined by
+transitions and no entry succession is not a load finding: `reach` states, on that machine, that
+no entry succession names an initial state and that the walk starts at the first state declared.
 A no-way-out row is withheld per CONFIGURATION rather than per machine: it goes
 only where the undecided guard is an edge out of the configuration the row is
 about (read over its whole active stack), and each row that goes leaves a
@@ -5796,7 +5797,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:603-620`, `1205-1235` (the two rules that ask),
+`src/validation/rules.ts:604-621`, `1206-1236` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

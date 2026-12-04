@@ -67,6 +67,7 @@ export type ReportLineKind =
   | 'figures'
   | 'counts'
   | 'not-explored'
+  | 'start-note'
   | 'undecided'
   | 'unreachable'
   | 'dead'
@@ -200,6 +201,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
       { elementId: id, withholds: m.suppressed },
     ),
   ];
+  if (m.startNote !== undefined) out.push(line('start-note', `    start: ${m.startNote}`, { elementId: id }));
   for (const u of m.unsupported) {
     out.push(
       line('not-explored', `    not explored: ${u.construct} — ${u.detail}`, {

@@ -874,7 +874,7 @@ MATRIX = {
         "test/unit/semantics.mc.refine.test.ts 'a re-targeted transition fails with a witness that replays on the general machine'; probe scripts/todo-dashboard/probes/cov-sm-state-spec.sysml (check-behaviour --conformance: PASS)",
         'a redefined state of the specialising machine is an inconclusive row, not silence'),
     'SM:initial-state': ('decided',
-        "test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: the first state is taken as initial with no diagnostic)",
+        "test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: reach prints a start note, no validation finding)",
         ''),
     'SM:transition-target-resolution': ('decided',
         'probe scripts/todo-dashboard/probes/cov-sm-unresolved.sysml (ref/unresolved-transition-end warning; the walk is withheld, not a verdict)',

@@ -2022,9 +2022,10 @@ nothing about the fault). No code was changed in that branch; each is open.
       spec 7.18.2 "at most one of each"); only `reach` refuses the machine (`edge-not-walked`).
 - [x] **A machine with no entry succession starts at its first state without saying so**
       (`cov-sm-no-entry.sysml`; the spec names no default initial state, so this is a stated reading to confirm).
-      Done in sm-wf: info `validation/state-machine-no-entry`; the guard P0 fenced in `guardVerdictStore` (non-Boolean = undetermined); rules
-      `guard-not-boolean`, `accept-payload-unresolved`, `state-action-duplicate`. Open: `accept-payload-unresolved` reads a bare event name as an
-      unresolved payload, so free event labels (test/fixtures/verification/models/latch.sysml `unlatch`, cover-reachable.sysml `abort`) now warn.
+      Done in sm-wf: the note is carried in `reach` only (a `start` line on the machine's block, `MachineReach.startNote`),
+      not as a validation finding; the guard P0 fenced in `guardVerdictStore` (non-Boolean = undetermined); rules
+      `guard-not-boolean`, `accept-payload-unresolved` (typed `accept x : T` or an unresolved `via`; never a bare name),
+      `state-action-duplicate`.
 - [ ] **A unique feature given a repeated value list is accepted** (`cov-bd-ordered.sysml`: `attribute ys : Real
       [2] = (1.0, 1.0)`; low confidence, the clause on uniqueness of a value list was not re-read).
 

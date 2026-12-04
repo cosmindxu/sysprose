@@ -687,7 +687,7 @@ const CODES = [
     code: 'validation/accept-payload-unresolved',
     source: 'validation',
     severity: 'warning',
-    when: 'A transition `accept` names a payload type, or a `via` port, that resolves to no element in scope (`accept Ghost then b;`, `accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.18.2).',
+    when: 'A transition `accept` is typed with a payload type that resolves to no element in scope (`accept g : Ghost then b;`), or names a `via` port that does not resolve (`accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.18.2). A bare `accept name` is legal (it declares the payload name) and is never reported.',
     hint: 'Declare the payload type (`item def Go;`) or the port, or correct the name.',
   },
   {
@@ -696,13 +696,6 @@ const CODES = [
     severity: 'warning',
     when: 'A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.2: a guard is a Boolean expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).',
     hint: 'Write a Boolean expression over features that exist (`if n > 1`).',
-  },
-  {
-    code: 'validation/state-machine-no-entry',
-    source: 'validation',
-    severity: 'info',
-    when: 'A state has two or more substates joined by transitions, and no entry action and no `initial` node: SysML v2 §7.18.2 names the initial state by a succession from the entry action, and none is written. Stated reading: the walk starts at the first state declared. An info line only; no verdict moves.',
-    hint: 'Write `entry; then <state>;` to say which state the machine starts in.',
   },
   {
     code: 'validation/constraint-violation',

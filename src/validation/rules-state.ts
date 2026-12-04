@@ -4,22 +4,17 @@
  *  - `state-action-duplicate` (warning): "entry, do and exit actions can be declared (at most one of each) in the
  *    body of a state definition or usage" (§7.18.2). Two `entry` (or two `do`, or two `exit`) actions in one state
  *    leave the machine with two readings of what runs on entry; anchored on the second one.
- *  - `accept-payload-unresolved` (warning): an `accept` trigger written as a name (`accept Ghost`, `accept Go via p`)
+ *  - `accept-payload-unresolved` (warning): an `accept` trigger written as a name (`accept x : Ghost`, `accept Go via p`)
  *    whose payload type, or whose `via` port, resolves to no element anywhere in scope (§7.18.2, accept action
- *    triggers name the payload of a received item). Today such a trigger is read as a bare event label.
+ *    triggers name the payload of a received item). A bare `accept name` is legal (it declares the payload name) and is never reported.
  *  - `guard-not-boolean` (warning): a transition guard is a Boolean expression (§7.18.2); a guard that evaluates to
  *    a value that is not a Boolean without reading any feature (`if 3`), or that names a feature no element of the
  *    model carries (`if nosuch > 1`), reads as no guard at all. The walk treats it as an undetermined guard.
- *  - `state-machine-no-entry` (info): a state with two or more substates and transitions between them, no entry
- *    action (§7.18.2: "the initial state usage ... is indicated by a succession from the entry action") and no
- *    `initial` node: the machine has no stated initial state, and the walk starts at the first state declared.
  */
 import type { ElementRecord, Model } from '@core/index';
 import { resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { namesReadIn } from '../semantics/relations';
-import { runsParallel } from '../semantics/execute';
-import { machineRegion } from '../semantics/mc/config';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 
 const STATE_OWNERS = new Set(['StateDefinition', 'StateUsage']);
@@ -76,7 +71,9 @@ export const acceptPayloadUnresolved: ValidationRule = {
     for (const tr of model.ofKind('TransitionUsage')) {
       if (!userEl(tr)) continue;
       const parts: [string, unknown][] = [
-        ['payload type', tr.attrs.trigger],
+        // A bare `accept name` declares the payload/event name (legal), so the trigger is read only when typed
+        // (`accept x : T`); the `via` port is always a reference.
+        ['payload type', typeof tr.attrs.payloadName === 'string' ? tr.attrs.trigger : undefined],
         ['via port', tr.attrs.via],
       ];
       for (const [what, raw] of parts) {
@@ -86,7 +83,7 @@ export const acceptPayloadUnresolved: ValidationRule = {
         if (resolveFullName(model, name, tr.id) !== undefined) continue;
         out.push(
           mk(
-            `The accept of transition "${nameOf(tr)}" names ${what} "${name}", which resolves to no element in scope; the walk reads it as a bare event label (SysML v2 §7.18.2).`,
+            `The accept of transition "${nameOf(tr)}" names ${what} "${name}", which resolves to no element in scope; SysML v2 §7.18.2.`,
             tr.id,
           ),
         );
@@ -146,38 +143,6 @@ export const guardNotBoolean: ValidationRule = {
           ),
         );
       }
-    }
-    return out;
-  },
-};
-
-export const stateMachineNoEntry: ValidationRule = {
-  id: 'state-machine-no-entry',
-  description: 'A state machine names no initial state: no entry succession; the walk starts at the first state declared.',
-  severity: 'info',
-  run(model) {
-    const mk = diags(this.id, this.severity);
-    const out: Diagnostic[] = [];
-    for (const st of model.all()) {
-      if (!STATE_OWNERS.has(st.eClass) || !userEl(st)) continue;
-      const direct = model.children(st.id).filter((c) => c.eClass === 'StateUsage');
-      if (direct.length < 2) continue;
-      if (runsParallel(model, st.id)) continue; // regions are all entered
-      const region = machineRegion(model, st.id);
-      const owners = [region.root, ...(region.bases ?? [])];
-      if (owners.some((o) => model.children(o).some((c) => c.attrs.stateSubaction === 'entry'))) continue;
-      if (region.descendants.some((e) => e.eClass === 'InitialNode')) continue;
-      const ids = new Set(direct.map((d) => d.id));
-      const steps = region.descendants.some(
-        (e) => e.eClass === 'TransitionUsage' && e.source?.[0] !== undefined && ids.has(e.source[0]),
-      );
-      if (!steps) continue;
-      out.push(
-        mk(
-          `State "${nameOf(st)}" has ${direct.length} substates and no entry succession: SysML v2 §7.18.2 names the initial state by a succession from the entry action. Stated reading: no entry succession; the walk starts at the first state declared ("${nameOf(direct[0])}").`,
-          st.id,
-        ),
-      );
     }
     return out;
   },

@@ -71,7 +71,7 @@ import {
   valueMultiplicityMismatch,
 } from './rules-structure';
 import { connectionCompatibility, flowEndCompatibility, interfaceEndConformance, portTyping } from './rules-connection';
-import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean, stateMachineNoEntry } from './rules-state';
+import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
 // The one import this layer makes of `src/api`, and it is deliberate rather
 // than accidental. The evidence carrier and the canonical model digest are
@@ -2055,7 +2055,6 @@ export const RULES: ValidationRule[] = [
   stateActionDuplicate,
   acceptPayloadUnresolved,
   guardNotBoolean,
-  stateMachineNoEntry,
 ];
 
 /** Rule lookup by id. */

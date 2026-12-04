@@ -4000,6 +4000,7 @@ describe('what a line says about itself', () => {
           figures: [[id, null]],
           counts: [[id, null]],
           'not-explored': m.unsupported.map((): [string, null] => [id, null]),
+          'start-note': m.startNote === undefined ? [] : [[id, null]],
           undecided: m.undeterminedGuards.map((g): [string, string] => [g.transition.id, GUARD_UNDETERMINED_CODE]),
           unreachable: m.states.unreachable.map((s): [string, string] => [s.id, UNREACHABLE_STATE_CODE]),
           dead: m.transitions.dead.map((t): [string, string] => [t.id, DEAD_TRANSITION_CODE]),
@@ -4049,6 +4050,7 @@ describe('what a line says about itself', () => {
         'livelock',
         'machine',
         'no-way-out',
+        'start-note',
         'suppressed',
         'trap',
         'trap-refused',
@@ -4521,5 +4523,24 @@ describe('a guard that is not a Boolean is undetermined, never false (SysML v2 P
     expect(m.undeterminedGuards.map((g) => g.guard)).toContain('3');
     expect(m.states.unreachable).toEqual([]);
     expect(m.transitions.dead).toEqual([]);
+  }, 90_000);
+});
+
+describe('reach says when a machine names no initial state (SysML v2 §7.18.2)', () => {
+  const noteOf = async (body: string) => {
+    const { model } = await loadModelText(`package P {\nitem def Go;\n${body}\n}`);
+    return reachReport(model!).machines.find((m) => m.machine.name === 'M')!;
+  };
+  it('no entry succession: a start note on the machine, in the text lines, and no validation finding', async () => {
+    const src = 'state def M { state a; state b; transition t first a accept Go then b; }';
+    const m = await noteOf(src);
+    expect(m.startNote).toContain('no entry succession');
+    expect(m.startNote).toContain('first state declared ("a")');
+    const { report } = await loadModelText(`package P {\nitem def Go;\n${src}\n}`);
+    expect(report.diagnostics.filter((d) => d.code?.includes('no-entry'))).toEqual([]);
+  }, 90_000);
+  it('an entry succession: no note', async () => {
+    const m = await noteOf('state def M { entry; then a; state a; state b; transition t first a accept Go then b; }');
+    expect(m.startNote).toBeUndefined();
   }, 90_000);
 });
