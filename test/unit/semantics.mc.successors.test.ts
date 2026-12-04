@@ -108,6 +108,10 @@ function edgeNames(model: Model, walk: ExploreResult): string[] {
  * superset: a state machine is an element owning a `TransitionUsage` or a
  * `Succession`, and neither is writable without one of these two words.
  *
+ * The coverage matrix's `cov-*.sysml` probes are not the tree either: each is a
+ * model wrong on purpose, to see what a command says about it, and several are
+ * refused by the walk by design.
+ *
  * Build and test outputs are not the tree: a model copied next to a build to
  * preview it (`dist/model/`, as the README's tutorial recipe does) would
  * otherwise count as a source.
@@ -118,7 +122,7 @@ function sysmlFiles(dir: string, out: string[] = []): string[] {
     if (NOT_SOURCES.has(entry.name) || entry.name.startsWith('.')) continue;
     const p = join(dir, entry.name);
     if (entry.isDirectory()) sysmlFiles(p, out);
-    else if (entry.name.endsWith('.sysml') && /\btransition\b|\bfirst\b/.test(read(p))) out.push(p);
+    else if (entry.name.endsWith('.sysml') && !/^cov-/.test(entry.name) && /\btransition\b|\bfirst\b/.test(read(p))) out.push(p);
   }
   return out;
 }
