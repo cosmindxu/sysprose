@@ -6280,9 +6280,9 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 32,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
    "HELD": 2
   },
   "new": 1,
@@ -6301,6 +6301,102 @@
    "HELD": 0
   },
   "cum_new": 348,
+  "cum_closed": 270
+ },
+ {
+  "idx": 197,
+  "sha": "2a36337",
+  "when": "2026-12-04T08:02:29+01:00",
+  "day": "2026-12-04",
+  "subject": "variability: flows re-read per configuration (flow in a variant, deeper end, variant-only end, direction under conjugation, flow-not-read no",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 348,
+  "cum_closed": 270
+ },
+ {
+  "idx": 198,
+  "sha": "dab3e53",
+  "when": "2026-12-04T11:24:28+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'sm-act-eq' into w30",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 348,
+  "cum_closed": 270
+ },
+ {
+  "idx": 199,
+  "sha": "3c86383",
+  "when": "2026-12-04T11:24:35+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'cov-matrix' into w30",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 43,
+   "HELD": 2
+  },
+  "new": 11,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 11,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 359,
   "cum_closed": 270
  }
 ]
