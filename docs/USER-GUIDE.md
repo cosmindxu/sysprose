@@ -4967,8 +4967,13 @@ a rest of `X` (a completion step `X` adds, where `Y` comes to rest, is a run of
 `Y` it cannot follow). The events `X` adds are not offered, so adding states and
 transitions conforms; re-targeting or replacing a step of `Y` fails under
 `verification/specialisation-not-preserved`, an **error** with the trace of `Y`
-`X` cannot follow (it replays on `Y`). It is never a claim that `X` refines `Y`,
-stores and actions are not compared, and a walk that was cut, held an undecided
+`X` cannot follow (it replays on `Y`). A matched step must also do
+the same: the effect of each transition it fires and the entry/do/exit actions
+of the states it leaves and enters are compared as text, so a redefined effect
+fails with the action each side performs (an action whose body is more than
+assignments gives `inconclusive`, never a pass; actions `X` performs only on
+its own events are not compared). It is never a claim that `X` refines `Y`,
+stores are not compared, and a walk that was cut, held an undecided
 guard, a dwell or a parallel state, or a machine the walk refuses gives
 `inconclusive` and says why (`no conformance claimed`). Without the flag nothing
 changes.

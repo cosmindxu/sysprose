@@ -84,6 +84,65 @@ describe('S5 — a specialisation that changes a step of the general does not', 
   });
 });
 
+describe('sm-conf-actions — a specialisation that changes an effect is not preserved', () => {
+  const withEffect = async (xEffect: string | null, extra = '') => {
+    const { model, id } = await load(`
+  state def Y { attribute n : Integer = 0; entry; then a; state a; state b; transition t1 first a accept go then b; }
+  state def X :> Y { ${extra} transition t1 :>> t1 first a accept go then b; }`);
+    const set = (qn: string, effect: string | null) => {
+      const el = model.all().find((e) => e.eClass === 'TransitionUsage' && model.qualifiedName(e.id) === qn)!;
+      if (effect !== null) model.setAttrs(el.id, { effect });
+    };
+    set('P::Y::t1', 'n = 1');
+    set('P::X::t1', xEffect);
+    return { model, id };
+  };
+
+  it('a different effect fails with the action each side performs', async () => {
+    const { model, id } = await withEffect('n = 2');
+    const r = row(model, id('P::X'))!;
+    expect(r.claim).toBe('fail');
+    expect(r.detail).toContain('the step under `go` performs `effect n = 2` where the general performs `effect n = 1`');
+  });
+
+  it('the same effect passes', async () => {
+    const { model, id } = await withEffect('n = 1');
+    expect(row(model, id('P::X'))!.claim).toBe('pass');
+  });
+
+  it('an effect dropped is refused by the machine view (not a pass)', async () => {
+    const { model, id } = await withEffect(null);
+    const r = row(model, id('P::X'))!;
+    expect(r.claim).toBe('inconclusive');
+    expect(r.detail).toContain('every trigger, guard and effect of the step it replaces');
+  });
+
+  it('an action X adds on its own new event is not compared', async () => {
+    const { model, id } = await withEffect('n = 1', 'state c; transition t2 first b accept extra then c;');
+    const el = model.all().find((e) => e.eClass === 'TransitionUsage' && model.qualifiedName(e.id) === 'P::X::t2')!;
+    model.setAttrs(el.id, { effect: 'n = 5' });
+    expect(row(model, id('P::X'))!.claim).toBe('pass');
+  });
+
+  it('an effect naming an action whose body is not assignments gives no verdict, never a pass', async () => {
+    const { model, id } = await load(`
+  item def Req; port def PD { out item rq : Req; }
+  part def H { port c : PD; action ask { send Req via c; }
+    state def Y { entry; then a; state a; state b; transition t1 first a accept go do ask then b; }
+    state def X :> Y { transition t1 :>> t1 first a accept go do ask then b; } }`);
+    const r = row(model, id('P::H::X'))!;
+    expect(r.claim).toBe('inconclusive');
+  });
+
+  it('a redefined state of X is refused: an inconclusive row, not silence', async () => {
+    const { model, id } = await load(`
+  state def Y { attribute n : Integer = 0; entry; then a; state a { entry assign n := 1; } state b; transition t1 first a accept go then b; }
+  state def X :> Y { state a :>> a { entry assign n := 2; } }`);
+    const r = row(model, id('P::X'))!;
+    expect(r.claim).toBe('inconclusive');
+  });
+});
+
 describe('S5 — what is not claimed', () => {
   it('a cut walk is inconclusive, never a pass', async () => {
     const { model, id } = await load(`${BASE}

@@ -3990,7 +3990,7 @@ export function conformanceVerdict(
   const sentence = `\`${machine.qualifiedName}\` preserves the \`${g.qualifiedName}\` traces over alphabet ${alpha}`;
   const read =
     'Compared: the active states and the event labels of every run of the general machine against the walk of the specialising one, ' +
-    'restricted to the general machine\u2019s events; stores and actions are not compared, and nothing here claims the specialising machine refines the general or says anything about what it adds.';
+    'restricted to the general machine\u2019s events, and the actions each step performs (effects, entry/do/exit) as text; stores are not compared, and nothing here claims the specialising machine refines the general or says anything about what it adds.';
   const base = {
     machine,
     property: { pattern: 'conformance', scope: '', source: 'flag', carrier: null } as PropertyText,
@@ -4046,7 +4046,9 @@ export function conformanceVerdict(
     detail:
       `fail \u2014 witness trace of ${witness.length - 1} step(s) of \`${g.qualifiedName}\` that \`${machine.qualifiedName}\` cannot follow` +
       (events.length > 0 ? ` (events ${events.join(', ')})` : '') +
-      `: the last step goes to \`${witness[witness.length - 1].leaf?.qualifiedName ?? 'no active state'}\` in the general machine and no step of the specialising one under the same label stands in the same states. ${read}`,
+      (out.actionReason !== undefined
+        ? `: ${out.actionReason}, though it stands in the same states. ${read}`
+        : `: the last step goes to \`${witness[witness.length - 1].leaf?.qualifiedName ?? 'no active state'}\` in the general machine and no step of the specialising one under the same label stands in the same states. ${read}`),
     configs: out.witness.length,
     machineConfigs: out.xWalk.configs,
     exhaustive: true,
