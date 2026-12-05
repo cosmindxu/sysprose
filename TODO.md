@@ -1998,19 +1998,14 @@ below is a model that is wrong for its construct, written as a probe under `scri
 `npx tsx scripts/sysprose.ts stats <probe>` prints nothing and exits 0 (and the named analysis command decides
 nothing about the fault). No code was changed in that branch; each is open.
 
-- [ ] **A usage typed by a definition of another kind is accepted** (`cov-bd-typing-kind.sysml`: `part m : Mass`
-      with an attribute definition, `attribute e : Eng` with a part definition, `item r : Run` with an action
-      definition; spec 7.8.2 "an attribute usage may only be defined by attribute definitions or data types").
-      Only a typing target that is no type at all (`feature-typing-non-type`) and a port (`port-typing`) are read.
-- [x] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
 - [x] **A usage typed by a definition of another kind is accepted** — `usage-typing-kind` (warning): attribute,
       item, part, action, state and exhibit state usages against their definition kinds (§7.9.2, §7.10.2,
       §7.11.1 a part may also be defined by item definitions, §7.17.2, §7.18). Open: other usage kinds
       (calculation, constraint, requirement, case, view...: "must be defined by a single ..." clauses) and the
       interface/connection/flow kinds (if-wf branch) are not read.
-- [ ] **An interface, connection or flow usage typed by the wrong kind of definition is accepted**
-      (`cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be defined by ..."): only the end
-      conformance of the interface is reported, never that its type is a connection definition.
+- [x] **An interface, connection or flow usage typed by the wrong kind of definition is accepted** —
+      `connector-typing-kind` (warning; `cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be
+      defined by ...").
 - [x] **A connection with more than two ends is not checked against its end types** (`cov-if-nary.sysml`:
       `connection t : Tri connect (pa, pb, po)` with `po` of an unrelated type; no diagnostic).
 - [x] **A succession between non-occurrences is accepted** (`cov-if-succession.sysml`: `first x then y` over two
@@ -2032,8 +2027,6 @@ nothing about the fault). No code was changed in that branch; each is open.
       not as a validation finding; the guard P0 fenced in `guardVerdictStore` (non-Boolean = undetermined); rules
       `guard-not-boolean`, `accept-payload-unresolved` (typed `accept x : T` or an unresolved `via`; never a bare name),
       `state-action-duplicate`.
-- [ ] **A unique feature given a repeated value list is accepted** (`cov-bd-ordered.sysml`: `attribute ys : Real
-      [2] = (1.0, 1.0)`; low confidence, the clause on uniqueness of a value list was not re-read).
 - [x] **A unique feature given a repeated value list is accepted** — `unique-value-repeated` (warning; §7.6.3 "no two
       values of the usage may be the same"). Reads only a list of plain number/string/Boolean literals on a
       feature that specialises nothing; a list built from expressions or an inherited modifier is not read.
