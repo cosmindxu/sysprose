@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6530 total — 6530 passed, 0 failed, 0 skipped
+- **Tests:** 6546 total — 6546 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -69,7 +69,7 @@
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
 | test/unit/contracts-table.test.ts | 10 | 0 | 0 |
 | test/unit/core.model.test.ts | 33 | 0 | 0 |
-| test/unit/diagnostic-codes.test.ts | 18 | 0 | 0 |
+| test/unit/diagnostic-codes.test.ts | 21 | 0 | 0 |
 | test/unit/diagram.build.test.ts | 14 | 0 | 0 |
 | test/unit/diagram.case.test.ts | 8 | 0 | 0 |
 | test/unit/diagram.exports.test.ts | 3 | 0 | 0 |
@@ -134,7 +134,7 @@
 | test/unit/semantics.mc.patterns.test.ts | 104 | 0 | 0 |
 | test/unit/semantics.mc.publishable.test.ts | 47 | 0 | 0 |
 | test/unit/semantics.mc.quoted-atom.test.ts | 1 | 0 | 0 |
-| test/unit/semantics.mc.reach.test.ts | 152 | 0 | 0 |
+| test/unit/semantics.mc.reach.test.ts | 155 | 0 | 0 |
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
@@ -201,6 +201,6 @@
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 16 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 144 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 23 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 147 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 19 | 0 | 0 |
