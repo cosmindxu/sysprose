@@ -6376,9 +6376,9 @@
   "open_raw": 87,
   "open": 87,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 43,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 40,
    "HELD": 2
   },
   "new": 11,
@@ -6398,5 +6398,101 @@
   },
   "cum_new": 359,
   "cum_closed": 270
+ },
+ {
+  "idx": 200,
+  "sha": "8110ec4",
+  "when": "2026-12-04T23:19:41+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'if-wf' into w31",
+  "open_raw": 83,
+  "open": 83,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 36,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 4,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 4,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 274
+ },
+ {
+  "idx": 201,
+  "sha": "1b7a492",
+  "when": "2026-12-04T23:20:12+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'bd-typing' into w31",
+  "open_raw": 82,
+  "open": 82,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 35,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 276
+ },
+ {
+  "idx": 202,
+  "sha": "80f1f3b",
+  "when": "2026-12-04T23:20:35+01:00",
+  "day": "2026-12-04",
+  "subject": "Merge branch 'sm-wf' into w31",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 35,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 4,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 4,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 280
  }
 ]

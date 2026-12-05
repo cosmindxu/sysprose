@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-04T16:58:43+01:00",
+  "generated": "2026-12-05T01:53:37+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -2684,9 +2684,9 @@
    "kind": "IF",
    "name": "Connection with more than two ends",
    "source": "SysML v2 Part 1 7.13.2",
-   "note": "SILENT PASS: end typing of an n-ary connection usage is not read; only the binary case and port pairs are",
-   "state": "partial",
-   "evidence": "partial (test/unit/validation.connection.test.ts 'reports each incompatible pair once, naming both ends' (interface ends); probe scripts/todo-dashboard/probes/cov-if-nary.sysml (a three-end connection joining a part of an unrelated type: no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'n-ary connection: the third end is checked against the definition end of its position'; probe scripts/todo-dashboard/probes/cov-if-nary.sysml (interface-end-conformance warning on the third end))",
    "weight": 0,
    "clause_ids": [
     "IF:connection-nary#1"
@@ -2700,8 +2700,8 @@
    ],
    "evidence_links": [
     {
-     "path": "test/unit/validation.connection.test.ts",
-     "href": "../../test/unit/validation.connection.test.ts"
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-if-nary.sysml",
@@ -2750,9 +2750,9 @@
    "kind": "IF",
    "name": "Succession usage (ends are occurrence usages)",
    "source": "SysML v2 Part 1 7.13.5",
-   "note": "SILENT PASS: successions are read as step order in actions and states; the kind of their ends is never checked",
-   "state": "partial",
-   "evidence": "partial (test/unit/text.forms-7-18-rest.test.ts (successions are read as step edges); probe scripts/todo-dashboard/probes/cov-if-succession.sysml (a succession between two attributes: no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'succession-non-occurrence: first x then y over attributes; actions stay silent'; probe scripts/todo-dashboard/probes/cov-if-succession.sysml (succession-non-occurrence warning))",
    "weight": 0,
    "clause_ids": [
     "IF:succession-usage#1"
@@ -2766,8 +2766,8 @@
    ],
    "evidence_links": [
     {
-     "path": "test/unit/text.forms-7-18-rest.test.ts",
-     "href": "../../test/unit/text.forms-7-18-rest.test.ts"
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-if-succession.sysml",
@@ -2783,9 +2783,9 @@
    "kind": "IF",
    "name": "Interface definition and usage (ends are port usages)",
    "source": "SysML v2 Part 1 7.14.2",
-   "note": "SILENT PASS: end conformance is judged between ports; ends that are not ports are not flagged",
-   "state": "partial",
-   "evidence": "partial (test/unit/validation.interfaces.test.ts 'G1: an interface whose related ports are of another port definition'; probe scripts/todo-dashboard/probes/cov-if-interface-ends.sysml (interface definition with part ends joining two parts: no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'interface-end-not-port: part-typed definition ends and an interface joining parts; ports stay silent'; probe scripts/todo-dashboard/probes/cov-if-interface-ends.sysml (interface-end-not-port warnings))",
    "weight": 0,
    "clause_ids": [
     "IF:interface-definition-usage#1"
@@ -3072,9 +3072,9 @@
    "kind": "IF",
    "name": "Usage typed by a definition of the wrong kind",
    "source": "SysML v2 Part 1 7.14.2",
-   "note": "SILENT PASS: only a port is checked against the kind of its type",
-   "state": "partial",
-   "evidence": "partial (test/unit/validation.interfaces.test.ts 'port-typing: a port typed by an item definition (\u00a77.12.2)'; probe scripts/todo-dashboard/probes/cov-if-typing-kind.sysml (an interface usage typed by a connection definition, a connection typed by a part definition, a flow typed by an item definition: only end conformance is reported, never the kind))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'connector-typing-kind: interface typed by a connection def, connection by a part def, flow by an item def'; probe scripts/todo-dashboard/probes/cov-if-typing-kind.sysml (connector-typing-kind warnings))",
    "weight": 0,
    "clause_ids": [
     "IF:usage-definition-kind#1"
@@ -3167,9 +3167,9 @@
    "kind": "BD",
    "name": "Usage typed by a definition of another kind",
    "source": "SysML v2 Part 1 7.8.2",
-   "note": "SILENT PASS: only a typing target that is no type at all is flagged",
-   "state": "partial",
-   "evidence": "partial (test/unit/validation.rules.test.ts 'rule 12 \u2014 feature-typing-non-type' (a target that is no type); probe scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (a part typed by an attribute definition, an attribute typed by a part definition, an item typed by an action definition: no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'usage-typing-kind and unique-value-repeated (SysML v2 \u00a77.9.2, \u00a77.10.2, \u00a77.11.1, \u00a77.17.2, \u00a77.18, \u00a77.6.3)'; probe scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (4 usage-typing-kind warnings); a part may also be defined by an item definition (7.11.1))",
    "weight": 0,
    "clause_ids": [
     "BD:usage-typing-kind#1"
@@ -3592,9 +3592,9 @@
    "kind": "BD",
    "name": "Ordered and nonunique features",
    "source": "SysML v2 Part 1 7.6.3",
-   "note": "SILENT PASS: the modifiers parse and a nonunique list reads; a repeated value for a unique feature is not flagged",
-   "state": "partial",
-   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-bd-ordered.sysml (a unique [2] feature given the repeated list (1.0, 1.0): no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'usage-typing-kind and unique-value-repeated (SysML v2 \u00a77.9.2, \u00a77.10.2, \u00a77.11.1, \u00a77.17.2, \u00a77.18, \u00a77.6.3)' (unique-value-repeated); probe scripts/todo-dashboard/probes/cov-bd-ordered.sysml (the repeated list (1.0, 1.0) on a unique feature is warned; the nonunique one is silent))",
    "weight": 0,
    "clause_ids": [
     "BD:ordered-nonunique#1"
@@ -3607,6 +3607,10 @@
     }
    ],
    "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
     {
      "path": "scripts/todo-dashboard/probes/cov-bd-ordered.sysml",
      "href": "probes/cov-bd-ordered.sysml"
@@ -3792,9 +3796,9 @@
    "kind": "SM",
    "name": "Accept trigger (event, via a port)",
    "source": "SysML v2 Part 1 7.18.3",
-   "note": "SILENT PASS: an accepted name or port that resolves to nothing is read as an event label instead of reported",
-   "state": "partial",
-   "evidence": "partial (test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on'; probe scripts/todo-dashboard/probes/cov-sm-accept-type.sysml (accept of an undeclared type, accept via an unresolved port: no diagnostic, 2 of 2 transitions fired))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/text.target-transition.test.ts 'reads OnOff5-style `state off; accept TurnOn via commPort then on;` as a transition off -> on'; probe scripts/todo-dashboard/probes/cov-sm-accept-type.sysml (accept of an undeclared type, accept via an unresolved port: no diagnostic, 2 of 2 transitions fired))",
    "weight": 0,
    "clause_ids": [
     "SM:accept-trigger#1"
@@ -3883,9 +3887,9 @@
    "kind": "SM",
    "name": "Transition guard",
    "source": "SysML v2 Part 1 7.18.3",
-   "note": "SILENT PASS: a guard that is not Boolean, or names a feature that does not exist, is read as never taken and the result is stated as a dead transition",
-   "state": "partial",
-   "evidence": "partial (test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: no load diagnostic; reach reports the transitions dead and the targets unreachable))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: no load diagnostic; reach reports the transitions dead and the targets unreachable))",
    "weight": 0,
    "clause_ids": [
     "SM:guard#1"
@@ -4019,9 +4023,9 @@
    "kind": "SM",
    "name": "Exhibit state usage",
    "source": "SysML v2 Part 1 7.18.4",
-   "note": "SILENT PASS: the kind of the type behind an exhibit state is not checked",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.parallel-root.test.ts 'exhibit state m parallel { \u2026 } is performed and explored the same way'; probe scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml (an exhibit state typed by a part definition: no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.parallel-root.test.ts 'exhibit state m parallel { \u2026 } is performed and explored the same way'; test/unit/validation.rules.test.ts 'usage-typing-kind and unique-value-repeated (SysML v2 \u00a77.9.2, \u00a77.10.2, \u00a77.11.1, \u00a77.17.2, \u00a77.18, \u00a77.6.3)'; probe scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml (an exhibit state typed by a part definition: usage-typing-kind warning))",
    "weight": 0,
    "clause_ids": [
     "SM:exhibit-state#1"
@@ -4037,6 +4041,10 @@
     {
      "path": "test/unit/semantics.parallel-root.test.ts",
      "href": "../../test/unit/semantics.parallel-root.test.ts"
+    },
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-sm-exhibit-nonstate.sysml",
@@ -4085,9 +4093,9 @@
    "kind": "SM",
    "name": "Initial state (entry succession)",
    "source": "SysML v2 Part 1 7.18.2",
-   "note": "SILENT PASS (reading, spec silent on a default): a machine with no entry succession starts at its first state without saying so",
-   "state": "partial",
-   "evidence": "partial (test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: the first state is taken as initial with no diagnostic))",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/text.state-forms.test.ts 'is read as a guarded succession from the entry action'; probe scripts/todo-dashboard/probes/cov-sm-no-entry.sysml (no entry succession: reach prints a start note, no validation finding))",
    "weight": 0,
    "clause_ids": [
     "SM:initial-state#1"
@@ -4718,17 +4726,17 @@
   "rows": 155,
   "measured": 121,
   "unmeasured": 34,
-  "construct_weighted": 73.4,
-  "construct_equal": 59.5,
-  "construct_covered_rows": 72,
+  "construct_weighted": 73.6,
+  "construct_equal": 67.8,
+  "construct_covered_rows": 82,
   "construct_measured_rows": 121,
-  "construct_weighted_num": 2922,
+  "construct_weighted_num": 2932,
   "construct_weighted_den": 3982,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
   "decision_weighted_num": 1198,
   "decision_weighted_den": 1373,
-  "construct_coverage": 73.4,
+  "construct_coverage": 73.6,
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
