@@ -6504,9 +6504,9 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 32,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
    "HELD": 2
   },
   "new": 0,
@@ -6522,6 +6522,38 @@
    "FALSE": 0,
    "WEAKER": 0,
    "POLISH": 3,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 283
+ },
+ {
+  "idx": 204,
+  "sha": "efc083d",
+  "when": "2026-12-05T08:47:56+01:00",
+  "day": "2026-12-05",
+  "subject": "usage-typing-kind: read calculation, constraint, requirement, case and view usages",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
    "HELD": 0
   },
   "cum_new": 359,
