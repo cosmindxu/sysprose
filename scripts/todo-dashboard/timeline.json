@@ -6472,9 +6472,9 @@
   "open_raw": 79,
   "open": 79,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 35,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 32,
    "HELD": 2
   },
   "new": 0,
@@ -6494,5 +6494,37 @@
   },
   "cum_new": 359,
   "cum_closed": 280
+ },
+ {
+  "idx": 203,
+  "sha": "227394c",
+  "when": "2026-12-05T01:56:59+01:00",
+  "day": "2026-12-05",
+  "subject": "TODO: fold the wave-31 closed rows into their checked entries",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 3,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 3,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 283
  }
 ]
