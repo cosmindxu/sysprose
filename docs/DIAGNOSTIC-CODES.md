@@ -418,8 +418,8 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** An attribute, item, part, action, state or exhibit state usage is defined by a definition of a kind it may not be defined by (SysML v2 Part 1 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18).
-- **Hint given:** Type the usage by a definition of its own kind (a part by a part or item definition, an attribute by an attribute definition or data type, an action by an action definition, a state by a state definition), or change the usage keyword to match the definition.
+- **Fires when:** An attribute, item, part, action, state, exhibit state, calculation, constraint, requirement, case or view usage is defined by a definition of a kind it may not be defined by (SysML v2 Part 1 §7.9.2, §7.10.2, §7.11.1, §7.17.2, §7.18, §7.19–§7.23).
+- **Hint given:** Type the usage by a definition of its own kind (a part by a part or item definition, an attribute by an attribute definition or data type, an action by an action definition, a state by a state definition, a calculation by a calculation definition, a constraint by a constraint definition, a requirement by a requirement definition, a case by a case definition, a view by a view definition), or change the usage keyword to match the definition.
 
 ### `validation/unique-value-repeated`
 

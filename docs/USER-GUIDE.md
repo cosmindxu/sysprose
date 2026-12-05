@@ -5326,10 +5326,12 @@ any of these at the language level:
   is an attribute (§7.13.5: a succession relates occurrences in time). A warning.
 - **`usage-typing-kind`.** `part m : Mass` over an attribute definition,
   `attribute e : Eng` over a part definition, `item r : Run` over an action
-  definition, or `exhibit state e2 : Eng` over a part definition: a usage is
-  defined only by definitions of its own kind (§7.9.2, §7.10.2, §7.11.1 a part
-  also by item definitions, §7.17.2, §7.18). Library and KerML types are
-  allowed; ports are `port-typing`.
+  definition, `exhibit state e2 : Eng` over a part definition, `calc c : Eng`
+  over a part definition, `constraint q : Eng`, `requirement r : Eng`,
+  `case k : Eng` or `view v : Eng`: a usage is defined only by definitions of
+  its own kind (§7.9.2, §7.10.2, §7.11.1 a part also by item definitions,
+  §7.17.2, §7.18, §7.19–§7.23). Library and KerML types are allowed; ports are
+  `port-typing`.
 - **`unique-value-repeated`.** `attribute ys : Real [2] = (1.0, 1.0)` repeats a
   value on a unique feature (§7.6.3: no two values of a unique feature may be
   the same); add `nonunique` if the repeat is meant.
@@ -5817,7 +5819,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:604-621`, `1311-1341` (the two rules that ask),
+`src/validation/rules.ts:604-621`, `1321-1351` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

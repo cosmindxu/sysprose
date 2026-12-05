@@ -1025,6 +1025,11 @@ const USAGE_TYPING_ALLOWED: Record<string, { by: string[]; text: string }> = {
   ActionUsage: { by: ['ActionDefinition'], text: 'action definitions (§7.17.2)' },
   StateUsage: { by: ['StateDefinition'], text: 'state definitions (§7.18.1)' },
   ExhibitStateUsage: { by: ['StateDefinition'], text: 'state definitions (§7.18.4: the exhibited state is a state usage)' },
+  CalculationUsage: { by: ['CalculationDefinition'], text: 'calculation definitions (§7.19)' },
+  ConstraintUsage: { by: ['ConstraintDefinition'], text: 'constraint definitions (§7.20)' },
+  RequirementUsage: { by: ['RequirementDefinition'], text: 'requirement definitions (§7.21)' },
+  CaseUsage: { by: ['CaseDefinition'], text: 'case definitions (§7.22)' },
+  ViewUsage: { by: ['ViewDefinition'], text: 'view definitions (§7.23)' },
 };
 const KIND_PHRASE: Record<string, string> = {
   AttributeUsage: 'an attribute usage',
@@ -1033,6 +1038,11 @@ const KIND_PHRASE: Record<string, string> = {
   ActionUsage: 'an action usage',
   StateUsage: 'a state usage',
   ExhibitStateUsage: 'an exhibit state usage',
+  CalculationUsage: 'a calculation usage',
+  ConstraintUsage: 'a constraint usage',
+  RequirementUsage: 'a requirement usage',
+  CaseUsage: 'a case usage',
+  ViewUsage: 'a view usage',
 };
 const usageTypingKind: ValidationRule = {
   id: 'usage-typing-kind',

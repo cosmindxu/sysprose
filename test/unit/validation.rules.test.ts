@@ -2187,14 +2187,14 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     const r = await loadModelText(src);
     return RULES_BY_ID.get(id)!.run(r.model!).map((d) => d.message);
   };
-  const DEFS = 'attribute def Mass; part def Eng; item def Fuel; action def Run; state def St; calc def Cl; ';
+  const DEFS = 'attribute def Mass; part def Eng; item def Fuel; action def Run; state def St; calc def Cl; constraint def Cd; requirement def Rd; case def Cs; view def Vw; ';
   it('fires for each wrong kind pair', async () => {
-    const f = await run(`package P { ${DEFS} part def C { part a : Mass; attribute b : Eng; item c : Run; action d : Eng; state e : Run; exhibit state g : Eng; item h : Mass; } }`, 'usage-typing-kind');
-    expect(f).toHaveLength(7);
+    const f = await run(`package P { ${DEFS} part def C { part a : Mass; attribute b : Eng; item c : Run; action d : Eng; state e : Run; exhibit state g : Eng; item h : Mass; calc cc : Eng; constraint q : Eng; requirement r : Eng; case k : Eng; view v : Eng; } }`, 'usage-typing-kind');
+    expect(f).toHaveLength(12);
     expect(f.some((m) => /exhibit state usage is defined only by state definitions/.test(m))).toBe(true);
   });
   it('stays silent on the allowed pairs and on library types', async () => {
-    const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; } }`, 'usage-typing-kind');
+    const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; calc cc : Cl; constraint q : Cd; requirement r : Rd; case kk : Cs; view v : Vw; } }`, 'usage-typing-kind');
     expect(f).toEqual([]);
   });
   it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {

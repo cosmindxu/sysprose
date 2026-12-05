@@ -2001,8 +2001,8 @@ nothing about the fault). No code was changed in that branch; each is open.
 - [x] **A usage typed by a definition of another kind is accepted** — `usage-typing-kind` (warning): attribute,
       item, part, action, state and exhibit state usages against their definition kinds (§7.9.2, §7.10.2,
       §7.11.1 a part may also be defined by item definitions, §7.17.2, §7.18). Open: other usage kinds
-      (calculation, constraint, requirement, case, view...: "must be defined by a single ..." clauses) and the
-      interface/connection/flow kinds (if-wf branch) are not read.
+      (calculation, constraint, requirement, case and view are read since wave 32; the remaining
+      "must be defined by a single ..." kinds and the interface/connection/flow kinds are read by their own rules).
 - [x] **An interface, connection or flow usage typed by the wrong kind of definition is accepted** —
       `connector-typing-kind` (warning; `cov-if-typing-kind.sysml`; spec 7.14.2, 7.13.2, 7.16.2 "must only be
       defined by ...").
