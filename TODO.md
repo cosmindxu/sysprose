@@ -2028,8 +2028,8 @@ nothing about the fault). No code was changed in that branch; each is open.
       `guard-not-boolean`, `accept-payload-unresolved` (typed `accept x : T` or an unresolved `via`; never a bare name),
       `state-action-duplicate`.
 - [x] **A unique feature given a repeated value list is accepted** — `unique-value-repeated` (warning; §7.6.3 "no two
-      values of the usage may be the same"). Reads only a list of plain number/string/Boolean literals on a
-      feature that specialises nothing; a list built from expressions or an inherited modifier is not read.
+      values of the usage may be the same"). Reads only a list of plain number/string/Boolean literals; a redefinition
+      inherits `nonunique` through the redefinition chain, while a list built from expressions is still not read.
 
 Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-delay-unread`),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a

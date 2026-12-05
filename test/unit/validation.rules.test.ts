@@ -2197,6 +2197,13 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; calc cc : Cl; constraint q : Cd; requirement r : Rd; case kk : Cs; view v : Vw; } }`, 'usage-typing-kind');
     expect(f).toEqual([]);
   });
+  it('unique-value-repeated: a redefinition inherits nonunique, and a unique target still fires', async () => {
+    const silent = await run('package P { part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (1.0, 1.0); } }', 'unique-value-repeated');
+    expect(silent).toEqual([]);
+    const f = await run('package P { part def A { attribute r : Real [2] = (1.0, 2.0); } part def B :> A { attribute :>> r = (1.0, 1.0); } }', 'unique-value-repeated');
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatch(/B.*repeats a value/);
+  });
   it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {
     const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');
     expect(f).toHaveLength(2);

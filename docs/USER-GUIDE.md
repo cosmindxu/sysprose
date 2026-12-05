@@ -5334,7 +5334,9 @@ any of these at the language level:
   `port-typing`.
 - **`unique-value-repeated`.** `attribute ys : Real [2] = (1.0, 1.0)` repeats a
   value on a unique feature (§7.6.3: no two values of a unique feature may be
-  the same); add `nonunique` if the repeat is meant.
+  the same); add `nonunique` if the repeat is meant. A redefinition inherits a
+  `nonunique` target and is silent; a redefinition of a unique feature still
+  warns.
 - **`multiplicity-conformance`.** `part q [3..1]` (lower above upper) has no
   cardinality that satisfies it; `part x : D [5] :> fleet` over `fleet [4]` is a
   subset that can hold more values than its set (§7.6.1; a subsetter's lower
@@ -5819,7 +5821,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:604-621`, `1321-1351` (the two rules that ask),
+`src/validation/rules.ts:604-621`, `1344-1374` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

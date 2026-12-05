@@ -1078,9 +1078,31 @@ const usageTypingKind: ValidationRule = {
  * the usage is unique, meaning that no two values of the usage may be the same";
  * `nonunique` lifts that. A literal value list `(a, a)` on a unique feature
  * repeats a value. Only a feature that specialises nothing is read (a
- * redefinition may inherit `nonunique`), and only lists of plain number, string
- * or Boolean literals; numbers compare by value (`1` and `1.0` are the same).
+ * redefinition may inherit `nonunique`, and this rule follows that chain), and
+ * only lists of plain number, string or Boolean literals; numbers compare by value (`1` and `1.0` are the same).
  */
+/** Does the feature inherit `nonunique` through a chain of redefinitions? */
+function inheritsNonunique(model: Model, id: ElementId): boolean {
+  const seen = new Set<ElementId>([id]);
+  const queue: ElementId[] = [id];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const r of model.relationshipsFrom(cur)) {
+      if (r.eClass !== 'Redefinition') continue;
+      for (const t of r.target ?? []) {
+        if (seen.has(t)) continue;
+        seen.add(t);
+        const d = model.get(t);
+        if (!d) continue;
+        const mods = d.attrs.modifiers;
+        if (Array.isArray(mods) && mods.includes('nonunique')) return true;
+        queue.push(t);
+      }
+    }
+  }
+  return false;
+}
+
 const uniqueValueRepeated: ValidationRule = {
   id: 'unique-value-repeated',
   description: 'A literal value list repeats a value on a feature that is not nonunique.',
@@ -1106,7 +1128,8 @@ const uniqueValueRepeated: ValidationRule = {
         else plain = false;
       }
       if (!plain || new Set(keys).size === keys.length) continue;
-      if (model.relationshipsFrom(el.id).some((r) => r.eClass !== 'FeatureTyping')) continue;
+      if (inheritsNonunique(model, el.id)) continue;
+      if (model.relationshipsFrom(el.id).some((r) => r.eClass !== 'FeatureTyping' && r.eClass !== 'Redefinition')) continue;
       out.push(
         mk(
           `${label(model, el)} is unique (not \`nonunique\`) but its value list ${v} repeats a value; no two values of a unique feature may be the same (§7.6.3).`,
