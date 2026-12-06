@@ -2204,6 +2204,11 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     expect(f).toHaveLength(1);
     expect(f[0]).toMatch(/B.*repeats a value/);
   });
+  it('unique-value-repeated: constant expressions are evaluated; a named item is unread', async () => {
+    const f = await run('package P { part def C { attribute a : Real [2] = (1 + 1, 2); attribute b : Real [2] = (1 + 1, 3); attribute c : Real [2] = (base, 2); } }', 'unique-value-repeated');
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatch(/a is unique/);
+  });
   it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {
     const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');
     expect(f).toHaveLength(2);

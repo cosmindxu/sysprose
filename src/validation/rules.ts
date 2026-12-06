@@ -48,6 +48,7 @@ import {
   type SpecialisationInstance,
 } from '../semantics/index';
 import { dimEqual, dimToString } from '../semantics/units';
+import { evaluate, parseExpr } from '../semantics/expr';
 import {
   dimensionClaimDetail,
   dimensionalFacets,
@@ -1078,8 +1079,8 @@ const usageTypingKind: ValidationRule = {
  * the usage is unique, meaning that no two values of the usage may be the same";
  * `nonunique` lifts that. A literal value list `(a, a)` on a unique feature
  * repeats a value. Only a feature that specialises nothing is read (a
- * redefinition may inherit `nonunique`, and this rule follows that chain), and
- * only lists of plain number, string or Boolean literals; numbers compare by value (`1` and `1.0` are the same).
+ * redefinition may inherit `nonunique`, and this rule follows that chain).
+ * Items are read as constant expressions; an item naming a feature is unread. numbers compare by value (`1` and `1.0` are the same).
  */
 /** Does the feature inherit `nonunique` through a chain of redefinitions? */
 function inheritsNonunique(model: Model, id: ElementId): boolean {
@@ -1119,15 +1120,32 @@ const uniqueValueRepeated: ValidationRule = {
       const m = /^\s*\((.*)\)\s*$/s.exec(v);
       if (!m) continue;
       const items = m[1]!.split(',').map((x) => x.trim());
-      const keys: string[] = [];
-      let plain = items.length > 1;
+      const keys = new Set<string>();
+      let repeated = false;
       for (const it of items) {
-        if (/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(it)) keys.push(`n${Number(it)}`);
-        else if (/^"[^"]*"$/.test(it)) keys.push(`s${it}`);
-        else if (it === 'true' || it === 'false') keys.push(`b${it}`);
-        else plain = false;
+        let value: unknown;
+        try {
+          const r = evaluate(parseExpr(it), () => undefined);
+          if ('value' in r) value = r.value;
+        } catch {
+          // Not a constant expression: this item is unread, the rest still are.
+        }
+        const key =
+          typeof value === 'number' && Number.isFinite(value)
+            ? `n${value}`
+            : typeof value === 'string'
+              ? `s${value}`
+              : typeof value === 'boolean'
+                ? `b${value}`
+                : undefined;
+        if (key === undefined) continue;
+        if (keys.has(key)) {
+          repeated = true;
+          break;
+        }
+        keys.add(key);
       }
-      if (!plain || new Set(keys).size === keys.length) continue;
+      if (!repeated) continue;
       if (inheritsNonunique(model, el.id)) continue;
       if (model.relationshipsFrom(el.id).some((r) => r.eClass !== 'FeatureTyping' && r.eClass !== 'Redefinition')) continue;
       out.push(
