@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6548 total — 6548 passed, 0 failed, 0 skipped
+- **Tests:** 6570 total — 6570 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -154,7 +154,7 @@
 | test/unit/semantics.play-start.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.relations.test.ts | 19 | 0 | 0 |
 | test/unit/semantics.requirements.test.ts | 36 | 0 | 0 |
-| test/unit/semantics.resolve.test.ts | 19 | 0 | 0 |
+| test/unit/semantics.resolve.test.ts | 20 | 0 | 0 |
 | test/unit/semantics.review-fixes.test.ts | 7 | 0 | 0 |
 | test/unit/semantics.smt-encode.test.ts | 127 | 0 | 0 |
 | test/unit/semantics.solver-ineq.test.ts | 25 | 0 | 0 |
@@ -202,5 +202,5 @@
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 23 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 149 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 170 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 19 | 0 | 0 |
