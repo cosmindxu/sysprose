@@ -6568,6 +6568,38 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 283
+ },
+ {
+  "idx": 206,
+  "sha": "4e70daf",
+  "when": "2026-12-06T22:01:02+01:00",
+  "day": "2026-12-06",
+  "subject": "unique-value-repeated: read constant-expression list items",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 42,
    "POLISH": 32,
