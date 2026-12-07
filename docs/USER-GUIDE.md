@@ -5410,7 +5410,8 @@ any of these at the language level:
   arithmetic over literals (`2.0 * 3.0`, one scalar) and parenthesised lists are
   counted, and so are values the evaluator decides: a name or feature chain
   gives what the value list it names states (else its exact effective
-  multiplicity), a sequence of decided parts adds up, and a call of a
+  multiplicity); a chain through a feature that has several values is undecided
+  and gives no finding. A sequence of decided parts adds up, and a call of a
   calculation whose result states exactly `[n]` gives `[n]`. A `default` is one
   value, and an empty list `()` gives none. Any other expression (an unresolved
   name, a conditional, a range) may give any number of values and stays silent.

@@ -1183,6 +1183,42 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     expect(inherited[0]).toContain('inherits the effective multiplicity [2]');
   });
 
+  it('BD8: a redefinition lattice is walked once per feature, not once per path', async () => {
+    // Every level of this lattice redefines BOTH features of the level below, so the one valued feature has
+    // 2^depth redefinition paths to the single stated `[2]`. The effective-multiplicity walk recursed into each
+    // shared feature on every path: this 44-line legal model took 1.3 s in the rule alone, and three more levels
+    // took 11.6 s, on the synchronous path the editor and `sysml-check` run on every edit. Count the walk's model
+    // reads instead of timing it (the machine is shared): a memoised walk reads O(features) relationships, an
+    // unmemoised one 2^depth.
+    const depth = 20;
+    const lines = ['package P {', 'part def B0 { attribute r0 : Real [2]; }'];
+    let prevDefs = ['B0'];
+    let prevFeat = ['r0'];
+    for (let i = 1; i <= depth; i++) {
+      const defs: string[] = [];
+      const feats: string[] = [];
+      for (const j of [1, 2] as const) {
+        defs.push(`D${i}_${j}`);
+        feats.push(`x${i}_${j}`);
+        lines.push(`part def D${i}_${j} :> ${prevDefs.join(', ')} { attribute x${i}_${j} : Real :>> ${prevFeat.join(', ')}; }`);
+      }
+      prevDefs = defs;
+      prevFeat = feats;
+    }
+    lines.push(`part def Top :> ${prevDefs.join(', ')} { attribute a : Real :>> ${prevFeat.join(', ')} = 3.0; }`, '}');
+    const loaded = await loadModelText(lines.join('\n'));
+    const model = loaded.model!;
+    let reads = 0;
+    const from = model.relationshipsFrom.bind(model);
+    model.relationshipsFrom = (id) => {
+      reads++;
+      return from(id);
+    };
+    const diags = runRule(model, 'value-multiplicity-mismatch');
+    expect(diags).toHaveLength(1); // `a` inherits [2] and holds one value
+    expect(reads).toBeLessThan(5_000); // the unmemoised walk made 2,097,151 of these (2^21 - 1)
+  }, 60_000);
+
   it('BD8: a name or a feature chain gives the values its own value list states', async () => {
     const R = 'value-multiplicity-mismatch';
     // A ranged multiplicity does not hide the value list: two values are below a [3].

@@ -103,6 +103,12 @@ export function statedRange(el: ElementRecord): Range | undefined {
 }
 
 /**
+ * The range already computed for an element in one rule run: a `Range`, `undefined` (nothing is stated on any
+ * reachable redefinition path), or `null` (a path states a range this reader cannot read, or the path is a cycle).
+ */
+type EffectiveRangeMemo = Map<ElementId, Range | undefined | null>;
+
+/**
  * The multiplicity a feature EFFECTIVELY has (§7.6.3, lines ~3350-3366: a usage with no multiplicity of its own
  * inherits the multiplicity constraints of the usage it redefines): the range the feature itself states, else the
  * intersection of the ranges it inherits through its `:>>` redefinitions (so the answer cannot depend on the order
@@ -112,10 +118,28 @@ export function statedRange(el: ElementRecord): Range | undefined {
  *
  * This is deliberately not `effectiveMultiplicityOf` (src/semantics/defining-equation.ts): that helper refuses to
  * guess a redefinition-inherited multiplicity, while this rule must read one to report a finding.
+ *
+ * `memo` is the answer already computed for an element during ONE call of the rule: a redefinition lattice reaches
+ * its shared ancestors on every path, so the walk is exponential without it (2^depth paths per valued feature), and
+ * the rule runs on every edit (the editor's and `sysml-check`'s synchronous `checkText`). The answer does not depend
+ * on the caller's `seen`: a miss is either `undefined` (nothing stated on any reachable path), a `Range` (every
+ * reachable path that states one states that range), or `null` (a cycle, or a stated-but-unreadable range), and a
+ * node that recursed into itself sees itself in `seen` and is `null` on a fresh walk too. `seen` stays only to
+ * answer an id that is still in progress; the answer is memoised once it is known.
  */
-function effectiveRangeOf(model: Model, el: ElementRecord, seen: ReadonlySet<ElementId>): Range | undefined | null {
-  if (el.attrs.multiplicity !== undefined) return statedRange(el) ?? null;
-  if (seen.has(el.id)) return null; // a redefinition cycle declares no readable range
+function effectiveRangeOf(
+  model: Model,
+  el: ElementRecord,
+  seen: ReadonlySet<ElementId>,
+  memo: EffectiveRangeMemo,
+): Range | undefined | null {
+  if (memo.has(el.id)) return memo.get(el.id);
+  if (el.attrs.multiplicity !== undefined) {
+    const stated = statedRange(el) ?? null;
+    memo.set(el.id, stated);
+    return stated;
+  }
+  if (seen.has(el.id)) return null; // a redefinition cycle declares no readable range; do not memoise it under this path
   const next = new Set(seen).add(el.id);
   let acc: Range | undefined;
   let undecided = false;
@@ -124,7 +148,7 @@ function effectiveRangeOf(model: Model, el: ElementRecord, seen: ReadonlySet<Ele
     for (const targetId of rel.target ?? []) {
       const target = model.get(targetId);
       if (!target || target.id === el.id) continue;
-      const inherited = effectiveRangeOf(model, target, next);
+      const inherited = effectiveRangeOf(model, target, next, memo);
       if (inherited === undefined) continue;
       if (inherited === null) {
         undecided = true;
@@ -134,12 +158,14 @@ function effectiveRangeOf(model: Model, el: ElementRecord, seen: ReadonlySet<Ele
       acc = acc === undefined ? inherited : { lo: Math.max(acc.lo, inherited.lo), hi: Math.min(acc.hi, inherited.hi) };
     }
   }
-  return undecided ? null : acc;
+  const range = undecided ? null : acc;
+  memo.set(el.id, range);
+  return range;
 }
 
 /** {@link effectiveRangeOf} collapsed for the rule: `undefined` whenever no readable range is decided. */
-function effectiveRange(model: Model, el: ElementRecord): Range | undefined {
-  const range = effectiveRangeOf(model, el, new Set());
+function effectiveRange(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): Range | undefined {
+  const range = effectiveRangeOf(model, el, new Set(), memo);
   return range === null ? undefined : range;
 }
 
@@ -783,8 +809,8 @@ const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'Part
  * rule keeps such a chain undecided and silent instead of guessing. A segment that states no multiplicity takes the
  * implicit `[1..1]` of an attribute, item, part or port usage that owns no subsetting or redefinition (§7.6.3).
  */
-function oneValueSegment(model: Model, el: ElementRecord): boolean {
-  const range = effectiveRange(model, el);
+function oneValueSegment(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): boolean {
+  const range = effectiveRange(model, el, memo);
   if (range) return range.lo === 1 && range.hi === 1;
   if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
   const owner = model.get(el.ownerId);
@@ -800,7 +826,7 @@ function oneValueSegment(model: Model, el: ElementRecord): boolean {
  * a parenthesised sequence is the sum of its parts. A chain through a feature that has more than one value is
  * undecided, and so is anything else (an unresolved name, a conditional, a range, an arrow): `undefined`.
  */
-function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth = 0): number | undefined {
+function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, memo: EffectiveRangeMemo, depth = 0): number | undefined {
   if (depth > 6) return undefined;
   switch (node.kind) {
     case 'num':
@@ -808,19 +834,19 @@ function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth 
     case 'bool':
       return 1;
     case 'unary':
-      return decidedCount(model, scope, node.operand, depth + 1) === 1 ? 1 : undefined;
+      return decidedCount(model, scope, node.operand, memo, depth + 1) === 1 ? 1 : undefined;
     case 'binary':
-      return decidedCount(model, scope, node.left, depth + 1) === 1 && decidedCount(model, scope, node.right, depth + 1) === 1 ? 1 : undefined;
+      return decidedCount(model, scope, node.left, memo, depth + 1) === 1 && decidedCount(model, scope, node.right, memo, depth + 1) === 1 ? 1 : undefined;
     case 'ref': {
       const path = valueCountPath(model, scope, node);
       if (!path) return undefined;
       // Every segment but the last has to stand for exactly one value, or the chain's count is undecided.
-      for (const segment of path.slice(0, -1)) if (!oneValueSegment(model, segment)) return undefined;
+      for (const segment of path.slice(0, -1)) if (!oneValueSegment(model, segment, memo)) return undefined;
       const leaf = path[path.length - 1]!;
       // The value list the named feature states decides the count; its effective multiplicity is the fallback.
-      const stated = valueCount(model, leaf, depth + 1);
+      const stated = valueCount(model, leaf, memo, depth + 1);
       if (stated?.exact) return stated.count;
-      const range = effectiveRange(model, leaf);
+      const range = effectiveRange(model, leaf, memo);
       return range && range.lo === range.hi ? range.lo : undefined;
     }
     case 'call': {
@@ -837,14 +863,14 @@ function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth 
 }
 
 /** The decided count of a text that parses as one expression, or `undefined`. */
-function decidedCountOfText(model: Model, el: ElementRecord, text: string, depth: number): number | undefined {
+function decidedCountOfText(model: Model, el: ElementRecord, text: string, memo: EffectiveRangeMemo, depth: number): number | undefined {
   let node: ExprNode;
   try {
     node = parseExpr(text);
   } catch {
     return undefined;
   }
-  return decidedCount(model, el, node, depth);
+  return decidedCount(model, el, node, memo, depth);
 }
 
 /**
@@ -853,7 +879,7 @@ function decidedCountOfText(model: Model, el: ElementRecord, text: string, depth
  * values); an empty list `()` gives none; a literal or arithmetic over literals gives one; a name, a chain, a call or
  * a parenthesised list gives what {@link decidedCount} decides. Anything else is undecided.
  */
-function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: number; exact: boolean } | undefined {
+function valueCount(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, rdepth = 0): { count: number; exact: boolean } | undefined {
   const v = el.attrs.value;
   // A default is one value, however many items its expression lists.
   if (el.attrs.defaultValue === true) return { count: 1, exact: true };
@@ -865,7 +891,7 @@ function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: numbe
   const literal = (t: string): boolean => /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(t) || /^"(?:[^"\\]|\\.)*"$/.test(t) || t === 'true' || t === 'false';
   if (literal(text) || literalArithmetic(text)) return { count: 1, exact: true };
   if (!text.startsWith('(') && !text.includes(',') && !text.includes('..')) {
-    const d = decidedCountOfText(model, el, text, rdepth);
+    const d = decidedCountOfText(model, el, text, memo, rdepth);
     return d === undefined ? undefined : { count: d, exact: true };
   }
   if (!text.startsWith('(') || !text.endsWith(')')) return undefined;
@@ -903,7 +929,7 @@ function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: numbe
   parts.push(cur.trim());
   if (parts.some((p) => p === '' || p.includes('..'))) return undefined;
   // `(a, b)` is a sequence; `(a)` alone is a parenthesised expression, which may itself stand for many values.
-  const decided = parts.map((p) => (literal(p) || literalArithmetic(p) ? 1 : decidedCountOfText(model, el, p, rdepth)));
+  const decided = parts.map((p) => (literal(p) || literalArithmetic(p) ? 1 : decidedCountOfText(model, el, p, memo, rdepth)));
   if (parts.length === 1) return decided[0] === undefined ? undefined : { count: decided[0], exact: true };
   if (decided.every((d) => d !== undefined)) return { count: decided.reduce((a, b) => a! + b!, 0)!, exact: true };
   return { count: parts.length, exact: false };
@@ -941,10 +967,12 @@ export const valueMultiplicityMismatch: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
+    // One memo for the whole run: a redefinition lattice is walked once, not once per valued feature and chain segment.
+    const memo: EffectiveRangeMemo = new Map();
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const range = effectiveRange(model, el);
-      const vc = valueCount(model, el);
+      const range = effectiveRange(model, el, memo);
+      const vc = valueCount(model, el, memo);
       if (!range || !vc || range.lo > range.hi) continue;
       const bound = el.attrs.defaultValue !== true && el.attrs.initialValue !== true;
       let why: string | undefined;
