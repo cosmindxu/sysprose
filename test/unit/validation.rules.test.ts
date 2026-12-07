@@ -2204,10 +2204,49 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     expect(f).toHaveLength(1);
     expect(f[0]).toMatch(/B.*repeats a value/);
   });
-  it('unique-value-repeated: constant expressions are evaluated; a named item is unread', async () => {
+  it('unique-value-repeated: constant expressions are evaluated; an unresolved named item is unread', async () => {
     const f = await run('package P { part def C { attribute a : Real [2] = (1 + 1, 2); attribute b : Real [2] = (1 + 1, 3); attribute c : Real [2] = (base, 2); } }', 'unique-value-repeated');
     expect(f).toHaveLength(1);
     expect(f[0]).toMatch(/a is unique/);
+  });
+  it('unique-value-repeated: a named item is read as the value the model states, in both list orders', async () => {
+    const f = await run(
+      'package P { part def C { attribute base : Real = 1 + 1; attribute dflt : Real default = 2.0; attribute init : Real := 2.0; attribute a : Real [2] = (base, 2); attribute b : Real [2] = (2, base); attribute c : Real [2] = (dflt, 2.0); attribute d : Real [2] = (2.0, init); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toHaveLength(4);
+    for (const name of ['a', 'b', 'c', 'd']) expect(f.some((m) => new RegExp(`C::${name} is unique`).test(m))).toBe(true);
+  });
+  it('unique-value-repeated: a name that is not one stated constant stays unread', async () => {
+    const f = await run(
+      'package P { part def C { attribute other : Real = 2.0; attribute named : Real = other; attribute plain : Real; attribute pair : Real [2] = (1, 2); attribute metered : Real = 2.0 [m]; attribute a : Real [2] = (named, 2.0); attribute b : Real [2] = (plain, 2); attribute c : Real [2] = (pair, 2); attribute d : Real [2] = (metered, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+  });
+  it('unique-value-repeated: a name read through a part, or a qualified name, is unread', async () => {
+    const f = await run(
+      'package Q { attribute base : Real = 2.0; } package P { import Q::*; part def B { attribute base : Real = 2.0; } part def C { part p : B; attribute a : Real [2] = (p.base, 2); attribute b : Real [2] = (Q::base, 2); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+  });
+  it('unique-value-repeated: a self-named item never reads an enclosing feature of the same name', async () => {
+    // An item that is the list-bearing feature's OWN name resolves to that feature, whose value is the list, so it
+    // stays unread. Skipping the self and reading an outer feature of the same name would warn on a model that
+    // states no repetition.
+    const f = await run(
+      'package P { attribute a : Real = 2.0; attribute base : Real = 2.0; part def C { attribute a : Real [2] = (a, 2.0); } part def A { attribute base : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+  });
+  it('unique-value-repeated: a named item on a nonunique target stays silent, local or inherited', async () => {
+    const f = await run(
+      'package P { attribute base : Real = 2.0; part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (base, 2); } part def C { attribute local : Real [2] nonunique = (base, 2); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
   });
   it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {
     const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');

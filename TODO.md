@@ -2029,7 +2029,8 @@ nothing about the fault). No code was changed in that branch; each is open.
       `state-action-duplicate`.
 - [x] **A unique feature given a repeated value list is accepted** — `unique-value-repeated` (warning; §7.6.3 "no two
       values of the usage may be the same"). Reads constant-expression items (`1 + 1` equals `2`) and inherits `nonunique`
-      through the redefinition chain; an item that names a feature's value is unread.
+      through the redefinition chain; an item naming a feature whose value the model states is read as that value, and
+      everything else stays unread.
 
 Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-delay-unread`),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a

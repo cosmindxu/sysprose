@@ -5336,8 +5336,10 @@ any of these at the language level:
   value on a unique feature (§7.6.3: no two values of a unique feature may be
   the same); add `nonunique` if the repeat is meant. A redefinition inherits a
   `nonunique` target and is silent; a redefinition of a unique feature still
-  warns. List items are read as constant expressions (`1 + 1` equals `2`); an
-  item that names a feature is unread.
+  warns. List items are read as constant expressions (`1 + 1` equals `2`), and
+  an item naming a feature whose value the model states is read as that value
+  when it is one plain constant; a quantity, a list or another name stays
+  unread.
 - **`multiplicity-conformance`.** `part q [3..1]` (lower above upper) has no
   cardinality that satisfies it; `part x : D [5] :> fleet` over `fleet [4]` is a
   subset that can hold more values than its set (§7.6.1; a subsetter's lower
@@ -5822,7 +5824,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:605-622`, `1362-1392` (the two rules that ask),
+`src/validation/rules.ts:605-622`, `1399-1429` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

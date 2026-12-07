@@ -48,7 +48,7 @@ import {
   type SpecialisationInstance,
 } from '../semantics/index';
 import { dimEqual, dimToString } from '../semantics/units';
-import { evaluate, parseExpr } from '../semantics/expr';
+import { evaluate, parseExpr, type ExprNode } from '../semantics/expr';
 import {
   dimensionClaimDetail,
   dimensionalFacets,
@@ -1080,7 +1080,8 @@ const usageTypingKind: ValidationRule = {
  * `nonunique` lifts that. A literal value list `(a, a)` on a unique feature
  * repeats a value. Only a feature that specialises nothing is read (a
  * redefinition may inherit `nonunique`, and this rule follows that chain).
- * Items are read as constant expressions; an item naming a feature is unread. numbers compare by value (`1` and `1.0` are the same).
+ * Items are read as constant expressions, and an item naming a feature is read as the single value the model states
+ * of that feature. Numbers compare by value (`1` and `1.0` are the same).
  */
 /** Does the feature inherit `nonunique` through a chain of redefinitions? */
 function inheritsNonunique(model: Model, id: ElementId): boolean {
@@ -1104,6 +1105,55 @@ function inheritsNonunique(model: Model, id: ElementId): boolean {
   return false;
 }
 
+/** The key one value contributes to the comparison, or undefined when it is not a single finite number, string or Boolean. */
+function valueKey(value: unknown): string | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? `n${value}`
+    : typeof value === 'string'
+      ? `s${value}`
+      : typeof value === 'boolean'
+        ? `b${value}`
+        : undefined;
+}
+
+/**
+ * The key a value-list item contributes, or undefined when the item is unread. A constant expression evaluates to one
+ * value; a plain name is read as the single value the model states of the one feature it resolves to in this feature's
+ * scope (`=` / `:=` / `default` of a literal or constant expression). Everything else stays unread: a qualified name or
+ * a chain read through a part (`p.base`), a name that resolves to no feature, a feature with no stated value, a list or
+ * a unit-bearing value, and a value that is itself a name. An item that is this feature's OWN name resolves to the list
+ * itself, so it is a list and stays unread rather than reading a shadowed feature of the same name.
+ */
+function itemKey(model: Model, el: ElementRecord, text: string): string | undefined {
+  let node: ExprNode;
+  try {
+    node = parseExpr(text);
+  } catch {
+    return undefined;
+  }
+  try {
+    const r = evaluate(node, () => undefined);
+    if ('value' in r) return valueKey(r.value);
+  } catch {
+    // Not a constant expression: it may still name a feature, read below.
+  }
+  if (node.kind !== 'ref' || node.path.length !== 1 || node.qualifier !== undefined) return undefined;
+  // Deliberately no `exclude: el.id`: an item that is this feature's own name resolves to this feature, whose stated
+  // value is the list, so it reads nothing. Excluding it would walk outward and read a shadowed feature of the same
+  // name — a warning for a model that states no repetition.
+  const hit = resolveFullName(model, node.path[0]!, el.ownerId);
+  if (!hit || !isKindOf(hit.eClass, 'Usage') || hit.attrs.unit !== undefined) return undefined;
+  const stated = hit.attrs.value;
+  if (typeof stated === 'number' || typeof stated === 'boolean') return valueKey(stated);
+  if (typeof stated !== 'string') return undefined;
+  try {
+    const r = evaluate(parseExpr(stated), () => undefined);
+    return 'value' in r ? valueKey(r.value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const uniqueValueRepeated: ValidationRule = {
   id: 'unique-value-repeated',
   description: 'A literal value list repeats a value on a feature that is not nonunique.',
@@ -1123,21 +1173,8 @@ const uniqueValueRepeated: ValidationRule = {
       const keys = new Set<string>();
       let repeated = false;
       for (const it of items) {
-        let value: unknown;
-        try {
-          const r = evaluate(parseExpr(it), () => undefined);
-          if ('value' in r) value = r.value;
-        } catch {
-          // Not a constant expression: this item is unread, the rest still are.
-        }
-        const key =
-          typeof value === 'number' && Number.isFinite(value)
-            ? `n${value}`
-            : typeof value === 'string'
-              ? `s${value}`
-              : typeof value === 'boolean'
-                ? `b${value}`
-                : undefined;
+        // An unread item does not stop the rest being read.
+        const key = itemKey(model, el, it);
         if (key === undefined) continue;
         if (keys.has(key)) {
           repeated = true;
