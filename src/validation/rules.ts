@@ -1686,7 +1686,8 @@ const dimensionalConsistency: ValidationRule = {
 
 /** The ordered list of all built-in validation rules. */
 /**
- * An `import` naming a namespace that is not present in the model.
+ * An `import` naming something that is not present (or not visible) in the model:
+ * a namespace for `import P::*;`, a member for `import P::x;`.
  *
  * Silence here is expensive for an agent: an import that resolves to nothing
  * changes what every unqualified name in the file can see, and the agent has no
@@ -1695,7 +1696,7 @@ const dimensionalConsistency: ValidationRule = {
  */
 const unresolvedImport: ValidationRule = {
   id: 'unresolved-import',
-  description: 'An import names a namespace that is not present in the model.',
+  description: 'An import names a namespace or member that is not present in the model.',
   severity: 'warning',
   run(model) {
     const diag = diagBuilder('unresolved-import', 'warning');
@@ -1706,14 +1707,18 @@ const unresolvedImport: ValidationRule = {
       const raw = el.attrs.importedName;
       if (typeof raw !== 'string' || raw.trim() === '') continue;
       // Strip the wildcard suffix: `Pkg::*` and `Pkg::**` both import `Pkg`.
-      // Bound by the binder (target set) — or, at parse time before the library
-      // is loaded, resolvable by name. Either is enough.
+      // Bound by the binder (target set) — or resolvable from the importing
+      // namespace by the SAME rule the binder uses. A raw containment lookup is
+      // NOT enough: it answered `import A::Hidden;` with `A`'s `private` member,
+      // which the binder (correctly) refuses to import, so the import silently
+      // did nothing after the SH1 visibility boundary landed (2026-12-07).
       if ((el.target ?? []).length > 0) continue;
       const target = raw.replace(/::\*+\s*$/, '').trim();
       if (target === '') continue;
-      if (model.resolveQualifiedName(target)) continue;
+      if (resolveFullName(model, target, el.ownerId, { exclude: el.id, accept: (hit) => !isRelationship(hit.eClass) })) continue;
       if (findLibraryType(model, target)) continue;
-      out.push(diag(`Unresolved import "${raw}" — no such namespace is loaded.`, el.id));
+      const missing = el.eClass === 'MembershipImport' ? 'no such name is loaded' : 'no such namespace is loaded';
+      out.push(diag(`Unresolved import "${raw}" — ${missing}.`, el.id));
     }
     return out;
   },

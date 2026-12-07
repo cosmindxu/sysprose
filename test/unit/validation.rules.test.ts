@@ -9,6 +9,7 @@ import { loadModelText } from '@text/load';
 import { parseModel, serializeElement, serializeModel } from '@text/index';
 import {
   NOTE_BODY_TERMINATOR,
+  checkConstraints,
   effectiveFeatures,
   effectiveFeaturesWithLibrary,
   generalizationsWithImplicit,
@@ -2213,5 +2214,217 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');
     expect(f).toHaveLength(2);
     expect(f[0]).toMatch(/ys is unique/);
+  });
+});
+
+/**
+ * SH1 — import visibility (SysML v2 §7.5.3, KerML §8.3.2.4.2).
+ *
+ * A member's visibility defaults to public; an IMPORT's is the opposite — "if
+ * the import is private (which is the default in the abstract syntax), then the
+ * imported memberships become private relative to the importing namespace", and
+ * only an explicit `public import` re-exports. So `A { import P::*; }` brings
+ * `P`'s members into `A` alone: `B { import A::*; }` must not see them, and the
+ * reference in `B` is reported as `mapper/import-visibility` — the name exists
+ * and the rule that withholds it is named — rather than as a plain unresolved
+ * reference, which would send the author looking for a misspelling.
+ */
+describe('SH1 — import visibility: a bare import is private, so it does not re-export', () => {
+  const load = async (src: string) => loadModelText(src, { library: 'none' });
+  const visibilityCode = (d: { code?: string }): boolean => d.code === 'mapper/import-visibility';
+  /** `B`'s `part b` bound to `P::Box`, or undefined when the reference was refused. */
+  const bindingOfB = (r: Awaited<ReturnType<typeof load>>): string | undefined => {
+    const b = r.model!.all().find((e) => e.declaredName === 'b' && e.ownerId !== undefined);
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === b?.id);
+    const target = typing?.target?.[0];
+    return target === undefined ? undefined : (r.model!.qualifiedName(target) ?? undefined);
+  };
+  /** What the feature called `name` is typed by, at any scope (a root-level `part` has no owner). */
+  const typingOf = (r: Awaited<ReturnType<typeof load>>, name: string): string | undefined => {
+    const el = r.model!.all().find((e) => e.declaredName === name)!;
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === el.id);
+    const target = typing?.target?.[0];
+    return target === undefined ? undefined : (r.model!.qualifiedName(target) ?? undefined);
+  };
+
+  it('refuses a name reached only through a bare (default private) import, and names the rule', async () => {
+    const r = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { import A::*; part b : Box; }`);
+    const findings = r.report.diagnostics.filter(visibilityCode);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("'Box' is not visible here");
+    expect(findings[0].hint).toContain('`Box`');
+    // ONE finding for one reason: the generic unresolved warning is not also written.
+    expect(r.report.diagnostics.some((d) => d.code === 'ref/unresolved-specialization')).toBe(false);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('refuses alike through `private`, `protected`, recursive and membership imports', async () => {
+    const variants = [
+      'private import P::*;',
+      'protected import P::*;', // §8.3.2.4.7: protected is "the same as private" for import purposes
+      'import P::**;', // recursive, still default-private
+      'import P::Box;', // a membership import
+    ];
+    for (const imp of variants) {
+      const r = await load(`package P { part def Box; }
+package A { ${imp} }
+package B { import A::*; part b : Box; }`);
+      expect(
+        r.report.diagnostics.filter(visibilityCode).map((d) => d.message),
+        imp,
+      ).toHaveLength(1);
+      expect(bindingOfB(r), imp).toBeUndefined();
+    }
+  });
+
+  it('a `public import` re-exports: the same reference binds and nothing is reported', async () => {
+    const r = await load(`package P { part def Box; }
+package A { public import P::*; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(r.report.diagnostics.filter((d) => d.code === 'validation/unresolved-type-ref')).toEqual([]);
+    expect(bindingOfB(r)).toBe('P::Box');
+    // The recursive and membership spellings of a public import carry it too.
+    for (const imp of ['public import P::**;', 'public import P::Box;']) {
+      const pub = await load(`package P { part def Box; }
+package A { ${imp} }
+package B { import A::*; part b : Box; }`);
+      expect(bindingOfB(pub), imp).toBe('P::Box');
+      expect(pub.report.diagnostics.filter(visibilityCode), imp).toEqual([]);
+    }
+  });
+
+  it('a name nothing imports is refused with the generic code, never the visibility one', async () => {
+    const r = await load(`package P { part def Box; }
+package A { part def Other; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(r.report.diagnostics.some((d) => d.code === 'ref/unresolved-specialization')).toBe(true);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('a reference in the importing namespace itself resolves, and a public re-export chain carries it', async () => {
+    // Insider visibility: A's own members see what A's private import brings in.
+    const insider = await load(`package P { part def Box; }
+package A { import P::*; part a : Box; }`);
+    expect(insider.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    const a = insider.model!.all().find((e) => e.declaredName === 'a')!;
+    const typing = insider.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === a.id)!;
+    expect(insider.model!.qualifiedName(typing.target![0])).toBe('P::Box');
+    // Public re-export is transitive: P ← A (public) ← M (public) ← B.
+    const chain = await load(`package P { part def Box; }
+package A { public import P::*; }
+package M { public import A::*; }
+package B { import M::*; part b : Box; }`);
+    expect(chain.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(chain)).toBe('P::Box');
+  });
+
+  it('a further `public import` of the non-re-exporting namespace does not help', async () => {
+    // B's own import being public governs what B re-exports, not what B sees.
+    const r = await load(`package P { part def Box; }
+package A { private import P::*; }
+package B { public import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('a `bind` and a `satisfy` get the same finding', async () => {
+    const bind = await load(`package P { attribute v : Real = 2.0; }
+package A { import P::*; }
+package B { import A::*; attribute x : Real; bind x = v; }`);
+    expect(bind.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    const satisfy = await load(`package P { requirement def R; }
+package A { import P::*; }
+package B { import A::*; part def S; satisfy R by S; }`);
+    expect(satisfy.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+  });
+
+  it('declaration order does not change the answer', async () => {
+    // B before A before P: every reference is a forward reference.
+    const r = await load(`package B { import A::*; part b : Box; }
+package A { import P::*; part a : Box; }
+package P { part def Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(r)).toBeUndefined();
+    const a = r.model!.all().find((e) => e.declaredName === 'a')!;
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === a.id)!;
+    expect(r.model!.qualifiedName(typing.target![0])).toBe('P::Box');
+  });
+
+  it('refuses the same reference written QUALIFIED, and through a root-level import', async () => {
+    // A qualified name CROSSES into the namespace it names. From outside that
+    // namespace only its public members, and what its own `public import`s
+    // re-export, are readable — so prefixing the intermediate namespace is not
+    // a way around the rule (the hole review 2026-12-07 found).
+    const qualified = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { import A::*; part b : A::Box; }`);
+    const findings = qualified.report.diagnostics.filter(visibilityCode);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("'A::Box' is not visible here");
+    expect(bindingOfB(qualified)).toBeUndefined();
+    // B needs no import of its own for the crossing to happen.
+    const noImport = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { part b : A::Box; }`);
+    expect(noImport.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(noImport)).toBeUndefined();
+    // A file-level `import A::*;` is the same boundary for a top-level reference.
+    const rootImport = await load(`package P { part def Box; }
+package A { import P::*; }
+import A::*;
+part b : Box;`);
+    expect(rootImport.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(typingOf(rootImport, 'b')).toBeUndefined();
+    // Control: a public re-export is readable qualified, and silent.
+    const allowed = await load(`package P { part def Box; }
+package A { public import P::*; }
+package B { import A::*; part b : A::Box; }`);
+    expect(allowed.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(allowed)).toBe('P::Box');
+  });
+
+  it('a qualified name cannot read a PRIVATE member of the namespace it enters', async () => {
+    const ref = await load(`package A { private part def Hidden; }
+package B { part b : A::Hidden; }`);
+    // Member visibility, not import visibility: the generic warning, never the
+    // import finding, which would name the wrong rule.
+    expect(ref.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(ref)).toBeUndefined();
+    // Nor can an import name it, and that no-op import is reported.
+    const imported = await load(`package A { private part def Hidden; }
+package B { import A::Hidden; part b : Hidden; }`);
+    expect(bindingOfB(imported)).toBeUndefined();
+    expect(imported.report.diagnostics.some((d) => d.code === 'validation/unresolved-import')).toBe(true);
+  });
+
+  it('a `public import P::**` re-exports a member a subpackage owns', async () => {
+    const r = await load(`package P { package Sub { part def Box; } }
+package A { public import P::**; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(r)).toBe('P::Sub::Box');
+  });
+
+  it('refuses the name in a constraint body, and the constraint reads unknown, never satisfied', async () => {
+    const refused = await load(`package P { part def Box { attribute mass : Real = 5.0; } }
+package A { import P::*; }
+package B { import A::*; part b : Box; assert constraint { b.mass > 0.0 } }`);
+    expect(refused.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    const resultOfTheConstraint = (r: Awaited<ReturnType<typeof load>>): string | undefined => {
+      const usage = r.model!.all().find((e) => e.eClass === 'ConstraintUsage');
+      return checkConstraints(r.model!).find((c) => c.id === usage?.id)?.result;
+    };
+    // The refusal, not a silent pass: the letter moves satisfied → unknown.
+    expect(resultOfTheConstraint(refused)).toBe('unknown');
+    // Control: a public re-export types `b`, so the same body is satisfied.
+    const allowed = await load(`package P { part def Box { attribute mass : Real = 5.0; } }
+package A { public import P::*; }
+package B { import A::*; part b : Box; assert constraint { b.mass > 0.0 } }`);
+    expect(allowed.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(resultOfTheConstraint(allowed)).toBe('satisfied');
   });
 });

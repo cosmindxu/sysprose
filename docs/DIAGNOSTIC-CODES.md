@@ -231,6 +231,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A state behaviour is written `entry X;`, `do X;` or `exit X;` with no `action` keyword, no typing and no body, and no action named X is visible from the state. SysML v2 §7.18.2 reads that form as a reference to an existing action; with none to refer to, it is read as declaring a new action named X (the reading used before references were read), and this says so.
 - **Hint given:** Declare the action the state refers to, or write `entry action X;` to declare it here and silence this.
 
+### `mapper/import-visibility`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A reference names an element that is in scope only through an import which is not `public` (a bare `import` is private, and `protected` is private for import purposes), so the namespace the reference is written in never received it: an import that is not public withholds its members from importers instead of re-exporting them (KerML §8.3.2.4.2 `Import::visibility`, SysML v2 §7.5.3). The reference is left unbound.
+- **Hint given:** Import the package that declares {found} directly, write the full path from the package that declares it, or make the intermediate import a `public import`. A bare `import` is private.
+
 ## Reference resolution
 
 A name did not resolve. These are WARNINGS: the textual name is preserved in the model, so the file still loads, but nothing is bound to it.
@@ -320,8 +327,8 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** An import names a namespace that is not loaded, so it brings nothing into scope.
-- **Hint given:** Check the imported namespace name. Only the bundled standard library and packages declared in this file are visible.
+- **Fires when:** An import names something that is not loaded — a namespace for `import P::*;`, a member for `import P::x;` — so it brings nothing into scope.
+- **Hint given:** Check the imported name. Only the bundled standard library and packages declared in this file are visible (and only a public member can be imported).
 
 ### `validation/split-declaration`
 
@@ -1370,4 +1377,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*182 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*183 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
