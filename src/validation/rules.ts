@@ -26,9 +26,13 @@ import {
   checkConstraints,
   conforms,
   effectiveFeatures,
+  effectiveNameOf,
   generalizationsWithImplicit,
+  inheritedNameClashes,
   isFeatureMetaclass,
   isKindOf,
+  ownFeatures,
+  redefinedClosure,
   resolveFullName,
   resolveQualifiedNameFull,
   resolveRedefinedFeature,
@@ -1117,12 +1121,51 @@ function valueKey(value: unknown): string | undefined {
 }
 
 /**
+ * The feature whose stated value a plain item name contributes, read the way the value readers read the name in the
+ * scope its value list is written in: the model's own resolution, upgraded to the ONE feature the item's scope gives
+ * the name when that feature redefines the resolved one — an unnamed `:>> base = 3.0` in the owner is that scope's
+ * `base`, and the general's `default` is not the value the model states in the subtype (the check reads 3.0 there). A
+ * scope that states two features under the name ({@link inheritedNameClashes}, a duplicate declaration) states no one
+ * value, so the item stays unread rather than take a guess.
+ */
+function statedFeatureNamed(model: Model, name: string, ownerId: ElementId | null): ElementRecord | undefined {
+  const resolved = resolveFullName(model, name, ownerId);
+  let named: ElementRecord | undefined;
+  for (let scope = ownerId; scope !== null; scope = model.get(scope)?.ownerId ?? null) {
+    const features: ElementRecord[] = [];
+    const seen = new Set<ElementId>();
+    for (const f of [...ownFeatures(model, scope), ...effectiveFeatures(model, scope)]) {
+      if (seen.has(f.id) || f.attrs.implicit === true) continue;
+      seen.add(f.id);
+      if (effectiveNameOf(model, f) === name) features.push(f);
+    }
+    // Two unrelated lines state the name in this scope: unread where that is what the name resolves to.
+    const clash = inheritedNameClashes(model, scope).get(name);
+    if (clash !== undefined && (resolved === undefined || clash.some((f) => f.id === resolved.id))) return undefined;
+    if (features.length > 1) return undefined;
+    if (features.length === 1) {
+      named = features[0];
+      break;
+    }
+  }
+  if (named === undefined) return resolved;
+  // A named feature off the resolved feature's redefinition line is another one the resolution shadowed (or found in a
+  // nearer scope, through an import or an alias): the name is what resolution found.
+  if (resolved !== undefined && resolved.id !== named.id && !redefinedClosure(model, named).some((g) => g.id === resolved.id)) {
+    return resolved;
+  }
+  // A redefinition that states no value of its own keeps the one it redefines, which the value readers read through it.
+  if (named.attrs.value === undefined && resolved !== undefined && resolved.id !== named.id) return resolved;
+  return named;
+}
+
+/**
  * The key a value-list item contributes, or undefined when the item is unread. A constant expression evaluates to one
- * value; a plain name is read as the single value the model states of the one feature it resolves to in this feature's
- * scope (`=` / `:=` / `default` of a literal or constant expression). Everything else stays unread: a qualified name or
- * a chain read through a part (`p.base`), a name that resolves to no feature, a feature with no stated value, a list or
- * a unit-bearing value, and a value that is itself a name. An item that is this feature's OWN name resolves to the list
- * itself, so it is a list and stays unread rather than reading a shadowed feature of the same name.
+ * value; a plain name is read as the single value the model states of the one feature it names in the scope its value
+ * list is written in (`=` / `:=` / `default` of a literal or constant expression). Everything else stays unread: a
+ * qualified name or a chain read through a part (`p.base`), a name that names no one feature, a feature with no stated
+ * value, a list or a unit-bearing value, and a value that is itself a name. An item that is this feature's OWN name
+ * names the list itself, so it is a list and stays unread rather than reading a shadowed feature of the same name.
  */
 function itemKey(model: Model, el: ElementRecord, text: string): string | undefined {
   let node: ExprNode;
@@ -1141,7 +1184,7 @@ function itemKey(model: Model, el: ElementRecord, text: string): string | undefi
   // Deliberately no `exclude: el.id`: an item that is this feature's own name resolves to this feature, whose stated
   // value is the list, so it reads nothing. Excluding it would walk outward and read a shadowed feature of the same
   // name — a warning for a model that states no repetition.
-  const hit = resolveFullName(model, node.path[0]!, el.ownerId);
+  const hit = statedFeatureNamed(model, node.path[0]!, el.ownerId);
   if (!hit || !isKindOf(hit.eClass, 'Usage') || hit.attrs.unit !== undefined) return undefined;
   const stated = hit.attrs.value;
   if (typeof stated === 'number' || typeof stated === 'boolean') return valueKey(stated);

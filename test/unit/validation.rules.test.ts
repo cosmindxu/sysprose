@@ -2216,6 +2216,19 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     );
     expect(f).toHaveLength(4);
     for (const name of ['a', 'b', 'c', 'd']) expect(f.some((m) => new RegExp(`C::${name} is unique`).test(m))).toBe(true);
+    // A name a redefinition states in the subtype is read there, as the value readers read it: B::base is 3.0, not
+    // the `default = 1.0` it redefines, so (3.0, 1.0) does not repeat and (3.0, 3.0) does.
+    const legal = await run(
+      'package P { part def A { attribute base : Real default = 1.0; } part def B :> A { attribute :>> base = 3.0; attribute a : Real [2] = (base, 1.0); } }',
+      'unique-value-repeated',
+    );
+    expect(legal).toEqual([]);
+    const repeat = await run(
+      'package P { part def A { attribute base : Real default = 1.0; } part def B :> A { attribute :>> base = 3.0; attribute a : Real [2] = (base, 3.0); } }',
+      'unique-value-repeated',
+    );
+    expect(repeat).toHaveLength(1);
+    expect(repeat[0]).toMatch(/B::a is unique/);
   });
   it('unique-value-repeated: a name that is not one stated constant stays unread', async () => {
     const f = await run(
@@ -2223,6 +2236,18 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
       'unique-value-repeated',
     );
     expect(f).toEqual([]);
+    // Two unrelated lines each state the name, so the subtype states no one value: the item is not a guess.
+    const clash = await run(
+      'package P { part def A1 { attribute base : Real default = 1.0; } part def A2 { attribute base : Real default = 2.0; } part def B :> A1, A2 { attribute a : Real [2] = (base, 1.0); } }',
+      'unique-value-repeated',
+    );
+    expect(clash).toEqual([]);
+    // A nested definition of the name shadows the outer feature: the item names no value.
+    const shadow = await run(
+      'package P { attribute base : Real = 2.0; part def C { part def base; attribute a : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(shadow).toEqual([]);
   });
   it('unique-value-repeated: a name read through a part, or a qualified name, is unread', async () => {
     const f = await run(
@@ -2240,6 +2265,13 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
       'unique-value-repeated',
     );
     expect(f).toEqual([]);
+    // The same in a redefinition: the list-bearing feature is B's unnamed `:>> base`, so the item names the list, not
+    // the general's 2.0 it redefines.
+    const redefined = await run(
+      'package P { part def A { attribute base : Real = 2.0; } part def B :> A { attribute :>> base : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(redefined).toEqual([]);
   });
   it('unique-value-repeated: a named item on a nonunique target stays silent, local or inherited', async () => {
     const f = await run(
