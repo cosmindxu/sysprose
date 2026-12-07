@@ -287,6 +287,13 @@ const CODES = [
     when: 'An import names a package that is not loaded.',
     hint: 'Check the imported package name; only the bundled standard library and packages declared in this file are visible.',
   },
+  {
+    code: 'mapper/import-visibility',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A reference names an element that is in scope only through an import which is not `public` (a bare `import` is private, and `protected` is private for import purposes), so the namespace the reference is written in never received it: an import that is not public withholds its members from importers instead of re-exporting them (KerML §8.3.2.4.2 `Import::visibility`, SysML v2 §7.5.3). The reference is left unbound.',
+    hint: 'Import the package that declares {found} directly, write the full path from the package that declares it, or make the intermediate import a `public import`. A bare `import` is private.',
+  },
 
   /* ── import / file recognition ── */
   {
@@ -337,8 +344,8 @@ const CODES = [
     code: 'validation/unresolved-import',
     source: 'validation',
     severity: 'warning',
-    when: 'An import names a namespace that is not loaded, so it brings nothing into scope.',
-    hint: 'Check the imported namespace name. Only the bundled standard library and packages declared in this file are visible.',
+    when: 'An import names something that is not loaded — a namespace for `import P::*;`, a member for `import P::x;` — so it brings nothing into scope.',
+    hint: 'Check the imported name. Only the bundled standard library and packages declared in this file are visible (and only a public member can be imported).',
   },
   {
     code: 'validation/split-declaration',
@@ -680,7 +687,7 @@ const CODES = [
     code: 'validation/value-multiplicity-mismatch',
     source: 'validation',
     severity: 'warning',
-    when: 'A feature of upper bound 1 (`[1]`, `[0..1]`) bound to a list of several values (`= (1.0, 2.0)`), or a feature bound to a literal or list of literals (or arithmetic over literals) with fewer values than its lower bound (`attribute a : Real [2] = 3.0`); the count is also read for a plain name of a feature whose multiplicity is exactly `[n]` or which is bound to a value of decided count, arithmetic over such single values, a parenthesised sequence of decided parts, and a call of a calculation whose result states exactly `[n]`; an expression whose count cannot be decided gives no finding. A default or initial value is read only for the upper bound (§7.13.4).',
+    when: 'A feature whose effective multiplicity cannot hold the values its value list provides: more than its upper bound (`attribute c : Real [1] = (1.0, 2.0)`, `attribute a : Real [0..2] = (1.0, 2.0, 3.0)`), or fewer than its lower bound when the feature is bound with `=` (`attribute a : Real [2] = 3.0`). The multiplicity compared is the feature\u2019s own, else the one it inherits through `:>>` redefinitions (§7.6.3). The count is a parenthesised list\u2019s item count (`()` states none), one for a literal or arithmetic over literals and single values, the `=`/`:=` value list a name or feature chain provides (else its exact effective multiplicity), and the exact result multiplicity of a calculation call. A `default` is one value however it is written, and a count that cannot be decided \u2014 including a chain through a feature that has several values \u2014 gives no finding. Only the upper bound is read for a default or an initial value (§7.13.4).',
     hint: 'Make the multiplicity and the number of values written agree.',
   },
   {

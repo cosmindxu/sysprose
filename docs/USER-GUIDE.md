@@ -271,6 +271,20 @@ B`, `allocate`, `verify`, `refine`, `trace`, `derive`, `@Metadata`, and
 you get an exact line, column and hint — that is what [the checker](#6-checking-and-analysing)
 is for.
 
+**Import visibility.** A bare `import P::*;` is *private* — the notation's
+default (SysML v2 §7.5.3) — so the members it brings in are visible inside the
+importing namespace but are **not re-exported**: a package that imports that
+namespace does not inherit them. Only `public import` re-exports, and a
+`protected import` behaves as a `private` one here (the extra visibility it
+gives the specialisations of a definition or usage is not read by this tool).
+A reference that only a non-public import could reach is refused with
+`mapper/import-visibility`, which says so rather than reporting the name as
+unknown: import the package that declares it, write the full path from that
+package, or make the intermediate import `public import`. A **qualified**
+reference crosses the same boundary — `A::x` written outside `A` reads only
+`A`'s public members and the members `A` re-exports — so spelling the
+intermediate namespace (`A::x`) does not get around the rule.
+
 **Source of truth:** `src/text/langium/sysml.langium`,
 [`examples/uav-isr.sysml`](../examples/uav-isr.sysml),
 [`examples/vehicle.sysml`](../examples/vehicle.sysml).
@@ -5336,8 +5350,10 @@ any of these at the language level:
   value on a unique feature (§7.6.3: no two values of a unique feature may be
   the same); add `nonunique` if the repeat is meant. A redefinition inherits a
   `nonunique` target and is silent; a redefinition of a unique feature still
-  warns. List items are read as constant expressions (`1 + 1` equals `2`); an
-  item that names a feature is unread.
+  warns. List items are read as constant expressions (`1 + 1` equals `2`), and
+  an item naming a feature whose value the model states is read as that value
+  when it is one plain constant; a quantity, a list or another name stays
+  unread.
 - **`multiplicity-conformance`.** `part q [3..1]` (lower above upper) has no
   cardinality that satisfies it; `part x : D [5] :> fleet` over `fleet [4]` is a
   subset that can hold more values than its set (§7.6.1; a subsetter's lower
@@ -5388,13 +5404,18 @@ any of these at the language level:
   enumeration specialises no attribute definition (§7.8.2). A warning.
 - **`value-multiplicity-mismatch`.** `attribute c : Real [1] = (1.0, 2.0)` holds
   two values in a `[1]`; `attribute a : Real [2] = 3.0` holds one in a `[2]`
-  (§7.13.4, §7.6.3). Literals, arithmetic over literals (`2.0 * 3.0`, one scalar)
-  and parenthesised lists are counted, and so are values the evaluator decides:
-  a plain name of a feature whose multiplicity is exactly `[n]` or that is bound
-  to a value of decided count, arithmetic over such single values, a sequence of
-  decided parts, and a call of a calculation whose result states exactly `[n]`.
-  Any other expression (a chain, an unresolved name, a feature with a ranged or
-  no stated count) may give any number of values and stays silent. A warning.
+  (§7.13.4, §7.6.3). The multiplicity compared is the feature's effective one: a
+  feature that states none of its own inherits the one of the feature it
+  redefines (`attribute a : Real :>> r` over `r [2]` reads `[2]`). Literals,
+  arithmetic over literals (`2.0 * 3.0`, one scalar) and parenthesised lists are
+  counted, and so are values the evaluator decides: a name or feature chain
+  gives what the value list it names states (else its exact effective
+  multiplicity); a chain through a feature that has several values is undecided
+  and gives no finding. A sequence of decided parts adds up, and a call of a
+  calculation whose result states exactly `[n]` gives `[n]`. A `default` is one
+  value, and an empty list `()` gives none. Any other expression (an unresolved
+  name, a conditional, a range) may give any number of values and stays silent.
+  A warning.
 - **`specialization-kind-incompatible`.** `item def C :> V` over `attribute def V`
   and `part def B :> Q` over `port def Q` cross lines of the metaclass hierarchy
   (§7.7.2); an `enum def` may not specialise another `enum def` (§7.8.2). A
@@ -5822,7 +5843,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:605-622`, `1362-1392` (the two rules that ask),
+`src/validation/rules.ts:609-626`, `1442-1472` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

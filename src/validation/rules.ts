@@ -26,9 +26,13 @@ import {
   checkConstraints,
   conforms,
   effectiveFeatures,
+  effectiveNameOf,
   generalizationsWithImplicit,
+  inheritedNameClashes,
   isFeatureMetaclass,
   isKindOf,
+  ownFeatures,
+  redefinedClosure,
   resolveFullName,
   resolveQualifiedNameFull,
   resolveRedefinedFeature,
@@ -48,7 +52,7 @@ import {
   type SpecialisationInstance,
 } from '../semantics/index';
 import { dimEqual, dimToString } from '../semantics/units';
-import { evaluate, parseExpr } from '../semantics/expr';
+import { evaluate, parseExpr, type ExprNode } from '../semantics/expr';
 import {
   dimensionClaimDetail,
   dimensionalFacets,
@@ -1080,7 +1084,8 @@ const usageTypingKind: ValidationRule = {
  * `nonunique` lifts that. A literal value list `(a, a)` on a unique feature
  * repeats a value. Only a feature that specialises nothing is read (a
  * redefinition may inherit `nonunique`, and this rule follows that chain).
- * Items are read as constant expressions; an item naming a feature is unread. numbers compare by value (`1` and `1.0` are the same).
+ * Items are read as constant expressions, and an item naming a feature is read as the single value the model states
+ * of that feature. Numbers compare by value (`1` and `1.0` are the same).
  */
 /** Does the feature inherit `nonunique` through a chain of redefinitions? */
 function inheritsNonunique(model: Model, id: ElementId): boolean {
@@ -1104,6 +1109,94 @@ function inheritsNonunique(model: Model, id: ElementId): boolean {
   return false;
 }
 
+/** The key one value contributes to the comparison, or undefined when it is not a single finite number, string or Boolean. */
+function valueKey(value: unknown): string | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? `n${value}`
+    : typeof value === 'string'
+      ? `s${value}`
+      : typeof value === 'boolean'
+        ? `b${value}`
+        : undefined;
+}
+
+/**
+ * The feature whose stated value a plain item name contributes, read the way the value readers read the name in the
+ * scope its value list is written in: the model's own resolution, upgraded to the ONE feature the item's scope gives
+ * the name when that feature redefines the resolved one — an unnamed `:>> base = 3.0` in the owner is that scope's
+ * `base`, and the general's `default` is not the value the model states in the subtype (the check reads 3.0 there). A
+ * scope that states two features under the name ({@link inheritedNameClashes}, a duplicate declaration) states no one
+ * value, so the item stays unread rather than take a guess.
+ */
+function statedFeatureNamed(model: Model, name: string, ownerId: ElementId | null): ElementRecord | undefined {
+  const resolved = resolveFullName(model, name, ownerId);
+  let named: ElementRecord | undefined;
+  for (let scope = ownerId; scope !== null; scope = model.get(scope)?.ownerId ?? null) {
+    const features: ElementRecord[] = [];
+    const seen = new Set<ElementId>();
+    for (const f of [...ownFeatures(model, scope), ...effectiveFeatures(model, scope)]) {
+      if (seen.has(f.id) || f.attrs.implicit === true) continue;
+      seen.add(f.id);
+      if (effectiveNameOf(model, f) === name) features.push(f);
+    }
+    // Two unrelated lines state the name in this scope: unread where that is what the name resolves to.
+    const clash = inheritedNameClashes(model, scope).get(name);
+    if (clash !== undefined && (resolved === undefined || clash.some((f) => f.id === resolved.id))) return undefined;
+    if (features.length > 1) return undefined;
+    if (features.length === 1) {
+      named = features[0];
+      break;
+    }
+  }
+  if (named === undefined) return resolved;
+  // A named feature off the resolved feature's redefinition line is another one the resolution shadowed (or found in a
+  // nearer scope, through an import or an alias): the name is what resolution found.
+  if (resolved !== undefined && resolved.id !== named.id && !redefinedClosure(model, named).some((g) => g.id === resolved.id)) {
+    return resolved;
+  }
+  // A redefinition that states no value of its own keeps the one it redefines, which the value readers read through it.
+  if (named.attrs.value === undefined && resolved !== undefined && resolved.id !== named.id) return resolved;
+  return named;
+}
+
+/**
+ * The key a value-list item contributes, or undefined when the item is unread. A constant expression evaluates to one
+ * value; a plain name is read as the single value the model states of the one feature it names in the scope its value
+ * list is written in (`=` / `:=` / `default` of a literal or constant expression). Everything else stays unread: a
+ * qualified name or a chain read through a part (`p.base`), a name that names no one feature, a feature with no stated
+ * value, a list or a unit-bearing value, and a value that is itself a name. An item that is this feature's OWN name
+ * names the list itself, so it is a list and stays unread rather than reading a shadowed feature of the same name.
+ */
+function itemKey(model: Model, el: ElementRecord, text: string): string | undefined {
+  let node: ExprNode;
+  try {
+    node = parseExpr(text);
+  } catch {
+    return undefined;
+  }
+  try {
+    const r = evaluate(node, () => undefined);
+    if ('value' in r) return valueKey(r.value);
+  } catch {
+    // Not a constant expression: it may still name a feature, read below.
+  }
+  if (node.kind !== 'ref' || node.path.length !== 1 || node.qualifier !== undefined) return undefined;
+  // Deliberately no `exclude: el.id`: an item that is this feature's own name resolves to this feature, whose stated
+  // value is the list, so it reads nothing. Excluding it would walk outward and read a shadowed feature of the same
+  // name — a warning for a model that states no repetition.
+  const hit = statedFeatureNamed(model, node.path[0]!, el.ownerId);
+  if (!hit || !isKindOf(hit.eClass, 'Usage') || hit.attrs.unit !== undefined) return undefined;
+  const stated = hit.attrs.value;
+  if (typeof stated === 'number' || typeof stated === 'boolean') return valueKey(stated);
+  if (typeof stated !== 'string') return undefined;
+  try {
+    const r = evaluate(parseExpr(stated), () => undefined);
+    return 'value' in r ? valueKey(r.value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const uniqueValueRepeated: ValidationRule = {
   id: 'unique-value-repeated',
   description: 'A literal value list repeats a value on a feature that is not nonunique.',
@@ -1123,21 +1216,8 @@ const uniqueValueRepeated: ValidationRule = {
       const keys = new Set<string>();
       let repeated = false;
       for (const it of items) {
-        let value: unknown;
-        try {
-          const r = evaluate(parseExpr(it), () => undefined);
-          if ('value' in r) value = r.value;
-        } catch {
-          // Not a constant expression: this item is unread, the rest still are.
-        }
-        const key =
-          typeof value === 'number' && Number.isFinite(value)
-            ? `n${value}`
-            : typeof value === 'string'
-              ? `s${value}`
-              : typeof value === 'boolean'
-                ? `b${value}`
-                : undefined;
+        // An unread item does not stop the rest being read.
+        const key = itemKey(model, el, it);
         if (key === undefined) continue;
         if (keys.has(key)) {
           repeated = true;
@@ -1686,7 +1766,8 @@ const dimensionalConsistency: ValidationRule = {
 
 /** The ordered list of all built-in validation rules. */
 /**
- * An `import` naming a namespace that is not present in the model.
+ * An `import` naming something that is not present (or not visible) in the model:
+ * a namespace for `import P::*;`, a member for `import P::x;`.
  *
  * Silence here is expensive for an agent: an import that resolves to nothing
  * changes what every unqualified name in the file can see, and the agent has no
@@ -1695,7 +1776,7 @@ const dimensionalConsistency: ValidationRule = {
  */
 const unresolvedImport: ValidationRule = {
   id: 'unresolved-import',
-  description: 'An import names a namespace that is not present in the model.',
+  description: 'An import names a namespace or member that is not present in the model.',
   severity: 'warning',
   run(model) {
     const diag = diagBuilder('unresolved-import', 'warning');
@@ -1706,14 +1787,18 @@ const unresolvedImport: ValidationRule = {
       const raw = el.attrs.importedName;
       if (typeof raw !== 'string' || raw.trim() === '') continue;
       // Strip the wildcard suffix: `Pkg::*` and `Pkg::**` both import `Pkg`.
-      // Bound by the binder (target set) — or, at parse time before the library
-      // is loaded, resolvable by name. Either is enough.
+      // Bound by the binder (target set) — or resolvable from the importing
+      // namespace by the SAME rule the binder uses. A raw containment lookup is
+      // NOT enough: it answered `import A::Hidden;` with `A`'s `private` member,
+      // which the binder (correctly) refuses to import, so the import silently
+      // did nothing after the SH1 visibility boundary landed (2026-12-07).
       if ((el.target ?? []).length > 0) continue;
       const target = raw.replace(/::\*+\s*$/, '').trim();
       if (target === '') continue;
-      if (model.resolveQualifiedName(target)) continue;
+      if (resolveFullName(model, target, el.ownerId, { exclude: el.id, accept: (hit) => !isRelationship(hit.eClass) })) continue;
       if (findLibraryType(model, target)) continue;
-      out.push(diag(`Unresolved import "${raw}" — no such namespace is loaded.`, el.id));
+      const missing = el.eClass === 'MembershipImport' ? 'no such name is loaded' : 'no such namespace is loaded';
+      out.push(diag(`Unresolved import "${raw}" — ${missing}.`, el.id));
     }
     return out;
   },

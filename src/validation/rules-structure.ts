@@ -102,6 +102,73 @@ export function statedRange(el: ElementRecord): Range | undefined {
   return { lo, hi };
 }
 
+/**
+ * The range already computed for an element in one rule run: a `Range`, `undefined` (nothing is stated on any
+ * reachable redefinition path), or `null` (a path states a range this reader cannot read, or the path is a cycle).
+ */
+type EffectiveRangeMemo = Map<ElementId, Range | undefined | null>;
+
+/**
+ * The multiplicity a feature EFFECTIVELY has (§7.6.3, lines ~3350-3366: a usage with no multiplicity of its own
+ * inherits the multiplicity constraints of the usage it redefines): the range the feature itself states, else the
+ * intersection of the ranges it inherits through its `:>>` redefinitions (so the answer cannot depend on the order
+ * the redefined names are written). `undefined` when no readable range is stated in the chain; `null` when some
+ * feature in it states a range this reader cannot read (`[n]`, `[0..k]`): that range is the feature's multiplicity,
+ * a later redefinition does not replace it, and the caller stays silent rather than inventing a count.
+ *
+ * This is deliberately not `effectiveMultiplicityOf` (src/semantics/defining-equation.ts): that helper refuses to
+ * guess a redefinition-inherited multiplicity, while this rule must read one to report a finding.
+ *
+ * `memo` is the answer already computed for an element during ONE call of the rule: a redefinition lattice reaches
+ * its shared ancestors on every path, so the walk is exponential without it (2^depth paths per valued feature), and
+ * the rule runs on every edit (the editor's and `sysml-check`'s synchronous `checkText`). The answer does not depend
+ * on the caller's `seen`: a miss is either `undefined` (nothing stated on any reachable path), a `Range` (every
+ * reachable path that states one states that range), or `null` (a cycle, or a stated-but-unreadable range), and a
+ * node that recursed into itself sees itself in `seen` and is `null` on a fresh walk too. `seen` stays only to
+ * answer an id that is still in progress; the answer is memoised once it is known.
+ */
+function effectiveRangeOf(
+  model: Model,
+  el: ElementRecord,
+  seen: ReadonlySet<ElementId>,
+  memo: EffectiveRangeMemo,
+): Range | undefined | null {
+  if (memo.has(el.id)) return memo.get(el.id);
+  if (el.attrs.multiplicity !== undefined) {
+    const stated = statedRange(el) ?? null;
+    memo.set(el.id, stated);
+    return stated;
+  }
+  if (seen.has(el.id)) return null; // a redefinition cycle declares no readable range; do not memoise it under this path
+  const next = new Set(seen).add(el.id);
+  let acc: Range | undefined;
+  let undecided = false;
+  for (const rel of model.relationshipsFrom(el.id)) {
+    if (rel.eClass !== 'Redefinition') continue;
+    for (const targetId of rel.target ?? []) {
+      const target = model.get(targetId);
+      if (!target || target.id === el.id) continue;
+      const inherited = effectiveRangeOf(model, target, next, memo);
+      if (inherited === undefined) continue;
+      if (inherited === null) {
+        undecided = true;
+        continue;
+      }
+      // Redefinitions constrain the same values, so the feature has to fit every one of them.
+      acc = acc === undefined ? inherited : { lo: Math.max(acc.lo, inherited.lo), hi: Math.min(acc.hi, inherited.hi) };
+    }
+  }
+  const range = undecided ? null : acc;
+  memo.set(el.id, range);
+  return range;
+}
+
+/** {@link effectiveRangeOf} collapsed for the rule: `undefined` whenever no readable range is decided. */
+function effectiveRange(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): Range | undefined {
+  const range = effectiveRangeOf(model, el, new Set(), memo);
+  return range === null ? undefined : range;
+}
+
 function show(r: Range): string {
   const hi = r.hi === Infinity ? '*' : String(r.hi);
   return r.lo === r.hi ? `[${hi}]` : `[${r.lo}..${hi}]`;
@@ -714,13 +781,52 @@ function literalArithmetic(text: string): boolean {
 }
 
 /**
- * The number of values an expression gives, where the evaluator's reading decides it: a literal is one value;
- * arithmetic whose every operand is one value is one value; a plain name of a feature whose multiplicity is exactly
- * `[n]`, or which is bound to a value of decided count, gives that many; a call of a calculation whose result states
- * exactly `[n]` gives that many; a parenthesised sequence is the sum of its parts. Anything else (a chain, an
- * unresolved name, a conditional, a range, an arrow) is undecided: `undefined`.
+ * The features a written name or feature chain names, resolved from the owning namespace of the feature that writes
+ * it: `x`, `P::x` or `q.p.values` (§7.6.6, lines ~3469-3475: the head resolves in the local namespace as usual, each
+ * later segment is a feature of the one before). Only a usage is a value source; a name that does not resolve, or a
+ * segment that is not a feature, gives `undefined`.
  */
-function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth = 0): number | undefined {
+function valueCountPath(model: Model, scope: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>): ElementRecord[] | undefined {
+  const first = node.qualifier !== undefined ? `${node.qualifier}::${node.path[0]!}` : node.path[0]!;
+  let cur: ElementRecord | undefined = resolveFullName(model, first, scope.ownerId, { exclude: scope.id });
+  if (!cur || !isKindOf(cur.eClass, 'Usage') || cur.id === scope.id) return undefined;
+  const path = [cur];
+  for (const segment of node.path.slice(1)) {
+    const next: ElementRecord | undefined = childNamed(model, cur.id, segment) ?? findTypeFeature(model, cur, segment);
+    if (!next || !isKindOf(next.eClass, 'Usage')) return undefined;
+    cur = next;
+    path.push(cur);
+  }
+  return path;
+}
+
+/** The owned usage kinds §7.6.3 gives the implicit `[1..1]` to (the same set `effectiveMultiplicityOf` reads). */
+const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'PartUsage', 'PortUsage', 'ItemUsage']);
+
+/**
+ * Is this segment of a feature chain exactly ONE value per value of the feature before it? A chain that spans a
+ * feature with several values (`part p : F [2]`, then `p.values`) would need every segment's count multiplied; this
+ * rule keeps such a chain undecided and silent instead of guessing. A segment that states no multiplicity takes the
+ * implicit `[1..1]` of an attribute, item, part or port usage that owns no subsetting or redefinition (§7.6.3).
+ */
+function oneValueSegment(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): boolean {
+  const range = effectiveRange(model, el, memo);
+  if (range) return range.lo === 1 && range.hi === 1;
+  if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
+  const owner = model.get(el.ownerId);
+  if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
+  return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
+}
+
+/**
+ * The number of values an expression gives, where the evaluator's reading decides it: a literal is one value;
+ * arithmetic whose every operand is one value is one value; a name or feature chain gives the values of the value
+ * list the feature it names states (`=`, `:=`, or a `default`, which is one value), else the count of its effective
+ * multiplicity when that is exactly `[n]`; a call of a calculation whose result states exactly `[n]` gives that many;
+ * a parenthesised sequence is the sum of its parts. A chain through a feature that has more than one value is
+ * undecided, and so is anything else (an unresolved name, a conditional, a range, an arrow): `undefined`.
+ */
+function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, memo: EffectiveRangeMemo, depth = 0): number | undefined {
   if (depth > 6) return undefined;
   switch (node.kind) {
     case 'num':
@@ -728,18 +834,20 @@ function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth 
     case 'bool':
       return 1;
     case 'unary':
-      return decidedCount(model, scope, node.operand, depth + 1) === 1 ? 1 : undefined;
+      return decidedCount(model, scope, node.operand, memo, depth + 1) === 1 ? 1 : undefined;
     case 'binary':
-      return decidedCount(model, scope, node.left, depth + 1) === 1 && decidedCount(model, scope, node.right, depth + 1) === 1 ? 1 : undefined;
+      return decidedCount(model, scope, node.left, memo, depth + 1) === 1 && decidedCount(model, scope, node.right, memo, depth + 1) === 1 ? 1 : undefined;
     case 'ref': {
-      if (node.path.length !== 1 || node.qualifier !== undefined) return undefined;
-      const hit = resolveFullName(model, node.path[0]!, scope.ownerId, { exclude: scope.id });
-      if (!hit || !isKindOf(hit.eClass, 'Usage') || hit.id === scope.id) return undefined;
-      const range = statedRange(hit);
-      if (range) return range.lo === range.hi ? range.lo : undefined;
-      if (hit.attrs.value === undefined) return undefined;
-      const vc = valueCount(model, hit, depth + 1);
-      return vc?.exact ? vc.count : undefined;
+      const path = valueCountPath(model, scope, node);
+      if (!path) return undefined;
+      // Every segment but the last has to stand for exactly one value, or the chain's count is undecided.
+      for (const segment of path.slice(0, -1)) if (!oneValueSegment(model, segment, memo)) return undefined;
+      const leaf = path[path.length - 1]!;
+      // The value list the named feature states decides the count; its effective multiplicity is the fallback.
+      const stated = valueCount(model, leaf, memo, depth + 1);
+      if (stated?.exact) return stated.count;
+      const range = effectiveRange(model, leaf, memo);
+      return range && range.lo === range.hi ? range.lo : undefined;
     }
     case 'call': {
       const fn = resolveFullName(model, node.name, scope.ownerId, { exclude: scope.id });
@@ -755,26 +863,35 @@ function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, depth 
 }
 
 /** The decided count of a text that parses as one expression, or `undefined`. */
-function decidedCountOfText(model: Model, el: ElementRecord, text: string, depth: number): number | undefined {
+function decidedCountOfText(model: Model, el: ElementRecord, text: string, memo: EffectiveRangeMemo, depth: number): number | undefined {
   let node: ExprNode;
   try {
     node = parseExpr(text);
   } catch {
     return undefined;
   }
-  return decidedCount(model, el, node, depth);
+  return decidedCount(model, el, node, memo, depth);
 }
 
-/** The values a written value expression gives, when its text is a literal or a parenthesised list: `count` of top-level elements, `exact` when every one is a literal. */
-function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: number; exact: boolean } | undefined {
+/**
+ * The values a written value expression gives: `count` and `exact`, or `undefined` when the reading cannot decide how
+ * many. A `default` gives ONE value whatever its shape (a default is a single overridable value, not the feature's
+ * values); an empty list `()` gives none; a literal or arithmetic over literals gives one; a name, a chain, a call or
+ * a parenthesised list gives what {@link decidedCount} decides. Anything else is undecided.
+ */
+function valueCount(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, rdepth = 0): { count: number; exact: boolean } | undefined {
   const v = el.attrs.value;
+  // A default is one value, however many items its expression lists.
+  if (el.attrs.defaultValue === true) return { count: 1, exact: true };
   if (typeof v === 'number' || typeof v === 'boolean') return { count: 1, exact: true };
   if (typeof v !== 'string') return undefined;
   const text = v.trim();
+  // An empty parenthesised list states no values at all.
+  if (/^\(\s*\)$/.test(text)) return { count: 0, exact: true };
   const literal = (t: string): boolean => /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(t) || /^"(?:[^"\\]|\\.)*"$/.test(t) || t === 'true' || t === 'false';
   if (literal(text) || literalArithmetic(text)) return { count: 1, exact: true };
   if (!text.startsWith('(') && !text.includes(',') && !text.includes('..')) {
-    const d = decidedCountOfText(model, el, text, rdepth);
+    const d = decidedCountOfText(model, el, text, memo, rdepth);
     return d === undefined ? undefined : { count: d, exact: true };
   }
   if (!text.startsWith('(') || !text.endsWith(')')) return undefined;
@@ -812,7 +929,7 @@ function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: numbe
   parts.push(cur.trim());
   if (parts.some((p) => p === '' || p.includes('..'))) return undefined;
   // `(a, b)` is a sequence; `(a)` alone is a parenthesised expression, which may itself stand for many values.
-  const decided = parts.map((p) => (literal(p) || literalArithmetic(p) ? 1 : decidedCountOfText(model, el, p, rdepth)));
+  const decided = parts.map((p) => (literal(p) || literalArithmetic(p) ? 1 : decidedCountOfText(model, el, p, memo, rdepth)));
   if (parts.length === 1) return decided[0] === undefined ? undefined : { count: decided[0], exact: true };
   if (decided.every((d) => d !== undefined)) return { count: decided.reduce((a, b) => a! + b!, 0)!, exact: true };
   return { count: parts.length, exact: false };
@@ -829,12 +946,19 @@ function valueCount(model: Model, el: ElementRecord, rdepth = 0): { count: numbe
  * `[0..1]`) given a list of several values holds more than it may; a feature
  * bound (not given a default or initial value) to a literal, or to a list of
  * literals, whose lower bound exceeds the number of values written has fewer.
- * Only a multiplicity the feature states itself, with literal bounds, and a
- * value that is a literal or a parenthesised list at its top level are read; a
- * value that is any other expression may stand for any number of values, unless the evaluator decides its count
- * (`decidedCount`: a name of a feature of exact multiplicity or decided value, a call of a calculation with an exact
- * result multiplicity, arithmetic over single values). Arithmetic over literals
- * alone (`2 * 3 + 1`) evaluates to one scalar and is read as a single value.
+ * The multiplicity compared is the feature's EFFECTIVE one (§7.6.3, lines
+ * ~3350-3366: a usage with no multiplicity of its own inherits the constraints
+ * of the usage it redefines, so `attribute a : Real :>> r` over `r [2]` is read
+ * as `[2]`). The count is read from the value list the model states: a literal,
+ * a parenthesised list's item count, a name or feature chain's resolved `=`/`:=`
+ * value list (else its exact effective multiplicity), a call of a calculation
+ * with an exact result multiplicity, and arithmetic over single values. A
+ * `default` is ONE value whatever its shape; an empty list `()` states none. A
+ * value whose count cannot be decided gives no finding, and neither does a chain
+ * through a feature that has more than one value, or a multiplicity that is
+ * stated but not a plain literal range (`[n]`, `[0..k]`). Arithmetic over
+ * literals alone (`2 * 3 + 1`) evaluates to one scalar and is read as a single
+ * value.
  */
 export const valueMultiplicityMismatch: ValidationRule = {
   id: 'value-multiplicity-mismatch',
@@ -843,10 +967,12 @@ export const valueMultiplicityMismatch: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
+    // One memo for the whole run: a redefinition lattice is walked once, not once per valued feature and chain segment.
+    const memo: EffectiveRangeMemo = new Map();
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const range = statedRange(el);
-      const vc = valueCount(model, el);
+      const range = effectiveRange(model, el, memo);
+      const vc = valueCount(model, el, memo);
       if (!range || !vc || range.lo > range.hi) continue;
       const bound = el.attrs.defaultValue !== true && el.attrs.initialValue !== true;
       let why: string | undefined;
@@ -856,11 +982,12 @@ export const valueMultiplicityMismatch: ValidationRule = {
         why = `${vc.count} value${vc.count === 1 ? '' : 's'}, below its lower bound`;
       }
       if (!why) continue;
+      const declared = statedRange(el);
       out.push({
         id: `value-multiplicity-mismatch#${n++}`,
         ruleId: 'value-multiplicity-mismatch',
         severity: 'warning',
-        message: `${featureLabel(model, el)} declares multiplicity ${show(range)} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
+        message: `${featureLabel(model, el)} ${declared ? `declares multiplicity ${show(range)}` : `inherits the effective multiplicity ${show(range)} from what it redefines`} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
         elementId: el.id,
       });
     }

@@ -103,7 +103,7 @@ describe('parseModel — declaration order does not decide what a name denotes (
       part def T :> Grand;
       part H : T;
     }
-    package Mid { import P::H::*; }
+    package Mid { public import P::H::*; }
     package Outer {
       part def W;
       package Use { import Mid::*; part def C :> W; }

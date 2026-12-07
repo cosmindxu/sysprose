@@ -1000,7 +1000,7 @@ class Mapper {
     return el;
   }
 
-  private warn(message: string, node?: AstNode, code?: string): ParseDiagnostic {
+  private warn(message: string, node?: AstNode, code?: string, subs: { found?: string } = {}): ParseDiagnostic {
     const { line, column } = posOf(node);
     const diag: ParseDiagnostic = {
       message,
@@ -1008,7 +1008,7 @@ class Mapper {
       column,
       severity: 'warning',
       source: 'mapper',
-      ...(code ? { code, hint: renderHint(code) } : {}),
+      ...(code ? { code, hint: renderHint(code, subs) } : {}),
       ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
     };
     this.diagnostics.push(diag);
@@ -1074,8 +1074,21 @@ class Mapper {
     live.sort((a, b) => (a.node.$cstNode?.offset ?? 0) - (b.node.$cstNode?.offset ?? 0));
     const emitted = new Map<string, ParseDiagnostic>();
     for (const w of live) {
-      const key = `${w.code} ${w.message} ${w.node.$cstNode?.offset ?? -1}`;
-      const diag = emitted.get(key) ?? this.warn(w.message, w.node, w.code);
+      // A name can be out of scope for a reason the generic warning does not
+      // say: a namespace this file imports brings it in through an import that
+      // is not `public`, and only a `public import` re-exports (a bare `import`
+      // is private — KerML §8.3.2.4.2, SysML v2 §7.5.3). The author cannot see
+      // that difference in the generic unresolved-reference warning, and the two
+      // fixes differ. So ask the resolver once more with import visibility set
+      // aside: a hit there is proof that nothing but the visibility rule
+      // withholds the name, and the finding names the rule (SH1).
+      const hidden = this.hiddenByImportVisibility(w);
+      const code = hidden ? 'mapper/import-visibility' : w.code;
+      const message = hidden
+        ? `'${w.ref}' is not visible here: it is reachable only through an import that is not ` + '`public`' + `, so the namespace that imports it does not re-export it (SysML v2 §7.5.3: a bare ` + '`import`' + ` is private).`
+        : w.message;
+      const key = `${code} ${message} ${w.node.$cstNode?.offset ?? -1}`;
+      const diag = emitted.get(key) ?? this.warn(message, w.node, code, hidden ? { found: w.ref } : {});
       emitted.set(key, diag);
       // Register for RETRACTION by the library binder: a reference that only
       // the standard library can resolve is still unresolved here, and the
@@ -1099,6 +1112,38 @@ class Mapper {
     return resolveFullName(this.model, ref, scopeOwnerId, {
       ...(excludeId === undefined ? {} : { exclude: excludeId }),
     });
+  }
+
+  /**
+   * Is this deferred reference refused ONLY because import visibility withholds
+   * the name it spells?
+   *
+   * The generic `ref/unresolved-*` warnings say a name is not there. A name may
+   * be there, in a namespace this file imports, and simply not be RE-EXPORTED
+   * out of it — only a `public import` re-exports, while a bare `import` is
+   * private (KerML §8.3.2.4.2 `Import::visibility`, SysML v2 §7.5.3). So ask
+   * the resolver once more with import visibility set aside: a hit there proves
+   * that nothing but the visibility rule withholds the name, and the finding
+   * names that rule instead of leaving the author to guess.
+   *
+   * THIS RESOLVES NOTHING. The reference stays unbound, its text keeps the
+   * name, and this answer never enters a relationship — it only chooses the
+   * diagnostic code.
+   */
+  private hiddenByImportVisibility(w: PendingWarning): boolean {
+    const el = this.model.get(w.elementId);
+    if (el === undefined) return false;
+    const scope = el.ownerId ?? null;
+    // The reference must be out of reach WITH the rule in force — otherwise the
+    // warning is live for some other reason (a statement whose slot was never
+    // bound, say), and naming visibility would send the author the wrong way.
+    if (resolveFullName(this.model, w.ref, scope, { exclude: w.elementId }) !== undefined) return false;
+    return (
+      resolveFullName(this.model, w.ref, scope, {
+        exclude: w.elementId,
+        allowNonPublicImports: true,
+      }) !== undefined
+    );
   }
 
   /* ────────────────────────────── entry ────────────────────────────────── */

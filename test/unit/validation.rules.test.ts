@@ -9,6 +9,7 @@ import { loadModelText } from '@text/load';
 import { parseModel, serializeElement, serializeModel } from '@text/index';
 import {
   NOTE_BODY_TERMINATOR,
+  checkConstraints,
   effectiveFeatures,
   effectiveFeaturesWithLibrary,
   generalizationsWithImplicit,
@@ -1155,6 +1156,109 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     expect(await run('part def X { attribute a : Real [1] = 2.0 * 3.0 + 1.0; attribute n : Real [2] = 1.0 + other; attribute c : Real [2] = (1.0 + 2.0, 3.0); }', 'value-multiplicity-mismatch')).toEqual([]);
   });
 
+  it('BD8: the multiplicity compared is the effective one, a :>> redefinition inherits what it redefines', async () => {
+    const R = 'value-multiplicity-mismatch';
+    // `a :>> r` states no multiplicity of its own: it holds r's [2], so its one value is below the lower bound.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real :>> r = 3.0; }', R)).toHaveLength(1);
+    // ... and its two values are above r's [1].
+    expect(await run('part def B { attribute r : Real [1]; } part def D :> B { attribute a : Real :>> r = (1.0, 2.0); }', R)).toHaveLength(1);
+    // A redefinition of a redefinition reaches the stated multiplicity too.
+    expect(await run('part def B { attribute q : Real [2]; } part def M :> B { attribute q :>> B::q; } part def D :> M { attribute a : Real :>> q = 3.0; }', R)).toHaveLength(1);
+    // A stated multiplicity of its own wins over the redefined one; a fitting count is silent.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [1] :>> r = 3.0; attribute b : Real :>> r = (1.0, 2.0); }', R)).toEqual([]);
+    // A multiplicity that is stated but is not a literal range still decides the feature: a redefinition must not
+    // replace it, so neither the feature nor a name that reads it gives a finding.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [n] :>> r = 3.0; }', R)).toEqual([]);
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [1..n] :>> r = (1.0, 2.0, 3.0); attribute b : Real [0..k] :>> r = (1.0, 2.0, 3.0); }', R)).toEqual([]);
+    expect(await run('part def B { attribute r : Real [3]; } part def D :> B { attribute t : Real [n] :>> r; } part def X { attribute a : Real [1] = D::t; }', R)).toEqual([]);
+    // A feature redefining several reads them all, so the order the names are written cannot decide the finding.
+    expect(await run('part def B { attribute r : Real [2]; attribute s : Real [2]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toHaveLength(1);
+    expect(await run('part def B { attribute r : Real [1..3]; attribute s : Real [2]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toHaveLength(1);
+    expect(await run('part def B { attribute r : Real [2]; attribute s : Real [1]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toEqual([]);
+    // A chain longer than six redefinitions still reaches the stated range.
+    expect(await run('part def B { attribute x0 : Real [2]; } part def C1 :> B { attribute x1 : Real :>> x0; } part def C2 :> C1 { attribute x2 : Real :>> x1; } part def C3 :> C2 { attribute x3 : Real :>> x2; } part def C4 :> C3 { attribute x4 : Real :>> x3; } part def C5 :> C4 { attribute x5 : Real :>> x4; } part def C6 :> C5 { attribute x6 : Real :>> x5; } part def D :> C6 { attribute a : Real :>> x6 = 3.0; }', R)).toHaveLength(1);
+    // The sentence says where the range came from: this feature states none of its own.
+    const inherited = await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real :>> r = 3.0; }', R);
+    expect(inherited).toHaveLength(1);
+    expect(inherited[0]).toContain('inherits the effective multiplicity [2]');
+  });
+
+  it('BD8: a redefinition lattice is walked once per feature, not once per path', async () => {
+    // Every level of this lattice redefines BOTH features of the level below, so the one valued feature has
+    // 2^depth redefinition paths to the single stated `[2]`. The effective-multiplicity walk recursed into each
+    // shared feature on every path: this 44-line legal model took 1.3 s in the rule alone, and three more levels
+    // took 11.6 s, on the synchronous path the editor and `sysml-check` run on every edit. Count the walk's model
+    // reads instead of timing it (the machine is shared): a memoised walk reads O(features) relationships, an
+    // unmemoised one 2^depth.
+    const depth = 20;
+    const lines = ['package P {', 'part def B0 { attribute r0 : Real [2]; }'];
+    let prevDefs = ['B0'];
+    let prevFeat = ['r0'];
+    for (let i = 1; i <= depth; i++) {
+      const defs: string[] = [];
+      const feats: string[] = [];
+      for (const j of [1, 2] as const) {
+        defs.push(`D${i}_${j}`);
+        feats.push(`x${i}_${j}`);
+        lines.push(`part def D${i}_${j} :> ${prevDefs.join(', ')} { attribute x${i}_${j} : Real :>> ${prevFeat.join(', ')}; }`);
+      }
+      prevDefs = defs;
+      prevFeat = feats;
+    }
+    lines.push(`part def Top :> ${prevDefs.join(', ')} { attribute a : Real :>> ${prevFeat.join(', ')} = 3.0; }`, '}');
+    const loaded = await loadModelText(lines.join('\n'));
+    const model = loaded.model!;
+    let reads = 0;
+    const from = model.relationshipsFrom.bind(model);
+    model.relationshipsFrom = (id) => {
+      reads++;
+      return from(id);
+    };
+    const diags = runRule(model, 'value-multiplicity-mismatch');
+    expect(diags).toHaveLength(1); // `a` inherits [2] and holds one value
+    expect(reads).toBeLessThan(5_000); // the unmemoised walk made 2,097,151 of these (2^21 - 1)
+  }, 60_000);
+
+  it('BD8: a name or a feature chain gives the values its own value list states', async () => {
+    const R = 'value-multiplicity-mismatch';
+    // A ranged multiplicity does not hide the value list: two values are below a [3].
+    expect(await run('part def X { attribute r : Real [1..3] = (1.0, 2.0); attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    // Where the value list disagrees with the named feature's own multiplicity, the value list is what ys holds.
+    const disagree = await run('part def X { attribute xs : Real [2] = (1.0, 2.0, 3.0); attribute ys : Real [3] = xs; }', R);
+    expect(disagree).toHaveLength(1);
+    expect(disagree[0]).toContain('P::X::xs ');
+    // A chain names the feature it ends at, in both declaration orders, and a name bound to a chain is followed.
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute ys : Real [3] = q.p.values; }', R)).toHaveLength(1);
+    expect(await run('part def X { part q : E; attribute ys : Real [3] = q.p.values; } part def E { part p : F; } part def F { attribute values : Real [2] = (1.0, 2.0); }', R)).toHaveLength(1);
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    // A chain through a part that itself has several values has an undecided count, so it gives no finding either way.
+    expect(await run('part def F { attribute values : Real [1] = 1.0; } part def X { part p : F [2]; attribute ys : Real [2] = p.values; attribute zs : Real [1] = p.values; }', R)).toEqual([]);
+    // A name of a feature whose value is a `default` holds that one value: it fits a [1] and is one value below a [3].
+    expect(await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [1] = xs; }', R)).toEqual([]);
+    const oneDefault = await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [3] = xs; }', R);
+    expect(oneDefault).toHaveLength(1);
+    expect(oneDefault[0]).toContain('1 value, below its lower bound');
+    // A name whose feature states an empty list gives no values at all.
+    expect(await run('part def X { attribute e : Real [0..*] = (); attribute a : Real [1..*] = e; }', R)).toHaveLength(1);
+  });
+
+  it('BD8: an empty list states no values, a default is one value, and the silent twins stay silent', async () => {
+    const R = 'value-multiplicity-mismatch';
+    const empty = await run('part def X { attribute a : Real [1..*] = (); }', R);
+    expect(empty).toHaveLength(1);
+    expect(empty[0]).toContain('below its lower bound');
+    // A default list on a [1] is one value, not the list's arity; an initial value stays what it lists.
+    expect(await run('part def X { attribute b : Real [1] default (1.0, 2.0); attribute c : Real [1] default = (1.0, 2.0); }', R)).toEqual([]);
+    expect(await run('part def X { attribute d : Real [1] := (1.0, 2.0); }', R)).toHaveLength(1);
+    // An unresolved name, a ranged count with no value, a nonunique list, a string and a Boolean list are silent.
+    expect(await run('part def X { attribute u : Real [1..3]; attribute a : Real [2] = z; attribute b : Real [2] = u; attribute n : Real [2] nonunique = (1.0, 1.0); attribute s : String [2] = ("a", "b"); attribute t : Boolean [2] = (true, false); }', R)).toEqual([]);
+    // The recorded interpretation: a nonunique or String/Boolean list states as many values as it lists, so
+    // over-filling one is reported; only a `default` list is one value however it is written.
+    const over = await run('part def X { attribute n : Real [1] nonunique = (1.0, 1.0); attribute s : String [1] = ("a", "b"); attribute t : Boolean [1] = (true, false); }', R);
+    expect(over).toHaveLength(3);
+    expect(over.every((m) => m.includes('2 values, above its upper bound'))).toBe(true);
+  });
+
   it('BD9 specialization-kind-incompatible: flags item def :> attribute def, part def :> port def, enum :> enum', async () => {
     expect(await run('attribute def V; item def C :> V;', 'specialization-kind-incompatible')).toHaveLength(1);
     expect(await run('port def Q; part def B :> Q;', 'specialization-kind-incompatible')).toHaveLength(1);
@@ -2204,14 +2308,297 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     expect(f).toHaveLength(1);
     expect(f[0]).toMatch(/B.*repeats a value/);
   });
-  it('unique-value-repeated: constant expressions are evaluated; a named item is unread', async () => {
+  it('unique-value-repeated: constant expressions are evaluated; an unresolved named item is unread', async () => {
     const f = await run('package P { part def C { attribute a : Real [2] = (1 + 1, 2); attribute b : Real [2] = (1 + 1, 3); attribute c : Real [2] = (base, 2); } }', 'unique-value-repeated');
     expect(f).toHaveLength(1);
     expect(f[0]).toMatch(/a is unique/);
+  });
+  it('unique-value-repeated: a named item is read as the value the model states, in both list orders', async () => {
+    const f = await run(
+      'package P { part def C { attribute base : Real = 1 + 1; attribute dflt : Real default = 2.0; attribute init : Real := 2.0; attribute a : Real [2] = (base, 2); attribute b : Real [2] = (2, base); attribute c : Real [2] = (dflt, 2.0); attribute d : Real [2] = (2.0, init); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toHaveLength(4);
+    for (const name of ['a', 'b', 'c', 'd']) expect(f.some((m) => new RegExp(`C::${name} is unique`).test(m))).toBe(true);
+    // A name a redefinition states in the subtype is read there, as the value readers read it: B::base is 3.0, not
+    // the `default = 1.0` it redefines, so (3.0, 1.0) does not repeat and (3.0, 3.0) does.
+    const legal = await run(
+      'package P { part def A { attribute base : Real default = 1.0; } part def B :> A { attribute :>> base = 3.0; attribute a : Real [2] = (base, 1.0); } }',
+      'unique-value-repeated',
+    );
+    expect(legal).toEqual([]);
+    const repeat = await run(
+      'package P { part def A { attribute base : Real default = 1.0; } part def B :> A { attribute :>> base = 3.0; attribute a : Real [2] = (base, 3.0); } }',
+      'unique-value-repeated',
+    );
+    expect(repeat).toHaveLength(1);
+    expect(repeat[0]).toMatch(/B::a is unique/);
+  });
+  it('unique-value-repeated: a name that is not one stated constant stays unread', async () => {
+    const f = await run(
+      'package P { part def C { attribute other : Real = 2.0; attribute named : Real = other; attribute plain : Real; attribute pair : Real [2] = (1, 2); attribute metered : Real = 2.0 [m]; attribute a : Real [2] = (named, 2.0); attribute b : Real [2] = (plain, 2); attribute c : Real [2] = (pair, 2); attribute d : Real [2] = (metered, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+    // Two unrelated lines each state the name, so the subtype states no one value: the item is not a guess.
+    const clash = await run(
+      'package P { part def A1 { attribute base : Real default = 1.0; } part def A2 { attribute base : Real default = 2.0; } part def B :> A1, A2 { attribute a : Real [2] = (base, 1.0); } }',
+      'unique-value-repeated',
+    );
+    expect(clash).toEqual([]);
+    // A nested definition of the name shadows the outer feature: the item names no value.
+    const shadow = await run(
+      'package P { attribute base : Real = 2.0; part def C { part def base; attribute a : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(shadow).toEqual([]);
+  });
+  it('unique-value-repeated: a name read through a part, or a qualified name, is unread', async () => {
+    const f = await run(
+      'package Q { attribute base : Real = 2.0; } package P { import Q::*; part def B { attribute base : Real = 2.0; } part def C { part p : B; attribute a : Real [2] = (p.base, 2); attribute b : Real [2] = (Q::base, 2); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+  });
+  it('unique-value-repeated: a self-named item never reads an enclosing feature of the same name', async () => {
+    // An item that is the list-bearing feature's OWN name resolves to that feature, whose value is the list, so it
+    // stays unread. Skipping the self and reading an outer feature of the same name would warn on a model that
+    // states no repetition.
+    const f = await run(
+      'package P { attribute a : Real = 2.0; attribute base : Real = 2.0; part def C { attribute a : Real [2] = (a, 2.0); } part def A { attribute base : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
+    // The same in a redefinition: the list-bearing feature is B's unnamed `:>> base`, so the item names the list, not
+    // the general's 2.0 it redefines.
+    const redefined = await run(
+      'package P { part def A { attribute base : Real = 2.0; } part def B :> A { attribute :>> base : Real [2] = (base, 2.0); } }',
+      'unique-value-repeated',
+    );
+    expect(redefined).toEqual([]);
+  });
+  it('unique-value-repeated: a named item on a nonunique target stays silent, local or inherited', async () => {
+    const f = await run(
+      'package P { attribute base : Real = 2.0; part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (base, 2); } part def C { attribute local : Real [2] nonunique = (base, 2); } }',
+      'unique-value-repeated',
+    );
+    expect(f).toEqual([]);
   });
   it('unique-value-repeated: a repeat on a unique feature fires, nonunique and distinct lists are silent', async () => {
     const f = await run('package P { part def C { attribute ys : Real [2] = (1.0, 1); attribute ss : String [2] = ("a", "a"); attribute xs : Real [3] nonunique = (1.0, 1.0, 2.0); attribute ok : Real [2] = (1.0, 2.0); } }', 'unique-value-repeated');
     expect(f).toHaveLength(2);
     expect(f[0]).toMatch(/ys is unique/);
+  });
+});
+
+/**
+ * SH1 — import visibility (SysML v2 §7.5.3, KerML §8.3.2.4.2).
+ *
+ * A member's visibility defaults to public; an IMPORT's is the opposite — "if
+ * the import is private (which is the default in the abstract syntax), then the
+ * imported memberships become private relative to the importing namespace", and
+ * only an explicit `public import` re-exports. So `A { import P::*; }` brings
+ * `P`'s members into `A` alone: `B { import A::*; }` must not see them, and the
+ * reference in `B` is reported as `mapper/import-visibility` — the name exists
+ * and the rule that withholds it is named — rather than as a plain unresolved
+ * reference, which would send the author looking for a misspelling.
+ */
+describe('SH1 — import visibility: a bare import is private, so it does not re-export', () => {
+  const load = async (src: string) => loadModelText(src, { library: 'none' });
+  const visibilityCode = (d: { code?: string }): boolean => d.code === 'mapper/import-visibility';
+  /** `B`'s `part b` bound to `P::Box`, or undefined when the reference was refused. */
+  const bindingOfB = (r: Awaited<ReturnType<typeof load>>): string | undefined => {
+    const b = r.model!.all().find((e) => e.declaredName === 'b' && e.ownerId !== undefined);
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === b?.id);
+    const target = typing?.target?.[0];
+    return target === undefined ? undefined : (r.model!.qualifiedName(target) ?? undefined);
+  };
+  /** What the feature called `name` is typed by, at any scope (a root-level `part` has no owner). */
+  const typingOf = (r: Awaited<ReturnType<typeof load>>, name: string): string | undefined => {
+    const el = r.model!.all().find((e) => e.declaredName === name)!;
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === el.id);
+    const target = typing?.target?.[0];
+    return target === undefined ? undefined : (r.model!.qualifiedName(target) ?? undefined);
+  };
+
+  it('refuses a name reached only through a bare (default private) import, and names the rule', async () => {
+    const r = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { import A::*; part b : Box; }`);
+    const findings = r.report.diagnostics.filter(visibilityCode);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("'Box' is not visible here");
+    expect(findings[0].hint).toContain('`Box`');
+    // ONE finding for one reason: the generic unresolved warning is not also written.
+    expect(r.report.diagnostics.some((d) => d.code === 'ref/unresolved-specialization')).toBe(false);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('refuses alike through `private`, `protected`, recursive and membership imports', async () => {
+    const variants = [
+      'private import P::*;',
+      'protected import P::*;', // §8.3.2.4.7: protected is "the same as private" for import purposes
+      'import P::**;', // recursive, still default-private
+      'import P::Box;', // a membership import
+    ];
+    for (const imp of variants) {
+      const r = await load(`package P { part def Box; }
+package A { ${imp} }
+package B { import A::*; part b : Box; }`);
+      expect(
+        r.report.diagnostics.filter(visibilityCode).map((d) => d.message),
+        imp,
+      ).toHaveLength(1);
+      expect(bindingOfB(r), imp).toBeUndefined();
+    }
+  });
+
+  it('a `public import` re-exports: the same reference binds and nothing is reported', async () => {
+    const r = await load(`package P { part def Box; }
+package A { public import P::*; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(r.report.diagnostics.filter((d) => d.code === 'validation/unresolved-type-ref')).toEqual([]);
+    expect(bindingOfB(r)).toBe('P::Box');
+    // The recursive and membership spellings of a public import carry it too.
+    for (const imp of ['public import P::**;', 'public import P::Box;']) {
+      const pub = await load(`package P { part def Box; }
+package A { ${imp} }
+package B { import A::*; part b : Box; }`);
+      expect(bindingOfB(pub), imp).toBe('P::Box');
+      expect(pub.report.diagnostics.filter(visibilityCode), imp).toEqual([]);
+    }
+  });
+
+  it('a name nothing imports is refused with the generic code, never the visibility one', async () => {
+    const r = await load(`package P { part def Box; }
+package A { part def Other; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(r.report.diagnostics.some((d) => d.code === 'ref/unresolved-specialization')).toBe(true);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('a reference in the importing namespace itself resolves, and a public re-export chain carries it', async () => {
+    // Insider visibility: A's own members see what A's private import brings in.
+    const insider = await load(`package P { part def Box; }
+package A { import P::*; part a : Box; }`);
+    expect(insider.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    const a = insider.model!.all().find((e) => e.declaredName === 'a')!;
+    const typing = insider.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === a.id)!;
+    expect(insider.model!.qualifiedName(typing.target![0])).toBe('P::Box');
+    // Public re-export is transitive: P ← A (public) ← M (public) ← B.
+    const chain = await load(`package P { part def Box; }
+package A { public import P::*; }
+package M { public import A::*; }
+package B { import M::*; part b : Box; }`);
+    expect(chain.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(chain)).toBe('P::Box');
+  });
+
+  it('a further `public import` of the non-re-exporting namespace does not help', async () => {
+    // B's own import being public governs what B re-exports, not what B sees.
+    const r = await load(`package P { part def Box; }
+package A { private import P::*; }
+package B { public import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(r)).toBeUndefined();
+  });
+
+  it('a `bind` and a `satisfy` get the same finding', async () => {
+    const bind = await load(`package P { attribute v : Real = 2.0; }
+package A { import P::*; }
+package B { import A::*; attribute x : Real; bind x = v; }`);
+    expect(bind.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    const satisfy = await load(`package P { requirement def R; }
+package A { import P::*; }
+package B { import A::*; part def S; satisfy R by S; }`);
+    expect(satisfy.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+  });
+
+  it('declaration order does not change the answer', async () => {
+    // B before A before P: every reference is a forward reference.
+    const r = await load(`package B { import A::*; part b : Box; }
+package A { import P::*; part a : Box; }
+package P { part def Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(r)).toBeUndefined();
+    const a = r.model!.all().find((e) => e.declaredName === 'a')!;
+    const typing = r.model!.all().find((e) => e.eClass === 'FeatureTyping' && e.ownerId === a.id)!;
+    expect(r.model!.qualifiedName(typing.target![0])).toBe('P::Box');
+  });
+
+  it('refuses the same reference written QUALIFIED, and through a root-level import', async () => {
+    // A qualified name CROSSES into the namespace it names. From outside that
+    // namespace only its public members, and what its own `public import`s
+    // re-export, are readable — so prefixing the intermediate namespace is not
+    // a way around the rule (the hole review 2026-12-07 found).
+    const qualified = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { import A::*; part b : A::Box; }`);
+    const findings = qualified.report.diagnostics.filter(visibilityCode);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("'A::Box' is not visible here");
+    expect(bindingOfB(qualified)).toBeUndefined();
+    // B needs no import of its own for the crossing to happen.
+    const noImport = await load(`package P { part def Box; }
+package A { import P::*; }
+package B { part b : A::Box; }`);
+    expect(noImport.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(bindingOfB(noImport)).toBeUndefined();
+    // A file-level `import A::*;` is the same boundary for a top-level reference.
+    const rootImport = await load(`package P { part def Box; }
+package A { import P::*; }
+import A::*;
+part b : Box;`);
+    expect(rootImport.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    expect(typingOf(rootImport, 'b')).toBeUndefined();
+    // Control: a public re-export is readable qualified, and silent.
+    const allowed = await load(`package P { part def Box; }
+package A { public import P::*; }
+package B { import A::*; part b : A::Box; }`);
+    expect(allowed.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(allowed)).toBe('P::Box');
+  });
+
+  it('a qualified name cannot read a PRIVATE member of the namespace it enters', async () => {
+    const ref = await load(`package A { private part def Hidden; }
+package B { part b : A::Hidden; }`);
+    // Member visibility, not import visibility: the generic warning, never the
+    // import finding, which would name the wrong rule.
+    expect(ref.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(ref)).toBeUndefined();
+    // Nor can an import name it, and that no-op import is reported.
+    const imported = await load(`package A { private part def Hidden; }
+package B { import A::Hidden; part b : Hidden; }`);
+    expect(bindingOfB(imported)).toBeUndefined();
+    expect(imported.report.diagnostics.some((d) => d.code === 'validation/unresolved-import')).toBe(true);
+  });
+
+  it('a `public import P::**` re-exports a member a subpackage owns', async () => {
+    const r = await load(`package P { package Sub { part def Box; } }
+package A { public import P::**; }
+package B { import A::*; part b : Box; }`);
+    expect(r.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(bindingOfB(r)).toBe('P::Sub::Box');
+  });
+
+  it('refuses the name in a constraint body, and the constraint reads unknown, never satisfied', async () => {
+    const refused = await load(`package P { part def Box { attribute mass : Real = 5.0; } }
+package A { import P::*; }
+package B { import A::*; part b : Box; assert constraint { b.mass > 0.0 } }`);
+    expect(refused.report.diagnostics.filter(visibilityCode)).toHaveLength(1);
+    const resultOfTheConstraint = (r: Awaited<ReturnType<typeof load>>): string | undefined => {
+      const usage = r.model!.all().find((e) => e.eClass === 'ConstraintUsage');
+      return checkConstraints(r.model!).find((c) => c.id === usage?.id)?.result;
+    };
+    // The refusal, not a silent pass: the letter moves satisfied → unknown.
+    expect(resultOfTheConstraint(refused)).toBe('unknown');
+    // Control: a public re-export types `b`, so the same body is satisfied.
+    const allowed = await load(`package P { part def Box { attribute mass : Real = 5.0; } }
+package A { public import P::*; }
+package B { import A::*; part b : Box; assert constraint { b.mass > 0.0 } }`);
+    expect(allowed.report.diagnostics.filter(visibilityCode)).toEqual([]);
+    expect(resultOfTheConstraint(allowed)).toBe('satisfied');
   });
 });
