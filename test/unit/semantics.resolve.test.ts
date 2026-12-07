@@ -170,8 +170,12 @@ describe('semantics — KerML scoping (owned / inherited / imported / aliased)',
     const deep = f.pkg('Deep');
     const hidden = f.partDef('Hidden', deep.id);
     const mid = f.pkg('Mid');
-    m.create('NamespaceImport', { ownerId: mid.id, source: [mid.id], target: [deep.id] });
+    // The re-export edge must SAY `public`: an import's visibility defaults to
+    // private (SysML v2 §7.5.3), and only a public import re-exports.
+    m.create('NamespaceImport', { ownerId: mid.id, source: [mid.id], target: [deep.id], attrs: { visibility: 'public' } });
     const app = f.pkg('App');
+    // App's own import of Mid may be the private default: what App SEES is
+    // governed by Mid's re-exports, not by the visibility of App's import.
     m.create('NamespaceImport', { ownerId: app.id, source: [app.id], target: [mid.id] });
 
     // App imports Mid, which publicly imports Deep → Hidden is reachable.
@@ -210,6 +214,37 @@ describe('semantics — KerML scoping (owned / inherited / imported / aliased)',
     const x = f.attribute('x', a.id, { type: 'Real' });
     expect(resolveName(m, null, 'Lib::A')?.id).toBe(a.id);
     expect(resolveName(m, null, 'Lib::A::x')?.id).toBe(x.id);
+  });
+
+  it('a QUALIFIED name crosses into another namespace with an importer’s visibility (SH1)', () => {
+    // `A::Box` is not A's insider view from B: the path crosses A's boundary,
+    // where only public members, and what A's `public import`s re-export, are
+    // readable — the same rule an unqualified name meets at the import edge.
+    const build = (visibility?: 'public') => {
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const q = f.pkg('Q'); // both A and B are nested, so B can see `A` by qualifying through Q
+      const p = f.pkg('P');
+      const box = f.partDef('Box', p.id);
+      const a = f.pkg('A', q.id);
+      m.create('NamespaceImport', { ownerId: a.id, source: [a.id], target: [p.id], ...(visibility ? { attrs: { visibility } } : {}) });
+      const hidden = m.create('PartDefinition', { declaredName: 'Hidden', ownerId: a.id, attrs: { visibility: 'private' } });
+      const b = f.pkg('B', q.id);
+      m.create('NamespaceImport', { ownerId: b.id, source: [b.id], target: [q.id] });
+      return { m, a, b, box, hidden };
+    };
+
+    const priv = build();
+    // A's own scope is inside: the default (private) import still brings it in.
+    expect(resolveName(priv.m, priv.a.id, 'Box')?.id).toBe(priv.box.id);
+    expect(resolveName(priv.m, priv.a.id, 'Hidden')?.id).toBe(priv.hidden.id);
+    // From B the qualified path crosses in from outside.
+    expect(resolveName(priv.m, priv.b.id, 'A::Box')).toBeUndefined();
+    expect(resolveName(priv.m, priv.b.id, 'A::Hidden')).toBeUndefined();
+
+    // Control: a `public import` re-exports it, so the same path resolves.
+    const pub = build('public');
+    expect(resolveName(pub.m, pub.b.id, 'A::Box')?.id).toBe(pub.box.id);
   });
 });
 

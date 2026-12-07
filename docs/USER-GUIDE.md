@@ -271,6 +271,20 @@ B`, `allocate`, `verify`, `refine`, `trace`, `derive`, `@Metadata`, and
 you get an exact line, column and hint — that is what [the checker](#6-checking-and-analysing)
 is for.
 
+**Import visibility.** A bare `import P::*;` is *private* — the notation's
+default (SysML v2 §7.5.3) — so the members it brings in are visible inside the
+importing namespace but are **not re-exported**: a package that imports that
+namespace does not inherit them. Only `public import` re-exports, and a
+`protected import` behaves as a `private` one here (the extra visibility it
+gives the specialisations of a definition or usage is not read by this tool).
+A reference that only a non-public import could reach is refused with
+`mapper/import-visibility`, which says so rather than reporting the name as
+unknown: import the package that declares it, write the full path from that
+package, or make the intermediate import `public import`. A **qualified**
+reference crosses the same boundary — `A::x` written outside `A` reads only
+`A`'s public members and the members `A` re-exports — so spelling the
+intermediate namespace (`A::x`) does not get around the rule.
+
 **Source of truth:** `src/text/langium/sysml.langium`,
 [`examples/uav-isr.sysml`](../examples/uav-isr.sysml),
 [`examples/vehicle.sysml`](../examples/vehicle.sysml).

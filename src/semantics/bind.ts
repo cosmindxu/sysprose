@@ -49,7 +49,7 @@ import {
 } from '@core/index';
 import { generalizationsWithImplicit } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
-import { resolveName } from './resolve-names';
+import { isPublic, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
 export interface ResolveFullNameOptions {
@@ -68,6 +68,13 @@ export interface ResolveFullNameOptions {
    * exactly as it would had the name not matched at all.
    */
   accept?: (el: ElementRecord) => boolean;
+  /**
+   * Walk import boundaries WITHOUT their visibility, so a name that is only
+   * not re-exported still answers. The mapper uses this to tell a reference it
+   * refused because of import visibility from one that is genuinely unbound
+   * (SH1); no binding decision is ever made from it.
+   */
+  allowNonPublicImports?: boolean;
 }
 
 /** Does this element answer to `seg`, by declared name or short name? */
@@ -99,27 +106,57 @@ function descendFrom(
   model: Model,
   anchor: ElementRecord,
   rest: readonly string[],
+  allowNonPublicImports: boolean,
+  insider: ReadonlySet<ElementId>,
 ): ElementRecord | undefined {
   let cur: ElementRecord | undefined = anchor;
   for (const seg of rest) {
     if (!cur) return undefined;
-    cur = resolveName(model, cur.id, seg) ?? model.children(cur.id).find((c) => named(c, seg));
+    // A hop into a namespace the reference is NOT written inside crosses a
+    // visibility boundary: only that namespace's public members, and what its
+    // `public import`s re-export, are readable there. Asking `resolveName(cur,
+    // seg)` would answer as an insider, so `A::Box` bound a `P::Box` that `A`
+    // imports privately — the SH1 hole, reached by the qualified spelling
+    // (review 2026-12-07). Two namespaces keep the insider view: one on the
+    // reference's own scope chain (`Q::R::x` written in `Q`), and a LIBRARY
+    // namespace, whose converted imports do not all carry their visibility word
+    // (only 43 of 576), so the qualified library paths (`ISQ::MassValue`) are
+    // still resolved through the walk that follows them.
+    const inside: boolean = cur.attrs.isLibrary === true || insider.has(cur.id);
+    cur =
+      resolveSegment(model, cur, seg, allowNonPublicImports, insider) ??
+      model.children(cur.id).find((c) => named(c, seg) && (inside || isPublic(c)));
   }
   return cur;
 }
 
-/** Owned-containment descent through `segs` starting at one scope. */
+/**
+ * Owned-containment descent through `segs` starting at one scope.
+ *
+ * The first segment is a member of a scope the reference is written in (or of
+ * the root namespace), so it needs no visibility filter. Each later hop is into
+ * a namespace that is not on the reference's own scope chain, where only a
+ * PUBLIC member is readable — `A::Hidden` written in `B` must not reach a
+ * `private` member of `A`, the same boundary {@link descendFrom} applies. A
+ * library namespace keeps the insider view for the reason given there.
+ */
 function descendMatchIn(
   model: Model,
   segs: readonly string[],
   scope: ElementId | null,
+  insider: ReadonlySet<ElementId>,
 ): ElementRecord | undefined {
   let candidates = scope === null ? model.roots() : model.children(scope);
+  // Is the scope the next segment is looked up in one the reference is written
+  // inside? The first lookup starts in `scope`, which is the reference's own
+  // scope or an ancestor (or the root namespace), so it always is.
+  let inside = true;
   let found: ElementRecord | undefined;
   for (const seg of segs) {
-    found = candidates.find((e) => named(e, seg));
+    found = candidates.find((e) => named(e, seg) && (inside || isPublic(e)));
     if (!found) return undefined;
     candidates = model.children(found.id);
+    inside = found.attrs.isLibrary === true || insider.has(found.id);
   }
   return found;
 }
@@ -143,18 +180,25 @@ export function resolveFullName(
   const rest = segs.slice(1);
   const accept = opts.accept;
   const exclude = opts.exclude;
+  const allowNonPublicImports = opts.allowNonPublicImports === true;
   const ok = (el: ElementRecord | undefined): ElementRecord | undefined =>
     el && el.id !== exclude && (accept === undefined || accept(el)) ? el : undefined;
+  const scopes = scopeChain(model, scopeId);
+  /**
+   * The scopes the reference is WRITTEN inside. A qualified name reads its
+   * first segment from one of them, and `Q::R::x` written in `Q` may read `Q`'s
+   * private members while it walks back through it; every other namespace the
+   * path enters is entered from outside ({@link descendFrom}).
+   */
+  const insider = new Set<ElementId>(scopes.filter((s): s is ElementId => s !== null));
   const fromAnchor = (anchor: ElementRecord | undefined): ElementRecord | undefined =>
     anchor === undefined
       ? undefined
-      : ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest));
-
-  const scopes = scopeChain(model, scopeId);
+      : ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest, allowNonPublicImports, insider));
 
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {
-    const hit = fromAnchor(resolveName(model, scope, head));
+    const hit = fromAnchor(resolveName(model, scope, head, allowNonPublicImports));
     if (hit) return hit;
   }
 
@@ -164,19 +208,29 @@ export function resolveFullName(
     if (root.eClass !== 'NamespaceImport' && root.eClass !== 'MembershipImport') continue;
     const nsId = (root.target ?? [])[0];
     if (!nsId) continue;
-    const hit = fromAnchor(resolveName(model, nsId, head));
+    const ns = model.get(nsId);
+    // An import of this file sees what the imported namespace re-exports, not
+    // its insider view (a library namespace excepted, as in descendFrom).
+    const hit = fromAnchor(
+      ns && ns.attrs.isLibrary === true
+        ? resolveName(model, nsId, head, allowNonPublicImports)
+        : resolveExportedMember(model, nsId, head, allowNonPublicImports),
+    );
     if (hit) return hit;
   }
 
   // (3) Owned-containment descent — reaches named relationship elements and
   //     anything else that is not a Namespace member.
   for (const scope of scopes) {
-    const hit = ok(descendMatchIn(model, segs, scope));
+    const hit = ok(descendMatchIn(model, segs, scope, insider));
     if (hit) return hit;
   }
 
-  // (4) A fully-qualified name anchored at the roots.
-  return ok(model.resolveQualifiedName(segs.join('::')));
+  // (4) A fully-qualified name anchored at the roots — the same descent as
+  //     step (3)'s root scope, stated on its own because that is the step the
+  //     library layer's fallback rule cites. The visibility boundary applies
+  //     to it like any other hop.
+  return ok(descendMatchIn(model, segs, null, insider));
 }
 
 /**
@@ -465,6 +519,7 @@ function redefinitionHits(
   const head = segs[0];
   const rest = segs.slice(1);
   const owningType = model.get(featureId)?.ownerId ?? null;
+  const insiderScopes = new Set<ElementId>(scopeChain(model, scopeId).filter((s): s is ElementId => s !== null));
 
   // An EXPLICIT `:>>` is read as the parse that made its file read it, and that parse never meets the implicit end
   // copies a definition-level `bind` makes (`part def Q3 :> Q2 { bind p.load = L; }` gives Q3 a valueless `L`): they
@@ -489,7 +544,7 @@ function redefinitionHits(
       const hit =
         rest.length === 0
           ? mostSpecificRedefining(model, ordered, anchor, featureId, explicit)
-          : descendFrom(model, anchor, rest);
+          : descendFrom(model, anchor, rest, /* allowNonPublicImports */ false, insiderScopes);
       if (hit && hit.id !== featureId && !(explicit && hit.attrs.implicit === true)) {
         first ??= hit;
         found.add(hit.id);
@@ -1065,13 +1120,17 @@ export function resolveImportTargets(
       // An import names a NAMESPACE — a package is the usual answer, so the
       // type-candidate filter the typing resolver uses would reject exactly the
       // right hit. Only relationships are excluded.
+      //
+      // NO RAW CONTAINMENT FALLBACK HERE. It used to answer a qualified name by
+      // containment when the walk above failed, which silently imported a
+      // `private` member of the target namespace (`import A::Hidden;`) and
+      // re-opened the SH1 boundary the walk now applies: `resolveFullName`'s
+      // last step is the same root-anchored containment walk, WITH visibility.
       const target =
         resolveFullName(model, name, el.ownerId, {
           exclude: el.id,
           accept: (hit) => !isRelationship(hit.eClass),
-        }) ??
-        model.resolveQualifiedName(name) ??
-        fallback?.(name);
+        }) ?? fallback?.(name);
       if (!target || target.id === el.id) continue;
       model.update(el.id, {
         target: [target.id],

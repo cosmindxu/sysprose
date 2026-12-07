@@ -287,6 +287,13 @@ const CODES = [
     when: 'An import names a package that is not loaded.',
     hint: 'Check the imported package name; only the bundled standard library and packages declared in this file are visible.',
   },
+  {
+    code: 'mapper/import-visibility',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A reference names an element that is in scope only through an import which is not `public` (a bare `import` is private, and `protected` is private for import purposes), so the namespace the reference is written in never received it: an import that is not public withholds its members from importers instead of re-exporting them (KerML §8.3.2.4.2 `Import::visibility`, SysML v2 §7.5.3). The reference is left unbound.',
+    hint: 'Import the package that declares {found} directly, write the full path from the package that declares it, or make the intermediate import a `public import`. A bare `import` is private.',
+  },
 
   /* ── import / file recognition ── */
   {
@@ -337,8 +344,8 @@ const CODES = [
     code: 'validation/unresolved-import',
     source: 'validation',
     severity: 'warning',
-    when: 'An import names a namespace that is not loaded, so it brings nothing into scope.',
-    hint: 'Check the imported namespace name. Only the bundled standard library and packages declared in this file are visible.',
+    when: 'An import names something that is not loaded — a namespace for `import P::*;`, a member for `import P::x;` — so it brings nothing into scope.',
+    hint: 'Check the imported name. Only the bundled standard library and packages declared in this file are visible (and only a public member can be imported).',
   },
   {
     code: 'validation/split-declaration',

@@ -19,8 +19,12 @@
  *     {@link MembershipImport} exposes a single named element.
  *
  * Visibility is honoured: a scope sees its own members regardless of
- * visibility, but only *public* members (`attrs.visibility !== 'private'`) are
- * visible through inheritance or across an import boundary.
+ * visibility, but only *public* members are visible through inheritance or
+ * across an import boundary. A MEMBER defaults to public; an IMPORT is the
+ * opposite — its visibility defaults to PRIVATE (KerML §8.3.2.4.2
+ * `Import::visibility`, "The default is private"; SysML v2 §7.5.3), so a bare
+ * `import P::*;` brings `P`'s members into the importing namespace but does not
+ * re-export them, and only an explicit `public import` does.
  *
  * Two entry points are exposed:
  *  - {@link resolveName} — resolve a simple (or, for convenience, qualified)
@@ -60,6 +64,13 @@ interface RevCache {
   map: NameCache;
 }
 const nameCache = new WeakMap<Model, RevCache>();
+/**
+ * The same memo for the walks that IGNORE import visibility — the mapper asks
+ * one of these for every reference it could not bind, to tell a name that is
+ * genuinely absent from one that is only not re-exported (SH1). A separate
+ * cache because the two answers differ for one (scope, name) key.
+ */
+const permissiveNameCache = new WeakMap<Model, RevCache>();
 const qnameCache = new WeakMap<Model, RevCache>();
 
 const cacheFor = (store: WeakMap<Model, RevCache>, model: Model): NameCache => {
@@ -75,8 +86,36 @@ const cacheFor = (store: WeakMap<Model, RevCache>, model: Model): NameCache => {
 
 /* ───────────────────────────── visibility helpers ───────────────────────── */
 
-/** A member is public unless it explicitly declares `attrs.visibility === 'private'`. */
-function isPublic(el: ElementRecord): boolean {
+/** Is this element an import (or the view `expose` twin of one)? */
+function isImportLike(el: ElementRecord): boolean {
+  return el.eClass === 'NamespaceImport' || el.eClass === 'MembershipImport' || el.eClass === 'Expose';
+}
+
+/**
+ * May a namespace that IMPORTS (or inherits from) `el`'s owner see `el`?
+ *
+ * A member is public unless it explicitly declares `attrs.visibility ===
+ * 'private'` — the notation's default for a member is public. An IMPORT is the
+ * opposite: its visibility defaults to PRIVATE. KerML §8.3.2.4.2
+ * `Import::visibility` says "The default is private", and SysML v2 §7.5.3
+ * repeats that "if the import is private (which is the default in the abstract
+ * syntax), then the imported memberships become private relative to the
+ * importing namespace". So only an explicit `public import` re-exports, and a
+ * bare `import P::*;` must not. `protected` is "the same as private" for
+ * import purposes (§8.3.2.4.7 / §7.5.3); its extra visibility is to the
+ * specializations of a defining namespace, a walk this resolver does not make.
+ *
+ * Reading absence as public made every default import a re-export: a name a
+ * package imported privately resolved in a third package that imported the
+ * first (SH1, 2026-12-07).
+ *
+ * Exported because this is also the boundary a QUALIFIED name crosses when it
+ * descends into a namespace the reference is not written inside
+ * ({@link resolveExportedMember}): `A::x` written in `B` may read `A`'s public
+ * members only, so it must not answer with `A`'s private ones either.
+ */
+export function isPublic(el: ElementRecord): boolean {
+  if (isImportLike(el)) return el.attrs.visibility === 'public';
   return el.attrs.visibility !== 'private';
 }
 
@@ -275,6 +314,7 @@ function resolveImportedFrom(
   name: string,
   recursive: boolean,
   visited: Set<string>,
+  allowNonPublicImports: boolean,
 ): ElementRecord | undefined {
   // A RECURSIVE visit subsumes a non-recursive one (it does everything the
   // non-recursive visit does, then descends), so an earlier recursive visit
@@ -293,13 +333,13 @@ function resolveImportedFrom(
 
   // Re-exported public imports of the imported namespace, and (when recursive)
   // its public owned sub-namespaces.
-  const reexport = resolveViaImports(model, nsId, name, visited, /* publicOnly */ true);
+  const reexport = resolveViaImports(model, nsId, name, visited, /* publicOnly */ true, undefined, allowNonPublicImports);
   if (reexport) return reexport;
 
   if (recursive) {
     for (const child of model.children(nsId)) {
       if (isRelationship(child.eClass) || !isPublic(child)) continue;
-      const hit = resolveImportedFrom(model, child.id, name, true, visited);
+      const hit = resolveImportedFrom(model, child.id, name, true, visited, allowNonPublicImports);
       if (hit) return hit;
     }
   }
@@ -320,15 +360,16 @@ function resolveViaImports(
   visited: Set<string>,
   publicOnly: boolean,
   only?: ElementRecord,
+  allowNonPublicImports = false,
 ): ElementRecord | undefined {
   for (const rel of only ? [only] : model.children(scopeId)) {
-    if (publicOnly && !isPublic(rel)) continue;
+    if (publicOnly && !allowNonPublicImports && !isPublic(rel)) continue;
 
     if (rel.eClass === 'NamespaceImport') {
       const nsId = (rel.target ?? [])[0];
       if (!nsId) continue;
       const recursive = rel.attrs.isRecursive === true;
-      const hit = resolveImportedFrom(model, nsId, name, recursive, visited);
+      const hit = resolveImportedFrom(model, nsId, name, recursive, visited, allowNonPublicImports);
       if (hit) return hit;
     } else if (rel.eClass === 'MembershipImport' || rel.eClass === 'Expose') {
       const targetId = (rel.target ?? [])[0];
@@ -339,6 +380,65 @@ function resolveViaImports(
     }
   }
   return undefined;
+}
+
+/**
+ * Resolve `name` in the namespace `nsId` as a DIFFERENT namespace importing it
+ * sees the namespace: its public owned and inherited members and the members
+ * its own `public import`s re-export. `undefined` when the name is not
+ * readable from outside `nsId`.
+ *
+ * This is the view a qualified name's later segment has once the path CROSSES
+ * into `nsId` — `A::x` written in `B` is not `B`'s insider view of `A`, even
+ * when `B` imports `A` — and the view an import has of its target
+ * (`import A::x;` names a public member of `A`). `resolveName(model, nsId, x)`
+ * would answer as an insider, so `A { import P::*; }` made a qualified `A::x`
+ * bind `P::x` although only an explicit `public import P::*;` re-exports it —
+ * the SH1 hole reached by the qualified spelling (review 2026-12-07).
+ *
+ * `allowNonPublicImports` sets the IMPORT visibility rule aside for the
+ * mapper's diagnosis only; a private MEMBER stays unreadable either way, which
+ * is what keeps a private-member refusal from being reported as an
+ * import-visibility finding. No binding is ever decided from it.
+ */
+export function resolveExportedMember(
+  model: Model,
+  nsId: ElementId,
+  name: string,
+  allowNonPublicImports = false,
+): ElementRecord | undefined {
+  const query = name.trim();
+  if (query === '') return undefined;
+  const cache = cacheFor(allowNonPublicImports ? permissiveNameCache : nameCache, model);
+  const key = `exported ${nsId} ${query}`;
+  if (cache.has(key)) return cache.get(key);
+  const result = resolveImportedFrom(model, nsId, query, /* recursive */ false, new Set<string>(), allowNonPublicImports);
+  cache.set(key, result);
+  return result;
+}
+
+/**
+ * One segment of a qualified name AFTER the first: `from` is the namespace the
+ * previous segment denoted. A namespace the name is written inside — one on the
+ * reference's own scope chain — is read as an insider, and so is a LIBRARY
+ * namespace (the converted library did not carry every import's visibility word,
+ * so its qualified paths are resolved through the insider walk). Every other
+ * namespace is entered from OUTSIDE and answers only its public members and
+ * what its `public import`s re-export ({@link resolveExportedMember}).
+ *
+ * Shared with `src/semantics/bind.ts` so a hop in a qualified name means one
+ * thing in the resolver and in the mapper's diagnosis of it.
+ */
+export function resolveSegment(
+  model: Model,
+  from: ElementRecord,
+  seg: string,
+  allowNonPublicImports: boolean,
+  insider: ReadonlySet<ElementId>,
+): ElementRecord | undefined {
+  return from.attrs.isLibrary === true || insider.has(from.id)
+    ? resolveName(model, from.id, seg, allowNonPublicImports)
+    : resolveExportedMember(model, from.id, seg, allowNonPublicImports);
 }
 
 /**
@@ -421,20 +521,28 @@ export function resolveName(
   model: Model,
   scopeId: ElementId | null,
   name: string,
+  allowNonPublicImports = false,
 ): ElementRecord | undefined {
   const query = name.trim();
   if (query === '') return undefined;
 
   // Convenience: a qualified name is walked segment-by-segment from this scope.
+  // Every segment after the first CROSSES into the namespace the previous one
+  // denotes, and from outside that namespace only its public members are
+  // readable — unless it is a namespace this name is written inside (an
+  // enclosing owner) or a library namespace (whose converted imports do not all
+  // carry their visibility word; see resolveExportedMember).
   if (query.includes('::')) {
     const segs = query.split('::').map((s) => s.trim()).filter(Boolean);
     if (segs.length === 0) return undefined;
-    let cur: ElementRecord | undefined = resolveName(model, scopeId, segs[0]);
-    for (let i = 1; i < segs.length && cur; i++) cur = resolveName(model, cur.id, segs[i]);
+    const ours = new Set<ElementId>();
+    for (let s: ElementId | null = scopeId; s !== null && !ours.has(s); s = model.get(s)?.ownerId ?? null) ours.add(s);
+    let cur: ElementRecord | undefined = resolveName(model, scopeId, segs[0], allowNonPublicImports);
+    for (let i = 1; i < segs.length && cur; i++) cur = resolveSegment(model, cur, segs[i], allowNonPublicImports, ours);
     return cur;
   }
 
-  const cache = cacheFor(nameCache, model);
+  const cache = cacheFor(allowNonPublicImports ? permissiveNameCache : nameCache, model);
   const key = `${scopeId ?? ' root'} ${query}`;
   if (cache.has(key)) return cache.get(key);
   // Guard re-entrancy (a scope reachable from its own imports) by seeding the
@@ -444,7 +552,7 @@ export function resolveName(
   let result: ElementRecord | undefined = resolveOwned(model, scopeId, query, /* publicOnly */ false);
   if (!result && scopeId !== null) result = resolveInherited(model, scopeId, query);
   if (!result && scopeId !== null) {
-    result = resolveViaImports(model, scopeId, query, new Set<string>(), /* publicOnly */ false);
+    result = resolveViaImports(model, scopeId, query, new Set<string>(), /* publicOnly */ false, undefined, allowNonPublicImports);
   }
 
   cache.set(key, result);

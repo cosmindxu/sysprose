@@ -1558,14 +1558,30 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
     expect(find(m, 'readings').attrs.modifiers).toEqual(['ordered', 'nonunique']);
   });
 
-  it('preserves import visibility and filters', () => {
-    const m = reparse(`package I { private import Lib::Common; import Lib::All::*[x > 0]; }`);
-    const priv = m
-      .all()
-      .find((e) => e.eClass === 'MembershipImport' && e.attrs.visibility === 'private');
-    expect(priv, 'private import present').toBeTruthy();
-    const filtered = m.all().find((e) => Array.isArray(e.attrs.filters));
+  it('preserves import visibility (all three words, and the default left unwritten) and filters', () => {
+    // SysML v2 §7.5.3 writes all three words before `import`; the SERIALIZER must
+    // put back the one that was written, and must not invent `private` for a bare
+    // import (whose visibility is the notation default, not a word in the text).
+    const m = reparse(`package I {
+  private import Lib::Common;
+  public import Lib::All::*;
+  protected import Lib::Guarded;
+  import Lib::Plain::*[x > 0];
+}`);
+    const imports = m.all().filter((e) => e.eClass === 'NamespaceImport' || e.eClass === 'MembershipImport');
+    const byName = (part: string): ElementRecord | undefined =>
+      imports.find((e) => typeof e.attrs.importedName === 'string' && e.attrs.importedName.includes(part));
+    expect(byName('Common')?.attrs.visibility, 'private').toBe('private');
+    expect(byName('All')?.attrs.visibility, 'public').toBe('public');
+    expect(byName('Guarded')?.attrs.visibility, 'protected').toBe('protected');
+    expect(byName('Plain')?.attrs.visibility, 'a bare import stays bare').toBeUndefined();
+    const filtered = imports.find((e) => Array.isArray(e.attrs.filters));
     expect(filtered?.attrs.filters).toEqual(['x > 0']);
+    const written = serializeModel(m);
+    expect(written).toContain('private import Lib::Common');
+    expect(written).toContain('public import Lib::All::*');
+    expect(written).toContain('protected import Lib::Guarded');
+    expect(written).toMatch(/(^|\s)import Lib::Plain::\*\[x > 0\]/);
   });
 
   it('preserves a free-standing block comment as a TextualRepresentation', () => {
