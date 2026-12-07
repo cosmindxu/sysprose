@@ -6600,6 +6600,38 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 359,
+  "cum_closed": 283
+ },
+ {
+  "idx": 207,
+  "sha": "e1280e0",
+  "when": "2026-12-07T13:19:25+01:00",
+  "day": "2026-12-07",
+  "subject": "merge the unique-expr follow-up wave: UN1 reads a named item's stated value (unique-value-repeated), AR3 compares value-multiplicity-mismatc",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
    "FALSE": 0,
    "WEAKER": 42,
    "POLISH": 32,
