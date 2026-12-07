@@ -1155,6 +1155,73 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     expect(await run('part def X { attribute a : Real [1] = 2.0 * 3.0 + 1.0; attribute n : Real [2] = 1.0 + other; attribute c : Real [2] = (1.0 + 2.0, 3.0); }', 'value-multiplicity-mismatch')).toEqual([]);
   });
 
+  it('BD8: the multiplicity compared is the effective one, a :>> redefinition inherits what it redefines', async () => {
+    const R = 'value-multiplicity-mismatch';
+    // `a :>> r` states no multiplicity of its own: it holds r's [2], so its one value is below the lower bound.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real :>> r = 3.0; }', R)).toHaveLength(1);
+    // ... and its two values are above r's [1].
+    expect(await run('part def B { attribute r : Real [1]; } part def D :> B { attribute a : Real :>> r = (1.0, 2.0); }', R)).toHaveLength(1);
+    // A redefinition of a redefinition reaches the stated multiplicity too.
+    expect(await run('part def B { attribute q : Real [2]; } part def M :> B { attribute q :>> B::q; } part def D :> M { attribute a : Real :>> q = 3.0; }', R)).toHaveLength(1);
+    // A stated multiplicity of its own wins over the redefined one; a fitting count is silent.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [1] :>> r = 3.0; attribute b : Real :>> r = (1.0, 2.0); }', R)).toEqual([]);
+    // A multiplicity that is stated but is not a literal range still decides the feature: a redefinition must not
+    // replace it, so neither the feature nor a name that reads it gives a finding.
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [n] :>> r = 3.0; }', R)).toEqual([]);
+    expect(await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real [1..n] :>> r = (1.0, 2.0, 3.0); attribute b : Real [0..k] :>> r = (1.0, 2.0, 3.0); }', R)).toEqual([]);
+    expect(await run('part def B { attribute r : Real [3]; } part def D :> B { attribute t : Real [n] :>> r; } part def X { attribute a : Real [1] = D::t; }', R)).toEqual([]);
+    // A feature redefining several reads them all, so the order the names are written cannot decide the finding.
+    expect(await run('part def B { attribute r : Real [2]; attribute s : Real [2]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toHaveLength(1);
+    expect(await run('part def B { attribute r : Real [1..3]; attribute s : Real [2]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toHaveLength(1);
+    expect(await run('part def B { attribute r : Real [2]; attribute s : Real [1]; } part def D :> B { attribute a : Real :>> r, s = 3.0; }', R)).toEqual([]);
+    // A chain longer than six redefinitions still reaches the stated range.
+    expect(await run('part def B { attribute x0 : Real [2]; } part def C1 :> B { attribute x1 : Real :>> x0; } part def C2 :> C1 { attribute x2 : Real :>> x1; } part def C3 :> C2 { attribute x3 : Real :>> x2; } part def C4 :> C3 { attribute x4 : Real :>> x3; } part def C5 :> C4 { attribute x5 : Real :>> x4; } part def C6 :> C5 { attribute x6 : Real :>> x5; } part def D :> C6 { attribute a : Real :>> x6 = 3.0; }', R)).toHaveLength(1);
+    // The sentence says where the range came from: this feature states none of its own.
+    const inherited = await run('part def B { attribute r : Real [2]; } part def D :> B { attribute a : Real :>> r = 3.0; }', R);
+    expect(inherited).toHaveLength(1);
+    expect(inherited[0]).toContain('inherits the effective multiplicity [2]');
+  });
+
+  it('BD8: a name or a feature chain gives the values its own value list states', async () => {
+    const R = 'value-multiplicity-mismatch';
+    // A ranged multiplicity does not hide the value list: two values are below a [3].
+    expect(await run('part def X { attribute r : Real [1..3] = (1.0, 2.0); attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    // Where the value list disagrees with the named feature's own multiplicity, the value list is what ys holds.
+    const disagree = await run('part def X { attribute xs : Real [2] = (1.0, 2.0, 3.0); attribute ys : Real [3] = xs; }', R);
+    expect(disagree).toHaveLength(1);
+    expect(disagree[0]).toContain('P::X::xs ');
+    // A chain names the feature it ends at, in both declaration orders, and a name bound to a chain is followed.
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute ys : Real [3] = q.p.values; }', R)).toHaveLength(1);
+    expect(await run('part def X { part q : E; attribute ys : Real [3] = q.p.values; } part def E { part p : F; } part def F { attribute values : Real [2] = (1.0, 2.0); }', R)).toHaveLength(1);
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    // A chain through a part that itself has several values has an undecided count, so it gives no finding either way.
+    expect(await run('part def F { attribute values : Real [1] = 1.0; } part def X { part p : F [2]; attribute ys : Real [2] = p.values; attribute zs : Real [1] = p.values; }', R)).toEqual([]);
+    // A name of a feature whose value is a `default` holds that one value: it fits a [1] and is one value below a [3].
+    expect(await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [1] = xs; }', R)).toEqual([]);
+    const oneDefault = await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [3] = xs; }', R);
+    expect(oneDefault).toHaveLength(1);
+    expect(oneDefault[0]).toContain('1 value, below its lower bound');
+    // A name whose feature states an empty list gives no values at all.
+    expect(await run('part def X { attribute e : Real [0..*] = (); attribute a : Real [1..*] = e; }', R)).toHaveLength(1);
+  });
+
+  it('BD8: an empty list states no values, a default is one value, and the silent twins stay silent', async () => {
+    const R = 'value-multiplicity-mismatch';
+    const empty = await run('part def X { attribute a : Real [1..*] = (); }', R);
+    expect(empty).toHaveLength(1);
+    expect(empty[0]).toContain('below its lower bound');
+    // A default list on a [1] is one value, not the list's arity; an initial value stays what it lists.
+    expect(await run('part def X { attribute b : Real [1] default (1.0, 2.0); attribute c : Real [1] default = (1.0, 2.0); }', R)).toEqual([]);
+    expect(await run('part def X { attribute d : Real [1] := (1.0, 2.0); }', R)).toHaveLength(1);
+    // An unresolved name, a ranged count with no value, a nonunique list, a string and a Boolean list are silent.
+    expect(await run('part def X { attribute u : Real [1..3]; attribute a : Real [2] = z; attribute b : Real [2] = u; attribute n : Real [2] nonunique = (1.0, 1.0); attribute s : String [2] = ("a", "b"); attribute t : Boolean [2] = (true, false); }', R)).toEqual([]);
+    // The recorded interpretation: a nonunique or String/Boolean list states as many values as it lists, so
+    // over-filling one is reported; only a `default` list is one value however it is written.
+    const over = await run('part def X { attribute n : Real [1] nonunique = (1.0, 1.0); attribute s : String [1] = ("a", "b"); attribute t : Boolean [1] = (true, false); }', R);
+    expect(over).toHaveLength(3);
+    expect(over.every((m) => m.includes('2 values, above its upper bound'))).toBe(true);
+  });
+
   it('BD9 specialization-kind-incompatible: flags item def :> attribute def, part def :> port def, enum :> enum', async () => {
     expect(await run('attribute def V; item def C :> V;', 'specialization-kind-incompatible')).toHaveLength(1);
     expect(await run('port def Q; part def B :> Q;', 'specialization-kind-incompatible')).toHaveLength(1);
