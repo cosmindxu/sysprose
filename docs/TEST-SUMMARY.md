@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6547 total — 6547 passed, 0 failed, 0 skipped
+- **Tests:** 6548 total — 6548 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -202,5 +202,5 @@
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 23 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 148 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 149 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 19 | 0 | 0 |
