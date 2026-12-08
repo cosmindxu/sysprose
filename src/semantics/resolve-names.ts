@@ -589,7 +589,9 @@ export function resolveQualifiedNameFull(
   let cur: ElementRecord | undefined;
   if (segs.length > 0) {
     cur = resolveName(model, null, segs[0]);
-    for (let i = 1; i < segs.length && cur; i++) cur = resolveName(model, cur.id, segs[i]);
+    // The name is anchored at the roots, so every later hop enters a namespace from outside (a library one excepted,
+    // see resolveSegment): this walk must not read what a non-public import withholds.
+    for (let i = 1; i < segs.length && cur; i++) cur = resolveSegment(model, cur, segs[i], false, new Set());
   }
 
   // Fallback: a library path shadowed at the root, or a bare/short name.

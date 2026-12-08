@@ -14,6 +14,8 @@ jobs:
   test:
     name: typecheck · unit/integration · build · e2e
     runs-on: ubuntu-latest
+    # A green run takes 52-70 minutes. Without a limit a hung Vitest step holds the runner for GitHub's six hours.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 

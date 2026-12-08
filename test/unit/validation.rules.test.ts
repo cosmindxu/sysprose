@@ -6,6 +6,7 @@ import { loadStandardLibrary } from '../../src/library/index';
 import { modelVersionOf, obligationDigest, proofScopeOf } from '@api/index';
 import { obligationsOf } from '@semantics/obligations';
 import { loadModelText } from '@text/load';
+import { valueMultiplicityMismatch } from '../../src/validation/rules-structure';
 import { parseModel, serializeElement, serializeModel } from '@text/index';
 import {
   NOTE_BODY_TERMINATOR,
@@ -1233,27 +1234,47 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
     // A chain through a part that itself has several values has an undecided count, so it gives no finding either way.
     expect(await run('part def F { attribute values : Real [1] = 1.0; } part def X { part p : F [2]; attribute ys : Real [2] = p.values; attribute zs : Real [1] = p.values; }', R)).toEqual([]);
-    // A name of a feature whose value is a `default` holds that one value: it fits a [1] and is one value below a [3].
-    expect(await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [1] = xs; }', R)).toEqual([]);
-    const oneDefault = await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [3] = xs; }', R);
-    expect(oneDefault).toHaveLength(1);
-    expect(oneDefault[0]).toContain('1 value, below its lower bound');
+    // A name of a defaulted feature reads its multiplicity first: the default can be overridden.
+    expect(await run('part def X { attribute xs : Real [3] default 0.0; attribute ys : Real [3] = xs; }', R)).toEqual([]);
+    expect(await run('part def X { attribute xs : Real [3] default (1.0, 2.0, 3.0); attribute ys : Real [3] = xs; }', R)).toEqual([]);
+    expect(await run('part def X { attribute xs : Real [0..*] default (1.0, 2.0); attribute ys : Real [1] = xs; }', R)).toEqual([]);
+    const twoDefault = await run('part def X { attribute xs : Real [2] default (1.0, 2.0); attribute ys : Real [3] = xs; }', R);
+    expect(twoDefault).toHaveLength(1);
+    expect(twoDefault[0]).toContain('2 values, below its lower bound');
     // A name whose feature states an empty list gives no values at all.
     expect(await run('part def X { attribute e : Real [0..*] = (); attribute a : Real [1..*] = e; }', R)).toHaveLength(1);
   });
 
-  it('BD8: an empty list states no values, a default is one value, and the silent twins stay silent', async () => {
+  it('BD8: a chain of value lists is counted once per feature, not once per path', async () => {
+    // Nine features, each listing the next eight times: 8^7 walks without the memo (27 s). Count model reads.
+    const k = 8;
+    const lines = ['package P {'];
+    for (let i = 0; i < 8; i++) lines.push(`attribute a${i} : Real [${k}] nonunique = (${Array(k).fill(`a${i + 1}`).join(', ')});`);
+    lines.push(`attribute a8 : Real [${k}] = (${Array(k).fill('1.0').join(', ')});`, '}');
+    const model = (await loadModelText(lines.join('\n'))).model!;
+    let reads = 0;
+    const get = model.get.bind(model);
+    model.get = (id) => {
+      reads++;
+      return get(id);
+    };
+    valueMultiplicityMismatch.run(model);
+    expect(reads).toBeLessThan(100_000);
+  });
+
+  it('BD8: an empty list states no values, a default list is counted, and the silent twins stay silent', async () => {
     const R = 'value-multiplicity-mismatch';
     const empty = await run('part def X { attribute a : Real [1..*] = (); }', R);
     expect(empty).toHaveLength(1);
     expect(empty[0]).toContain('below its lower bound');
-    // A default list on a [1] is one value, not the list's arity; an initial value stays what it lists.
-    expect(await run('part def X { attribute b : Real [1] default (1.0, 2.0); attribute c : Real [1] default = (1.0, 2.0); }', R)).toEqual([]);
+    // A default or initial list on a [1] holds what it lists; below a lower bound neither is read (§7.13.4).
+    expect(await run('part def X { attribute b : Real [1] default (1.0, 2.0); attribute c : Real [1] default = (1.0, 2.0); }', R)).toHaveLength(2);
+    expect(await run('part def X { attribute b : Real [2] default 3.0; }', R)).toEqual([]);
     expect(await run('part def X { attribute d : Real [1] := (1.0, 2.0); }', R)).toHaveLength(1);
     // An unresolved name, a ranged count with no value, a nonunique list, a string and a Boolean list are silent.
     expect(await run('part def X { attribute u : Real [1..3]; attribute a : Real [2] = z; attribute b : Real [2] = u; attribute n : Real [2] nonunique = (1.0, 1.0); attribute s : String [2] = ("a", "b"); attribute t : Boolean [2] = (true, false); }', R)).toEqual([]);
     // The recorded interpretation: a nonunique or String/Boolean list states as many values as it lists, so
-    // over-filling one is reported; only a `default` list is one value however it is written.
+    // over-filling one is reported.
     const over = await run('part def X { attribute n : Real [1] nonunique = (1.0, 1.0); attribute s : String [1] = ("a", "b"); attribute t : Boolean [1] = (true, false); }', R);
     expect(over).toHaveLength(3);
     expect(over.every((m) => m.includes('2 values, above its upper bound'))).toBe(true);

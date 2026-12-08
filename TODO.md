@@ -1990,6 +1990,14 @@ and §21.4–21.11.
       through an inherited state's entry/exit action (the walk refuses a send in a transition effect), where it is
       the same element on both sides, so the sends-differ verdict has no model that reaches it today.
 
+## CI
+
+- [ ] **The Vitest step sometimes hangs in `test/integration/smt-z3.integration.test.ts`.** Runs 47458055385 (98b2220)
+      and 47750679418 (814a826) each finished 194 of 195 files, then ran to the six-hour limit; that file had printed
+      its first test's init line and reported nothing after. It takes 23 s on a green run. Not reproduced or
+      diagnosed. The job now stops at 120 minutes, and on CI the file writes `[smt-z3 start] <case>` to stderr, so the
+      next hung log names the case. [review 2026-12-07]
+
 ## Coverage matrix — silent passes found (cov-matrix)
 
 The coverage page now carries 68 rows for Variability, Interfaces, Block diagrams (structure) and State

@@ -5412,8 +5412,10 @@ any of these at the language level:
   gives what the value list it names states (else its exact effective
   multiplicity); a chain through a feature that has several values is undecided
   and gives no finding. A sequence of decided parts adds up, and a call of a
-  calculation whose result states exactly `[n]` gives `[n]`. A `default` is one
-  value, and an empty list `()` gives none. Any other expression (an unresolved
+  calculation whose result states exactly `[n]` gives `[n]`. A `default` list is
+  counted like any other, against the upper bound only; a name of a defaulted
+  feature reads that feature's multiplicity first, since the default can be
+  overridden. An empty list `()` gives none. Any other expression (an unresolved
   name, a conditional, a range) may give any number of values and stays silent.
   A warning.
 - **`specialization-kind-incompatible`.** `item def C :> V` over `attribute def V`

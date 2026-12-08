@@ -10,6 +10,7 @@ import {
   featureChain,
   inverseOf,
 } from '../../src/semantics/index';
+import { checkText } from '../../src/text/check';
 
 /* ─────────────── KerML name resolution against the standard library ─────────── */
 
@@ -241,14 +242,35 @@ describe('semantics — KerML scoping (owned / inherited / imported / aliased)',
     // From B the qualified path crosses in from outside.
     expect(resolveName(priv.m, priv.b.id, 'A::Box')).toBeUndefined();
     expect(resolveName(priv.m, priv.b.id, 'A::Hidden')).toBeUndefined();
+    // The root-anchored walk the library binder and the validation rules use meets the same boundary.
+    expect(resolveQualifiedNameFull(priv.m, 'Q::A::Box')).toBeUndefined();
+    expect(resolveQualifiedNameFull(priv.m, 'Q::A::Hidden')).toBeUndefined();
 
     // Control: a `public import` re-exports it, so the same path resolves.
     const pub = build('public');
     expect(resolveName(pub.m, pub.b.id, 'A::Box')?.id).toBe(pub.box.id);
+    expect(resolveQualifiedNameFull(pub.m, 'Q::A::Box')?.id).toBe(pub.box.id);
   });
 });
 
 /* ─────────────────────── type operators, chaining & inverse ─────────────────── */
+
+describe('semantics — import visibility with the standard library bound (SH1)', () => {
+  it('neither binds nor reads a name a non-public import withholds, and says so', async () => {
+    const text = (imp: string) =>
+      `package P { part def Box { attribute m : Real = 1.0; } } package A { ${imp} P::*; } ` +
+      'package B { part y : A::Box; assert constraint { y.m == 2.0 } part def S :> A::Box; }';
+    const hidden = await checkText(text('import'));
+    expect(hidden.diagnostics.filter((d) => d.code === 'mapper/import-visibility')).toHaveLength(2);
+    expect(hidden.diagnostics.some((d) => d.message.startsWith('Constraint violated'))).toBe(false);
+    // A value type is otherwise silent when unresolved; one that visibility withholds is reported.
+    const attr = await checkText('package P { attribute def T; } package A { import P::*; } package B { attribute q : A::T; attribute r : Gone; }');
+    expect(attr.diagnostics.map((d) => d.code)).toEqual(['mapper/import-visibility']);
+    const shown = await checkText(text('public import'));
+    expect(shown.diagnostics.some((d) => d.code === 'mapper/import-visibility')).toBe(false);
+    expect(shown.diagnostics.some((d) => d.message.startsWith('Constraint violated'))).toBe(true);
+  });
+});
 
 describe('semantics — type operators (union / intersection / difference)', () => {
   function chainModel(): { m: Model; A: string; B: string; C: string } {

@@ -1711,6 +1711,7 @@ class Mapper {
    * (`Real`, `String`, …) usually lives outside the loaded scope, and warning
    * about every one of them would bury the references that are genuinely
    * broken. Pinned by the `L3-unresolved-attribute-type-is-silent` fixture.
+   * A type that import visibility withholds is not such a case, and is reported.
    */
   private recordUnresolvedSpecs(): void {
     for (const req of this.deferredSpecs) {
@@ -1727,6 +1728,19 @@ class Mapper {
       if (req.op === ':') {
         if (el.eClass === 'AttributeUsage' || el.eClass === 'AttributeDefinition') {
           this.model.setAttrs(el.id, { type: req.ref });
+          // The one exception to the silence: the type IS there and import visibility withholds it (SH1).
+          // `emitPendingWarnings` names that rule; any other unresolved value type queues nothing that survives.
+          const pending = { elementId: el.id, ref: req.ref } as PendingWarning;
+          this.defer(
+            el.id,
+            'type',
+            req.ref,
+            `Unresolved reference '${req.ref}'`,
+            'ref/unresolved-specialization',
+            req.node,
+            /* retractOnRef */ true,
+            () => this.model.get(el.id) !== undefined && this.hiddenByImportVisibility(pending),
+          );
           continue;
         }
         this.model.setAttrs(el.id, { typeRef: req.ref });

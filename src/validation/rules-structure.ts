@@ -843,11 +843,14 @@ function decidedCount(model: Model, scope: ElementRecord, node: ExprNode, memo: 
       // Every segment but the last has to stand for exactly one value, or the chain's count is undecided.
       for (const segment of path.slice(0, -1)) if (!oneValueSegment(model, segment, memo)) return undefined;
       const leaf = path[path.length - 1]!;
-      // The value list the named feature states decides the count; its effective multiplicity is the fallback.
-      const stated = valueCount(model, leaf, memo, depth + 1);
-      if (stated?.exact) return stated.count;
       const range = effectiveRange(model, leaf, memo);
-      return range && range.lo === range.hi ? range.lo : undefined;
+      const exact = range && range.lo === range.hi ? range.lo : undefined;
+      // A `default` can be overridden, so the feature's multiplicity says more than its list: an exact one decides, a
+      // ranged one leaves the count open, and only a feature that states none is read from the default.
+      if (leaf.attrs.defaultValue === true && range) return exact;
+      // Otherwise the value list the named feature states decides the count; its effective multiplicity is the fallback.
+      const stated = valueCount(model, leaf, memo, depth + 1);
+      return stated?.exact ? stated.count : exact;
     }
     case 'call': {
       const fn = resolveFullName(model, node.name, scope.ownerId, { exclude: scope.id });
@@ -875,14 +878,29 @@ function decidedCountOfText(model: Model, el: ElementRecord, text: string, memo:
 
 /**
  * The values a written value expression gives: `count` and `exact`, or `undefined` when the reading cannot decide how
- * many. A `default` gives ONE value whatever its shape (a default is a single overridable value, not the feature's
- * values); an empty list `()` gives none; a literal or arithmetic over literals gives one; a name, a chain, a call or
- * a parenthesised list gives what {@link decidedCount} decides. Anything else is undecided.
+ * many. An empty list `()` gives none; a literal or arithmetic over literals gives one; a name, a chain, a call or
+ * a parenthesised list gives what {@link decidedCount} decides. Anything else is undecided. A `default` is counted
+ * like any other value: `default (1.0, 2.0)` supplies two.
+ *
+ * Memoised per rule run: without it a chain of value lists that each name the next several times costs (list
+ * length)^depth. The depth is part of the key because the recursion cap makes the answer depend on it.
  */
-function valueCount(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, rdepth = 0): { count: number; exact: boolean } | undefined {
+function valueCount(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, rdepth = 0): ValueCount {
+  let counts = VALUE_COUNTS.get(memo);
+  if (!counts) VALUE_COUNTS.set(memo, (counts = new Map()));
+  const key = `${rdepth} ${el.id}`;
+  if (!counts.has(key)) counts.set(key, countValues(model, el, memo, rdepth));
+  return counts.get(key);
+}
+
+type ValueCount = { count: number; exact: boolean } | undefined;
+
+/** The counts of one rule run, dropped with that run's range memo. */
+const VALUE_COUNTS = new WeakMap<EffectiveRangeMemo, Map<string, ValueCount>>();
+
+/** The reading {@link valueCount} memoises. */
+function countValues(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, rdepth: number): ValueCount {
   const v = el.attrs.value;
-  // A default is one value, however many items its expression lists.
-  if (el.attrs.defaultValue === true) return { count: 1, exact: true };
   if (typeof v === 'number' || typeof v === 'boolean') return { count: 1, exact: true };
   if (typeof v !== 'string') return undefined;
   const text = v.trim();
@@ -952,8 +970,9 @@ function valueCount(model: Model, el: ElementRecord, memo: EffectiveRangeMemo, r
  * as `[2]`). The count is read from the value list the model states: a literal,
  * a parenthesised list's item count, a name or feature chain's resolved `=`/`:=`
  * value list (else its exact effective multiplicity), a call of a calculation
- * with an exact result multiplicity, and arithmetic over single values. A
- * `default` is ONE value whatever its shape; an empty list `()` states none. A
+ * with an exact result multiplicity, and arithmetic over single values. A name
+ * of a defaulted feature reads that feature's multiplicity first, since the
+ * default can be overridden; an empty list `()` states none. A
  * value whose count cannot be decided gives no finding, and neither does a chain
  * through a feature that has more than one value, or a multiplicity that is
  * stated but not a plain literal range (`[n]`, `[0..k]`). Arithmetic over

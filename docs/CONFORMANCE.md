@@ -25,7 +25,7 @@ W3C **RDF 1.1** (Turtle / XML Syntax) and **JSON-LD 1.1**, **OpenAPI 3.1**.
 | Dimension | Result |
 |---|---|
 | Conformance suite (`test/conformance`) | **71 passed / 0 failed** across **4 files** |
-| Full automated suite | **6570 passed / 0 failed / 0 skipped** across **195 files** + **239 E2E** across **84 spec files** = **6809 green** (measured 2026-12-07) |
+| Full automated suite | **6573 passed / 0 failed / 0 skipped** across **195 files** + **239 E2E** across **84 spec files** = **6812 green** (measured 2026-12-08) |
 | Command-line surface | **24 subcommands** in one spec table, over **6 shipped example models**, each of which is verified on every push — both figures measured off the tree by `test/unit/docs-counts.test.ts`, never quoted |
 | OMG element-graph JSON Schema validity of our `api-json` exports | **PASS** (all standard models, import→export stable) |
 | Reference XMI standard libraries ingested | **38,761 elements** across **98 packages** (from 109,673 source elements) |
@@ -1591,7 +1591,7 @@ Sysprose has never been conformance-tested by the OMG or anyone else.
 ```bash
 cd sysprose
 
-# Full unit + integration + conformance suite (6570 pass / 0 skip, 195 files)
+# Full unit + integration + conformance suite (6573 pass / 0 skip, 195 files)
 npm test                    # === npx vitest run
 
 # Just the conformance scorecard suite (71 pass, 4 files)
@@ -1615,6 +1615,6 @@ npx tsx scripts/pilot-write-roundtrip.ts
 # Networked API / OSLC server (manual smoke)
 npm run serve               # then GET /api/... and /oslc/...
 
-# End-to-end (213 tests across 84 spec files)
+# End-to-end (239 tests across 84 spec files)
 npm run test:e2e
 ```

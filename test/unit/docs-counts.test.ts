@@ -664,6 +664,14 @@ describe('the suite totals agree across the documents that quote them', () => {
     }));
     return { tests: num(v![1]), files: num(v![2]), e2e: num(e![1]), specs: num(e![2]), total: num(g![1]), rows };
   };
+  /** The E2E totals quoted outside the headline rows, which went stale unnoticed (213 and 231 beside a 239). */
+  it('every other place that quotes the E2E total agrees with the scorecard', () => {
+    const closing = /Playwright \((\d+)\/(\d+) across \d+ spec files\)/.exec(read('docs/TEST-REPORT.md'));
+    const command = /# End-to-end \((\d+) tests across \d+ spec files\)/.exec(read('docs/CONFORMANCE.md'));
+    expect(closing, 'TEST-REPORT no longer closes on a Playwright figure').not.toBeNull();
+    expect(command, 'CONFORMANCE no longer states the E2E reproduce command').not.toBeNull();
+    expect([closing![1], closing![2], command![1]].map(num)).toEqual(Array(3).fill(conformance().e2e));
+  });
   const summary = () => {
     const s = read('docs/TEST-SUMMARY.md');
     const f = /- \*\*Files:\*\* (\d+)/.exec(s);

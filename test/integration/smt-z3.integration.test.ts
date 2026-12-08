@@ -27,8 +27,8 @@
  * carries one number for "init plus three checks" and could not tell which half
  * it was. `resetZ3Cache()` exists for this case alone.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync, readFileSync, readdirSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadModelText } from '@text/load';
 import type { ConstraintCheck } from '@semantics/evaluate-model';
@@ -53,6 +53,15 @@ import {
 import { encodeRelation, encodeScript, notTerm } from '@semantics/smt/encode';
 import { parseExpr } from '@semantics/expr';
 import { solverTimeoutFloor } from '../support/z3-timeout-floor';
+
+/**
+ * This file has hung a CI run twice, and the log named no case: a worker that stops answering never reports, and no
+ * case timeout fires in it. So on CI each case writes its name straight to stderr as it starts; the last name in a
+ * hung log is the case that hung (TODO.md, "CI").
+ */
+beforeEach((ctx) => {
+  if (process.env.CI) writeSync(2, `[smt-z3 start] ${ctx.task.name}\n`);
+});
 
 /**
  * The forged check (planted bug P9): the SMT engine reads the check's sweep
