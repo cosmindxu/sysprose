@@ -21,7 +21,8 @@ import {
   isRequirement,
   isSpecialization,
 } from '@core/index';
-import { findLibraryType } from '../library/resolve';
+import { findLibraryType, resolveDeclaredTypeName } from '../library/resolve';
+import { renderHint } from '../text/langium/diagnostic-codes';
 import {
   checkConstraints,
   conforms,
@@ -438,11 +439,47 @@ const unresolvedTypeRef: ValidationRule = {
         // tool could not bind, it has no basis for the claim.
         if (scopeMembersIncomplete(model, el)) continue;
         out.push(mk(`Unresolved type reference "${ref}" on ${label(model, el)}.`, el.id));
+        const withheld = withheldLibraryName(model, el, ref);
+        if (withheld) out.push(withheld);
+      }
+      // `attrs.type` stays unjudged when it merely does not resolve (above); withheld by visibility it is reported.
+      const type = el.attrs.type;
+      if (
+        (el.eClass === 'AttributeUsage' || el.eClass === 'AttributeDefinition') &&
+        typeof type === 'string' &&
+        !model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') &&
+        resolveDeclaredTypeName(model, type, el.ownerId, el.id) === undefined
+      ) {
+        const withheld = withheldLibraryName(model, el, type);
+        if (withheld) out.push(withheld);
       }
     }
     return out;
   },
 };
+
+/**
+ * The finding for a written LIBRARY name that only import visibility withholds (SH1). The mapper reports a withheld
+ * name of the file's own, but it runs before the library is merged and cannot see these: unreported, a value type
+ * written this way (`attribute r : A::Real`) lost its typing in silence. Only a qualified name can be withheld, since a
+ * bare library name binds by itself; a hit on a user element is left to the mapper, so nothing is said twice.
+ */
+function withheldLibraryName(model: Model, el: ElementRecord, ref: string): Diagnostic | undefined {
+  if (!model.hasLibrary || !ref.includes('::')) return undefined;
+  const hit = resolveFullName(model, ref, el.ownerId, { exclude: el.id, allowNonPublicImports: true });
+  if (hit?.attrs.isLibrary !== true) return undefined;
+  const code = 'mapper/import-visibility';
+  return {
+    id: `import-visibility#${el.id} ${ref}`,
+    ruleId: 'unresolved-type-ref',
+    severity: 'warning',
+    code,
+    source: 'mapper',
+    hint: renderHint(code, { found: ref }),
+    message: `'${ref}' is not visible here: it is reachable only through an import that is not \`public\`, so the namespace that imports it does not re-export it (SysML v2 §7.5.3: a bare \`import\` is private).`,
+    elementId: el.id,
+  };
+}
 
 /** (5) PortUsage with a missing or invalid direction. */
 const portDirection: ValidationRule = {
