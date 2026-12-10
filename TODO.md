@@ -1948,24 +1948,25 @@ and §21.4–21.11.
       exit code or the app's Contracts view.
 
 
-- [ ] **Liveness (`existence`, `response`) now reads a cut graph, and still refuses the cut states it
-      cannot licence.** Branch `sm-live` lifts docs/04 non-goal 4 for walks the engine calls
-      exhaustive (a lasso search, no fairness, a live environment); S1 landed the fence layer
-      (docs/06 §8.12). A state the interpreter's chase budget cut is a boundary the specification's
-      run goes past, so a row is decided over a cut graph only when every cut state carries a
-      monitor state no continuation can violate (the saturation table in `monitorSaturated`); an
-      unsaturated cut, a `before`/`between` run that owes forever, and a row the cut would make
-      vacuous are inconclusive, each with its own sentence. The shipped coarse refusal for a
-      trigger-less completion cycle or a cut with something owed is unchanged: lifting it (so
-      `A ⇄ B` `existence B` passes, `response A→B` passes, and the UAV `FlightModes` rows become
-      `fail`) is the next step, with the `--pattern` doc, both exit-contract rows, the remit line
-      and `docs/06 §8.18`. Still refused after that lift: owed existence cuts, `response` cuts in
-      the scopes whose monitor state can be re-armed, trigger-bearing completion livelocks, and the
-      store-growing completion chain (the untruncated-product closure tier). Also open: the
-      `default` note reads guards and the property's atoms only, not an attribute an effect copies
-      into one a guard reads; a `fail` over a lasso carries `modality: null` (no some-run/every-run
-      sentence for a liveness refutation); the publishability register's rows A10, A11, W4 and W5
-      (liveness on an acyclic graph, fair-SCC) still describe the earlier plan and name no producer.
+- [x] **Liveness (`existence`, `response`) is decided over the walk's product graph under stated limits.**
+      Branch `sm-live` (merged 2026-12-10) lifts docs/04 non-goal 4 for walks the engine calls whole:
+      the letters come from a lasso search over the product of the configuration graph and a scope
+      monitor, under no fairness and a live environment. A state the interpreter's chase budget cut is
+      a boundary the specification's run goes past, so a row is decided over a cut graph only when
+      every cut state carries a monitor state no continuation can violate (`monitorSaturated`); an
+      unsaturated cut, a `before`/`between` run that owes forever, and a row the cut would make vacuous
+      are inconclusive, each with its own sentence. The coarse refusal for a trigger-less completion
+      cycle was LIFTED in S2: `A ⇄ B existence B` passes, `response A→B` passes, and the UAV
+      `FlightModes` row reads `fail` (exit 1) — one golden row moved, no other. A lasso is published
+      only where the interpreter replays it (`replayWitness`). The rule is §8.18 of `docs/06` and the
+      remit line is `LIVENESS_REMIT`. Still refused, each named in its row: owed existence cuts,
+      `response` cuts in the scopes whose monitor can be re-armed, trigger-bearing completion livelocks,
+      and the store-growing completion chain (the untruncated-product closure tier — the named next
+      feature). Also open: the `default` note reads guards and the property's atoms only, not an
+      attribute an effect copies into one a guard reads; a `fail` over a lasso carries `modality: null`
+      (no some-run/every-run sentence for a liveness refutation); the publishability register's fair-SCC
+      rows A11/W5 are HELD (no producer ships) — A10, W4 and the new W8 are wired to `livenessRow`.
+      [sm-live S1–S4, 2026-12-10]
 - Variability (var-cfg): per-configuration constraint and requirement evaluation reads only `point.attribute` with a stated number or Boolean on the chosen variant (or the point), plus an unqualified owner attribute; a chain through a segment of multiplicity other than 1, `assume` clauses, string/enum values, and per-instance values under a multiplicity stay UNDECIDED, never a pass. Done: the redundant-constraint report of V3 (info `verification/variability-redundant-constraint`, complete non-void fully-read families only). Requirement `satisfy` is read at the owner or at a complete valid configuration usage only.
 - Variability (var-fence): the per-configuration connection check re-reads only a connector end that is a feature owned directly by the point (`eng.p`); an end nested deeper under a variant (`eng.sub.p`) and requirement/constraint checks per configuration are still superset-only (audit rows 17, 19; steps V4, V6). Done (var-flows): a flow owned by the owner whose source or target is written through a point (`flow of F from eng.p.f to ...`) is re-walked from each valid configuration's chosen variant by the names along the path (FLOW BROKEN: payload not conforming to the end the variant gives, or a feature the variant lacks); a flow inside a variant, a flow direction under a variant's conjugation, an end nested deeper under a point and an end that resolves only in one variant (var-flows2) are now re-read per configuration; a flow end that does not resolve and does not start at a member of the owner is reported `variability-flow-not-read`; an end written through an alias or a subsetting chain not named by the path is still not re-read. A point-rooted value chain `eng.sub.attr` through single-valued segments was already decided per configuration; a segment with an explicit multiplicity other than 1 is now UNDECIDED. `variation-variant-not-specializing` skips a variant with an unresolved type and a reference-form variant.
 - BD2/BD4 follow-ups: promote multiplicity-conformance and binding-conformance from warning to error (user ruling: later); subset-type-conformance (BD3) and connector end multiplicity (BD5) are separate items.
