@@ -7,7 +7,7 @@ package ProbeSmSend {
         state m {
             entry; then a;
             state a; state b;
-            transition t first a accept Go do send Sig() via p then b;
+            transition t first a accept Go do send new Sig() via p then b;
         }
     }
 }

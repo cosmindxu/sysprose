@@ -5,10 +5,12 @@
  * effect this evaluator cannot apply refuses the run and the walk with a stated reason.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadModelText } from '@text/load';
 import { serializeElement } from '@text/serializer';
 import { runStateMachine } from '../../src/semantics/execute';
-import { exploreMachine } from '../../src/semantics/mc/explore';
+import { exploreMachine, reachReport } from '../../src/semantics/mc/explore';
 import { MAX_COMPLETION, activeLeavesOf, seedStore, type MachineConfig, type StepInput } from '../../src/semantics/mc/config';
 import { advanceConfig, candidatesOf, openConfig } from '../../src/semantics/mc/parallel';
 
@@ -88,6 +90,12 @@ describe('reading', () => {
   it('`send` stays refused', async () => {
     const l = await load('package P { state def M { entry send E to p; state s; } }');
     expect(l.report.diagnostics.map((d: any) => d.code)).toContain('mapper/state-form-unread');
+    // The committed probe: a send as a transition effect is refused whole — one coded error, no parse error, no
+    // TransitionUsage mapped from it, and no machine at all (`0 state machine(s)`), never walked.
+    const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-send-effect.sysml'), 'utf8'));
+    expect(probe.report.diagnostics.map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
+    expect(probe.model.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary)).toEqual([]);
+    expect(reachReport(probe.model).machines).toEqual([]);
   });
 });
 

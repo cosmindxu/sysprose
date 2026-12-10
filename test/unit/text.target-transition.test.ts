@@ -107,6 +107,19 @@ describe('target transition refusals', () => {
   it('a delay after a payload name, or a guard/delay outside a state, is refused', async () => {
     const a = await load(wrap('    state off;\n    accept TurnOn 5[min] then on;\n    state on;'));
     expect(codes(a.report)).toContain('mapper/state-form-unread');
+    // `accept at …` / `accept when …`: the unread trigger kind (not the generic "part this tool does not read"), with
+    // the shorthand transition and its `then on;` refused with it — no succession invented, and no parse error.
+    for (const acc of ['accept at 10[s]', 'accept when flag']) {
+      const l = await load(wrap(`    state off;\n    ${acc} then on;\n    state on;`));
+      expect(codes(l.report)).toContain('mapper/accept-trigger-kind-unread');
+      expect(codes(l.report).filter((c: string) => c.startsWith('parse/'))).toEqual([]);
+      expect(transitions(l.model)).toEqual([]);
+      expect(l.model.all().filter((e: any) => e.attrs.targetRef === 'on')).toEqual([]);
+    }
+    // A quoted or typed payload is not the unquoted trigger kind: those keep the measured `state-form-unread`.
+    for (const acc of ["accept 'at' 10[s]", 'accept at : T 10[s]']) {
+      expect(codes((await load(wrap(`    state off;\n    ${acc} then on;\n    state on;`))).report)).toContain('mapper/state-form-unread');
+    }
     const b = await load('package P { action def A { accept E if 1 > 0; } }\n');
     expect(codes(b.report)).toContain('mapper/state-form-unread');
   });

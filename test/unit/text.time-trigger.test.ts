@@ -4,10 +4,12 @@
  * or walked with a guessed clock.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadModelText } from '@text/load';
 import { serializeElement } from '@text/serializer';
 import { runStateMachine } from '../../src/semantics/execute';
-import { edgeCensus } from '../../src/semantics/mc/explore';
+import { edgeCensus, reachReport } from '../../src/semantics/mc/explore';
 
 const machine = (accepter: string): string =>
   [
@@ -50,8 +52,62 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
   });
 
   it('refuses a payload name followed by a delay: the expression would be dropped', async () => {
-    const { report } = await load(machine('accept TurnOn 5[min]'));
+    const { model, report } = await load(machine('accept TurnOn 5[min]'));
     expect(report.diagnostics.map((d) => d.code)).toContain('mapper/accept-delay-unread');
+    // I1: the refused accepter takes the transition with it — no TransitionUsage is mapped from it.
+    expect(find(model, 'P::M::on_off')).toBeUndefined();
+
+    // `accept at …` (the §7.17.8 absolute-time trigger, needing a clock for a TimeInstantValue) and `accept when …`
+    // (the §7.17.8 change trigger, needing a monitor for a ChangeSignal): one coded refusal each, and no transition.
+    for (const [accepter, kind, reason] of [
+      ['accept at 10[s]', 'at', /clock/],
+      // The plan's `/change monitor/` regex does not match the F2 catalogue sentence, which says "it is the change
+      // trigger of SysML v2 §7.17.8 and needs a monitor for a ChangeSignal" — the reason names the kind, so pin that.
+      ['accept when flag', 'when', /change trigger/],
+    ] as const) {
+      const l = await load(machine(accepter));
+      const errs = l.report.diagnostics.filter((d) => d.severity === 'error');
+      expect(errs.map((d) => d.code)).toEqual(['mapper/accept-trigger-kind-unread']);
+      expect(errs[0].found).toBe(kind);
+      expect(errs[0].message).toMatch(/§7\.17\.8/);
+      expect(errs[0].message).toMatch(reason);
+      expect(find(l.model, 'P::M::on_off')).toBeUndefined();
+    }
+
+    // Quoted and typed spellings are NOT the unquoted trigger kind: they keep the code they measured. The compound
+    // spelling `accept when n > 5` still fails at parse (the delay slot admits only a number or a name), and says so.
+    for (const accepter of ["accept 'at' 10[s]", 'accept at : T 10[s]']) {
+      const l = await load(machine(accepter));
+      expect(l.report.diagnostics.map((d) => d.code)).toContain('mapper/accept-delay-unread');
+      expect(l.report.diagnostics.map((d) => d.code)).not.toContain('mapper/accept-trigger-kind-unread');
+    }
+    const compound = await load(machine('accept when n > 5'));
+    expect(compound.report.diagnostics.map((d) => d.code)).toContain('mapper/accept-trigger-kind-unread');
+    expect(compound.report.diagnostics.map((d) => d.code)).toContain('parse/no-viable-alt');
+
+    // The same trigger kind outside a state body (an accept action in an action body) earns the same code.
+    const body = await load('package P { action def A { accept at 10[s]; accept when flag; } }\n');
+    expect(body.report.diagnostics.map((d) => d.code)).toEqual([
+      'mapper/accept-trigger-kind-unread',
+      'mapper/accept-trigger-kind-unread',
+    ]);
+
+    // A machine whose only transition was refused is not a machine at all (`0 state machine(s)`), never walked.
+    const only = await load(
+      'package P { item def TurnOn; state def M { entry; then off; state off; transition on_off first off accept at 10[s] then on; state on; } }\n',
+    );
+    expect(reachReport(only.model!).machines).toEqual([]);
+
+    // The committed probe: the two trigger kinds, at 7:31 and 8:31, and no parse error.
+    const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-at-when.sysml'), 'utf8'));
+    expect(probe.report.diagnostics.map((d) => d.code)).toEqual([
+      'mapper/accept-trigger-kind-unread',
+      'mapper/accept-trigger-kind-unread',
+    ]);
+    expect(probe.report.diagnostics.map((d) => [d.range?.start.line, d.range?.start.column])).toEqual([
+      [7, 31],
+      [8, 31],
+    ]);
   });
 
   it('round-trips the time trigger through the serializer', async () => {
@@ -117,5 +173,9 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
   it('still refuses a payload name followed by a name', async () => {
     const { report } = await load(machine('accept TurnOn timeout'));
     expect(report.diagnostics.map((d) => d.code)).toContain('mapper/accept-delay-unread');
+    // A NAME after a trigger word is the same refusal family: `accept when n` names the change trigger with a RefExpr
+    // delay, which is the unquoted `when` this tool does not read.
+    const when = await load(machine('accept when n'));
+    expect(when.report.diagnostics.map((d) => d.code)).toEqual(['mapper/accept-trigger-kind-unread']);
   });
 });
