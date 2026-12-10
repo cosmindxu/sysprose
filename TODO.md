@@ -1992,11 +1992,19 @@ and §21.4–21.11.
 
 ## CI
 
-- [ ] **The Vitest step sometimes hangs in `test/integration/smt-z3.integration.test.ts`.** Runs 47458055385 (98b2220)
+- [x] **The Vitest step sometimes hangs in `test/integration/smt-z3.integration.test.ts`.** Runs 47458055385 (98b2220)
       and 47750679418 (814a826) each finished 194 of 195 files, then ran to the six-hour limit; that file had printed
-      its first test's init line and reported nothing after. It takes 23 s on a green run. Not reproduced or
-      diagnosed. The job now stops at 120 minutes, and on CI the file writes `[smt-z3 start] <case>` to stderr, so the
-      next hung log names the case. [review 2026-12-07]
+      its first test's init line and reported nothing after. It takes 23 s on a green run.
+      DIAGNOSED 2026-12-10 from the re-dispatched run's job log (`gh api repos/…/actions/jobs/<id>/logs`): the last
+      case named is `init is measured separately from the checks > pays init once, and a check is a small fraction of
+      it` — the case that calls `resetZ3Cache()` and re-runs `loadZ3()`. `init()` is Emscripten starting WASM and its
+      pthread workers and was the ONE step with no guard (`settleOrDie` bounds checks; a case timeout cannot fire inside
+      a synchronous wedge), so a module that did not start left the worker answering nothing and every timeout
+      downstream of it waiting. FIXED: `z3-bridge.ts` gains `INIT_BUDGET_MS` (120 s) and `withInitBudget`, which wraps
+      `initialise()` in `loadZ3`, so a start that does not settle inside the budget rejects and `loadZ3` answers the
+      honest "absent" with the reason instead of hanging; pinned by a case in the file (the budget's bound, and a real
+      start under the same wrapper). The job limit (120 min) and the per-case CI line stay as the second line of
+      defence. [review 2026-12-07; CI-hang 2026-12-10]
 
 ## Coverage matrix — silent passes found (cov-matrix)
 

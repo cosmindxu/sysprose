@@ -504,7 +504,7 @@ export async function loadZ3(): Promise<Z3Load> {
   let entry = cached;
   if (!entry) {
     try {
-      pending ??= initialise().finally(() => {
+      pending ??= withInitBudget(initialise()).finally(() => {
         pending = undefined;
       });
       entry = await pending;
@@ -606,6 +606,38 @@ async function initialise(): Promise<CachedModule> {
   };
   cached = entry;
   return entry;
+}
+
+/**
+ * Await a module's start, or give up after {@link INIT_BUDGET_MS}.
+ *
+ * The same shape as {@link settleOrDie}, which guards CHECKS, applied to the
+ * one step nothing guarded: `init()` starts Emscripten's WASM and its thread
+ * pool, and a wedge there returns neither an answer nor an error, so every
+ * timeout downstream of it — the case's, the job's — waits on a promise that
+ * never settles and the worker stops answering. The rejection names the
+ * budget, and {@link loadZ3} turns it into the honest "absent" answer with the
+ * reason, so a start that did not happen can never read as a solver that ran.
+ *
+ * A start that settles after the guard fired is dropped, like a late check;
+ * its threads are the caller's to lose (nothing was cached), and Node does not
+ * keep the process alive for a worker it was handed no handle to.
+ */
+function withInitBudget(p: Promise<CachedModule>): Promise<CachedModule> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new Error(
+            `z3 did not start within its ${INIT_BUDGET_MS} ms init budget; the module's ` +
+              'WASM or its worker threads did not come up, so nothing was run on it',
+          ),
+        ),
+      INIT_BUDGET_MS,
+    );
+  });
+  return Promise.race([p, guard]).finally(() => clearTimeout(timer));
 }
 
 /** Whether this page can run z3: cross-origin isolated, so `SharedArrayBuffer` and WASM threads exist. */
@@ -716,6 +748,22 @@ export function z3Internals(): { z3: Z3Api; ctx: Z3Context } | undefined {
  * and it sits above the 20 s the bounded-check suite allows a 400 ms budget.
  */
 export const DEAD_MODULE_MARGIN_MS = 30_000;
+
+/**
+ * How long {@link loadZ3} waits for `z3-solver`'s `init()` before it gives up.
+ *
+ * A module that starts answers in seconds (measured 200–400 ms on this machine,
+ * and the suite holds the figure under 30 s). One that does NOT start is the
+ * hole the case timeouts cannot see: `init()` is Emscripten starting WASM and
+ * its pthread workers, and a wedge inside it never returns, so no vitest case
+ * timeout and no {@link settleOrDie} guard can fire — the process simply stops
+ * answering, which is how two CI runs sat in this file until the job limit
+ * (TODO.md "CI": the last case named on the log was the one that re-inits).
+ * Measured cold starts on a loaded runner stay far below this; a real start
+ * that would exceed it is a start this tool cannot rely on anyway, and it is
+ * reported as an absent solver with the reason, never as a silent hang.
+ */
+export const INIT_BUDGET_MS = 120_000;
 
 /**
  * The bridge's one exception: the WASM module died under a call.

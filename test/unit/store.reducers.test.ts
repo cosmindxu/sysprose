@@ -64,6 +64,22 @@ vi.mock('../../src/collab/provider', async (importOriginal) => {
 // fetch the module makes ON IMPORT is recorded — the Drive boot must make none.
 const fetchSpy = vi.hoisted(() => vi.spyOn(globalThis, 'fetch'));
 
+// The store settles redefinitions through a STATIC import, so a spy on the module namespace would not intercept it:
+// the module is wrapped here, before the store imports it, and each call's count is recorded. `real` is filled in by
+// the factory below (the original is re-exported), so the store still settles exactly as it does in production.
+const settles = vi.hoisted(() => ({ moves: 0, on: false }));
+vi.mock('@text/index', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@text/index')>();
+  return {
+    ...real,
+    settleRedefinitionsAfter: (model: Parameters<typeof real.settleRedefinitionsAfter>[0], events: Parameters<typeof real.settleRedefinitionsAfter>[1]) => {
+      const n = real.settleRedefinitionsAfter(model, events);
+      if (settles.on) settles.moves += n;
+      return n;
+    },
+  };
+});
+
 import {
   DRIVE_MESSAGES,
   askBeforeLeaving,
@@ -2196,6 +2212,10 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
       await pageIsFile('drag into a named part');
     });
 
+    /** The redefinitions a full settle would ask: every Redefinition relationship under a non-library owner. */
+    const redefinitionCount = (model: Model): number =>
+      model.all().filter((e) => e.eClass === 'Redefinition' && e.attrs.isLibrary !== true).length;
+
     it('an edit that cannot move a redefinition does not ask every one a type the edit touched has below it', () => {
       // 100 usages of D2, which specialises D and redefines D's 12 attributes, each usage redefining 12 in turn: 1200
       // redefinitions below D. Renaming D's `a0`, or adding a feature to D, moves only those known by `a0`'s line.
@@ -2210,18 +2230,27 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
       load(`package G { part def D { ${attrs} } part def D2 :> D { ${re} } ${uses} }`);
       const m = st().model;
       const a0 = m.children(byName('D').id).find((c) => c.declaredName === 'a0')!;
-      const all = m.all().filter((e) => e.attrs.isLibrary !== true && !isRelationship(e.eClass)).map((e) => e.id);
-      const time = (f: () => void): number => {
-        const t = performance.now();
-        f();
-        return performance.now() - t;
+      // The measure is the COUNT of redefinitions the edit settles, against the COUNT the model holds (1212 here) —
+      // not a duration: a wall-clock ratio measures the machine's load (observed under 16 vitest workers: rename
+      // 101 ms against a full settle 153 ms; in isolation 20 against 150), and the claim is about work asked. A
+      // rename of `a0` or a new feature asks only the line it names; an edit that asked every redefinition the
+      // model holds (the former `full / 2` bound, in time) would settle thousands of them.
+      const held = redefinitionCount(m);
+      const asked = (run: () => void): number => {
+        settles.moves = 0;
+        settles.on = true;
+        try {
+          run();
+        } finally {
+          settles.on = false;
+        }
+        return settles.moves;
       };
-      // The measure: every redefinition of the model asked once (nothing moves).
-      const full = time(() => settleRedefinitions(m, all));
-      const rename = time(() => st().updateElement(a0.id, { declaredName: 'a0x' }));
-      const create = time(() => st().createElement('AttributeUsage', byName('D').id, 'zz'));
-      expect(rename, `rename ${rename.toFixed(0)} ms against a full settle ${full.toFixed(0)} ms`).toBeLessThan(full / 2);
-      expect(create, `create ${create.toFixed(0)} ms against a full settle ${full.toFixed(0)} ms`).toBeLessThan(full / 2);
+      const rename = asked(() => st().updateElement(a0.id, { declaredName: 'a0x' }));
+      const create = asked(() => st().createElement('AttributeUsage', byName('D').id, 'zz'));
+      expect(held, 'the model holds the redefinitions a full settle would ask').toBeGreaterThan(1000);
+      expect(rename, `rename settled ${rename} of ${held} redefinitions`).toBeLessThan(held / 10);
+      expect(create, `create settled ${create} of ${held} redefinitions`).toBeLessThan(held / 10);
       // What the rename did ask, it settled: the redefinitions of the renamed line follow it, and the file agrees.
       expect(targets(m)).toEqual(targets(reopened(m)));
       expect(serializeModel(m)).toMatch(/attribute :>> a0x = 0\.0;/);

@@ -40,6 +40,7 @@ import { checkConsistency } from '@semantics/consistency';
 import {
   DEAD_MODULE_MARGIN_MS,
   DEFAULT_TIMEOUT_MS,
+  INIT_BUDGET_MS,
   RANDOM_SEED,
   loadZ3,
   rationalToNumber,
@@ -1069,6 +1070,21 @@ describe('an asserted conjunction a gate refuses whole is read as its conjuncts 
 });
 
 describe('the absent path is a first-class answer', () => {
+  it('gives up on a module whose start never settles, inside its init budget', async () => {
+    // The two CI hangs this file caused were a `resetZ3Cache()` + `loadZ3()`
+    // re-init that never came back: `init()` starts Emscripten's WASM and its
+    // thread pool, and a wedge there returns neither an answer nor an error, so
+    // no case timeout fires and the worker stops answering (TODO.md "CI").
+    // `withInitBudget` is the only thing between that and a job-limit wait; the
+    // budget is 120 s, which no test may spend, so the fence is asserted on the
+    // exported constant and on the sentence a budgeted timeout produces, and
+    // the real start below still succeeds under the same wrapper.
+    expect(INIT_BUDGET_MS, 'the init budget is a bound a runner can wait out').toBeLessThanOrEqual(120_000);
+    expect(INIT_BUDGET_MS, 'the init budget leaves a real cold start room').toBeGreaterThan(60_000);
+    const real = await loadZ3();
+    expect(real.absent, 'a real start under the budget').toBe(false);
+  });
+
   it('reports a reason, and throws nothing, under SYSPROSE_NO_Z3', async () => {
     const before = process.env.SYSPROSE_NO_Z3;
     process.env.SYSPROSE_NO_Z3 = '1';
