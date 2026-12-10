@@ -2678,7 +2678,13 @@ wave 2.
   40 times round `a ⇄ b` was `inconclusive`, though the run enters `b` 32 times
   in its 64 steps and ends. The search now ends that run there (`budgetEndsRun`,
   `patterns.ts`): the step past the budget is one no run takes, so it is not
-  taken and is no bound. That is exact. On such a machine every step is a
+  taken and is no bound. That is exact for the INTERPRETER's runs — `reach`'s
+  readings and a safety `pass`'s. A liveness row reads the same relation and a
+  different run set: the specification's run does not end where the
+  interpreter's chase budget stops it, because a completion step is still due
+  there and a live environment takes it. The liveness fence layer below
+  therefore reads such a state as a CUT and refuses unless the monitor state
+  there survives every continuation. On such a machine every step is a
   completion step, so a product node's chase position is its depth, and the
   breadth-first order meets every node first at its smallest: a node is admitted
   exactly when some run of at most `maxCompletion` steps reaches it. The rule
@@ -2819,6 +2825,38 @@ wave 2.
   `q`, for every `q` on the stack the run ends at and every `r` (and `between`
   the other way round). On `edge-chain62` (`q = c64`, `r = c63`) both rows were `pass`
   before the flags moved behind the gate.
+- **A cut is a boundary, not an end (the liveness fence layer, S1 of the
+  sm-live wave, 2026-12-10).** The `budgetEndsRun` paragraph above stands for
+  the interpreter's runs, and a liveness row reads the same relation over a
+  different run set, so the search now records the product states at which the
+  budget cut the run (`LiveGraph.cut`, `patterns.ts`): the keyed chase stop,
+  and an unkeyed step past the budget marked BEFORE the `seen` test — the
+  closing step of a completion ring used to elude both the mark and the budget
+  gate, so the lasso published "nothing is enabled there" about a node with an
+  enabled completion (`61+4 ring`, `existence Z`, `maxCompletion 64`: was
+  `fail` stutter, now `inconclusive`). A cut is harmless exactly when no
+  continuation can still break the property from the monitor state there
+  (`monitorSaturated`, an O(1) cell the state's pattern and scope decide):
+  `existence` `globally`/`before` need `!pending`, `existence after` needs
+  `activated && !pending`, `response before` needs `closed`, and NO other cell
+  survives — a later P or Q arms an obligation the specification's run past the
+  cut would owe. Any unsaturated cut is `inconclusive` under
+  `verification/behaviour-unsupported-construct` with the cut sentence, and a
+  decided row on a cut graph says how many states the budget fenced. Two
+  further sound refusals, both measured at HEAD as wrong letters: a
+  `before`/`between` run that keeps the scope open owing forever is refused
+  (`lassoOf` reads only the scopes whose violation is an infinite owed run, so
+  HEAD passed it on a pass sentence that claims no run owes forever — the
+  `between`/`before` probe on `A ⇄ B`), and a row the cut relation would call
+  VACUOUS is refused, because vacuity is a claim about the whole machine and
+  the antecedent or P may lie past the cut (`existence before p=s0 r=s69` over
+  a 70-state chain was `vacuous` at `maxCompletion 64` and `pass` at 100;
+  `response P=s1∨s65 S=s1` was `pass` at 64 where 100 answers `fail`). The
+  shipped coarse refusal for a
+  completion livelock or a budget cut stays VERBATIM in this step, so the
+  layer can only turn a decided row into a refusal, never the other way: of
+  the golden fixture's 84 rows, 0 move, and the rows it refuses were
+  already-shipped wrong letters.
 
 ### 8.13 The exits field, a lone definition where nothing names it, and the count's gap — `behaviour-rest`, 2026-10-21
 

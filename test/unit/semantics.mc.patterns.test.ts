@@ -14,8 +14,11 @@
  * THE FOUR REFUSALS, each with a positive control beside it so none of them can
  * pass by refusing everything:
  *
- *  - a LIVENESS pattern is `inconclusive`, never `pass`, on a graph with no bad
- *    prefix in it at all — which is every graph, for `existence` and `response`;
+ *  - a LIVENESS pattern is `inconclusive` over any walk that is not whole; over a
+ *    whole one its lasso search still stands on the interpreter's product
+ *    relation, so a `pass` needs every cut state's monitor state to survive every
+ *    continuation, a `before`/`between` run that owes forever is refused, and so
+ *    is a row the cut would make vacuous (U1–U6 below);
  *  - a bound hit is `inconclusive`, never `pass`, and a violation found under
  *    the same bound is still a `fail`;
  *  - an unsupported construct is `inconclusive` and the machine is not walked;
@@ -40,6 +43,7 @@ import { MALFORMED_PROPERTY_CODE, UNKNOWN_ATOM_CODE } from '../../src/semantics/
 import { diagnosticCode } from '@text/index';
 import {
   COVER_REQUIRED_CODE,
+  LIVENESS_CUT_SENTENCE,
   NOT_COVERED_CODE,
   PATTERNS,
   PROPERTY_PATTERN_CODES,
@@ -111,6 +115,56 @@ function buildChain(): { model: Model; machineId: ElementId } {
 /** A property as a caller writes one, with the two provenance fields filled in. */
 function prop(fields: Partial<PropertyText> & { pattern: string; scope: string }): PropertyText {
   return { source: 'flag', carrier: null, ...fields };
+}
+
+/**
+ * `s0 -→ s1 -→ … -→ s<n-1>`, every transition trigger-less: the machine names no trigger, so its one
+ * run is the chase from the opening and the interpreter ends it where the chase budget stops it.
+ */
+function completionChain(n: number): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('M');
+  const states = Array.from({ length: n }, (_, i) => f.state(`s${i}`, sm.id));
+  for (let i = 0; i + 1 < n; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
+  return { model: m, machineId: sm.id };
+}
+
+/**
+ * `A ⇄ B` on `e`, plus `A → C → D`: the loop keeps a `before`/`between` scope open with the property
+ * still owed and never closes it, so the run owes forever without a finite close to violate the scope.
+ */
+function owedLoopMachine(): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('Between');
+  const a = f.state('A', sm.id);
+  const b = f.state('B', sm.id);
+  const c = f.state('C', sm.id);
+  const d = f.state('D', sm.id);
+  f.transition(a.id, b.id, { ownerId: sm.id, trigger: 'e' });
+  f.transition(b.id, a.id, { ownerId: sm.id, trigger: 'e' });
+  f.transition(a.id, c.id, { ownerId: sm.id, trigger: 'e' });
+  f.transition(c.id, d.id, { ownerId: sm.id, trigger: 'e' });
+  return { model: m, machineId: sm.id };
+}
+
+/**
+ * One event branch opens `q` (which is also P), another is a 66-state completion chain whose keyed chase
+ * the budget cuts. The graph therefore has an activated monitor state somewhere, while the CUT nodes are
+ * ones the `after` scope never opened at — the boundary of `monitorSaturated`'s `existence/after` cell.
+ */
+function branchedAfterMachine(): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('Branch');
+  const s0 = f.state('s0', sm.id);
+  const q = f.state('q', sm.id);
+  const chain = Array.from({ length: 66 }, (_, i) => f.state(`c${i}`, sm.id));
+  f.transition(s0.id, q.id, { ownerId: sm.id, trigger: 'go' });
+  f.transition(s0.id, chain[0].id, { ownerId: sm.id, trigger: 'work' });
+  for (let i = 0; i + 1 < chain.length; i++) f.transition(chain[i].id, chain[i + 1].id, { ownerId: sm.id });
+  return { model: m, machineId: sm.id };
 }
 
 describe('each safety pattern × scope, on a machine whose truth is known', () => {
@@ -2996,6 +3050,14 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
   const { model, machineId } = buildChain();
   const row = (fields: Partial<PropertyText> & { pattern: string; scope: string }, opts = {}) =>
     checkProperty(model, machineId, prop(fields), opts);
+  const chainRow = (
+    n: number,
+    fields: Partial<PropertyText> & { pattern: string; scope: string },
+    opts = {},
+  ) => {
+    const chain = completionChain(n);
+    return checkProperty(chain.model, chain.machineId, prop(fields), opts);
+  };
 
   it('decides existence and response on the chain, in both directions, under a stated fairness', () => {
     const holds = row({ pattern: 'existence', scope: 'globally', p: 'state D' });
@@ -3126,6 +3188,270 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     const g = checkProperty(m, sm.id, prop({ pattern: 'existence', scope: 'globally', p: 'state hazard' }));
     expect(g.claim, 'an undecided guard must not decide liveness').toBe('inconclusive');
     expect(g.detail).toContain('liveness not checked in-process');
+  });
+
+  it('fences a cut whose monitor a continuation can still violate (U1)', () => {
+    // A trigger-less 70-state chain names no trigger, so the walk carries the chase position: the search
+    // stops its chase at `s64` with a completion step still due, and the specification's run goes on to
+    // `s69`, past the cut. A cut state whose monitor still owes the property is one no continuation is
+    // known to deliver it from, so neither verdict is claimed.
+    const seventy = completionChain(70);
+    const at = (fields: Partial<PropertyText> & { pattern: string; scope: string }) =>
+      checkProperty(seventy.model, seventy.machineId, prop(fields));
+    for (const fields of [
+      { pattern: 'existence', scope: 'globally', p: 'state s3' },
+      { pattern: 'existence', scope: 'globally', p: 'state s69' },
+      { pattern: 'response', scope: 'globally', p: 'state s60', s: 'state s61' },
+    ]) {
+      const v = at(fields);
+      expect(v.claim, JSON.stringify(fields)).toBe('inconclusive');
+      expect(v.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
+      expect(v.exhaustive).toBe(false);
+      expect(v.witness).toEqual([]);
+      expect(v.detail).toContain('liveness not checked in-process');
+      expect(v.detail).toContain('chase budget');
+    }
+    // The same walk decides a property whose answer lies INSIDE the budget (not a blanket refusal), and
+    // a 66-state chain's cut reaches `s64` with `s65`, one state past it, still owed.
+    expect(chainRow(65, { pattern: 'existence', scope: 'globally', p: 'state s64' }).claim).toBe('pass');
+    const owed66 = chainRow(66, { pattern: 'existence', scope: 'globally', p: 'state s65' });
+    expect(owed66.claim).toBe('inconclusive');
+    expect(owed66.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
+    // The fence ON ITS OWN, on the row the layer moves: HEAD passed this at 64 because the state that
+    // answers the obligation (`s65`) is past the cut, and a cut state whose monitor can still be
+    // re-armed cannot be read as one no continuation breaks.
+    const unsaturated = at({ pattern: 'response', scope: 'globally', p: 'state s1 or state s65', s: 'state s1' });
+    expect(unsaturated.claim).toBe('inconclusive');
+    expect(unsaturated.detail).toContain(LIVENESS_CUT_SENTENCE);
+  });
+
+  it('never publishes a stutter where the budget dropped the completion edge (U2)', () => {
+    // 61 chain states, then a four-state ring back to `s60`: the closing step is the 65th completion step,
+    // one past the budget, and its target key is one the search has already admitted. The budget gate sits
+    // AFTER the `seen` test, so the step was dropped without a mark: the search read `c4` as a node with
+    // nothing enabled and printed "nothing is enabled there" — false, because `c4 → s60` is an enabled
+    // completion step the interpreter's chase budget (not the machine) leaves untaken.
+    const m = new Model();
+    const f = new ModelFactory(m);
+    const sm = f.stateDef('Deep');
+    const states = Array.from({ length: 61 }, (_, i) => f.state(`s${i}`, sm.id));
+    for (let i = 0; i + 1 < 61; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
+    const cycle = Array.from({ length: 4 }, (_, i) => f.state(`c${i + 1}`, sm.id));
+    f.transition(states[60].id, cycle[0].id, { ownerId: sm.id });
+    for (let i = 0; i + 1 < 4; i++) f.transition(cycle[i].id, cycle[i + 1].id, { ownerId: sm.id });
+    f.transition(cycle[3].id, states[60].id, { ownerId: sm.id });
+    f.state('Z', sm.id);
+    const v = checkProperty(m, sm.id, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }), {
+      maxCompletion: 64,
+    });
+    expect(v.claim).toBe('inconclusive');
+    expect(v.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
+    expect(v.detail).not.toContain('nothing is enabled there');
+    expect(v.witness).toEqual([]);
+    // The positive control: a configuration the MACHINE leaves with nothing enabled is still a stutter fail.
+    const stuck = row({ pattern: 'existence', scope: 'globally', p: 'state E' });
+    expect(stuck.claim).toBe('fail');
+    expect(stuck.lasso).toEqual({ prefixSteps: 3, cycleSteps: 0, stutter: true });
+    expect(stuck.detail).toContain('nothing is enabled there');
+  });
+
+  it('the wrong pass and the wrong vacuity on a truncated graph are gone (U3)', () => {
+    const seventy = completionChain(70);
+    const at = (
+      fields: Partial<PropertyText> & { pattern: string; scope: string },
+      opts = {},
+    ) => checkProperty(seventy.model, seventy.machineId, prop(fields), opts);
+    // HEAD passed these two at 64 because the state that answers them lies past the cut; at 100 the same
+    // rows are decided the other way round. Over the cut relation neither letter may stand.
+    for (const fields of [
+      { pattern: 'response', scope: 'globally', p: 'state s1 or state s65', s: 'state s1' },
+      { pattern: 'existence', scope: 'after-until', q: 'state s1 or state s65', p: 'state s1', r: 'state s2' },
+    ]) {
+      const v = at(fields);
+      expect(v.claim, JSON.stringify(fields)).toBe('inconclusive');
+      expect(v.detail).toContain(LIVENESS_CUT_SENTENCE);
+      expect(v.exhaustive).toBe(false);
+    }
+    // HEAD's false vacuity: the antecedent (or the P) lies past the cut, so "never met" is a claim about a
+    // machine the search did not see whole.
+    for (const fields of [
+      { pattern: 'existence', scope: 'after', q: 'state s65', p: 'state s0' },
+      { pattern: 'response', scope: 'globally', p: 'state s66', s: 'state s67' },
+    ]) {
+      const v = at(fields);
+      expect(v.claim, JSON.stringify(fields)).toBe('inconclusive');
+      expect(v.detail).toContain(LIVENESS_CUT_SENTENCE);
+    }
+    // The review-1 machine: `existence before p=s3 r=s69` is refused at 64 and passes at 100, where the
+    // whole chain is inside the budget — the cell a wrong vacuity turned green at 64.
+    const review = at({ pattern: 'existence', scope: 'before', p: 'state s3', r: 'state s69' });
+    expect(review.claim).toBe('inconclusive');
+    expect(at({ pattern: 'existence', scope: 'before', p: 'state s3', r: 'state s69' }, { maxCompletion: 100 }).claim).toBe('pass');
+    // The vacuity-fence form: `p=s0` holds at the opening, so the monitor owes nothing and the row would be
+    // `vacuous` (the R closes no scope inside the budget) — a claim the cut cannot support.
+    const vacuity = at({ pattern: 'existence', scope: 'before', p: 'state s0', r: 'state s69' });
+    expect(vacuity.claim).toBe('inconclusive');
+    expect(vacuity.detail).toContain('would be vacuous');
+    expect(vacuity.detail).toContain(LIVENESS_CUT_SENTENCE);
+    expect(at({ pattern: 'existence', scope: 'before', p: 'state s0', r: 'state s69' }, { maxCompletion: 100 }).claim).toBe('pass');
+    // The control: a property decided INSIDE the budget is still a `pass`, so the fences are not a blanket refusal.
+    expect(at({ pattern: 'existence', scope: 'after', q: 'state s1 or state s65', p: 'state s1' }).claim).toBe('pass');
+  });
+
+  it('one cell of the cut-saturation table, both directions (U4)', () => {
+    // (a) SATURATED cells: the monitor state at the cut is one no continuation can break (P has held and
+    // the scope cannot re-arm). The row is decided at 64 over a cut graph — one state fenced — and decided
+    // the same way at 100, where the walk is cut-free: the letter does not depend on the budget.
+    const saturated: Array<[string, Partial<PropertyText> & { pattern: string; scope: string }]> = [
+      ['existence/globally', { pattern: 'existence', scope: 'globally', p: 'state s0' }],
+      ['existence/before', { pattern: 'existence', scope: 'before', p: 'state s0', r: 'state s63' }],
+      ['existence/after', { pattern: 'existence', scope: 'after', q: 'state s0', p: 'state s0' }],
+      ['response/before', { pattern: 'response', scope: 'before', p: 'state s1', s: 'state s1', r: 'state s2' }],
+    ];
+    for (const [cell, fields] of saturated) {
+      const cut = chainRow(70, fields, { maxCompletion: 64 });
+      expect(cut.claim, cell).toBe('pass');
+      expect(cut.qualification, cell).toContain('1 state(s) fenced at the chase budget');
+      expect(cut.detail, cell).toContain('the chase budget cut 1 state(s) of it');
+      expect(cut.detail, cell).toContain('every cut state carries a monitor state no continuation can violate');
+      const whole = chainRow(70, fields, { maxCompletion: 100 });
+      expect(whole.claim, cell).toBe('pass');
+      expect(whole.qualification, cell).not.toContain('fenced at the chase budget');
+      expect(whole.detail, cell).toContain('a graph the walk saw whole');
+    }
+    // (b) EMPTY cells: the monitor state at the cut can still be broken by a continuation, so the row is
+    // refused at 64; the mc-100 control decides the same question, which is what makes the refusal a
+    // property of the cut and not of the property.
+    const empty: Array<[string, Partial<PropertyText> & { pattern: string; scope: string }]> = [
+      ['existence/between', { pattern: 'existence', scope: 'between', q: 'state s1', p: 'state s1', r: 'state s2' }],
+      ['existence/after-until', { pattern: 'existence', scope: 'after-until', q: 'state s1', p: 'state s1', r: 'state s2' }],
+      ['response/globally', { pattern: 'response', scope: 'globally', p: 'state s5', s: 'state s5' }],
+      ['response/after', { pattern: 'response', scope: 'after', q: 'state s1', p: 'state s2', s: 'state s2' }],
+      ['response/after-until', { pattern: 'response', scope: 'after-until', q: 'state s1', p: 'state s2', s: 'state s2', r: 'state s3' }],
+      ['response/between', { pattern: 'response', scope: 'between', q: 'state s1', p: 'state s2', s: 'state s2', r: 'state s3' }],
+    ];
+    for (const [cell, fields] of empty) {
+      const cut = chainRow(70, fields, { maxCompletion: 64 });
+      expect(cut.claim, cell).toBe('inconclusive');
+      expect(cut.code, cell).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
+      expect(cut.detail, cell).toContain(LIVENESS_CUT_SENTENCE);
+      expect(cut.qualification, cell).toBe(
+        'nothing was decided: the product search’s run relation is the interpreter’s, and the chase budget cuts it',
+      );
+      const whole = chainRow(70, fields, { maxCompletion: 100 });
+      expect(whole.claim, cell).toBe('pass');
+      expect(whole.detail, cell).toContain('a graph the walk saw whole');
+    }
+    // The existence/after cell's OWN boundary: a cut node whose monitor has not opened the scope
+    // (`activated` false) is not saturated even though another branch of the same graph does open it —
+    // `!pending` alone is not the conjunct, and a row the specification's run may still violate past
+    // the cut must not stand.
+    const branched = branchedAfterMachine();
+    const afterCell = checkProperty(
+      branched.model,
+      branched.machineId,
+      prop({ pattern: 'existence', scope: 'after', q: 'state q', p: 'state q' }),
+    );
+    expect(afterCell.claim, 'existence/after').toBe('inconclusive');
+    expect(afterCell.detail, 'existence/after').toContain(LIVENESS_CUT_SENTENCE);
+  });
+
+  it('a before/between run that owes forever is not passed (U6)', () => {
+    // `A ⇄ B` on `e`, with `A → C → D`: the loop keeps the scope open with the property still owed and
+    // never closes it. `lassoOf` is `null` for these scopes (their violation is a finite close met while
+    // owed), so the ordinary lasso search passed them on the strength of a sentence that claims no run owes
+    // forever, which this graph contradicts.
+    const { model: loop, machineId: loopId } = owedLoopMachine();
+    for (const fields of [
+      { pattern: 'existence', scope: 'between', q: 'state A', p: 'state C', r: 'state D' },
+      { pattern: 'existence', scope: 'before', p: 'state C', r: 'state D' },
+    ]) {
+      const v = checkProperty(loop, loopId, prop(fields));
+      expect(v.claim, JSON.stringify(fields)).toBe('inconclusive');
+      expect(v.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
+      expect(v.detail).toContain(`keeps the \`${fields.scope}\` scope`);
+      expect(v.detail).toContain('owes forever');
+      expect(v.detail).toContain('Neither verdict is claimed');
+      expect(v.qualification).toBe(
+        'nothing was decided: a run of this machine owes the property forever without closing the scope',
+      );
+      expect(v.witness).toEqual([]);
+    }
+    // Controls, one per direction: a `before` whose P has held and whose R never arrives is a pass; a
+    // `between` no run ever opens is still VACUOUS (the fence is about an owed run, not about vacuity);
+    // and a finite close met while owed is still a `fail`, not a refusal.
+    expect(row({ pattern: 'existence', scope: 'before', r: 'state C', p: 'state B' }).claim).toBe('pass');
+    expect(row({ pattern: 'existence', scope: 'between', q: 'state B', r: 'state E', p: 'state D' }).claim).toBe('vacuous');
+    const early = row({ pattern: 'existence', scope: 'before', r: 'state B', p: 'state C' });
+    expect(early.claim).toBe('fail');
+    expect(early.lasso).toBeUndefined();
+  });
+
+  it('a decided letter at k is not contradicted at a larger k (U7)', () => {
+    // The budget monotonicity I9 states, over the machines U1–U6 use: a `pass` at `k` is a `pass` at every
+    // larger `k`; a `fail` at `k` is a `fail` or a refusal; and no larger budget turns a decided letter
+    // into its opposite. (A smaller budget MAY turn a decided row into a refusal — that is the allowed direction.)
+    const cases: Array<{ name: string; model: Model; machineId: ElementId; fields: Partial<PropertyText> & { pattern: string; scope: string } }> = [];
+    const seventy = completionChain(70);
+    for (const fields of [
+      { pattern: 'existence', scope: 'globally', p: 'state s3' },
+      { pattern: 'existence', scope: 'globally', p: 'state s0' },
+      { pattern: 'existence', scope: 'globally', p: 'state s64' },
+      { pattern: 'existence', scope: 'globally', p: 'state s69' },
+      { pattern: 'response', scope: 'globally', p: 'state s60', s: 'state s61' },
+      { pattern: 'response', scope: 'globally', p: 'state s1 or state s65', s: 'state s1' },
+      { pattern: 'response', scope: 'globally', p: 'state s66', s: 'state s67' },
+      { pattern: 'response', scope: 'globally', p: 'state s65', s: 'state s0' },
+      { pattern: 'existence', scope: 'after', q: 'state s65', p: 'state s0' },
+      { pattern: 'existence', scope: 'after', q: 'state s0', p: 'state s0' },
+      { pattern: 'existence', scope: 'after', q: 'state s1 or state s65', p: 'state s1' },
+      { pattern: 'existence', scope: 'after-until', q: 'state s1 or state s65', p: 'state s1', r: 'state s2' },
+      { pattern: 'existence', scope: 'between', q: 'state s1', p: 'state s1', r: 'state s2' },
+      { pattern: 'existence', scope: 'before', p: 'state s3', r: 'state s69' },
+      { pattern: 'existence', scope: 'before', p: 'state s0', r: 'state s63' },
+      { pattern: 'response', scope: 'before', p: 'state s1', s: 'state s2', r: 'state s3' },
+      { pattern: 'response', scope: 'before', p: 'state s1', s: 'state s1', r: 'state s2' },
+      { pattern: 'response', scope: 'after', q: 'state s1', p: 'state s2', s: 'state s2' },
+      { pattern: 'response', scope: 'between', q: 'state s1', p: 'state s2', s: 'state s2', r: 'state s3' },
+    ] as Array<Partial<PropertyText> & { pattern: string; scope: string }>) {
+      cases.push({ name: `70 ${fields.pattern}/${fields.scope}`, model: seventy.model, machineId: seventy.machineId, fields });
+    }
+    for (const [n, fields] of [
+      [65, { pattern: 'existence', scope: 'globally', p: 'state s64' }],
+      [66, { pattern: 'existence', scope: 'globally', p: 'state s64' }],
+      [66, { pattern: 'existence', scope: 'globally', p: 'state s65' }],
+    ] as Array<[number, Partial<PropertyText> & { pattern: string; scope: string }]>) {
+      const chain = completionChain(n);
+      cases.push({ name: `${n} ${fields.pattern}`, model: chain.model, machineId: chain.machineId, fields });
+    }
+    const { model: loop, machineId: loopId } = owedLoopMachine();
+    for (const fields of [
+      { pattern: 'existence', scope: 'between', q: 'state A', p: 'state C', r: 'state D' },
+      { pattern: 'existence', scope: 'before', p: 'state C', r: 'state D' },
+    ] as Array<Partial<PropertyText> & { pattern: string; scope: string }>) {
+      cases.push({ name: `owed-loop ${fields.scope}`, model: loop, machineId: loopId, fields });
+    }
+    for (const [name, fields] of [
+      ['chain existence D', { pattern: 'existence', scope: 'globally', p: 'state D' }],
+      ['chain existence E', { pattern: 'existence', scope: 'globally', p: 'state E' }],
+      ['chain before r=C p=B', { pattern: 'existence', scope: 'before', r: 'state C', p: 'state B' }],
+      ['chain between q=B r=E p=D', { pattern: 'existence', scope: 'between', q: 'state B', r: 'state E', p: 'state D' }],
+      ['chain before r=B p=C', { pattern: 'existence', scope: 'before', r: 'state B', p: 'state C' }],
+    ] as Array<[string, Partial<PropertyText> & { pattern: string; scope: string }]>) {
+      cases.push({ name, model, machineId, fields });
+    }
+    for (const c of cases) {
+      let sawPass = false;
+      let sawFail = false;
+      for (const maxCompletion of [0, 1, 2, 3, 5, 63, 64, 100]) {
+        const v = checkProperty(c.model, c.machineId, prop(c.fields), { maxCompletion });
+        const label = `${c.name} @ maxCompletion ${maxCompletion}`;
+        if (sawPass) expect(v.claim, `${label}: a pass at a smaller budget must stay a pass`).toBe('pass');
+        if (sawFail) expect(v.claim, `${label}: a fail at a smaller budget is a fail or a refusal`).not.toBe('pass');
+        if (v.claim === 'pass') sawPass = true;
+        if (v.claim === 'fail') sawFail = true;
+      }
+    }
   });
 });
 
