@@ -5724,7 +5724,13 @@ package P {
     expect(decided.stdout).not.toMatch(/\bproved\b|\bverified\b|\bdeadlock-free\b/);
   }, 90_000);
 
-  it('check-behaviour never passes a liveness pattern, and says why', async () => {
+  it('check-behaviour refutes a liveness pattern on a run the interpreter takes, and refuses the walk it cannot finish', async () => {
+    // THE LIFT. `FlightModes` is a trigger-less completion livelock: `standby` and
+    // `manual` alternate forever, so no finite prefix refutes "every standby is
+    // followed by a failsafe" — but the infinite run is a LASSO the interpreter
+    // takes too (the product graph is not cut), so the row is a fail, exit 1,
+    // with the cycle marked. It used to print INCONCLUSIVE on exactly the machine
+    // a naive engine calls a pass.
     const r = await run([
       'check-behaviour',
       UAV,
@@ -5733,12 +5739,30 @@ package P {
       '--pattern',
       'pattern=response, scope=globally, p=state standby, s=state failsafe',
     ]);
-    // Inconclusive ⇒ exit 2, on a machine where a bad-prefix search finds
-    // nothing at all — which is exactly when a naive engine would print a pass.
-    expect(r.code).toBe(2);
-    expect(r.stdout).toContain('INCONCLUSIVE');
-    expect(r.stdout).toContain('liveness not checked in-process');
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain('FAIL');
+    expect(r.stdout).toContain('verification/refuted');
+    expect(r.stdout).toContain('lasso counterexample');
+    expect(r.stdout).toContain('↻');
+    expect(r.stdout).not.toContain('INCONCLUSIVE');
     expect(r.stdout).not.toContain('PASS');
+    // The other refusal class stays pinned in the same case: a walk the bound
+    // stopped is not whole, so the same row is `inconclusive`, exit 2, in the
+    // walk-not-whole words — no flag lowers it.
+    const partial = await run([
+      'check-behaviour',
+      UAV,
+      '--element',
+      'FlightModes',
+      '--pattern',
+      'pattern=response, scope=globally, p=state standby, s=state failsafe',
+      '--max-configs',
+      '1',
+    ]);
+    expect(partial.code).toBe(2);
+    expect(partial.stdout).toContain('INCONCLUSIVE');
+    expect(partial.stdout).toContain('liveness not checked in-process');
+    expect(partial.stdout).not.toContain('PASS');
   }, 90_000);
 
   it('check-behaviour exits 2 on a vacuity, with --strict-vacuity and without it', async () => {

@@ -1440,7 +1440,6 @@ function search(
     // does not take it, while the specification's run goes on past it. `due` is true, so `keyOf` carries
     // the `#run` suffix and reproduces the key this node was admitted under.
     if (live !== undefined && stopped) {
-      live.budgetCut = true;
       live.cut.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     }
     const offeredInputs: StepInput[] = stopped
@@ -1530,7 +1529,6 @@ function search(
         // run ends where the budget stopped it, and that is no bound.
         if (!chaseKeyed && run > bounds.maxCompletion) {
           if (!budgetEndsRun) boundHit = 'completion';
-          if (live !== undefined) live.budgetCut = true;
           continue;
         }
         // THE VACUITY FLAGS FOLD ONLY WHAT THE SEARCH ADMITS, so AFTER the gate
@@ -1626,6 +1624,14 @@ export const LIVENESS_FAIRNESS =
 export const LIVENESS_CUT_SENTENCE =
   'The interpreter’s chase budget cuts the product search’s run relation: a completion step is due at a cut state and the interpreter does not take it, while the specification’s run goes on past it';
 
+/**
+ * The whole remit of the liveness lane, in the one sentence `check-behaviour` prints under its head:
+ * what a decided letter rests on in both directions, and what is left undecided in each. Stated once
+ * and exported, so the CLI text cannot drift from the rule the rows are produced under.
+ */
+export const LIVENESS_REMIT =
+  'liveness (`existence`, `response`) is decided over the product of the configuration graph and a scope monitor, by a lasso search under no fairness and a live environment (a run goes on while anything is enabled); a pass also needs every state the interpreter’s chase budget cut to carry a monitor state no continuation can violate, a fail a run the interpreter takes, and a `before`/`between` run that stays open owing forever, or a row the budget would make vacuous, is left undecided; over any other walk they report inconclusive';
+
 /** One edge of the product graph a liveness search collects. */
 interface LiveEdge {
   readonly from: string;
@@ -1646,8 +1652,6 @@ interface LiveGraph {
    * total ({@link monitorSaturated}).
    */
   readonly cut: Set<string>;
-  /** Did the interpreter's chase budget end a run the search would have gone on with? */
-  budgetCut: boolean;
 }
 
 /**
@@ -1757,20 +1761,6 @@ function monitorSaturated(p: ResolvedProperty, m: Monitor): boolean {
     return false;
   }
   return scope === 'before' && m.closed;
-}
-
-/** Is there a cycle of completion steps alone in the product graph — a run the interpreter's chase budget ends? */
-function completionCycle(g: LiveGraph): boolean {
-  const index = new Map<string, number>();
-  g.order.forEach((k, i) => index.set(k, i));
-  const out: number[][] = g.order.map(() => []);
-  for (const e of g.edges) {
-    if (e.node.input?.kind !== 'completion') continue;
-    const a = index.get(e.from);
-    const b = index.get(e.to);
-    if (a !== undefined && b !== undefined) out[a].push(b);
-  }
-  return tarjanComponents(out).members.some((m) => m.length > 1 || out[m[0]].includes(m[0]));
 }
 
 /** What the lasso search found: the node a counterexample leaves its prefix at, and the cycle (empty = stutter). */
@@ -2785,7 +2775,7 @@ function livenessRow(
   });
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set(), budgetCut: false };
+  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set() };
   const found = search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph);
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
   // A cut-graph decided row names the fenced states in its qualification; a cut-free one is byte-identical
@@ -2848,27 +2838,6 @@ function livenessRow(
   if (!exhaustive) {
     return refuse(
       `The product search did not finish — ${boundSentence(found.boundHit) || 'a bound was hit'}.`,
-    );
-  }
-  // THE CHASE BUDGET IS NOT A FAIR END OF A RUN. A run that goes round a cycle of
-  // trigger-less transitions never comes to rest in the specification's reading,
-  // and the interpreter ends it where its budget stops the chase; a step the
-  // search dropped at the budget is the same difference. The two readings agree
-  // on a property only by accident, so neither verdict is claimed over a machine
-  // where they can part — in either direction, because the stuck configuration
-  // the budget makes is one the machine does not have, and the cycle it hides is
-  // one a bounded run does not take.
-  // Where nothing is ever OWED — the first observation already delivers it —
-  // neither reading can violate, and the verdict stands.
-  // S1 KEEPS THE SHIPPED COARSE REFUSAL, both arms, as the backstop it always was: the cut fence below
-  // is the finer rule, but a completion cycle with no cut (the trigger-less ring, the UAV flagship) is
-  // still refused here, and S2 is the step that lifts it. Keeping it first is also what holds this
-  // sentence byte-identical for every machine it already refuses.
-  const anyOwed = graph.order.some((k) => graph.nodes.get(k)!.monitor.pending);
-  if (anyOwed && (graph.budgetCut || completionCycle(graph))) {
-    return refuse(
-      'A run of this machine goes round a cycle of trigger-less transitions (a completion livelock) or is cut by the interpreter’s chase budget, ' +
-        'so the infinite run the specification reads and the run the interpreter takes can part, and neither verdict is claimed.',
     );
   }
   // THE CUT FENCE. A state the budget stopped a due completion at is one both readings reach, and only

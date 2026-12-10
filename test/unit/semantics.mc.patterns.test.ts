@@ -1734,12 +1734,13 @@ describe('a property in the file, and a run with nothing to decide', () => {
     );
   });
 
-  it('answers a `response` CARRIER inconclusive on a graph with no bad prefix in it', async () => {
-    // The same refusal as the flag path, through the door a model actually
+  it('refutes a `response` CARRIER on a graph with no bad prefix in it, and names the run', async () => {
+    // The same decision as the flag path, through the door a model actually
     // uses. `standby` and `manual` alternate forever here, so no finite prefix
     // refutes "every standby is followed by a failsafe" — which is exactly the
     // shape where a bad-prefix search finds nothing and a naive engine would
-    // call it a pass.
+    // call it a pass. A trigger-less completion livelock is a lasso the engine
+    // takes; it is the trigger-bearing one that stays undecided (U5).
     const src = SRC.replace('"absence"', '"response"').replace(
       'attribute p = "state failsafe";',
       'attribute p = "state standby";\n            attribute s = "state failsafe";',
@@ -1750,13 +1751,15 @@ describe('a property in the file, and a run with nothing to decide', () => {
     const r = behaviourReport(loaded.model!, { machineId });
     expect(r.properties).toHaveLength(1);
     expect(r.properties[0].property.source).toBe('model');
-    // `standby` and `manual` alternate forever by trigger-less transitions — a
-    // completion livelock the interpreter's chase budget ends — so the infinite
-    // run and the interpreter's run can part, and neither verdict is claimed.
-    expect(r.properties[0].claim, 'a liveness carrier must never pass').toBe('inconclusive');
-    expect(r.properties[0].detail).toContain('liveness not checked in-process');
-    expect(r.properties[0].detail).toContain('completion livelock');
-    expect(r.exitCode).toBe(2);
+    // `standby` and `manual` alternate forever by trigger-less transitions: the
+    // run is a lasso the interpreter takes too (it is replayed at the user's
+    // budget), so the carrier names it instead of refusing.
+    expect(r.properties[0].claim, 'the lasso the engine takes is a refutation').toBe('fail');
+    expect(r.properties[0].code).toBe('verification/refuted');
+    expect(r.properties[0].lasso).toEqual({ prefixSteps: 0, cycleSteps: 2, stutter: false });
+    expect(r.properties[0].detail).toContain('lasso counterexample');
+    expect(replayWitness(loaded.model!, machineId, r.properties[0].witness, 64).replays).toBe(true);
+    expect(r.exitCode).toBe(1);
     // The same machine with the alternation driven by events is decided: a cycle, no pass.
     const driven = await loadModelText(
       src.replace('transition standby -> manual;', 'transition standby -> manual;').replace(
@@ -3156,31 +3159,159 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     expect(ok.claim).toBe('pass');
   });
 
-  it('refuses over a completion livelock and over a chase the budget cuts — both readings of the run must agree', () => {
-    // A trigger-less ring: the specification's run goes round forever, the interpreter's ends at its chase budget.
-    const m = new Model();
-    const f = new ModelFactory(m);
-    const sm = f.stateDef('Ring');
-    const a = f.state('A', sm.id);
-    const b = f.state('B', sm.id);
-    f.transition(a.id, b.id, { ownerId: sm.id });
-    f.transition(b.id, a.id, { ownerId: sm.id });
-    for (const fields of [
-      { pattern: 'existence', scope: 'globally' as const, p: 'state B' },
-      { pattern: 'response', scope: 'globally' as const, p: 'state A', s: 'state B' },
-    ]) {
-      const v = checkProperty(m, sm.id, prop(fields));
-      expect(v.claim).toBe('inconclusive');
-      expect(v.detail).toContain('completion livelock');
+  it('decides a trigger-less completion livelock in both directions (U5)', () => {
+    // THE LIFT. A trigger-less completion cycle is a lasso BOTH readings take: the interpreter's chase
+    // goes round it too, and the witness replays at the user's budget. So the coarse refusal that used
+    // to hide these rows is gone, and the ordinary lasso / violation / pass branches decide them. It is
+    // the TRIGGER-BEARING completion cycle (a keyed walk whose chase the budget can stop) that stays
+    // undecided, because the keyed walk cannot close it — asserted at the end of this case.
+    const ring = () => {
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Ring');
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id });
+      f.transition(b.id, a.id, { ownerId: sm.id });
+      return { model: m, machineId: sm.id };
+    };
+    // `A ⇄ B`, `existence B`: the cycle delivers B on its first step, and it is a lasso of the run set.
+    {
+      const plain = ring();
+      expect(
+        checkProperty(plain.model, plain.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state B' })).claim,
+      ).toBe('pass');
     }
-    // A trigger-less chain longer than the budget: the interpreter stops at step 64, so "stuck, nothing enabled" would be false.
-    const m2 = new Model();
-    const f2 = new ModelFactory(m2);
-    const chain = f2.stateDef('Long');
-    const states = Array.from({ length: 70 }, (_, i) => f2.state(`s${i}`, chain.id));
-    for (let i = 0; i + 1 < states.length; i++) f2.transition(states[i].id, states[i + 1].id, { ownerId: chain.id });
-    const v2 = checkProperty(m2, chain.id, prop({ pattern: 'existence', scope: 'globally', p: 'state s69' }));
-    expect(v2.claim).toBe('inconclusive');
+    // The response over the same cycle: every A is followed by a B.
+    {
+      const plain = ring();
+      const resp = checkProperty(plain.model, plain.machineId, prop({ pattern: 'response', scope: 'globally', p: 'state A', s: 'state B' }));
+      expect(resp.claim).toBe('pass');
+    }
+    // The rings the design table names, in BOTH directions: a prefix→ring passes at the state on the
+    // ring, a 3-ring passes, an orphan beside a ring is refuted by the ring itself.
+    {
+      const m3 = new Model();
+      const f3 = new ModelFactory(m3);
+      const pre = f3.stateDef('Pre');
+      const p0 = f3.state('P0', pre.id);
+      const p1 = f3.state('P1', pre.id);
+      const p2 = f3.state('P2', pre.id);
+      const p3 = f3.state('P3', pre.id);
+      f3.transition(p0.id, p1.id, { ownerId: pre.id });
+      f3.transition(p1.id, p2.id, { ownerId: pre.id });
+      f3.transition(p2.id, p3.id, { ownerId: pre.id });
+      f3.transition(p3.id, p2.id, { ownerId: pre.id });
+      expect(checkProperty(m3, pre.id, prop({ pattern: 'existence', scope: 'globally', p: 'state P2' })).claim).toBe('pass');
+    }
+    {
+      const m3 = new Model();
+      const f3 = new ModelFactory(m3);
+      const tri = f3.stateDef('Tri');
+      const t0 = f3.state('T0', tri.id);
+      const t1 = f3.state('T1', tri.id);
+      const t2 = f3.state('T2', tri.id);
+      f3.transition(t0.id, t1.id, { ownerId: tri.id });
+      f3.transition(t1.id, t2.id, { ownerId: tri.id });
+      f3.transition(t2.id, t0.id, { ownerId: tri.id });
+      expect(checkProperty(m3, tri.id, prop({ pattern: 'existence', scope: 'globally', p: 'state T1' })).claim).toBe('pass');
+    }
+    {
+      // `A ⇄ B` plus an unreachable `C`: the ring runs forever without C, so `existence C` is refuted
+      // by a lasso over the ring — the letter the deleted coarse refusal used to withhold.
+      const model = new Model();
+      const fac = new ModelFactory(model);
+      const orb = fac.stateDef('Orb');
+      const o0 = fac.state('A', orb.id);
+      const o1 = fac.state('B', orb.id);
+      fac.state('C', orb.id);
+      fac.transition(o0.id, o1.id, { ownerId: orb.id });
+      fac.transition(o1.id, o0.id, { ownerId: orb.id });
+      const v = checkProperty(model, orb.id, prop({ pattern: 'existence', scope: 'globally', p: 'state C' }));
+      expect(v.claim).toBe('fail');
+      expect(v.code).toBe('verification/refuted');
+      expect(v.lasso).toEqual({ prefixSteps: 0, cycleSteps: 2, stutter: false });
+      expect(replayWitness(model, orb.id, v.witness, v.bounds.maxCompletion).replays).toBe(true);
+    }
+    // A trigger-less self-loop is a cycle of one step, and a completion self-loop beside a target no
+    // run reaches refutes it.
+    {
+      const m4 = new Model();
+      const f4 = new ModelFactory(m4);
+      const spin = f4.stateDef('Spin');
+      const s0 = f4.state('A', spin.id);
+      f4.state('B', spin.id);
+      f4.transition(s0.id, s0.id, { ownerId: spin.id });
+      const v = checkProperty(m4, spin.id, prop({ pattern: 'existence', scope: 'globally', p: 'state B' }));
+      expect(v.claim).toBe('fail');
+      expect(v.lasso).toEqual({ prefixSteps: 0, cycleSteps: 1, stutter: false });
+      expect(replayWitness(m4, spin.id, v.witness, v.bounds.maxCompletion).replays).toBe(true);
+    }
+    // The carrier's own machine, through the flag door: the `standby ⇄ manual` alternation exits 1.
+    {
+      const m5 = new Model();
+      const f5 = new ModelFactory(m5);
+      const modes = f5.stateDef('FlightModes');
+      const standby = f5.state('standby', modes.id);
+      const manual = f5.state('manual', modes.id);
+      f5.state('failsafe', modes.id);
+      f5.transition(standby.id, manual.id, { ownerId: modes.id });
+      f5.transition(manual.id, standby.id, { ownerId: modes.id });
+      const v = checkProperty(
+        m5,
+        modes.id,
+        prop({ pattern: 'response', scope: 'globally', p: 'state standby', s: 'state failsafe' }),
+      );
+      expect(v.claim).toBe('fail');
+      expect(v.lasso).toEqual({ prefixSteps: 0, cycleSteps: 2, stutter: false });
+      expect(replayWitness(m5, modes.id, v.witness, v.bounds.maxCompletion).replays).toBe(true);
+    }
+    // The 61+4 ring at the raised budget: the whole ring fits, so the run is refuted by a five-step
+    // cycle — and its witness does not replay at the DEFAULT budget, which U8 pins.
+    {
+      const ring614 = completionRing();
+      expect(
+        checkProperty(ring614.model, ring614.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }), {
+          maxCompletion: 100,
+        }),
+      ).toMatchObject({ claim: 'fail', lasso: { prefixSteps: 60, cycleSteps: 5, stutter: false } });
+    }
+    // ... and a property whose obligated state IS on the ring is decided INSIDE the budget (one state
+    // fenced at the chase budget, `existence c4`).
+    {
+      const ring614 = completionRing();
+      const v = checkProperty(ring614.model, ring614.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state c4' }));
+      expect(v.claim).toBe('pass');
+      expect(v.qualification).toContain('1 state(s) fenced at the chase budget');
+    }
+    // A trigger-less chain longer than the budget is NOT a completion livelock the engine may pass or
+    // refute: the interpreter stops at step 64, so "stuck, nothing enabled" would be false. The CUT
+    // fence refuses it now (the coarse refusal that used to print the livelock sentence is gone).
+    const long = completionChain(70);
+    const cut = checkProperty(long.model, long.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state s69' }));
+    expect(cut.claim).toBe('inconclusive');
+    expect(cut.detail).toContain(LIVENESS_CUT_SENTENCE);
+    expect(cut.detail).not.toContain('completion livelock');
+    expect(cut.qualification).toBe(
+      'nothing was decided: the product search’s run relation is the interpreter’s, and the chase budget cuts it',
+    );
+    // THE KEYED LIMIT. A completion cycle plus a trigger exit (`A ⇄ B`, `A → Out` on `e`) is a walk the
+    // interpreter's chase budget can stop, so the keyed product cannot close the cycle: refused at the
+    // cut, never passed or refuted. This is the case S2 deliberately does NOT decide.
+    {
+      const mk = new Model();
+      const fk = new ModelFactory(mk);
+      const keyed = fk.stateDef('Keyed');
+      const ka = fk.state('A', keyed.id);
+      const kb = fk.state('B', keyed.id);
+      const out = fk.state('Out', keyed.id);
+      fk.transition(ka.id, kb.id, { ownerId: keyed.id });
+      fk.transition(kb.id, ka.id, { ownerId: keyed.id });
+      fk.transition(ka.id, out.id, { ownerId: keyed.id, trigger: 'e' });
+      const v = checkProperty(mk, keyed.id, prop({ pattern: 'existence', scope: 'globally', p: 'state Out' }));
+      expect(v.claim).toBe('inconclusive');
+      expect(v.detail).toContain(LIVENESS_CUT_SENTENCE);
+    }
   });
 
   it('a self-loop is a cycle of one step', () => {
@@ -3220,8 +3351,13 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     const seventy = completionChain(70);
     const at = (fields: Partial<PropertyText> & { pattern: string; scope: string }) =>
       checkProperty(seventy.model, seventy.machineId, prop(fields));
+    // S2 lifts the coarse refusal, so a property whose obligation is DELIVERED inside the budget is no
+    // longer fenced: the cut state carries a monitor state no continuation can violate (`s3` has held).
+    const delivered = at({ pattern: 'existence', scope: 'globally', p: 'state s3' });
+    expect(delivered.claim).toBe('pass');
+    expect(delivered.qualification).toContain('1 state(s) fenced at the chase budget');
+    expect(delivered.detail).toContain('every cut state carries a monitor state no continuation can violate');
     for (const fields of [
-      { pattern: 'existence', scope: 'globally', p: 'state s3' },
       { pattern: 'existence', scope: 'globally', p: 'state s69' },
       { pattern: 'response', scope: 'globally', p: 'state s60', s: 'state s61' },
     ]) {
@@ -3230,8 +3366,10 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
       expect(v.code).toBe(BEHAVIOUR_UNSUPPORTED_CODE);
       expect(v.exhaustive).toBe(false);
       expect(v.witness).toEqual([]);
-      expect(v.detail).toContain('liveness not checked in-process');
-      expect(v.detail).toContain('chase budget');
+      // S2: the coarse refusal is gone, so the CUT fence is what refuses these rows — its own sentence,
+      // not the walk-not-whole one (the walk is whole; the product relation is not).
+      expect(v.detail).toContain(LIVENESS_CUT_SENTENCE);
+      expect(v.detail).not.toContain('liveness not checked in-process');
     }
     // The same walk decides a property whose answer lies INSIDE the budget (not a blanket refusal), and
     // a 66-state chain's cut reaches `s64` with `s65`, one state past it, still owed.
@@ -3480,6 +3618,245 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
         if (v.claim === 'pass') sawPass = true;
         if (v.claim === 'fail') sawFail = true;
       }
+    }
+  });
+
+  it('a liveness fail always names a run the interpreter takes (U8)', () => {
+    // THE INVARIANT both witness branches stand on: a `fail` names a run the interpreter takes, replayed
+    // at the USER's `maxCompletion` — a run it does not take refutes nothing. The cases are this
+    // describe's machines, so a fence that stopped replaying, or a replay driven at a budget the row was
+    // not decided under, reddens here rather than in a reader's hands.
+    type Case = {
+      name: string;
+      model: Model;
+      machineId: ElementId;
+      fields: Partial<PropertyText> & { pattern: string; scope: string };
+      opts?: { maxCompletion?: number };
+    };
+    const cases: Case[] = [];
+    const { model, machineId } = buildChain();
+    for (const [name, fields] of [
+      ['chain existence E', { pattern: 'existence', scope: 'globally', p: 'state E' }],
+      ['chain response D->B', { pattern: 'response', scope: 'globally', p: 'state D', s: 'state B' }],
+      ['chain before r=B p=C', { pattern: 'existence', scope: 'before', r: 'state B', p: 'state C' }],
+    ] as Array<[string, Partial<PropertyText> & { pattern: string; scope: string }]>) {
+      cases.push({ name, model, machineId, fields });
+    }
+    const seventy = completionChain(70);
+    for (const fields of [
+      { pattern: 'existence', scope: 'globally', p: 'state s3' },
+      { pattern: 'existence', scope: 'globally', p: 'state s64' },
+      { pattern: 'response', scope: 'globally', p: 'state s1 or state s65', s: 'state s1' },
+    ] as Array<Partial<PropertyText> & { pattern: string; scope: string }>) {
+      cases.push({ name: `70 ${fields.pattern}/${fields.p}`, model: seventy.model, machineId: seventy.machineId, fields, opts: { maxCompletion: 64 } });
+      cases.push({ name: `70 ${fields.pattern}/${fields.p} @100`, model: seventy.model, machineId: seventy.machineId, fields, opts: { maxCompletion: 100 } });
+    }
+    {
+      // The ring with an orphan: the fail's run is the ring itself.
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Orb');
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      f.state('C', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id });
+      f.transition(b.id, a.id, { ownerId: sm.id });
+      cases.push({ name: 'ring+orphan existence C', model: m, machineId: sm.id, fields: { pattern: 'existence', scope: 'globally', p: 'state C' } });
+    }
+    {
+      // The 61+4 ring at the raised budget: the only fail whose witness does not fit the DEFAULT budget.
+      const ring = completionRing();
+      cases.push({
+        name: '61+4 existence Z @100',
+        model: ring.model,
+        machineId: ring.machineId,
+        fields: { pattern: 'existence', scope: 'globally', p: 'state Z' },
+        opts: { maxCompletion: 100 },
+      });
+    }
+    let fails = 0;
+    for (const c of cases) {
+      const v = checkProperty(c.model, c.machineId, prop(c.fields), c.opts ?? {});
+      const label = `${c.name} @ maxCompletion ${v.bounds.maxCompletion}`;
+      if (v.claim !== 'fail') continue;
+      fails += 1;
+      expect(v.witness.length, `${label}: a fail carries the run it stands on`).toBeGreaterThan(0);
+      expect(
+        replayWitness(c.model, c.machineId, v.witness, v.bounds.maxCompletion),
+        `${label}: the published run does not replay at the user's budget`,
+      ).toMatchObject({ replays: true });
+    }
+    expect(fails, 'the cases must include fail rows, or the invariant is vacuous').toBeGreaterThanOrEqual(5);
+    // THE BUDGET IS THE USER'S, NOT A CONSTANT. The 61+4 ring at 100 is refuted by a run of 60 + 5
+    // steps; it does NOT replay at the default 64 (the interpreter's chase stops one step short of the
+    // cycle), so a replay driven at any fixed smaller budget would withhold a legitimate fail.
+    const ring = completionRing();
+    const raised = checkProperty(ring.model, ring.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }), {
+      maxCompletion: 100,
+    });
+    expect(raised.claim).toBe('fail');
+    expect(raised.bounds.maxCompletion).toBe(100);
+    expect(replayWitness(ring.model, ring.machineId, raised.witness, raised.bounds.maxCompletion).replays).toBe(true);
+    expect(replayWitness(ring.model, ring.machineId, raised.witness, MAX_COMPLETION).replays).toBe(false);
+    // AND NO FAIL IS PUBLISHED OVER A RUN THE INTERPRETER CANNOT TAKE. A dwelling cycle whose longer
+    // dwell the clocked interpreter never fires (a shorter dwell pre-empts it) is found by the untimed
+    // walk and cannot be replayed: it is withheld (`verification/witness-not-replayed`), never printed
+    // as a fail. Without the replay gate this machine is a `fail` on a run no run takes.
+    {
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Dwells');
+      const idle = f.state('idle', sm.id);
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      f.state('Z', sm.id);
+      f.transition(idle.id, a.id, { ownerId: sm.id, trigger: 'after(5)' });
+      f.transition(idle.id, b.id, { ownerId: sm.id, trigger: 'after(10)' });
+      f.transition(b.id, idle.id, { ownerId: sm.id, trigger: 'back' });
+      const v = checkProperty(m, sm.id, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }));
+      expect(v.claim).toBe('inconclusive');
+      expect(v.code).toBe(WITNESS_NOT_REPLAYED_CODE);
+      expect(v.witness).toEqual([]);
+    }
+  });
+
+  it('the design table’s S2 letters, row by row (U7 part 2)', () => {
+    // THE S2 COLUMN OF THE DESIGN TABLE, as data: the letter the lift must produce on each shape, with
+    // the lasso shape where the letter is `fail`. The file-level rows (the UAV `FlightModes` and the
+    // model carrier) are pinned by the golden fixture and the carrier case, not here; this matrix is
+    // factory machines, and the shape names are the design's row numbers so a moved letter names a row.
+    type Row = {
+      row: string;
+      name: string;
+      model: Model;
+      machineId: ElementId;
+      fields: Partial<PropertyText> & { pattern: string; scope: string };
+      mc?: number;
+      claim: string;
+      lasso?: { prefixSteps: number; cycleSteps: number; stutter: boolean };
+    };
+    const rows: Row[] = [];
+    const chain = buildChain();
+    rows.push({ row: '1', name: 'acyclic existence D', model: chain.model, machineId: chain.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state D' }, claim: 'pass' });
+    const ring = (extra: boolean, name: string): { model: Model; machineId: ElementId } => {
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef(name);
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      if (extra) f.state('C', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id });
+      f.transition(b.id, a.id, { ownerId: sm.id });
+      return { model: m, machineId: sm.id };
+    };
+    {
+      // Row 2: a triggered ring with an exit — a bad-prefix search still refutes it.
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Triggered');
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      const c = f.state('C', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id, trigger: 't' });
+      f.transition(b.id, a.id, { ownerId: sm.id, trigger: 'u' });
+      f.transition(b.id, c.id, { ownerId: sm.id, trigger: 'x' });
+      rows.push({ row: '2', name: 'triggered ring existence C', model: m, machineId: sm.id, fields: { pattern: 'existence', scope: 'globally', p: 'state C' }, claim: 'fail', lasso: { prefixSteps: 0, cycleSteps: 2, stutter: false } });
+    }
+    {
+      const plain = ring(false, 'Ring');
+      rows.push({ row: '3', name: 'A<=>B existence B', model: plain.model, machineId: plain.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state B' }, claim: 'pass' });
+      rows.push({ row: '4', name: 'A<=>B response A->B', model: plain.model, machineId: plain.machineId, fields: { pattern: 'response', scope: 'globally', p: 'state A', s: 'state B' }, claim: 'pass' });
+      rows.push({ row: '5', name: 'A<=>B existence A', model: plain.model, machineId: plain.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state A' }, claim: 'pass' });
+      const orphan = ring(true, 'Orb');
+      rows.push({ row: '6', name: 'A<=>B+orphan existence C', model: orphan.model, machineId: orphan.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state C' }, claim: 'fail', lasso: { prefixSteps: 0, cycleSteps: 2, stutter: false } });
+    }
+    {
+      // Row 7: a 3-ring, and a prefix→ring that passes at the state on the ring.
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Tri');
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      const c = f.state('C', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id });
+      f.transition(b.id, c.id, { ownerId: sm.id });
+      f.transition(c.id, a.id, { ownerId: sm.id });
+      rows.push({ row: '7', name: '3-ring existence B', model: m, machineId: sm.id, fields: { pattern: 'existence', scope: 'globally', p: 'state B' }, claim: 'pass' });
+      const m2 = new Model();
+      const f2 = new ModelFactory(m2);
+      const sm2 = f2.stateDef('PrefixRing');
+      const p0 = f2.state('P0', sm2.id);
+      const p1 = f2.state('P1', sm2.id);
+      const p2 = f2.state('P2', sm2.id);
+      const p3 = f2.state('P3', sm2.id);
+      f2.transition(p0.id, p1.id, { ownerId: sm2.id });
+      f2.transition(p1.id, p2.id, { ownerId: sm2.id });
+      f2.transition(p2.id, p3.id, { ownerId: sm2.id });
+      f2.transition(p3.id, p2.id, { ownerId: sm2.id });
+      rows.push({ row: '7', name: 'A->B->C<=>D existence C', model: m2, machineId: sm2.id, fields: { pattern: 'existence', scope: 'globally', p: 'state P2' }, claim: 'pass' });
+    }
+    {
+      // Row 8: a trigger-less self-loop beside a state no run reaches.
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Spin');
+      const a = f.state('A', sm.id);
+      f.state('B', sm.id);
+      f.transition(a.id, a.id, { ownerId: sm.id });
+      rows.push({ row: '8', name: 'self-loop existence B', model: m, machineId: sm.id, fields: { pattern: 'existence', scope: 'globally', p: 'state B' }, claim: 'fail', lasso: { prefixSteps: 0, cycleSteps: 1, stutter: false } });
+    }
+    {
+      const seventy = completionChain(70);
+      const at = (row: string, fields: Partial<PropertyText> & { pattern: string; scope: string }, mc: number, claim: string, lasso?: { prefixSteps: number; cycleSteps: number; stutter: boolean }) =>
+        rows.push({ row, name: fields.p!, model: seventy.model, machineId: seventy.machineId, fields, mc, claim, lasso });
+      at('11', { pattern: 'existence', scope: 'globally', p: 'state s3' }, 64, 'pass');
+      at('12', { pattern: 'existence', scope: 'globally', p: 'state s69' }, 64, 'inconclusive');
+      at('13', { pattern: 'response', scope: 'globally', p: 'state s60', s: 'state s61' }, 64, 'inconclusive');
+      at('18', { pattern: 'existence', scope: 'before', p: 'state s3', r: 'state s69' }, 64, 'inconclusive');
+      at('18', { pattern: 'existence', scope: 'before', p: 'state s3', r: 'state s69' }, 100, 'pass');
+      at('26', { pattern: 'response', scope: 'before', p: 'state s1', s: 'state s2', r: 'state s3' }, 64, 'pass');
+    }
+    {
+      for (const [n, claim, lasso] of [
+        [65, 'pass', undefined],
+        [66, 'pass', undefined],
+      ] as Array<[number, string, { prefixSteps: number; cycleSteps: number; stutter: boolean } | undefined]>) {
+        const c = completionChain(n);
+        rows.push({ row: '20', name: `${n}-chain existence s64`, model: c.model, machineId: c.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s64' }, claim, lasso });
+      }
+      const owed = completionChain(66);
+      rows.push({ row: '20', name: '66-chain existence s65', model: owed.model, machineId: owed.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state s65' }, claim: 'inconclusive' });
+    }
+    {
+      const ring614 = completionRing();
+      rows.push({ row: '21', name: '61+4 existence Z', model: ring614.model, machineId: ring614.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state Z' }, claim: 'inconclusive' });
+      rows.push({ row: '21', name: '61+4 existence Z @100', model: ring614.model, machineId: ring614.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state Z' }, mc: 100, claim: 'fail', lasso: { prefixSteps: 60, cycleSteps: 5, stutter: false } });
+      rows.push({ row: '22', name: '61+4 existence c4', model: ring614.model, machineId: ring614.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state c4' }, claim: 'pass' });
+    }
+    {
+      // Row 23: the trigger-bearing completion cycle is the case S2 leaves undecided.
+      const m = new Model();
+      const f = new ModelFactory(m);
+      const sm = f.stateDef('Keyed');
+      const a = f.state('A', sm.id);
+      const b = f.state('B', sm.id);
+      const out = f.state('Out', sm.id);
+      f.transition(a.id, b.id, { ownerId: sm.id });
+      f.transition(b.id, a.id, { ownerId: sm.id });
+      f.transition(a.id, out.id, { ownerId: sm.id, trigger: 'e' });
+      rows.push({ row: '23', name: 'keyed completion cycle existence Out', model: m, machineId: sm.id, fields: { pattern: 'existence', scope: 'globally', p: 'state Out' }, claim: 'inconclusive' });
+    }
+    {
+      // Row 25: the orphan refuted by a stutter, and the scopes read by the closing atom.
+      rows.push({ row: '25', name: 'orphan E', model: chain.model, machineId: chain.machineId, fields: { pattern: 'existence', scope: 'globally', p: 'state E' }, claim: 'fail', lasso: { prefixSteps: 3, cycleSteps: 0, stutter: true } });
+      rows.push({ row: '25', name: 'before r=C p=B', model: chain.model, machineId: chain.machineId, fields: { pattern: 'existence', scope: 'before', r: 'state C', p: 'state B' }, claim: 'pass' });
+      rows.push({ row: '25', name: 'between q=B r=E p=D', model: chain.model, machineId: chain.machineId, fields: { pattern: 'existence', scope: 'between', q: 'state B', r: 'state E', p: 'state D' }, claim: 'vacuous' });
+    }
+    for (const r of rows) {
+      const v = checkProperty(r.model, r.machineId, prop(r.fields), r.mc === undefined ? {} : { maxCompletion: r.mc });
+      const label = `row ${r.row} ${r.name}${r.mc === undefined ? '' : ` @ ${r.mc}`}`;
+      expect(v.claim, label).toBe(r.claim);
+      if (r.lasso !== undefined) expect(v.lasso, label).toEqual(r.lasso);
     }
   });
 });

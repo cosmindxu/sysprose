@@ -226,7 +226,9 @@ describe('the generated command reference', () => {
     // configuration over a graph seen whole" is false of it twice over — and
     // exit 0 has to keep meaning what `--help` says it means.
     expect(BEHAVIOUR_EXIT_CODES).toContain(
-      '0 every ASSERTION stated on this machine was shown to hold on every reachable configuration, over a graph this walk saw whole, and every `cover` stated on it was witnessed on a run this walk saw, and there was at least one of them to decide',
+      // S2: the 0 row gained the liveness discharge shape — a lasso search over the product relation
+      // with every cut state saturated — so the verbatim pin moves with it.
+      '0 every ASSERTION stated on this machine was shown to hold on every reachable configuration, over a graph this walk saw whole, and every `cover` stated on it was witnessed on a run this walk saw, and every liveness assertion was shown to hold on every maximal run by a lasso search over the product relation, with every state the interpreter’s chase budget cut carrying a monitor state no continuation can violate, and there was at least one of them to decide',
     );
     // And the 2 row's clause for the decided absence that is not a refutation.
     expect(BEHAVIOUR_EXIT_CODES).toContain(

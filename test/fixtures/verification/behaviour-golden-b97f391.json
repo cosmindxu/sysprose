@@ -114,16 +114,21 @@
     "file": "examples/uav-isr.sysml",
     "machine": "UAVSurveillanceSystem::FlightModes",
     "pattern": "pattern=existence, scope=globally, p=state failsafe",
-    "claim": "inconclusive",
-    "code": "verification/behaviour-unsupported-construct",
-    "detail": "inconclusive: liveness not checked in-process on this walk. `existence` is violated only by an infinite run that never delivers what it promised, and this engine decides that only over a configuration graph the walk saw WHOLE — no bound hit, no guard it could not evaluate, no construct it does not explore — by a lasso search under no fairness among the enabled transitions (a run may loop forever while a way out of the loop stays enabled) and a live environment (a run goes on while any transition is enabled, and a configuration where none is enabled repeats forever). A run of this machine goes round a cycle of trigger-less transitions (a completion livelock) or is cut by the interpreter’s chase budget, so the infinite run the specification reads and the run the interpreter takes can part, and neither verdict is claimed. It stays inconclusive until the walk is whole; there is no flag that lowers it.",
-    "witness": [],
-    "exitCode": 2,
+    "claim": "fail",
+    "code": "verification/refuted",
+    "detail": "fail — lasso counterexample: a prefix of 1 step(s), then a cycle of 2 step(s) repeated forever, and nothing on it delivers what the property asks (`state failsafe` holds at some point, over the whole run). Decided over a graph the walk saw whole, under no fairness among the enabled transitions (a run may loop forever while a way out of the loop stays enabled) and a live environment (a run goes on while any transition is enabled, and a configuration where none is enabled repeats forever). The run below is one this semantics admits; the simulator’s declaration-order tie-break may never take it.",
+    "witness": [
+      "standby",
+      "manual",
+      "autonomous",
+      "manual"
+    ],
+    "exitCode": 1,
     "counts": {
       "passed": 0,
-      "failed": 0,
+      "failed": 1,
       "vacuous": 0,
-      "inconclusive": 1,
+      "inconclusive": 0,
       "covered": 0,
       "notCovered": 0
     }
