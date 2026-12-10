@@ -611,12 +611,19 @@ const MECHANISMS: Array<{ note: RegExp; conjunct: RegExp }> = [
   { note: /undecided[- ]guard|guard/i, conjunct: /undeterminedGuards/ },
   { note: /dwell|after\(n\)|clock/i, conjunct: /timedTransitions/ },
   { note: /environment|trigger/i, conjunct: /alphabet/ },
+  // The liveness pass and the finite-maximal-run witness read `decreasingOk`
+  // not because the walk is exact but because the two things that make a
+  // truncated product relation unsafe are each covered by their own conjunct:
+  // a state the chase budget cut, whose monitor a continuation could still
+  // violate. (The `sat`/`pass` rows' other licence — the alphabet — is the
+  // `environment|trigger` row above.)
+  { note: /chase budget|budget/i, conjunct: /chase budget|monitorSaturated/ },
 ];
 
 const ALL_ROWS: readonly AbsenceClaim[] = [...ABSENCE_CLAIMS, ...WITNESS_CLAIMS];
 
 describe('the registers are data, and every column is asserted', () => {
-  it('registers sixteen absence claims and seven positive witnesses', () => {
+  it('registers sixteen absence claims and eight positive witnesses', () => {
     expect(ABSENCE_CLAIMS.map((r) => r.id)).toEqual([
       'A0',
       'A1',
@@ -637,7 +644,7 @@ describe('the registers are data, and every column is asserted', () => {
     ]);
     // W7 since U1 (plan O1 S4): the completion livelock, whose way in is a
     // positive witness and whose cycle stands per step.
-    expect(WITNESS_CLAIMS.map((r) => r.id)).toEqual(['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']);
+    expect(WITNESS_CLAIMS.map((r) => r.id)).toEqual(['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8']);
     expect(new Set(ALL_ROWS.map((r) => r.id)).size).toBe(ALL_ROWS.length);
   });
 
@@ -737,12 +744,58 @@ describe('the registers are data, and every column is asserted', () => {
       'A7',
       'A8',
       'A9',
+      'A10',
       'A14',
       'W1',
       'W2',
       'W3',
+      'W4',
       'W7',
+      'W8',
     ]);
+  });
+
+  it('every liveness row names the liveness producer, except the two held ones', () => {
+    // The register is the wiring: a row that says "liveness" and ships must name
+    // `livenessRow`, the one function that decides the letters; the two HELD rows
+    // (no producer ships) must name none, so a later lander cannot leave a row
+    // claiming a producer it does not have — or a shipping row with no producer.
+    const liveness = ALL_ROWS.filter((r) => /liveness/.test(r.feature));
+    expect(liveness.map((r) => r.id).sort()).toEqual(['A10', 'A11', 'W4', 'W5', 'W8']);
+    for (const row of liveness) {
+      const held = /HELD/.test(row.feature);
+      expect(row.producedBy, `${row.id} (${held ? 'held' : 'ships'})`).toEqual(
+        held ? null : { file: 'src/semantics/mc/patterns.ts', symbol: 'livenessRow' },
+      );
+    }
+  });
+
+  it('the liveness producer’s order is the one the plan states: refusals, then the cut fence, then the violation', () => {
+    // P10's tripwire. The cut fence must follow the two gate refusals (a refusal
+    // makes no graph claim) and PRECEDE the violation/lasso branches (a violation
+    // reached along a post-stop event edge would be an interpreter-only run). A
+    // source-order assertion is what catches the one mutation no case can reach.
+    const whole = read('src/semantics/mc/patterns.ts');
+    const start = whole.indexOf('\nfunction livenessRow(');
+    const body = start < 0 ? null : [whole.slice(start, whole.indexOf('\n}\n', start) + 3)];
+    expect(body, 'livenessRow not found in patterns.ts').not.toBeNull();
+    const fnSrc = body![0];
+    for (const needed of ['monitorSaturated(', 'graph.cut', 'owedRunOf(']) {
+      expect(fnSrc, `livenessRow no longer reads ${needed}`).toContain(needed);
+    }
+    for (const forbidden of ['chaseStops', 'budgetStops', 'chaseCycles', 'walkIsExact']) {
+      expect(fnSrc, `livenessRow reads ${forbidden}, a second relation or the wrong gate`).not.toContain(forbidden);
+    }
+    // The FENCE, not the first textual mention: `graph.cut.size` is read early to
+    // build the qualification label, so the anchor is the fence loop itself.
+    const refusal = fnSrc.indexOf('if (found.refusal !== null)');
+    const fence = fnSrc.indexOf('for (const k of graph.cut)');
+    const violation = fnSrc.indexOf('if (found.violation !== null)');
+    expect(refusal, 'the found.refusal branch is not found').toBeGreaterThan(-1);
+    expect(fence, 'the cut fence loop is not found').toBeGreaterThan(-1);
+    expect(violation, 'the finite-violation branch is not found').toBeGreaterThan(-1);
+    expect(refusal, 'the gate refusals must precede the cut fence').toBeLessThan(fence);
+    expect(fence, 'the cut fence must precede the violation branch').toBeLessThan(violation);
   });
 
   it('the recovery producer reads `walkIsExact` for BOTH directions, and nothing from the decreasing family or the search', () => {
@@ -924,20 +977,39 @@ describe('the registers are data, and every column is asserted', () => {
       expect(covered, `${row.id} reads \`decreasingOk\` and covers no mechanism its note names`)
         .toBe(true);
     }
-    // EXACTLY ONE ROW USES THAT ESCAPE. A second one arriving without a
-    // sentence beside it is what this assertion is for.
-    expect(escapes).toEqual(['A0']);
+    // EXACTLY THIS ROW SET USES THAT ESCAPE. A row arriving without a
+    // sentence beside it is what this assertion is for: A0 has had it since the
+    // trap list, and A10 joined with the liveness pass (whose note names the
+    // environment mechanism and whose `alsoRequires` names the alphabet, the
+    // cut saturation and the owed-run fence — one conjunct per mechanism the
+    // note names), and W4/W8 with the liveness witnesses' halves (the finite
+    // maximal run excluding a cut terminal, and the lasso requiring the
+    // interpreter's replay). Each covers EVERY mechanism its own note names;
+    // the per-row assertions below say which.
+    expect(escapes).toEqual(['A0', 'A10', 'W4', 'W8']);
   });
 
   it('every existential witness reads the relation half and names no bound', () => {
     const existential = WITNESS_CLAIMS.filter((w) => w.kind === 'existential');
-    expect(existential.map((w) => w.id)).toEqual(['W1', 'W2', 'W5', 'W6', 'W7']);
+    expect(existential.map((w) => w.id)).toEqual(['W1', 'W2', 'W5', 'W6', 'W7', 'W8']);
     for (const w of existential) {
       // A bound can HIDE a witness and can never INVENT one, so a witness row
       // that read the bound family would make a bounded `covered` and this
       // assertion mutually unsatisfiable.
-      expect(w.walkRequires, w.id).toBe('relationIsTheMachines');
       expect(w.perStepAlternative, w.id).toBe(true);
+      if (w.id === 'W8') {
+        // W8 is the liveness lasso: it rides the liveness licence rather than
+        // `relationIsTheMachines`, and pays for it by requiring that the
+        // interpreter replays the run it publishes. That conjunct is what makes
+        // a lasso published over a truncated relation a run the tool can take.
+        expect(w.walkRequires, w.id).toBe('decreasingOk');
+        expect(
+          w.alsoRequires.some((c) => /replayWitness/.test(c) && /replays/.test(c)),
+          `${w.id} reads \`decreasingOk\` without the replay conjunct`,
+        ).toBe(true);
+        continue;
+      }
+      expect(w.walkRequires, w.id).toBe('relationIsTheMachines');
     }
   });
 
@@ -973,8 +1045,23 @@ describe('the registers are data, and every column is asserted', () => {
       // *This cycle has no exit* / *this run has no successor* is an absence
       // wearing a witness's clothes: a bound and an undecided guard both
       // manufacture it, so the per-step alternative does not substitute.
-      expect(w.walkRequires, w.id).toBe('walkIsExact');
+      // W3 reads the whole gate; W4 (the liveness finite-maximal-run half) reads
+      // the liveness licence instead, and pays for it with the two conjuncts
+      // that make a truncated product relation safe to read terminality from.
       expect(w.perStepAlternative, w.id).toBe(false);
+      if (w.id === 'W3') {
+        expect(w.walkRequires, w.id).toBe('walkIsExact');
+        continue;
+      }
+      expect(w.walkRequires, w.id).toBe('decreasingOk');
+      expect(
+        w.alsoRequires.some((c) => /chase budget/.test(c) && /not one the interpreter/.test(c)),
+        `${w.id} reads \`decreasingOk\` without excluding a cut terminal`,
+      ).toBe(true);
+      expect(
+        w.alsoRequires.some((c) => /alphabet/.test(c)),
+        `${w.id} reads \`decreasingOk\` without covering the offered alphabet`,
+      ).toBe(true);
     }
   });
 
