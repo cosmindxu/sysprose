@@ -873,7 +873,7 @@ class Mapper {
 
   private isStateOwner(ownerId: ElementId | null): boolean {
     const c = ownerId != null ? this.model.get(ownerId)?.eClass : undefined;
-    return c === 'StateDefinition' || c === 'StateUsage' || c === 'ExhibitStateUsage';
+    return c === 'StateDefinition' || (c !== undefined && isKindOf(c, 'StateUsage'));
   }
 
   /**

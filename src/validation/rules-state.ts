@@ -14,10 +14,17 @@
 import type { ElementRecord, Model } from '@core/index';
 import { resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
+import { isKindOf } from '../semantics/metaclasses';
 import { namesReadIn } from '../semantics/relations';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 
-const STATE_OWNERS = new Set(['StateDefinition', 'StateUsage']);
+/**
+ * A state owner is a `StateDefinition` or any kind of `StateUsage` — `ExhibitStateUsage` included, since
+ * §8.4.14.4 applies every StateUsage constraint to it, so §7.18.2's at-most-one admits no exception. The
+ * metaclass lattice is the single definition of the set (the mapper's `isStateOwner` reads it the same way).
+ */
+const isStateOwnerClass = (eClass: string): boolean =>
+  isKindOf(eClass, 'StateDefinition') || isKindOf(eClass, 'StateUsage');
 const SUBACTIONS = ['entry', 'do', 'exit'];
 
 function diags(ruleId: string, severity: Severity) {
@@ -42,7 +49,7 @@ export const stateActionDuplicate: ValidationRule = {
     const mk = diags(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const st of model.all()) {
-      if (!STATE_OWNERS.has(st.eClass) || !userEl(st)) continue;
+      if (!userEl(st) || !isStateOwnerClass(st.eClass)) continue;
       for (const kind of SUBACTIONS) {
         const same = model.children(st.id).filter((c) => c.attrs.stateSubaction === kind);
         for (const dup of same.slice(1)) {
