@@ -96,6 +96,25 @@ describe('reading', () => {
     expect(probe.report.diagnostics.map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
     expect(probe.model.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary)).toEqual([]);
     expect(reachReport(probe.model).machines).toEqual([]);
+
+    // A MIXED machine — one readable edge and one transition the mapper refused — is refused WHOLE by the marker the
+    // mapper sets on the element that owned the refused statement: the graph is missing that edge, so an absence claim
+    // over the rest can be false. Measured before the gate: `1 walked to exhaustion`, `2 of 3 state(s) reachable`,
+    // `unreachable P::Dev::m::c`, a deadlock on `b` — the reading this pins away.
+    const mixed = await load(
+      'package P { item def Go; item def Sig; port def Pt { out item s : Sig; } part def Dev { port p : Pt; ' +
+        'state m { entry; then a; state a; state b; state c; transition t1 first a accept Go then b; ' +
+        'transition t2 first b accept Go do send new Sig() via p then c; } } }',
+    );
+    const walked = reachReport(mixed.model);
+    expect(walked.machines.length).toBe(1);
+    expect(walked.machines[0].exhaustive).toBe(false);
+    expect(walked.machines[0].states.unreachable).toEqual([]);
+    expect(walked.machines[0].transitions.dead).toEqual([]);
+    const notExplored = walked.diagnostics.filter((d) => d.code === 'verification/behaviour-unsupported-construct');
+    expect(notExplored).toHaveLength(1);
+    expect(notExplored[0].message).toMatch(/refused at load/);
+    expect(runStateMachine(mixed.model, walked.machines[0].machine.id, []).unopened).toMatch(/refused at load/);
   });
 });
 

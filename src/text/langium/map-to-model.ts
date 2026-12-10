@@ -853,9 +853,9 @@ class Mapper {
 
   /**
    * Record on the element that owns a refused step that its machine's graph is missing an edge
-   * (`attrs.stateFormRefused` = the code). The engines read the marker before a run and a walk (SysML v2 §7.18.3:
-   * a refused transition is absent, so the graph is not the one written); the serializer names the attributes it
-   * emits, so the saved text does not move.
+   * (`attrs.stateFormRefused` = the code), for the pre-run gate both engines read before a run and a walk. The gate
+   * itself lands in F4, so at F3 the marker is written only (SysML v2 §7.18.3: a refused transition is absent, so the
+   * graph is not the one written); the serializer names the attributes it emits, so the saved text does not move.
    */
   private markRefusedStep(ownerId: ElementId | null, code: string): void {
     if (ownerId !== null) this.model.setAttrs(ownerId, { stateFormRefused: code });
@@ -2502,10 +2502,13 @@ class Mapper {
   private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null): void {
     if (node.kind === 'accept' && (node.delay || node.guard || node.effect || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
       // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
-      // kind this tool does not read, so it earns the same code; a `do send` effect keeps its own refusal first.
-      const kind = node.isSend ? undefined : this.plainTriggerKind(node);
-      if (kind !== undefined) { this.refuseTriggerKind(node, kind); return; }
-      this.refuseStateForm(node, `\`accept ${node.name ?? ''}\` with a delay, a guard or an effect outside a state body`);
+      // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
+      // effect is refused on its own too, as the long form refuses its accepter and its send-effect clause: both codes.
+      const kind = this.plainTriggerKind(node);
+      if (kind !== undefined) this.refuseTriggerKind(node, kind);
+      if (kind === undefined || node.isSend) {
+        this.refuseStateForm(node, `\`accept ${node.name ?? ''}\` with a delay, a guard or an effect outside a state body`);
+      }
       return;
     }
     if (node.kind === 'accept' && node.succession === undefined && this.isStateOwner(ownerId)) {
@@ -2846,7 +2849,7 @@ class Mapper {
     if (refusedAccept) {
       // I1 — a refused accepter is refused WHOLE: returning before the TransitionUsage is created is what stops the
       // walk reading `accept at …` / `accept when …` as an untriggered completion edge. The marker on the owner records
-      // the edge the machine's graph is missing (the engines read it; SysML v2 §7.18.3).
+      // the edge the machine's graph is missing; both engines read it at the F4 pre-run gate (SysML v2 §7.18.3).
       this.markRefusedStep(ownerId, refusedAcceptCode!);
       return;
     }

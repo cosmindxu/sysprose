@@ -1631,6 +1631,25 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
   seedStore(model, machine, store);
   const scope = regionScope(model, machineId);
   const name = (id: ElementId): string => `\`${model.qualifiedName(id) || id}\``;
+  // A step the mapper refused is NOT in the graph, so a walk of what is left is a walk of a machine the writer did not
+  // write: an edge is missing, and every absence claim over the rest (unreachable, dead, deadlock) can be false — the
+  // measured mixed machine read `unreachable c` about a state its refused transition enters. The mapper records the
+  // code on the element that owned the refused statement (`attrs.stateFormRefused`, `map-to-model.ts`), and the machine
+  // root or any element of its region carrying one refuses the whole machine here, before either engine starts. Read
+  // over the region's NODES (`view.nodes`, the boundary at a nested `state def` drawn once), so a nested machine's
+  // marker cannot over-refuse its parent.
+  const refusedStep = strAttr(machine, 'stateFormRefused');
+  if (refusedStep !== undefined) {
+    return `${name(machineId)} holds a transition statement that was refused at load (${refusedStep}), so the machine's graph is missing an edge`;
+  }
+  for (const id of view.nodes) {
+    if (id === machineId) continue;
+    const el = model.get(id);
+    const code = el === undefined ? undefined : strAttr(el, 'stateFormRefused');
+    if (code !== undefined) {
+      return `${name(id)} holds a transition statement that was refused at load (${code}), so the machine's graph is missing an edge`;
+    }
+  }
   for (const el of [machine, ...view.descendants]) {
     if (el.id !== machineId && el.eClass === 'TransitionUsage') {
       const effect = strAttr(el, 'effect');

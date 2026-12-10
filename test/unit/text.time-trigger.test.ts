@@ -98,6 +98,29 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
     );
     expect(reachReport(only.model!).machines).toEqual([]);
 
+    // A MIXED machine — one readable edge and one refused `accept at`/`accept when` transition — is refused WHOLE by
+    // the marker the mapper sets: the graph is missing the refused edge, so an absence claim over the rest can be
+    // false. Measured before the gate: `1 walked to exhaustion`, `2 of 3 state(s) reachable`, `unreachable P::M::c`,
+    // a deadlock on `b`. Together with the only-transition shape above, the two readings are distinguished here.
+    for (const [accepter, kind] of [
+      ['accept at 10[s]', 'at'],
+      ['accept when flag', 'when'],
+    ] as const) {
+      const mixed = await load(
+        'package P { item def Go; attribute flag : Boolean = false; state def M { entry; then a; state a; state b; ' +
+          `state c; transition t1 first a accept Go then b; transition t2 first b ${accepter} then c; } }`,
+      );
+      const walked = reachReport(mixed.model!);
+      expect(walked.machines.length, kind).toBe(1);
+      expect(walked.machines[0].exhaustive, kind).toBe(false);
+      expect(walked.machines[0].states.unreachable, kind).toEqual([]);
+      expect(walked.machines[0].transitions.dead, kind).toEqual([]);
+      const notExplored = walked.diagnostics.filter((d) => d.code === 'verification/behaviour-unsupported-construct');
+      expect(notExplored, kind).toHaveLength(1);
+      expect(notExplored[0].message, kind).toMatch(/refused at load/);
+      expect(runStateMachine(mixed.model!, walked.machines[0].machine.id, []).unopened, kind).toMatch(/refused at load/);
+    }
+
     // The committed probe: the two trigger kinds, at 7:31 and 8:31, and no parse error.
     const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-at-when.sysml'), 'utf8'));
     expect(probe.report.diagnostics.map((d) => d.code)).toEqual([
