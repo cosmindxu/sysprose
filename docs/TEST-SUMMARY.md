@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6573 total — 6573 passed, 0 failed, 0 skipped
+- **Tests:** 6584 total — 6584 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -36,7 +36,7 @@
 | test/integration/pipeline.validate.test.ts | 6 | 0 | 0 |
 | test/integration/semantics-exec.integration.test.ts | 9 | 0 | 0 |
 | test/integration/semantics.pipeline.test.ts | 9 | 0 | 0 |
-| test/integration/smt-z3.integration.test.ts | 49 | 0 | 0 |
+| test/integration/smt-z3.integration.test.ts | 50 | 0 | 0 |
 | test/integration/uav-example.test.ts | 15 | 0 | 0 |
 | test/integration/units.integration.test.ts | 14 | 0 | 0 |
 | test/integration/verification.differential.test.ts | 232 | 0 | 0 |
@@ -131,8 +131,8 @@
 | test/unit/semantics.mc.parallel-orders.test.ts | 8 | 0 | 0 |
 | test/unit/semantics.mc.parallel-witness.test.ts | 16 | 0 | 0 |
 | test/unit/semantics.mc.parallel.test.ts | 19 | 0 | 0 |
-| test/unit/semantics.mc.patterns.test.ts | 104 | 0 | 0 |
-| test/unit/semantics.mc.publishable.test.ts | 47 | 0 | 0 |
+| test/unit/semantics.mc.patterns.test.ts | 112 | 0 | 0 |
+| test/unit/semantics.mc.publishable.test.ts | 49 | 0 | 0 |
 | test/unit/semantics.mc.quoted-atom.test.ts | 1 | 0 | 0 |
 | test/unit/semantics.mc.reach.test.ts | 155 | 0 | 0 |
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
