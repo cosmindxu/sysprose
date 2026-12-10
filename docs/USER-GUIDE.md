@@ -4639,7 +4639,7 @@ $ npm run sysprose -- check-behaviour examples/uav-isr.sysml --element FlightMod
     --pattern 'pattern=absence, scope=globally, p=state failsafe'
 examples/uav-isr.sysml: UAVSurveillanceSystem::FlightModes — 1 property: 0 pass, 1 fail, 0 vacuous, 0 inconclusive, 0 covered, 0 not covered
   a pass is a claim about every configuration this walk reached, under the bounds printed beside it, and about nothing outside them; a covered is a claim that ONE run this walk saw reaches the situation named, and not covered that none it saw whole does: pass, fail, vacuous, inconclusive, covered, not covered are the six words this command reaches
-  liveness (`existence`, `response`) is NOT decided here: a bad-prefix search finds no bad prefix for either, so both report inconclusive
+  liveness (`existence`, `response`) is decided over the product of the configuration graph and a scope monitor, by a lasso search under no fairness and a live environment (a run goes on while anything is enabled); a pass also needs every state the interpreter’s chase budget cut to carry a monitor state no continuation can violate, a fail a run the interpreter takes, and a `before`/`between` run that stays open owing forever, or a row the budget would make vacuous, is left undecided; over any other walk they report inconclusive
   FAIL         `state failsafe` never holds, over the whole run
     from --pattern
     fail — witness trace of 3 step(s) …
@@ -4859,8 +4859,8 @@ is a decided *no*, not an unopened antecedent.
 | `precedence` | safety | S holds before P ever does | yes |
 | `cover` | **guarantee** | P holds on some run | yes — `covered` with a witness, or `not covered` (exit 2; exit 1 under `--cover-required`) |
 | `recovery` | **branching** | P is reachable from every reachable configuration | yes — `recoverable`, or `not recoverable` naming the configurations that cannot (exit 1); withheld unless the walk's relation is the machine's, or every dwell is literal, non-completion and the only one enabled at its configuration; and `recoverable` withheld where the chase budget stops a run away from P; `state`/`node` atoms and `globally` only |
-| `existence` | **liveness** | P holds at some point | **no** |
-| `response` | **liveness** | every P is followed by an S | **no** |
+| `existence` | **liveness** | P holds at some point | yes — `pass`, or `fail` with a lasso or a finite maximal run, or `inconclusive` naming the limit |
+| `response` | **liveness** | every P is followed by an S | yes — the same three answers |
 
 A safety property is broken by a finite run, so a search for one either finds it
 or, having seen the whole graph, has not. A **guarantee** — `cover` is
@@ -4872,12 +4872,18 @@ than a requirement it violates, which is why it has two words of its own and why
 `AG EF p` — is not a property of any run, so the search decides nothing about
 it; it is answered by reverse reachability over the same walk, in both
 directions, and only over a walk whose relation is the machine's. A **liveness** property is broken only
-by an infinite run that never delivers what it promised, and a bad-prefix search
-finds no bad prefix for one on *any* graph. Reporting "nothing found, so it
-holds" would print this command's strongest verdict for exactly the two
-properties it cannot decide, so both come back `inconclusive: liveness not
-checked in-process` — until a lasso search lands and a fairness assumption is
-named.
+by an infinite run that never delivers what it promised, so it is decided by a
+lasso search over the product of the configuration graph and a scope monitor,
+under no fairness and a live environment (a run goes on while anything is
+enabled): a `pass` says no cycle and no stuck configuration owes it, a `fail`
+names the lasso or the finite maximal run that refutes it, and a `fail` is
+published only where the interpreter replays that run. A `pass` asks more of the
+graph than a safety verdict does — every trigger the machine names was offered,
+every state the interpreter's chase budget cut carries a monitor no continuation
+can violate, and a `before`/`between` scope carries no owed cycle — and where
+one of those does not hold the row is `inconclusive`, naming it. The sentence
+the command prints under its head is the rule itself (`LIVENESS_REMIT` in the
+source), so the text and the verdicts cannot drift apart.
 
 `bounded-existence` counts **occurrences**, not configurations. `state Outer`
 holds at every observation from the moment the machine enters `Outer` until it
@@ -4937,7 +4943,7 @@ written with `about`, including inside its own target, is refused
 | **covered** | a `cover` witnessed by a run, printed step by step — still covered under a bound, for the same reason; re-worded to *a run this WALK admits* where the run crossed a dwell or an undecided guard | 0 |
 | **not covered** | a `cover` no explored run witnessed, over a graph the walk saw **whole**: a decided absence and a missing behaviour, not a violated requirement (`verification/not-covered`, info) | **2** — or 1 under `--cover-required`, which adds `verification/cover-required` and changes no word |
 | **vacuous** | the property's antecedent never holds, over a graph the walk saw **whole**: a scope no run opens, or a `precedence` whose P never happens | **2** |
-| **inconclusive** | a bound hit — including one that stopped the walk before the antecedent, which is *not* a vacuity — a guard the walk could not evaluate, a construct the explorer refuses (parallel regions, history), a liveness pattern, a property that could not be read, an atom that names nothing, or a witness the interpreter does not take (`verification/witness-not-replayed`, below) | **2** |
+| **inconclusive** | a bound hit — including one that stopped the walk before the antecedent, which is *not* a vacuity — a guard the walk could not evaluate, a construct the explorer refuses (parallel regions, history), a liveness row whose stated limit holds (an unsaturated cut state, an owed `before`/`between` run, a row the budget would make vacuous), a property that could not be read, an atom that names nothing, or a witness the interpreter does not take (`verification/witness-not-replayed`, below) | **2** |
 
 **A bound can hide a violation and can never invent one**, which is why those
 rows are not symmetric — and why `covered` sits with `fail` on the witness side
@@ -6251,7 +6257,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A missing solver is red, not green** | `--engine auto` and `--engine smt` with no solver report `verification/tool-absent` on every obligation and exit **2**. `--allow-inconclusive` reaches `verification/timeout` and `verification/unsupported-construct` only — never tool-absence, never a design admitted, never a vacuity, never a refutation. |
 | **`proved` is a solver's word, not a kernel's** | z3 is trusted as a solver. Nothing here is checked in a proof kernel, and the phrase "kernel-checked" is reserved for an imported result whose axiom set was parsed. |
 | **A cross-check is planned, not built** | There is no `export` command and no `--cross-check` flag: the plan for them is in [`04-formal-verification-plan.md`](04-formal-verification-plan.md). Measured on this machine: `z3` 5.0.0 is on `PATH` and `cvc5` is not, so the cross-check as planned would run the z3 binary against the z3 WASM build (`z3-solver` 5.3.1, engine 5.3.1.0). That would catch an export defect; it would not be two engines agreeing. `--cross-check cvc5` is planned to report `inconclusive: cvc5 not installed` with the command to run, and a disagreement to be always inconclusive with both verdicts named — the tool never picks a winner. |
-| **No liveness, and no reactive-synthesis question either** | `existence` and `response` come back inconclusive until a lasso search lands and a fairness assumption is named. `consistency` decides whether static contracts can hold at once, which is a different question from whether a reactive component could be built to meet them — a question this tool does not ask and whose word it never prints. Two words are reserved outright, and a guard in the test suite keeps both out of the source and the documents. |
+| **Liveness under stated limits, and no reactive-synthesis question either** | `existence` and `response` are decided by a lasso search under no fairness and a live environment; what stays `inconclusive` is named in the row itself (a state the chase budget cut whose monitor a continuation could violate, an owed `before`/`between` run, a trigger-bearing completion livelock), and fair-SCC is held. `consistency` decides whether static contracts can hold at once, which is a different question from whether a reactive component could be built to meet them — a question this tool does not ask and whose word it never prints. Two words are reserved outright, and a guard in the test suite keeps both out of the source and the documents. |
 | **No domain axioms from a quantity kind** | Typing a feature `ISQ::PowerValue` tells this tool nothing about its sign. A freed feature bounded on one side only is `verification/free-variable-unbounded`, never a refutation — otherwise `cruisePower = -1 W` reads as a counterexample and the arithmetic check confirms it. |
 | **A narrow encodable fragment** | Only single-valued scalar features with ScalarValues typing are encoded. Multiplicity > 1, strings, `null`, `%` and variable exponents are `verification/unsupported-construct` — inconclusive, with the construct named. A name that resolves to nothing and an enum comparison (`c == Color::red`, which the expression reader does not take) are `verification/not-evaluable`, a defect in the relation that `--allow-inconclusive` does not forgive. Ordering on °C is encoded in kelvin; arithmetic on °C is refused, exactly as the numeric surface refuses it. <!-- BEGIN GENERATED constraint-classes:user-guide (scripts/gen-constraint-classes.ts; npm run classes) --> The rows this tool sorts, encoded or refused, fall into **25 constraint classes** with a computed maturity level each (shape, modifier, reading, fence): a label only, which moves no verdict and which no command prints yet — see [`CONSTRAINT-CLASSES.md`](CONSTRAINT-CLASSES.md).<!-- END GENERATED constraint-classes:user-guide --> |
 | **A bounded behaviour walk** | The in-process engine decides the finite abstraction it exhaustively explored, and says so: a `pass` needs the whole configuration graph, a `fail` does not. There is no event pool and no deferred events, completion chasing stops at 64, and `after(n)` is a discrete clock, not dense time. |

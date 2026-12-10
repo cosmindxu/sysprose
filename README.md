@@ -60,7 +60,7 @@ and in [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md).
 | When a pattern fails, does every run violate it, or only some? | `check-behaviour` | strongly connected components of the walk | available |
 | Can the design ever reach a situation I name? | `check-behaviour`, pattern `cover` | the same search, answered `covered` with an example run | available |
 | From anywhere it can get to, can it still get back to a state I name? | `check-behaviour`, pattern `recovery` | reverse reachability over the walk | available |
-| Does something eventually happen (`existence`, `response`), under fairness assumptions? | `check-behaviour` | not decided: reported as inconclusive, with the reason | **not yet** |
+| Does something eventually happen (`existence`, `response`)? | `check-behaviour` | lasso search over the product of the graph and a scope monitor, under no fairness and a live environment; a pass names the limits it stands on (cut states saturated, no owed `before`/`between` run), a fail is a run the interpreter replays; fair-SCC stays held | available |
 | Does a child definition refine its parent's contract? | none (planned as `refine --via specialize`) | none | **not yet** |
 | Does one state machine refine another? | none | none | **not yet** |
 | Which failures injected into a state machine break a requirement? | `fault-tree` | reports what such an analysis would need, and injects nothing | **not yet** |
