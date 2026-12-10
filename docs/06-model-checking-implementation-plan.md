@@ -2831,10 +2831,12 @@ wave 2.
   different run set, so the search now records the product states at which the
   budget cut the run (`LiveGraph.cut`, `patterns.ts`): the keyed chase stop,
   and an unkeyed step past the budget marked BEFORE the `seen` test — the
-  closing step of a completion ring used to elude both the mark and the budget
-  gate, so the lasso published "nothing is enabled there" about a node with an
-  enabled completion (`61+4 ring`, `existence Z`, `maxCompletion 64`: was
-  `fail` stutter, now `inconclusive`). A cut is harmless exactly when no
+  closing step of a completion ring used to elude the budget gate because the
+  `seen` test ran first and the dropped step left no mark at all; the mark is
+  placed before `seen`, so that step cannot be dropped unseen, and the lasso no
+  longer publishes "nothing is enabled there" about a node with an enabled
+  completion (`61+4 ring`, `existence Z`, `maxCompletion 64`: was `fail`
+  stutter, now `inconclusive`). A cut is harmless exactly when no
   continuation can still break the property from the monitor state there
   (`monitorSaturated`, an O(1) cell the state's pattern and scope decide):
   `existence` `globally`/`before` need `!pending`, `existence after` needs

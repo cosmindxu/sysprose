@@ -131,6 +131,25 @@ function completionChain(n: number): { model: Model; machineId: ElementId } {
 }
 
 /**
+ * 61 completion states, then a four-state ring back to `s60`, plus an unreachable `Z`: the ring's closing
+ * step is the 65th completion step, one past the budget, and its target key is one the search already
+ * admitted, so the unkeyed walk drops it after the `seen` test and takes no step at `c4`.
+ */
+function completionRing(): { model: Model; machineId: ElementId } {
+  const m = new Model();
+  const f = new ModelFactory(m);
+  const sm = f.stateDef('Deep');
+  const states = Array.from({ length: 61 }, (_, i) => f.state(`s${i}`, sm.id));
+  for (let i = 0; i + 1 < 61; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
+  const cycle = Array.from({ length: 4 }, (_, i) => f.state(`c${i + 1}`, sm.id));
+  f.transition(states[60].id, cycle[0].id, { ownerId: sm.id });
+  for (let i = 0; i + 1 < 4; i++) f.transition(cycle[i].id, cycle[i + 1].id, { ownerId: sm.id });
+  f.transition(cycle[3].id, states[60].id, { ownerId: sm.id });
+  f.state('Z', sm.id);
+  return { model: m, machineId: sm.id };
+}
+
+/**
  * `A ⇄ B` on `e`, plus `A → C → D`: the loop keeps a `before`/`between` scope open with the property
  * still owed and never closes it, so the run owes forever without a finite close to violate the scope.
  */
@@ -499,7 +518,10 @@ describe('the three sentences this engine refuses to produce', () => {
     // any graph, so "found nothing" must never become the strongest verdict. The
     // lasso search decides it ONLY over a graph the walk saw whole; here the
     // walk is cut at two configurations, so both stay inconclusive, under the
-    // behaviour lane's own code, with no flag that lowers them.
+    // behaviour lane's own code, with no flag that lowers them. A whole walk is
+    // still not enough by itself: over it the fence layer also refuses a cut
+    // state a continuation can still violate, a `before`/`between` run that owes
+    // forever, and a row the cut would make vacuous (U1–U6).
     const { model, machineId } = buildChain();
     for (const pattern of PATTERNS.filter((p) => p.kind === 'liveness')) {
       const v = checkProperty(
@@ -3231,17 +3253,8 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
     // AFTER the `seen` test, so the step was dropped without a mark: the search read `c4` as a node with
     // nothing enabled and printed "nothing is enabled there" — false, because `c4 → s60` is an enabled
     // completion step the interpreter's chase budget (not the machine) leaves untaken.
-    const m = new Model();
-    const f = new ModelFactory(m);
-    const sm = f.stateDef('Deep');
-    const states = Array.from({ length: 61 }, (_, i) => f.state(`s${i}`, sm.id));
-    for (let i = 0; i + 1 < 61; i++) f.transition(states[i].id, states[i + 1].id, { ownerId: sm.id });
-    const cycle = Array.from({ length: 4 }, (_, i) => f.state(`c${i + 1}`, sm.id));
-    f.transition(states[60].id, cycle[0].id, { ownerId: sm.id });
-    for (let i = 0; i + 1 < 4; i++) f.transition(cycle[i].id, cycle[i + 1].id, { ownerId: sm.id });
-    f.transition(cycle[3].id, states[60].id, { ownerId: sm.id });
-    f.state('Z', sm.id);
-    const v = checkProperty(m, sm.id, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }), {
+    const ring = completionRing();
+    const v = checkProperty(ring.model, ring.machineId, prop({ pattern: 'existence', scope: 'globally', p: 'state Z' }), {
       maxCompletion: 64,
     });
     expect(v.claim).toBe('inconclusive');
@@ -3388,9 +3401,10 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
   });
 
   it('a decided letter at k is not contradicted at a larger k (U7)', () => {
-    // The budget monotonicity I9 states, over the machines U1–U6 use: a `pass` at `k` is a `pass` at every
-    // larger `k`; a `fail` at `k` is a `fail` or a refusal; and no larger budget turns a decided letter
-    // into its opposite. (A smaller budget MAY turn a decided row into a refusal — that is the allowed direction.)
+    // The budget monotonicity I9 states, over the machines U1–U6 use (including U2's 61+4 ring and U4's
+    // branched-after boundary): a `pass` at `k` is a `pass` at every larger `k`; a `fail` at `k` is a `fail`
+    // or a refusal; and no larger budget turns a decided letter into its opposite. (A smaller budget MAY
+    // turn a decided row into a refusal — that is the allowed direction.)
     const cases: Array<{ name: string; model: Model; machineId: ElementId; fields: Partial<PropertyText> & { pattern: string; scope: string } }> = [];
     const seventy = completionChain(70);
     for (const fields of [
@@ -3424,6 +3438,21 @@ describe('liveness: `existence` and `response` over a graph the walk saw whole (
       const chain = completionChain(n);
       cases.push({ name: `${n} ${fields.pattern}`, model: chain.model, machineId: chain.machineId, fields });
     }
+    const ring = completionRing();
+    for (const fields of [
+      { pattern: 'existence', scope: 'globally', p: 'state Z' },
+      { pattern: 'existence', scope: 'globally', p: 'state c4' },
+      { pattern: 'response', scope: 'globally', p: 'state s60', s: 'state s61' },
+    ] as Array<Partial<PropertyText> & { pattern: string; scope: string }>) {
+      cases.push({ name: `61+4 ${fields.pattern}/${fields.scope}`, model: ring.model, machineId: ring.machineId, fields });
+    }
+    const branched = branchedAfterMachine();
+    cases.push({
+      name: 'branched existence/after',
+      model: branched.model,
+      machineId: branched.machineId,
+      fields: { pattern: 'existence', scope: 'after', q: 'state q', p: 'state q' },
+    });
     const { model: loop, machineId: loopId } = owedLoopMachine();
     for (const fields of [
       { pattern: 'existence', scope: 'between', q: 'state A', p: 'state C', r: 'state D' },

@@ -1624,7 +1624,7 @@ export const LIVENESS_FAIRNESS =
  * stated once, because the cut refusal and every decided row on a cut graph name the same boundary.
  */
 export const LIVENESS_CUT_SENTENCE =
-  'the interpreter’s chase budget cuts the product search’s run relation: a completion step is due at a cut state and the interpreter does not take it, while the specification’s run goes on past it';
+  'The interpreter’s chase budget cuts the product search’s run relation: a completion step is due at a cut state and the interpreter does not take it, while the specification’s run goes on past it';
 
 /** One edge of the product graph a liveness search collects. */
 interface LiveEdge {
@@ -1867,6 +1867,9 @@ function owedRunOf(g: LiveGraph): LassoFound | null {
  * while owed) and says nothing about a run that never closes, so `lassoOf` is `null` there. That is
  * exactly why `livenessRow` reads the graph through {@link owedRunOf} as well: a `before`/`between`
  * run that owes forever is invisible to this function but visible to the pass sentence it would refute.
+ *
+ * RETAINED SPLIT, not called: `livenessRow` derives this value inline from its single {@link owedRunOf}
+ * pass, so nothing calls this wrapper — it stays the alternate fence the P12 checkpoint mutates in.
  */
 function lassoOf(p: ResolvedProperty, g: LiveGraph): LassoFound | null {
   const scope = p.scope.name;
