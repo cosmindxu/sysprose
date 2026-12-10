@@ -6632,9 +6632,9 @@
   "open_raw": 76,
   "open": 76,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 32,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
    "HELD": 2
   },
   "new": 0,
@@ -6654,5 +6654,133 @@
   },
   "cum_new": 359,
   "cum_closed": 283
+ },
+ {
+  "idx": 208,
+  "sha": "96e76d9",
+  "when": "2026-12-08T15:54:09+01:00",
+  "day": "2026-12-08",
+  "subject": "Fix the unique-expr follow-up wave: import visibility under the library, default value lists, value-count cost",
+  "open_raw": 77,
+  "open": 77,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 360,
+  "cum_closed": 283
+ },
+ {
+  "idx": 209,
+  "sha": "31bafe7",
+  "when": "2026-12-10T08:07:46+01:00",
+  "day": "2026-12-10",
+  "subject": "fence z3's init with a budget: the CI hang is a start that never settles, and one gate test measured the machine",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 360,
+  "cum_closed": 284
+ },
+ {
+  "idx": 210,
+  "sha": "929c910",
+  "when": "2026-12-10T14:32:20+01:00",
+  "day": "2026-12-10",
+  "subject": "merge sm-live: liveness is decided by a lasso search over the product graph under stated limits \u2014 the pass names the cut states it fenced, a",
+  "open_raw": 76,
+  "open": 76,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 39,
+   "POLISH": 29,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 361,
+  "cum_closed": 285
+ },
+ {
+  "idx": 211,
+  "sha": "c109c40",
+  "when": "2026-12-10T15:19:56+01:00",
+  "day": "2026-12-10",
+  "subject": "TODO: the liveness entry states what sm-live shipped (S2 lifted the coarse refusal; the UAV row reads fail), and no longer says 'livelock' i",
+  "open_raw": 75,
+  "open": 75,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 41,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 361,
+  "cum_closed": 286
  }
 ]
