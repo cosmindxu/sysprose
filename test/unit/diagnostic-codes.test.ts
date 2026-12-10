@@ -36,6 +36,21 @@ describe('diagnostic-code catalogue', () => {
       missing,
       `codes missing from docs/DIAGNOSTIC-CODES.md — run \`npm run codes\`:\n${missing.join('\n')}`,
     ).toEqual([]);
+    // A code's section is a render of these two fields, not a second copy of
+    // them: a `when`/`hint` reworded here and not regenerated would leave the
+    // document telling an agent something the tool no longer says. Split on the
+    // `### ` heading and key each section by the code in that heading.
+    const sections = new Map(
+      DOC.split(/^### /m)
+        .slice(1)
+        .map((s) => [s.slice(1, s.indexOf('`', 1)), s.slice(s.indexOf('`', 1) + 1)]),
+    );
+    for (const c of DIAGNOSTIC_CODES) {
+      const body = sections.get(c.code);
+      expect(body, `${c.code} has no section in docs/DIAGNOSTIC-CODES.md — run \`npm run codes\``).toBeDefined();
+      expect(body, `${c.code}'s "when" is not in the document verbatim — run \`npm run codes\``).toContain(c.when);
+      expect(body, `${c.code}'s hint is not in the document verbatim — run \`npm run codes\``).toContain(c.hint);
+    }
   });
 
   it('defines every code it documents', () => {

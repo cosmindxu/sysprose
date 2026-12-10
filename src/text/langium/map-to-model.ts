@@ -2711,7 +2711,7 @@ class Mapper {
           else {
             const code = 'mapper/accept-delay-unread';
             this.diagnostics.push({
-              message: `Unexpected expression after 'accept ${c.payload}': a time trigger is written \`accept after <duration>\`.`,
+              message: `Unexpected expression after 'accept ${c.payload}': a payload name and a duration written together select neither an event nor the relative time trigger \`accept after <duration>\` (SysML v2 §7.17.8).`,
               ...posOf(c),
               severity: 'error',
               source: 'mapper',
