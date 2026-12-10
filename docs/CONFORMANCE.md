@@ -1174,19 +1174,35 @@ somewhere that does not hold `p`; it reads `state` and `node` atoms only,
 through the same selection `absence` reads them with, and refuses the other
 three kinds rather than earning a refutation from an empty target set. Two — `existence`, `response` — are liveness,
 and a bad-prefix search finds no bad prefix for either on any graph; both are
-decided by a lasso search over a graph the walk saw whole, under no fairness and
-a live environment (a run goes on while anything is enabled), and report
+decided by a lasso search over the product of the configuration graph and a
+scope monitor, over a graph the walk saw whole and under no fairness and a live
+environment (a run goes on while anything is enabled), and report
 `inconclusive: liveness not checked in-process` over any other walk. A `pass` is emitted only when the walk saw the
 graph **whole**: the four conditions §3.8 states, computed from
 `exploreMachine`'s walk, **and** the fifth this tool added afterwards — every
-guard the walk consulted decided something. A bound hit, a parallel machine or a parallel state of a shape not performed (more than 4 coupled regions) or a history
+guard the walk consulted decided something. Being whole is necessary and not
+sufficient for a liveness row, because the product relation it searches is the
+**interpreter's** and the 64-step completion-chase budget cuts it: every product
+state the budget cut must carry a monitor state no continuation can violate (a
+completion step is due there and the interpreter does not take it, while the
+specification's run goes on past it), a `before`/`between` run that stays open
+owing forever is refused, and a row the cut would make `vacuous` is refused. With
+those fences the **trigger-less completion livelock** — `standby ⇄ manual`, the
+UAV `FlightModes`, a completion ring or 3-ring — is decided in both directions,
+by a lasso the interpreter takes (replayed at the user's `maxCompletion`); a
+trigger-bearing completion livelock whose keyed walk the budget can stop, and an
+owed existence cut, stay `inconclusive`. A bound hit, a parallel machine or a parallel state of a shape not performed (more than 4 coupled regions) or a history
 machine, a guard the walk could not evaluate, an unreadable property, an atom
 that names nothing, a witness the interpreter does not take
 (`verification/witness-not-replayed`) or a `recovery` withheld because the
 chase budget stops a run somewhere that does not hold `p` is `inconclusive` ⇒
 exit 2. A **fail** does not need
 exhaustion, and the asymmetry is deliberate: a bound can hide a violation and
-can never invent one.
+can never invent one. *For liveness that sentence is false and is not used: a
+liveness `fail` is a run of the whole product relation, so it is published only
+over a walk seen whole and only where the cut fence admits every state the
+budget cut — an owed cut state can hide the run the interpreter does not take,
+and a `fail` drawn from one would be a run no run takes.*
 
 **`cover` has two words of its own, and neither is one of the four above.** A
 witness is `covered`: it stands on a partial walk exactly as a `fail` does,

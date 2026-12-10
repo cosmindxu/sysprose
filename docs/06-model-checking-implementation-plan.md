@@ -396,8 +396,8 @@ The `Polarity` column below carries the enumerated value in bold and the note af
 | A7 | **`recoverable`**, and the cannot-reach count | 2b | **`increasing`** | **`walkIsExact`** | — | `inconclusive`, naming the failed clause |
 | A8 | **`guaranteed` — every run violates** | R | **`mixed`** — *decreasing in edges, but a quantification over the run set, which the cooperative environment changes* | **`walkIsExact`** — a deliberate strengthening; its own §3.R restriction 2 already required an empty alphabet, and the gate is that clause plus the rest | — | `potential` or `not-decided` |
 | A9 | **`current within this proof's scope`** | 3b | **`not-a-walk`** — *a set of global solver facts* | `null` | core digest ∧ footprint membership ∧ axiom-set digest ∧ **premise-row digest**, all four unmoved | `stale`, or the two-tier sentence |
-| A10 | **`holds on every maximal run`** | 5a | **`mixed`** — *decreasing in edges, but a quantification over the run set* | **`walkIsExact`** | `acyclic === true` — a property of the *shape* of the retained relation, not of its exactness, which is why it sits here and not in the gate | today's refusal, verbatim |
-| A11 | **`no fair cycle`, and no finite maximal run avoids `p`** | 5b | **`increasing`** | **`walkIsExact`** | the fair-continuation condition ∧ **both run classes checked** (R3-12: a cyclic graph still admits finite maximal runs, and §3.5a's own profile admits them) | `inconclusive` |
+| A10 | **`holds on every maximal run`** | 5a | **`mixed`** — *decreasing in edges, but a quantification over the run set* | **`decreasingOk`** (the liveness licence, §8.18) | every trigger offered (`alphabetOffered`) ∧ every chase-budget cut state carries a monitor no continuation can violate (`monitorSaturated`) ∧ for a `before`/`between` scope no owed cycle and no owed sink (`owedRunOf`) — **shipped by `livenessRow` in the liveness wave** | `inconclusive`, naming the condition |
+| A11 | **`no fair cycle`, and no finite maximal run avoids `p`** | 5b | **`increasing`** | **`walkIsExact`** | the fair-continuation condition ∧ **both run classes checked** (R3-12: a cyclic graph still reads `inconclusive`) | **HELD** — no producer ships (§8.18 names fair-SCC as the next feature) |
 | A12 | **`no simulation relation exists`** | 6 | **`increasing`** — *an extra edge in the child makes the search fail more easily* | **`walkIsExact`** | the gate is evaluated on **both** walks, child and parent, and both must hold | `inconclusive` |
 | A13 | **`no cut set up to order N`**, and the cut sets it publishes | 8 | **`mixed`** — *`no cut set` decreasing, each published cut set increasing* | **`walkIsExact`** | evaluated on **every injected walk** ∧ every order-≤N query decided | `inconclusive`, never `no cut set`, and no cut set is published bare |
 | A14 | `no cut set` (contract lane) | ships today | **`not-a-walk`** | `null` | baseline non-vacuous ∧ every check decided | `inconclusive: contract set vacuous` |
@@ -426,9 +426,10 @@ The `Polarity` column below carries the enumerated value in bold and the note af
 | W1 | the `covered` witness trace | 1 | **existential** | **`relationIsTheMachines`**, or the **per-step disjunction** below in its place | — | `found.violation !== null` | the **walk-admits re-wording** (§3.1), never suppression — a bound can hide a witness and can never invent one |
 | W2 | a trap's `entry` path | 2a | **existential** | `relationIsTheMachines`, or the per-step disjunction | **A6** | — | the row is already suppressed with A6; this clause is what stops a per-claim relaxation of the gate being made silently (§3.2a) |
 | W3 | **`potential` — the named avoiding cycle or full-relation sink** | R | **maximality** | **`walkIsExact`** — both halves, and the per-step disjunction does **not** substitute: the claim is that the cycle or sink has no exit, and a missing edge is exactly what invents one (§3.R's sink-scoping rule) | — | memoryless monitor ∧ configuration-valued atom | `not decided`, with the reason split by §3.R's `not decided` rows |
-| W4 | **5a's `fail` — the refuting finite maximal run** | 5a | **maximality** | **`walkIsExact`** — a refutation of `F p` asserts the witness run *has no successors*, and a bound-dropped configuration is indistinguishable from a terminal one. The per-step disjunction may substitute for the **over-approximating** clauses only, never for `seenWhole` and never for clause (d): a dwell or a trigger the walk supplies can only **add** edges, which makes terminality harder to claim, while a bound and an undecided guard remove them, which manufactures it | — | `acyclic === true` | today's refusal, verbatim |
-| W5 | **5b's `refuted under fairness` — the lasso** | 5b | **existential** | `relationIsTheMachines`, or the per-step disjunction over the prefix **and** the cycle | **A11** | — | `inconclusive` |
+| W4 | **5a's `fail` — the refuting finite maximal run** | 5a | **maximality** | **`decreasingOk`** (the liveness licence, §8.18) | the run ends at a product node with no outgoing edge that is **not** one the chase budget cut, and every trigger the machine names was offered — **shipped by `livenessRow`** | `inconclusive` |
+| W5 | **5b's `refuted under fairness` — the lasso** | 5b | **existential** | `relationIsTheMachines`, or the per-step disjunction over the prefix **and** the cycle | **A11** (HELD; no producer ships) | — | `inconclusive` |
 | W6 | each **published** cut set | 8 | **existential** | `relationIsTheMachines`, or the per-step disjunction | **A13** | — | `inconclusive`; A13's gate holds the whole report first, so in practice no cut set is published and no `no cut set` is printed (§3.8). As with W2, this row is what stops that gate being relaxed per claim without a sentence |
+| W8 | **the lasso — a prefix and a cycle the interpreter takes, repeated forever, on which nothing delivers what the property asks** | 5a | **existential** | **`decreasingOk`** (the liveness licence, §8.18) | `replayWitness` replays every step at the user's maxCompletion ∧ every trigger offered ∧ no cut state is owed — **shipped by `livenessRow`** | — | `inconclusive` (`verification/witness-not-replayed`), never a fail |
 
 **The per-step disjunction, written once here and referenced by row — and the environment is deliberately NOT in it.** A witness may still publish on a walk whose relation is not the machine's, **provided no step of the witness was taken across a dwell transition and no step crossed a transition in `undeterminedGuards`**. **The first half is tested as `afterDuration(step.transition) !== undefined` on the step's transition id, never as a match against the recorded label** — `labelFor` (`config.ts`:617-621) records a completion step as `''`, so a numeric-`attrs.after` dwell is a step whose label is empty and a label-based test waves it through, which is the same defect the gate's clause (b) had and must not be re-introduced one row down. That is a per-trace check over the retained edges the trace used, not a walk-level one, and it is what makes W1's two `covered` rows partition rather than overlap. Its store half is satisfied by construction and stated anyway: an edge in `undeterminedGuards` was never offered, so no witness can have crossed one — the store cannot invent an existential witness, which is why the store gates the maximality rows and only discloses on the existential ones. When it fails, the witness is **re-worded** (§3.1, §3.2a, §3.8) or **withheld** (§3.R, §3.5a, §3.5b) — `WITNESS_CLAIMS` says which per row, and §2.4(c) or the store sentence prints beside whatever survives.
 
@@ -1146,8 +1147,8 @@ plus the `docs/USER-GUIDE.md` paragraph whose prose reads *"names **six** things
 | 2 | `inconclusive` | `inconclusive: this machine names triggers, so "every maximal run" would be a claim about an environment this walk has no carrier for — see \`FairnessAssumption\`` | acyclic, `seenWhole`, **`failedClause === 'environment'`** — a real trigger, not a dwell |
 | 3 | `inconclusive` | `inconclusive: this machine carries \`after(n)\` dwell transitions this walk takes without advancing a clock, so both "every maximal run" and "a run on which \`p\` never holds" are claims about runs the interpreter may never take` + §2.4(c) | acyclic, `seenWhole`, **`failedClause === 'time'`**, **and** the surviving verdict is either a `pass` or a `fail` **whose witness crossed one of those dwell transitions** (**W4**, and the per-step test is `afterDuration(step.transition)`, never the recorded label — §2.3). **No `FairnessAssumption` pointer** — a dwell is not a trigger an environment can withhold |
 | 3b | `inconclusive` | `inconclusive: a transition of this machine is guarded by an attribute with no declared value, so this walk never offered an edge the model states and a run it calls maximal may not be` + the store sentence | acyclic, `seenWhole`, **`failedClause === 'store'`**. A missing edge is what makes a configuration look terminal, so the store manufactures a *maximal run* directly — it belongs in this dispatch for exactly the reason the other two do, and the draft had no row for it |
-| 4 | `pass` | `holds on every finite maximal run — the configuration graph is acyclic, so every run of this machine ends and no fairness assumption was needed` + §2.4(d) when the machine has a choice point | **A10** — `walkIsExact` ∧ `acyclic === true` |
-| 5 | `fail` | `refuted — finite maximal run of N step(s) on which \`state done\` never holds` + §2.4(d) | **W4**, a **maximality** row. Rows 1–3b passed, and a refuting finite maximal run was found — i.e. **`seenWhole`** ∧ `acyclic === true` ∧ (`relationIsTheMachines` ∨ the per-step disjunction of §2.3 **over the over-approximating clauses only**, clause (d) having been refused outright at row 3b). Row 1 spells the first conjunct `!seenWhole` and this row spells it `seenWhole`; they are the same field, and no row in this section names a `PC` |
+| 4 | `pass` | `holds on every finite maximal run — the configuration graph is acyclic, so every run of this machine ends and no fairness assumption was needed` + §2.4(d) when the machine has a choice point | **A10** — `walkIsExact` ∧ `acyclic === true`. *[Superseded by §8.18 (`sm-live`, 2026-12-10): the shipped `pass` is a lasso over the interpreter’s product relation with the cut-saturation licence, it runs on cyclic graphs too, and its sentence is “holds on every maximal run” — this row is the HELD acyclic design, not the shipped rule.]* |
+| 5 | `fail` | `refuted — finite maximal run of N step(s) on which \`state done\` never holds` + §2.4(d) | *[Superseded by §8.18: the shipped `fail` is a lasso — a prefix and a cycle repeated forever, or a prefix ending where nothing is enabled — replayed at the user’s `maxCompletion`, and it needs the cut fence rather than `acyclic`.]* **W4**, a **maximality** row (HELD). Rows 1–3b passed, and a refuting finite maximal run was found — i.e. **`seenWhole`** ∧ `acyclic === true` ∧ (`relationIsTheMachines` ∨ the per-step disjunction of §2.3 **over the over-approximating clauses only**, clause (d) having been refused outright at row 3b). Row 1 spells the first conjunct `!seenWhole` and this row spells it `seenWhole`; they are the same field, and no row in this section names a `PC` |
 
 **Why rows 2 and 3 are two rows.** `bounds.alphabet` **is** `machineAlphabet`, which contains every `after(n)` label by design (`explore.ts`:277), so the draft's single `alphabet.length > 0` row would print *"this machine names triggers"* about a machine whose only labelled transitions are dwells, and then send the author to `FairnessAssumption` for a hazard §2.4(c) says is not a fairness question at all. Worse downstream: §3.5b's carrier *"addresses states and triggers, never transitions"* and its census counts `fairTriggers`, so a dwell label recorded as a fair trigger would inflate Checkpoint B's `domainSize` — the one number the whole carrier is retired on. The split is by subtraction, and §3.R takes the identical split.
 
@@ -1162,7 +1163,7 @@ plus the `docs/USER-GUIDE.md` paragraph whose prose reads *"names **six** things
 - **"every run of this machine terminates"** beside a deadlock row without the clause tying them. Measured, on both acyclic machines in this tree the terminal configuration is **already** reported as *"no way out … not marked final"*. Both are true; printed together without a sentence tying them they read as the tool contradicting itself. **The clause is conditional on there being such a row** — a machine ending at a properly marked final state has none, and pointing at absent evidence is its own defect.
 - **"deadlock-free"**, ever.
 
-**Exit-code contract.** `behaviour`. `pass` ⇒ 0; `fail` ⇒ 1; both inconclusive rows ⇒ 2, and neither is lowerable by any flag. **And `BEHAVIOUR_EXIT_CODES` moves again here, in both directions** (§2.1): the **0** row gains *"…or, on an acyclic graph, on every maximal run"*, because `pass` here holds over runs and not over configurations and the shipped 0 sentence would otherwise be false of it; and the **2** row's clause *"a liveness pattern no bad-prefix search decides"* narrows to *"a liveness pattern on a graph that is cyclic or was not seen whole"*, because this commit decides one. Both edits are asserted in `cli-reference.test.ts`'s `BEHAVIOUR_EXIT_CODES` block at :206-214, and `verification/behaviour-unsupported-construct`'s "not lowerable by `--allow-inconclusive`" promise must survive both.
+**Exit-code contract.** `behaviour`. `pass` ⇒ 0; `fail` ⇒ 1; both inconclusive rows ⇒ 2, and neither is lowerable by any flag. *[Superseded by §8.18 (`sm-live`, 2026-12-10): the two edits this paragraph predicted were never shipped in that form. The **0** row gains the liveness discharge shape — a maximal-run claim by a lasso search over the interpreter’s product relation, every state the chase budget cut carrying a monitor state no continuation can violate — and the **2** row’s clause *“a liveness pattern no bad-prefix search decides”* is replaced by the refusal classes (an unfinished walk, an unsaturated cut, an owed `before`/`between` run, a row the cut would make vacuous), not by “cyclic or not seen whole”. Both edits are asserted in `cli-reference.test.ts`’s `BEHAVIOUR_EXIT_CODES` block, and `verification/behaviour-unsupported-construct`’s "not lowerable by `--allow-inconclusive`" promise survives both.]*
 
 **Tests.** An acyclic mission machine ⇒ `pass` with the acyclic sentence **and** the deadlock row asserted in the same output; a variant ending at a marked final state ⇒ `pass` **without** the deadlock clause; a dead-ending variant ⇒ `fail` with the maximal-run witness; the same machine with a trigger ⇒ the environment refusal (row 2); every cyclic machine in the corpus ⇒ today's refusal text asserted **byte-identically** (row 1); `--max-configs 2` on the acyclic fixture ⇒ today's sentence, never a pass and never a fail.
 
@@ -2678,7 +2679,13 @@ wave 2.
   40 times round `a ⇄ b` was `inconclusive`, though the run enters `b` 32 times
   in its 64 steps and ends. The search now ends that run there (`budgetEndsRun`,
   `patterns.ts`): the step past the budget is one no run takes, so it is not
-  taken and is no bound. That is exact. On such a machine every step is a
+  taken and is no bound. That is exact for the INTERPRETER's runs — `reach`'s
+  readings and a safety `pass`'s. A liveness row reads the same relation and a
+  different run set: the specification's run does not end where the
+  interpreter's chase budget stops it, because a completion step is still due
+  there and a live environment takes it. The liveness fence layer below
+  therefore reads such a state as a CUT and refuses unless the monitor state
+  there survives every continuation. On such a machine every step is a
   completion step, so a product node's chase position is its depth, and the
   breadth-first order meets every node first at its smallest: a node is admitted
   exactly when some run of at most `maxCompletion` steps reaches it. The rule
@@ -2819,6 +2826,40 @@ wave 2.
   `q`, for every `q` on the stack the run ends at and every `r` (and `between`
   the other way round). On `edge-chain62` (`q = c64`, `r = c63`) both rows were `pass`
   before the flags moved behind the gate.
+- **A cut is a boundary, not an end (the liveness fence layer, S1 of the
+  sm-live wave, 2026-12-10).** The `budgetEndsRun` paragraph above stands for
+  the interpreter's runs, and a liveness row reads the same relation over a
+  different run set, so the search now records the product states at which the
+  budget cut the run (`LiveGraph.cut`, `patterns.ts`): the keyed chase stop,
+  and an unkeyed step past the budget marked BEFORE the `seen` test — the
+  closing step of a completion ring used to elude the budget gate because the
+  `seen` test ran first and the dropped step left no mark at all; the mark is
+  placed before `seen`, so that step cannot be dropped unseen, and the lasso no
+  longer publishes "nothing is enabled there" about a node with an enabled
+  completion (`61+4 ring`, `existence Z`, `maxCompletion 64`: was `fail`
+  stutter, now `inconclusive`). A cut is harmless exactly when no
+  continuation can still break the property from the monitor state there
+  (`monitorSaturated`, an O(1) cell the state's pattern and scope decide):
+  `existence` `globally`/`before` need `!pending`, `existence after` needs
+  `activated && !pending`, `response before` needs `closed`, and NO other cell
+  survives — a later P or Q arms an obligation the specification's run past the
+  cut would owe. Any unsaturated cut is `inconclusive` under
+  `verification/behaviour-unsupported-construct` with the cut sentence, and a
+  decided row on a cut graph says how many states the budget fenced. Two
+  further sound refusals, both measured at HEAD as wrong letters: a
+  `before`/`between` run that keeps the scope open owing forever is refused
+  (`lassoOf` reads only the scopes whose violation is an infinite owed run, so
+  HEAD passed it on a pass sentence that claims no run owes forever — the
+  `between`/`before` probe on `A ⇄ B`), and a row the cut relation would call
+  VACUOUS is refused, because vacuity is a claim about the whole machine and
+  the antecedent or P may lie past the cut (`existence before p=s0 r=s69` over
+  a 70-state chain was `vacuous` at `maxCompletion 64` and `pass` at 100;
+  `response P=s1∨s65 S=s1` was `pass` at 64 where 100 answers `fail`). The
+  shipped coarse refusal for a
+  completion livelock or a budget cut stays VERBATIM in this step, so the
+  layer can only turn a decided row into a refusal, never the other way: of
+  the golden fixture's 84 rows, 0 move, and the rows it refuses were
+  already-shipped wrong letters.
 
 ### 8.13 The exits field, a lone definition where nothing names it, and the count's gap — `behaviour-rest`, 2026-10-21
 
@@ -3177,3 +3218,119 @@ state (`then done`), recursively; a simple state still completes after its entry
 when every region is final (the earlier special case, now the same rule). A composite holding an active parallel
 state does not complete until it exits. A machine's own completion transitions are unaffected. Not read: a
 composite whose do action is still running and history re-entry are not distinguished (actions are instantaneous).
+
+### 8.18 Liveness decided over the interpreter’s product relation — `sm-live`, 2026-12-10
+
+`existence` and `response` are decided by a **lasso search over the product of the configuration graph
+and a scope monitor**. This section is the rule the shipped engine applies, the argument that its
+letters are true of both run sets a reader can have in mind, and the record of what moved; it supersedes
+§3.5a’s acyclic HELD design and the two exit-contract rows predicted there.
+
+**The rule, in code order (`livenessRow`, `src/semantics/mc/patterns.ts`).** The walk gate first — the
+same publishability conjunction a safety `pass` stands on (`decreasingOk`: no bound hit, no undecided
+guard, no unsupported construct, every named trigger offered), a `before`/`between` owed run as a run
+and not a verdict. Then: gate refusal → unclocked-dwell refusal → the product search → `found.refusal`
+→ `!exhaustive` → **the cut fence** → finite violation → lasso → **the `before`/`between` scope fence**
+→ **the vacuity fence** → vacuity → pass. `exhaustive`’s own meaning is unchanged — the walk and the
+product search both finished inside their bounds — and it stays `true` on a decided cut-graph row; the
+licence is the cut count, not `exhaustive` alone. **A consumer may not infer whole-relation exactness
+from `exhaustive`:** read `graph.cut`’s saturation, stated in the row’s `detail`/`qualification` (the
+`qualification` gains *“N state(s) fenced at the chase budget”* where `cut.size > 0`; no fixture row
+has a non-empty cut set, so the fixture moves by the lift alone).
+
+**Two run sets, and why one rule is sound under both.** *S* (the specification’s runs) are maximal runs
+of the machine under run-to-completion with `LIVENESS_FAIRNESS` — no fairness, live environment, a
+configuration with nothing enabled repeats forever. *I* (the interpreter’s runs) are the same with the
+64-step completion-chase budget (`MAX_COMPLETION`): at the stop the interpreter takes the next event,
+or ends if none follows. The product graph is *I* truncated at the budget. A cut product state is one
+both readings reach — `liveStep` is a function of the observation sequence, so its `Monitor` is the
+state *S*’s run is in there — and from which only *S* goes on with the due completion. So a decided
+verdict needs the cut *harmless*: **saturated**, a monitor state no continuation can violate, which the
+table below decides in O(1) with no SCC and no reachability. Saturation is **absorbing** (the four
+non-∅ cells are the ones nothing re-arms), which gives **budget monotonicity**: a `pass` at `k` is a
+`pass` at every `k′ > k` (the only new edges leave cut nodes, and a saturated state stays saturated);
+a `fail` at `k` is a `fail` or a refusal at `k′` (a witness stays; a newly reached unsaturated cut may
+refuse first); a smaller `k` may turn a decided row into a refusal. Measured over the U1–U6 machines ×
+`mc ∈ {0,1,2,3,5,63,64,100}` (35 machine/property cases, 280 letters): 0 contradictions; the design
+run’s wider probe over 13 properties and 9 budgets also measured 0.
+
+**The saturation table (derived from `liveStep`, cell by cell, and pinned by U4).**
+
+| pattern | scope | saturated monitor states | why no continuation violates | refused otherwise because |
+|---|---|---|---|---|
+| existence | globally | `!pending` | P has held; no close, no re-arm | the completion tail may never deliver P |
+| existence | before | `!pending` | P has held; a later R closes with `owed:false`, and the scope never reopens | R closes while owed |
+| existence | after | `activated && !pending` | Q opened, P held; no re-arm and no close | Q opens past the cut and P never comes |
+| existence | between | ∅ | — | a later Q re-arms the obligation, a later R closes it |
+| existence | after-until | ∅ | — | same |
+| response | globally / after / after-until / between | ∅ | — | a later P arms an obligation no continuation is known to answer; `between` can also close owing |
+| response | before | `closed` | after the close nothing arms and P owes nothing | P arms and R closes first |
+
+**The two other fences, and why they are separate sentences.** A `before`/`between` run that stays open
+**owing forever** is invisible to the lasso (those scopes are read through the closing atom, so
+`owedRunOf`’s owed SCC is not a violation for them) but contradicts the pass sentence’s own claim that
+no run owes forever — refused with its own sentence, on graphs with no cut at all (the review-1
+`betweenprobe` case: HEAD printed a false `pass` there). A row the **cut would make vacuous** is refused
+because a vacuity (“no run ever opens the scope”, “P holds on no run”) is a claim about the whole
+machine and the run may open the scope past the cut; `--strict-vacuity` would otherwise raise a false
+sentence to an error. Vacuity is therefore reachable only on a cut-free graph. A genuine vacuity on a
+cut graph is refused too — `inconclusive` is always acceptable; a false claim is not.
+
+**The lift (S2).** The coarse refusal that shipped (`anyOwed && (budgetCut || completionCycle)`, and
+`completionCycle` itself) is **deleted**, with `LiveGraph.budgetCut` and its two writes; the cut fence
+is the first branch after `!exhaustive`. With it gone the ordinary finite-violation / lasso / vacuity /
+pass branches decide the **trigger-less completion livelock**: `A ⇄ B`, `standby ⇄ manual`, the UAV
+`FlightModes`, completion self-loops, 3-rings, a prefix into a ring, and the 61+4 ring at a raised
+budget. Every published `fail` is a run *I* takes, replayed at the user’s `maxCompletion` (U8 pins both
+directions of that: the 61+4 ring at 100 replays at 100 and **not** at 64, and the pre-empted dwelling
+lasso is withheld as `verification/witness-not-replayed` rather than published). **What stays
+refused:** an owed existence cut (the 70-chain for `s69`; a 66-chain for `s65`), every `response` on a
+cut graph outside the `before` scope, a **trigger-bearing** completion livelock whose keyed walk the
+budget can stop (`A ⇄ B` plus `A → Out` on `e`), a `before`/`between` owed-forever run, a vacuous-on-cut
+row, store-growing completion chains, non-literal dwells, and `maxConfigs`/`maxDepth`. No flag lowers
+any of them; there is no closure tier and no fairness. `modality` stays `null` on every liveness row.
+
+**Movement, measured on the branch worktree.** Against HEAD the row set moves in two steps: §8.12 (S1)
+turns the already-shipped wrong letters/sentences of seven numbered A.3 rows into refusals (14–17, 19,
+21, 24 at `maxCompletion 64` — eight shapes, because row 24 carries `between` and `before` — plus the
+probe row X4; the cut, scope and vacuity fences); no fixture row moves (0 of 84 — no fixture row has a
+non-empty cut set). S2 decides the trigger-less completion livelock and moves
+**exactly one fixture row**: `examples/uav-isr.sysml :: UAVSurveillanceSystem::FlightModes ::
+pattern=existence, scope=globally, p=state failsafe` from `inconclusive`
+(`verification/behaviour-unsupported-construct`) to `fail` (`verification/refuted`, lasso prefix 1 /
+cycle 2, witness `standby, manual, autonomous, manual`, exit 1). The other 83 rows are byte-identical
+and the fixture stays 84 rows. The campaign case that pinned “never passes a liveness pattern” becomes
+the refutation (exit 1, `↻` cycle) with the `--max-configs 1` refusal kept in the same case.
+
+**The remit line.** `LIVENESS_REMIT` (`patterns.ts`, exported; printed by `report-lines.ts`) replaces
+the remit sentence that said liveness is decided *only* over a graph the walk saw whole: a `pass` now
+also needs the saturated cut, a `fail` a run the interpreter takes, and a `before`/`between`
+owed-forever run, or a row the budget would make vacuous, is left undecided. It is in
+`claims.test.ts`’s `shipped` array. The exit contract gains the same shapes (`BEHAVIOUR_EXIT_CODES`: the
+0 row names the lasso discharge, the 2 row names the four refusal classes) and the catalogue’s
+`verification/behaviour-unsupported-construct` entry names them instead of “a property class this
+engine does not decide”; `npm run commands` and `npm run codes` regenerate the two pinned documents.
+
+**Register wiring (S3, not this section’s commit).** A10 (the pass) and W4 (the finite maximal run)
+name `livenessRow` as producer; a new **W8** is the shipped lasso; A11/W5 keep their fair-SCC rows and
+are annotated HELD with `producedBy: null`. The pinned producer list does not contain W5. Until S3
+lands, the register rows still describe the pre-lift design; no letter, count or code changes here.
+
+**Pre-existing drift, recorded and fixed later.** At the design commit `3350cec` — before this wave —
+`docs/USER-GUIDE.md` (its remit line at `:4642` and the liveness paragraphs at `:4862`, `:4878`,
+`:4940`, `:6254`, `:4163`), `README.md:63`, `docs/AGENT-AUTHORING-CAMPAIGN.md:4284` and `docs/04:179`
+still said liveness is not decided here. S4 rewrites them all against `LIVENESS_REMIT`; this commit
+touches only the surfaces §F names for S2.
+
+**Cost.** One `Set<string>` per liveness search, one insert per generated past-budget step, one
+`O(#cut)` loop and one `O(1)` `monitorSaturated` per row. `owedRunOf` is the same single Tarjan pass
+`lassoOf` ran, and S2 removes `completionCycle`’s separate pass, so a liveness row is **cheaper by one
+SCC pass** than at S1 (S1 paid one extra pass while `completionCycle` still ran). Measured in this run
+on the branch worktree: the golden `it` (84 `check-behaviour` rows through `behaviourCli`) took 19.8 s,
+unchanged within noise from S1’s run. New cases use factory machines of at most 70 states.
+
+**Planted bugs (checkpoint).** P7 (keep R5’s `budgetCut` arm) reddens U5, P8 (keep `completionCycle`)
+reddens U5 and the campaign case, P9 (move the cut fence after the pass branch) reddens U1/U5, P15
+(publish a lasso without the replay) reddens U8, P16 (replay at a fixed budget instead of the user’s)
+reddens U5/U8. Each was planted into this tree, run, and reverted; the log is the step report’s, and
+the named tests fail on the plant and pass on the reverted tree.

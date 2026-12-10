@@ -45,6 +45,10 @@ import {
 // `CLAUSE_SENTENCE` is not re-exported through the API barrel: it is the gate's
 // own vocabulary, read from the module that owns it.
 import { CLAUSE_SENTENCE } from '../../src/semantics/mc/publishable';
+// Likewise the two liveness standing sentences: one is composed into verdict
+// DETAILS and one into the report's remit line, neither handed out through the
+// barrel, so the module that owns them is their source here.
+import { LIVENESS_CUT_SENTENCE, LIVENESS_REMIT } from '../../src/semantics/mc/patterns';
 import { loadModelText } from '../../src/text/load';
 import { parseModel } from '../../src/text/index';
 // The app's own composed sentences — the reach/check-behaviour verdicts and the
@@ -825,6 +829,8 @@ describe('the sentences the model-checking lane ships pass the guard', () => {
       ['WALK_ADMITS', WALK_ADMITS],
       ['TRAP_ENTRY_WALK_ADMITS', TRAP_ENTRY_WALK_ADMITS],
       ['CORE_SUFFICIENCY_NOTE', CORE_SUFFICIENCY_NOTE],
+      ['LIVENESS_CUT_SENTENCE', LIVENESS_CUT_SENTENCE],
+      ['LIVENESS_REMIT', LIVENESS_REMIT],
       ['coverRequiredRefusal', coverRequiredRefusal({ atomKind: 'state', scope: 'globally', coverUnreached: 1, coverUnreachedBehindUndefinedGuard: 1 })],
     ];
     expect(shipped.length).toBeGreaterThan(10);

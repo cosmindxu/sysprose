@@ -41,6 +41,7 @@ import {
   type ReachReport,
 } from './explore';
 import {
+  LIVENESS_REMIT,
   SEMANTICS_ADMITS,
   WALK_ADMITS,
   coverRequiredRefusal,
@@ -852,18 +853,16 @@ export function behaviourLines(
         `${r.counts.inconclusive} inconclusive, ${r.counts.covered} covered, ${r.counts.notCovered} not covered`,
     ),
     // The two sentences that keep the command inside its remit: what a pass is
-    // a claim about, and what this engine does not decide at all. It reaches
-    // six words and no others — and the three louder ones a reader might
-    // expect are not among them, which is said by their absence and by the
-    // claims guard rather than by naming them here.
+    // a claim about, and — stated once in the engine, printed here — what a
+    // liveness letter rests on and what is left undecided. It reaches six words
+    // and no others — and the three louder ones a reader might expect are not
+    // among them, which is said by their absence and by the claims guard rather
+    // than by naming them here.
     line(
       'remit',
       '  a pass is a claim about every configuration this walk reached, under the bounds printed beside it, and about nothing outside them; a covered is a claim that ONE run this walk saw reaches the situation named, and not covered that none it saw whole does: pass, fail, vacuous, inconclusive, covered, not covered are the six words this command reaches',
     ),
-    line(
-      'remit',
-      '  liveness (`existence`, `response`) is decided only over a graph the walk saw whole, by a lasso search under no fairness and a live environment (a run goes on while anything is enabled); on any other walk both report inconclusive',
-    ),
+    line('remit', `  ${LIVENESS_REMIT}`),
     ...(r.properties.length === 0
       ? [
           line(

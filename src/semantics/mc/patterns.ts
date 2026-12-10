@@ -28,9 +28,17 @@
  * {@link livenessRow} is a LASSO search over the product of the configuration
  * graph and a scope monitor ({@link liveStep}, {@link lassoOf}), and it decides
  * only where the walk saw its graph whole — the gate a safety `pass` stands on.
- * Everywhere else both report `inconclusive: liveness not checked in-process`,
- * as they always did (docs/04 non-goal 4, lifted for that case alone). The
- * fairness assumption is {@link LIVENESS_FAIRNESS}, printed on every verdict.
+ * The product relation it searches is the INTERPRETER's, and the chase budget
+ * cuts it, so a decision also needs the cut fence: every state the budget cut
+ * must carry a monitor state no continuation can violate ({@link monitorSaturated}),
+ * a `before`/`between` run that owes forever is refused ({@link owedRunOf}), and
+ * a row the cut relation would make VACUOUS is refused (a vacuity is a claim
+ * about the whole machine, and the run may open the scope past the cut). Where
+ * the walk is not whole both report `inconclusive: liveness not checked
+ * in-process`, as they always did (docs/04 non-goal 4, lifted for that case
+ * alone); the product-relation fences report their own sentences
+ * ({@link LIVENESS_CUT_SENTENCE}). The fairness assumption is
+ * {@link LIVENESS_FAIRNESS}, printed on every verdict.
  * `vogel-2022`, this lane's own citation for the catalogue, is explicit that
  * response is the path-formula exception; that is why it needs a lasso at all.
  *
@@ -1428,7 +1436,12 @@ function search(
     const due = completion.enabled.length > 0;
     const stopped = chaseKeyed && due && here.completionRun >= bounds.maxCompletion;
     // A chase the budget stopped: the interpreter takes the next EVENT here, and a run with none ends.
-    if (live !== undefined && stopped) live.budgetCut = true;
+    // THE STATE IS A CUT of the product relation: a completion step is due here and the interpreter
+    // does not take it, while the specification's run goes on past it. `due` is true, so `keyOf` carries
+    // the `#run` suffix and reproduces the key this node was admitted under.
+    if (live !== undefined && stopped) {
+      live.cut.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
+    }
     const offeredInputs: StepInput[] = stopped
       ? triggers
       : due || completion.undetermined.length > 0
@@ -1443,6 +1456,14 @@ function search(
         if (choice.level !== innermost) continue;
         const next = advanceConfig(model, here.config, choice);
         const run = input.kind === 'completion' ? here.completionRun + 1 : 0;
+        // THE CHASE BUDGET CUT THE RELATION HERE, and the source is marked BEFORE anything can drop
+        // the step: the `seen` test below `continue`s past the budget gate, so a completion step whose
+        // target key is already admitted used to leave no mark at all — and the lasso then read its
+        // source as a node with nothing enabled and published a stutter over it. The mark is the
+        // SOURCE's admitted key (`!chaseKeyed`, so `keyOf` ignores the run and matches it exactly).
+        if (live !== undefined && !chaseKeyed && run > bounds.maxCompletion) {
+          live.cut.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
+        }
         const obs: Observation = {
           config: next.config,
           input,
@@ -1508,7 +1529,6 @@ function search(
         // run ends where the budget stopped it, and that is no bound.
         if (!chaseKeyed && run > bounds.maxCompletion) {
           if (!budgetEndsRun) boundHit = 'completion';
-          if (live !== undefined) live.budgetCut = true;
           continue;
         }
         // THE VACUITY FLAGS FOLD ONLY WHAT THE SEARCH ADMITS, so AFTER the gate
@@ -1597,6 +1617,21 @@ export const LIVENESS_FAIRNESS =
   'and a live environment (a run goes on while any transition is enabled, and a configuration where none is ' +
   'enabled repeats forever)';
 
+/**
+ * Why a cut state makes the product graph a relation the interpreter takes and the specification does not:
+ * stated once, because the cut refusal and every decided row on a cut graph name the same boundary.
+ */
+export const LIVENESS_CUT_SENTENCE =
+  'The interpreter’s chase budget cuts the product search’s run relation: a completion step is due at a cut state and the interpreter does not take it, while the specification’s run goes on past it';
+
+/**
+ * The whole remit of the liveness lane, in the one sentence `check-behaviour` prints under its head:
+ * what a decided letter rests on in both directions, and what is left undecided in each. Stated once
+ * and exported, so the CLI text cannot drift from the rule the rows are produced under.
+ */
+export const LIVENESS_REMIT =
+  'liveness (`existence`, `response`) is decided over the product of the configuration graph and a scope monitor, by a lasso search under no fairness and a live environment (a run goes on while anything is enabled); a pass also needs every state the interpreter’s chase budget cut to carry a monitor state no continuation can violate, a fail a run the interpreter takes, and a `before`/`between` run that stays open owing forever, or a row the budget would make vacuous, is left undecided; over any other walk they report inconclusive';
+
 /** One edge of the product graph a liveness search collects. */
 interface LiveEdge {
   readonly from: string;
@@ -1610,8 +1645,13 @@ interface LiveGraph {
   readonly nodes: Map<string, ProductNode>;
   readonly order: string[];
   readonly edges: LiveEdge[];
-  /** Did the interpreter's chase budget end a run the search would have gone on with? */
-  budgetCut: boolean;
+  /**
+   * The keys of the SOURCE states at which the chase budget cut the run: a completion step was due and
+   * the interpreter did not take it. Every key here is an admitted node's key ({@link keyOf}), including
+   * the case where the dropped step's target was already admitted, and that is what makes the fence
+   * total ({@link monitorSaturated}).
+   */
+  readonly cut: Set<string>;
 }
 
 /**
@@ -1686,18 +1726,41 @@ function liveStep(p: ResolvedProperty, m: Monitor, v: Valuation): Monitor {
   return { open, activated, closed, count: 0, pHeld: false, sSeen: false, pSeen, pending: owed, violated: false };
 }
 
-/** Is there a cycle of completion steps alone in the product graph — a run the interpreter's chase budget ends? */
-function completionCycle(g: LiveGraph): boolean {
-  const index = new Map<string, number>();
-  g.order.forEach((k, i) => index.set(k, i));
-  const out: number[][] = g.order.map(() => []);
-  for (const e of g.edges) {
-    if (e.node.input?.kind !== 'completion') continue;
-    const a = index.get(e.from);
-    const b = index.get(e.to);
-    if (a !== undefined && b !== undefined) out[a].push(b);
+/**
+ * Does this monitor state survive EVERY continuation — the only licence a liveness row has to stand a
+ * `pass` or a `fail` on a product relation the interpreter's chase budget cut?
+ *
+ * A cut state is reached by a prefix both readings share ({@link liveStep} is a function of the
+ * observation sequence), so its monitor is the state the specification's run is in there; the run goes
+ * on past the cut and the interpreter does not. The cut is harmless exactly when no continuation can
+ * break the property from that monitor state. The table below is read off {@link liveStep}, cell by
+ * cell, and holds for ALL valuations of P, Q, R and S — which is what makes it O(1) and independent of
+ * the budget:
+ *
+ *  - `existence` / `globally` and `before`: `!pending` is absorbing — P has held, and no `liveStep`
+ *    branch arms a `globally` or `before` obligation again (the opening branch runs only while
+ *    `!open`, and a `before` close does not reopen).
+ *  - `existence` / `after`: `activated && !pending` — Q has opened the scope and P has held; an
+ *    `after` segment never re-arms and never closes.
+ *  - `existence` / `between` and `after-until`: nothing is saturated — a later Q re-arms the
+ *    obligation and a later R can close the segment while it is owed.
+ *  - `response` / `before`: `closed` — after the close nothing arms, and `P` met later owes nothing
+ *    because the scope is already closed. Every other response scope is unsatisfiable: a later P arms
+ *    an obligation no continuation is known to answer (`between` can also close owing).
+ *
+ * `violated` is false on every admitted node (a violated node is returned as a violation, never
+ * admitted), but the fence is answerable on its own terms and says so: a violated monitor state is not
+ * saturated.
+ */
+function monitorSaturated(p: ResolvedProperty, m: Monitor): boolean {
+  if (m.violated) return false;
+  const scope = p.scope.name;
+  if (p.pattern.name === 'existence') {
+    if (scope === 'globally' || scope === 'before') return !m.pending;
+    if (scope === 'after') return m.activated && !m.pending;
+    return false;
   }
-  return tarjanComponents(out).members.some((m) => m.length > 1 || out[m[0]].includes(m[0]));
+  return scope === 'before' && m.closed;
 }
 
 /** What the lasso search found: the node a counterexample leaves its prefix at, and the cycle (empty = stutter). */
@@ -1707,7 +1770,8 @@ interface LassoFound {
 }
 
 /**
- * The lasso of a violated liveness property, or `null` where none exists.
+ * The infinite run of a product graph that owes forever, or `null` where none exists — the lasso
+ * search's answer for EVERY scope, so the scopes the lasso does not read can be fenced with it.
  *
  * Over the product graph a search collected WHOLE (the caller has checked that),
  * an infinite run that owes forever is exactly one of two shapes: a cycle every
@@ -1722,9 +1786,7 @@ interface LassoFound {
  * which is the one with the shortest prefix, and the cycle through its entry is
  * the shortest the owed subgraph offers. Both are deterministic.
  */
-function lassoOf(p: ResolvedProperty, g: LiveGraph): LassoFound | null {
-  const scope = p.scope.name;
-  if (scope === 'before' || scope === 'between') return null;
+function owedRunOf(g: LiveGraph): LassoFound | null {
   const index = new Map<string, number>();
   g.order.forEach((k, i) => index.set(k, i));
   const owed = g.order.map((k) => g.nodes.get(k)!.monitor.pending);
@@ -1785,6 +1847,23 @@ function lassoOf(p: ResolvedProperty, g: LiveGraph): LassoFound | null {
     best = { at: entry, found: { entry: g.order[entry], cycle } };
   }
   return best === null ? null : best.found;
+}
+
+/**
+ * The lasso of a violated liveness property, or `null` where none exists.
+ *
+ * A lasso is only the VIOLATION for the scopes whose answer is an infinite owed run — `globally`,
+ * `after` and `after … until`. A `before` or `between` scope is violated by a FINITE prefix (an R met
+ * while owed) and says nothing about a run that never closes, so `lassoOf` is `null` there. That is
+ * exactly why `livenessRow` reads the graph through {@link owedRunOf} as well: a `before`/`between`
+ * run that owes forever is invisible to this function but visible to the pass sentence it would refute.
+ *
+ * RETAINED SPLIT, not called: `livenessRow` derives this value inline from its single {@link owedRunOf}
+ * pass, so nothing calls this wrapper — it stays the alternate fence the P12 checkpoint mutates in.
+ */
+function lassoOf(p: ResolvedProperty, g: LiveGraph): LassoFound | null {
+  const scope = p.scope.name;
+  return scope === 'before' || scope === 'between' ? null : owedRunOf(g);
 }
 
 /* ─────────────────────────── rows and rendering ─────────────────────────── */
@@ -2287,8 +2366,10 @@ function checkPropertyRow(
   // LIVENESS, decided only over a graph the walk saw whole (docs/04 non-goal 4,
   // lifted for exactly that case). A bad-prefix search returns no bad prefix for
   // `existence` or `response` on ANY graph, so it never runs for them: the arm
-  // is a lasso search, and it sits before the unsupported refusal below because
-  // its own refusal for an unwalked machine is the liveness one.
+  // is a lasso search over the interpreter's product relation, fenced at the
+  // chase budget's cut states, at the scopes the lasso does not read and at a
+  // vacuity the cut would make false; it sits before the unsupported refusal
+  // below because its own refusal for an unwalked machine is the liveness one.
   if (property.pattern.kind === 'liveness') return livenessRow(model, machineId, walk, property, row, bounds);
   if (walk.unsupported.length > 0) {
     return {
@@ -2637,11 +2718,33 @@ function livenessRefusal(
 }
 
 /**
+ * "a graph the walk saw whole", or the cut disclosure that replaces it once the budget cut the relation
+ * the row is decided over — stated once so a decided row cannot disclose the cut in one place and claim
+ * the whole graph in another. `cutTail` says what the disclosure still supports on that row.
+ */
+function cutGraphPhrase(g: LiveGraph, cutTail: string): string {
+  return g.cut.size === 0
+    ? 'a graph the walk saw whole'
+    : `the product graph this search built — the chase budget cut ${g.cut.size} state(s) of it, ${cutTail}`;
+}
+
+/**
  * A `existence` or `response` property, decided by a lasso search over the
  * product of the configuration graph and the liveness monitor — and only where
  * the walk saw its graph whole ({@link publishabilityOf}`.decreasingOk`, the
  * same gate a `pass` on a safety pattern stands on). Everywhere else it is
  * {@link livenessRefusal}.
+ *
+ * Over that graph, the product relation is the INTERPRETER's and the chase budget
+ * cuts it, so three fences stand between `exhaustive` and a verdict: every state
+ * a cut (the budget stopped a completion step due there) must carry a monitor
+ * state no continuation can violate ({@link monitorSaturated}) — a `pass` or a
+ * `fail` over the whole relation needs it; a `before`/`between` run that owes
+ * forever is refused, because the lasso does not read those scopes
+ * ({@link owedRunOf}); and a row the cut relation would make VACUOUS is refused,
+ * because vacuity is a claim about the whole machine and the run may open the
+ * scope past the cut. A decided row on a cut graph discloses how many states the
+ * budget fenced.
  *
  * A violation is a LASSO: a prefix and a cycle repeated forever, or a prefix
  * ending where nothing is enabled. The witness carries both, with the cycle's
@@ -2672,10 +2775,15 @@ function livenessRow(
   });
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], budgetCut: false };
+  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set() };
   const found = search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph);
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
-  const qualification = `exhaustive under ${boundsSentence(bounds)}`;
+  // A cut-graph decided row names the fenced states in its qualification; a cut-free one is byte-identical
+  // to what it always printed (no golden row has a cut, so this moves no fixture row).
+  const qualification =
+    graph.cut.size > 0
+      ? `exhaustive under ${boundsSentence(bounds)}; ${graph.cut.size} state(s) fenced at the chase budget`
+      : `exhaustive under ${boundsSentence(bounds)}`;
   const base = {
     ...row,
     configs: found.configs,
@@ -2687,6 +2795,35 @@ function livenessRow(
     activated: found.activated,
     modality: null as Modality | null,
   };
+  // THE WALK IS WHOLE AND THE PRODUCT RELATION IS NOT. `livenessRefusal`'s paragraph ("this walk is not a
+  // whole graph") would be false here, so each fence states its own reason in its own sentence.
+  const cutRefusal = (why: string): PropertyVerdict => ({
+    ...base,
+    claim: 'inconclusive',
+    code: BEHAVIOUR_UNSUPPORTED_CODE,
+    detail:
+      `inconclusive: liveness not decided over this walk — the walk is whole, but the product search’s relation ` +
+      `is the interpreter’s and the chase budget cuts it at ${graph.cut.size} product state(s). ${why} ` +
+      `${LIVENESS_CUT_SENTENCE}. It stays inconclusive: no flag raises the interpreter’s chase budget.`,
+    exhaustive: false,
+    qualification: 'nothing was decided: the product search’s run relation is the interpreter’s, and the chase budget cuts it',
+    witness: [],
+  });
+  // The `before`/`between` fence is about a run that OWES forever, not about a cut: on such a machine the
+  // cut paragraph above would be false, so it gets its own sentence.
+  const scopeRefusal = (): PropertyVerdict => ({
+    ...base,
+    claim: 'inconclusive',
+    code: BEHAVIOUR_UNSUPPORTED_CODE,
+    detail:
+      `inconclusive: liveness not decided over this walk — a run of this machine keeps the \`${property.scope.name}\` scope ` +
+      'open with the property still owed and never closes it. The finite branch reports only a close met while owed, and ' +
+      'the lasso search reads only the scopes whose violation is an infinite owed run; a pass here would claim no run ' +
+      'owes forever, which this graph contradicts. Neither verdict is claimed.',
+    exhaustive: false,
+    qualification: 'nothing was decided: a run of this machine owes the property forever without closing the scope',
+    witness: [],
+  });
   if (found.refusal !== null) {
     return {
       ...base,
@@ -2703,22 +2840,19 @@ function livenessRow(
       `The product search did not finish — ${boundSentence(found.boundHit) || 'a bound was hit'}.`,
     );
   }
-  // THE CHASE BUDGET IS NOT A FAIR END OF A RUN. A run that goes round a cycle of
-  // trigger-less transitions never comes to rest in the specification's reading,
-  // and the interpreter ends it where its budget stops the chase; a step the
-  // search dropped at the budget is the same difference. The two readings agree
-  // on a property only by accident, so neither verdict is claimed over a machine
-  // where they can part — in either direction, because the stuck configuration
-  // the budget makes is one the machine does not have, and the cycle it hides is
-  // one a bounded run does not take.
-  // Where nothing is ever OWED — the first observation already delivers it —
-  // neither reading can violate, and the verdict stands.
-  const anyOwed = graph.order.some((k) => graph.nodes.get(k)!.monitor.pending);
-  if (anyOwed && (graph.budgetCut || completionCycle(graph))) {
-    return refuse(
-      'A run of this machine goes round a cycle of trigger-less transitions (a completion livelock) or is cut by the interpreter’s chase budget, ' +
-        'so the infinite run the specification reads and the run the interpreter takes can part, and neither verdict is claimed.',
-    );
+  // THE CUT FENCE. A state the budget stopped a due completion at is one both readings reach, and only
+  // the specification's run leaves it with the completion taken; the cut is harmless exactly when no
+  // continuation from that monitor state can break the property. It comes BEFORE the violation and
+  // lasso branches because both read the whole relation: a run reached along a post-stop event edge is
+  // one the interpreter does not take, and a witness on it refutes nothing.
+  for (const k of graph.cut) {
+    const node = graph.nodes.get(k);
+    if (node !== undefined && !monitorSaturated(property, node.monitor)) {
+      return cutRefusal(
+        'At a cut state the next completion step is one the specification takes and the interpreter does not, ' +
+          'so the infinite run the specification reads and the run the interpreter takes can part, and neither verdict is claimed.',
+      );
+    }
   }
   const sentence = row.sentence;
   const notReplayed = (witness: readonly TraceStep[], what: string, reason: string): PropertyVerdict => ({
@@ -2749,8 +2883,11 @@ function livenessRow(
       witness,
     };
   }
-  // The infinite half: a lasso over the whole product graph.
-  const lasso = lassoOf(property, graph);
+  // The infinite half: an owed run over the whole product graph, asked ONCE — the lasso branch and the
+  // `before`/`between` fence are two readings of the same single Tarjan pass (docs/06 §8.18 in S2).
+  const owedRun = owedRunOf(graph);
+  const lasso =
+    property.scope.name === 'before' || property.scope.name === 'between' ? null : owedRun;
   if (lasso !== null) {
     const entry = graph.nodes.get(lasso.entry)!;
     let leaf: ProductNode = entry;
@@ -2771,10 +2908,25 @@ function livenessRow(
       lasso: { prefixSteps, cycleSteps: lasso.cycle.length, stutter },
       detail:
         `fail — lasso counterexample: ${shape}, and nothing on it delivers what the property asks (${sentence}). ` +
-        `Decided over a graph the walk saw whole, under ${LIVENESS_FAIRNESS}. ` +
+        `Decided over ${cutGraphPhrase(graph, 'none of them on this run')}, under ${LIVENESS_FAIRNESS}. ` +
         'The run below is one this semantics admits; the simulator’s declaration-order tie-break may never take it.',
       witness,
     };
+  }
+  // THE SCOPES THE LASSO DOES NOT READ. `before` and `between` are violated only by a close met while
+  // owed, so `lassoOf` says nothing about a run that never closes; the pass sentence claims "no cycle
+  // and no stuck configuration owes it", which the owed run of this graph contradicts. Refuse instead —
+  // a finite close-while-owed has already failed above, so this reaches only an owed-forever run.
+  if (owedRun !== null && lasso === null) return scopeRefusal();
+  // A VACUOUS ROW IS A CLAIM ABOUT THE WHOLE MACHINE ("no run ever opens the scope", "P holds on no
+  // run"), and the cut relation cannot support it: the run may open the scope past the cut (a chain's
+  // Q one state past the budget), and `--strict-vacuity` would raise the false sentence to an error.
+  // A genuine vacuity on a cut graph is refused too — conservatism is acceptable, a false claim is not.
+  if (graph.cut.size > 0 && (!found.activated || (name === 'response' && !found.pSeen))) {
+    return cutRefusal(
+      `The row would be vacuous over the explored relation — no explored run meets the \`${property.scope.name}\` scope’s antecedent — ` +
+        'but the chase budget cuts the relation, so the antecedent may be met past the cut and the vacuous sentence would be a claim about a machine the search did not see whole.',
+    );
   }
   // Vacuity, in the two forms the safety patterns detect.
   if (!found.activated) {
@@ -2809,7 +2961,8 @@ function livenessRow(
     code: null,
     detail:
       `pass — holds on every maximal run: ${sentence}. Decided by a lasso search over ${found.configs} product ` +
-      `state(s) of a graph the walk saw whole — no cycle and no stuck configuration owes it — under ${LIVENESS_FAIRNESS}; ` +
+      `state(s) of ${cutGraphPhrase(graph, 'and every cut state carries a monitor state no continuation can violate')} — ` +
+      `no cycle and no stuck configuration owes it — under ${LIVENESS_FAIRNESS}; ` +
       `${qualification}.`,
     witness: [],
   };

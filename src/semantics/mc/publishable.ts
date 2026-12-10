@@ -944,21 +944,27 @@ export const ABSENCE_CLAIMS: readonly AbsenceClaim[] = [
   {
     id: 'A10',
     claim: 'holds on every maximal run',
-    feature: 'liveness on an acyclic graph (§3.5a)',
+    feature: 'liveness over the whole product graph — the pass (docs/04 non-goal 4, as amended)',
     polarity: 'mixed',
     polarityNote:
-      'decreasing in edges, but a quantification over the run set: on a latched machine, "nominal forever" is a run of the system and no run of the walk at all',
-    walkRequires: 'walkIsExact',
-    // A property of the SHAPE of the retained relation, not of its exactness,
-    // which is why it sits here and not in the gate.
-    alsoRequires: ['`acyclic === true`'],
-    otherwise: 'today’s refusal, verbatim',
-    producedBy: null,
+      'decreasing in edges, but a quantification over the run set: an environment that withholds a trigger the walk offered can stall a delivery the pass counts',
+    walkRequires: 'decreasingOk',
+    // A pass over the interpreter's product relation stands on three things beyond the walk being whole: the
+    // run set it quantifies over is the one `LIVENESS_FAIRNESS` names (every trigger offered), every state the
+    // interpreter's chase budget CUT carries a monitor state no continuation can violate, and — for the two
+    // scopes the lasso does not read — no owed cycle and no owed sink anywhere in the product graph.
+    alsoRequires: [
+      '`publishabilityOf(…).alphabetOffered` — every trigger the machine names was offered, so the run set the pass quantifies over is the one `LIVENESS_FAIRNESS` names',
+      'every product state the interpreter’s chase budget cut carries a monitor state no continuation can violate (`monitorSaturated`)',
+      'for a `before`/`between` scope, no owed cycle and no owed sink in the product graph (`owedRunOf` returns none)',
+    ],
+    otherwise: 'inconclusive, naming the condition',
+    producedBy: { file: 'src/semantics/mc/patterns.ts', symbol: 'livenessRow' },
   },
   {
     id: 'A11',
     claim: 'no fair cycle, and no finite maximal run avoids `p`',
-    feature: 'a declared, checked fairness assumption and fair-SCC (§3.5b)',
+    feature: 'liveness under a declared, checked fairness assumption — fair-SCC (§3.5b — HELD; no producer ships)',
     polarity: 'increasing',
     polarityNote: 'a `p`-avoiding fair cycle is easier to exhibit as edges are added',
     walkRequires: 'walkIsExact',
@@ -1096,8 +1102,8 @@ export const WITNESS_CLAIMS: readonly WitnessClaim[] = [
   },
   {
     id: 'W4',
-    claim: 'the refuting finite maximal run',
-    feature: 'liveness on an acyclic graph (§3.5a)',
+    claim: 'the refuting finite maximal run — a run that stops where nothing is enabled while the property is still owed',
+    feature: 'liveness over the whole product graph — the finite-maximal-run half (docs/04 non-goal 4, as amended)',
     kind: 'maximality',
     // The per-step alternative may substitute for the OVER-APPROXIMATING clauses
     // only — never for `seenWhole` and never for the store clause. A dwell or a
@@ -1108,18 +1114,21 @@ export const WITNESS_CLAIMS: readonly WitnessClaim[] = [
     // publish something the alternative would not license.
     polarity: 'mixed',
     polarityNote:
-      'the run is exhibited (increasing) but its having no successor is an absence (decreasing) — a bound-dropped configuration is indistinguishable from a terminal one',
-    walkRequires: 'walkIsExact',
+      'the run is exhibited (increasing) but its having no successor is an absence (decreasing) — a configuration the chase budget cut, or one whose only way on is a trigger the environment withholds, is indistinguishable from a terminal one',
+    walkRequires: 'decreasingOk',
     perStepAlternative: false,
     ridesOn: null,
-    alsoRequires: ['`acyclic === true`'],
-    otherwise: 'today’s refusal, verbatim',
-    producedBy: null,
+    alsoRequires: [
+      'the product node the run ends at has no outgoing edge, and it is not one the interpreter’s chase budget cut',
+      '`publishabilityOf(…).alphabetOffered` — every trigger the machine names was offered',
+    ],
+    otherwise: 'inconclusive',
+    producedBy: { file: 'src/semantics/mc/patterns.ts', symbol: 'livenessRow' },
   },
   {
     id: 'W5',
     claim: 'refuted under fairness — the lasso',
-    feature: 'fair-SCC liveness (§3.5b)',
+    feature: 'fair-SCC liveness (§3.5b) — HELD; no producer ships',
     kind: 'existential',
     polarity: 'increasing',
     polarityNote: 'a lasso gets easier to exhibit as edges are added',
@@ -1188,6 +1197,24 @@ export const WITNESS_CLAIMS: readonly WitnessClaim[] = [
     otherwise:
       'the row is withheld and a `withheld` line naming the clause (`store` or `time`) prints in its place; an `entry` the simulator does not make prints with the walk-only wording',
     producedBy: { file: 'src/semantics/mc/explore.ts', symbol: 'livelocksOf' },
+  },
+  {
+    id: 'W8',
+    claim: 'the lasso — a prefix and a cycle the interpreter takes, repeated forever, on which nothing delivers what the property asks',
+    feature: 'liveness over the whole product graph — the cycle half (docs/04 non-goal 4, as amended)',
+    kind: 'existential',
+    polarity: 'increasing',
+    polarityNote: 'a lasso gets easier to exhibit as edges (and offered triggers) are added, and it is published only where the interpreter replays it',
+    walkRequires: 'decreasingOk',
+    perStepAlternative: true,
+    ridesOn: null,
+    alsoRequires: [
+      '`replayWitness(…).replays` — the interpreter takes every step of the run, at the user’s maxCompletion',
+      '`publishabilityOf(…).alphabetOffered` — every trigger the machine names was offered',
+      'no product state the chase budget cut is owed (the cut fence passed)',
+    ],
+    otherwise: 'inconclusive (`verification/witness-not-replayed`), never a fail',
+    producedBy: { file: 'src/semantics/mc/patterns.ts', symbol: 'livenessRow' },
   },
 ];
 
