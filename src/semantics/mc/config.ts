@@ -1617,6 +1617,38 @@ function applyActionBody(
 }
 
 /**
+ * Why a state action's TYPE cannot be read, or `undefined`: `entry action e : Act;` (SysML v2 §7.18.2) performs what
+ * `Act`'s body does, exactly as a typed transition effect performs its type's body (§7.18.3) — so the body is read when
+ * `Act` is EMPTY (a no-op, as the typed effect is) and REFUSED, not skipped, when it holds anything. Skipping it leaves
+ * the store the action should have changed untouched, and every guard, value and absence read from that store is then
+ * about a different machine (measured: a machine whose entry action should set `n` read `1 of 2 state(s) reachable`,
+ * `0 of 1 transition(s) fired, 1 dead`, and published `unreachable t` over the state that action opens the way to).
+ *
+ * Reads the `FeatureTyping` RELATIONSHIPS only, the predicate {@link applyActionBody} applies to the action it reads.
+ * `typesOf` also returns specialization and redefinition targets, so a `:>>` redefinition
+ * (`entry action en2 :>> Base::en;`) would be misread as a typing and its machine refused — over a redefinition whose
+ * own body is what is read (review R1-M2, and the variability suite's redefinition shapes).
+ */
+function typedStateActionRefusal(model: Model, a: ElementRecord): string | undefined {
+  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+  for (const r of model.relationshipsFrom(a.id)) {
+    if (r.eClass !== 'FeatureTyping') continue;
+    for (const t of r.target ?? []) {
+      const def = model.get(t);
+      if (def?.attrs.isLibrary === true || t.startsWith('stdlib:')) continue;
+      if (!def || model.children(def.id).length > 0 || strAttr(def, 'effect') !== undefined) {
+        return (
+          `the ${String(a.attrs.stateSubaction)} action ${name(a)} is typed by ` +
+          `${def ? name(def) : 'a definition that does not resolve'}, whose body this interpreter does not read ` +
+          '(SysML v2 §7.18.2)'
+        );
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
  * Why a machine's state effects cannot be applied, or `undefined`: a dry run of every entry/do/exit assignment and
  * every transition effect written as an assignment (`n = 1`), in declaration order, over the store the machine opens
  * with. One that does not evaluate is named. The interpreter and the explorer both ask this before they start, so
@@ -1674,6 +1706,8 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
         }
         continue;
       }
+      const typed = typedStateActionRefusal(model, a);
+      if (typed !== undefined) return typed;
       for (const asg of behaviourAssignments(model, a)) {
         if (applyAssignment(asg, store, scope) === undefined) {
           return `${name(asg.id)}, written in ${name(el.id)}'s ${String(a.attrs.stateSubaction)} behaviour, assigns a value this interpreter cannot evaluate (SysML v2 §7.18.2)`;
