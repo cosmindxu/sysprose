@@ -37,7 +37,7 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 | **Unit/integration runner** | Vitest + jsdom + Testing Library |
 | **E2E runner** | Playwright, headless Chromium (single worker, fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
-| **Date** | 2026-10-15 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
+| **Date** | 2026-12-11 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
 | **Vitest checks** | **6588 passed / 0 failed / 0 skipped** across **195 files** |
 | &nbsp;&nbsp;— unit | 5404 passed across 156 files |
 | &nbsp;&nbsp;— integration | 482 passed across 22 files |
@@ -651,7 +651,7 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 
 Playwright, headless Chromium, against the built app at `:4173`
 (`test-results/e2e-results.json`; HTML at `playwright-report/index.html`). All
-**182** scenarios across **84** spec files passed (0 flaky, 0 skipped). (The
+**239** scenarios across **84** spec files passed (0 flaky, 0 skipped). (The
 per-row table below is hand-authored and lags the authoritative total; the
 regroup-workbench rows are appended at the end, followed by the
 model-manipulation rows 53–61, the untouched-affordance rows 62–70, the
