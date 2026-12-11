@@ -254,6 +254,33 @@ describe('variability — other shapes', () => {
     expect(o.status).toBe('not-read');
     expect(o.reasons[0]).toContain('a variant has no name');
   });
+
+  // The point's KIND is not a gate: isPointUsage (src/semantics/variability.ts)
+  // tests that a usage is a variation, never its eClass, so every usage kind is
+  // enumerated, its selection constraint is read, and a violated selection is
+  // answered identically. A kind enters only a reading that is kind-specific
+  // (port conformance, a state machine); variation-variant-kind is the one kind
+  // rule (§7.6.7).
+  it('the point kind does not gate the reading: ten kinds answer a violated selection', () => {
+    for (const kind of ['part', 'attribute', 'item', 'port', 'action', 'state', 'requirement', 'calc', 'constraint', 'use case']) {
+      const r = R(`package K {
+        ${kind} def T;
+        part def Unit {
+          variation ${kind} p : T { variant ${kind} a : T; variant ${kind} b : T; }
+          assert constraint onlyB { p == p::b }
+        }
+        part u : Unit { :>> p = p::a; }
+      }`);
+      const o = r.owners[0];
+      expect(o.points[0].variants.length, kind).toBe(2);
+      expect(o.constraints[0].read, kind).toBe(true);
+      expect(o.analysis!.valid, kind).toBe(1);
+      expect(o.analysis!.dead, kind).toContain('p::a');
+      expect(o.analysis!.core, kind).toContain('p::b');
+      expect(r.diagnostics.filter((d) => d.code === VARIABILITY_CODES.constraintViolated).map((d) => d.severity), kind).toEqual(['error']);
+      expect(r.exitCode, kind).toBe(1);
+    }
+  });
 });
 
 describe('catalogue agreement', () => {
