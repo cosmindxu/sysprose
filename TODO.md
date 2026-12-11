@@ -2077,8 +2077,13 @@ the row notes and the guide, and none is a claim of absence:
       no `// Not saved:` note; the at/when laundering into a rewritten completion edge is gone, the silent drop stays.
 - [ ] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
       single-machine run and walk (G4).** The load is clean and the model holds a `SendActionUsage`; the run and the
-      walk silently ignore the emitted event. The catalogue says one parenthetical and the guide says one sentence;
-      fencing it in the run/explore lens (conformance exempt) needs an option threaded through `checkConformance`.
+      walk carry on past the action WITHOUT modelling the event it emits, so a machine whose behaviour turns on that
+      send is explored as if the send had not happened. This is a disclosed limit, not a wrong answer: every figure
+      is about the receive side the walk does model, and the catalogue's parenthetical and the USER-GUIDE's sentence
+      say so. Closing it is a behaviour change (the send's event would have to be offered to `accept … via p`); the
+      alternative fence — refusing a machine that holds a body send in the run/explore lens, conformance exempt —
+      needs an option threaded through `checkConformance` and `exploreMachine`. Filed, not silent: the disclosure is
+      the fence until one of the two lands.
 - [ ] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Lines
       naming `accept after(n)` as a parse error and timed transitions as API-only are stale before this wave; the file
       is concurrently edited by the in-flight `sm-live` branch, so editing it here would collide. Named known-stale;
