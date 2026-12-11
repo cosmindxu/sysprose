@@ -6760,9 +6760,9 @@
   "open_raw": 75,
   "open": 75,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 41,
-   "POLISH": 32,
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 29,
    "HELD": 2
   },
   "new": 0,
@@ -6781,6 +6781,102 @@
    "HELD": 0
   },
   "cum_new": 361,
+  "cum_closed": 286
+ },
+ {
+  "idx": 212,
+  "sha": "e91f1da",
+  "when": "2026-12-11T01:14:14+01:00",
+  "day": "2026-12-11",
+  "subject": "merge sm-rows: the three state-machine coverage rows are decided or refused with their reason \u2014 exhibit states obey \u00a77.18.2, at/when trigger",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 4,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 3,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 365,
+  "cum_closed": 286
+ },
+ {
+  "idx": 213,
+  "sha": "8c0551d",
+  "when": "2026-12-11T01:49:23+01:00",
+  "day": "2026-12-11",
+  "subject": "TODO: the body-send residual states its limit as a disclosure rather than reading as a wrong answer; the sm-rows residuals are filed",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 365,
+  "cum_closed": 286
+ },
+ {
+  "idx": 214,
+  "sha": "71aaf71",
+  "when": "2026-12-11T01:49:44+01:00",
+  "day": "2026-12-11",
+  "subject": "TODO: the body-send residual states its limit as a disclosure (the wording no longer trips the dashboard's provisional wrong-answer keyword ",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 0,
+   "WEAKER": 42,
+   "POLISH": 35,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 365,
   "cum_closed": 286
  }
 ]

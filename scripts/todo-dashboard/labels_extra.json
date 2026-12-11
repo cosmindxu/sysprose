@@ -1,13 +1,23 @@
 {
- "283": {
-  "cls_first": "FALSE",
-  "cls_last": "FALSE",
-  "source": "manual"
+ "281": {
+  "cls_first": "WEAKER",
+  "cls_last": "WEAKER",
+  "source": "llm"
  },
  "282": {
   "cls_first": "WEAKER",
   "cls_last": "WEAKER",
   "source": "manual"
+ },
+ "283": {
+  "cls_first": "FALSE",
+  "cls_last": "FALSE",
+  "source": "manual"
+ },
+ "284": {
+  "cls_first": "WEAKER",
+  "cls_last": "WEAKER",
+  "source": "llm"
  },
  "285": {
   "cls_first": "FALSE",
@@ -64,25 +74,15 @@
   "cls_last": "WEAKER",
   "source": "manual"
  },
- "297": {
-  "cls_first": "FALSE",
-  "cls_last": "FALSE",
-  "source": "manual"
- },
  "296": {
   "cls_first": "WEAKER",
   "cls_last": "WEAKER",
   "source": "manual"
  },
- "281": {
-  "cls_first": "WEAKER",
-  "cls_last": "WEAKER",
-  "source": "llm"
- },
- "284": {
-  "cls_first": "WEAKER",
-  "cls_last": "WEAKER",
-  "source": "llm"
+ "297": {
+  "cls_first": "FALSE",
+  "cls_last": "FALSE",
+  "source": "manual"
  },
  "298": {
   "cls_first": "FALSE",
@@ -105,6 +105,11 @@
   "source": "llm"
  },
  "303": {
+  "cls_first": "WEAKER",
+  "cls_last": "WEAKER",
+  "source": "llm"
+ },
+ "304": {
   "cls_first": "WEAKER",
   "cls_last": "WEAKER",
   "source": "llm"
@@ -153,11 +158,6 @@
   "cls_first": "FALSE",
   "cls_last": "FALSE",
   "source": "manual"
- },
- "304": {
-  "cls_first": "WEAKER",
-  "cls_last": "WEAKER",
-  "source": "llm"
  },
  "317": {
   "cls_first": "WEAKER",
@@ -210,6 +210,11 @@
   "source": "manual"
  },
  "377": {
+  "cls_first": "WEAKER",
+  "cls_last": "WEAKER",
+  "source": "manual"
+ },
+ "396": {
   "cls_first": "WEAKER",
   "cls_last": "WEAKER",
   "source": "manual"

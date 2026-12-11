@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-10T15:20:00+01:00",
+  "generated": "2026-12-11T01:50:02+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -3730,9 +3730,9 @@
    "kind": "SM",
    "name": "Entry, do and exit actions",
    "source": "SysML v2 Part 1 7.18.2",
-   "note": "assign and reference actions run; `do send` is refused; the at-most-one rule is not a load diagnostic",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.state-effects.test.ts 'a step: exit s (x*2), the effect (+5), entry t (x*3), do t (+1)'; '`send` stays refused'; probe scripts/todo-dashboard/probes/cov-sm-two-entries.sysml (a second entry succession: no load diagnostic, the walk refuses with edge-not-walked))",
+   "note": "entry, do and exit actions read as declarations, assignments, references and typed/effect actions, on state definitions, plain/composite/parallel state usages and exhibit state usages; the at-most-one rule warns on all of them (a reference subaction included), and the walk and the interpreter refuse a two-entry machine; a state action typed by a non-empty action definition is refused by both, not skipped; an inherited (redefined) action is not counted, because the clause counts the body",
+   "state": "decided",
+   "evidence": "decided (test/unit/diagnostic-codes.test.ts 'state-action-duplicate: two entry actions; silent for one of each' (a duplicate on an exhibit state usage warns once, like a state definition and a state usage); test/unit/semantics.state-effects.test.ts 'a step: exit s (x*2), the effect (+5), entry t (x*3), do t (+1)'; test/unit/text.spec-7-18.test.ts 'Exercising: loads clean; entry, do (with its two steps) and exit actions kept with their types; run and walk' (a state action typed by an action definition with a body is refused by the run and the walk); probe scripts/todo-dashboard/probes/cov-sm-two-entries.sysml (warning validation/state-action-duplicate on the second entry; the walk refuses the machine: edge-not-walked, no absence claimed))",
    "weight": 0,
    "clause_ids": [
     "SM:entry-do-exit#1"
@@ -3746,8 +3746,16 @@
    ],
    "evidence_links": [
     {
+     "path": "test/unit/diagnostic-codes.test.ts",
+     "href": "../../test/unit/diagnostic-codes.test.ts"
+    },
+    {
      "path": "test/unit/semantics.state-effects.test.ts",
      "href": "../../test/unit/semantics.state-effects.test.ts"
+    },
+    {
+     "path": "test/unit/text.spec-7-18.test.ts",
+     "href": "../../test/unit/text.spec-7-18.test.ts"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-sm-two-entries.sysml",
@@ -3857,10 +3865,10 @@
    "area": "State machines",
    "kind": "SM",
    "name": "Triggers `accept at` and `accept when`",
-   "source": "SysML v2 Part 1 7.18.3",
-   "note": "",
+   "source": "SysML v2 Part 1 7.17.8 (as applied to a transition by 7.18.3)",
+   "note": "`at` (the \u00a77.17.8 absolute-time trigger over a TimeInstantValue) and `when` (the \u00a77.17.8 change trigger over an expression's false\u2192true ChangeSignal) are trigger kinds this tool does not read: it has no clock and no change monitor, so there is no readable equivalent trigger and the transition is refused whole and not mapped (never a trigger-less completion edge); the compound spellings `accept when n > 5` and `accept at Iso8601DateTime(\u2026)` are a parse/no-viable-alt error as well; `accept after <duration>` is read",
    "state": "refused",
-   "evidence": "refused (probe scripts/todo-dashboard/probes/cov-sm-at-when.sysml (mapper/accept-delay-unread: a time trigger is written `accept after <duration>`; the machine is not explored))",
+   "evidence": "refused (test/unit/text.time-trigger.test.ts 'refuses a payload name followed by a delay: the expression would be dropped' (`accept at 10[s]` and `accept when flag`: one mapper/accept-trigger-kind-unread each, naming SysML v2 \u00a77.17.8, and no TransitionUsage is mapped; a mixed machine with one readable step is refused, not walked, so no absence row is published); probe scripts/todo-dashboard/probes/cov-sm-at-when.sysml (7:31 and 8:31 accept-trigger-kind-unread, 0 parse errors, 0 state machine(s)))",
    "weight": 0,
    "clause_ids": [
     "SM:time-trigger-at-when#1"
@@ -3868,11 +3876,15 @@
    "clauses": [
     {
      "id": "SM:time-trigger-at-when#1",
-     "clause": "SysML v2 Part 1 7.18.3",
-     "construct": "An absolute-time trigger (at) and a change trigger (when)."
+     "clause": "SysML v2 Part 1 7.17.8 (as applied to a transition by 7.18.3)",
+     "construct": "An absolute-time trigger (at) and a change trigger (when) \u2014 \u00a77.17.8 trigger kinds this tool does not read."
     }
    ],
    "evidence_links": [
+    {
+     "path": "test/unit/text.time-trigger.test.ts",
+     "href": "../../test/unit/text.time-trigger.test.ts"
+    },
     {
      "path": "scripts/todo-dashboard/probes/cov-sm-at-when.sysml",
      "href": "probes/cov-sm-at-when.sysml"
@@ -3920,9 +3932,9 @@
    "kind": "SM",
    "name": "Transition effect",
    "source": "SysML v2 Part 1 7.18.3",
-   "note": "`do send` as an effect is refused with a reason",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.state-effects.test.ts '`do action eff`, guards, delays and `state off; accept E then on;` still read'; '`send` stays refused'; test/unit/text.spec-7-18.test.ts 'OnOff4: the guard written BEFORE the accepter is read the same; the typed effect is kept; the `do send` transition is refused')",
+   "note": "`do assign`, `do action X : T` and `do X` are read; `do send new T() [via p|to p]` is refused whole (\u00a77.17.7/\u00a77.18.3: where the payload goes is not walked, and a send to the machine's own port can trigger one of its own `accept \u2026 via p` transitions); `do accept \u2026`, `do perform \u2026`, `do;` and `do effect action \u2026` are parse errors (named, not coded); a bare `send X via p;` inside an entry/do/exit action body is mapped, and the single-machine run and walk do not model its event (TODO.md)",
+   "state": "refused",
+   "evidence": "refused (test/unit/text.spec-7-18.test.ts 'OnOff5: the transition out of off keeps accepter, via, guard, typed effect and its `then on;` target; the one out of on (do send) is refused whole'; test/unit/text.forms-7-18-rest.test.ts 'stays refused (state-form-unread), as an entry/do/exit action and as a transition effect'; test/unit/semantics.state-effects.test.ts '`send` stays refused'; probe scripts/todo-dashboard/probes/cov-sm-send-effect.sysml (one mapper/state-form-unread on the `do send new Sig() via p` effect; no TransitionUsage mapped, and a mixed machine is refused, not walked))",
    "weight": 0,
    "clause_ids": [
     "SM:transition-effect#1"
@@ -3936,12 +3948,20 @@
    ],
    "evidence_links": [
     {
+     "path": "test/unit/text.spec-7-18.test.ts",
+     "href": "../../test/unit/text.spec-7-18.test.ts"
+    },
+    {
+     "path": "test/unit/text.forms-7-18-rest.test.ts",
+     "href": "../../test/unit/text.forms-7-18-rest.test.ts"
+    },
+    {
      "path": "test/unit/semantics.state-effects.test.ts",
      "href": "../../test/unit/semantics.state-effects.test.ts"
     },
     {
-     "path": "test/unit/text.spec-7-18.test.ts",
-     "href": "../../test/unit/text.spec-7-18.test.ts"
+     "path": "scripts/todo-dashboard/probes/cov-sm-send-effect.sysml",
+     "href": "probes/cov-sm-send-effect.sysml"
     }
    ],
    "weight_used": 1,
@@ -4726,17 +4746,17 @@
   "rows": 155,
   "measured": 121,
   "unmeasured": 34,
-  "construct_weighted": 73.6,
-  "construct_equal": 67.8,
-  "construct_covered_rows": 82,
+  "construct_weighted": 73.7,
+  "construct_equal": 68.6,
+  "construct_covered_rows": 83,
   "construct_measured_rows": 121,
-  "construct_weighted_num": 2932,
+  "construct_weighted_num": 2933,
   "construct_weighted_den": 3982,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
   "decision_weighted_num": 1198,
   "decision_weighted_den": 1373,
-  "construct_coverage": 73.6,
+  "construct_coverage": 73.7,
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
