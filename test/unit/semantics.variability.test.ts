@@ -1423,6 +1423,74 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     expect(lines(h)).toContain('family: at most 2 valid of 2 structural');
     expect(h.exitCode).toBe(2);
 
+    // The same clause written directly in the enclosing package: the immediate owner IS an ancestor of the owner,
+    // so the reason keeps naming it as the enclosing element (the chain check must not turn this into a sibling
+    // report).
+    const pkg = R(`package P2 { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      assert constraint s { Unit::engine == Unit::engine::e6 }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const pkgo = pkg.owners[0]!;
+    expect(pkgo.displaced.map((d) => d.placement)).toEqual(['enclosing-element']);
+    expect(pkgo.displaced[0]!.holder).toBe('P2');
+    expect(pkgo.displaced[0]!.reason).toContain('it is written on the enclosing element P2');
+    expect(pkg.exitCode).toBe(2);
+
+    // In a SIBLING element of the owner: before this fix the scan tested only the immediate owner against the
+    // owner's ancestors, so the clause was skipped entirely — exit 0, `2 valid of 2`, `HOLDS`, no NOT READ row.
+    const sib = R(`package S { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part sib { assert constraint s { Unit::engine == Unit::engine::e6 } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const sibo = sib.owners[0]!;
+    expect(sibo.displaced).toHaveLength(1);
+    expect(sibo.displaced[0]!.placement).toBe('enclosing-element');
+    expect(sibo.displaced[0]!.holder).toBe('S::sib');
+    expect(lines(sib)).toContain('it is written in the body of S::sib, which is outside the superset owner\'s body and not below it');
+    expect(lines(sib)).toContain('family: at most 2 valid of 2 structural');
+    expect(cfg(sibo, 'S::c').status).toBe('holds-over-read-constraints');
+    expect(lines(sib)).toContain('configuration S::c: HOLDS (over the constraints read)');
+    expect(sib.exitCode).toBe(2);
+
+    // Deep in a sibling subtree: a shared ancestor is on the clause's chain but not the immediate owner.
+    const sibDeep = R(`package S2 { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit2 { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part outer { part sib { assert constraint s2 { Unit2::engine == Unit2::engine::e6 } } }
+      part c2 :> Unit2 { part :>> engine = engine::e4; } }`);
+    const sdo = sibDeep.owners[0]!;
+    expect(sdo.displaced).toHaveLength(1);
+    expect(sdo.displaced[0]!.placement).toBe('enclosing-element');
+    expect(sdo.displaced[0]!.holder).toBe('S2::outer::sib');
+    expect(lines(sibDeep)).toContain('family: at most 2 valid of 2 structural');
+    expect(sibDeep.exitCode).toBe(2);
+
+    // A clause under an element that encloses the owner but does not hold the owner's chain (a sibling of the
+    // owner's enclosing element).
+    const deepOwner = R(`package S3 { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Outer { part def Unit3 { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } } }
+      part sib3 { assert constraint s3 { Outer::Unit3::engine == Outer::Unit3::engine::e6 } }
+      part c3 :> Outer::Unit3 { part :>> engine = engine::e4; } }`);
+    const doo = deepOwner.owners.find((o) => o.name === 'S3::Outer::Unit3')!;
+    expect(doo.displaced).toHaveLength(1);
+    expect(doo.displaced[0]!.placement).toBe('enclosing-element');
+    expect(doo.displaced[0]!.holder).toBe('S3::sib3');
+    expect(lines(deepOwner)).toContain('family: at most 2 valid of 2 structural');
+    expect(deepOwner.exitCode).toBe(2);
+
+    // In another root package: no ancestor is shared at all, so the total fallback reports it rather than
+    // skipping it (the plan's §B.2 "else skip" class, superseded by the universal claim: a skipped clause that
+    // names a point is a silent pass).
+    const dis = R(`package Sx { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part c :> Unit { part :>> engine = engine::e4; } }
+      package Xx { assert constraint s { Sx::Unit::engine == Sx::Unit::engine::e6 } }`);
+    const diso = dis.owners[0]!;
+    expect(diso.displaced).toHaveLength(1);
+    expect(diso.displaced[0]!.placement).toBe('enclosing-element');
+    expect(diso.displaced[0]!.holder).toBe('Xx');
+    expect(lines(dis)).toContain('family: at most 2 valid of 2 structural');
+    expect(dis.exitCode).toBe(2);
+
     // In another nested element of the owner (not a configuration, a variant or the owner).
     const ne = R(`package NE { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
       part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
@@ -1441,8 +1509,22 @@ describe('variability — constraints outside the superset owner body (S4)', () 
       part c :> Unit { part :>> engine = engine::e4; } }`);
     const io = i.owners[0]!;
     expect(io.displaced.map((d) => d.placement)).toEqual(['require-assume']);
+    expect(io.displaced[0]!.reason).toContain('it is a `require` clause of the owner');
     expect(lines(i)).toContain('family: at most 2 valid of 2 structural');
     expect(i.exitCode).toBe(2);
+
+    // A plain `constraint` usage directly in the owner's body: refused for what it is. The reason used to call it
+    // a `require` or `assume` clause, which is false (the role is absent, not require/assume).
+    const bare = R(`package BC { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
+        constraint bare { engine == engine::e6 } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const bareo = bare.owners[0]!;
+    expect(bareo.displaced.map((d) => d.placement)).toEqual(['require-assume']);
+    expect(bareo.displaced[0]!.reason).toContain('it is a plain `constraint` usage in the owner\'s body, not an `assert constraint`');
+    expect(bareo.displaced[0]!.reason).not.toContain('`require` or `assume`');
+    expect(lines(bare)).toContain('family: at most 2 valid of 2 structural');
+    expect(bare.exitCode).toBe(2);
 
     // A nested superset owner's clause: the outer family becomes an upper bound and gets no bare HOLDS, while the
     // nested owner still reads the clause and decides its dead variant — the per-owner double report.
@@ -1488,6 +1570,25 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     for (const o of neg.owners) expect(o.displaced).toEqual([]);
     for (const o of neg.owners) expect(o.configurations[0]!.status).toBe('holds');
     expect(neg.exitCode).toBe(0);
+
+    // Accepted over-approximation (a FALSE REFUSAL, sound direction): two sibling owner definitions each name
+    // their own point `engine`, and the mention test is name-based, so each owner reports the other's direct
+    // `assert` as displaced although neither clause crosses an owner. Both families become upper bounds (exit 2);
+    // the negative control above (distinct point names) stays clean. Pinned so the false refusal is a known,
+    // accepted cost of the total scan and not silently ignored.
+    const coll = R(`package Coll { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def A { variation part engine : Engine { variant part a4 : E4; variant part a6 : E6; }
+        assert constraint ca { engine == engine::a4 } }
+      part def B { variation part engine : Engine { variant part b4 : E4; variant part b6 : E6; }
+        assert constraint cb { engine == engine::b4 } }
+      part x : A { part :>> engine = engine::a4; } part y : B { part :>> engine = engine::b4; } }`);
+    expect(coll.owners).toHaveLength(2);
+    for (const o of coll.owners) {
+      expect(o.displaced).toHaveLength(1);
+      expect(o.displaced[0]!.placement).toBe('enclosing-element');
+      expect(o.analysis!.exact).toBe(false);
+    }
+    expect(coll.exitCode).toBe(2);
 
     // Asymmetry: `assert not constraint` is a direct `assert` member refused with its own reason, while a
     // displaced value clause (a body past the atom grammar, in a variant body) is reported and never leaks into

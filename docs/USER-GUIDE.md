@@ -5309,13 +5309,18 @@ profile; in short:
   reported `NOT READ` with its placement as the reason: in a **configuration
   body** it withholds that configuration's verdict (`NOT EVALUATED`, with the
   note) while the family count stays exact; in a **variant body**, on an
-  **enclosing element**, in another **nested element** of the owner, or as a
-  `require`/`assume` clause it makes the family count "at most". A decided
-  VIOLATED is never downgraded by such a clause, and in an owner that has one a
-  per-configuration evaluated constraint can be VIOLATED only as a warning,
-  because a clause that is not read might exclude that configuration. The
-  position is legal SysML: this profile reads a selection constraint only in the
-  superset owner's body, one variant per point.
+  **enclosing element** (including a **sibling element** or **another
+  package** of the owner), in another **nested element** of the owner, or as a
+  plain `constraint` in the owner's body or a `require`/`assume` clause it
+  makes the family count "at most". Every clause that names one of the owner's
+  points is reported: nothing outside the owner's direct `assert` members is
+  silently ignored. A decided VIOLATED is never downgraded by such a clause. A
+  configuration-body clause withholds only that configuration's verdict, so a
+  value violation already decided there stays an error, while a family-scope
+  clause — one of the other placements — makes a per-configuration evaluated
+  constraint's VIOLATED a warning only, because a clause that is not read might
+  exclude that configuration. The position is legal SysML: this profile reads a
+  selection constraint only in the superset owner's body, one variant per point.
 - **Per configuration:** complete (every active non-optional point selected):
   selection constraints HOLD or are VIOLATED, naming the constraint. Partial:
   whether it completes, one completion, and the variants the constraints FORCE.

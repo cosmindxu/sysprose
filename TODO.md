@@ -2065,7 +2065,8 @@ effective multiplicity admits none or several — its own written one, else the 
 ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
 (`verification/variability-owner-not-read`), a selection constraint written outside the superset owner's body
 — in a configuration body (which withholds that configuration's verdict), a variant body, on an enclosing
-element, in another nested element of the owner, or as a `require`/`assume` clause — or in a body past the
+element or a sibling element of it, in another nested element of the owner, in another package, or as a plain
+`constraint` in the owner's body or a `require`/`assume` clause — or in a body past the
 atom grammar, each reported with its reason
 (`verification/variability-constraint-not-read`, info; the other placements make the family count an upper
 bound), and `p != p::v` / `assert not constraint` refused although the equivalent `not (p == p::v)` is read,

@@ -1838,11 +1838,19 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
  *
  * The placement is classified over the constraint's ancestor chain (immediate owner first), first match wins:
  * (1) an ancestor is one of this owner's configurations → configuration-body, withholding that configuration's
- * verdict; (2) an ancestor is a variant of one of the owner's points → variant-body; (3) the immediate owner is
- * an ancestor of the owner → enclosing-element; (4) the chain passes strictly below the owner without reaching
- * it as the immediate owner → nested-element; (5) the immediate owner IS the owner and the clause is not an
- * `assert` (a `require`/`assume` clause) → require-assume. Also (measured): a configuration check by the
+ * verdict; (2) an ancestor is a variant of one of the owner's points → variant-body; (3) an ancestor of the owner
+ * is on that chain and the clause is not inside the owner → enclosing-element, naming the immediate owner when
+ * it is that ancestor and the nearest enclosing element otherwise (a clause in a sibling part, or in any other
+ * subtree of an enclosing element, is outside the owner's body too); (4) the chain passes strictly below the
+ * owner → nested-element; (5) the immediate owner IS the owner and the clause is not an `assert` — a
+ * `require`/`assume` clause or a plain `constraint` usage → require-assume. Also: a configuration check by the
  * immediate owner alone would miss a clause one level inside a configuration, so it walks the whole chain.
+ *
+ * The classification is TOTAL: a clause outside the owner's chain and outside its subtree (another root package,
+ * a root-level assertion) is still reported as enclosing-element with its holder named. The architecture plan's
+ * §B.2 wrote "else skip" for that class; the row note, this header and the USER-GUIDE promise that every other
+ * body or placement is reported, and a skipped clause that names a point is a SILENT PASS — the exact failure
+ * this scan exists to remove. The universal claim wins (S4 review finding F1; coordinator's ruling).
  */
 function displacedConstraints(
   model: Model,
@@ -1897,8 +1905,16 @@ function displacedConstraints(
       });
       continue;
     }
-    if (c.ownerId !== null && enclosing.has(c.ownerId)) {
-      const holder = model.get(c.ownerId);
+    const below = chain.findIndex((e) => e.id === owner.id);
+    // Any element of the constraint's ancestor chain that is an ancestor of the owner: a clause written in a
+    // sibling, a cousin or any other subtree of an enclosing element is outside the owner's body too. The
+    // immediate-owner check alone missed a clause nested inside such an element (a sibling part), which then left
+    // a silent HOLDS over a clause the profile never applied. A clause INSIDE the owner is not enclosing (checks
+    // 4 and 5 own those), so the chain must not contain the owner.
+    const enclosingAt = below < 0 ? chain.find((e) => enclosing.has(e.id)) : undefined;
+    if (enclosingAt !== undefined) {
+      const direct = c.ownerId !== null && enclosing.has(c.ownerId);
+      const holder = direct ? model.get(c.ownerId!) : chain[0]!;
       out.push({
         id: c.id,
         name,
@@ -1906,11 +1922,12 @@ function displacedConstraints(
         placement: 'enclosing-element',
         scope: 'family',
         holder: qname(holder),
-        reason: `it is written on the enclosing element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+        reason: direct
+          ? `it is written on the enclosing element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`
+          : `it is written in the body of ${qname(holder)}, which is outside the superset owner's body and not below it: the analyses treat it as absent, so the family count is an upper bound`,
       });
       continue;
     }
-    const below = chain.findIndex((e) => e.id === owner.id);
     if (below > 0) {
       const holder = chain[0]!;
       out.push({
@@ -1925,13 +1942,34 @@ function displacedConstraints(
       continue;
     }
     if (c.ownerId === owner.id) {
+      const role = c.attrs.requirementRole;
       out.push({
         id: c.id,
         name,
         text,
         placement: 'require-assume',
         scope: 'family',
-        reason: `it is a \`require\` or \`assume\` clause of the owner, not an \`assert\`: the analyses treat it as absent, so the family count is an upper bound`,
+        reason:
+          role === 'require' || role === 'assume'
+            ? `it is a \`${role}\` clause of the owner, not an \`assert\`: the analyses treat it as absent, so the family count is an upper bound`
+            : `it is a plain \`constraint\` usage in the owner's body, not an \`assert constraint\`: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    // Total classification: a clause outside the owner's body in an element that is neither on its ancestor
+    // chain nor below it (another root package, or a root-level clause) is still reported, not skipped — the row
+    // note promises that every other body or placement is reported, and skipping it would leave the silent HOLDS
+    // this scan exists to remove. The nearest element that encloses the clause is named in the reason.
+    if (below < 0) {
+      const holder = chain[0];
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'enclosing-element',
+        scope: 'family',
+        holder: qname(holder),
+        reason: `it is written in the body of ${qname(holder)}, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
       });
     }
   }
