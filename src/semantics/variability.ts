@@ -296,6 +296,11 @@ export interface MachineBehaviour {
   machine: string;
   /** Variants (by name) whose selection brings the machine in; empty = the same machine in every configuration. */
   variants: string[];
+  /**
+   * No variant brings the machine, yet a variant below changes behaviour the analysis does not read per
+   * configuration: analysed on the superset only. The ONE field the diagnostic and the CLI phrase both read.
+   */
+  supersetOnly: boolean;
   /** Configurations that have it / enumerated configurations (null = not enumerated). */
   presentIn: number | null;
   total: number | null;
@@ -312,6 +317,8 @@ export interface OwnerBehaviour {
   machines: MachineBehaviour[];
   /** Variants that add, remove or redefine states or transitions in a way not read per configuration: behaviour analysed on the superset only. */
   supersetOnly: Array<{ variant: string; why: string }>;
+  /** Variation state points no state machine holds, by point name in `f.points` order: no reachability is claimed. */
+  noMachine: string[];
 }
 
 export interface VariabilityVerdictCounts {
@@ -1964,7 +1971,7 @@ export function variabilityReport(model: Model): VariabilityReport {
     const name = model.qualifiedName(e.id) || e.declaredName || e.id;
     const { points, reasons } = extractPoints(model, e);
     if (reasons.length > 0) {
-      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [] } });
+      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
       for (const r of reasons) diagnostics.push({ code: VARIABILITY_CODES.ownerNotRead, severity: 'info', message: `${name} is not read as a variability model — ${r}`, elementId: e.id });
       continue;
     }
@@ -2057,16 +2064,21 @@ function exitCodeOf(owners: OwnerReport[], v: VariabilityVerdictCounts): 0 | 1 |
 /* ─────────────────────────── state machines per configuration (V6) ─────────────────────────── */
 
 /**
- * SysML v2 §7.17 (state usages, `exhibit state`, variation states) with §7.12 variation: a configuration
- * selects one variant per active point, and the machines of the configured part are those of the point (the same
- * in every configuration) plus those the selected variants own or are typed by. A machine the point types or owns
- * outside every variant is walked once. A machine a variant brings (inside it, or through its type) is walked once
- * and reported for the configurations that select the variant. Where a variant adds states or transitions outside a
- * machine of its own, redefines a state or transition, or is itself a state (a variant of a variation state), the
- * selection is not applied to a machine: the walk stays on the superset and an info says so. The walk is `reach`'s:
- * a walk that is not exhaustive claims nothing (no state is called unreachable or reachable).
+ * SysML v2 §7.6.1 (a configuration selects a variant for each variation) and §7.6.7 (variation and variant, kind
+ * consistency) with §7.18.1 (exactly one substate active): a configuration selects one variant per active point,
+ * and the machines of the configured part are those of the point (the same in every configuration) plus those the
+ * selected variants own or are typed by. A machine the point types or owns outside every variant is walked once.
+ * A machine a variant brings (inside it, or through its type) is walked once and reported for the configurations
+ * that select the variant; a machine root that is itself a variant belongs to that variant, so a variant state's
+ * own machine is reported only where the variant is selected — never as the same in every configuration. Where a
+ * variant adds states or transitions outside a machine of its own or redefines a state or transition, the
+ * selection is not applied to a machine: the walk stays on the superset and an info says so. Where no machine
+ * holds a variation state (no element at or above it owns a transition) nothing is claimed about its reachability:
+ * the point gets its no-machine line, and its variants' own states and transitions are not called additions
+ * outside a machine. The walk is `reach`'s: a walk that is not exhaustive claims nothing.
  */
 function nearestVariant(model: Model, e: ElementRecord): ElementRecord | undefined {
+  if (isVariantUsage(e)) return e;
   let o = e.ownerId !== null ? model.get(e.ownerId) : undefined;
   while (o) {
     if (isVariantUsage(o)) return o;
@@ -2092,7 +2104,7 @@ function typeMachines(model: Model, el: ElementRecord): ElementRecord[] {
 const STATEISH = new Set(['StateUsage', 'StateDefinition', 'TransitionUsage', 'ExhibitStateUsage']);
 
 function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: string, diags: VariabilityDiagnostic[]): OwnerBehaviour {
-  const result: OwnerBehaviour = { machines: [], supersetOnly: [] };
+  const result: OwnerBehaviour = { machines: [], supersetOnly: [], noMachine: [] };
   const vkey = new Map<string, { key: string; name: string }>();
   for (const p of f.points) for (const v of p.variants) vkey.set(v.key.split('/')[1], { key: v.key, name: `${p.name}::${v.name}` });
   const fixed = new Map<string, ElementRecord>();
@@ -2201,12 +2213,32 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     if (!root) continue;
     for (const v of p.variants) stateVariantOf.set(v.key.split('/')[1], { pointId: p.id, root });
   }
+  /* A variant of a variation state, keyed on the POINT it belongs to (the walk above stays keyed on what it can
+   * walk): whether the point is a state usage, the spelling of a via-definition point, and the machine (if any)
+   * that holds it. Keyed on the point's kind, not on the variant's own eClass: a state variant of a point that is
+   * no state is not "itself a state of a variation state" (that shape is `variation-variant-kind`'s), and a point
+   * no machine holds has nothing to be a superset of. */
+  const variantPointOf = new Map<string, { pointId: string; name: string; viaDefinition: string | null; root?: ElementRecord }>();
+  for (const p of f.points) {
+    const pe = model.get(p.id);
+    if (!pe || pe.eClass !== 'StateUsage') continue;
+    const root = rootOf(pe);
+    for (const v of p.variants) variantPointOf.set(v.key.split('/')[1], { pointId: p.id, name: p.name, viaDefinition: p.viaDefinition, ...(root ? { root } : {}) });
+  }
+  const noMachine = new Set<string>();
   const supersetWhy = (v: ElementRecord, name: string): void => {
     const why: string[] = [];
     const mine = (e: ElementRecord): boolean => nearestVariant(model, e)?.id === v.id;
     const sv = v.eClass === 'StateUsage' ? stateVariantOf.get(v.id) : undefined;
+    const vp = variantPointOf.get(v.id);
     const inside = new Set<string>([v.id, ...model.descendants(v.id).map((d) => d.id)]);
-    if (v.eClass === 'StateUsage' && !sv) why.push('the variant is itself a state of a variation state');
+    if (vp !== undefined) {
+      // A variation state no machine holds is nothing to be a superset of: the point gets its no-machine line
+      // and its variants are not said to add states outside a machine (there is no machine to add to). A
+      // via-definition point is stated with its own reason instead of the shape-only "itself a state" phrase.
+      if (vp.root === undefined) noMachine.add(vp.name);
+      else if (vp.viaDefinition !== null) why.push('its variation state is typed by a variation definition (the variation-usage-typed-by-variation form)');
+    }
     const ownMachines = stateMachinesIn(model, v.id).filter(mine);
     // a whole machine of the variant that redefines exactly one machine the point has, and only that
     const replacing = new Map<string, ElementRecord>();
@@ -2225,7 +2257,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     }
     const inReplacing = (e: ElementRecord): boolean => [...replacing.keys()].some((id) => e.id === id || model.ancestors(e.id).some((a) => a.id === id));
     const inOwn = (e: ElementRecord): boolean => [...ownMachines, ...[...replacing.keys()].map((id) => model.get(id)!)].some((m) => m.id === e.id || model.ancestors(e.id).some((a) => a.id === m.id));
-    const extra = sv ? [] : model.descendants(v.id).filter((e) => !isLibrary(e) && STATEISH.has(e.eClass) && mine(e) && !inOwn(e));
+    const extra = sv || (vp !== undefined && vp.root === undefined) ? [] : model.descendants(v.id).filter((e) => !isLibrary(e) && STATEISH.has(e.eClass) && mine(e) && !inOwn(e));
     if (extra.length > 0) why.push(`it adds ${extra.length > 1 ? 'states or transitions' : 'a state or transition'} (${[...new Set(extra.map((e) => e.declaredName ?? e.eClass))].slice(0, 4).join(', ')}) outside a machine of its own`);
     // var-sm7 (I3): a direct member of the variant redefining a direct member of its variation state, of the same kind, is
     // read per configuration (the variant inherits the variation state's own members and its redefinition replaces them).
@@ -2271,6 +2303,10 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
       bringers.set(m.id, b);
     }
   }
+  // One no-claim line and one info per variation state no state machine holds, in `f.points` order: there is no
+  // machine to walk, so nothing is claimed reachable or unreachable.
+  result.noMachine = f.points.filter((p) => noMachine.has(p.name)).map((p) => p.name);
+  for (const p of f.points.filter((x) => noMachine.has(x.name))) diags.push({ code: VARIABILITY_CODES.behaviour, severity: 'info', message: `${ownerName}: the variation state ${p.name} is in no state machine (no element at or above it owns a transition): no reachability is claimed${p.viaDefinition !== null ? ' (its variants come from a variation definition)' : ''}`, elementId: owner.id });
   const total = f.valid === null ? null : f.valid.length;
   type Walked = { conclusive: boolean; why?: string; conflict?: string; unreachable: string[]; dead: string[] };
   const walkIn = (mdl: Model, m: ElementRecord): Walked => {
@@ -2468,9 +2504,13 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
   }
   for (const h of hard) result.supersetOnly.push(h);
   for (const x of soft) if (!readSoft.has(x.variant)) result.supersetOnly.push(x);
-  const emit = (b: MachineBehaviour): void => {
-    result.machines.push(b);
-    const superset = b.variants.length === 0 && result.supersetOnly.length > 0;
+  const emit = (b: Omit<MachineBehaviour, 'supersetOnly'>): void => {
+    // The expression the diagnostic always computed, stored on the ONE field both this diagnostic and the CLI
+    // machine line read: the two surfaces cannot drift. The per-configuration literal below carries `false` — a
+    // machine walked per configuration is never superset-only.
+    const supersetOnly = b.variants.length === 0 && result.supersetOnly.length > 0;
+    result.machines.push({ ...b, supersetOnly });
+    const superset = supersetOnly;
     const all = b.variants.length === 0 || (b.presentIn !== null && b.presentIn === b.total);
     const where = superset ? 'analysed on the superset only (a variant below changes behaviour)' : b.variants.length === 0 ? 'the same in every configuration (no variant adds or redefines it), walked once' : `present only in the configurations selecting ${b.variants.join(' or ')}${b.presentIn !== null && b.total !== null ? ` (${b.presentIn} of ${b.total})` : ''}`;
     const found = b.unreachable.length > 0 || b.dead.length > 0;
@@ -2489,7 +2529,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     const machine = model.qualifiedName(mid) || pc.rec.declaredName || mid;
     const found = pc.readings.some((r) => r.w.conclusive && (r.w.unreachable.length > 0 || r.w.dead.length > 0));
     const b: MachineBehaviour = {
-      machine, variants: pc.variants, presentIn: total, total,
+      machine, variants: pc.variants, supersetOnly: false, presentIn: total, total,
       conclusive: pc.readings.every((r) => r.w.conclusive),
       unreachable: [...new Set(pc.readings.flatMap((r) => r.w.unreachable))],
       dead: [...new Set(pc.readings.flatMap((r) => r.w.dead))],
@@ -2568,7 +2608,8 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       out.push(`  ${ev.kind} ${ev.name}: every configuration ${ev.verdict === 'holds' ? 'HOLDS' : ev.verdict === 'violated' ? 'is NOT satisfied (VIOLATED in ' + ev.violated + ')' : 'is undecided'} — ${ev.coverage}; ${ev.holds} holds, ${ev.violated} violated, ${ev.undecided} undecided${ev.qualified ? ' (constraints not read could exclude a violating configuration)' : ''}`);
       for (const it of ev.items.slice(0, 20)) out.push(`    ${it.word}  ${it.configuration}${it.values.length > 0 ? ` — ${it.values.join(', ')}` : ''}${it.reason ? ` — ${it.reason}` : ''}`);
     }
-    for (const m of o.behaviour.machines) out.push(`  machine ${m.machine}: ${m.variants.length === 0 ? 'same in every configuration' : `only with ${m.variants.join(' or ')}${m.presentIn !== null && m.total !== null ? ` (${m.presentIn} of ${m.total})` : ''}`} — ${m.conclusive ? (m.unreachable.length + m.dead.length === 0 ? 'every state reachable, no dead transition' : `unreachable: ${m.unreachable.join(', ') || 'none'}; dead: ${m.dead.join(', ') || 'none'}`) : `inconclusive (${m.why})`}`);
+    for (const m of o.behaviour.machines) out.push(`  machine ${m.machine}: ${m.supersetOnly ? 'analysed on the superset only' : m.variants.length === 0 ? 'same in every configuration' : `only with ${m.variants.join(' or ')}${m.presentIn !== null && m.total !== null ? ` (${m.presentIn} of ${m.total})` : ''}`} — ${m.conclusive ? (m.unreachable.length + m.dead.length === 0 ? 'every state reachable, no dead transition' : `unreachable: ${m.unreachable.join(', ') || 'none'}; dead: ${m.dead.join(', ') || 'none'}`) : `inconclusive (${m.why})`}`);
+    for (const point of o.behaviour.noMachine) out.push(`  no state machine holds the variation state ${point} — no reachability is claimed`);
     for (const s of o.behaviour.supersetOnly) out.push(`  behaviour analysed on the superset only: variant ${s.variant} — ${s.why}`);
     for (const c of o.configurations) {
       out.push(`  configuration ${c.name}: ${STATUS_WORD[c.status]}`);

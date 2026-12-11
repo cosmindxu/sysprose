@@ -744,11 +744,101 @@ describe('state machines per configuration (V6)', () => {
     expect(variabilityLines(o, 'x').join('\n')).toContain('machine');
   });
 
-  it('a variant of a variation state is read on the superset only', () => {
-    const d = beh(`package P {
-  part def Car { state mode { variation state drive { variant state eco; variant state sport; } } }
+  it('a variation state no machine holds claims nothing, and a variant state machine is reported only where selected', () => {
+    // (a) A variation state inside a state that owns no transition is held by no machine: nothing is claimed about
+    // its reachability, in ONE line per point (deduped over its variants), and the old false superset lines are gone.
+    const a = rep(`package P {
+  part def Car { state mode { variation state m { variant state a; variant state b; } } }
 }`);
-    expect(d.every((x) => x.severity === 'info')).toBe(true);
+    const ad = a.diagnostics.filter((x) => x.code === VARIABILITY_CODES.behaviour || x.code === VARIABILITY_CODES.behaviourDead);
+    expect(a.owners[0].behaviour.machines).toEqual([]);
+    expect(ad.every((x) => x.severity === 'info')).toBe(true);
+    expect(ad.some((x) => x.message.includes('is in no state machine'))).toBe(true);
+    expect(ad.some((x) => x.message.includes('changes behaviour') || x.message.includes('analysed on the superset only'))).toBe(false);
+    const alines = variabilityLines(a, 'x');
+    expect(alines.some((l) => l.includes('no state machine holds'))).toBe(true);
+    expect(alines.filter((l) => l.includes('no state machine holds the variation state m'))).toHaveLength(1);
+    expect(alines.join('\n')).not.toContain('superset only');
+    expect(a.exitCode).toBe(0);
+    // The same for a point typed by a variation definition, with its own caveat: the root check comes first, so a
+    // via-definition point held by no machine is stated as the no-machine case, never as a superset reason.
+    const v = rep(`package P {
+  state def Mode;
+  variation state def Choices :> Mode { variant state eco : Mode; variant state sport : Mode; }
+  part def Car { variation state drive : Choices; }
+}`);
+    const vd = v.diagnostics.filter((x) => x.code === VARIABILITY_CODES.behaviour || x.code === VARIABILITY_CODES.behaviourDead);
+    expect(v.owners[0].behaviour.machines).toEqual([]);
+    expect(vd.some((x) => x.message.includes('is in no state machine'))).toBe(true);
+    expect(vd.some((x) => x.message.includes('its variants come from a variation definition'))).toBe(true);
+    expect(vd.some((x) => x.message.includes('changes behaviour') || x.message.includes('analysed on the superset only'))).toBe(false);
+    expect(variabilityLines(v, 'x').some((l) => l.includes('no state machine holds'))).toBe(true);
+    expect(variabilityLines(v, 'x').filter((l) => l.includes('no state machine holds the variation state drive'))).toHaveLength(1);
+    expect(v.exitCode).toBe(0);
+
+    // (b) A machine root that is itself a variant belongs to it: the variant state's own machine is reported only
+    // for the configurations that select it, never as the same in every configuration, and the point still says
+    // that no machine holds it.
+    const b = rep(`package P {
+  state def Mode;
+  part def Unit {
+    variation state m : Mode [1] {
+      variant state a : Mode { state a0; transition ta first a0 accept Go then a1; state a1; }
+      variant state b : Mode { state b0; }
+    }
+  }
+}`);
+    expect(b.owners[0].behaviour.machines[0].variants).toEqual(['m::a']);
+    expect(variabilityLines(b, 'x').join('\n')).toContain('only with m::a (1 of 2)');
+    expect(variabilityLines(b, 'x').join('\n')).not.toContain('same in every configuration');
+    expect(b.diagnostics.some((x) => x.message.includes('present only in the configurations selecting m::a (1 of 2)'))).toBe(true);
+    expect(variabilityLines(b, 'x').filter((l) => l.includes('no state machine holds the variation state m'))).toHaveLength(1);
+    expect(b.exitCode).toBe(0);
+
+    // (c) One field drives both phrases. Where a fixed machine really is beside a variant that changes behaviour it
+    // reads "analysed on the superset only" on the CLI AND in the diagnostic (it used to say "same in every
+    // configuration" on the CLI); where the only superset reason was the removed no-machine one, both say it is
+    // the same in every configuration.
+    const c = rep(`package P {
+  part def Car { state mode { entry state off; state fin; state other; variation state drive { variant state eco { state hum :>> mode::other; } variant state sport; }
+    transition t1 first off accept On then drive::eco; transition t2 first off accept Fast then drive::sport; } }
+}`);
+    const clines = variabilityLines(c, 'x');
+    for (const m of c.owners[0].behaviour.machines) {
+      const line = clines.find((l) => l.trimStart().startsWith(`machine ${m.machine}:`))!;
+      expect(line.includes('analysed on the superset only')).toBe(m.supersetOnly);
+    }
+    expect(c.owners[0].behaviour.machines.some((m) => m.supersetOnly)).toBe(true);
+    expect(clines.join('\n')).not.toContain('same in every configuration');
+    expect(c.diagnostics.some((x) => x.message.includes('analysed on the superset only'))).toBe(true);
+    const q = rep(`package P {
+  state def Mode;
+  part def Car {
+    variation state drive : Mode { variant state eco : Mode; variant state sport : Mode; }
+    state other { entry state a; state b; transition t first a accept Go then b; }
+  }
+}`);
+    const qlines = variabilityLines(q, 'x').join('\n');
+    expect(qlines).toContain('machine P::Car::other: same in every configuration');
+    expect(q.diagnostics.some((x) => x.message.includes('the same in every configuration (no variant adds or redefines it), walked once'))).toBe(true);
+    expect(qlines).not.toContain('analysed on the superset only');
+    expect(q.diagnostics.some((x) => x.message.includes('analysed on the superset only'))).toBe(false);
+    expect(qlines).toContain('no state machine holds the variation state drive');
+    expect(q.exitCode).toBe(0);
+
+    // (d) A state variant of a point that is no state is not "itself a state of a variation state" (that shape is
+    // `variation-variant-kind`'s): the phrase is keyed on the POINT's kind, not on the variant's own eClass.
+    const k = rep(`package P {
+  state def Mode;
+  part def Unit {
+    variation part p : Mode {
+      variant state a : Mode { transition ta first s0 accept Go then s1; state s0; state s1; }
+      variant part b : Mode { transition tb first t0 accept Go then t1; state t0; state t1; }
+    }
+  }
+}`);
+    expect(k.diagnostics.concat([]).some((x) => x.message.includes('itself a state of a variation state'))).toBe(false);
+    expect(variabilityLines(k, 'x').join('\n')).not.toContain('itself a state of a variation state');
   });
 
   const REDEF = (bigBody: string, baseBody = 'entry state a; state b; state c; transition t first a accept Go then b;') => `package P {
