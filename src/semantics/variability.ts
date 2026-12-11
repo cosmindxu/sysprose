@@ -2469,12 +2469,28 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     const v = model.get(vid);
     if (!v || isLibrary(v)) continue;
     supersetWhy(v, info.name);
-    for (const m of [...typeMachines(model, v), ...stateMachinesIn(model, v.id).filter((x) => nearestVariant(model, x)?.id === v.id)]) {
+    const ownMachines = stateMachinesIn(model, v.id).filter((x) => nearestVariant(model, x)?.id === v.id);
+    for (const m of [...typeMachines(model, v), ...ownMachines]) {
       if (fixed.has(m.id)) continue;
       if ([...replacers.values()].some((r) => r.reps.some((x) => x.m.id === m.id || model.ancestors(m.id).some((a) => a.id === x.m.id)))) continue;
-      if (rels(model, m.id, 'Redefinition').length > 0 || generalizationsOf(model, m.id).some((g) => fixed.has(g.id))) {
-        hard.push({ variant: info.name, why: `its type brings the machine ${m.declaredName ?? ''} that redefines or specialises one the point has` });
-        continue;
+      // A machine of the VARIANT'S OWN body is not one its type brings. A state variant typed by the point's
+      // machine definition owns states of its own; the sentence used to say its type brought that machine, which
+      // named the variant itself on both surfaces (S3 review, finding 1: `its type brings the machine a` when
+      // `a` IS the variant). The refusal it states is about the POINT's machine — a variant's own machine that
+      // specialises one the point has leaves the point's machine unwalkable per configuration — but where the
+      // machine root is a variant of its own body it is still attributed to it (§7.6.1 one variant per
+      // configuration, §7.18.1 one active substate, I4): the refusal and the variant's own line coexist.
+      const own = ownMachines.some((x) => x.id === m.id);
+      const rd = rels(model, m.id, 'Redefinition');
+      const gen = generalizationsOf(model, m.id).find((g) => fixed.has(g.id));
+      if (rd.length > 0 || gen !== undefined) {
+        const redefined = [...new Set(targets(model, m.id, 'Redefinition').map((x) => x.declaredName ?? x.eClass))];
+        hard.push({ variant: info.name, why: own
+          ? `its own machine ${m.declaredName ?? ''} ${redefined.length > 0 ? `redefines ${redefined.slice(0, 4).join(', ')}` : `specialises the machine ${gen?.declaredName ?? ''} the point has`}`
+          : `its type brings the machine ${m.declaredName ?? ''} that redefines or specialises one the point has` });
+        // A variant's own machine that redefines something in a way the per-configuration walk above did not
+        // read stays a superset reason: walking it as a machine the variant owns would claim more than was read.
+        if (!(own && rd.length === 0)) continue;
       }
       const b = bringers.get(m.id) ?? { rec: m, keys: new Set<string>(), names: new Set<string>() };
       b.keys.add(info.key);

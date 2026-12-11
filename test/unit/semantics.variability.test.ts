@@ -358,6 +358,13 @@ describe('catalogue agreement', () => {
     for (const code of Object.values(VARIABILITY_CODES)) expect(isKnownCode(code), code).toBe(true);
     const catalogued = DIAGNOSTIC_CODES.filter((c) => c.code.startsWith('verification/variability-')).map((c) => c.code).sort();
     expect(catalogued).toEqual(Object.values(VARIABILITY_CODES).sort());
+    // The retained state fallback is user-visible: where a state point's per-configuration walk is not built, the
+    // reason `the variant is itself a state of a variation state` renders on both surfaces, so the catalogue must
+    // name it (`npm run codes` renders that field into docs/DIAGNOSTIC-CODES.md; S3 review, finding 2).
+    expect(
+      DIAGNOSTIC_CODES.find((c) => c.code === VARIABILITY_CODES.behaviour)!.when,
+      'the retained fallback reason is not in the catalogue: document it, then run `npm run codes`',
+    ).toContain('itself a state of a variation state');
   });
 
   it('every emitted diagnostic carries the severity the catalogue states', async () => {
@@ -839,6 +846,31 @@ describe('state machines per configuration (V6)', () => {
 }`);
     expect(k.diagnostics.concat([]).some((x) => x.message.includes('itself a state of a variation state'))).toBe(false);
     expect(variabilityLines(k, 'x').join('\n')).not.toContain('itself a state of a variation state');
+
+    // (e) A variant state typed by the point's own machine definition, with its own transition: the superset
+    // reason used to say the variant's TYPE brings the machine `a`, which named the variant itself — false on both
+    // surfaces. The variant's own machine is attributed to it (`only with m::a (1 of 2)`), while the point's typed
+    // machine keeps its superset refusal with the truthful reason; the walk is `reach`'s, so the variant's own
+    // unreachable states are its `-behaviour-dead` warning.
+    const typed = rep(`package P {
+  state def Behav { state s0; transition t first s0 accept Go then s1; state s1; }
+  part def Unit {
+    variation state m : Behav {
+      variant state a : Behav { state a0; transition ta first a0 accept Go then a1; state a1; }
+      variant state b : Behav;
+    }
+  }
+}`);
+    const tl = variabilityLines(typed, 'x').join('\n');
+    expect(tl).not.toContain('its type brings');
+    expect(typed.diagnostics.some((x) => x.message.includes('its type brings'))).toBe(false);
+    expect(tl).toContain('machine P::Unit::m::a: only with m::a (1 of 2)');
+    expect(typed.diagnostics.some((x) => x.message.includes('present only in the configurations selecting m::a (1 of 2)'))).toBe(true);
+    expect(tl).toContain('variant m::a — its own machine a specialises the machine Behav the point has');
+    expect(typed.diagnostics.some((x) => x.message.includes('its own machine a specialises the machine Behav the point has'))).toBe(true);
+    expect(typed.diagnostics.some((x) => x.code === VARIABILITY_CODES.behaviourDead && x.message.includes('present only in the configurations selecting m::a (1 of 2)'))).toBe(true);
+    expect(tl).toContain('no state machine holds the variation state m');
+    expect(typed.exitCode).toBe(0);
   });
 
   const REDEF = (bigBody: string, baseBody = 'entry state a; state b; state c; transition t first a accept Go then b;') => `package P {
