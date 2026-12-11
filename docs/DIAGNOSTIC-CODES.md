@@ -207,7 +207,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A transition accepter is written with an expression after a payload name other than the relative time trigger `accept after <expression>` (SysML v2 §7.17.8, applied to a transition by §7.18.3), or with a type or a `via` beside `after`: `accept TurnOn 5[min]`, `accept after 5[s] via p`. The payload/duration form selects neither an event nor the relative time trigger, so the expression would be dropped; the transition is refused whole.
+- **Fires when:** A transition accepter is written with an expression after a payload name other than the relative time trigger `accept after <expression>` (SysML v2 §7.17.8, applied to a transition by §7.18.3), or with a type or a `via` beside `after`: `accept TurnOn 5[min]`, `accept after via p 5[s]`. The payload/duration form selects neither an event nor the relative time trigger, so the expression would be dropped; the transition is refused whole.
 - **Hint given:** Write the accepter as an event (`accept <Payload>`, `accept <Payload> via <port>`) or, if a dwell is what you mean, as `accept after <duration>` — a different trigger kind; the load stays degraded and the checks abstain until you do.
 
 ### `mapper/accept-trigger-kind-unread`

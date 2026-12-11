@@ -4453,15 +4453,18 @@ as a reference to the action `X` where one is visible (`mapper/state-ref-unresol
 says so where none is), and `do assign …` / `do action X : T` / `do X` as a
 transition effect. Refused with a code and a reason: `do send new T() …` as a
 transition effect and a send written in place of an entry, do or exit body
-(`mapper/state-form-unread`, §7.17.7/§7.18.3); `accept at …` (an absolute-time
-trigger) and `accept when …` (a change trigger), two of the three trigger kinds
-§7.17.8 names — this tool reads only the relative `accept after <duration>`,
-because it has no clock and no change monitor (`mapper/accept-trigger-kind-unread`,
-and the refused transition is not mapped); a payload name followed by a duration
-(`accept TurnOn 5[min]`) selects neither trigger kind and gets
-`mapper/accept-delay-unread`. A refused transition statement refuses the machine
-it belongs to: the walk and the interpreter print no unreachable/dead list over a
-graph missing that edge. Two shapes still do not parse: the expression spellings
+(`mapper/state-form-unread`, §7.17.7/§7.18.3); `accept at <time expression>` (an
+absolute-time trigger) and `accept when <expression>` (a change trigger), two of
+the three trigger kinds §7.17.8 names — this tool reads only the relative
+`accept after <duration>`, because it has no clock and no change monitor
+(`mapper/accept-trigger-kind-unread`, and the refused transition is not mapped);
+a payload name followed by a duration (`accept TurnOn 5[min]`) selects neither
+trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
+when` with no expression is read as an event acceptance named `at`/`when` — it
+names no §7.17.8 trigger kind and is not refused. A refused transition statement
+refuses the machine it belongs to: the walk and the interpreter print no
+unreachable/dead list over a graph missing that edge. Two shapes still do not
+parse: the expression spellings
 `accept when <Boolean expression>` and `accept at <time expression>`, and the
 effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
 state action typed by an action definition with a body is not run and not walked,
