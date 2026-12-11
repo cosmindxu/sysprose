@@ -2078,7 +2078,7 @@ the row notes and the guide, and none is a claim of absence:
 - [ ] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
       single-machine run and walk (G4).** The load is clean and the model holds a `SendActionUsage`; the run and the
       walk carry on past the action WITHOUT modelling the event it emits, so a machine whose behaviour turns on that
-      send is explored as if the send had not happened. This is a disclosed limit, not a wrong answer: every figure
+      send is explored as if the send had not happened. This is a DISCLOSED LIMIT, not a misread figure: every figure
       is about the receive side the walk does model, and the catalogue's parenthetical and the USER-GUIDE's sentence
       say so. Closing it is a behaviour change (the send's event would have to be offered to `accept … via p`); the
       alternative fence — refusing a machine that holds a body send in the run/explore lens, conformance exempt —
