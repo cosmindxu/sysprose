@@ -5267,8 +5267,20 @@ profile; in short:
   subsetting and redefinition alike (the `variation part x : TransmissionChoices`
   form of Annex A.12 contradicts that text, and the text is followed). The **superset owner** is the definition or usage
   that holds the points.
-- **Optional or not.** No multiplicity or `[1]` means exactly one variant;
-  `[0..1]` means at most one. Another multiplicity on a point is not read.
+- **Optional or not.** No multiplicity, `[1]` or `[1..1]` means exactly one
+  variant; `[0..1]` means at most one, and the enumeration gains the option of
+  no variant (`point e [0..1]`). The multiplicity read is the point's own
+  written one, else the intersection of the ranges declared by the features it
+  subsets or redefines (`variation part e :> engines` inherits `engines`'
+  range, §7.6.3); with nothing declared anywhere it is exactly one — the
+  profile's rule, not §7.6.3's implicit default for attributes, items, parts and
+  ports. Another effective multiplicity is not read, and the refusal names the
+  point, the multiplicity and, when it is inherited, the feature: an upper bound
+  above one would allow several variants at one point at once (`[2]` with two
+  variants is not read as "both": they are alternatives of one point), and a
+  bound of 0 or an empty intersection admits no variant. This is a stated
+  profile limit, not a clause violation (§7.6.7 does not constrain a point's
+  multiplicity).
 - **Nesting.** A point inside a variant is active only when that variant is
   selected; a selection written for an inactive point is invalid. A point under
   a feature of multiplicity above one (`cylinder : Cylinder [6]`) is read as one

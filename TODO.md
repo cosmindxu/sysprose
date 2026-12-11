@@ -2060,8 +2060,10 @@ nothing about the fault). No code was changed in that branch; each is open.
 
 Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-trigger-kind-unread`:
 the refused transition is not mapped, and a machine holding one refused step is refused whole),
-`allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a
-multiplicity above one (`verification/variability-owner-not-read`), `do send` as a transition effect.
+`allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point whose
+effective multiplicity admits none or several — its own written one, else the intersection of the declared
+ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
+(`verification/variability-owner-not-read`), `do send` as a transition effect.
 
 Residuals the §7.18 coverage wave (sm-rows) states rather than fixes; each is a refusal or a silent drop, named in
 the row notes and the guide, and none is a claim of absence:

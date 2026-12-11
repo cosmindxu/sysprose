@@ -191,6 +191,75 @@ describe('variability — other shapes', () => {
     const o = R(`package P { part def E; abstract part fam { variation part e [1..*] : E { variant part x : E; } } }`).owners[0];
     expect(o.status).toBe('not-read');
     expect(o.reasons[0]).toContain('[1..*]');
+    // `[2]` with exactly two variants is not read as "both": the variants are alternatives of one point.
+    const two = R(`package P { part def E; abstract part fam { variation part e : E [2] { variant part a : E; variant part b : E; } } }`).owners[0];
+    expect(two.status).toBe('not-read');
+    expect(two.reasons[0]).toContain('[2]');
+    expect(two.reasons[0]).toContain('several variants at once');
+    expect(two.reasons[0]).toContain('[1..1]');
+  });
+
+  // A point's EFFECTIVE multiplicity: its own written spelling, else the intersection of the ranges declared
+  // by the features it subsets or redefines (SysML v2 §7.6.3). Exactly one (none, `[1]`, `[1..1]`) and at
+  // most one (`[0..1]`) are read; an upper bound above one, a bound of 0, an empty intersection and a
+  // non-literal bound are refused with their reason (§7.6.1: a configuration selects a variant for each
+  // variation, so several choices or per-instance choices at one point are not modelled).
+  it('reads [1..1] as exactly one, refuses an effective multiplicity that admits none or several, and reads an inherited [0..1] as optional', () => {
+    const oneOne = R(`package P { part def E; abstract part fam {
+      variation part e : E [1..1] { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(oneOne.status).toBe('read');
+    expect(oneOne.points[0].optional).toBe(false);
+    expect(oneOne.analysis!.valid).toBe(2);
+
+    const zero = R(`package P { part def E; abstract part fam {
+      variation part e : E [0] { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(zero.status).toBe('not-read');
+    expect(zero.reasons[0]).toContain('admits no variant');
+
+    const two = R(`package P { part def E; abstract part fam {
+      variation part e : E [2] { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(two.status).toBe('not-read');
+    expect(two.reasons[0]).toContain('several variants at once');
+
+    const inheritedTwo = R(`package P { part def E; abstract part fam {
+      part engines : E [2];
+      variation part e :> engines { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(inheritedTwo.status).toBe('not-read');
+    expect(inheritedTwo.reasons[0]).toContain('[2]');
+    expect(inheritedTwo.reasons[0]).toContain('engines');
+
+    const inheritedOpt = R(`package P { part def E; abstract part fam {
+      part engines : E [0..1];
+      variation part e :> engines { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(inheritedOpt.status).toBe('read');
+    expect(inheritedOpt.points[0].optional).toBe(true);
+    expect(inheritedOpt.analysis!.structural).toBe(3);
+
+    const ownWins = R(`package P { part def E; abstract part fam {
+      part engines : E [2];
+      variation part e : E [1] :> engines { variant part a : E; variant part b : E; }
+    } }`).owners[0];
+    expect(ownWins.status).toBe('read');
+    expect(ownWins.analysis!.valid).toBe(2);
+
+    const empty = R(`package P { part def E; abstract part fam {
+      part a : E [0..1]; part b : E [2] :> a;
+      variation part e :> b { variant part x : E; variant part y : E; }
+    } }`).owners[0];
+    expect(empty.status).toBe('not-read');
+    expect(empty.reasons[0]).toContain('intersect');
+
+    const shared = R(`package P { part def C; attribute def L; abstract part fam {
+      variation part e : C { variant part v : C {
+        part many : C [6] { variation attribute d : L { variant attribute s : L; variant attribute t : L; } }
+        part many2 :> many { variation attribute d2 : L { variant attribute s2 : L; variant attribute t2 : L; } }
+      } variant part w : C; } }`).owners[0];
+    expect(shared.points.find((p) => p.name === 'd2')!.sharedAcrossInstances).toBe(true);
   });
 
   it('a model with no variation reports nothing to configure', () => {

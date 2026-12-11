@@ -16,9 +16,19 @@
  * definition, a variant with no name, or two variants of one name make the
  * owner NOT READ.
  *
- * OPTIONALITY. No multiplicity or `[1]`: exactly one variant (P1). `[0..1]`:
- * at most one. Any other multiplicity on a point is not read (it would allow
- * several variants at once, which this profile does not model).
+ * OPTIONALITY. No multiplicity, `[1]` or `[1..1]`: exactly one variant (P1).
+ * `[0..1]`: at most one, the enumeration gaining the option of no variant. The
+ * multiplicity read is the point's EFFECTIVE one: its own written spelling,
+ * else the intersection of the ranges declared by the features it subsets or
+ * redefines (§7.6.3); with nothing declared anywhere, exactly one — the
+ * profile's rule, not §7.6.3's implicit default for attributes, items, parts and
+ * ports. Any other effective multiplicity is not read, with its reason: above
+ * one it would allow several variants at one point at once (a configuration
+ * selects a variant for each variation, §7.6.1; several choices or per-instance
+ * choices at one point are not modelled), and a bound of 0 or an empty
+ * intersection admits none. The refusal names the point, the multiplicity and,
+ * when it is inherited, the feature that declares it: a stated profile limit,
+ * not a clause violation (§7.6.7 does not constrain a point's multiplicity).
  *
  * NESTING (P3). A point inside a variant (reached through plain members) is
  * ACTIVE only when that variant is selected; an inactive point has no
@@ -384,6 +394,149 @@ function multiplicityOf(e: ElementRecord): string | null {
   return typeof m === 'string' ? m.replace(/\s+/g, '') : null;
 }
 
+/* ────────────────────────── effective multiplicity ─────────────────────── */
+
+/*
+ * A point selects one variant when its EFFECTIVE multiplicity is exactly one (none written, `[1]`, `[1..1]`)
+ * or at most one (`[0..1]`, the enumeration gaining the option of no variant). The value is the point's own
+ * written spelling when there is one, else the intersection of the ranges declared by the features it
+ * Subsets or Redefines (SysML v2 §7.6.3: a usage that declares no multiplicity inherits the one it subsets),
+ * so `engines : Engine [2]` under `variation part e :> engines` makes `e` admit two although `e` writes
+ * nothing. With nothing declared anywhere the profile reads exactly one — its own rule, NOT §7.6.3's
+ * implicit `[1..1]` default, which the standard gives to attributes, items, parts and ports only, so a point
+ * of another kind declares nothing and inherits nothing.
+ *
+ * Any other effective multiplicity is refused, never guessed. Above one it would allow several variants at
+ * one point at once, and a configuration selects a variant for each variation (§7.6.1): several choices and
+ * per-instance choices at one point are not modelled, and `[2]` with exactly two variants is not read as
+ * "both" — the variants are alternatives of one point. An upper bound of 0 or an empty intersection admits
+ * no variant at all. A non-literal bound is refused rather than assumed. The refusal names the point, the
+ * multiplicity and, when it is inherited, the feature that declares it: a stated profile limit, not a clause
+ * violation (§7.6.7 does not constrain a point's multiplicity).
+ */
+
+interface MultiplicityBounds {
+  lo: number;
+  hi: number;
+}
+
+/** A multiplicity declared on a feature the point's Subsetting/Redefinition chain reaches. */
+interface DeclaredRange {
+  /** The spelling as written, normalised: `2`, `1..1`, `0..*`. */
+  text: string;
+  bounds: MultiplicityBounds | 'unreadable' | 'empty';
+  /** The feature that declares it, for `(inherited from …)`. */
+  feature: ElementRecord;
+}
+
+/** An element's effective multiplicity and where it came from. */
+interface EffectiveMultiplicity {
+  /** The multiplicity the element declares itself, normalised; `null` when it declares none. */
+  written: string | null;
+  /** The ranges its Subsetting/Redefinition targets reach, breadth-first and in declaration order. */
+  declared: DeclaredRange[];
+  /** Its own range, else the intersection of the declared ones; `undefined` when nothing is declared. */
+  bounds: MultiplicityBounds | 'unreadable' | 'empty' | undefined;
+}
+
+/** The most Subsetting/Redefinition hops one multiplicity read follows. */
+const MULTIPLICITY_CHAIN_HOPS = 32;
+
+/**
+ * The bounds `m` states: `1`, `1..1`, `0..1`, `2..4`, `k..*`, `*`. `undefined` when nothing is written,
+ * `'unreadable'` for a non-literal or malformed bound, `'empty'` when the lower bound is above the upper.
+ */
+function multiplicityBounds(m: string | null): MultiplicityBounds | 'unreadable' | 'empty' | undefined {
+  if (m === null) return undefined;
+  const bound = (part: string): number | null => (part === '*' ? Infinity : /^\d+$/.test(part) ? Number(part) : null);
+  if (m === '*') return { lo: 0, hi: Infinity };
+  const range = /^(\d+|\*)\.\.(\d+|\*)$/.exec(m);
+  const lo = range === null ? bound(m) : bound(range[1]);
+  const hi = range === null ? bound(m) : bound(range[2]);
+  if (lo === null || hi === null) return 'unreadable';
+  return lo > hi ? 'empty' : { lo, hi };
+}
+
+/**
+ * The ranges declared on the features `e` Subsets or Redefines, breadth-first and in declaration order:
+ * a target that declares no multiplicity contributes nothing while its own targets are still visited, the
+ * visited set makes a cycle safe, and the walk stops after {@link MULTIPLICITY_CHAIN_HOPS} hops. `memo` keeps
+ * the specialization targets one lookup per feature for a whole owner extraction.
+ */
+function declaredRangeChain(model: Model, e: ElementRecord, seen: Set<string>, memo: Map<string, ElementRecord[]>): DeclaredRange[] {
+  const out: DeclaredRange[] = [];
+  let frontier: ElementRecord[] = [e];
+  for (let hop = 0; hop < MULTIPLICITY_CHAIN_HOPS && frontier.length > 0; hop++) {
+    const next: ElementRecord[] = [];
+    for (const f of frontier) {
+      let reached = memo.get(f.id);
+      if (reached === undefined) {
+        reached = [...targets(model, f.id, 'Subsetting'), ...targets(model, f.id, 'Redefinition')];
+        memo.set(f.id, reached);
+      }
+      for (const t of reached) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        const text = multiplicityOf(t);
+        if (text !== null) out.push({ text, bounds: multiplicityBounds(text)!, feature: t });
+        next.push(t);
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/**
+ * The effective multiplicity of `e`: the spelling it writes itself wins, else the intersection of the
+ * declared ranges the chain reaches. Nothing written anywhere is `undefined` (exactly one by the profile's
+ * rule); a non-literal range and an empty intersection are refused rather than read as a count.
+ */
+function effectiveMultiplicityOf(model: Model, e: ElementRecord, memo?: Map<string, ElementRecord[]>): EffectiveMultiplicity {
+  const written = multiplicityOf(e);
+  if (written !== null) return { written, declared: [], bounds: multiplicityBounds(written) };
+  const declared = declaredRangeChain(model, e, new Set<string>([e.id]), memo ?? new Map());
+  if (declared.length === 0) return { written, declared, bounds: undefined };
+  let lo = -Infinity;
+  let hi = Infinity;
+  let unreadable = false;
+  for (const r of declared) {
+    if (r.bounds === 'unreadable' || r.bounds === 'empty') {
+      unreadable = true;
+      continue;
+    }
+    lo = Math.max(lo, r.bounds.lo);
+    hi = Math.min(hi, r.bounds.hi);
+  }
+  const bounds: EffectiveMultiplicity['bounds'] = unreadable ? 'unreadable' : lo > hi ? 'empty' : { lo, hi };
+  return { written, declared, bounds };
+}
+
+/** Would this effective multiplicity admit several choices at one point? */
+const admitsSeveral = (b: EffectiveMultiplicity['bounds']): boolean => typeof b === 'object' && (b.hi > 1 || b.hi === Infinity);
+
+/** The declared range that makes an inherited multiplicity unreadable, to name it in the refusal. */
+function unreadableRange(m: EffectiveMultiplicity): DeclaredRange | undefined {
+  return m.declared.find((r) => r.bounds === 'unreadable' || r.bounds === 'empty');
+}
+
+/** The spelling a refusal prints: the element's own, or — inherited — the single range's or the intersection's. */
+function refusalText(m: EffectiveMultiplicity): string {
+  if (m.written !== null) return m.written;
+  if (m.declared.length === 1) return m.declared[0].text;
+  const b = m.bounds;
+  if (typeof b !== 'object') return m.declared[0].text;
+  return b.lo === b.hi ? `${b.lo}` : `${b.lo}..${b.hi === Infinity ? '*' : b.hi}`;
+}
+
+/** The feature whose declared range the effective bound comes from, for `(inherited from …)`. */
+function inheritedFeature(m: EffectiveMultiplicity): ElementRecord | undefined {
+  if (m.written !== null || m.declared.length === 0) return undefined;
+  const b = m.bounds;
+  if (typeof b !== 'object') return m.declared[0].feature;
+  return (m.declared.find((r) => typeof r.bounds === 'object' && r.bounds.hi === b.hi) ?? m.declared[0]).feature;
+}
+
 /* ─────────────────────────────── extraction ────────────────────────────── */
 
 interface Owned {
@@ -394,6 +547,8 @@ interface Owned {
 function extractPoints(model: Model, owner: ElementRecord): Owned {
   const points: VariabilityPoint[] = [];
   const reasons: string[] = [];
+  /** The specialization-target lookup, kept for the whole extraction so a chain is walked once per feature. */
+  const multMemo = new Map<string, ElementRecord[]>();
 
   const addPoint = (e: ElementRecord, activatedBy: string | null, shared: boolean): void => {
     const name = nameOf(model, e) ?? '<anonymous>';
@@ -408,13 +563,27 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
       reasons.push(`${q}: owns variants but is not a variation`);
       return;
     }
-    const mult = multiplicityOf(e);
+    const eff = effectiveMultiplicityOf(model, e, multMemo);
     let optional = false;
-    if (mult === '0..1') optional = true;
-    else if (mult !== null && mult !== '1') {
-      reasons.push(`${q}: multiplicity [${mult}] on a variation point would allow several variants at once; only none, [1] and [0..1] are read`);
+    if (eff.bounds === 'unreadable' || (eff.bounds === 'empty' && eff.written !== null)) {
+      reasons.push(`${q}: multiplicity [${eff.written ?? unreadableRange(eff)!.text}] is not a multiplicity this profile reads (none, [1], [1..1] and [0..1])`);
       return;
     }
+    if (eff.bounds === 'empty') {
+      reasons.push(`${q}: the inherited multiplicities intersect to no count (${eff.declared.map((r) => `[${r.text}]`).join(' over ')}): no variant can be selected; only none, [1], [1..1] and [0..1] are read`);
+      return;
+    }
+    if (eff.bounds !== undefined && admitsSeveral(eff.bounds)) {
+      const from = inheritedFeature(eff);
+      reasons.push(`${q}: multiplicity [${refusalText(eff)}] on a variation point would allow several variants at once; only none, [1], [1..1] and [0..1] are read${from === undefined ? '' : ` (inherited from ${model.qualifiedName(from.id) || from.declaredName || from.id})`}`);
+      return;
+    }
+    if (eff.bounds !== undefined && eff.bounds.hi === 0) {
+      const from = inheritedFeature(eff);
+      reasons.push(`${q}: multiplicity [${refusalText(eff)}] on a variation point admits no variant, so no configuration can select one; only none, [1], [1..1] and [0..1] are read${from === undefined ? '' : ` (inherited from ${model.qualifiedName(from.id) || from.declaredName || from.id})`}`);
+      return;
+    }
+    if (eff.bounds !== undefined && eff.bounds.lo === 0 && eff.bounds.hi === 1) optional = true;
     const source = own.length > 0 ? own : defs.flatMap((d) => members(model, d.id).filter(isVariantUsage));
     const variants: VariabilityVariant[] = [];
     const seen = new Set<string>();
@@ -457,8 +626,7 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
         addPoint(c, activatedBy, shared);
         continue;
       }
-      const m = multiplicityOf(c);
-      walk(c, activatedBy, shared || (m !== null && m !== '1' && m !== '0..1'));
+      walk(c, activatedBy, shared || admitsSeveral(effectiveMultiplicityOf(model, c, multMemo).bounds));
     }
   };
 

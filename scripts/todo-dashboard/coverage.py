@@ -695,7 +695,7 @@ MATRIX = {
         ''),
     'VAR:variation-multiplicity': ('refused',
         "test/unit/semantics.variability.test.ts 'refuses a point with a multiplicity that allows several variants'; probe scripts/todo-dashboard/probes/cov-var-multiplicity.sysml (verification/variability-owner-not-read, exit 2)",
-        'only none, [1] and [0..1] are read; the refusal names the point and the multiplicity'),
+        'none, [1], [1..1] and [0..1] are read (the own written multiplicity, else the intersection of the declared ranges the point subsets or redefines; no declared range anywhere is the profile\'s exactly-one rule, not §7.6.3\'s implicit default for attributes/parts/ports). Any other effective multiplicity is refused with `verification/variability-owner-not-read`, naming the point, the multiplicity and, when inherited, the feature: an upper bound above one admits several variants at one point at once — a configuration selects a variant for each variation (§7.6.1) and several choices or per-instance choices at one point are not modelled — and an upper bound of 0 or an empty intersection admits none. This is a stated profile limit, not a clause violation (§7.6.7 does not constrain a point\'s multiplicity), and `[2]` with exactly two variants is not read as \'both\': the variants are alternatives of one point; the shared-choice reading of a container is separate (a point under a feature whose effective multiplicity is above 1 is one shared choice for every instance).'),
     'VAR:configuration-selection': ('decided',
         "test/unit/semantics.variability.test.ts '4Cyl + automatic is VIOLATED'; '4Cyl alone is PARTIAL, completes, forced manual'",
         ''),

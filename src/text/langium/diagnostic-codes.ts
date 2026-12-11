@@ -1350,8 +1350,8 @@ const CODES = [
     code: 'verification/variability-owner-not-read',
     source: 'verification',
     severity: 'info',
-    when: 'A superset owner the tool does not read as a variability model (a point with several variation sources, a variant with no name, duplicate variant names, a point multiplicity other than [1] or [0..1]). No analysis or verdict is given.',
-    hint: 'Make the variation point one of the supported shapes.',
+    when: 'A superset owner the tool does not read as a variability model (a point with several variation sources, a variant with no name, duplicate variant names, or a point whose effective multiplicity admits none or several variants: its own written multiplicity, else the intersection of the declared ranges the features it subsets or redefines declare, and exactly one when nothing is declared anywhere). No analysis or verdict is given.',
+    hint: 'Make the variation point one of the supported shapes. This is a profile limit, not a model defect: the multiplicity is legal SysML and this profile reads one variant per point.',
   },
   {
     code: 'verification/variability-no-variants',
