@@ -2063,7 +2063,13 @@ the refused transition is not mapped, and a machine holding one refused step is 
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point whose
 effective multiplicity admits none or several — its own written one, else the intersection of the declared
 ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
-(`verification/variability-owner-not-read`), `do send` as a transition effect.
+(`verification/variability-owner-not-read`), a selection constraint written outside the superset owner's body
+— in a configuration body (which withholds that configuration's verdict), a variant body, on an enclosing
+element, in another nested element of the owner, or as a `require`/`assume` clause — or in a body past the
+atom grammar, each reported with its reason
+(`verification/variability-constraint-not-read`, info; the other placements make the family count an upper
+bound), and `p != p::v` / `assert not constraint` refused although the equivalent `not (p == p::v)` is read,
+`do send` as a transition effect.
 
 Residuals the §7.18 coverage wave (sm-rows) states rather than fixes; each is a refusal or a silent drop, named in
 the row notes and the guide, and none is a claim of absence:

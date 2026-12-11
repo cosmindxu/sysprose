@@ -6288,6 +6288,7 @@ package P {
       ['a violated configuration outranks a partial one', FAM.replace('CFG', 'part c : Fam { part :>> engine = engine::e4; part :>> gear = gear::auto; } part d : Fam { part :>> engine = engine::e4; }'), 1],
       ['a partial configuration', FAM.replace('CFG', 'part c : Fam { part :>> engine = engine::e4; }'), 2],
       ['a refused selection', FAM.replace('CFG', 'part c : Fam { part :>> engine = e4; part :>> gear = gear::man; }'), 2],
+      ['a constraint written in a configuration body withholds the verdict', FAM.replace('CFG', 'part c : Fam { part :>> engine = engine::e4; part :>> gear = gear::man; assert constraint k { engine == engine::e6 } }'), 2],
       ['a model with no variability', 'package P { part def A; part a : A; }', 2],
     ];
     it.each(CASES)('%s', async (label, src, code) => {

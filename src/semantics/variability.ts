@@ -283,12 +283,39 @@ export interface OwnerReport {
   reasons: string[];
   points: VariabilityPoint[];
   constraints: ConstraintRow[];
+  /**
+   * Constraints over one of this owner's points written OUTSIDE the owner's own body: not read, each with its
+   * placement and reason. A configuration-body one withholds that configuration's verdict; the other four make
+   * the family count an upper bound. Never enters `constraints` (the rows the formula is built from).
+   */
+  displaced: DisplacedConstraint[];
   analysis: FamilyAnalysis | null;
   configurations: ConfigurationReport[];
   /** Per-configuration evaluation of the owner's attribute constraints and of the requirements satisfied through a point (V4). */
   evaluations: FamilyEvaluation[];
   /** State machines per configuration (V6). */
   behaviour: OwnerBehaviour;
+}
+
+/**
+ * A constraint that names one of the owner's points but is written outside the owner's own body, so this
+ * profile does not read it: where it is written (the placement), what that placement costs (one configuration's
+ * verdict, or an upper bound over the family), and the reason sentence. SysML v2 §7.6.7 and informative Annex
+ * A.12 carry no placement rule; reading only the owner's direct `assert` members is this profile's limit, not
+ * a clause violation.
+ */
+export interface DisplacedConstraint {
+  id: string;
+  name: string;
+  text: string;
+  reason: string;
+  placement: 'configuration-body' | 'variant-body' | 'enclosing-element' | 'nested-element' | 'require-assume';
+  /** `configuration`: it withholds that configuration's verdict; `family`: it makes the family count an upper bound. */
+  scope: 'configuration' | 'family';
+  /** The configuration whose verdict the clause withholds (configuration-body only). */
+  configurationId?: string;
+  /** The enclosing or nested element the clause is written in, for the reason text. */
+  holder?: string;
 }
 
 /** One state machine and where it exists: in every configuration (`variants` empty) or only where one of the variants is selected. */
@@ -1173,6 +1200,18 @@ type FlowChecker = { breaks: (sel: Sel) => Array<{ connector: string; why: strin
 
 const QNAME = /^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/;
 
+/**
+ * The configurations of `owner`: every non-library usage that subsets it or is typed by it (not the owner
+ * itself). The single list both the per-configuration reports and the displaced-constraint scan read, so a
+ * clause written in a configuration body is found in exactly the usages the report enumerates.
+ */
+function configurationsOf(model: Model, owner: ElementRecord): ElementRecord[] {
+  return model
+    .all()
+    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
+    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
+}
+
 function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint[]): { rows: SelectionRow[]; chosen: Map<string, string[]> } {
   const rows: SelectionRow[] = [];
   const chosen = new Map<string, string[]>();
@@ -1265,12 +1304,17 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
   return { rows, chosen };
 }
 
-function configurations(model: Model, owner: ElementRecord, f: Formula, diags: VariabilityDiagnostic[], breaksOf: (sel: Sel) => ConnectionBreakBase[], completeOut: Map<string, { name: string; sel: Sel }>): ConfigurationReport[] {
+function configurations(
+  model: Model,
+  owner: ElementRecord,
+  f: Formula,
+  diags: VariabilityDiagnostic[],
+  breaksOf: (sel: Sel) => ConnectionBreakBase[],
+  completeOut: Map<string, { name: string; sel: Sel }>,
+  cfgs: ElementRecord[],
+  withheld: Set<string>,
+): ConfigurationReport[] {
   const out: ConfigurationReport[] = [];
-  const cfgs = model
-    .all()
-    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
-    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
   const conf = f.points.filter((p) => p.configurable);
   for (const cfg of cfgs) {
     const name = model.qualifiedName(cfg.id) || cfg.declaredName || cfg.id;
@@ -1345,6 +1389,12 @@ function configurations(model: Model, owner: ElementRecord, f: Formula, diags: V
         rep.violated = bad.map((c) => c.row.name);
         rep.violatedIds = bad.map((c) => c.row.id);
         for (const c of bad) diags.push({ code: VARIABILITY_CODES.constraintViolated, severity: 'error', message: `${name}: the selection constraint ${c.row.name} is VIOLATED by ${selText(f.points, sel).join(', ')}`, elementId: cfg.id });
+      } else if (withheld.has(cfg.id)) {
+        // A clause written in this configuration's body is not read, so the configuration is given no verdict.
+        // This branch is placed AFTER the `bad` check on purpose: a decided VIOLATED outranks withholding, so a
+        // displaced clause never downgrades a negative this analysis did decide.
+        rep.status = 'not-evaluated';
+        rep.note = 'a constraint written in this configuration is not read: no verdict is given over it';
       } else {
         const broken = breaksOf(sel);
         if (broken.length > 0) {
@@ -1774,6 +1824,121 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
 }
 
 /**
+ * The constraints that name one of the owner's points but are written OUTSIDE the owner's own body, in one of
+ * the five placements this profile does not read. Before this scan such a clause was silently ignored, so the
+ * family reported HOLDS over a constraint it never applied — the silent pass the exit-2 contract exists to
+ * prevent. Reading only the owner's direct `assert` members is a profile limit, not a clause violation: the
+ * positions are legal SysML (§7.6.7; informative Annex A.12 gives one owner-body form and no placement rule).
+ *
+ * Candidates: every non-library constraint with a body that names one of the owner's points (`f.points` names,
+ * as a whole token — the points the family is over, nested points included) and is not one of the owner's
+ * direct `assert` members (exactly what `constraintsOf` consumes; a direct `require`/`assume` member stays in).
+ * Each owner scans for itself, so a clause its own superset owner reads can still be displaced for an enclosing
+ * owner — "at most once per owner" is the invariant, not "at most once in the model".
+ *
+ * The placement is classified over the constraint's ancestor chain (immediate owner first), first match wins:
+ * (1) an ancestor is one of this owner's configurations → configuration-body, withholding that configuration's
+ * verdict; (2) an ancestor is a variant of one of the owner's points → variant-body; (3) the immediate owner is
+ * an ancestor of the owner → enclosing-element; (4) the chain passes strictly below the owner without reaching
+ * it as the immediate owner → nested-element; (5) the immediate owner IS the owner and the clause is not an
+ * `assert` (a `require`/`assume` clause) → require-assume. Also (measured): a configuration check by the
+ * immediate owner alone would miss a clause one level inside a configuration, so it walks the whole chain.
+ */
+function displacedConstraints(
+  model: Model,
+  owner: ElementRecord,
+  points: VariabilityPoint[],
+  cfgs: ElementRecord[],
+  allConstraints: ElementRecord[],
+): DisplacedConstraint[] {
+  const direct = new Set(
+    members(model, owner.id)
+      .filter((c) => c.eClass === 'ConstraintUsage' && c.attrs.requirementRole === 'assert')
+      .map((c) => c.id),
+  );
+  const names = new Set(points.map((p) => p.name));
+  if (names.size === 0) return [];
+  const cfgIds = new Set(cfgs.map((c) => c.id));
+  const variants = new Set(points.flatMap((p) => p.variants.map((v) => KEY_ELEMENT(v.key))));
+  const enclosing = new Set(model.ancestors(owner.id).map((a) => a.id));
+  const qname = (e: ElementRecord | undefined): string => (e === undefined ? '' : model.qualifiedName(e.id) || e.declaredName || e.id);
+  const out: DisplacedConstraint[] = [];
+  for (const c of allConstraints) {
+    if (direct.has(c.id)) continue;
+    const text = typeof c.attrs.expression === 'string' ? (c.attrs.expression as string).replace(/\s+/g, ' ').trim() : '';
+    const tokens = new Set(text.split(/[^A-Za-z0-9_]+/));
+    if (![...names].some((n) => tokens.has(n))) continue;
+    const name = c.declaredName ?? '<anonymous>';
+    const chain = model.ancestors(c.id); // immediate owner first
+    const cfg = chain.find((e) => cfgIds.has(e.id));
+    if (cfg !== undefined) {
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'configuration-body',
+        scope: 'configuration',
+        configurationId: cfg.id,
+        holder: qname(cfg),
+        reason: `it is written in the body of the configuration ${qname(cfg)}, not in the superset owner's body: that configuration is given no verdict over it`,
+      });
+      continue;
+    }
+    const variant = chain.find((e) => variants.has(e.id));
+    if (variant !== undefined) {
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'variant-body',
+        scope: 'family',
+        holder: qname(variant),
+        reason: `it is written in the body of the variant ${qname(variant)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    if (c.ownerId !== null && enclosing.has(c.ownerId)) {
+      const holder = model.get(c.ownerId);
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'enclosing-element',
+        scope: 'family',
+        holder: qname(holder),
+        reason: `it is written on the enclosing element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    const below = chain.findIndex((e) => e.id === owner.id);
+    if (below > 0) {
+      const holder = chain[0]!;
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'nested-element',
+        scope: 'family',
+        holder: qname(holder),
+        reason: `it is written in the nested element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    if (c.ownerId === owner.id) {
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'require-assume',
+        scope: 'family',
+        reason: `it is a \`require\` or \`assume\` clause of the owner, not an \`assert\`: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * The selection constraints this analysis decides, by constraint id, each with
  * the sentence that states its verdict per configuration. The model checker
  * (`constraint-violation`, `target-by-specialisation`) cannot evaluate a body
@@ -1965,13 +2130,16 @@ export function variabilityReport(model: Model): VariabilityReport {
   const cutFamilies: CutFamily[] = [];
   const owners: OwnerReport[] = [];
   const diagnostics: VariabilityDiagnostic[] = [];
+  // Every constraint with a body, collected once for the per-owner displaced scan (which only runs for owners
+  // that directly hold a point, so the 637-model corpus and v9 pay nothing).
+  const allConstraints = model.all().filter((c) => !isLibrary(c) && c.eClass === 'ConstraintUsage' && typeof c.attrs.expression === 'string' && (c.attrs.expression as string).trim() !== '');
   for (const e of model.all()) {
     if (isLibrary(e) || !(isUsage(e) || isDefinition(e)) || insideVariant(model, e)) continue;
     if (!members(model, e.id).some((c) => isPointUsage(model, c))) continue;
     const name = model.qualifiedName(e.id) || e.declaredName || e.id;
     const { points, reasons } = extractPoints(model, e);
     if (reasons.length > 0) {
-      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
+      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], displaced: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
       for (const r of reasons) diagnostics.push({ code: VARIABILITY_CODES.ownerNotRead, severity: 'info', message: `${name} is not read as a variability model — ${r}`, elementId: e.id });
       continue;
     }
@@ -1979,11 +2147,19 @@ export function variabilityReport(model: Model): VariabilityReport {
     for (const r of rows.filter((x) => !x.read)) {
       diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${r.name} is not read — it ${r.reason}; the analyses treat it as absent`, elementId: r.id });
     }
+    // A clause over one of the points written outside the owner's body is not read: report it (never a silent
+    // HOLDS), withhold the configuration it is written in, and make the family count an upper bound.
+    const cfgs = configurationsOf(model, e);
+    const displaced = displacedConstraints(model, e, points, cfgs, allConstraints);
+    for (const d of displaced) {
+      diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${d.name} is not read — ${d.reason}`, elementId: d.id });
+    }
+    const withheld = new Set(displaced.flatMap((d) => (d.configurationId === undefined ? [] : [d.configurationId])));
     const excluded = points.filter((p) => !p.configurable);
     for (const p of excluded) {
       diagnostics.push({ code: VARIABILITY_CODES.noVariants, severity: 'warning', message: `${p.qualifiedName} is a variation with no variants: no selection can configure it; it is left out of the formula and the analyses range over the other points`, elementId: p.id });
     }
-    const f = buildFormula(points, read, rows.filter((x) => !x.read).length);
+    const f = buildFormula(points, read, rows.filter((x) => !x.read).length + displaced.filter((d) => d.scope === 'family').length);
     const analysis = analyse(f, excluded.map((p) => p.name));
     if (f.valid !== null) families.push({ variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), valid: f.valid, points: f.points });
     if (f.valid === null) cutFamilies.push({ unread: f.unread, variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), points: f.points, read: f.read });
@@ -2009,10 +2185,10 @@ export function variabilityReport(model: Model): VariabilityReport {
       diagnostics.push({ code: VARIABILITY_CODES.family, severity: 'info', message: `${name}: ${analysis.exact ? '' : 'at most '}${analysis.valid} valid configuration(s) of ${analysis.structural} structural (AO12)`, elementId: e.id });
     }
     const completeCfgs = new Map<string, { name: string; sel: Sel }>();
-    const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs);
+    const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs, cfgs, withheld);
     const evaluations = evaluateFamily(model, e, f, rows, f.valid === null ? new Map() : completeCfgs, diagnostics, name);
     const behaviour = behaviourOf(model, e, f, name, diagnostics);
-    owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, analysis, configurations: cfgReports, evaluations, behaviour });
+    owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, displaced, analysis, configurations: cfgReports, evaluations, behaviour });
   }
   familyCache.set(model, { rev: model.rev, list: families, cut: cutFamilies });
   const count = (s: VariabilitySeverity): number => diagnostics.filter((d) => d.severity === s).length;
@@ -2038,6 +2214,9 @@ function verdictOf(owners: OwnerReport[]): VariabilityVerdictCounts {
     else if (o.analysis.void) v.voidFamilies++;
     if (!o.points.some((p) => p.configurable)) v.undecided++;
     v.undecided += o.constraints.filter((c) => !c.read).length;
+    // A family-scope displaced clause makes the count an upper bound: undecided. A configuration-scope one is
+    // already counted through its configuration's `not-evaluated` status below.
+    v.undecided += o.displaced.filter((d) => d.scope === 'family').length;
     for (const ev of o.evaluations) {
       if (ev.verdict === 'violated') v.configurationViolated++;
       // an unread constraint is already counted undecided above; a requirement is counted here
@@ -2588,6 +2767,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       );
     }
     for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : `NOT READ — ${c.reason}`}`);
+    for (const d of o.displaced) out.push(`  constraint ${d.name}: NOT READ — ${d.reason}`);
     const a = o.analysis!;
     if (!a.established) out.push(`  family: not established — ${a.reason}`);
     else {

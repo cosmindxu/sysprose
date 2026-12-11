@@ -5295,12 +5295,27 @@ profile; in short:
   spelling that is read) and `bind` are **not selections**; each is shown with its reason, and the configuration then
   gets no verdict. A name that is no variant of the point, or a variant of
   another point, is invalid.
-- **A selection constraint** is an `assert constraint` of the owner built from
-  `p == p::v` (or `p == Def::v`) with `and`, `or`, `xor`, `implies`, `not ( )`
-  and parentheses (one operator per level: mixed precedence is refused). Anything
-  else is **not read**, with its reason, and is treated as absent: the count
-  becomes "at most", a HOLDS is qualified, dead variants, core variants and a void
-  model stay sound.
+- **A selection constraint** is read in two lanes. An `assert constraint`
+  written **directly in the owner's body**, built from `p == p::v` (or
+  `p == Def::v`) with `and`, `or`, `xor`, `implies`, `not ( )` and parentheses
+  (one operator per level: mixed precedence is refused), feeds the family
+  formula: a violated selection is VIOLATED (error, exit 1). Any other
+  `assert constraint` of the owner that names a point is evaluated in every
+  enumerated configuration over the selected variant's values (see
+  **Per-configuration evaluation** above, §7.6.7 and informative Annex A.12).
+  Anything else is **not read**, with its reason, and is treated as absent: the
+  count becomes "at most", a HOLDS is qualified, dead variants, core variants
+  and a void model stay sound. A clause written **outside the owner's body** is
+  reported `NOT READ` with its placement as the reason: in a **configuration
+  body** it withholds that configuration's verdict (`NOT EVALUATED`, with the
+  note) while the family count stays exact; in a **variant body**, on an
+  **enclosing element**, in another **nested element** of the owner, or as a
+  `require`/`assume` clause it makes the family count "at most". A decided
+  VIOLATED is never downgraded by such a clause, and in an owner that has one a
+  per-configuration evaluated constraint can be VIOLATED only as a warning,
+  because a clause that is not read might exclude that configuration. The
+  position is legal SysML: this profile reads a selection constraint only in the
+  superset owner's body, one variant per point.
 - **Per configuration:** complete (every active non-optional point selected):
   selection constraints HOLD or are VIOLATED, naming the constraint. Partial:
   whether it completes, one completion, and the variants the constraints FORCE.

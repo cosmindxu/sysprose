@@ -1319,3 +1319,160 @@ describe('variability — redundant constraints (V3)', () => {
     expect(o.analysis!.redundant).toEqual([]);
   });
 });
+
+/**
+ * A selection constraint used to be read only when written directly in the superset owner's body; anywhere
+ * else it was SILENTLY IGNORED, and the family reported HOLDS over a constraint it never applied — the silent
+ * pass the exit-2 contract exists to prevent. Every placement is now reported NOT READ with its reason
+ * (SysML v2 §7.6.7; informative Annex A.12 give one owner-body form and no placement rule: reading only the
+ * owner's direct `assert` members is a stated profile limit, not a model defect). A configuration-body clause
+ * withholds that configuration's verdict and keeps the family count exact; the other four make the family
+ * count an upper bound; and the withheld verdict runs AFTER the `violated` computation, so a decided VIOLATED
+ * is never downgraded. Each owner reports its own placements: a clause a nested superset owner reads can still
+ * be displaced for its enclosing owner, never twice for one owner.
+ */
+describe('variability — constraints outside the superset owner body (S4)', () => {
+  const R = (s: string) => variabilityReport(parseModel(s).model);
+  const lines = (r: ReturnType<typeof variabilityReport>) => variabilityLines(r, 'x').join('\n');
+  /** The owner named `name` (`owners[0]` is the outermost). */
+  const own = (r: ReturnType<typeof variabilityReport>, name: string) => r.owners.find((o) => o.name === name)!;
+
+  it('a constraint over a point written outside the superset owner body is reported and never leaves a silent HOLDS', () => {
+    // A configuration body: that configuration gets no verdict; the family count stays exact.
+    const g = R(`package G { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part c1 :> Unit { part :>> engine = engine::e4; assert constraint k { engine == engine::e6 } } }`);
+    const go = g.owners[0]!;
+    expect(go.displaced).toHaveLength(1);
+    expect(go.displaced[0]!.placement).toBe('configuration-body');
+    expect(go.displaced[0]!.scope).toBe('configuration');
+    expect(go.displaced[0]!.configurationId).toBe(cfg(go, 'G::c1').id);
+    expect(go.analysis!.exact).toBe(true);
+    expect(cfg(go, 'G::c1').status).toBe('not-evaluated');
+    expect(cfg(go, 'G::c1').note).toContain('no verdict is given over it');
+    expect(lines(g)).toContain('constraint k: NOT READ — it is written in the body of the configuration G::c1');
+    expect(lines(g)).not.toContain('configuration G::c1: HOLDS');
+    expect(g.exitCode).toBe(2);
+
+    // One level inside the configuration: still the configuration body (the scan walks the ancestor chain).
+    const deep = R(`package N { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part c1 :> Unit { part :>> engine = engine::e4;
+        part inner { assert constraint k { engine == engine::e6 } } } }`);
+    const deepo = deep.owners[0]!;
+    expect(deepo.displaced).toHaveLength(1);
+    expect(deepo.displaced[0]!.placement).toBe('configuration-body');
+    expect(deepo.displaced[0]!.configurationId).toBe(cfg(deepo, 'N::c1').id);
+    expect(cfg(deepo, 'N::c1').status).toBe('not-evaluated');
+    expect(lines(deep)).not.toContain('configuration N::c1: HOLDS');
+    expect(deep.exitCode).toBe(2);
+
+    // A variant body: the family count becomes an upper bound, the configurations HOLDS over the constraints read.
+    const bb = R(`package B { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine {
+        variant part e4 : E4 { assert constraint k { engine == engine::e6 } }
+        variant part e6 : E6; } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const bbo = bb.owners[0]!;
+    expect(bbo.displaced.map((d) => d.placement)).toEqual(['variant-body']);
+    expect(bbo.analysis!.exact).toBe(false);
+    expect(lines(bb)).toContain('family: at most 2 valid of 2 structural');
+    expect(cfg(bbo, 'B::c').status).toBe('holds-over-read-constraints');
+    expect(bb.exitCode).toBe(2);
+
+    // On an enclosing element naming a nested owner's point.
+    const h = R(`package H { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Outer {
+        part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+        part u : Unit { part :>> engine = engine::e4; }
+        assert constraint k { engine == engine::e6 } } }`);
+    const ho = h.owners[0]!;
+    expect(ho.displaced.map((d) => d.placement)).toEqual(['enclosing-element']);
+    expect(lines(h)).toContain('family: at most 2 valid of 2 structural');
+    expect(h.exitCode).toBe(2);
+
+    // In another nested element of the owner (not a configuration, a variant or the owner).
+    const ne = R(`package NE { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
+        part plain { assert constraint k { engine == engine::e6 } } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const neo = ne.owners[0]!;
+    expect(neo.displaced.map((d) => d.placement)).toEqual(['nested-element']);
+    expect(lines(ne)).toContain('family: at most 2 valid of 2 structural');
+    expect(ne.exitCode).toBe(2);
+
+    // As a `require`/`assume` clause of the owner: inside the displaced candidate set (only the owner's direct
+    // `assert` members are read).
+    const i = R(`package I { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
+        require constraint k { engine == engine::e6 } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const io = i.owners[0]!;
+    expect(io.displaced.map((d) => d.placement)).toEqual(['require-assume']);
+    expect(lines(i)).toContain('family: at most 2 valid of 2 structural');
+    expect(i.exitCode).toBe(2);
+
+    // A nested superset owner's clause: the outer family becomes an upper bound and gets no bare HOLDS, while the
+    // nested owner still reads the clause and decides its dead variant — the per-owner double report.
+    const ll = R(`package LL { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part e : Engine {
+        variant part e4 : E4;
+        variant part e6 : E6 {
+          variation part inner : Engine { variant part i1 : E4; variant part i2 : E6; }
+          assert constraint onlyI1 { inner == inner::i1 } } } }
+      part u : Unit { part :>> e = e::e4; } }`);
+    const outer = own(ll, 'LL::Unit');
+    const nested = own(ll, 'LL::Unit::e::e6');
+    expect(outer.analysis!.exact).toBe(false);
+    expect(outer.analysis!.valid).toBe(3);
+    expect(lines(ll)).toContain('at most 3 valid of 3 structural');
+    expect(cfg(outer, 'LL::u').status).not.toBe('holds');
+    expect(nested.constraints.find((c) => c.name === 'onlyI1')!.read).toBe(true);
+    expect(nested.analysis!.dead).toContain('inner::i2');
+    expect(outer.displaced).toHaveLength(1);
+    expect(outer.displaced[0]!.id).toBe(nested.constraints.find((c) => c.name === 'onlyI1')!.id);
+    expect(ll.exitCode).toBe(2);
+
+    // A VIOLATED configuration that also carries a configuration-body clause stays VIOLATED: the withheld branch
+    // runs after `bad`, so a decided negative is never downgraded.
+    const w = R(`package W { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
+        assert constraint only4 { engine == engine::e4 } }
+      part c1 :> Unit { part :>> engine = engine::e6; assert constraint k { engine == engine::e6 } } }`);
+    const wo = w.owners[0]!;
+    expect(cfg(wo, 'W::c1').status).toBe('violated');
+    expect(w.diagnostics.some((d) => d.code === VARIABILITY_CODES.constraintViolated && d.severity === 'error')).toBe(true);
+    expect(wo.displaced).toHaveLength(1);
+    expect(w.exitCode).toBe(1);
+
+    // Two independent owners that mention no point of each other: nothing is displaced, both configurations hold.
+    const neg = R(`package Neg { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def A { variation part a : Engine { variant part a1 : E4; variant part a2 : E6; }
+        assert constraint ca { a == a::a1 } }
+      part def B { variation part b : Engine { variant part b1 : E4; variant part b2 : E6; }
+        assert constraint cb { b == b::b1 } }
+      part x : A { part :>> a = a::a1; } part y : B { part :>> b = b::b1; } }`);
+    expect(neg.owners).toHaveLength(2);
+    for (const o of neg.owners) expect(o.displaced).toEqual([]);
+    for (const o of neg.owners) expect(o.configurations[0]!.status).toBe('holds');
+    expect(neg.exitCode).toBe(0);
+
+    // Asymmetry: `assert not constraint` is a direct `assert` member refused with its own reason, while a
+    // displaced value clause (a body past the atom grammar, in a variant body) is reported and never leaks into
+    // the lane-2 evaluations.
+    const asym = R(`package Asym { part def Engine { attribute mass : Real; } part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine {
+        variant part e4 : E4 { assert constraint v { engine.mass <= 5 } }
+        variant part e6 : E6; }
+        assert not constraint n { engine == engine::e6 } }
+      part c :> Unit { part :>> engine = engine::e4; } }`);
+    const ao = asym.owners[0]!;
+    const notC = ao.constraints.find((c) => c.name === 'n')!;
+    expect(notC.read).toBe(false);
+    expect(notC.reason).toContain('negated assertion');
+    expect(ao.displaced.map((d) => d.name)).toEqual(['v']);
+    expect(ao.displaced[0]!.placement).toBe('variant-body');
+    expect(ao.evaluations.every((e) => e.name !== 'v')).toBe(true);
+    expect(asym.exitCode).toBe(2);
+  });
+});

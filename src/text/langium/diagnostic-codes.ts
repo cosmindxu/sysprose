@@ -1336,8 +1336,8 @@ const CODES = [
     code: 'verification/variability-constraint-not-read',
     source: 'verification',
     severity: 'info',
-    when: 'An `assert constraint` of a superset owner outside the supported atoms/operators (`p == p::v`; and, or, xor, implies, not ( ), parentheses). It is treated as absent: the count becomes an upper bound and a HOLDS is qualified.',
-    hint: 'Restate it over `p == p::v` atoms with explicit parentheses.',
+    when: 'An `assert constraint` of a superset owner outside the supported atoms/operators (`p == p::v`; and, or, xor, implies, not ( ), parentheses), or written outside the owner\'s own body — in a configuration body, a variant body, on an enclosing element, in another nested element of the owner, or as a `require`/`assume` clause. It is treated as absent: the count becomes an upper bound and a HOLDS is qualified; a clause in a configuration body withholds that configuration\'s verdict instead, naming the configuration.',
+    hint: 'Write it directly in the superset owner\'s body over `p == p::v` atoms with explicit parentheses. This is a profile limit, not a model defect: the position is legal SysML; this profile reads one variant per point.',
   },
   {
     code: 'verification/variability-flow-not-read',
