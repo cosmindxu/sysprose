@@ -243,6 +243,15 @@ describe('§7.18.2 state definitions', () => {
     expect([typed('warmup'), typed('exercise'), typed('cooldown')]).toEqual([['Spec::WarmUp'], ['Spec::Exercise'], ['Spec::Cooldown']]);
     expect(r.run.unopened).toBeUndefined();
     expect(r.walk.exhaustive).toBe(true);
+    // A type WITH a body is performed as that body (§7.18.2), and this interpreter reads no definition body here: the
+    // machine is REFUSED by the run and the walk, never skipped as if the action had not run (the measured defect: the
+    // skipped body left `n` at its default, and the walk published `1 of 2 state(s) reachable … 1 dead` over a machine
+    // whose entry action would have changed it). The empty-type reading above stays the no-op it was.
+    const body = await run(EX.Exercising.replace('action def WarmUp;', 'attribute n : Integer = 0; action def WarmUp { assign n := 1; }'), 'Spec::Exercising');
+    expect(body.l.report.diagnostics).toEqual([]);
+    expect(body.run.unopened).toMatch(/typed by .*whose body this interpreter does not read/);
+    expect(body.walk.exhaustive).toBe(false);
+    expect(constructs(body.walk)).toContain('state-effect');
   });
 
   it('Operating: `do send new ReadySignal() to Controller;` is refused (state-form-unread, names `do send`); the entry assign is read; run and walk refuse over the unresolvable stateCode', async () => {

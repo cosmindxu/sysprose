@@ -36,6 +36,21 @@ describe('diagnostic-code catalogue', () => {
       missing,
       `codes missing from docs/DIAGNOSTIC-CODES.md — run \`npm run codes\`:\n${missing.join('\n')}`,
     ).toEqual([]);
+    // A code's section is a render of these two fields, not a second copy of
+    // them: a `when`/`hint` reworded here and not regenerated would leave the
+    // document telling an agent something the tool no longer says. Split on the
+    // `### ` heading and key each section by the code in that heading.
+    const sections = new Map(
+      DOC.split(/^### /m)
+        .slice(1)
+        .map((s) => [s.slice(1, s.indexOf('`', 1)), s.slice(s.indexOf('`', 1) + 1)]),
+    );
+    for (const c of DIAGNOSTIC_CODES) {
+      const body = sections.get(c.code);
+      expect(body, `${c.code} has no section in docs/DIAGNOSTIC-CODES.md — run \`npm run codes\``).toBeDefined();
+      expect(body, `${c.code}'s "when" is not in the document verbatim — run \`npm run codes\``).toContain(c.when);
+      expect(body, `${c.code}'s hint is not in the document verbatim — run \`npm run codes\``).toContain(c.hint);
+    }
   });
 
   it('defines every code it documents', () => {
@@ -271,6 +286,30 @@ describe('state-machine well-formedness rules (SysML v2 §7.18.2)', () => {
   it('state-action-duplicate: two entry actions; silent for one of each', async () => {
     expect(await run('state def Two { entry; then a; entry; then b; state a; state b; }', 'state-action-duplicate')).toHaveLength(1);
     expect(await run('state def One { entry; then a; do action x; exit action y; state a; }', 'state-action-duplicate')).toEqual([]);
+    // §7.18.2 applies to every StateUsage, ExhibitStateUsage too (§8.4.14.4): a duplicate in an exhibit state warns once,
+    // anchored on the SECOND action; `do` is counted the same way; one per owner stays silent.
+    const exhibited = 'part def D { exhibit state e : M { entry; entry; } }';
+    const exhibitBody = `state def M; ${exhibited}`;
+    const dup = await run(exhibitBody, 'state-action-duplicate');
+    expect(dup).toHaveLength(1);
+    expect(dup[0].severity).toBe('warning');
+    expect(dup[0].range?.start.column).toBe(exhibitBody.lastIndexOf('entry') + 1);
+    expect(await run('state def M; part def D { exhibit state f : M { do action a; do action b; } }', 'state-action-duplicate')).toHaveLength(1);
+    expect(await run('state def M; part def D { exhibit state g : M { entry; exit action y; } }', 'state-action-duplicate')).toEqual([]);
+    // A lone `entry;` is the at-most-one case itself, not a duplicate: silent.
+    expect(await run('state def M; part def D { exhibit state h : M { entry; } }', 'state-action-duplicate')).toEqual([]);
+    // A parallel-region state usage is a StateUsage like any other: its two entries warn once.
+    expect(await run('state def M { state p parallel { entry; entry; state x; state y; } }', 'state-action-duplicate')).toHaveLength(1);
+    // Each owner's DIRECT children only: two per owner in a nested region is exactly 2 (a descendants scan
+    // reports 4 — 3 on Outer plus 1 on inner), and one per owner is silent.
+    expect(await run('state def Outer { entry; then a; entry; then b; state inner { entry; then c; entry; then d; } state a; state b; state c; state d; }', 'state-action-duplicate')).toHaveLength(2);
+    expect(await run('state def Outer { entry; then a; state inner { entry; then b; } state a; state b; }', 'state-action-duplicate')).toEqual([]);
+    // An inherited entry action is a specialisation, not a second action in the body (§7.18.2 counts the body).
+    expect(await run('state def Y { entry; then a; state a; } state def X :> Y { entry; then b; state b; }', 'state-action-duplicate')).toEqual([]);
+    // The committed probe stays exactly one warning (no new finding, no parse error).
+    const probe = await loadModelText(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-two-entries.sysml'), 'utf8'));
+    expect(probe.report.diagnostics.filter((d) => d.code === 'validation/state-action-duplicate')).toHaveLength(1);
+    expect(probe.report.diagnostics.filter((d) => d.code?.startsWith('parse/'))).toEqual([]);
   });
 
   it('accept-payload-unresolved: a missing typed payload and a missing via port; silent for a bare accept name and when both resolve', async () => {

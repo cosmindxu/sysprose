@@ -4443,14 +4443,34 @@ beside it. A nested `state def` that owns no `TransitionUsage` is walked by
 nothing, and each of its states then reads `not walked` in the app rather than
 being called unreachable under a machine that does not contain it.
 
-The state notation of SysML v2 §7.18 is read only in part. `entry X;` and
-`do X;` without the `action` keyword are still read as declaring a new action
-named `X`, where the specification reads them as a reference to an existing
-one; and these §7.18 forms do not parse yet: the
-transition shorthand written after its source state (`state off; accept …
-then on;`), an entry action named `initial`, a guarded start from the entry
-action (`if c then off;`), `entry assign …;` and `do send … to X;`,
-`exhibit A::B :> C;` and `abstract exhibit state x;`.
+The state notation of SysML v2 §7.18 is read up to the fences this tool
+states. Read: the target-transition shorthand written after its source state
+(`state off; accept … then on;`), an entry action named `initial`, a guarded
+start from the entry action (`if c then off;`, read as a guarded succession
+over which the walk and the interpreter refuse the machine), `entry assign …;`,
+`exhibit A::B :> C;`, `abstract exhibit state x;`, `entry X;`/`do X;`/`exit X;`
+as a reference to the action `X` where one is visible (`mapper/state-ref-unresolved`
+says so where none is), and `do assign …` / `do action X : T` / `do X` as a
+transition effect. Refused with a code and a reason: `do send new T() …` as a
+transition effect and a send written in place of an entry, do or exit body
+(`mapper/state-form-unread`, §7.17.7/§7.18.3); `accept at <time expression>` (an
+absolute-time trigger) and `accept when <expression>` (a change trigger), two of
+the three trigger kinds §7.17.8 names — this tool reads only the relative
+`accept after <duration>`, because it has no clock and no change monitor
+(`mapper/accept-trigger-kind-unread`, and the refused transition is not mapped);
+a payload name followed by a duration (`accept TurnOn 5[min]`) selects neither
+trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
+when` with no expression is read as an event acceptance named `at`/`when` — it
+names no §7.17.8 trigger kind and is not refused. A refused transition statement
+refuses the machine it belongs to: the walk and the interpreter print no
+unreachable/dead list over a graph missing that edge. Two shapes still do not
+parse: the expression spellings
+`accept when <Boolean expression>` and `accept at <time expression>`, and the
+effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
+state action typed by an action definition with a body is not run and not walked,
+with the reason stated; a bare `send X via p;` written inside an entry, do or
+exit action body is mapped, and the single-machine run and walk do not model its
+event (TODO.md).
 
 A transition that **crosses** that boundary — written in the outer machine and
 leading into one of the nested definition's states or to the definition itself,
@@ -5083,7 +5103,11 @@ counterexample or cover through it is published only when it replays, otherwise
 `inconclusive` under `verification/witness-not-replayed`. A region dwell that is no
 literal whole number stays refused with the reason. Nothing is claimed about real
 time: the tick is abstract, and the dwells of one machine are scaled to their finest
-unit first (`1[s]` against `500[ms]` is two ticks against one).
+unit first (`1[s]` against `500[ms]` is two ticks against one). `accept at
+<time>` (an absolute-time trigger) and `accept when <expression>` (a change
+trigger) are not read at all: this tool has no clock for a TimeInstantValue and
+no change monitor, so they are refused with `mapper/accept-trigger-kind-unread`
+rather than read as events (§7.17.8).
 
 **Source of truth:** `src/semantics/mc/patterns.ts` (the catalogue, the monitor
 and the bad-prefix search), `src/semantics/mc/atoms.ts` (the five atom

@@ -5,10 +5,12 @@
  * effect this evaluator cannot apply refuses the run and the walk with a stated reason.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadModelText } from '@text/load';
 import { serializeElement } from '@text/serializer';
 import { runStateMachine } from '../../src/semantics/execute';
-import { exploreMachine } from '../../src/semantics/mc/explore';
+import { exploreMachine, reachReport } from '../../src/semantics/mc/explore';
 import { MAX_COMPLETION, activeLeavesOf, seedStore, type MachineConfig, type StepInput } from '../../src/semantics/mc/config';
 import { advanceConfig, candidatesOf, openConfig } from '../../src/semantics/mc/parallel';
 
@@ -88,6 +90,31 @@ describe('reading', () => {
   it('`send` stays refused', async () => {
     const l = await load('package P { state def M { entry send E to p; state s; } }');
     expect(l.report.diagnostics.map((d: any) => d.code)).toContain('mapper/state-form-unread');
+    // The committed probe: a send as a transition effect is refused whole — one coded error, no parse error, no
+    // TransitionUsage mapped from it, and no machine at all (`0 state machine(s)`), never walked.
+    const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-send-effect.sysml'), 'utf8'));
+    expect(probe.report.diagnostics.map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
+    expect(probe.model.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary)).toEqual([]);
+    expect(reachReport(probe.model).machines).toEqual([]);
+
+    // A MIXED machine — one readable edge and one transition the mapper refused — is refused WHOLE by the marker the
+    // mapper sets on the element that owned the refused statement: the graph is missing that edge, so an absence claim
+    // over the rest can be false. Measured before the gate: `1 walked to exhaustion`, `2 of 3 state(s) reachable`,
+    // `unreachable P::Dev::m::c`, a deadlock on `b` — the reading this pins away.
+    const mixed = await load(
+      'package P { item def Go; item def Sig; port def Pt { out item s : Sig; } part def Dev { port p : Pt; ' +
+        'state m { entry; then a; state a; state b; state c; transition t1 first a accept Go then b; ' +
+        'transition t2 first b accept Go do send new Sig() via p then c; } } }',
+    );
+    const walked = reachReport(mixed.model);
+    expect(walked.machines.length).toBe(1);
+    expect(walked.machines[0].exhaustive).toBe(false);
+    expect(walked.machines[0].states.unreachable).toEqual([]);
+    expect(walked.machines[0].transitions.dead).toEqual([]);
+    const notExplored = walked.diagnostics.filter((d) => d.code === 'verification/behaviour-unsupported-construct');
+    expect(notExplored).toHaveLength(1);
+    expect(notExplored[0].message).toMatch(/refused at load/);
+    expect(runStateMachine(mixed.model, walked.machines[0].machine.id, []).unopened).toMatch(/refused at load/);
   });
 });
 

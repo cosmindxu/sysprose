@@ -74,6 +74,7 @@ import { parseDocument } from './module';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
 import {
+  acceptTriggerKindFence,
   codeForParserError,
   expectedFromMessage,
   foundFromMessage,
@@ -81,6 +82,7 @@ import {
   renderHint,
 } from './diagnostic-codes';
 import type {
+  AcceptClause,
   Alias,
   Allocate,
   Annotation,
@@ -820,6 +822,74 @@ class Mapper {
     });
   }
 
+  /**
+   * The trigger kind an accepter names, when it is one this tool does not read: `at` (the SysML v2 §7.17.8
+   * absolute-time trigger) or `when` (the §7.17.8 change trigger). Only the UNQUOTED words count: `accept 'at' 10[s]`
+   * names an event, and keeps the code its shape earns (`accept-delay-unread` in the long form,
+   * `state-form-unread` in the shorthand), as measured.
+   */
+  private triggerKind(name: string | undefined): 'at' | 'when' | undefined {
+    return name === 'at' || name === 'when' ? name : undefined;
+  }
+
+  /**
+   * Refuse an accepter naming a trigger kind this tool does not read (`mapper/accept-trigger-kind-unread`):
+   * it has no clock for a TimeInstantValue and no monitor for a ChangeSignal, so the transition is refused
+   * whole rather than read as an untriggered completion edge.
+   */
+  private refuseTriggerKind(node: AstNode, kind: 'at' | 'when'): void {
+    const code = 'mapper/accept-trigger-kind-unread';
+    this.diagnostics.push({
+      message: acceptTriggerKindFence(kind),
+      ...posOf(node),
+      severity: 'error',
+      source: 'mapper',
+      code,
+      found: kind,
+      hint: renderHint(code, { found: kind }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
+
+  /**
+   * Record on the element that owns a refused step that its machine's graph is missing an edge
+   * (`attrs.stateFormRefused` = the code), for the pre-run gate both engines read before a run and a walk. The gate
+   * itself lands in F4, so at F3 the marker is written only (SysML v2 §7.18.3: a refused transition is absent, so the
+   * graph is not the one written); the serializer names the attributes it emits, so the saved text does not move.
+   */
+  private markRefusedStep(ownerId: ElementId | null, code: string): void {
+    if (ownerId !== null) this.model.setAttrs(ownerId, { stateFormRefused: code });
+  }
+
+  /** Refuse an accepter written with a payload name and a duration (`mapper/accept-delay-unread`). */
+  private pushAcceptDelay(c: AcceptClause): void {
+    const code = 'mapper/accept-delay-unread';
+    this.diagnostics.push({
+      message: `Unexpected expression after 'accept ${c.payload}': a payload name and a duration written together select neither an event nor the relative time trigger \`accept after <duration>\` (SysML v2 §7.17.8).`,
+      ...posOf(c),
+      severity: 'error',
+      source: 'mapper',
+      code,
+      hint: renderHint(code, {}),
+      ...(rangeOf(c) ? { range: rangeOf(c) } : {}),
+    });
+  }
+
+  /**
+   * Is this accept statement the plain `at`/`when` + delay shape whose TRIGGER KIND is the only part not read?
+   * A typing, a multiplicity, a value, a body, a target, a short name, a chain, `abstract` or `via` beside it is a
+   * different part this tool does not read, and keeps the code the tool already reports for that shape
+   * (`accept at : T 10[s]` and `accept 'at' 10[s]`: `accept-delay-unread` / `state-form-unread`, measured).
+   */
+  private plainTriggerKind(node: BehaviorStmt): 'at' | 'when' | undefined {
+    if (node.delay === undefined) return undefined;
+    const kind = this.triggerKind(node.name);
+    if (kind === undefined || node.specializations.length > 0 || node.multiplicity.length > 0 || node.valueOp !== undefined ||
+        node.body !== undefined || node.target !== undefined || node.shortName !== undefined || node.chain.length > 0 ||
+        node.isAbstract || node.via !== undefined) return undefined;
+    return kind;
+  }
+
   /** `then X;` nodes already read as the target of a target-transition `accept …`. */
   private readonly consumedThen = new Set<AstNode>();
 
@@ -873,7 +943,7 @@ class Mapper {
 
   private isStateOwner(ownerId: ElementId | null): boolean {
     const c = ownerId != null ? this.model.get(ownerId)?.eClass : undefined;
-    return c === 'StateDefinition' || c === 'StateUsage' || c === 'ExhibitStateUsage';
+    return c === 'StateDefinition' || (c !== undefined && isKindOf(c, 'StateUsage'));
   }
 
   /**
@@ -2412,7 +2482,10 @@ class Mapper {
           ? `the target-transition shorthand \`if ${exprText(node.cond)} then ${node.thenTarget}\` with no state before it to leave`
           : `\`if ${exprText(node.cond)} then ${node.thenTarget}\` outside a state body`,
       );
-      if (this.isStateOwner(ownerId)) this.refusedTargetThen.add(ownerId);
+      if (this.isStateOwner(ownerId)) {
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.refusedTargetThen.add(ownerId);
+      }
       return;
     }
     const attrs: Record<string, AttrValue> = { condition: exprText(node.cond) };
@@ -2428,7 +2501,14 @@ class Mapper {
   /** accept / send / assign / perform / exhibit / include / terminate action. */
   private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null): void {
     if (node.kind === 'accept' && (node.delay || node.guard || node.effect || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
-      this.refuseStateForm(node, `\`accept ${node.name ?? ''}\` with a delay, a guard or an effect outside a state body`);
+      // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
+      // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
+      // effect is refused on its own too, as the long form refuses its accepter and its send-effect clause: both codes.
+      const kind = this.plainTriggerKind(node);
+      if (kind !== undefined) this.refuseTriggerKind(node, kind);
+      if (kind === undefined || node.isSend) {
+        this.refuseStateForm(node, `\`accept ${node.name ?? ''}\` with a delay, a guard or an effect outside a state body`);
+      }
       return;
     }
     if (node.kind === 'accept' && node.succession === undefined && this.isStateOwner(ownerId)) {
@@ -2453,12 +2533,23 @@ class Mapper {
       const timed = node.name === 'after' && node.delay !== undefined && !node.via;
       if (node.isSend) {
         this.refuseStateForm(node, `${what} with an effect \`do send …\`, a send action as an effect`);
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.refusedTargetThen.add(ownerId);
+        return;
+      }
+      // `state off; accept at 10[s] then on;` / `accept when flag then on;`: the accepter's trigger kind is not read,
+      // so the shorthand transition is refused whole and the `then on;` that completes it is refused with it.
+      const kind = this.plainTriggerKind(node);
+      if (kind !== undefined) {
+        this.refuseTriggerKind(node, kind);
+        this.markRefusedStep(ownerId, 'mapper/accept-trigger-kind-unread');
         this.refusedTargetThen.add(ownerId);
         return;
       }
       if (src === undefined || then === undefined || extras || node.name === undefined || (node.delay !== undefined && !timed)) {
         const why = src === undefined ? 'with no state before it to leave' : then === undefined ? 'with no `then` target' : 'with a part this tool does not read';
         this.refuseStateForm(node, `${what} ${why}`);
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
         this.refusedTargetThen.add(ownerId);
         return;
       }
@@ -2701,24 +2792,26 @@ class Mapper {
     let acceptVia: string | undefined;
     let payloadName: string | undefined;
     let sendEffect = false;
+    let refusedAccept = false;
+    let refusedAcceptCode: string | undefined;
     for (const c of node.clauses) {
       if (c.$type === 'AcceptClause') {
         // `accept after 5[min]` (SysML v2 §7.18.3): a TIME trigger, not an event named `after`. Only the exact shape
         // `after` + a delay expression reads so; a payload name followed by an expression is not a form the
         // notation has, and is refused rather than read as the event.
         if (c.delay) {
-          if (c.payload === 'after' && !c.payloadType && !c.via) timeTrigger = exprText(c.delay);
+          const kind = this.triggerKind(c.payload);
+          if (kind !== undefined && !c.payloadType && !c.via) {
+            // `accept at 10[s]` / `accept when flag` (SysML v2 §7.17.8 trigger kinds, applied to a transition by
+            // §7.18.3): no clock and no change monitor, so the accepter is refused and the transition with it.
+            this.refuseTriggerKind(c, kind);
+            refusedAccept = true;
+            refusedAcceptCode = 'mapper/accept-trigger-kind-unread';
+          } else if (c.payload === 'after' && !c.payloadType && !c.via) timeTrigger = exprText(c.delay);
           else {
-            const code = 'mapper/accept-delay-unread';
-            this.diagnostics.push({
-              message: `Unexpected expression after 'accept ${c.payload}': a time trigger is written \`accept after <duration>\`.`,
-              ...posOf(c),
-              severity: 'error',
-              source: 'mapper',
-              code,
-              hint: renderHint(code, {}),
-              ...(rangeOf(c) ? { range: rangeOf(c) } : {}),
-            });
+            this.pushAcceptDelay(c);
+            refusedAccept = true;
+            refusedAcceptCode = 'mapper/accept-delay-unread';
           }
         } else {
           // `accept sig : Signal` (§7.17.8): triggered by a transfer whose payload is a Signal; `sig` names that payload.
@@ -2743,12 +2836,21 @@ class Mapper {
       // `accept E [g]` (UML's guard): SysML v2 writes a guard `if g` (§7.18.3) and reads `[g]` after the payload as its
       // multiplicity (§7.17.8). Reading it as either would change what the transition means, so it is refused with the hint.
       this.refuseStateForm(node, `the guard written \`[…]\` (in SysML v2 a guard is \`if …\`; \`[…]\` after the payload is its multiplicity)`);
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
       return;
     }
     if (sendEffect) {
       // `do send new T() via p` as an effect (OnOff4): a send action is not interpreted, so the transition is refused
       // whole rather than kept without its effect.
       this.refuseStateForm(node, `the transition's effect \`do send …\`, a send action as an effect`);
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+      return;
+    }
+    if (refusedAccept) {
+      // I1 — a refused accepter is refused WHOLE: returning before the TransitionUsage is created is what stops the
+      // walk reading `accept at …` / `accept when …` as an untriggered completion edge. The marker on the owner records
+      // the edge the machine's graph is missing; both engines read it at the F4 pre-run gate (SysML v2 §7.18.3).
+      this.markRefusedStep(ownerId, refusedAcceptCode!);
       return;
     }
     const srcRef = node.source;

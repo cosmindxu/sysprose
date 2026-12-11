@@ -207,8 +207,15 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A transition accepter is written with an expression after a payload name other than the time trigger `accept after <expression>` (SysML v2 §7.18.3), or with a type or a `via` beside `after`: `accept TurnOn 5[min]`. The notation has no such form, so the expression would be dropped and the accepter read as an event it is not.
-- **Hint given:** Write the accepter as `accept <Payload> via <port>` for an event, or `accept after <duration>` for a time trigger; the load stays degraded and the checks abstain until you do.
+- **Fires when:** A transition accepter is written with an expression after a payload name other than the relative time trigger `accept after <expression>` (SysML v2 §7.17.8, applied to a transition by §7.18.3), or with a type or a `via` beside `after`: `accept TurnOn 5[min]`, `accept after via p 5[s]`. The payload/duration form selects neither an event nor the relative time trigger, so the expression would be dropped; the transition is refused whole.
+- **Hint given:** Write the accepter as an event (`accept <Payload>`, `accept <Payload> via <port>`) or, if a dwell is what you mean, as `accept after <duration>` — a different trigger kind; the load stays degraded and the checks abstain until you do.
+
+### `mapper/accept-trigger-kind-unread`
+
+- **Severity:** error
+- **Source:** mapper
+- **Fires when:** An accepter names a trigger kind this tool does not read: for `at`, it is the absolute-time trigger of SysML v2 §7.17.8 and needs a clock for a TimeInstantValue, which this tool has none of; for `when`, it is the change trigger of SysML v2 §7.17.8 and needs a monitor for a ChangeSignal (sent when an expression goes from false to true), which this tool has none of. §7.18.3 applies both forms to a transition through the §7.17.8 payload/receiver notation. Read as nothing the transition would be an untriggered completion edge, so it is refused whole and not mapped. The compound spellings `accept at <time expression>` and `accept when <Boolean expression>` additionally fail at parse, because the delay slot after an accepter admits only a number or a name.
+- **Hint given:** The accepter {found} names a trigger kind this tool does not read, and there is no readable equivalent trigger: `accept after <duration>` is a different kind (a relative dwell). Restate the transition as an event acceptance (`accept <Payload> via <port>`, a model change) or remove it; the load stays degraded and the checks abstain until you do.
 
 ### `mapper/negated-assert-unread`
 
@@ -221,7 +228,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` is read, as the long form `entry action { assign x := 1; }`), a send action as the effect of a transition (`do send new T() via p`, OnOff4/5) or any `send new T()…` with a payload expression, or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send action is refused, not read as one with no effect: where its payload goes is not walked, and a send to a port of this very machine can trigger one of its own `accept … via p` transitions, so reading it as nothing would be a wrong answer. The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)
+- **Fires when:** A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` is read, as the long form `entry action { assign x := 1; }`), a send action as the effect of a transition (`do send new T() via p`, OnOff4/5) or any `send new T()…` with a payload expression, or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send action is refused, not read as one with no effect: where its payload goes is not walked, and a send to a port of this very machine can trigger one of its own `accept … via p` transitions, so reading it as nothing would be a wrong answer. (A `send … ;` written INSIDE an entry, do or exit action body is mapped as an action; the single-machine run and walk do not model its event, and TODO.md records it.) The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)
 - **Hint given:** The statement is not read. Write a target transition after the state it leaves (`state off; accept TurnOn then on;`) or in the long form, `transition first off accept TurnOn then on;`, an action in an entry/do/exit body (`entry assign x := 1;` or `entry action a { assign x := 1; }`); the load stays degraded and the checks abstain until you do.
 
 ### `mapper/state-ref-unresolved`
@@ -712,14 +719,14 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** A transition `accept` is typed with a payload type that resolves to no element in scope (`accept g : Ghost then b;`), or names a `via` port that does not resolve (`accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.18.2). A bare `accept name` is legal (it declares the payload name) and is never reported.
+- **Fires when:** A transition `accept` is typed with a payload type that resolves to no element in scope (`accept g : Ghost then b;`), or names a `via` port that does not resolve (`accept Go via noPort then a;`). The walk reads such a trigger as a bare event label, so a misspelt type or port goes unseen (SysML v2 §7.17.8, read into a transition by §7.18.3). A bare `accept name` is legal (it declares the payload name) and is never reported.
 - **Hint given:** Declare the payload type (`item def Go;`) or the port, or correct the name.
 
 ### `validation/guard-not-boolean`
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.2: a guard is a Boolean expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).
+- **Fires when:** A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.3: a transition usage can also have a Boolean-valued guard expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).
 - **Hint given:** Write a Boolean expression over features that exist (`if n > 1`).
 
 ### `validation/constraint-violation`
@@ -1377,4 +1384,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*183 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*184 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

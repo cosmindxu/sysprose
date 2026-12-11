@@ -2043,7 +2043,10 @@ nothing about the fault). No code was changed in that branch; each is open.
 - [x] **An exhibit state usage typed by a part definition is accepted** (now `usage-typing-kind`) (`cov-sm-exhibit-nonstate.sysml`; spec
       7.18.4 "the exhibited state is a state usage").
 - [x] **A second entry (or do, exit) action in one state is not a load diagnostic** (`cov-sm-two-entries.sysml`;
-      spec 7.18.2 "at most one of each"); only `reach` refuses the machine (`edge-not-walked`).
+      spec 7.18.2 "at most one of each"). Done in sm-rows: `validation/state-action-duplicate` (warning) is now a
+      load diagnostic on every state owner — state definitions, plain/composite/parallel state usages and `exhibit
+      state` usages (a reference subaction counted like a declaration; an inherited action not counted, because the
+      clause counts the body); the walk still refuses a two-entry machine's start (`edge-not-walked`, no absence claimed).
 - [x] **A machine with no entry succession starts at its first state without saying so**
       (`cov-sm-no-entry.sysml`; the spec names no default initial state, so this is a stated reading to confirm).
       Done in sm-wf: the note is carried in `reach` only (a `start` line on the machine's block, `MachineReach.startNote`),
@@ -2055,6 +2058,28 @@ nothing about the fault). No code was changed in that branch; each is open.
       through the redefinition chain; an item naming a feature whose value the model states is read as that value, and
       everything else stays unread.
 
-Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-delay-unread`),
+Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-trigger-kind-unread`:
+the refused transition is not mapped, and a machine holding one refused step is refused whole),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point with a
 multiplicity above one (`verification/variability-owner-not-read`), `do send` as a transition effect.
+
+Residuals the §7.18 coverage wave (sm-rows) states rather than fixes; each is a refusal or a silent drop, named in
+the row notes and the guide, and none is a claim of absence:
+
+- [ ] **A parse-error degraded load can still be walked, and no mapper marker covers it (G2).** `reach` keeps its
+      documented "report of what parsed" contract: a parse error that drops an edge sets no `stateFormRefused` marker
+      (the marker is the mapper's record), so a mixed machine whose malformed statement did not map can still be
+      walked and publish an absence row. A step the mapper refused is refused whole (the marker); a per-machine
+      refusal for parse errors would touch `explore.ts`/`execute.ts` and the pinned walk-on-degraded-load tests
+      (`text.spec-7-18.test.ts`), so it is a separate change.
+- [ ] **Save drops a refused transition statement with no mark (G5).** `accept at …` / `accept when …` and a
+      `do send …` transition effect are refused and not mapped, so Save/Export writes a model without them and gives
+      no `// Not saved:` note; the at/when laundering into a rewritten completion edge is gone, the silent drop stays.
+- [ ] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
+      single-machine run and walk (G4).** The load is clean and the model holds a `SendActionUsage`; the run and the
+      walk silently ignore the emitted event. The catalogue says one parenthetical and the guide says one sentence;
+      fencing it in the run/explore lens (conformance exempt) needs an option threaded through `checkConformance`.
+- [ ] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Lines
+      naming `accept after(n)` as a parse error and timed transitions as API-only are stale before this wave; the file
+      is concurrently edited by the in-flight `sm-live` branch, so editing it here would collide. Named known-stale;
+      the row notes do not cite it.

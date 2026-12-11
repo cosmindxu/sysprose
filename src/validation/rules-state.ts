@@ -5,19 +5,28 @@
  *    body of a state definition or usage" (§7.18.2). Two `entry` (or two `do`, or two `exit`) actions in one state
  *    leave the machine with two readings of what runs on entry; anchored on the second one.
  *  - `accept-payload-unresolved` (warning): an `accept` trigger written as a name (`accept x : Ghost`, `accept Go via p`)
- *    whose payload type, or whose `via` port, resolves to no element anywhere in scope (§7.18.2, accept action
- *    triggers name the payload of a received item). A bare `accept name` is legal (it declares the payload name) and is never reported.
- *  - `guard-not-boolean` (warning): a transition guard is a Boolean expression (§7.18.2); a guard that evaluates to
+ *    whose payload type, or whose `via` port, resolves to no element anywhere in scope (§7.17.8, read into a
+ *    transition by §7.18.3: accept action triggers name the payload of a received item). A bare `accept name` is
+ *    legal (it declares the payload name) and is never reported.
+ *  - `guard-not-boolean` (warning): a transition guard is a Boolean expression (§7.18.3: a transition usage can also
+ *    have a Boolean-valued guard expression); a guard that evaluates to
  *    a value that is not a Boolean without reading any feature (`if 3`), or that names a feature no element of the
  *    model carries (`if nosuch > 1`), reads as no guard at all. The walk treats it as an undetermined guard.
  */
 import type { ElementRecord, Model } from '@core/index';
 import { resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
+import { isKindOf } from '../semantics/metaclasses';
 import { namesReadIn } from '../semantics/relations';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 
-const STATE_OWNERS = new Set(['StateDefinition', 'StateUsage']);
+/**
+ * A state owner is a `StateDefinition` or any kind of `StateUsage` — `ExhibitStateUsage` included, since
+ * §8.4.14.4 applies every StateUsage constraint to it, so §7.18.2's at-most-one admits no exception. The
+ * metaclass lattice is the single definition of the set (the mapper's `isStateOwner` reads it the same way).
+ */
+const isStateOwnerClass = (eClass: string): boolean =>
+  isKindOf(eClass, 'StateDefinition') || isKindOf(eClass, 'StateUsage');
 const SUBACTIONS = ['entry', 'do', 'exit'];
 
 function diags(ruleId: string, severity: Severity) {
@@ -42,7 +51,7 @@ export const stateActionDuplicate: ValidationRule = {
     const mk = diags(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const st of model.all()) {
-      if (!STATE_OWNERS.has(st.eClass) || !userEl(st)) continue;
+      if (!userEl(st) || !isStateOwnerClass(st.eClass)) continue;
       for (const kind of SUBACTIONS) {
         const same = model.children(st.id).filter((c) => c.attrs.stateSubaction === kind);
         for (const dup of same.slice(1)) {
@@ -83,7 +92,7 @@ export const acceptPayloadUnresolved: ValidationRule = {
         if (resolveFullName(model, name, tr.id) !== undefined) continue;
         out.push(
           mk(
-            `The accept of transition "${nameOf(tr)}" names ${what} "${name}", which resolves to no element in scope; SysML v2 §7.18.2.`,
+            `The accept of transition "${nameOf(tr)}" names ${what} "${name}", which resolves to no element in scope; SysML v2 §7.17.8, read into a transition by §7.18.3.`,
             tr.id,
           ),
         );
@@ -126,7 +135,7 @@ export const guardNotBoolean: ValidationRule = {
         if ('value' in r && typeof r.value !== 'boolean') {
           out.push(
             mk(
-              `The guard \`${g.trim()}\` of transition "${nameOf(tr)}" is not a Boolean expression (it is ${JSON.stringify(r.value)}); a guard is a Boolean expression (SysML v2 §7.18.2).`,
+              `The guard \`${g.trim()}\` of transition "${nameOf(tr)}" is not a Boolean expression (it is ${JSON.stringify(r.value)}); a guard is a Boolean-valued expression (SysML v2 §7.18.3).`,
               tr.id,
             ),
           );
@@ -138,7 +147,7 @@ export const guardNotBoolean: ValidationRule = {
       if (missing.length > 0) {
         out.push(
           mk(
-            `The guard \`${g.trim()}\` of transition "${nameOf(tr)}" names ${missing.map((m) => `"${m}"`).join(', ')}, which no element of the model declares (SysML v2 §7.18.2).`,
+            `The guard \`${g.trim()}\` of transition "${nameOf(tr)}" names ${missing.map((m) => `"${m}"`).join(', ')}, which no element of the model declares (SysML v2 §7.18.3).`,
             tr.id,
           ),
         );

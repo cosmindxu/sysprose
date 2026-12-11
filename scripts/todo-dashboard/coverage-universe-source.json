@@ -319,7 +319,7 @@
   {"row": "SM:transition-usage", "id": "SM:transition-usage#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "A transition from a source state to a target state, with an optional trigger, guard and effect."},
   {"row": "SM:accept-trigger", "id": "SM:accept-trigger#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "accept names the payload type received, optionally via a port."},
   {"row": "SM:time-trigger-after", "id": "SM:time-trigger-after#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "accept after <duration> fires once the duration has passed in the state."},
-  {"row": "SM:time-trigger-at-when", "id": "SM:time-trigger-at-when#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "An absolute-time trigger (at) and a change trigger (when)."},
+  {"row": "SM:time-trigger-at-when", "id": "SM:time-trigger-at-when#1", "clause": "SysML v2 Part 1 7.17.8 (as applied to a transition by 7.18.3)", "construct": "An absolute-time trigger (at) and a change trigger (when) — §7.17.8 trigger kinds this tool does not read."},
   {"row": "SM:guard", "id": "SM:guard#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "A guard is a Boolean expression over the state and its owner; the transition fires only where it is true."},
   {"row": "SM:transition-effect", "id": "SM:transition-effect#1", "clause": "SysML v2 Part 1 7.18.3", "construct": "A transition may carry an effect action: assign, send, or a referenced action."},
   {"row": "SM:parallel-state", "id": "SM:parallel-state#1", "clause": "SysML v2 Part 1 7.18.2", "construct": "No transitions are allowed between the concurrent states nested in a parallel state."},
