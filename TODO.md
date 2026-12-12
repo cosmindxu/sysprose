@@ -1,4 +1,18 @@
-# To do
+# To do- [ ] **The claims guard reads the working tree, so an untracked file at the repo root can fail it
+      (measured twice, 2026-12-10 and 2026-12-12).** `test/unit/claims.test.ts` walks the filesystem
+      (`walk()` over `ROOT`, `readdirSync`) and includes files git does not track, so a stray
+      `AGENTS.md` dropped into the checkout by an agent or a tool makes the two conformance-claim
+      tests red with a message naming that file — and deleting the file makes them green again with
+      no change to any tracked byte. In CI a clean clone cannot see this, so the failure appears only
+      on a developer machine and reads like a real claim violation. Two ways out, both small: walk
+      `git ls-files` output instead of `readdirSync` (tracked files only — the guard's subject is what
+      the repository publishes, not what happens to sit in a working copy), or keep the filesystem
+      walk and add a named allowlist of untracked-at-root names with a comment saying why. Prefer the
+      first: it makes the guard's subject match its claim. Until then the merge procedure checks
+      `git status --porcelain` is empty immediately before the gate, because a stray file that appears
+      mid-run cannot be caught any other way. [found while merging var-rows, 2026-12-12]
+
+
 
 Next actions: concrete, small, actionable. Big features belong in [`ROADMAP.md`](ROADMAP.md). Items
 that need decisions after research belong in [`RESEARCH.md`](RESEARCH.md).
