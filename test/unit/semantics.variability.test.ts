@@ -1399,6 +1399,27 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     expect(lines(deep)).not.toContain('configuration N::c1: HOLDS');
     expect(deep.exitCode).toBe(2);
 
+    // A PARTIAL configuration carrying the clause: the completion claim is withheld with the verdict. The
+    // clause may exclude the very completion the enumeration would offer (`k` reads `engine == engine::e6`,
+    // but the offered completion keeps `engine = engine::e4`), so offering one would be a claim the model's
+    // own unread clause contradicts — `NOT EVALUATED` + the note, exactly as the guide and catalogue say.
+    const partial = R(`package PC { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Fam {
+        variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
+        variation part gear : Engine { variant part auto : E4; variant part man : E6; } }
+      part c1 : Fam { part :>> engine = engine::e4; assert constraint k { engine == engine::e6 } } }`);
+    const po = partial.owners[0]!;
+    expect(po.displaced).toHaveLength(1);
+    expect(po.displaced[0]!.placement).toBe('configuration-body');
+    expect(po.displaced[0]!.configurationId).toBe(cfg(po, 'PC::c1').id);
+    expect(cfg(po, 'PC::c1').status).toBe('not-evaluated');
+    expect(cfg(po, 'PC::c1').note).toContain('no verdict is given over it');
+    expect(cfg(po, 'PC::c1').completes).toBeUndefined();
+    expect(lines(partial)).toContain('configuration PC::c1: NOT EVALUATED');
+    expect(lines(partial)).not.toContain('configuration PC::c1: PARTIAL');
+    expect(lines(partial)).not.toContain('completes:');
+    expect(partial.exitCode).toBe(2);
+
     // A variant body: the family count becomes an upper bound, the configurations HOLDS over the constraints read.
     const bb = R(`package B { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
       part def Unit { variation part engine : Engine {

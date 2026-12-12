@@ -1358,28 +1358,38 @@ function configurations(
       rep.status = 'not-evaluated';
       rep.note = f.capReason;
     } else if (missing.length > 0) {
-      rep.status = 'partial';
-      const ext = extending(f.valid);
-      rep.completes = ext.length > 0;
-      const qual = f.unread > 0 ? ' over the constraints read' : '';
-      if (ext.length > 0) {
-        rep.completion = selText(f.points, ext[0]);
-        rep.forced = conf
-          .filter((p) => !sel.has(p.id) && ext[0].get(p.id) && ext.every((s) => s.get(p.id) === ext[0].get(p.id)))
-          .map((p) => vname(f.points, ext[0].get(p.id)!));
-        diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial — no selection for ${missing.join(', ')}; completes${qual}; forced: ${rep.forced.join(', ') || 'nothing'}`, elementId: cfg.id });
+      if (withheld.has(cfg.id)) {
+        // A clause written in this configuration's body is not read, so its completion claim is withheld with
+        // the verdict: the clause may exclude the very completion the enumeration would offer, and a partial
+        // configuration has no decided negative to keep (it is missing selections, not violating them). This
+        // is why the check precedes the completion computation here — the complete branch below computes
+        // `bad` first, so a decided VIOLATED is still never downgraded.
+        rep.status = 'not-evaluated';
+        rep.note = 'a constraint written in this configuration is not read: no verdict is given over it';
       } else {
-        const blockers = f.read
-          .filter((c) => {
-            let n = 0;
-            enumerate(f.points, (s) => {
-              if (evalAst(c.ast, s) && [...sel.entries()].every(([k, v]) => s.get(k) === v)) n++;
-            });
-            return n === 0;
-          })
-          .map((c) => c.row.name);
-        rep.blockedBy = blockers.length > 0 ? blockers : ['the constraints jointly'];
-        diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial and CANNOT be completed — no valid configuration extends it (blocked by ${rep.blockedBy.join(', ')})`, elementId: cfg.id });
+        rep.status = 'partial';
+        const ext = extending(f.valid);
+        rep.completes = ext.length > 0;
+        const qual = f.unread > 0 ? ' over the constraints read' : '';
+        if (ext.length > 0) {
+          rep.completion = selText(f.points, ext[0]);
+          rep.forced = conf
+            .filter((p) => !sel.has(p.id) && ext[0].get(p.id) && ext.every((s) => s.get(p.id) === ext[0].get(p.id)))
+            .map((p) => vname(f.points, ext[0].get(p.id)!));
+          diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial — no selection for ${missing.join(', ')}; completes${qual}; forced: ${rep.forced.join(', ') || 'nothing'}`, elementId: cfg.id });
+        } else {
+          const blockers = f.read
+            .filter((c) => {
+              let n = 0;
+              enumerate(f.points, (s) => {
+                if (evalAst(c.ast, s) && [...sel.entries()].every(([k, v]) => s.get(k) === v)) n++;
+              });
+              return n === 0;
+            })
+            .map((c) => c.row.name);
+          rep.blockedBy = blockers.length > 0 ? blockers : ['the constraints jointly'];
+          diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial and CANNOT be completed — no valid configuration extends it (blocked by ${rep.blockedBy.join(', ')})`, elementId: cfg.id });
+        }
       }
     } else {
       const bad = f.read.filter((c) => !evalAst(c.ast, sel));
