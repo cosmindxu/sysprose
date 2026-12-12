@@ -5252,7 +5252,7 @@ derivation adding values whose dimensions differ gives no verdict); the report s
 family verdict ("exact: all N enumerated", never a pass while one is undecided). A violating
 configuration is `verification/variability-configuration-violates` (error, exit 1). A void
 family lists a minimal conflicting set of its constraints, and a dead variant the
-constraints that kill it. **State machines per configuration:** a machine no variant touches is the same in every configuration and is walked once; a machine a variant brings (inside it, or through its type) is walked once with `reach`'s walk and reported for the configurations that select it (`verification/variability-behaviour`, info; `-behaviour-dead`, warning, for an unreachable state or dead transition, which holds in every configuration that has the machine). A variant that owns a whole machine redefining one the point has is read per configuration (the redefinition where it is selected, the original in the others), and so is a machine with a variation state whose variants are states (walked once per distinct choice with the other variants removed; a finding in any configuration is a warning naming it). A machine of a variant that redefines the point's machine and adds to it, redefines one of its transitions, or redefines a state of it (at any depth: the redefining state's members are merged into the state it redefines) is read per configuration on a copy with the additions merged; variants of different variation points redefining the same machine are overlaid for every configuration that selects them, and two selected variants that replace the same member differently are reported as a conflict for that configuration (nothing walked, nothing claimed) rather than one being picked. An entry or do action brought to a state that already has one, or a redefinition of a redefinition, stays on the superset. A variant that adds states or transitions outside a machine of its own, redefines part of one in a way not read above, or is a state of a variation state it cannot read is read on the superset only, and the report says "behaviour analysed on the superset only"; a walk that is not exhaustive claims nothing. **Flows and value chains per configuration:** a flow of the owner written through a variation point (`flow of Fuel from eng.p.f to ecu.q.f`) is re-read from each valid configuration's chosen variant; a payload that no longer conforms to the end the variant gives, or an end the variant lacks (also a feature only one variant has, or one nested deeper under the point), or an end whose direction a variant's conjugated port flips (a source that becomes `in`, a target that becomes `out`), is `FLOW BROKEN` for that configuration (same code and exit as `CONNECTION BROKEN`). A flow written inside a variant is read in the configurations that select it. A flow end that does not resolve and does not start at a member of the owner gets `verification/variability-flow-not-read` (info). A constraint reading `eng.cyl.d` is decided per configuration through segments of multiplicity 1; a segment with another multiplicity is UNDECIDED. Run it as `npm run sysprose -- variability model.sysml`. Read the header of `src/semantics/variability.ts` for the full
+constraints that kill it. **State machines per configuration:** a machine no variant touches is walked once and reported for every configuration; a machine a variant brings (inside it, or through its type) is walked once with `reach`'s walk and reported for the configurations that select it (`verification/variability-behaviour`, info; `-behaviour-dead`, warning, for an unreachable state or dead transition, which holds in every configuration that has the machine); a machine root that is itself a variant belongs to that variant, so a variant state's own machine is reported only for the configurations that select it (`only with m::a (1 of 2)`), never as a machine present in every configuration. A variant state's own machine that specialises a machine the point has leaves that point machine on the superset, with a reason naming the variant's own machine, while the variant's own machine is reported only where it is selected. Where a state point's per-configuration walk cannot be built — another variant of the owner is unread or the walk budget is exceeded — the superset-only line keeps the reason `the variant is itself a state of a variation state`, so nothing per-configuration is claimed. A variant that owns a whole machine redefining one the point has is read per configuration (the redefinition where it is selected, the original in the others), and so is a machine with a variation state whose variants are states (walked once per distinct choice with the other variants removed; a finding in any configuration is a warning naming it). A machine of a variant that redefines the point's machine and adds to it, redefines one of its transitions, or redefines a state of it (at any depth: the redefining state's members are merged into the state it redefines) is read per configuration on a copy with the additions merged; variants of different variation points redefining the same machine are overlaid for every configuration that selects them, and two selected variants that replace the same member differently are reported as a conflict for that configuration (nothing walked, nothing claimed) rather than one being picked. An entry or do action brought to a state that already has one, or a redefinition of a redefinition, stays on the superset. A variant that adds states or transitions outside a machine of its own, or redefines part of one in a way not read above, keeps the superset-only line naming its reason; the CLI machine line and the diagnostic are driven by the same flag, so a machine beside such a variant is not called unchanging on one surface and superset-only on the other. A variation state that no machine holds — nothing at or above it owns a transition — is not analysed at all: the report says `no state machine holds the variation state m — no reachability is claimed`, once per point however many variants it has, and its variants' own states and transitions are not reported as outside a machine, because there is no machine to add them to; a walk that is not exhaustive claims nothing. **Flows and value chains per configuration:** a flow of the owner written through a variation point (`flow of Fuel from eng.p.f to ecu.q.f`) is re-read from each valid configuration's chosen variant; a payload that no longer conforms to the end the variant gives, or an end the variant lacks (also a feature only one variant has, or one nested deeper under the point), or an end whose direction a variant's conjugated port flips (a source that becomes `in`, a target that becomes `out`), is `FLOW BROKEN` for that configuration (same code and exit as `CONNECTION BROKEN`). A flow written inside a variant is read in the configurations that select it. A flow end that does not resolve and does not start at a member of the owner gets `verification/variability-flow-not-read` (info). A constraint reading `eng.cyl.d` is decided per configuration through segments of multiplicity 1; a segment with another multiplicity is UNDECIDED. Run it as `npm run sysprose -- variability model.sysml`. Read the header of `src/semantics/variability.ts` for the full
 profile; in short:
 
 - **A variation point** is a usage written `variation` (SysML v2 §7.6.7), or a
@@ -5267,8 +5267,32 @@ profile; in short:
   subsetting and redefinition alike (the `variation part x : TransmissionChoices`
   form of Annex A.12 contradicts that text, and the text is followed). The **superset owner** is the definition or usage
   that holds the points.
-- **Optional or not.** No multiplicity or `[1]` means exactly one variant;
-  `[0..1]` means at most one. Another multiplicity on a point is not read.
+- **Point kinds.** The analysis has no kind gate: the ten measured usage kinds —
+  part, attribute, item, port, action, state, requirement, calc, constraint and
+  use case — written `variation` are enumerated, their selection constraints are
+  read, and a wrong selection is answered (`verification/variability-constraint-violated`,
+  error, exit 1). A kind enters only where a reading is kind-specific (port
+  conformance for a port point's connectors, a state machine for a state
+  variant), and `variation-variant-kind` is the only kind rule (§7.6.7; §7.6.1
+  "Variation can apply to any kind of definition or usage"). Variation of an
+  interface/connection usage is not claimed (those probe models are degraded by
+  connector-endpoint validation), and a `variation enum` usage is read although
+  §7.6.1 excludes enumerations — the `VAR:variation-keyword-fences` gap,
+  recorded in `TODO.md`.
+- **Optional or not.** No multiplicity, `[1]` or `[1..1]` means exactly one
+  variant; `[0..1]` means at most one, and the enumeration gains the option of
+  no variant (`point e [0..1]`). The multiplicity read is the point's own
+  written one, else the intersection of the ranges declared by the features it
+  subsets or redefines (`variation part e :> engines` inherits `engines`'
+  range, §7.6.3); with nothing declared anywhere it is exactly one — the
+  profile's rule, not §7.6.3's implicit default for attributes, items, parts and
+  ports. Another effective multiplicity is not read, and the refusal names the
+  point, the multiplicity and, when it is inherited, the feature: an upper bound
+  above one would allow several variants at one point at once (`[2]` with two
+  variants is not read as "both": they are alternatives of one point), and a
+  bound of 0 or an empty intersection admits no variant. This is a stated
+  profile limit, not a clause violation (§7.6.7 does not constrain a point's
+  multiplicity).
 - **Nesting.** A point inside a variant is active only when that variant is
   selected; a selection written for an inactive point is invalid. A point under
   a feature of multiplicity above one (`cylinder : Cylinder [6]`) is read as one
@@ -5283,12 +5307,35 @@ profile; in short:
   spelling that is read) and `bind` are **not selections**; each is shown with its reason, and the configuration then
   gets no verdict. A name that is no variant of the point, or a variant of
   another point, is invalid.
-- **A selection constraint** is an `assert constraint` of the owner built from
-  `p == p::v` (or `p == Def::v`) with `and`, `or`, `xor`, `implies`, `not ( )`
-  and parentheses (one operator per level: mixed precedence is refused). Anything
-  else is **not read**, with its reason, and is treated as absent: the count
-  becomes "at most", a HOLDS is qualified, dead variants, core variants and a void
-  model stay sound.
+- **A selection constraint** is read in two lanes. An `assert constraint`
+  written **directly in the owner's body**, built from `p == p::v` (or
+  `p == Def::v`) with `and`, `or`, `xor`, `implies`, `not ( )` and parentheses
+  (one operator per level: mixed precedence is refused), feeds the family
+  formula: a violated selection is VIOLATED (error, exit 1). Any other
+  `assert constraint` of the owner that names a point is evaluated in every
+  enumerated configuration over the selected variant's values (see
+  **Per-configuration evaluation** above, §7.6.7 and informative Annex A.12).
+  Anything else is **not read**, with its reason, and is treated as absent: the
+  count becomes "at most", a HOLDS is qualified, dead variants, core variants
+  and a void model stay sound. A clause written **outside the owner's body** is
+  reported `NOT READ` with its placement as the reason: in a **configuration
+  body** it withholds that configuration's verdict (`NOT EVALUATED`, with the
+  note; a partial configuration loses its completion claim too) while the
+  family count stays exact; in a **variant body**, on an
+  **enclosing element** (including a **sibling element** or **another
+  package** of the owner), in another **nested element** of the owner, or as a
+  plain `constraint` in the owner's body or a `require`/`assume` clause it
+  makes the family count "at most". Every clause that names one of the points
+  of an owner **the analysis reads** is reported: nothing outside that owner's
+  direct `assert` members is silently ignored; an owner refused whole is itself
+  reported `NOT READ` with its reason, and its clauses are not scanned. A
+  decided VIOLATED is never downgraded by such a clause. A
+  configuration-body clause withholds only that configuration's verdict, so a
+  value violation already decided there stays an error, while a family-scope
+  clause — one of the other placements — makes a per-configuration evaluated
+  constraint's VIOLATED a warning only, because a clause that is not read might
+  exclude that configuration. The position is legal SysML: this profile reads a
+  selection constraint only in the superset owner's body, one variant per point.
 - **Per configuration:** complete (every active non-optional point selected):
   selection constraints HOLD or are VIOLATED, naming the constraint. Partial:
   whether it completes, one completion, and the variants the constraints FORCE.

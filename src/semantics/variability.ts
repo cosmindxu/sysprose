@@ -16,9 +16,19 @@
  * definition, a variant with no name, or two variants of one name make the
  * owner NOT READ.
  *
- * OPTIONALITY. No multiplicity or `[1]`: exactly one variant (P1). `[0..1]`:
- * at most one. Any other multiplicity on a point is not read (it would allow
- * several variants at once, which this profile does not model).
+ * OPTIONALITY. No multiplicity, `[1]` or `[1..1]`: exactly one variant (P1).
+ * `[0..1]`: at most one, the enumeration gaining the option of no variant. The
+ * multiplicity read is the point's EFFECTIVE one: its own written spelling,
+ * else the intersection of the ranges declared by the features it subsets or
+ * redefines (§7.6.3); with nothing declared anywhere, exactly one — the
+ * profile's rule, not §7.6.3's implicit default for attributes, items, parts and
+ * ports. Any other effective multiplicity is not read, with its reason: above
+ * one it would allow several variants at one point at once (a configuration
+ * selects a variant for each variation, §7.6.1; several choices or per-instance
+ * choices at one point are not modelled), and a bound of 0 or an empty
+ * intersection admits none. The refusal names the point, the multiplicity and,
+ * when it is inherited, the feature that declares it: a stated profile limit,
+ * not a clause violation (§7.6.7 does not constrain a point's multiplicity).
  *
  * NESTING (P3). A point inside a variant (reached through plain members) is
  * ACTIVE only when that variant is selected; an inactive point has no
@@ -273,6 +283,12 @@ export interface OwnerReport {
   reasons: string[];
   points: VariabilityPoint[];
   constraints: ConstraintRow[];
+  /**
+   * Constraints over one of this owner's points written OUTSIDE the owner's own body: not read, each with its
+   * placement and reason. A configuration-body one withholds that configuration's verdict; the other four make
+   * the family count an upper bound. Never enters `constraints` (the rows the formula is built from).
+   */
+  displaced: DisplacedConstraint[];
   analysis: FamilyAnalysis | null;
   configurations: ConfigurationReport[];
   /** Per-configuration evaluation of the owner's attribute constraints and of the requirements satisfied through a point (V4). */
@@ -281,11 +297,37 @@ export interface OwnerReport {
   behaviour: OwnerBehaviour;
 }
 
+/**
+ * A constraint that names one of the owner's points but is written outside the owner's own body, so this
+ * profile does not read it: where it is written (the placement), what that placement costs (one configuration's
+ * verdict, or an upper bound over the family), and the reason sentence. SysML v2 §7.6.7 and informative Annex
+ * A.12 carry no placement rule; reading only the owner's direct `assert` members is this profile's limit, not
+ * a clause violation.
+ */
+export interface DisplacedConstraint {
+  id: string;
+  name: string;
+  text: string;
+  reason: string;
+  placement: 'configuration-body' | 'variant-body' | 'enclosing-element' | 'nested-element' | 'require-assume';
+  /** `configuration`: it withholds that configuration's verdict; `family`: it makes the family count an upper bound. */
+  scope: 'configuration' | 'family';
+  /** The configuration whose verdict the clause withholds (configuration-body only). */
+  configurationId?: string;
+  /** The enclosing or nested element the clause is written in, for the reason text. */
+  holder?: string;
+}
+
 /** One state machine and where it exists: in every configuration (`variants` empty) or only where one of the variants is selected. */
 export interface MachineBehaviour {
   machine: string;
   /** Variants (by name) whose selection brings the machine in; empty = the same machine in every configuration. */
   variants: string[];
+  /**
+   * No variant brings the machine, yet a variant below changes behaviour the analysis does not read per
+   * configuration: analysed on the superset only. The ONE field the diagnostic and the CLI phrase both read.
+   */
+  supersetOnly: boolean;
   /** Configurations that have it / enumerated configurations (null = not enumerated). */
   presentIn: number | null;
   total: number | null;
@@ -302,6 +344,8 @@ export interface OwnerBehaviour {
   machines: MachineBehaviour[];
   /** Variants that add, remove or redefine states or transitions in a way not read per configuration: behaviour analysed on the superset only. */
   supersetOnly: Array<{ variant: string; why: string }>;
+  /** Variation state points no state machine holds, by point name in `f.points` order: no reachability is claimed. */
+  noMachine: string[];
 }
 
 export interface VariabilityVerdictCounts {
@@ -384,6 +428,149 @@ function multiplicityOf(e: ElementRecord): string | null {
   return typeof m === 'string' ? m.replace(/\s+/g, '') : null;
 }
 
+/* ────────────────────────── effective multiplicity ─────────────────────── */
+
+/*
+ * A point selects one variant when its EFFECTIVE multiplicity is exactly one (none written, `[1]`, `[1..1]`)
+ * or at most one (`[0..1]`, the enumeration gaining the option of no variant). The value is the point's own
+ * written spelling when there is one, else the intersection of the ranges declared by the features it
+ * Subsets or Redefines (SysML v2 §7.6.3: a usage that declares no multiplicity inherits the one it subsets),
+ * so `engines : Engine [2]` under `variation part e :> engines` makes `e` admit two although `e` writes
+ * nothing. With nothing declared anywhere the profile reads exactly one — its own rule, NOT §7.6.3's
+ * implicit `[1..1]` default, which the standard gives to attributes, items, parts and ports only, so a point
+ * of another kind declares nothing and inherits nothing.
+ *
+ * Any other effective multiplicity is refused, never guessed. Above one it would allow several variants at
+ * one point at once, and a configuration selects a variant for each variation (§7.6.1): several choices and
+ * per-instance choices at one point are not modelled, and `[2]` with exactly two variants is not read as
+ * "both" — the variants are alternatives of one point. An upper bound of 0 or an empty intersection admits
+ * no variant at all. A non-literal bound is refused rather than assumed. The refusal names the point, the
+ * multiplicity and, when it is inherited, the feature that declares it: a stated profile limit, not a clause
+ * violation (§7.6.7 does not constrain a point's multiplicity).
+ */
+
+interface MultiplicityBounds {
+  lo: number;
+  hi: number;
+}
+
+/** A multiplicity declared on a feature the point's Subsetting/Redefinition chain reaches. */
+interface DeclaredRange {
+  /** The spelling as written, normalised: `2`, `1..1`, `0..*`. */
+  text: string;
+  bounds: MultiplicityBounds | 'unreadable' | 'empty';
+  /** The feature that declares it, for `(inherited from …)`. */
+  feature: ElementRecord;
+}
+
+/** An element's effective multiplicity and where it came from. */
+interface EffectiveMultiplicity {
+  /** The multiplicity the element declares itself, normalised; `null` when it declares none. */
+  written: string | null;
+  /** The ranges its Subsetting/Redefinition targets reach, breadth-first and in declaration order. */
+  declared: DeclaredRange[];
+  /** Its own range, else the intersection of the declared ones; `undefined` when nothing is declared. */
+  bounds: MultiplicityBounds | 'unreadable' | 'empty' | undefined;
+}
+
+/** The most Subsetting/Redefinition hops one multiplicity read follows. */
+const MULTIPLICITY_CHAIN_HOPS = 32;
+
+/**
+ * The bounds `m` states: `1`, `1..1`, `0..1`, `2..4`, `k..*`, `*`. `undefined` when nothing is written,
+ * `'unreadable'` for a non-literal or malformed bound, `'empty'` when the lower bound is above the upper.
+ */
+function multiplicityBounds(m: string | null): MultiplicityBounds | 'unreadable' | 'empty' | undefined {
+  if (m === null) return undefined;
+  const bound = (part: string): number | null => (part === '*' ? Infinity : /^\d+$/.test(part) ? Number(part) : null);
+  if (m === '*') return { lo: 0, hi: Infinity };
+  const range = /^(\d+|\*)\.\.(\d+|\*)$/.exec(m);
+  const lo = range === null ? bound(m) : bound(range[1]);
+  const hi = range === null ? bound(m) : bound(range[2]);
+  if (lo === null || hi === null) return 'unreadable';
+  return lo > hi ? 'empty' : { lo, hi };
+}
+
+/**
+ * The ranges declared on the features `e` Subsets or Redefines, breadth-first and in declaration order:
+ * a target that declares no multiplicity contributes nothing while its own targets are still visited, the
+ * visited set makes a cycle safe, and the walk stops after {@link MULTIPLICITY_CHAIN_HOPS} hops. `memo` keeps
+ * the specialization targets one lookup per feature for a whole owner extraction.
+ */
+function declaredRangeChain(model: Model, e: ElementRecord, seen: Set<string>, memo: Map<string, ElementRecord[]>): DeclaredRange[] {
+  const out: DeclaredRange[] = [];
+  let frontier: ElementRecord[] = [e];
+  for (let hop = 0; hop < MULTIPLICITY_CHAIN_HOPS && frontier.length > 0; hop++) {
+    const next: ElementRecord[] = [];
+    for (const f of frontier) {
+      let reached = memo.get(f.id);
+      if (reached === undefined) {
+        reached = [...targets(model, f.id, 'Subsetting'), ...targets(model, f.id, 'Redefinition')];
+        memo.set(f.id, reached);
+      }
+      for (const t of reached) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        const text = multiplicityOf(t);
+        if (text !== null) out.push({ text, bounds: multiplicityBounds(text)!, feature: t });
+        next.push(t);
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/**
+ * The effective multiplicity of `e`: the spelling it writes itself wins, else the intersection of the
+ * declared ranges the chain reaches. Nothing written anywhere is `undefined` (exactly one by the profile's
+ * rule); a non-literal range and an empty intersection are refused rather than read as a count.
+ */
+function effectiveMultiplicityOf(model: Model, e: ElementRecord, memo?: Map<string, ElementRecord[]>): EffectiveMultiplicity {
+  const written = multiplicityOf(e);
+  if (written !== null) return { written, declared: [], bounds: multiplicityBounds(written) };
+  const declared = declaredRangeChain(model, e, new Set<string>([e.id]), memo ?? new Map());
+  if (declared.length === 0) return { written, declared, bounds: undefined };
+  let lo = -Infinity;
+  let hi = Infinity;
+  let unreadable = false;
+  for (const r of declared) {
+    if (r.bounds === 'unreadable' || r.bounds === 'empty') {
+      unreadable = true;
+      continue;
+    }
+    lo = Math.max(lo, r.bounds.lo);
+    hi = Math.min(hi, r.bounds.hi);
+  }
+  const bounds: EffectiveMultiplicity['bounds'] = unreadable ? 'unreadable' : lo > hi ? 'empty' : { lo, hi };
+  return { written, declared, bounds };
+}
+
+/** Would this effective multiplicity admit several choices at one point? */
+const admitsSeveral = (b: EffectiveMultiplicity['bounds']): boolean => typeof b === 'object' && (b.hi > 1 || b.hi === Infinity);
+
+/** The declared range that makes an inherited multiplicity unreadable, to name it in the refusal. */
+function unreadableRange(m: EffectiveMultiplicity): DeclaredRange | undefined {
+  return m.declared.find((r) => r.bounds === 'unreadable' || r.bounds === 'empty');
+}
+
+/** The spelling a refusal prints: the element's own, or — inherited — the single range's or the intersection's. */
+function refusalText(m: EffectiveMultiplicity): string {
+  if (m.written !== null) return m.written;
+  if (m.declared.length === 1) return m.declared[0].text;
+  const b = m.bounds;
+  if (typeof b !== 'object') return m.declared[0].text;
+  return b.lo === b.hi ? `${b.lo}` : `${b.lo}..${b.hi === Infinity ? '*' : b.hi}`;
+}
+
+/** The feature whose declared range the effective bound comes from, for `(inherited from …)`. */
+function inheritedFeature(m: EffectiveMultiplicity): ElementRecord | undefined {
+  if (m.written !== null || m.declared.length === 0) return undefined;
+  const b = m.bounds;
+  if (typeof b !== 'object') return m.declared[0].feature;
+  return (m.declared.find((r) => typeof r.bounds === 'object' && r.bounds.hi === b.hi) ?? m.declared[0]).feature;
+}
+
 /* ─────────────────────────────── extraction ────────────────────────────── */
 
 interface Owned {
@@ -394,6 +581,8 @@ interface Owned {
 function extractPoints(model: Model, owner: ElementRecord): Owned {
   const points: VariabilityPoint[] = [];
   const reasons: string[] = [];
+  /** The specialization-target lookup, kept for the whole extraction so a chain is walked once per feature. */
+  const multMemo = new Map<string, ElementRecord[]>();
 
   const addPoint = (e: ElementRecord, activatedBy: string | null, shared: boolean): void => {
     const name = nameOf(model, e) ?? '<anonymous>';
@@ -408,13 +597,27 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
       reasons.push(`${q}: owns variants but is not a variation`);
       return;
     }
-    const mult = multiplicityOf(e);
+    const eff = effectiveMultiplicityOf(model, e, multMemo);
     let optional = false;
-    if (mult === '0..1') optional = true;
-    else if (mult !== null && mult !== '1') {
-      reasons.push(`${q}: multiplicity [${mult}] on a variation point would allow several variants at once; only none, [1] and [0..1] are read`);
+    if (eff.bounds === 'unreadable' || (eff.bounds === 'empty' && eff.written !== null)) {
+      reasons.push(`${q}: multiplicity [${eff.written ?? unreadableRange(eff)!.text}] is not a multiplicity this profile reads (none, [1], [1..1] and [0..1])`);
       return;
     }
+    if (eff.bounds === 'empty') {
+      reasons.push(`${q}: the inherited multiplicities intersect to no count (${eff.declared.map((r) => `[${r.text}]`).join(' over ')}): no variant can be selected; only none, [1], [1..1] and [0..1] are read`);
+      return;
+    }
+    if (eff.bounds !== undefined && admitsSeveral(eff.bounds)) {
+      const from = inheritedFeature(eff);
+      reasons.push(`${q}: multiplicity [${refusalText(eff)}] on a variation point would allow several variants at once; only none, [1], [1..1] and [0..1] are read${from === undefined ? '' : ` (inherited from ${model.qualifiedName(from.id) || from.declaredName || from.id})`}`);
+      return;
+    }
+    if (eff.bounds !== undefined && eff.bounds.hi === 0) {
+      const from = inheritedFeature(eff);
+      reasons.push(`${q}: multiplicity [${refusalText(eff)}] on a variation point admits no variant, so no configuration can select one; only none, [1], [1..1] and [0..1] are read${from === undefined ? '' : ` (inherited from ${model.qualifiedName(from.id) || from.declaredName || from.id})`}`);
+      return;
+    }
+    if (eff.bounds !== undefined && eff.bounds.lo === 0 && eff.bounds.hi === 1) optional = true;
     const source = own.length > 0 ? own : defs.flatMap((d) => members(model, d.id).filter(isVariantUsage));
     const variants: VariabilityVariant[] = [];
     const seen = new Set<string>();
@@ -457,8 +660,7 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
         addPoint(c, activatedBy, shared);
         continue;
       }
-      const m = multiplicityOf(c);
-      walk(c, activatedBy, shared || (m !== null && m !== '1' && m !== '0..1'));
+      walk(c, activatedBy, shared || admitsSeveral(effectiveMultiplicityOf(model, c, multMemo).bounds));
     }
   };
 
@@ -998,6 +1200,18 @@ type FlowChecker = { breaks: (sel: Sel) => Array<{ connector: string; why: strin
 
 const QNAME = /^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/;
 
+/**
+ * The configurations of `owner`: every non-library usage that subsets it or is typed by it (not the owner
+ * itself). The single list both the per-configuration reports and the displaced-constraint scan read, so a
+ * clause written in a configuration body is found in exactly the usages the report enumerates.
+ */
+function configurationsOf(model: Model, owner: ElementRecord): ElementRecord[] {
+  return model
+    .all()
+    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
+    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
+}
+
 function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint[]): { rows: SelectionRow[]; chosen: Map<string, string[]> } {
   const rows: SelectionRow[] = [];
   const chosen = new Map<string, string[]>();
@@ -1090,12 +1304,17 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
   return { rows, chosen };
 }
 
-function configurations(model: Model, owner: ElementRecord, f: Formula, diags: VariabilityDiagnostic[], breaksOf: (sel: Sel) => ConnectionBreakBase[], completeOut: Map<string, { name: string; sel: Sel }>): ConfigurationReport[] {
+function configurations(
+  model: Model,
+  owner: ElementRecord,
+  f: Formula,
+  diags: VariabilityDiagnostic[],
+  breaksOf: (sel: Sel) => ConnectionBreakBase[],
+  completeOut: Map<string, { name: string; sel: Sel }>,
+  cfgs: ElementRecord[],
+  withheld: Set<string>,
+): ConfigurationReport[] {
   const out: ConfigurationReport[] = [];
-  const cfgs = model
-    .all()
-    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
-    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
   const conf = f.points.filter((p) => p.configurable);
   for (const cfg of cfgs) {
     const name = model.qualifiedName(cfg.id) || cfg.declaredName || cfg.id;
@@ -1139,28 +1358,38 @@ function configurations(model: Model, owner: ElementRecord, f: Formula, diags: V
       rep.status = 'not-evaluated';
       rep.note = f.capReason;
     } else if (missing.length > 0) {
-      rep.status = 'partial';
-      const ext = extending(f.valid);
-      rep.completes = ext.length > 0;
-      const qual = f.unread > 0 ? ' over the constraints read' : '';
-      if (ext.length > 0) {
-        rep.completion = selText(f.points, ext[0]);
-        rep.forced = conf
-          .filter((p) => !sel.has(p.id) && ext[0].get(p.id) && ext.every((s) => s.get(p.id) === ext[0].get(p.id)))
-          .map((p) => vname(f.points, ext[0].get(p.id)!));
-        diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial — no selection for ${missing.join(', ')}; completes${qual}; forced: ${rep.forced.join(', ') || 'nothing'}`, elementId: cfg.id });
+      if (withheld.has(cfg.id)) {
+        // A clause written in this configuration's body is not read, so its completion claim is withheld with
+        // the verdict: the clause may exclude the very completion the enumeration would offer, and a partial
+        // configuration has no decided negative to keep (it is missing selections, not violating them). This
+        // is why the check precedes the completion computation here — the complete branch below computes
+        // `bad` first, so a decided VIOLATED is still never downgraded.
+        rep.status = 'not-evaluated';
+        rep.note = 'a constraint written in this configuration is not read: no verdict is given over it';
       } else {
-        const blockers = f.read
-          .filter((c) => {
-            let n = 0;
-            enumerate(f.points, (s) => {
-              if (evalAst(c.ast, s) && [...sel.entries()].every(([k, v]) => s.get(k) === v)) n++;
-            });
-            return n === 0;
-          })
-          .map((c) => c.row.name);
-        rep.blockedBy = blockers.length > 0 ? blockers : ['the constraints jointly'];
-        diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial and CANNOT be completed — no valid configuration extends it (blocked by ${rep.blockedBy.join(', ')})`, elementId: cfg.id });
+        rep.status = 'partial';
+        const ext = extending(f.valid);
+        rep.completes = ext.length > 0;
+        const qual = f.unread > 0 ? ' over the constraints read' : '';
+        if (ext.length > 0) {
+          rep.completion = selText(f.points, ext[0]);
+          rep.forced = conf
+            .filter((p) => !sel.has(p.id) && ext[0].get(p.id) && ext.every((s) => s.get(p.id) === ext[0].get(p.id)))
+            .map((p) => vname(f.points, ext[0].get(p.id)!));
+          diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial — no selection for ${missing.join(', ')}; completes${qual}; forced: ${rep.forced.join(', ') || 'nothing'}`, elementId: cfg.id });
+        } else {
+          const blockers = f.read
+            .filter((c) => {
+              let n = 0;
+              enumerate(f.points, (s) => {
+                if (evalAst(c.ast, s) && [...sel.entries()].every(([k, v]) => s.get(k) === v)) n++;
+              });
+              return n === 0;
+            })
+            .map((c) => c.row.name);
+          rep.blockedBy = blockers.length > 0 ? blockers : ['the constraints jointly'];
+          diags.push({ code: VARIABILITY_CODES.partial, severity: 'warning', message: `${name}: partial and CANNOT be completed — no valid configuration extends it (blocked by ${rep.blockedBy.join(', ')})`, elementId: cfg.id });
+        }
       }
     } else {
       const bad = f.read.filter((c) => !evalAst(c.ast, sel));
@@ -1170,6 +1399,12 @@ function configurations(model: Model, owner: ElementRecord, f: Formula, diags: V
         rep.violated = bad.map((c) => c.row.name);
         rep.violatedIds = bad.map((c) => c.row.id);
         for (const c of bad) diags.push({ code: VARIABILITY_CODES.constraintViolated, severity: 'error', message: `${name}: the selection constraint ${c.row.name} is VIOLATED by ${selText(f.points, sel).join(', ')}`, elementId: cfg.id });
+      } else if (withheld.has(cfg.id)) {
+        // A clause written in this configuration's body is not read, so the configuration is given no verdict.
+        // This branch is placed AFTER the `bad` check on purpose: a decided VIOLATED outranks withholding, so a
+        // displaced clause never downgrades a negative this analysis did decide.
+        rep.status = 'not-evaluated';
+        rep.note = 'a constraint written in this configuration is not read: no verdict is given over it';
       } else {
         const broken = breaksOf(sel);
         if (broken.length > 0) {
@@ -1599,6 +1834,166 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
 }
 
 /**
+ * The constraints that name one of the owner's points but are written OUTSIDE the owner's own body, in one of
+ * the five placements this profile does not read. Before this scan such a clause was silently ignored, so the
+ * family reported HOLDS over a constraint it never applied — the silent pass the exit-2 contract exists to
+ * prevent. Reading only the owner's direct `assert` members is a profile limit, not a clause violation: the
+ * positions are legal SysML (§7.6.7; informative Annex A.12 gives one owner-body form and no placement rule).
+ *
+ * Candidates: every non-library constraint with a body that names one of the owner's points (`f.points` names,
+ * as a whole token — the points the family is over, nested points included) and is not one of the owner's
+ * direct `assert` members (exactly what `constraintsOf` consumes; a direct `require`/`assume` member stays in).
+ * Each owner scans for itself, so a clause its own superset owner reads can still be displaced for an enclosing
+ * owner — "at most once per owner" is the invariant, not "at most once in the model".
+ *
+ * The placement is classified over the constraint's ancestor chain (immediate owner first), first match wins:
+ * (1) an ancestor is one of this owner's configurations → configuration-body, withholding that configuration's
+ * verdict; (2) an ancestor is a variant of one of the owner's points → variant-body; (3) an ancestor of the owner
+ * is on that chain and the clause is not inside the owner → enclosing-element, naming the immediate owner when
+ * it is that ancestor and the nearest enclosing element otherwise (a clause in a sibling part, or in any other
+ * subtree of an enclosing element, is outside the owner's body too); (4) the chain passes strictly below the
+ * owner → nested-element; (5) the immediate owner IS the owner and the clause is not an `assert` — a
+ * `require`/`assume` clause or a plain `constraint` usage → require-assume. Also: a configuration check by the
+ * immediate owner alone would miss a clause one level inside a configuration, so it walks the whole chain.
+ *
+ * The classification is TOTAL: a clause outside the owner's chain and outside its subtree (another root package,
+ * a root-level assertion) is still reported as enclosing-element with its holder named — the file's root
+ * namespace where the clause has no owning element to name. The architecture plan's
+ * §B.2 wrote "else skip" for that class; the row note, this header and the USER-GUIDE promise that every other
+ * body or placement is reported, and a skipped clause that names a point is a SILENT PASS — the exact failure
+ * this scan exists to remove. The universal claim wins (S4 review finding F1; coordinator's ruling).
+ */
+function displacedConstraints(
+  model: Model,
+  owner: ElementRecord,
+  points: VariabilityPoint[],
+  cfgs: ElementRecord[],
+  allConstraints: ElementRecord[],
+): DisplacedConstraint[] {
+  const direct = new Set(
+    members(model, owner.id)
+      .filter((c) => c.eClass === 'ConstraintUsage' && c.attrs.requirementRole === 'assert')
+      .map((c) => c.id),
+  );
+  const names = new Set(points.map((p) => p.name));
+  if (names.size === 0) return [];
+  const cfgIds = new Set(cfgs.map((c) => c.id));
+  const variants = new Set(points.flatMap((p) => p.variants.map((v) => KEY_ELEMENT(v.key))));
+  const enclosing = new Set(model.ancestors(owner.id).map((a) => a.id));
+  const qname = (e: ElementRecord | undefined): string => (e === undefined ? '' : model.qualifiedName(e.id) || e.declaredName || e.id);
+  const out: DisplacedConstraint[] = [];
+  for (const c of allConstraints) {
+    if (direct.has(c.id)) continue;
+    const text = typeof c.attrs.expression === 'string' ? (c.attrs.expression as string).replace(/\s+/g, ' ').trim() : '';
+    const tokens = new Set(text.split(/[^A-Za-z0-9_]+/));
+    if (![...names].some((n) => tokens.has(n))) continue;
+    const name = c.declaredName ?? '<anonymous>';
+    const chain = model.ancestors(c.id); // immediate owner first
+    const cfg = chain.find((e) => cfgIds.has(e.id));
+    if (cfg !== undefined) {
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'configuration-body',
+        scope: 'configuration',
+        configurationId: cfg.id,
+        holder: qname(cfg),
+        reason: `it is written in the body of the configuration ${qname(cfg)}, not in the superset owner's body: that configuration is given no verdict over it`,
+      });
+      continue;
+    }
+    const variant = chain.find((e) => variants.has(e.id));
+    if (variant !== undefined) {
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'variant-body',
+        scope: 'family',
+        holder: qname(variant),
+        reason: `it is written in the body of the variant ${qname(variant)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    const below = chain.findIndex((e) => e.id === owner.id);
+    // Any element of the constraint's ancestor chain that is an ancestor of the owner: a clause written in a
+    // sibling, a cousin or any other subtree of an enclosing element is outside the owner's body too. The
+    // immediate-owner check alone missed a clause nested inside such an element (a sibling part), which then left
+    // a silent HOLDS over a clause the profile never applied. A clause INSIDE the owner is not enclosing (checks
+    // 4 and 5 own those), so the chain must not contain the owner.
+    const enclosingAt = below < 0 ? chain.find((e) => enclosing.has(e.id)) : undefined;
+    if (enclosingAt !== undefined) {
+      const direct = c.ownerId !== null && enclosing.has(c.ownerId);
+      const holder = direct ? model.get(c.ownerId!) : chain[0]!;
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'enclosing-element',
+        scope: 'family',
+        holder: qname(holder),
+        reason: direct
+          ? `it is written on the enclosing element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`
+          : `it is written in the body of ${qname(holder)}, which is outside the superset owner's body and not below it: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    if (below > 0) {
+      const holder = chain[0]!;
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'nested-element',
+        scope: 'family',
+        holder: qname(holder),
+        reason: `it is written in the nested element ${qname(holder)}, not in the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    if (c.ownerId === owner.id) {
+      const role = c.attrs.requirementRole;
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'require-assume',
+        scope: 'family',
+        reason:
+          role === 'require' || role === 'assume'
+            ? `it is a \`${role}\` clause of the owner, not an \`assert\`: the analyses treat it as absent, so the family count is an upper bound`
+            : `it is a plain \`constraint\` usage in the owner's body, not an \`assert constraint\`: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+      continue;
+    }
+    // Total classification: a clause outside the owner's body in an element that is neither on its ancestor
+    // chain nor below it (another root package, or a root-level clause) is still reported, not skipped — the row
+    // note promises that every other body or placement is reported, and skipping it would leave the silent HOLDS
+    // this scan exists to remove. The element that holds the clause is named in the reason. A clause written at
+    // the file's root namespace has no such element at all (`ancestors` is empty), so the root namespace is
+    // named instead and `holder` stays absent: a raw `qname(undefined)` prints `the body of ,` on both surfaces
+    // and makes `--json` emit `"holder": ""`.
+    if (below < 0) {
+      const holder = chain[0];
+      out.push({
+        id: c.id,
+        name,
+        text,
+        placement: 'enclosing-element',
+        scope: 'family',
+        holder: holder === undefined ? undefined : qname(holder),
+        reason:
+          holder === undefined
+            ? "it is written at the file's root namespace, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound"
+            : `it is written in the body of ${qname(holder)}, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * The selection constraints this analysis decides, by constraint id, each with
  * the sentence that states its verdict per configuration. The model checker
  * (`constraint-violation`, `target-by-specialisation`) cannot evaluate a body
@@ -1790,13 +2185,16 @@ export function variabilityReport(model: Model): VariabilityReport {
   const cutFamilies: CutFamily[] = [];
   const owners: OwnerReport[] = [];
   const diagnostics: VariabilityDiagnostic[] = [];
+  // Every constraint with a body, collected once for the per-owner displaced scan (which only runs for owners
+  // that directly hold a point, so the 637-model corpus and v9 pay nothing).
+  const allConstraints = model.all().filter((c) => !isLibrary(c) && c.eClass === 'ConstraintUsage' && typeof c.attrs.expression === 'string' && (c.attrs.expression as string).trim() !== '');
   for (const e of model.all()) {
     if (isLibrary(e) || !(isUsage(e) || isDefinition(e)) || insideVariant(model, e)) continue;
     if (!members(model, e.id).some((c) => isPointUsage(model, c))) continue;
     const name = model.qualifiedName(e.id) || e.declaredName || e.id;
     const { points, reasons } = extractPoints(model, e);
     if (reasons.length > 0) {
-      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [] } });
+      owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], displaced: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
       for (const r of reasons) diagnostics.push({ code: VARIABILITY_CODES.ownerNotRead, severity: 'info', message: `${name} is not read as a variability model — ${r}`, elementId: e.id });
       continue;
     }
@@ -1804,11 +2202,19 @@ export function variabilityReport(model: Model): VariabilityReport {
     for (const r of rows.filter((x) => !x.read)) {
       diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${r.name} is not read — it ${r.reason}; the analyses treat it as absent`, elementId: r.id });
     }
+    // A clause over one of the points written outside the owner's body is not read: report it (never a silent
+    // HOLDS), withhold the configuration it is written in, and make the family count an upper bound.
+    const cfgs = configurationsOf(model, e);
+    const displaced = displacedConstraints(model, e, points, cfgs, allConstraints);
+    for (const d of displaced) {
+      diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${d.name} is not read — ${d.reason}`, elementId: d.id });
+    }
+    const withheld = new Set(displaced.flatMap((d) => (d.configurationId === undefined ? [] : [d.configurationId])));
     const excluded = points.filter((p) => !p.configurable);
     for (const p of excluded) {
       diagnostics.push({ code: VARIABILITY_CODES.noVariants, severity: 'warning', message: `${p.qualifiedName} is a variation with no variants: no selection can configure it; it is left out of the formula and the analyses range over the other points`, elementId: p.id });
     }
-    const f = buildFormula(points, read, rows.filter((x) => !x.read).length);
+    const f = buildFormula(points, read, rows.filter((x) => !x.read).length + displaced.filter((d) => d.scope === 'family').length);
     const analysis = analyse(f, excluded.map((p) => p.name));
     if (f.valid !== null) families.push({ variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), valid: f.valid, points: f.points });
     if (f.valid === null) cutFamilies.push({ unread: f.unread, variantIds: new Set(points.flatMap((p) => p.variants.map((v) => v.key.slice(v.key.indexOf('/') + 1)))), points: f.points, read: f.read });
@@ -1834,10 +2240,10 @@ export function variabilityReport(model: Model): VariabilityReport {
       diagnostics.push({ code: VARIABILITY_CODES.family, severity: 'info', message: `${name}: ${analysis.exact ? '' : 'at most '}${analysis.valid} valid configuration(s) of ${analysis.structural} structural (AO12)`, elementId: e.id });
     }
     const completeCfgs = new Map<string, { name: string; sel: Sel }>();
-    const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs);
+    const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs, cfgs, withheld);
     const evaluations = evaluateFamily(model, e, f, rows, f.valid === null ? new Map() : completeCfgs, diagnostics, name);
     const behaviour = behaviourOf(model, e, f, name, diagnostics);
-    owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, analysis, configurations: cfgReports, evaluations, behaviour });
+    owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, displaced, analysis, configurations: cfgReports, evaluations, behaviour });
   }
   familyCache.set(model, { rev: model.rev, list: families, cut: cutFamilies });
   const count = (s: VariabilitySeverity): number => diagnostics.filter((d) => d.severity === s).length;
@@ -1863,6 +2269,9 @@ function verdictOf(owners: OwnerReport[]): VariabilityVerdictCounts {
     else if (o.analysis.void) v.voidFamilies++;
     if (!o.points.some((p) => p.configurable)) v.undecided++;
     v.undecided += o.constraints.filter((c) => !c.read).length;
+    // A family-scope displaced clause makes the count an upper bound: undecided. A configuration-scope one is
+    // already counted through its configuration's `not-evaluated` status below.
+    v.undecided += o.displaced.filter((d) => d.scope === 'family').length;
     for (const ev of o.evaluations) {
       if (ev.verdict === 'violated') v.configurationViolated++;
       // an unread constraint is already counted undecided above; a requirement is counted here
@@ -1889,16 +2298,21 @@ function exitCodeOf(owners: OwnerReport[], v: VariabilityVerdictCounts): 0 | 1 |
 /* ─────────────────────────── state machines per configuration (V6) ─────────────────────────── */
 
 /**
- * SysML v2 §7.17 (state usages, `exhibit state`, variation states) with §7.12 variation: a configuration
- * selects one variant per active point, and the machines of the configured part are those of the point (the same
- * in every configuration) plus those the selected variants own or are typed by. A machine the point types or owns
- * outside every variant is walked once. A machine a variant brings (inside it, or through its type) is walked once
- * and reported for the configurations that select the variant. Where a variant adds states or transitions outside a
- * machine of its own, redefines a state or transition, or is itself a state (a variant of a variation state), the
- * selection is not applied to a machine: the walk stays on the superset and an info says so. The walk is `reach`'s:
- * a walk that is not exhaustive claims nothing (no state is called unreachable or reachable).
+ * SysML v2 §7.6.1 (a configuration selects a variant for each variation) and §7.6.7 (variation and variant, kind
+ * consistency) with §7.18.1 (exactly one substate active): a configuration selects one variant per active point,
+ * and the machines of the configured part are those of the point (the same in every configuration) plus those the
+ * selected variants own or are typed by. A machine the point types or owns outside every variant is walked once.
+ * A machine a variant brings (inside it, or through its type) is walked once and reported for the configurations
+ * that select the variant; a machine root that is itself a variant belongs to that variant, so a variant state's
+ * own machine is reported only where the variant is selected — never as the same in every configuration. Where a
+ * variant adds states or transitions outside a machine of its own or redefines a state or transition, the
+ * selection is not applied to a machine: the walk stays on the superset and an info says so. Where no machine
+ * holds a variation state (no element at or above it owns a transition) nothing is claimed about its reachability:
+ * the point gets its no-machine line, and its variants' own states and transitions are not called additions
+ * outside a machine. The walk is `reach`'s: a walk that is not exhaustive claims nothing.
  */
 function nearestVariant(model: Model, e: ElementRecord): ElementRecord | undefined {
+  if (isVariantUsage(e)) return e;
   let o = e.ownerId !== null ? model.get(e.ownerId) : undefined;
   while (o) {
     if (isVariantUsage(o)) return o;
@@ -1924,7 +2338,7 @@ function typeMachines(model: Model, el: ElementRecord): ElementRecord[] {
 const STATEISH = new Set(['StateUsage', 'StateDefinition', 'TransitionUsage', 'ExhibitStateUsage']);
 
 function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: string, diags: VariabilityDiagnostic[]): OwnerBehaviour {
-  const result: OwnerBehaviour = { machines: [], supersetOnly: [] };
+  const result: OwnerBehaviour = { machines: [], supersetOnly: [], noMachine: [] };
   const vkey = new Map<string, { key: string; name: string }>();
   for (const p of f.points) for (const v of p.variants) vkey.set(v.key.split('/')[1], { key: v.key, name: `${p.name}::${v.name}` });
   const fixed = new Map<string, ElementRecord>();
@@ -2033,12 +2447,32 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     if (!root) continue;
     for (const v of p.variants) stateVariantOf.set(v.key.split('/')[1], { pointId: p.id, root });
   }
+  /* A variant of a variation state, keyed on the POINT it belongs to (the walk above stays keyed on what it can
+   * walk): whether the point is a state usage, the spelling of a via-definition point, and the machine (if any)
+   * that holds it. Keyed on the point's kind, not on the variant's own eClass: a state variant of a point that is
+   * no state is not "itself a state of a variation state" (that shape is `variation-variant-kind`'s), and a point
+   * no machine holds has nothing to be a superset of. */
+  const variantPointOf = new Map<string, { pointId: string; name: string; viaDefinition: string | null; root?: ElementRecord }>();
+  for (const p of f.points) {
+    const pe = model.get(p.id);
+    if (!pe || pe.eClass !== 'StateUsage') continue;
+    const root = rootOf(pe);
+    for (const v of p.variants) variantPointOf.set(v.key.split('/')[1], { pointId: p.id, name: p.name, viaDefinition: p.viaDefinition, ...(root ? { root } : {}) });
+  }
+  const noMachine = new Set<string>();
   const supersetWhy = (v: ElementRecord, name: string): void => {
     const why: string[] = [];
     const mine = (e: ElementRecord): boolean => nearestVariant(model, e)?.id === v.id;
     const sv = v.eClass === 'StateUsage' ? stateVariantOf.get(v.id) : undefined;
+    const vp = variantPointOf.get(v.id);
     const inside = new Set<string>([v.id, ...model.descendants(v.id).map((d) => d.id)]);
-    if (v.eClass === 'StateUsage' && !sv) why.push('the variant is itself a state of a variation state');
+    if (vp !== undefined) {
+      // A variation state no machine holds is nothing to be a superset of: the point gets its no-machine line
+      // and its variants are not said to add states outside a machine (there is no machine to add to). A
+      // via-definition point is stated with its own reason instead of the shape-only "itself a state" phrase.
+      if (vp.root === undefined) noMachine.add(vp.name);
+      else if (vp.viaDefinition !== null) why.push('its variation state is typed by a variation definition (the variation-usage-typed-by-variation form)');
+    }
     const ownMachines = stateMachinesIn(model, v.id).filter(mine);
     // a whole machine of the variant that redefines exactly one machine the point has, and only that
     const replacing = new Map<string, ElementRecord>();
@@ -2057,7 +2491,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     }
     const inReplacing = (e: ElementRecord): boolean => [...replacing.keys()].some((id) => e.id === id || model.ancestors(e.id).some((a) => a.id === id));
     const inOwn = (e: ElementRecord): boolean => [...ownMachines, ...[...replacing.keys()].map((id) => model.get(id)!)].some((m) => m.id === e.id || model.ancestors(e.id).some((a) => a.id === m.id));
-    const extra = sv ? [] : model.descendants(v.id).filter((e) => !isLibrary(e) && STATEISH.has(e.eClass) && mine(e) && !inOwn(e));
+    const extra = sv || (vp !== undefined && vp.root === undefined) ? [] : model.descendants(v.id).filter((e) => !isLibrary(e) && STATEISH.has(e.eClass) && mine(e) && !inOwn(e));
     if (extra.length > 0) why.push(`it adds ${extra.length > 1 ? 'states or transitions' : 'a state or transition'} (${[...new Set(extra.map((e) => e.declaredName ?? e.eClass))].slice(0, 4).join(', ')}) outside a machine of its own`);
     // var-sm7 (I3): a direct member of the variant redefining a direct member of its variation state, of the same kind, is
     // read per configuration (the variant inherits the variation state's own members and its redefinition replaces them).
@@ -2090,12 +2524,28 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     const v = model.get(vid);
     if (!v || isLibrary(v)) continue;
     supersetWhy(v, info.name);
-    for (const m of [...typeMachines(model, v), ...stateMachinesIn(model, v.id).filter((x) => nearestVariant(model, x)?.id === v.id)]) {
+    const ownMachines = stateMachinesIn(model, v.id).filter((x) => nearestVariant(model, x)?.id === v.id);
+    for (const m of [...typeMachines(model, v), ...ownMachines]) {
       if (fixed.has(m.id)) continue;
       if ([...replacers.values()].some((r) => r.reps.some((x) => x.m.id === m.id || model.ancestors(m.id).some((a) => a.id === x.m.id)))) continue;
-      if (rels(model, m.id, 'Redefinition').length > 0 || generalizationsOf(model, m.id).some((g) => fixed.has(g.id))) {
-        hard.push({ variant: info.name, why: `its type brings the machine ${m.declaredName ?? ''} that redefines or specialises one the point has` });
-        continue;
+      // A machine of the VARIANT'S OWN body is not one its type brings. A state variant typed by the point's
+      // machine definition owns states of its own; the sentence used to say its type brought that machine, which
+      // named the variant itself on both surfaces (S3 review, finding 1: `its type brings the machine a` when
+      // `a` IS the variant). The refusal it states is about the POINT's machine — a variant's own machine that
+      // specialises one the point has leaves the point's machine unwalkable per configuration — but where the
+      // machine root is a variant of its own body it is still attributed to it (§7.6.1 one variant per
+      // configuration, §7.18.1 one active substate, I4): the refusal and the variant's own line coexist.
+      const own = ownMachines.some((x) => x.id === m.id);
+      const rd = rels(model, m.id, 'Redefinition');
+      const gen = generalizationsOf(model, m.id).find((g) => fixed.has(g.id));
+      if (rd.length > 0 || gen !== undefined) {
+        const redefined = [...new Set(targets(model, m.id, 'Redefinition').map((x) => x.declaredName ?? x.eClass))];
+        hard.push({ variant: info.name, why: own
+          ? `its own machine ${m.declaredName ?? ''} ${redefined.length > 0 ? `redefines ${redefined.slice(0, 4).join(', ')}` : `specialises the machine ${gen?.declaredName ?? ''} the point has`}`
+          : `its type brings the machine ${m.declaredName ?? ''} that redefines or specialises one the point has` });
+        // A variant's own machine that redefines something in a way the per-configuration walk above did not
+        // read stays a superset reason: walking it as a machine the variant owns would claim more than was read.
+        if (!(own && rd.length === 0)) continue;
       }
       const b = bringers.get(m.id) ?? { rec: m, keys: new Set<string>(), names: new Set<string>() };
       b.keys.add(info.key);
@@ -2103,6 +2553,10 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
       bringers.set(m.id, b);
     }
   }
+  // One no-claim line and one info per variation state no state machine holds, in `f.points` order: there is no
+  // machine to walk, so nothing is claimed reachable or unreachable.
+  result.noMachine = f.points.filter((p) => noMachine.has(p.name)).map((p) => p.name);
+  for (const p of f.points.filter((x) => noMachine.has(x.name))) diags.push({ code: VARIABILITY_CODES.behaviour, severity: 'info', message: `${ownerName}: the variation state ${p.name} is in no state machine (no element at or above it owns a transition): no reachability is claimed${p.viaDefinition !== null ? ' (its variants come from a variation definition)' : ''}`, elementId: owner.id });
   const total = f.valid === null ? null : f.valid.length;
   type Walked = { conclusive: boolean; why?: string; conflict?: string; unreachable: string[]; dead: string[] };
   const walkIn = (mdl: Model, m: ElementRecord): Walked => {
@@ -2300,9 +2754,13 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
   }
   for (const h of hard) result.supersetOnly.push(h);
   for (const x of soft) if (!readSoft.has(x.variant)) result.supersetOnly.push(x);
-  const emit = (b: MachineBehaviour): void => {
-    result.machines.push(b);
-    const superset = b.variants.length === 0 && result.supersetOnly.length > 0;
+  const emit = (b: Omit<MachineBehaviour, 'supersetOnly'>): void => {
+    // The expression the diagnostic always computed, stored on the ONE field both this diagnostic and the CLI
+    // machine line read: the two surfaces cannot drift. The per-configuration literal below carries `false` — a
+    // machine walked per configuration is never superset-only.
+    const supersetOnly = b.variants.length === 0 && result.supersetOnly.length > 0;
+    result.machines.push({ ...b, supersetOnly });
+    const superset = supersetOnly;
     const all = b.variants.length === 0 || (b.presentIn !== null && b.presentIn === b.total);
     const where = superset ? 'analysed on the superset only (a variant below changes behaviour)' : b.variants.length === 0 ? 'the same in every configuration (no variant adds or redefines it), walked once' : `present only in the configurations selecting ${b.variants.join(' or ')}${b.presentIn !== null && b.total !== null ? ` (${b.presentIn} of ${b.total})` : ''}`;
     const found = b.unreachable.length > 0 || b.dead.length > 0;
@@ -2321,7 +2779,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     const machine = model.qualifiedName(mid) || pc.rec.declaredName || mid;
     const found = pc.readings.some((r) => r.w.conclusive && (r.w.unreachable.length > 0 || r.w.dead.length > 0));
     const b: MachineBehaviour = {
-      machine, variants: pc.variants, presentIn: total, total,
+      machine, variants: pc.variants, supersetOnly: false, presentIn: total, total,
       conclusive: pc.readings.every((r) => r.w.conclusive),
       unreachable: [...new Set(pc.readings.flatMap((r) => r.w.unreachable))],
       dead: [...new Set(pc.readings.flatMap((r) => r.w.dead))],
@@ -2380,6 +2838,7 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       );
     }
     for (const c of o.constraints) out.push(`  constraint ${c.name}: ${c.read ? 'read' : `NOT READ — ${c.reason}`}`);
+    for (const d of o.displaced) out.push(`  constraint ${d.name}: NOT READ — ${d.reason}`);
     const a = o.analysis!;
     if (!a.established) out.push(`  family: not established — ${a.reason}`);
     else {
@@ -2400,7 +2859,8 @@ export function variabilityLines(r: VariabilityReport, name: string): string[] {
       out.push(`  ${ev.kind} ${ev.name}: every configuration ${ev.verdict === 'holds' ? 'HOLDS' : ev.verdict === 'violated' ? 'is NOT satisfied (VIOLATED in ' + ev.violated + ')' : 'is undecided'} — ${ev.coverage}; ${ev.holds} holds, ${ev.violated} violated, ${ev.undecided} undecided${ev.qualified ? ' (constraints not read could exclude a violating configuration)' : ''}`);
       for (const it of ev.items.slice(0, 20)) out.push(`    ${it.word}  ${it.configuration}${it.values.length > 0 ? ` — ${it.values.join(', ')}` : ''}${it.reason ? ` — ${it.reason}` : ''}`);
     }
-    for (const m of o.behaviour.machines) out.push(`  machine ${m.machine}: ${m.variants.length === 0 ? 'same in every configuration' : `only with ${m.variants.join(' or ')}${m.presentIn !== null && m.total !== null ? ` (${m.presentIn} of ${m.total})` : ''}`} — ${m.conclusive ? (m.unreachable.length + m.dead.length === 0 ? 'every state reachable, no dead transition' : `unreachable: ${m.unreachable.join(', ') || 'none'}; dead: ${m.dead.join(', ') || 'none'}`) : `inconclusive (${m.why})`}`);
+    for (const m of o.behaviour.machines) out.push(`  machine ${m.machine}: ${m.supersetOnly ? 'analysed on the superset only' : m.variants.length === 0 ? 'same in every configuration' : `only with ${m.variants.join(' or ')}${m.presentIn !== null && m.total !== null ? ` (${m.presentIn} of ${m.total})` : ''}`} — ${m.conclusive ? (m.unreachable.length + m.dead.length === 0 ? 'every state reachable, no dead transition' : `unreachable: ${m.unreachable.join(', ') || 'none'}; dead: ${m.dead.join(', ') || 'none'}`) : `inconclusive (${m.why})`}`);
+    for (const point of o.behaviour.noMachine) out.push(`  no state machine holds the variation state ${point} — no reachability is claimed`);
     for (const s of o.behaviour.supersetOnly) out.push(`  behaviour analysed on the superset only: variant ${s.variant} — ${s.why}`);
     for (const c of o.configurations) {
       out.push(`  configuration ${c.name}: ${STATUS_WORD[c.status]}`);
