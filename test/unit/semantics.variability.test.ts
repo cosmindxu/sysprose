@@ -1491,6 +1491,22 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     expect(lines(dis)).toContain('family: at most 2 valid of 2 structural');
     expect(dis.exitCode).toBe(2);
 
+    // At the file's ROOT namespace: `model.ancestors(c.id)` is empty, so the total fallback must name the root
+    // namespace rather than print an empty holder (`the body of ,` on both surfaces, `"holder": ""` in `--json`).
+    // The owner is in a package, so this is not an all-top-level file.
+    const rootClause = R(`package Rt { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
+      part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; } }
+      part c :> Unit { part :>> engine = engine::e4; } }
+      assert constraint s { Rt::Unit::engine == Rt::Unit::engine::e6 }`);
+    const rco = rootClause.owners[0]!;
+    expect(rco.displaced).toHaveLength(1);
+    expect(rco.displaced[0]!.placement).toBe('enclosing-element');
+    expect(rco.displaced[0]!.holder).toBeUndefined();
+    expect(rco.displaced[0]!.reason).not.toContain('body of ,');
+    expect(rco.displaced[0]!.reason).toContain("at the file's root namespace");
+    expect(lines(rootClause)).toContain("it is written at the file's root namespace");
+    expect(rootClause.exitCode).toBe(2);
+
     // In another nested element of the owner (not a configuration, a variant or the owner).
     const ne = R(`package NE { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
       part def Unit { variation part engine : Engine { variant part e4 : E4; variant part e6 : E6; }
@@ -1571,11 +1587,13 @@ describe('variability — constraints outside the superset owner body (S4)', () 
     for (const o of neg.owners) expect(o.configurations[0]!.status).toBe('holds');
     expect(neg.exitCode).toBe(0);
 
-    // Accepted over-approximation (a FALSE REFUSAL, sound direction): two sibling owner definitions each name
-    // their own point `engine`, and the mention test is name-based, so each owner reports the other's direct
-    // `assert` as displaced although neither clause crosses an owner. Both families become upper bounds (exit 2);
-    // the negative control above (distinct point names) stays clean. Pinned so the false refusal is a known,
-    // accepted cost of the total scan and not silently ignored.
+    // Accepted over-approximation (a FALSE REFUSAL, sound direction): two variability owners each name their own
+    // point `engine`, and the mention test is name-based, so each owner reports the other's direct `assert` as
+    // displaced although neither clause crosses an owner. The candidate set is model-wide, so this applies to ANY
+    // two variability owners in the loaded model that share a point name — across packages and files too, and
+    // each of three such owners reports the other two. Both families become upper bounds (exit 2); the negative
+    // control above (distinct point names) stays clean. Pinned so the false refusal is a known, accepted cost of
+    // the total scan and not silently ignored.
     const coll = R(`package Coll { part def Engine; part def E4 :> Engine; part def E6 :> Engine;
       part def A { variation part engine : Engine { variant part a4 : E4; variant part a6 : E6; }
         assert constraint ca { engine == engine::a4 } }

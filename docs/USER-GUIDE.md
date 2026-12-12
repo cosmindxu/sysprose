@@ -5312,9 +5312,11 @@ profile; in short:
   **enclosing element** (including a **sibling element** or **another
   package** of the owner), in another **nested element** of the owner, or as a
   plain `constraint` in the owner's body or a `require`/`assume` clause it
-  makes the family count "at most". Every clause that names one of the owner's
-  points is reported: nothing outside the owner's direct `assert` members is
-  silently ignored. A decided VIOLATED is never downgraded by such a clause. A
+  makes the family count "at most". Every clause that names one of the points
+  of an owner **the analysis reads** is reported: nothing outside that owner's
+  direct `assert` members is silently ignored; an owner refused whole is itself
+  reported `NOT READ` with its reason, and its clauses are not scanned. A
+  decided VIOLATED is never downgraded by such a clause. A
   configuration-body clause withholds only that configuration's verdict, so a
   value violation already decided there stays an error, while a family-scope
   clause — one of the other placements — makes a per-configuration evaluated

@@ -1847,7 +1847,8 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
  * immediate owner alone would miss a clause one level inside a configuration, so it walks the whole chain.
  *
  * The classification is TOTAL: a clause outside the owner's chain and outside its subtree (another root package,
- * a root-level assertion) is still reported as enclosing-element with its holder named. The architecture plan's
+ * a root-level assertion) is still reported as enclosing-element with its holder named — the file's root
+ * namespace where the clause has no owning element to name. The architecture plan's
  * §B.2 wrote "else skip" for that class; the row note, this header and the USER-GUIDE promise that every other
  * body or placement is reported, and a skipped clause that names a point is a SILENT PASS — the exact failure
  * this scan exists to remove. The universal claim wins (S4 review finding F1; coordinator's ruling).
@@ -1959,7 +1960,10 @@ function displacedConstraints(
     // Total classification: a clause outside the owner's body in an element that is neither on its ancestor
     // chain nor below it (another root package, or a root-level clause) is still reported, not skipped — the row
     // note promises that every other body or placement is reported, and skipping it would leave the silent HOLDS
-    // this scan exists to remove. The nearest element that encloses the clause is named in the reason.
+    // this scan exists to remove. The element that holds the clause is named in the reason. A clause written at
+    // the file's root namespace has no such element at all (`ancestors` is empty), so the root namespace is
+    // named instead and `holder` stays absent: a raw `qname(undefined)` prints `the body of ,` on both surfaces
+    // and makes `--json` emit `"holder": ""`.
     if (below < 0) {
       const holder = chain[0];
       out.push({
@@ -1968,8 +1972,11 @@ function displacedConstraints(
         text,
         placement: 'enclosing-element',
         scope: 'family',
-        holder: qname(holder),
-        reason: `it is written in the body of ${qname(holder)}, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
+        holder: holder === undefined ? undefined : qname(holder),
+        reason:
+          holder === undefined
+            ? "it is written at the file's root namespace, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound"
+            : `it is written in the body of ${qname(holder)}, outside the superset owner's body: the analyses treat it as absent, so the family count is an upper bound`,
       });
     }
   }
