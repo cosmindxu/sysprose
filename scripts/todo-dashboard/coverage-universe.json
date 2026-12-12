@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-11T01:50:02+01:00",
+  "generated": "2026-12-12T05:52:40+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -60,7 +60,7 @@
    "KerML kernel": "the 26 metaclass rows are the KerML 8.3 abstract-syntax metaclasses this tool stands on; where SysML v2 Part 1 \u00a77 defines the same construct, its textual clause is attached beside the KerML clause (and one row, ItemFlow, cites KerML Flow beside SysML 7.16.2). The four annotation primitives the earlier 02 \u00a72.2 extraction dropped are rows here (8.3.2.3.3\u20138.3.2.3.6). No test pins a metaclass itself, so the rows stay unmeasured (CU-4 is their probe)",
    "Textual notation": "each TXT row is read or partial from a pinned probe under scripts/todo-dashboard/probes/ (reported by probes/run.ts over the four decision surfaces); a construct that files no row, or only a structural read, says so and is partial, never read",
    "Graphical notation": "the 11 view rows cover 11 of the app's 17 views; each is rendered where an E2E spec asserts its panel (test/e2e/), and each cites a SysML v2 Part 1 Standard View Definition (9.2.20) and/or a graphical clause (8.2.3) where one exists",
-   "Variability": "one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, partial where a shape is refused as not read",
+   "Variability": "one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, and refused where the profile states what it does not read \u2014 a refused row names what is read, what is not and why",
    "Interfaces": "ports, connections, bindings, successions, interfaces, flows and allocations (7.12 to 7.16); each partial row names the shape no command reports, and TODO.md lists those silent passes",
    "Block diagrams (structure)": "the structural constructs the validation rules read (parts, attributes, items, references, multiplicity, specialisation, subsetting, redefinition, values, enumerations, units); the three unmeasured rows loaded a legal probe clean and have no test",
    "State machines": "states, transitions, triggers, guards, effects, parallel and composite states, exhibit and specialisation (7.18); refused shapes (`accept at`, `accept when`, `do send`) say so, and the silent shapes are listed in TODO.md",
@@ -2196,19 +2196,25 @@
    "area": "Variability",
    "kind": "VAR",
    "name": "Variation point with a multiplicity above one",
-   "source": "SysML v2 Part 1 7.6.7",
-   "note": "only none, [1] and [0..1] are read; the refusal names the point and the multiplicity",
+   "source": "SysML v2 Part 1 7.6.7; SysML v2 Part 1 7.6.1; 7.6.3",
+   "note": "none, [1], [1..1] and [0..1] are read (the own written multiplicity, else the intersection of the declared ranges the point subsets or redefines; no declared range anywhere is the profile's exactly-one rule, not \u00a77.6.3's implicit default for attributes/parts/ports). Any other effective multiplicity is refused with `verification/variability-owner-not-read`, naming the point, the multiplicity and, when inherited, the feature: an upper bound above one admits several variants at one point at once \u2014 a configuration selects a variant for each variation (\u00a77.6.1) and several choices or per-instance choices at one point are not modelled \u2014 and an upper bound of 0 or an empty intersection admits none. This is a stated profile limit, not a clause violation (\u00a77.6.7 does not constrain a point's multiplicity), and `[2]` with exactly two variants is not read as 'both': the variants are alternatives of one point; the shared-choice reading of a container is separate (a point under a feature whose effective multiplicity is above 1 is one shared choice for every instance).",
    "state": "refused",
    "evidence": "refused (test/unit/semantics.variability.test.ts 'refuses a point with a multiplicity that allows several variants'; probe scripts/todo-dashboard/probes/cov-var-multiplicity.sysml (verification/variability-owner-not-read, exit 2))",
    "weight": 0,
    "clause_ids": [
-    "VAR:variation-multiplicity#1"
+    "VAR:variation-multiplicity#1",
+    "VAR:variation-multiplicity#2"
    ],
    "clauses": [
     {
      "id": "VAR:variation-multiplicity#1",
      "clause": "SysML v2 Part 1 7.6.7",
      "construct": "A variation point whose multiplicity admits several variants at once."
+    },
+    {
+     "id": "VAR:variation-multiplicity#2",
+     "clause": "SysML v2 Part 1 7.6.1; 7.6.3",
+     "construct": "a particular configuration is selected by selecting a variant for each variation"
     }
    ],
    "evidence_links": [
@@ -2258,19 +2264,25 @@
    "area": "Variability",
    "kind": "VAR",
    "name": "Selection constraint over the variants",
-   "source": "SysML v2 Part 1 7.6.7",
-   "note": "read where a body compares a point with one of its variants; every other shape is reported \"NOT READ\" with the operand named, and the family count becomes an upper bound",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.variability.test.ts 'constraint over the chosen variant: one configuration holds, one violates, the family is VIOLATED'; probe scripts/todo-dashboard/probes/cov-var-activity.sysml (constraint NOT READ, exit 2))",
+   "source": "SysML v2 Part 1 7.6.7; SysML v2 Part 1 7.6.1 (informative Annex A.12)",
+   "note": "read in two lanes: an `assert constraint` written directly in the superset owner's body whose body is a Boolean combination of `p == p::v` / `p == Def::v` atoms feeds the family formula (a violated selection is VIOLATED, error, exit 1), and any other assert constraint of the owner that names a point is evaluated in every enumerated configuration over the selected variant's `point.attribute` values (\u00a77.6.7; informative A.12); every other body or placement is reported NOT READ with its reason (`verification/variability-constraint-not-read`, info) and the family count becomes an upper bound \u2014 a clause in a configuration body withholds that configuration's verdict, and a clause in a variant body, on an enclosing element, in another nested element of the owner, or as `require`/`assume` widens the family count; `p != p::v` and `assert not constraint` are refused although the equivalent `not (p == p::v)` is read; the full constraint-expression language (value chains past `point.attribute`, units regimes, temporal atoms, calls, string/enum values) is not read; the scan classifies every candidate totally \u2014 a clause written in a sibling element, in any other subtree of an enclosing element, or in another package is reported as an enclosing element with its holder named, never skipped \u2014 a skipped clause that names one of the owner's points would be a silent pass; the mention test is name-based and model-wide, so any two variability owners in the loaded model that share a point name (in any packages or files) each report the other's direct `assert` as displaced \u2014 an accepted false refusal in the sound direction, which widens a count and never hides a clause.",
+   "state": "refused",
+   "evidence": "refused (test/unit/semantics.variability.test.ts 'refuses constraint shapes it does not read, with the reason'; '4Cyl + automatic is VIOLATED'; 'a constraint that kills a variant makes it dead; one that forces it makes it core'; 'a constraint over a point written outside the superset owner body is reported and never leaves a silent HOLDS'; probe scripts/todo-dashboard/probes/cov-var-activity.sysml (constraint NOT READ, exit 2))",
    "weight": 0,
    "clause_ids": [
-    "VAR:selection-constraint#1"
+    "VAR:selection-constraint#1",
+    "VAR:selection-constraint#2"
    ],
    "clauses": [
     {
      "id": "VAR:selection-constraint#1",
      "clause": "SysML v2 Part 1 7.6.7",
      "construct": "An assert constraint over the variation points restricts which configurations are valid."
+    },
+    {
+     "id": "VAR:selection-constraint#2",
+     "clause": "SysML v2 Part 1 7.6.1 (informative Annex A.12)",
+     "construct": "constraints constrain the available choices"
     }
    ],
    "evidence_links": [
@@ -2324,22 +2336,32 @@
    "area": "Variability",
    "kind": "VAR",
    "name": "Variation points of kinds other than part",
-   "source": "SysML v2 Part 1 7.6.7",
-   "note": "attribute, item and port points are decided; an action point is enumerated but a constraint over it is refused as not read",
-   "state": "partial",
-   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-var-item.sysml and scripts/todo-dashboard/probes/cov-var-port.sysml (a violated selection is found); probe scripts/todo-dashboard/probes/cov-var-activity.sysml (action point: constraint NOT READ); probe scripts/todo-dashboard/probes/cov-var-requirement.sysml (requirement point enumerated, no constraint to decide))",
+   "source": "SysML v2 Part 1 7.6.7; SysML v2 Part 1 7.6.1",
+   "note": "the analysis has no kind gate: the ten measured usage kinds \u2014 part, attribute, item, port, action, state, requirement, calc, constraint, use case \u2014 written `variation` are enumerated, their selection constraints are read, and a wrong selection is answered (`verification/variability-constraint-violated`, error, exit 1; test 'the point kind does not gate the reading: ten kinds answer a violated selection'; probes cov-var-item.sysml, cov-var-port.sysml); a kind enters only where a reading is kind-specific (port conformance for a port point's connectors, a state machine for a state variant) and `variation-variant-kind` is the only kind rule (\u00a77.6.7; \u00a77.6.1 'Variation can apply to any kind of definition or usage'); variation of an interface/connection usage is not claimed (those probe models are degraded by connector-endpoint validation), and `variation enum` is read although \u00a77.6.1 excludes enumerations \u2014 the VAR:variation-keyword-fences gap, TODO.md.",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'the point kind does not gate the reading: ten kinds answer a violated selection'; probes scripts/todo-dashboard/probes/cov-var-item.sysml and scripts/todo-dashboard/probes/cov-var-port.sysml)",
    "weight": 0,
    "clause_ids": [
-    "VAR:variation-point-kinds#1"
+    "VAR:variation-point-kinds#1",
+    "VAR:variation-point-kinds#2"
    ],
    "clauses": [
     {
      "id": "VAR:variation-point-kinds#1",
      "clause": "SysML v2 Part 1 7.6.7",
      "construct": "The variation keyword applies to any usage kind: attribute, item, port, action, requirement, state."
+    },
+    {
+     "id": "VAR:variation-point-kinds#2",
+     "clause": "SysML v2 Part 1 7.6.1",
+     "construct": "variation can apply to any kind of definition or usage"
     }
    ],
    "evidence_links": [
+    {
+     "path": "test/unit/semantics.variability.test.ts",
+     "href": "../../test/unit/semantics.variability.test.ts"
+    },
     {
      "path": "scripts/todo-dashboard/probes/cov-var-item.sysml",
      "href": "probes/cov-var-item.sysml"
@@ -2347,14 +2369,6 @@
     {
      "path": "scripts/todo-dashboard/probes/cov-var-port.sysml",
      "href": "probes/cov-var-port.sysml"
-    },
-    {
-     "path": "scripts/todo-dashboard/probes/cov-var-activity.sysml",
-     "href": "probes/cov-var-activity.sysml"
-    },
-    {
-     "path": "scripts/todo-dashboard/probes/cov-var-requirement.sysml",
-     "href": "probes/cov-var-requirement.sysml"
     }
    ],
    "weight_used": 1,
@@ -2365,19 +2379,25 @@
    "area": "Variability",
    "kind": "VAR",
    "name": "Variation state (variants that are states)",
-   "source": "SysML v2 Part 1 7.6.7",
-   "note": "reachability is per configuration where a variant adds members; a variant that is itself the state is stated as superset-only",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.variability.test.ts 'a variation state: a state reached only through one variant is unreachable where the other is chosen'; probe scripts/todo-dashboard/probes/cov-var-state.sysml (variant that is a state: behaviour analysed on the superset only, exit 0))",
+   "source": "SysML v2 Part 1 7.6.7; SysML v2 Part 1 7.6.1; 7.18.1",
+   "note": "a variation state whose variants are states is walked per configuration whenever a machine holds the point (an element at or above it directly owns a transition): the unselected variant states are removed from a copy and the variation state's own members are inherited by the chosen variant, and a state unreachable only in one configuration is `verification/variability-behaviour-dead` (warning) naming the configuration (test 'a variation state: a state reached only through one variant is unreachable where the other is chosen'; probe cov-var-state.sysml); \u00a77.18.1 exactly one substate active, \u00a77.6.1 one variant per configuration. A machine a variant state owns is reported only for the configurations that select it; where no machine holds the point nothing is claimed ('no state machine holds the variation state \u2026'), and a variant that adds or redefines behaviour outside the variation state, or a walk that is not exhaustive or over the walk budget, keeps the superset-only line with its reason \u2014 never silence.",
+   "state": "decided",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'a variation state: a state reached only through one variant is unreachable where the other is chosen'; 'a variation state no machine holds claims nothing, and a variant state machine is reported only where selected'; probe scripts/todo-dashboard/probes/cov-var-state.sysml (a variation state walked per configuration: an unreachable state in one configuration, warning; a variation state no machine holds: nothing claimed, exit 0))",
    "weight": 0,
    "clause_ids": [
-    "VAR:variation-state#1"
+    "VAR:variation-state#1",
+    "VAR:variation-state#2"
    ],
    "clauses": [
     {
      "id": "VAR:variation-state#1",
      "clause": "SysML v2 Part 1 7.6.7",
      "construct": "A variation state usage whose variants are states of one machine."
+    },
+    {
+     "id": "VAR:variation-state#2",
+     "clause": "SysML v2 Part 1 7.6.1; 7.18.1",
+     "construct": "exactly one of the substates shall be active"
     }
    ],
    "evidence_links": [
@@ -4747,10 +4767,10 @@
   "measured": 121,
   "unmeasured": 34,
   "construct_weighted": 73.7,
-  "construct_equal": 68.6,
-  "construct_covered_rows": 83,
+  "construct_equal": 70.2,
+  "construct_covered_rows": 85,
   "construct_measured_rows": 121,
-  "construct_weighted_num": 2933,
+  "construct_weighted_num": 2935,
   "construct_weighted_den": 3982,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
