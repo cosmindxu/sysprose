@@ -3405,6 +3405,14 @@ export interface MachineReach {
    */
   startNote?: string;
   /**
+   * Set when an entry, do or exit action under this machine holds a `send` (SysML v2 §7.17.7 in a §7.18.2 state
+   * action). The walk does not deliver the sent event anywhere: it offers every event of the machine's alphabet from an
+   * open environment at every step, so a run in which the machine receives its own sent event is already among the runs
+   * walked, and the absence rows stay sound; nothing is claimed about the event's delivery to another part (that is
+   * `check-behaviour --interfaces`). A note on the reach result, never a finding; absent where no state action sends.
+   */
+  sendNote?: string;
+  /**
    * Every edge under this machine, walked or refused — see {@link edgeCensus}.
    *
    * Published on `--json` and not in the text block, because it is the kill
@@ -3912,6 +3920,7 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     undeterminedGuards: walk.undeterminedGuards,
     suppressed: !publishable,
     ...noEntryNote(model, machine),
+    ...stateActionSendNote(model, machine),
   };
 }
 
@@ -3937,6 +3946,29 @@ function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string
     startNote:
       `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
       `the walk starts at the first state declared${first ? ` ("${first}")` : ''}`,
+  };
+}
+
+/** The disclosure for sends written in the machine's entry/do/exit actions — see {@link MachineReach.sendNote}. */
+function stateActionSendNote(model: Model, machine: ElementRecord): { sendNote?: string } {
+  const region = machineRegion(model, machine.id);
+  const sends: string[] = [];
+  // The state actions hang off the machine's states (and its root), outside the region's descendants, so they are read
+  // from each state the region holds: every send anywhere under an entry/do/exit action of one of them.
+  for (const st of [machine, ...region.descendants]) {
+    for (const a of model.children(st.id)) {
+      if (a.attrs.stateSubaction === undefined) continue;
+      const n = [a, ...model.descendants(a.id)].filter((d) => d.eClass === 'SendActionUsage').length;
+      if (n > 0) sends.push(`${String(a.attrs.stateSubaction)} of "${st.declaredName ?? model.qualifiedName(st.id)}"${n > 1 ? ` ×${n}` : ''}`);
+    }
+  }
+  if (sends.length === 0) return {};
+  return {
+    sendNote:
+      `${sends.length} send action(s) in state behaviour (${[...new Set(sends)].join(', ')}) are not delivered by this walk; ` +
+      'it offers every event of the alphabet from an open environment at every step, so a run that receives a sent ' +
+      'event is among the runs walked, and nothing is claimed about delivery to another part (SysML v2 §7.17.7, §7.18.2; ' +
+      'composition is `check-behaviour --interfaces`)',
   };
 }
 

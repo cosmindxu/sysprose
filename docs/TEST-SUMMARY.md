@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6603 total — 6603 passed, 0 failed, 0 skipped
+- **Tests:** 6611 total — 6611 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -134,7 +134,7 @@
 | test/unit/semantics.mc.patterns.test.ts | 112 | 0 | 0 |
 | test/unit/semantics.mc.publishable.test.ts | 49 | 0 | 0 |
 | test/unit/semantics.mc.quoted-atom.test.ts | 1 | 0 | 0 |
-| test/unit/semantics.mc.reach.test.ts | 155 | 0 | 0 |
+| test/unit/semantics.mc.reach.test.ts | 157 | 0 | 0 |
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
@@ -189,7 +189,7 @@
 | test/unit/text.spec-7-18.test.ts | 18 | 0 | 0 |
 | test/unit/text.state-forms.test.ts | 16 | 0 | 0 |
 | test/unit/text.target-transition.test.ts | 11 | 0 | 0 |
-| test/unit/text.time-trigger.test.ts | 10 | 0 | 0 |
+| test/unit/text.time-trigger.test.ts | 11 | 0 | 0 |
 | test/unit/text.transition-redefinition.test.ts | 5 | 0 | 0 |
 | test/unit/text.variability.test.ts | 13 | 0 | 0 |
 | test/unit/ui.contracts-table.test.ts | 12 | 0 | 0 |
@@ -201,6 +201,6 @@
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 24 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 179 | 0 | 0 |
-| test/unit/validation.variability.test.ts | 19 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 25 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 181 | 0 | 0 |
+| test/unit/validation.variability.test.ts | 21 | 0 | 0 |

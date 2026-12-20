@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (67 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (67 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -4463,14 +4463,20 @@ trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
 when` with no expression is read as an event acceptance named `at`/`when` — it
 names no §7.17.8 trigger kind and is not refused. A refused transition statement
 refuses the machine it belongs to: the walk and the interpreter print no
-unreachable/dead list over a graph missing that edge. Two shapes still do not
+unreachable/dead list over a graph missing that edge. Save does not write a
+refused statement (it is not in the model); it writes `// Not saved: a statement
+refused at load, not in the model: <the statement> (<code>)` in the body that
+held it. Two shapes still do not
 parse: the expression spellings
 `accept when <Boolean expression>` and `accept at <time expression>`, and the
 effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
 state action typed by an action definition with a body is not run and not walked,
 with the reason stated; a bare `send X via p;` written inside an entry, do or
-exit action body is mapped, and the single-machine run and walk do not model its
-event (TODO.md).
+exit action body is mapped, and the walk does not deliver its event. The walk
+already offers every event of the machine's alphabet from an open environment at
+every step, so a run in which the machine receives its own sent event is among the
+runs walked and the absence rows stay sound; `reach` says so on the machine's
+`sends:` line, and delivery to another part is `check-behaviour --interfaces`.
 
 A transition that **crosses** that boundary — written in the outer machine and
 leading into one of the nested definition's states or to the definition itself,
@@ -5086,12 +5092,17 @@ refused or undecided with a reason; the interface-protocol coverage row is
 refused, and a result involving an unread form must not be used as evidence of
 compatibility.
 
-**Flow definitions.** `flow def` structure is not checked as a connection
-definition. In particular, the required two ends of a non-abstract flow
-definition (§7.16.2), agreement between a flow usage's ends and its definition,
-and the definition's payload are not read. A clean load, ICD output, or flow
-usage typed by a flow definition does not establish those properties; the
-flow-definition coverage row is refused.
+**Flow definitions.** `validation/flow-definition-conformance` (warning) checks
+a `flow def` against §7.16.2: no more than two ends, and exactly two unless it is
+`abstract`, counting the ends it inherits. A flow usage typed by a binary flow
+definition must relate, at its source and its target, occurrences that specialise
+the definition's first and second end (`flow f : FuelFlow from tank.fuelOut to
+engine.fuelIn;` for `end tank : FuelTank; end eng : Engine;`). The payload the
+definition constrains (`ref item :>> payload : Fuel;`, which binds to the
+library's payload) must not be disjoint from the usage's own `of T` or from the
+features it flows from and to. An untyped end, occurrence or payload is
+unconstrained. An end the check cannot locate through a feature of the flow's own
+scope is reported by `validation/flow-definition-unread` (info) and is not judged.
 
 **Allocation forms.** The declared `allocation def` and typed `allocation`
 usage forms (§7.15.2) are unsupported and produce
@@ -5301,11 +5312,12 @@ profile; in short:
   error, exit 1). A kind enters only where a reading is kind-specific (port
   conformance for a port point's connectors, a state machine for a state
   variant), and `variation-variant-kind` is the only kind rule (§7.6.7; §7.6.1
-  "Variation can apply to any kind of definition or usage"). Variation of an
-  interface/connection usage is not claimed (those probe models are degraded by
-  connector-endpoint validation), and a `variation enum` usage is read although
-  §7.6.1 excludes enumerations — the `VAR:variation-keyword-fences` gap,
-  recorded in `TODO.md`.
+  "Variation can apply to any kind of definition or usage"). A `variation
+  interface` or `variation connection` point carries no ends of its own, so
+  `connector-endpoints` does not ask it for two; each of its variants is a
+  connector the connection rules judge. A `variation enum` usage is warned
+  (`validation/variation-enum-keyword`: §7.6.1 applies variation to anything
+  except enumeration), and the analysis still reads it, as the warning says.
 - **Optional or not.** No multiplicity, `[1]` or `[1..1]` means exactly one
   variant; `[0..1]` means at most one, and the enumeration gains the option of
   no variant (`point e [0..1]`). The multiplicity read is the point's own
@@ -5436,6 +5448,12 @@ any of these at the language level:
   an interface usage typed by a plain connection definition, or a flow usage
   typed by an item definition (§7.13.2, §7.14.2, §7.16.2: "must only be defined
   by" connection, interface and flow definitions). A warning.
+- **`flow-definition-conformance`.** A flow definition with more than two ends,
+  or a non-abstract one without exactly two (§7.16.2); a flow usage relating, at
+  its source or target, an occurrence that does not specialise the definition
+  end of that position; a payload the definition constrains that is disjoint
+  from what the usage carries. A warning; `flow-definition-unread` (info) names
+  an end the check could not locate. See **Flow definitions** above.
 - **`interface-end-not-port`.** An interface definition end typed by a part or
   item definition, or an interface usage joining parts (§7.14.2: all the end
   features of an interface must be port usages). A keyword-less end typed by a
@@ -5448,8 +5466,11 @@ any of these at the language level:
   over a part definition, `constraint q : Eng`, `requirement r : Eng`,
   `case k : Eng` or `view v : Eng`: a usage is defined only by definitions of
   its own kind (§7.9.2, §7.10.2, §7.11.1 a part also by item definitions,
-  §7.17.2, §7.18, §7.19–§7.23). Library and KerML types are allowed; ports are
-  `port-typing`.
+  §7.17.2, §7.18, §7.19–§7.23). `occurrence o : Weight` over an attribute
+  definition is reported (§7.9.2: occurrence definitions only), and an
+  enumeration usage is defined by a single enumeration definition (§7.8.1), so
+  `enum e : Box` and `enum e : Color, Size` are reported. Library and KerML
+  types are allowed; ports are `port-typing`.
 - **`unique-value-repeated`.** `attribute ys : Real [2] = (1.0, 1.0)` repeats a
   value on a unique feature (§7.6.3: no two values of a unique feature may be
   the same); add `nonunique` if the repeat is meant. A redefinition inherits a
@@ -5533,6 +5554,12 @@ any of these at the language level:
   and `snapshot s;` forms are read as occurrence usages; root-level markers,
   definition markers and markers on another usage kind are reported. A usage
   marked both ways is reported as well.
+- **`referential-features`.** A part, item, occurrence, connection, action or
+  state usage written composite (not `ref`, `end` or directed) inside an
+  attribute definition or usage (§8.3.7: all features of an attribute are
+  non-composite), or inside a port definition or usage other than a nested port
+  (§7.12.2: they must be referential). Write it `ref`, give a port feature a
+  direction, or move the part out. A warning.
 - **`specialization-kind-incompatible`.** `item def C :> V` over `attribute def V`
   and `part def B :> Q` over `port def Q` cross lines of the metaclass hierarchy
   (§7.7.2); an `enum def` may not specialise another `enum def` (§7.8.2). A
@@ -5960,7 +5987,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:648-665`, `1481-1511` (the two rules that ask),
+`src/validation/rules.ts:652-669`, `1507-1537` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

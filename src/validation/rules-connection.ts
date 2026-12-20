@@ -48,6 +48,7 @@ import {
   effectiveDirection,
   endMismatches,
   payloadDefinition,
+  definitionEndsFor,
   portConjugated,
   portMismatches,
   mismatchFeatureText,
@@ -555,3 +556,172 @@ function resolveFrom(model: Model, scope: ElementId | null, name: string): Eleme
   }
   return resolveName(model, null, name);
 }
+
+const FLOW_USAGE_KINDS = new Set(['Flow', 'FlowUsage', 'SuccessionFlowUsage']);
+
+/** The flow definitions a flow usage is typed by: its typing edges, and for a `Flow` relationship the names it was written with. */
+function flowDefinitionsOf(model: Model, el: ElementRecord): ElementRecord[] {
+  const typed = declaredDefinitions(model, el.id).filter((d) => d.eClass === 'FlowDefinition');
+  if (typeof el.attrs.definedBy === 'string') {
+    for (const nm of el.attrs.definedBy.split(', ')) {
+      const hit = resolveFrom(model, el.ownerId, nm);
+      if (hit?.eClass === 'FlowDefinition' && !typed.some((t) => t.id === hit.id)) typed.push(hit);
+    }
+  }
+  return typed;
+}
+
+/** Does some definition of `actual` equal or specialise some definition of `required`? */
+function specialisesAny(model: Model, actual: readonly ElementRecord[], required: readonly ElementRecord[]): boolean {
+  return actual.some((a) => required.some((r) => a.id === r.id || generalizationsOf(model, a.id).some((g) => g.id === r.id)));
+}
+
+/** The payload feature a flow definition (or what it specialises) redefines: `ref item :>> payload : Fuel;` (§7.16.2). */
+function definitionPayloadOf(model: Model, defId: ElementId): ElementRecord | undefined {
+  const seen = new Set<ElementId>();
+  const queue: ElementId[] = [defId];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const d = model.get(id);
+    if (d === undefined || d.attrs.isLibrary === true) continue;
+    for (const c of model.children(id)) {
+      const redefinesPayload =
+        (Array.isArray(c.attrs.redefines) && c.attrs.redefines.includes('payload')) ||
+        model.relationshipsFrom(c.id).some((r) => r.eClass === 'Redefinition' && (r.target ?? []).some((t) => {
+          const tgt = model.get(t);
+          return tgt?.attrs.isLibrary === true && tgt.declaredName === 'payload';
+        }));
+      if (redefinesPayload) return c;
+    }
+    for (const g of generalizationsOf(model, id)) queue.push(g.id);
+  }
+  return undefined;
+}
+
+/**
+ * The occurrence a flow end is written on: for `from t.f` the feature `t` of the flow's own scope, whose output `f`
+ * carries the payload (SysML v2 §7.16.2, the flow end is the first feature of the chain); for `from x` the feature `x`
+ * itself. Undefined when the walk up from the related feature never meets the flow's owner.
+ */
+function flowEndOccurrence(model: Model, flow: ElementRecord, featureId: ElementId): ElementRecord | undefined {
+  const seen = new Set<ElementId>();
+  let cur = model.get(featureId);
+  while (cur !== undefined && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    if (cur.ownerId === flow.ownerId) return cur;
+    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * `flow-definition-conformance` — SysML v2 §7.16.2 and the FlowDefinition constraint `validateFlowDefinitionFlowEnds`:
+ *
+ * - a flow definition may not have more than two end features, and a non-abstract one has exactly two ("A non-abstract
+ *   flow definition is always binary, having exactly two end features. An abstract flow definition may have less than
+ *   two end features"), counting the ends it inherits;
+ * - a flow usage typed by a binary flow definition relates, at its source and its target, an occurrence that conforms to
+ *   the definition's first and second end (KerML §7.4.6.1: a connector end redefines the end of its association);
+ * - the payload a flow definition constrains (`ref item :>> payload : Fuel;`) agrees with what the usage carries — its
+ *   own `of T`, and the features it flows from and to: a finding where neither specialises the other.
+ *
+ * An untyped end, an untyped related occurrence or an untyped payload is unconstrained and gives no finding. A related
+ * occurrence this rule cannot locate is reported by `flow-definition-unread`, never skipped. Warning.
+ */
+export const flowDefinitionConformance: ValidationRule = {
+  id: 'flow-definition-conformance',
+  description: 'A flow definition has the wrong number of ends, or a flow usage does not conform to the ends or payload of its flow definition.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const mk = (message: string, elementId: ElementId): Diagnostic => ({
+      id: `flow-definition-conformance#${n++}`,
+      ruleId: 'flow-definition-conformance',
+      severity: 'warning',
+      message,
+      elementId,
+    });
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
+      if (el.eClass === 'FlowDefinition') {
+        const ends = definitionEndsFor(model, el.id);
+        if (ends.length > 2) {
+          out.push(mk(`Flow definition "${qualifiedLabel(model, el)}" has ${ends.length} end features; a flow definition may not have more than two (SysML v2 §7.16.2, validateFlowDefinitionFlowEnds).`, el.id));
+        } else if (ends.length !== 2 && el.attrs.isAbstract !== true) {
+          out.push(mk(`Flow definition "${qualifiedLabel(model, el)}" has ${ends.length} end feature(s); a non-abstract flow definition is always binary, with exactly two ends (SysML v2 §7.16.2). Declare two ends, or make it abstract.`, el.id));
+        }
+        continue;
+      }
+      if (!FLOW_USAGE_KINDS.has(el.eClass)) continue;
+      const name = qualifiedLabel(model, el);
+      for (const def of flowDefinitionsOf(model, el)) {
+        const ends = definitionEndsFor(model, def.id);
+        const related = [['source', el.source?.[0]], ['target', el.target?.[0]]] as const;
+        if (ends.length === 2) {
+          related.forEach(([role, featureId], i) => {
+            if (featureId === undefined) return;
+            const occ = flowEndOccurrence(model, el, featureId);
+            if (occ === undefined) return; // reported by flow-definition-unread
+            const required = declaredDefinitions(model, ends[i]!.id);
+            const actual = declaredDefinitions(model, occ.id);
+            if (required.length === 0 || actual.length === 0 || specialisesAny(model, actual, required)) return;
+            out.push(mk(`Flow "${name}" relates ${qualifiedLabel(model, occ)} : ${defNames(actual)} at its ${role}, but the ${role} end \`${ends[i]!.declaredName ?? '«end»'} : ${defNames(required)}\` of its flow definition ${def.declaredName ?? '«def»'} requires ${defNames(required)}, which ${defNames(actual)} does not specialise (SysML v2 §7.16.2, KerML §7.4.6).`, el.id));
+          });
+        }
+        const dp = definitionPayloadOf(model, def.id);
+        const dpDefs = dp ? declaredDefinitions(model, dp.id) : [];
+        if (dpDefs.length === 0) continue;
+        const own = payloadOf(el);
+        const ownDef = own ? payloadDefinition(model, el.id, own) : undefined;
+        const disjoint = (defs: readonly ElementRecord[]) =>
+          defs.length > 0 && !specialisesAny(model, defs, dpDefs) && !specialisesAny(model, dpDefs, defs);
+        if (ownDef && disjoint([ownDef])) {
+          out.push(mk(`Flow "${name}" carries ${ownDef.declaredName ?? own} but its flow definition ${def.declaredName ?? '«def»'} constrains the payload to ${defNames(dpDefs)}, and neither specialises the other (SysML v2 §7.16.2).`, el.id));
+        }
+        for (const [role, featureId] of related) {
+          if (featureId === undefined) continue;
+          const defs = declaredDefinitions(model, featureId);
+          if (!disjoint(defs)) continue;
+          out.push(mk(`Flow "${name}" ${role === 'source' ? 'takes' : 'delivers'} its payload ${role === 'source' ? 'from' : 'to'} ${qualifiedLabel(model, model.get(featureId)!)} : ${defNames(defs)}, but its flow definition ${def.declaredName ?? '«def»'} constrains the payload to ${defNames(dpDefs)}, and neither specialises the other (SysML v2 §7.16.2).`, el.id));
+        }
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `flow-definition-unread` — the flow-definition shapes `flow-definition-conformance` does not decide, each said rather
+ * than passed: a flow usage typed by a binary flow definition whose related occurrence is not a feature of the flow's
+ * own scope (an end reached through an inherited or out-of-scope chain), so its end conformance is not judged. Info.
+ */
+export const flowDefinitionUnread: ValidationRule = {
+  id: 'flow-definition-unread',
+  description: 'A flow usage end whose conformance to its flow definition is not judged, with the reason.',
+  severity: 'info',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || !FLOW_USAGE_KINDS.has(el.eClass)) continue;
+      for (const def of flowDefinitionsOf(model, el)) {
+        if (definitionEndsFor(model, def.id).length !== 2) continue;
+        for (const [role, featureId] of [['source', el.source?.[0]], ['target', el.target?.[0]]] as const) {
+          if (featureId === undefined || flowEndOccurrence(model, el, featureId) !== undefined) continue;
+          const f = model.get(featureId);
+          out.push({
+            id: `flow-definition-unread#${n++}`,
+            ruleId: 'flow-definition-unread',
+            severity: 'info',
+            message: `Flow "${qualifiedLabel(model, el)}": the ${role} ${f ? qualifiedLabel(model, f) : featureId} is not reached through a feature of the flow's own scope, so its conformance to the ${role} end of ${def.declaredName ?? '«def»'} is not judged (SysML v2 §7.16.2).`,
+            elementId: el.id,
+          });
+        }
+      }
+    }
+    return out;
+  },
+};

@@ -1,5 +1,14 @@
 # Model checking for Sysprose — the eight candidates, the rider, and the order they ship in
 
+> **Status note (2026-12-20): correction 22 is superseded.** This plan was written when `accept after(n)` did not
+> parse, so the plan calls a timed transition API-only and builds every dwell fixture through `ModelFactory`. That is
+> no longer the notation's state: the §7.18.3 time trigger `accept after <duration>` (`accept after 5`,
+> `accept after 5[min]`) now parses, maps and is walked as a dwell the explorer offers as a named event, and every
+> report of such a machine carries the `timing` line (coverage row `SM:time-trigger-after`, `test/unit/text.time-trigger.test.ts`).
+> `accept at` and `accept when` are refused whole (`mapper/accept-trigger-kind-unread`, row `SM:time-trigger-at-when`).
+> The sentences below that call a timed transition API-only, a parse error or a census of 0 by construction are a
+> record of the plan as written, not of the tool; the polarity argument and clause (b) of the exactness gate are unchanged.
+
 ## Summary
 
 You get the behaviour lane's missing half. Today `reach` answers Stanley & Laski's condition (1) — which states are unreachable — and nothing in the tool answers condition (2): once the system enters degraded, failsafe or maintenance, can it get back out? Today the only expressible spelling of "the design shall be *able* to enter `failsafe`" is `absence (state failsafe)`, which exits **1** with `verification/refuted` on the design that satisfies the intent and exits **0** on the design that violates it — both polarities inverted, both measured on `examples/uav-isr.sysml`. This plan closes both, and it does so on top of one ten-line engine change: `exploreMachine` already computes the successor relation and throws it away one line later.

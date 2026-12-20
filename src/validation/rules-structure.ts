@@ -1527,3 +1527,51 @@ export const timesliceSnapshotPlacement: ValidationRule = {
     return out;
   },
 };
+
+const COMPOSITE_BY_DEFAULT = new Set(['OccurrenceUsage', 'ItemUsage', 'PartUsage', 'ConnectionUsage', 'InterfaceUsage', 'ActionUsage', 'StateUsage']);
+
+/**
+ * `referential-features` — features that the spec requires to be referential (non-composite), written composite:
+ *
+ * - SysML v2 §8.3.7.2 validateAttributeDefinitionFeatures, §8.3.7.3 validateAttributeUsageFeatures: "All features of an
+ *   AttributeDefinition [AttributeUsage] must be non-composite" — an attribute has no independent identity other than
+ *   its value, so it owns no parts, items or occurrences;
+ * - §7.12.2: "All the features of a port definition or port usage, other than any nested port usages, must be
+ *   referential (non-composite)".
+ *
+ * Read: a usage of one of the structural and behavioural kinds that are composite unless written otherwise
+ * (occurrence, item, part, connection, interface, action, state), owned directly by an attribute or port definition or
+ * usage, and not written `ref`, not an `end` and not directed (§8.3 Usage: "A Usage that is directed, an end feature or has no
+ * featuringTypes must be referential"). A port usage
+ * is referential wherever its owner is not a port (validatePortUsageIsReference), and an attribute is always
+ * referential, so neither is judged; calculation, constraint and requirement usages are expressions this rule does not
+ * read. Warning.
+ */
+export const referentialFeatures: ValidationRule = {
+  id: 'referential-features',
+  description: 'A composite feature is written in an attribute or port definition or usage, whose features must be referential.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || !COMPOSITE_BY_DEFAULT.has(el.eClass)) continue;
+      if (el.attrs.isRef === true || el.attrs.isEnd === true || typeof el.attrs.direction === 'string') continue;
+      const owner = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+      if (owner === undefined || owner.attrs.isLibrary === true) continue;
+      const attributeOwner = isKindOf(owner.eClass, 'AttributeDefinition') || isKindOf(owner.eClass, 'AttributeUsage');
+      const portOwner = owner.eClass === 'PortDefinition' || owner.eClass === 'PortUsage';
+      if (!attributeOwner && !portOwner) continue;
+      const clause = attributeOwner
+        ? 'all features of an attribute definition or usage must be non-composite (SysML v2 §8.3.7, validateAttributeDefinitionFeatures / validateAttributeUsageFeatures)'
+        : 'all the features of a port definition or port usage, other than nested port usages, must be referential (SysML v2 §7.12.2)';
+      out.push({
+        id: `referential-features#${out.length}`,
+        ruleId: 'referential-features',
+        severity: 'warning',
+        message: `${qualifiedLabel(model, el)} is a composite ${el.eClass} owned by ${qualifiedLabel(model, owner)}; ${clause}. Write it \`ref\`, or move it out.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};

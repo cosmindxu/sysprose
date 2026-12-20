@@ -100,8 +100,16 @@ function addSpecialization(model: Model, id: ElementId, targetId: ElementId, nam
  * `:>>` as a name until the library is merged. Empty for any other owner, and for a type of the user's own, which the
  * parse already read.
  */
+const FLOW_OWNERS = new Set(['FlowDefinition', 'FlowUsage', 'Flow', 'SuccessionFlowUsage']);
+
 function libraryAnnotationHomes(model: Model, cell: ElementRecord): Set<ElementId> {
   const owner = cell.ownerId !== null ? model.get(cell.ownerId) : undefined;
+  // A flow definition or usage redefines the payload of its library base (SysML v2 §7.16.2: "The payload of a flow
+  // definition can be constrained by redefining the payload feature of the flow", `ref item :>> payload : Fuel;`).
+  // Only the library bases its implicit specialization reaches are homes, so a user feature is never bound this way.
+  if (owner !== undefined && owner.attrs.isLibrary !== true && FLOW_OWNERS.has(owner.eClass)) {
+    return new Set(generalizationsWithImplicit(model, owner.id).filter((g) => g.attrs.isLibrary === true).map((g) => g.id));
+  }
   if (owner?.eClass !== 'MetadataUsage' || owner.attrs.annotation !== true || typeof owner.attrs.type !== 'string') return new Set();
   const def = resolveDeclaredTypeName(model, owner.attrs.type, owner.ownerId, owner.id);
   if (def?.eClass !== 'MetadataDefinition' || def.attrs.isLibrary !== true) return new Set();
@@ -278,8 +286,10 @@ export function resolveTypeReferences(model: Model): number {
       const redefines = el.attrs.redefines;
       if (Array.isArray(redefines)) {
         const homes = libraryAnnotationHomes(model, el);
+        const flowOwned = homes.size > 0 && FLOW_OWNERS.has(model.get(el.ownerId ?? '')?.eClass ?? '');
         for (const name of homes.size > 0 ? redefines : []) {
           if (typeof name !== 'string' || name.trim() === '') continue;
+          if (flowOwned && name !== 'payload') continue; // a flow's only library redefinition read here is its payload
           const target = resolveRedefinedFeature(model, name, el.id, el.ownerId);
           if (target && target.ownerId !== null && homes.has(target.ownerId)) {
             pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, redefines: name });

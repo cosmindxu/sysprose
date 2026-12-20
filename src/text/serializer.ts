@@ -847,6 +847,15 @@ function renderWithBody(
     if (s !== '') lines.push(s);
   }
 
+  // A statement the mapper refused (`accept at …`, `accept when …`, a `do send …` effect) is not in the model, so it is
+  // not written; Save says so in the body that held it, with the statement and its code, instead of dropping it unmarked.
+  const refused = el.attrs.refusedSteps;
+  if (Array.isArray(refused)) {
+    for (const step of refused) {
+      lines.push(`${INDENT.repeat(indent + 1)}${NOT_SAVED_MARK}a statement refused at load, not in the model: ${String(step).replace(/\s+/g, ' ')}`);
+    }
+  }
+
   // Constraint/calculation expression body — emitted LAST because the grammar
   // Body is `'{' members* expr? '}'` (a trailing expression must follow the
   // members, else the reparse fails). Emitted even when members are present.

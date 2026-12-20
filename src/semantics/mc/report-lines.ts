@@ -69,6 +69,7 @@ export type ReportLineKind =
   | 'counts'
   | 'not-explored'
   | 'start-note'
+  | 'send-note'
   | 'undecided'
   | 'unreachable'
   | 'dead'
@@ -203,6 +204,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
     ),
   ];
   if (m.startNote !== undefined) out.push(line('start-note', `    start: ${m.startNote}`, { elementId: id }));
+  if (m.sendNote !== undefined) out.push(line('send-note', `    sends: ${m.sendNote}`, { elementId: id }));
   for (const u of m.unsupported) {
     out.push(
       line('not-explored', `    not explored: ${u.construct} — ${u.detail}`, {

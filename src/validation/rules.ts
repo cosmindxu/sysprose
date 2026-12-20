@@ -69,6 +69,7 @@ import {
   connectorEndMultiplicity,
   individualConformance,
   timesliceSnapshotPlacement,
+  referentialFeatures,
   crossSubsettingCrossedFeature,
   disjointSumExceeds,
   enumValueNotMember,
@@ -78,7 +79,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
-import { connectionCompatibility, connectorTypingKind, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
+import { connectionCompatibility, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
 // The one import this layer makes of `src/api`, and it is deliberate rather
@@ -622,6 +623,9 @@ const connectorEndpoints: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
       if (!CONNECTOR_KINDS.has(el.eClass)) continue;
+      // A `variation connection` is the point, not a link: its variants carry the ends, and a configuration
+      // selects one of them (SysML v2 §7.6.7; each variant is checked here as a connector of its own).
+      if (el.attrs.isVariation === true) continue;
       // `connection c : L { end part hub references h; end part dev references d; }` (§8.2.2.13): the ends are
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
       const count = Math.max(endpointCount(el), relatedOwnedEnds(model, el.id));
@@ -1074,6 +1078,8 @@ const USAGE_TYPING_ALLOWED: Record<string, { by: string[]; text: string }> = {
   RequirementUsage: { by: ['RequirementDefinition'], text: 'requirement definitions (§7.21)' },
   CaseUsage: { by: ['CaseDefinition'], text: 'case definitions (§7.22)' },
   ViewUsage: { by: ['ViewDefinition'], text: 'view definitions (§7.23)' },
+  OccurrenceUsage: { by: ['OccurrenceDefinition'], text: 'occurrence definitions or KerML classes (§7.9.2)' },
+  EnumerationUsage: { by: ['EnumerationDefinition'], text: 'a single enumeration definition (§7.8.1)' },
 };
 const KIND_PHRASE: Record<string, string> = {
   AttributeUsage: 'an attribute usage',
@@ -1087,6 +1093,8 @@ const KIND_PHRASE: Record<string, string> = {
   RequirementUsage: 'a requirement usage',
   CaseUsage: 'a case usage',
   ViewUsage: 'a view usage',
+  OccurrenceUsage: 'an occurrence usage',
+  EnumerationUsage: 'an enumeration usage',
 };
 const usageTypingKind: ValidationRule = {
   id: 'usage-typing-kind',
@@ -1110,6 +1118,24 @@ const usageTypingKind: ValidationRule = {
               el.id,
             ),
           );
+        }
+      }
+      // §7.8.1: "An enumeration usage is an attribute usage that is required to have a single definition that is an
+      // enumeration definition" (EnumerationUsage::enumerationDefinition [1..1], §8.3.8). Two enumeration definitions
+      // are two; an enumerated value (owned by an enumeration definition or by an enumeration usage's body) and a usage
+      // that inherits its typing through a specialization are not read here.
+      if (el.eClass === 'EnumerationUsage') {
+        const owner = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+        if (owner !== undefined && owner.eClass.startsWith('Enumeration')) continue;
+        const enumDefs = new Set(
+          model
+            .relationshipsFrom(el.id)
+            .filter((r) => r.eClass === 'FeatureTyping')
+            .flatMap((r) => r.target ?? [])
+            .filter((t) => model.get(t)?.eClass === 'EnumerationDefinition'),
+        );
+        if (enumDefs.size > 1) {
+          out.push(mk(`«EnumerationUsage» ${label(model, el)} is defined by ${enumDefs.size} enumeration definitions; an enumeration usage has a single definition that is an enumeration definition (§7.8.1).`, el.id));
         }
       }
     }
@@ -2195,6 +2221,20 @@ const variationEnumKeyword = variationBuilder(
         : el.eClass === 'EnumerationUsage' && el.attrs.isVariant === true && el.ownerId !== null && model.get(el.ownerId)?.eClass === 'EnumerationDefinition'
           ? (['variant'] as const)
           : [];
+    // §7.6.1: "Variation can apply to any kind of definition or usage in the model (except for enumeration, see 7.8)".
+    // An enumeration usage written `variation` is outside that, although the variability analysis still reads it.
+    if (el.eClass === 'EnumerationUsage' && el.attrs.isVariation === true) {
+      out.push(
+        mk(
+          `${label(model, el)} is an enumeration usage written with \`variation\` — SysML v2 §7.6.1: "Variation can ` +
+            'apply to any kind of definition or usage in the model (except for enumeration, see 7.8)"; the enumeration ' +
+            'definition that types it is already the variation, and its enumerated values are the variants. The ' +
+            'variability analysis still reads the point, so its family is a reading of a declaration the spec excludes.',
+          el.id,
+        ),
+      );
+      return;
+    }
     if (bad.length === 0) return;
     out.push(
       mk(
@@ -2320,6 +2360,8 @@ export const RULES: ValidationRule[] = [
   portTyping,
   connectorTypingKind,
   interfaceEndNotPort,
+  flowDefinitionConformance,
+  flowDefinitionUnread,
   successionNonOccurrence,
   usageTypingKind,
   uniqueValueRepeated,
@@ -2342,6 +2384,7 @@ export const RULES: ValidationRule[] = [
   guardNotBoolean,
   individualConformance,
   timesliceSnapshotPlacement,
+  referentialFeatures,
 ];
 
 /** Rule lookup by id. */

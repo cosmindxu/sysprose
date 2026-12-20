@@ -857,8 +857,15 @@ class Mapper {
    * itself lands in F4, so at F3 the marker is written only (SysML v2 §7.18.3: a refused transition is absent, so the
    * graph is not the one written); the serializer names the attributes it emits, so the saved text does not move.
    */
-  private markRefusedStep(ownerId: ElementId | null, code: string): void {
-    if (ownerId !== null) this.model.setAttrs(ownerId, { stateFormRefused: code });
+  private markRefusedStep(ownerId: ElementId | null, code: string, node?: AstNode): void {
+    if (ownerId === null) return;
+    // The refused statement's own text, kept on the owner so Save can say what it leaves out (`// Not saved:`) rather
+    // than drop the statement unmarked: it is not mapped, so no element would otherwise remember it.
+    const text = node?.$cstNode?.text.replace(/\s+/g, ' ').trim();
+    const prior = this.model.get(ownerId)?.attrs.refusedSteps;
+    const steps = Array.isArray(prior) ? prior.map(String) : [];
+    if (text !== undefined && text !== '') steps.push(`${text} (${code})`);
+    this.model.setAttrs(ownerId, { stateFormRefused: code, ...(steps.length > 0 ? { refusedSteps: steps } : {}) });
   }
 
   /** Refuse an accepter written with a payload name and a duration (`mapper/accept-delay-unread`). */
@@ -2483,7 +2490,7 @@ class Mapper {
           : `\`if ${exprText(node.cond)} then ${node.thenTarget}\` outside a state body`,
       );
       if (this.isStateOwner(ownerId)) {
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
       }
       return;
@@ -2533,7 +2540,7 @@ class Mapper {
       const timed = node.name === 'after' && node.delay !== undefined && !node.via;
       if (node.isSend) {
         this.refuseStateForm(node, `${what} with an effect \`do send …\`, a send action as an effect`);
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
@@ -2542,14 +2549,14 @@ class Mapper {
       const kind = this.plainTriggerKind(node);
       if (kind !== undefined) {
         this.refuseTriggerKind(node, kind);
-        this.markRefusedStep(ownerId, 'mapper/accept-trigger-kind-unread');
+        this.markRefusedStep(ownerId, 'mapper/accept-trigger-kind-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
       if (src === undefined || then === undefined || extras || node.name === undefined || (node.delay !== undefined && !timed)) {
         const why = src === undefined ? 'with no state before it to leave' : then === undefined ? 'with no `then` target' : 'with a part this tool does not read';
         this.refuseStateForm(node, `${what} ${why}`);
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
@@ -2836,21 +2843,21 @@ class Mapper {
       // `accept E [g]` (UML's guard): SysML v2 writes a guard `if g` (§7.18.3) and reads `[g]` after the payload as its
       // multiplicity (§7.17.8). Reading it as either would change what the transition means, so it is refused with the hint.
       this.refuseStateForm(node, `the guard written \`[…]\` (in SysML v2 a guard is \`if …\`; \`[…]\` after the payload is its multiplicity)`);
-      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
       return;
     }
     if (sendEffect) {
       // `do send new T() via p` as an effect (OnOff4): a send action is not interpreted, so the transition is refused
       // whole rather than kept without its effect.
       this.refuseStateForm(node, `the transition's effect \`do send …\`, a send action as an effect`);
-      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
       return;
     }
     if (refusedAccept) {
       // I1 — a refused accepter is refused WHOLE: returning before the TransitionUsage is created is what stops the
       // walk reading `accept at …` / `accept when …` as an untriggered completion edge. The marker on the owner records
       // the edge the machine's graph is missing; both engines read it at the F4 pre-run gate (SysML v2 §7.18.3).
-      this.markRefusedStep(ownerId, refusedAcceptCode!);
+      this.markRefusedStep(ownerId, refusedAcceptCode!, node);
       return;
     }
     const srcRef = node.source;

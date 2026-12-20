@@ -4001,6 +4001,7 @@ describe('what a line says about itself', () => {
           counts: [[id, null]],
           'not-explored': m.unsupported.map((): [string, null] => [id, null]),
           'start-note': m.startNote === undefined ? [] : [[id, null]],
+          'send-note': m.sendNote === undefined ? [] : [[id, null]],
           undecided: m.undeterminedGuards.map((g): [string, string] => [g.transition.id, GUARD_UNDETERMINED_CODE]),
           unreachable: m.states.unreachable.map((s): [string, string] => [s.id, UNREACHABLE_STATE_CODE]),
           dead: m.transitions.dead.map((t): [string, string] => [t.id, DEAD_TRANSITION_CODE]),
@@ -4038,7 +4039,7 @@ describe('what a line says about itself', () => {
     // one (no shipped fixture parses to it; the test after this one builds it),
     // so none of the rows above is vacuous.
     expect(
-      [...seen].filter((k) => k !== 'not-explored').sort(),
+      [...seen].filter((k) => k !== 'not-explored' && k !== 'send-note').sort(),
       'a kind has no case in the corpus',
     ).toEqual(
       [
@@ -4542,5 +4543,27 @@ describe('reach says when a machine names no initial state (SysML v2 §7.18.2)',
   it('an entry succession: no note', async () => {
     const m = await noteOf('state def M { entry; then a; state a; state b; transition t first a accept Go then b; }');
     expect(m.startNote).toBeUndefined();
+  }, 90_000);
+});
+
+describe('reach says that a send in a state action is not delivered by the walk (SysML v2 §7.17.7, §7.18.2)', () => {
+  const reportOf = async (body: string) => {
+    const { model } = await loadModelText(`package P {\nitem def Go;\nport def GP { inout item g : Go; }\n${body}\n}`);
+    return reachReport(model!);
+  };
+  it('an entry send: a sends note on the machine and a `send-note` line, and the absence rows stand', async () => {
+    const r = await reportOf(
+      'part def M { port p : GP; exhibit state s { entry; then idle; state idle { entry action { send Go via p; } } ' +
+        'transition idle accept Go via p then busy; state busy; } }',
+    );
+    const m = r.machines.find((x) => x.machine.name === 's')!;
+    expect(m.sendNote).toContain('1 send action(s) in state behaviour (entry of "idle")');
+    expect(m.sendNote).toContain('open environment');
+    expect(reachLines(r, { name: 'send.sysml' }).filter((l) => l.kind === 'send-note')).toHaveLength(1);
+    expect(m.states.unreachable).toEqual([]);
+  }, 90_000);
+  it('no send in a state action: no note', async () => {
+    const r = await reportOf('part def M { port p : GP; exhibit state s { entry; then idle; state idle; transition idle accept Go via p then busy; state busy; } }');
+    expect(r.machines.find((x) => x.machine.name === 's')!.sendNote).toBeUndefined();
   }, 90_000);
 });

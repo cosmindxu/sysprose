@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-20T02:57:31+01:00",
+  "generated": "2026-12-20T22:38:25+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -60,10 +60,10 @@
    "KerML kernel": "the 26 metaclass rows are the KerML 8.3 abstract-syntax metaclasses this tool stands on; where SysML v2 Part 1 \u00a77 defines the same construct, its textual clause is attached beside the KerML clause (and one row, ItemFlow, cites KerML Flow beside SysML 7.16.2). The four annotation primitives the earlier 02 \u00a72.2 extraction dropped are rows here (8.3.2.3.3\u20138.3.2.3.6). No test pins a metaclass itself, so the rows stay unmeasured (CU-4 is their probe)",
    "Textual notation": "each TXT row is read or partial from a pinned probe under scripts/todo-dashboard/probes/ (reported by probes/run.ts over the four decision surfaces); a construct that files no row, or only a structural read, says so and is partial, never read",
    "Graphical notation": "the 11 view rows cover 11 of the app's 17 views; each is rendered where an E2E spec asserts its panel (test/e2e/), and each cites a SysML v2 Part 1 Standard View Definition (9.2.20) and/or a graphical clause (8.2.3) where one exists",
-   "Variability": "one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, and refused where the profile states what it does not read \u2014 a refused row names what is read, what is not and why",
-   "Interfaces": "ports, connections, bindings, successions, interfaces, flows and allocations (7.12 to 7.16); each partial row names the shape no command reports, and TODO.md lists those silent passes",
-   "Block diagrams (structure)": "the structural constructs the validation rules read (parts, attributes, items, references, multiplicity, specialisation, subsetting, redefinition, values, enumerations, units); the three unmeasured rows loaded a legal probe clean and have no test",
-   "State machines": "states, transitions, triggers, guards, effects, parallel and composite states, exhibit and specialisation (7.18); refused shapes (`accept at`, `accept when`, `do send`) say so, and the silent shapes are listed in TODO.md",
+   "Variability": "one row per variation construct (SysML v2 Part 1 7.6.7); a row is decided where a test or a probe shows a wrong selection or a broken configuration answered, and refused where the tool itself reports what it does not read (a coded diagnostic naming the reason), never a refusal written only here",
+   "Interfaces": "ports, connections, bindings, successions, interfaces, flows and allocations (7.12 to 7.16); every row is decided or refused, and a refused row names the coded diagnostic or no-verdict line the tool prints for the shape it does not read",
+   "Block diagrams (structure)": "the structural constructs the validation rules read (parts, attributes, items, references, multiplicity, specialisation, subsetting, redefinition, values, enumerations, units, individuals, time slices); every row is decided or refused with its reason",
+   "State machines": "states, transitions, triggers, guards, effects, parallel and composite states, exhibit and specialisation (7.18); refused shapes (`accept at`, `accept when`, `do send`) are refused by a coded diagnostic and refuse the walk, and a body send the walk does not deliver is said on the machine's `sends:` line",
    "API & services": "the service groups are decided where the API conformance tests assert their contracts (CONFORMANCE \u00a73); the \"Other\" group's POST /transform and /validate are not shipped here and have no clause in the API and Services specification, so it stays unmeasured; the OSLC PSM has its own suite (CONFORMANCE \u00a74, test/conformance/oslc-conformance.test.ts)"
   },
   "gaps": [
@@ -2337,9 +2337,9 @@
    "kind": "VAR",
    "name": "Variation points of kinds other than part",
    "source": "SysML v2 Part 1 7.6.7; SysML v2 Part 1 7.6.1",
-   "note": "the analysis has no kind gate: the ten measured usage kinds \u2014 part, attribute, item, port, action, state, requirement, calc, constraint, use case \u2014 written `variation` are enumerated, their selection constraints are read, and a wrong selection is answered (`verification/variability-constraint-violated`, error, exit 1; test 'the point kind does not gate the reading: ten kinds answer a violated selection'; probes cov-var-item.sysml, cov-var-port.sysml); a kind enters only where a reading is kind-specific (port conformance for a port point's connectors, a state machine for a state variant) and `variation-variant-kind` is the only kind rule (\u00a77.6.7; \u00a77.6.1 'Variation can apply to any kind of definition or usage'); variation of an interface/connection usage is not claimed (those probe models are degraded by connector-endpoint validation), and `variation enum` is read although \u00a77.6.1 excludes enumerations \u2014 the VAR:variation-keyword-fences gap, TODO.md.",
+   "note": "the analysis has no kind gate: the ten measured usage kinds \u2014 part, attribute, item, port, action, state, requirement, calc, constraint, use case \u2014 written `variation` are enumerated, their selection constraints are read, and a wrong selection is answered (`verification/variability-constraint-violated`, error, exit 1; test 'the point kind does not gate the reading: ten kinds answer a violated selection'; probes cov-var-item.sysml, cov-var-port.sysml); a kind enters only where a reading is kind-specific (port conformance for a port point's connectors, a state machine for a state variant) and `variation-variant-kind` is the only kind rule (\u00a77.6.7; \u00a77.6.1 'Variation can apply to any kind of definition or usage'); a variation interface/connection point carries no ends of its own and is no longer a `connector-endpoints` error; each variant is a connector judged by the connection rules (`interface-end-conformance`, `connection-compatibility`; test 'a `variation interface` point carries no ends of its own: no connector-endpoints error, its variants are judged'; probe cov-var-interface.sysml), and a `variation enum` usage is warned (`variation-enum-keyword`, \u00a77.6.1 excludes enumeration; test 'a `variation enum` usage is flagged'; probe cov-var-enum-usage.sysml) while the analysis still reads it, which the warning says.",
    "state": "decided",
-   "evidence": "decided (test/unit/semantics.variability.test.ts 'the point kind does not gate the reading: ten kinds answer a violated selection'; probes scripts/todo-dashboard/probes/cov-var-item.sysml and scripts/todo-dashboard/probes/cov-var-port.sysml)",
+   "evidence": "decided (test/unit/semantics.variability.test.ts 'the point kind does not gate the reading: ten kinds answer a violated selection'; test/unit/validation.variability.test.ts 'a `variation interface` point carries no ends of its own'; probes scripts/todo-dashboard/probes/cov-var-item.sysml, scripts/todo-dashboard/probes/cov-var-port.sysml, scripts/todo-dashboard/probes/cov-var-interface.sysml and scripts/todo-dashboard/probes/cov-var-enum-usage.sysml)",
    "weight": 0,
    "clause_ids": [
     "VAR:variation-point-kinds#1",
@@ -2363,12 +2363,24 @@
      "href": "../../test/unit/semantics.variability.test.ts"
     },
     {
+     "path": "test/unit/validation.variability.test.ts",
+     "href": "../../test/unit/validation.variability.test.ts"
+    },
+    {
      "path": "scripts/todo-dashboard/probes/cov-var-item.sysml",
      "href": "probes/cov-var-item.sysml"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-var-port.sysml",
      "href": "probes/cov-var-port.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-interface.sysml",
+     "href": "probes/cov-var-interface.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-var-enum-usage.sysml",
+     "href": "probes/cov-var-enum-usage.sysml"
     }
    ],
    "weight_used": 1,
@@ -2898,9 +2910,9 @@
    "kind": "IF",
    "name": "Flow definition and usage typed by it",
    "source": "SysML v2 Part 1 7.16.2",
-   "note": "Flow-definition structure is not read: non-abstract definitions are required to have exactly two ends (\u00a77.16.2), usage ends are not compared with definition ends, and definition payload is unreachable through this tool's ConnectionDefinition mapping. No flow-definition conformance claim is made.",
-   "state": "refused",
-   "evidence": "refused (test/unit/validation.interfaces.test.ts 'records the unread flow-definition limits: end count, usage ends and payload'; probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (zero, one and three ends load without a diagnostic; usage ends are not checked against the definition; ICD does not list a flow definition as a connection))",
+   "note": "decided by `flow-definition-conformance` (warning): more than two ends (validateFlowDefinitionFlowEnds) or a non-abstract definition without exactly two, counting inherited ends (\u00a77.16.2); a usage typed by a binary flow definition whose source/target occurrence does not specialise the definition end of that position (KerML \u00a77.4.6); a payload the definition constrains (`ref item :>> payload : T;`, now bound to the library payload instead of an unresolved-reference warning) on a disjoint line from the usage's `of T` or its end features. An untyped end, occurrence or payload is unconstrained and gives no finding; an end the rule cannot locate in the flow's scope is said by `flow-definition-unread` (info), never skipped.",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.interfaces.test.ts 'flow-definition-conformance: end count, usage ends against definition ends, and the payload (\u00a77.16.2)'; 'flow-definition-unread: an end not reached through the flow's own scope is said, not judged'; probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (zero, one and three ends warned, abstract silent; a usage relating occurrences of the wrong end types warned at both ends; a payload the definition constrains to Water delivered to an Oil feature warned))",
    "weight": 0,
    "clause_ids": [
     "IF:flow-definition#1"
@@ -3177,7 +3189,7 @@
    "source": "SysML v2 Part 1 7.11.2",
    "note": "",
    "state": "decided",
-   "evidence": "decided (test/unit/validation.rules.test.ts 'negative: two siblings with the same name are flagged, and a name a refused clause swallowed is none'; probe scripts/todo-dashboard/probes/cov-bd-duplicate.sysml)",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'negative: two siblings with the same name are flagged, and a name a refused clause swallowed is none'; 'referential-features: composite features of an attribute or a port are flagged; ref, directed, end and nested ports are not (\u00a78.3.7, \u00a77.12.2)'; probes scripts/todo-dashboard/probes/cov-bd-duplicate.sysml and scripts/todo-dashboard/probes/cov-bd-referential.sysml (a composite part in an attribute definition and an undirected item in a port definition warned))",
    "weight": 0,
    "clause_ids": [
     "BD:part-usage-definition#1"
@@ -3197,6 +3209,10 @@
     {
      "path": "scripts/todo-dashboard/probes/cov-bd-duplicate.sysml",
      "href": "probes/cov-bd-duplicate.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-referential.sysml",
+     "href": "probes/cov-bd-referential.sysml"
     }
    ],
    "weight_used": 1,
@@ -3210,7 +3226,7 @@
    "source": "SysML v2 Part 1 7.8.2",
    "note": "",
    "state": "decided",
-   "evidence": "decided (test/unit/validation.rules.test.ts 'usage-typing-kind and unique-value-repeated (SysML v2 \u00a77.9.2, \u00a77.10.2, \u00a77.11.1, \u00a77.17.2, \u00a77.18, \u00a77.6.3)'; probe scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (4 usage-typing-kind warnings); a part may also be defined by an item definition (7.11.1))",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'usage-typing-kind and unique-value-repeated (SysML v2 \u00a77.9.2, \u00a77.10.2, \u00a77.11.1, \u00a77.17.2, \u00a77.18, \u00a77.6.3)'; 'occurrence and enumeration usages: the kind and the single enumeration definition (\u00a77.9.2, \u00a77.8.1)'; probes scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml (4 usage-typing-kind warnings) and scripts/todo-dashboard/probes/cov-bd-occ-enum-typing.sysml (an occurrence typed by an attribute definition, an enumeration typed by a part definition and one typed by two enumeration definitions); a part may also be defined by an item definition (7.11.1))",
    "weight": 0,
    "clause_ids": [
     "BD:usage-typing-kind#1"
@@ -3230,6 +3246,10 @@
     {
      "path": "scripts/todo-dashboard/probes/cov-bd-typing-kind.sysml",
      "href": "probes/cov-bd-typing-kind.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-occ-enum-typing.sysml",
+     "href": "probes/cov-bd-occ-enum-typing.sysml"
     }
    ],
    "weight_used": 1,
@@ -3934,7 +3954,7 @@
    "kind": "SM",
    "name": "Triggers `accept at` and `accept when`",
    "source": "SysML v2 Part 1 7.17.8 (as applied to a transition by 7.18.3)",
-   "note": "`at` (the \u00a77.17.8 absolute-time trigger over a TimeInstantValue) and `when` (the \u00a77.17.8 change trigger over an expression's false\u2192true ChangeSignal) are trigger kinds this tool does not read: it has no clock and no change monitor, so there is no readable equivalent trigger and the transition is refused whole and not mapped (never a trigger-less completion edge); the compound spellings `accept when n > 5` and `accept at Iso8601DateTime(\u2026)` are a parse/no-viable-alt error as well; `accept after <duration>` is read",
+   "note": "`at` (the \u00a77.17.8 absolute-time trigger over a TimeInstantValue) and `when` (the \u00a77.17.8 change trigger over an expression's false\u2192true ChangeSignal) are trigger kinds this tool does not read: it has no clock and no change monitor, so there is no readable equivalent trigger and the transition is refused whole and not mapped (never a trigger-less completion edge), and Save writes a `// Not saved:` note carrying the statement and its code in its place; the compound spellings `accept when n > 5` and `accept at Iso8601DateTime(\u2026)` are a parse/no-viable-alt error as well; `accept after <duration>` is read",
    "state": "refused",
    "evidence": "refused (test/unit/text.time-trigger.test.ts 'refuses a payload name followed by a delay: the expression would be dropped' (`accept at 10[s]` and `accept when flag`: one mapper/accept-trigger-kind-unread each, naming SysML v2 \u00a77.17.8, and no TransitionUsage is mapped; a mixed machine with one readable step is refused, not walked, so no absence row is published); probe scripts/todo-dashboard/probes/cov-sm-at-when.sysml (7:31 and 8:31 accept-trigger-kind-unread, 0 parse errors, 0 state machine(s)))",
    "weight": 0,
@@ -3969,7 +3989,7 @@
    "source": "SysML v2 Part 1 7.18.3",
    "note": "",
    "state": "decided",
-   "evidence": "decided (test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: no load diagnostic; reach reports the transitions dead and the targets unreachable))",
+   "evidence": "decided (test/unit/text.state-forms.test.ts 'the walk refuses the machine over the guarded start'; probe scripts/todo-dashboard/probes/cov-sm-nonbool-guard.sysml (guards `if 3` and `if nosuch > 1`: one `guard-not-boolean` warning each; reach treats each as undetermined and withholds the dead and unreachable lists))",
    "weight": 0,
    "clause_ids": [
     "SM:guard#1"
@@ -4000,9 +4020,9 @@
    "kind": "SM",
    "name": "Transition effect",
    "source": "SysML v2 Part 1 7.18.3",
-   "note": "`do assign`, `do action X : T` and `do X` are read; `do send new T() [via p|to p]` is refused whole (\u00a77.17.7/\u00a77.18.3: where the payload goes is not walked, and a send to the machine's own port can trigger one of its own `accept \u2026 via p` transitions); `do accept \u2026`, `do perform \u2026`, `do;` and `do effect action \u2026` are parse errors (named, not coded); a bare `send X via p;` inside an entry/do/exit action body is mapped, and the single-machine run and walk do not model its event (TODO.md)",
+   "note": "`do assign`, `do action X : T` and `do X` are read; `do send new T() [via p|to p]` is refused whole, and Save writes a `// Not saved:` note for it (\u00a77.17.7/\u00a77.18.3: where the payload goes is not walked, and a send to the machine's own port can trigger one of its own `accept \u2026 via p` transitions); `do accept \u2026`, `do perform \u2026`, `do;` and `do effect action \u2026` are parse errors (named, not coded); a bare `send X via p;` inside an entry/do/exit action body is mapped, and the walk does not deliver its event \u2014 it offers every alphabet event from an open environment, so the absence rows stay sound \u2014 and says so on the machine's `sends:` line (`MachineReach.sendNote`; test 'reach says that a send in a state action is not delivered by the walk'; probe cov-sm-body-send.sysml)",
    "state": "refused",
-   "evidence": "refused (test/unit/text.spec-7-18.test.ts 'OnOff5: the transition out of off keeps accepter, via, guard, typed effect and its `then on;` target; the one out of on (do send) is refused whole'; test/unit/text.forms-7-18-rest.test.ts 'stays refused (state-form-unread), as an entry/do/exit action and as a transition effect'; test/unit/semantics.state-effects.test.ts '`send` stays refused'; probe scripts/todo-dashboard/probes/cov-sm-send-effect.sysml (one mapper/state-form-unread on the `do send new Sig() via p` effect; no TransitionUsage mapped, and a mixed machine is refused, not walked))",
+   "evidence": "refused (test/unit/text.spec-7-18.test.ts 'OnOff5: the transition out of off keeps accepter, via, guard, typed effect and its `then on;` target; the one out of on (do send) is refused whole'; test/unit/text.forms-7-18-rest.test.ts 'stays refused (state-form-unread), as an entry/do/exit action and as a transition effect'; test/unit/semantics.state-effects.test.ts '`send` stays refused'; test/unit/semantics.mc.reach.test.ts 'reach says that a send in a state action is not delivered by the walk (SysML v2 \u00a77.17.7, \u00a77.18.2)'; probes scripts/todo-dashboard/probes/cov-sm-body-send.sysml and scripts/todo-dashboard/probes/cov-sm-send-effect.sysml (one mapper/state-form-unread on the `do send new Sig() via p` effect; no TransitionUsage mapped, and a mixed machine is refused, not walked))",
    "weight": 0,
    "clause_ids": [
     "SM:transition-effect#1"
@@ -4026,6 +4046,14 @@
     {
      "path": "test/unit/semantics.state-effects.test.ts",
      "href": "../../test/unit/semantics.state-effects.test.ts"
+    },
+    {
+     "path": "test/unit/semantics.mc.reach.test.ts",
+     "href": "../../test/unit/semantics.mc.reach.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-sm-body-send.sysml",
+     "href": "probes/cov-sm-body-send.sysml"
     },
     {
      "path": "scripts/todo-dashboard/probes/cov-sm-send-effect.sysml",
@@ -4815,10 +4843,10 @@
   "measured": 125,
   "unmeasured": 30,
   "construct_weighted": 73.7,
-  "construct_equal": 69.6,
-  "construct_covered_rows": 87,
+  "construct_equal": 70.4,
+  "construct_covered_rows": 88,
   "construct_measured_rows": 125,
-  "construct_weighted_num": 2937,
+  "construct_weighted_num": 2938,
   "construct_weighted_den": 3986,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,

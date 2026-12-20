@@ -407,6 +407,20 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A port usage is typed by a definition that is not a port definition (SysML v2 §7.12.2: a port usage is defined only by port definitions).
 - **Hint given:** Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).
 
+### `validation/flow-definition-conformance`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A flow definition has more than two end features, or a non-abstract one does not have exactly two (SysML v2 §7.16.2, validateFlowDefinitionFlowEnds, counting inherited ends); or a flow usage typed by a binary flow definition relates, at its source or target, an occurrence that does not specialise the definition end of that position; or the payload the definition constrains (`ref item :>> payload : T;`) and what the usage carries (its `of T`, the features it flows from and to) are on disjoint lines.
+- **Hint given:** Give the flow definition exactly two ends (or make it `abstract`), connect occurrences of the end types in order (`flow f : FuelFlow from tank.fuelOut to engine.fuelIn;` for `end tank : FuelTank; end eng : Engine;`), and carry the payload the definition names.
+
+### `validation/flow-definition-unread`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A flow usage typed by a binary flow definition relates a feature that is not reached through a feature of the flow's own scope (an inherited or out-of-scope chain), so its conformance to the definition end is not judged — said, not passed (SysML v2 §7.16.2).
+- **Hint given:** Write the flow end through a feature of the flow's owner (`from t.out to p.in` with `t` and `p` declared beside the flow), or accept that the end conformance is not checked.
+
 ### `validation/connector-typing-kind`
 
 - **Severity:** warning
@@ -544,7 +558,7 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** An enumeration definition is written with `abstract` or `variation`, or an enumerated value with `variant` (SysML v2 §7.8.2: an enumeration definition is always a variation and its values are its variants).
+- **Fires when:** An enumeration definition is written with `abstract` or `variation`, or an enumerated value with `variant` (SysML v2 §7.8.2: an enumeration definition is always a variation and its values are its variants); or an enumeration usage is written `variation` (SysML v2 §7.6.1: variation applies to any kind of definition or usage except enumeration).
 - **Hint given:** Remove the keyword; write `enum def Color { enum red; enum green; }`.
 
 ### `validation/variation-variant-not-specializing`
@@ -735,6 +749,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Source:** validation
 - **Fires when:** An individual declaration violates SysML v2 §8.4.5.1, or a unique occurrence usage has a written lower multiplicity above one while typed by an individual definition.
 - **Hint given:** Use `individual` only on an occurrence, type it by one individual definition, and keep a unique usage multiplicity at most one. Unresolved specialization chains are left unread.
+
+### `validation/referential-features`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An occurrence, item, part, connection, interface, action or state usage not written `ref`, `end` or directed is owned by an attribute definition or usage (SysML v2 §8.3.7: all features of an attribute must be non-composite) or by a port definition or usage (§7.12.2: every feature of a port other than a nested port must be referential).
+- **Hint given:** Write the feature `ref` (`ref part engine : Engine;`), give a port feature a direction (`out item fuel : Fuel;`), or move a part out of the attribute into the part that owns it.
 
 ### `validation/timeslice-snapshot-placement`
 
@@ -1398,4 +1419,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*186 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*189 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

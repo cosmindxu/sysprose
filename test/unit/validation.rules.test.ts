@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 64 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(64);
+  it('exposes all 67 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(67);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -2321,6 +2321,29 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
   it('stays silent on the allowed pairs and on library types', async () => {
     const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; calc cc : Cl; constraint q : Cd; requirement r : Rd; case kk : Cs; view v : Vw; } }`, 'usage-typing-kind');
     expect(f).toEqual([]);
+  });
+  it('occurrence and enumeration usages: the kind and the single enumeration definition (§7.9.2, §7.8.1)', async () => {
+    const f = await run(
+      `package P { ${DEFS} enum def Color { enum r; enum g; } enum def Size { enum s; } occurrence def Ev; part def C { enum a : Eng; enum b : Color, Size; enum c : Mass; occurrence o : Mass; ` +
+        'enum ok : Color; occurrence o1 : Ev; occurrence o2 : Eng; attribute x : Color; } }',
+      'usage-typing-kind',
+    );
+    expect(f).toHaveLength(4);
+    expect(f.filter((m) => /an enumeration usage is defined only by a single enumeration definition/.test(m))).toHaveLength(2);
+    expect(f.filter((m) => /is defined by 2 enumeration definitions/.test(m))).toHaveLength(1);
+    expect(f.filter((m) => /an occurrence usage is defined only by occurrence definitions/.test(m))).toHaveLength(1);
+  });
+  it('referential-features: composite features of an attribute or a port are flagged; ref, directed, end and nested ports are not (§8.3.7, §7.12.2)', async () => {
+    const f = await run(
+      'package P { part def E; item def I; port def Q2; port def Q { part e : E; ref part r : E; in item d : I; item x : I; port nested : Q2; } ' +
+        'attribute def A { part e : E; ref part r : E; attribute v : Real; item i : I; occurrence o; port p : Q2; } ' +
+        'part def C { part e : E; item i : I; attribute a : A { part inner : E; } } }',
+      'referential-features',
+    );
+    expect(f).toHaveLength(6);
+    expect(f.filter((m) => /owned by P::Q;/.test(m))).toHaveLength(2);
+    expect(f.filter((m) => /owned by P::A;/.test(m))).toHaveLength(3);
+    expect(f.filter((m) => /P::C::a::inner/.test(m))).toHaveLength(1);
   });
   it('unique-value-repeated: a redefinition inherits nonunique, and a unique target still fires', async () => {
     const silent = await run('package P { part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (1.0, 1.0); } }', 'unique-value-repeated');

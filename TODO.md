@@ -2104,17 +2104,26 @@ bound), and `p != p::v` / `assert not constraint` refused although the equivalen
 Residuals the §7.18 coverage wave (sm-rows) states rather than fixes; each is a refusal or a silent drop, named in
 the row notes and the guide, and none is a claim of absence:
 
-- [ ] **A parse-error degraded load can still be walked, and no mapper marker covers it (G2).** `reach` keeps its
+- [x] **A parse-error degraded load can still be walked, and no mapper marker covers it (G2).** Closed as fenced
+      (fv-coverage, 2026-12-20): the fence is the run, not the machine — `reach` exits 1 with the `degraded … reporting on
+      what parsed` banner, every judging command exits 2, and the UI's `reachResult` demotes any pass on a load with
+      errors (`degradedRow`), so no absence row from a degraded load is ever a clean verdict. A per-machine attribution
+      of the parse error stays a precision item, not a silent pass. `reach` keeps its
       documented "report of what parsed" contract: a parse error that drops an edge sets no `stateFormRefused` marker
       (the marker is the mapper's record), so a mixed machine whose malformed statement did not map can still be
       walked and publish an absence row. A step the mapper refused is refused whole (the marker); a per-machine
       refusal for parse errors would touch `explore.ts`/`execute.ts` and the pinned walk-on-degraded-load tests
       (`text.spec-7-18.test.ts`), so it is a separate change.
-- [ ] **Save drops a refused transition statement with no mark (G5).** `accept at …` / `accept when …` and a
+- [x] **Save drops a refused transition statement with no mark (G5).** Closed (fv-coverage, 2026-12-20): the mapper keeps
+      the refused statement's text on its owner (`attrs.refusedSteps`) and Save writes `// Not saved: a statement refused at
+      load, not in the model: <text> (<code>)` in that body (test 'Save marks a refused statement `// Not saved:`…'). Old text: `accept at …` / `accept when …` and a
       `do send …` transition effect are refused and not mapped, so Save/Export writes a model without them and gives
       no `// Not saved:` note; the at/when laundering into a rewritten completion edge is gone, the silent drop stays.
-- [ ] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
-      single-machine run and walk (G4).** The load is clean and the model holds a `SendActionUsage`; the run and the
+- [x] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
+      single-machine run and walk (G4).** Closed (fv-coverage, 2026-12-20): the walk offers every alphabet event from an
+      open environment at every step, so a run receiving the machine's own sent event is already walked and the
+      absence rows are sound; the gap was only that nothing SAID so at run time. `MachineReach.sendNote` and the
+      `sends:` report line now say it on every machine whose state action sends (`cov-sm-body-send.sysml`). Old text: The load is clean and the model holds a `SendActionUsage`; the run and the
       walk carry on past the action WITHOUT modelling the event it emits, so a machine whose behaviour turns on that
       send is explored as if the send had not happened. This is a DISCLOSED LIMIT, not a misread figure: every figure
       is about the receive side the walk does model, and the catalogue's parenthetical and the USER-GUIDE's sentence
@@ -2122,7 +2131,31 @@ the row notes and the guide, and none is a claim of absence:
       alternative fence — refusing a machine that holds a body send in the run/explore lens, conformance exempt —
       needs an option threaded through `checkConformance` and `exploreMachine`. Filed, not silent: the disclosure is
       the fence until one of the two lands.
-- [ ] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Lines
+- [x] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Closed
+      (fv-coverage, 2026-12-20): `sm-live` merged; a dated status note atop docs/06 says correction 22 is superseded. Lines
       naming `accept after(n)` as a parse error and timed transitions as API-only are stale before this wave; the file
       is concurrently edited by the in-flight `sm-live` branch, so editing it here would collide. Named known-stale;
       the row notes do not cite it.
+
+## Formal-verification coverage of the four focus areas (fv-coverage, 2026-12-20)
+
+Goal: every Variability, Interfaces, Block-diagram and State-machine construct is decided by a checker or fenced by a
+reason the TOOL prints — a refusal written only in a coverage note is a silent pass. This pass reviewed the
+`interfaces-rows` commits (written by another agent), which had relabelled `IF:flow-definition` from unmeasured to
+"refused" on the strength of a test pinning that zero, one and three ends load with no diagnostic. Done:
+
+- [x] **Flow definitions are decided** — `flow-definition-conformance` (warning: end count per §7.16.2 and
+      validateFlowDefinitionFlowEnds, usage occurrences against the definition ends, the payload the definition
+      constrains) and `flow-definition-unread` (info: an end not reached through the flow's own scope). The spec's own
+      `ref item :>> payload : Fuel;` no longer draws a false `ref/unresolved-specialization`: a flow's `:>> payload` binds
+      to the library base's payload (`libraryAnnotationHomes`, `payload` only).
+- [x] **Composite features in an attribute or a port** — `referential-features` (warning; §8.3.7
+      validateAttributeDefinitionFeatures/UsageFeatures, §7.12.2). Calculation, constraint and requirement usages are
+      not read by it (expressions; whether a constraint in an attribute definition is composite is not settled here).
+- [x] **Occurrence and enumeration usage typing** — `usage-typing-kind` now reads `occurrence` (§7.9.2) and `enum`
+      usages (§7.8.1: a single enumeration definition, so two are reported).
+- [x] **`variation enum` usage** — warned (`variation-enum-keyword`, §7.6.1); **`variation interface/connection`** —
+      the point is no longer a false `connector-endpoints` error, and its variants are judged by the connection rules.
+- [x] **Body sends in state actions** disclosed on `reach` (G4 above).
+- [x] **Save drops a refused transition statement with no mark (G5)** — closed above: Save writes a `// Not saved:` note.
+
