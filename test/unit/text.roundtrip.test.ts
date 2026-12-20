@@ -577,6 +577,26 @@ describe('round-trip — hand-written snippets', () => {
     ],
   ];
 
+describe('IF allocation declaration fence', () => {
+  it('refuses allocation def and typed allocation usage, preserves both on round trip', () => {
+    const src = `package P { part def A; part def B;
+      allocation def Link { end src : A; end dst : B; }
+      part a : A; part b : B; allocation edge : Link allocate a to b;
+    }`;
+    const first = parseModel(src);
+    expect(first.diagnostics.map((d) => d.code)).toEqual([
+      'mapper/unsupported-keyword', 'mapper/unsupported-keyword',
+    ]);
+    const saved = serializeModel(first.model!);
+    expect(saved).toContain('allocation def Link');
+    expect(saved).toContain('allocation edge : Link\n    allocate a to b;');
+    const second = parseModel(saved);
+    expect(second.diagnostics.map((d) => d.code)).toEqual([
+      'mapper/unsupported-keyword', 'mapper/unsupported-keyword',
+    ]);
+  });
+});
+
   for (const [label, src] of snippets) {
     it(`round-trips: ${label}`, () => {
       const { model, diagnostics } = parseModel(src);

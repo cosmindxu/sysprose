@@ -133,8 +133,8 @@ const CODES = [
     code: 'mapper/unsupported-keyword',
     source: 'mapper',
     severity: 'error',
-    when: 'A declaration keyword the grammar accepts has no metaclass in this tool — the KerML type/feature family (namespace, class, feature, step, connector, …).',
-    hint: 'This KerML keyword {found} is not modelled; the declaration and its body are preserved verbatim and re-emitted unchanged on save. Rewrite it with a supported keyword such as part, attribute, item, port, action or state.',
+    when: 'A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, …).',
+    hint: 'This declaration keyword {found} is not modelled; the declaration and its body are preserved verbatim and re-emitted unchanged on save. Rewrite it with a supported keyword such as part, attribute, item, port, action or state.',
   },
 
   {
@@ -760,6 +760,20 @@ const CODES = [
     severity: 'warning',
     when: 'A transition guard is not a Boolean expression (`if 3`), or names a feature that no element of the model declares (`if nosuch > 1`) (SysML v2 §7.18.3: a transition usage can also have a Boolean-valued guard expression). The state-machine walk treats the guard as undetermined and withholds the dead and unreachable claims that would rest on it (`verification/guard-undetermined`).',
     hint: 'Write a Boolean expression over features that exist (`if n > 1`).',
+  },
+  {
+    code: 'validation/individual-conformance',
+    source: 'validation',
+    severity: 'warning',
+    when: 'An individual declaration violates SysML v2 §8.4.5.1, or a unique occurrence usage has a written lower multiplicity above one while typed by an individual definition.',
+    hint: 'Use `individual` only on an occurrence, type it by one individual definition, and keep a unique usage multiplicity at most one. Unresolved specialization chains are left unread.',
+  },
+  {
+    code: 'validation/timeslice-snapshot-placement',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A `timeslice` or `snapshot` usage is combined with the other keyword, written on a definition, or placed outside an occurrence owner (§7.9.3).',
+    hint: 'Write a time-slice or snapshot usage inside an occurrence usage or occurrence definition; the bare `timeslice` and `snapshot` forms are read as reference usages.',
   },
   {
     code: 'validation/constraint-violation',

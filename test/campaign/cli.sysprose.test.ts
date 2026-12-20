@@ -1080,6 +1080,20 @@ describe('L7 — sysprose reporting command', () => {
     expect(human.stdout).toContain('EnduranceRequirement');
   }, 180_000);
 
+  it('trace lists arbitrary allocation pairs without judging their kinds', () => {
+    const model = `package A {
+      part def Node; part n : Node; attribute k : Real; action f;
+      allocate k to f; allocate n to n;
+    }`;
+    const r = spawnCli(['trace', '-', '--relation', 'allocate', '--json'], model);
+    expect(r.code).toBe(0);
+    const { body } = payload<{ trace: { links: Array<{ fromName: string; toName: string }> } }>(r);
+    expect(body.trace.links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromName: 'A::k', toName: 'A::f' }),
+      expect.objectContaining({ fromName: 'A::n', toName: 'A::n' }),
+    ]));
+  });
+
   it('an ambiguous element name exits 2 and lists the candidates the reader wrote', async () => {
     // `powerIn` names 10 elements, 5 of them the tool's own usage-scoped
     // copies. Offering all 10 would ask the reader to choose between ids that

@@ -65,6 +65,12 @@ describe('the generated command reference', () => {
     expect(DOC).toContain('npm run commands');
   });
 
+  it('discloses the interface walk limits instead of implying a complete protocol verdict', () => {
+    expect(DOC).toContain('root machine entry/do send');
+    expect(DOC).toContain('load-refused state step');
+    expect(DOC).toContain('cross-owner');
+  });
+
   it('gives every subcommand a section of its own', () => {
     const documented = new Set([...DOC.matchAll(/^### `([a-z-]+)`$/gm)].map((m) => m[1]));
     const missing = ALL_COMMANDS.map((c) => c.name).filter((n) => !documented.has(n));

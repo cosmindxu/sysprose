@@ -1423,3 +1423,107 @@ export const connectorEndMultiplicity: ValidationRule = {
     return out;
   },
 };
+
+/** SysML v2 §8.4.5.1: individual definitions denote at most one instance. */
+export const individualConformance: ValidationRule = {
+  id: 'individual-conformance',
+  description: 'Individual declarations and the multiplicity constraint implied by an individual type.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const reported = new Set<string>();
+    const emit = (el: ElementRecord, issue: string, text: string) => {
+      const key = `${el.id}:${issue}`;
+      if (reported.has(key)) return;
+      reported.add(key);
+      out.push({ id: `individual-conformance#${out.length}`, ruleId: 'individual-conformance', severity: 'warning', message: text, elementId: el.id });
+    };
+    const isOccurrence = (el: ElementRecord) => isKindOf(el.eClass, 'OccurrenceDefinition') || isKindOf(el.eClass, 'OccurrenceUsage');
+    const isUsage = (el: ElementRecord) => el.eClass.endsWith('Usage');
+    const directTypes = (el: ElementRecord): ElementRecord[] => model.relationshipsFrom(el.id)
+      .filter((r) => r.eClass === 'FeatureTyping')
+      .map((r) => r.target?.[0] ? model.get(r.target[0]) : undefined)
+      .filter((x): x is ElementRecord => x !== undefined);
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true) continue;
+      const individual = el.attrs.isIndividual === true;
+      const typed = directTypes(el);
+      if (individual && !isOccurrence(el)) {
+        emit(el, 'kind', `The individual modifier on ${qualifiedLabel(model, el)} is only defined for an occurrence (§8.4.5.1).`);
+      }
+      const individualKindUnread = el.attrs.isTimeslice === true || el.attrs.isSnapshot === true || el.attrs.isPortion === true;
+      if (individual && isOccurrence(el) && isUsage(el) && !individualKindUnread) {
+        const individualTypes = [...new Map(typed.filter((t) => t.attrs.isIndividual === true).map((t) => [t.id, t])).values()];
+        const hasSpecialization = model.relationshipsFrom(el.id).some((r) => ['Subsetting', 'Redefinition', 'Specialization'].includes(r.eClass));
+        if (typed.length && !individualTypes.length) emit(el, 'type', `${qualifiedLabel(model, el)} is declared individual but none of its resolved types is an individual definition (§8.4.5.1).`);
+        if (!typed.length && !hasSpecialization) emit(el, 'type', `${qualifiedLabel(model, el)} is declared individual without an individual definition or specialization (§8.4.5.1).`);
+      }
+      const individualTypeIds = new Set(typed.filter((t) => t.attrs.isIndividual === true).map((t) => t.id));
+      if (isOccurrence(el) && individualTypeIds.size > 1) emit(el, 'multiple-types', `${qualifiedLabel(model, el)} is typed by more than one individual definition (§8.4.5.1).`);
+      if (!isOccurrence(el) || el.attrs.isAbstract === true || el.attrs.isNonunique === true || (Array.isArray(el.attrs.modifiers) && el.attrs.modifiers.includes('nonunique'))) continue;
+      const range = statedRange(el);
+      if (!range || range.lo <= 1) continue;
+      // A declared but unresolved specialization may carry a nonunique or other
+      // constraint that changes the cardinality reading. Do not infer the
+      // individual bound from only the resolved typing edge.
+      if (['specializes', 'redefines', 'references'].some((key) => {
+        const refs = el.attrs[key];
+        return Array.isArray(refs) ? refs.length > 0 : typeof refs === 'string' && refs.length > 0;
+      })) continue;
+      if (model.relationshipsFrom(el.id).some((r) => ['Subsetting', 'Redefinition', 'Specialization'].includes(r.eClass) &&
+        (r.target ?? []).some((id) => !model.has(id)))) continue;
+      const frontier = typed.map((t) => t.id);
+      const seen = new Set<string>();
+      let carriesIndividual = false;
+      let unresolved = false;
+      while (frontier.length) {
+        const id = frontier.pop()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const t = model.get(id);
+        if (!t) { unresolved = true; break; }
+        if (t.attrs.isIndividual === true) carriesIndividual = true;
+        for (const r of model.relationshipsFrom(id).filter((x) => ['Subsetting', 'Redefinition', 'Specialization'].includes(x.eClass))) {
+          const target = r.target?.[0];
+          if (!target || !model.has(target)) { unresolved = true; break; }
+          frontier.push(target);
+        }
+        if (unresolved) break;
+      }
+      if (!unresolved && carriesIndividual) emit(el, 'multiplicity', `${qualifiedLabel(model, el)} has lower multiplicity ${range.lo} over an individual definition, which denotes at most one instance (§8.4.5.1).`);
+    }
+    return out;
+  },
+};
+
+/** SysML v2 §7.9.3 placement constraints for time-slice and snapshot usages. */
+export const timesliceSnapshotPlacement: ValidationRule = {
+  id: 'timeslice-snapshot-placement',
+  description: 'A time-slice and snapshot usage is placed in an occurrence and does not carry both modifiers.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true) continue;
+      const ts = el.attrs.isTimeslice === true;
+      const snap = el.attrs.isSnapshot === true;
+      if (!ts && !snap) continue;
+      const label = qualifiedLabel(model, el);
+      const add = (code: string, message: string, target: ElementRecord) => out.push({
+        id: `timeslice-snapshot-placement#${out.length}`, ruleId: 'timeslice-snapshot-placement', severity: 'warning', message, elementId: target.id,
+      });
+      if (ts && snap) add('both', `${label} cannot be both a time-slice and a snapshot (§7.9.3).`, el);
+      if (isKindOf(el.eClass, 'Definition')) {
+        add('definition', `${label} is a definition; time-slice and snapshot keywords apply to usages (§7.9.3).`, el);
+      } else if (!isKindOf(el.eClass, 'OccurrenceUsage') && el.eClass !== 'ReferenceUsage') {
+        add('kind', `${label} is not an occurrence usage, as required for a time-slice or snapshot (§7.9.3).`, el);
+      }
+      let owner = el.ownerId ? model.get(el.ownerId) : undefined;
+      while (owner && owner.attrs.isLibrary === true) owner = owner.ownerId ? model.get(owner.ownerId) : undefined;
+      if (!owner || !(isKindOf(owner.eClass, 'OccurrenceUsage') || isKindOf(owner.eClass, 'OccurrenceDefinition'))) {
+        add('owner', `${label} is not owned by an occurrence usage or occurrence definition (§7.9.3).`, el);
+      }
+    }
+    return out;
+  },
+};

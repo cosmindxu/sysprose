@@ -285,6 +285,55 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(d.witness.map((s) => s.label)).toEqual(['open']);
   });
 
+  it('discloses a root machine do-send that the protocol walk drops', async () => {
+    const r = await loadModelText(`package P {
+      ${HEAD}
+      part def Client { port c : ClientP;
+        exhibit state m { entry; then idle; do action r { send Req via c; }
+          state idle; state wait; transition t first idle accept go then wait; } }
+      part def Server { port s : ServerP;
+        exhibit state m { entry; then idle; state idle; state busy;
+          transition t first idle accept ping then busy; } }
+      ${SYS}
+    }`, { fileName: 'root-do.sysml', library: 'none' });
+    expect(r.report.diagnostics).toEqual([]);
+    const out = interfacesReport(r.model!);
+    expect(out.pairs).toHaveLength(1);
+    expect(out.pairs[0].kind).toBe('no-verdict');
+    if (out.pairs[0].kind === 'no-verdict') expect(out.pairs[0].reason).toContain('root entry/do/exit action');
+  });
+
+  it('refuses a shared port whose connections have different owners', async () => {
+    const r = await loadModelText(`package P {
+      ${HEAD}
+      part def Client { port c : ClientP; exhibit state m { entry; then idle; state idle; state done; transition t first idle accept go then done; } }
+      part def Server { port s : ServerP; exhibit state m { entry; then idle; state idle; state done; transition t first idle accept ping then done; } }
+      part sys { part cl : Client; part peer : Server; connect cl.c to peer.s;
+        part nested { part other : Server; connect cl.c to other.s; }
+      }
+    }`, { fileName: 'cross-owner-shared-port.sysml', library: 'none' });
+    expect(r.report.diagnostics).toEqual([]);
+    const out = interfacesReport(r.model!);
+    expect(out.pairs).toHaveLength(2);
+    expect(out.pairs.every((p) => p.kind === 'no-verdict')).toBe(true);
+    expect(out.pairs.every((p) => p.kind === 'no-verdict' && p.reason.includes('different levels'))).toBe(true);
+  });
+
+  it('refuses composition when a connected machine carries a load-refused step marker', async () => {
+    const r = await loadModelText(`package P {
+      ${HEAD}
+      part def Client { port c : ClientP; exhibit state m { entry; then idle; state idle; state done; transition t first idle accept go then done; } }
+      part def Server { port s : ServerP; exhibit state m { entry; then idle; state idle; state done; transition t first idle accept ping then done; } }
+      ${SYS}
+    }`, { fileName: 'refused-step.sysml', library: 'none' });
+    const machine = r.model!.all().find((e) => e.eClass === 'ExhibitStateUsage' && e.declaredName === 'm')!;
+    r.model!.setAttrs(machine.id, { stateFormRefused: 'mapper/state-form-unread' });
+    const out = interfacesReport(r.model!);
+    expect(out.pairs).toHaveLength(1);
+    expect(out.pairs[0]!.kind).toBe('no-verdict');
+    if (out.pairs[0]!.kind === 'no-verdict') expect(out.pairs[0]!.reason).toContain('load-refused state step');
+  });
+
   it('a send the walk cannot attribute to a port gives no verdict, with the reason', async () => {
     const { out } = await run(`
   part def Client { port c : ClientP;

@@ -192,6 +192,26 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
   const view = machineRegion(model, machine);
   if (view.refused !== undefined) return refuse(`${label}: ${view.refused.sentence}`);
   if (isParallelState(model, machine)) return refuse(`${label} is a parallel state`);
+  const loadRefused = [model.get(machine)!, ...model.descendants(machine)].find((d) => typeof d.attrs.stateFormRefused === 'string');
+  if (loadRefused !== undefined) return refuse(`${label} contains a load-refused state step (${String(loadRefused.attrs.stateFormRefused)}), so its protocol is incomplete`);
+  // `machineRegion` deliberately excludes behavior held by the root's state
+  // actions. Refuse any send in those actions explicitly rather than allowing
+  // a compatible verdict that silently omits its alphabet.
+  for (const d of model.descendants(machine)) {
+    if (d.eClass !== 'SendActionUsage') continue;
+    let cur = d.ownerId ?? null;
+    let belongsToStateAction = false;
+    while (cur !== null && cur !== machine) {
+      const owner = model.get(cur);
+      if (owner?.attrs.stateSubaction !== undefined) {
+        if (owner.ownerId === machine) return refuse(`${label} has a send in a root entry/do/exit action, which this reading does not attribute`);
+        belongsToStateAction = true;
+        break;
+      }
+      cur = owner?.ownerId ?? null;
+    }
+    if (!belongsToStateAction) return refuse(`${label} has a send outside a state's entry/exit action, which this reading does not attribute`);
+  }
   const states = directStates(model, machine);
   for (const d of view.descendants) {
     if (d.id !== machine && d.eClass === 'AcceptActionUsage') return refuse(`${label} has an accept action this reading does not read`);
@@ -898,14 +918,50 @@ export function interfacesReport(model: Model, opts: { maxStates?: number; machi
     if (ends.length < 2 || !ends.every((e) => model.get(e)?.eClass === 'PortUsage')) continue;
     all.push(el.id);
   }
+  // A port shared by connections at different containment levels cannot be
+  // composed by the owner-local grouping below. Keep every affected connection
+  // as an explicit refusal instead of independently calling each pair
+  // compatible.
+  const crossOwnerShared = new Map<ElementId, { port: ElementRecord; reason: string }[]>();
+  const seenPorts: { port: ElementRecord; connection: ElementId; owner: ElementId | null }[] = [];
+  for (const connection of all) {
+    const owner = model.get(connection)?.ownerId ?? null;
+    for (const portId of connectorEndsOf(model, connection)) {
+      const port = model.get(portId);
+      if (port === undefined) continue;
+      for (const hit of seenPorts) {
+        if (!samePort(model, hit.port, port)) continue;
+        if (hit.connection === connection || hit.owner === owner) continue;
+        const reason = `port \`${nameOf(model, port.id)}\` is shared by connections owned at different levels (\`${nameOf(model, hit.connection)}\` and \`${nameOf(model, connection)}\`); their common protocol is not composed`;
+        for (const [id, sharedPort] of [[hit.connection, hit.port], [connection, port]] as const) {
+          const conflicts = crossOwnerShared.get(id) ?? [];
+          if (!conflicts.some((x) => samePort(model, x.port, sharedPort))) conflicts.push({ port: sharedPort, reason });
+          crossOwnerShared.set(id, conflicts);
+        }
+      }
+      seenPorts.push({ port, connection, owner });
+    }
+  }
   const rl = resolveRelays(model, all);
   const relayOpts = { ...opts, relayEnds: rl.ends };
+  const activeCrossOwner = new Map<ElementId, string>();
+  for (const [id, conflicts] of crossOwnerShared) {
+    const conflict = conflicts.find((x) => !rl.relays.some((r) => {
+      const relayPort = model.get(r.port);
+      return relayPort !== undefined && samePort(model, relayPort, x.port);
+    }));
+    if (conflict) activeCrossOwner.set(id, conflict.reason);
+  }
   for (const id of all) {
-    if (rl.hidden.has(id)) continue;
+    if (rl.hidden.has(id) || activeCrossOwner.has(id)) continue;
     const el = model.get(id)!;
     const list = byOwner.get(el.ownerId) ?? [];
     list.push(el.id);
     byOwner.set(el.ownerId, list);
+  }
+  for (const [connection, reason] of activeCrossOwner) {
+    if (opts.machineId !== undefined && !touches(model, connection, opts.machineId, rl.ends)) continue;
+    pairs.push({ kind: 'no-verdict', connection, reason });
   }
   for (const [owner, conns] of byOwner) {
     // connected components over the parts the connections join

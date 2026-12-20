@@ -67,6 +67,8 @@ import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
   connectorEndMultiplicity,
+  individualConformance,
+  timesliceSnapshotPlacement,
   crossSubsettingCrossedFeature,
   disjointSumExceeds,
   enumValueNotMember,
@@ -2338,6 +2340,8 @@ export const RULES: ValidationRule[] = [
   stateActionDuplicate,
   acceptPayloadUnresolved,
   guardNotBoolean,
+  individualConformance,
+  timesliceSnapshotPlacement,
 ];
 
 /** Rule lookup by id. */

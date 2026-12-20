@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-12T05:52:40+01:00",
+  "generated": "2026-12-20T02:57:09+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -2836,9 +2836,9 @@
    "kind": "IF",
    "name": "Interface protocol over send / accept via a port",
    "source": "SysML v2 Part 1 7.14.2",
-   "note": "binary port-to-port connections only; a guard, a dwell, a send in a do action, a parallel state, a port on two connections give no verdict and the reason is printed (check-behaviour --help)",
-   "state": "partial",
-   "evidence": "partial (test/unit/semantics.mc.refine.test.ts (check-behaviour --interfaces: unspecified reception, deadlock))",
+   "note": "The protocol walk is only sound for the measured binary port-to-port subset. Root entry/do/exit sends explicitly refuse the pair; shared-port connections under different owners explicitly refuse both pairs; machines marked with load-refused steps refuse composition. Other unread forms are reported as inconclusive with their reason; no incomplete walk establishes compatibility.",
+   "state": "refused",
+   "evidence": "refused (test/unit/semantics.mc.refine.test.ts (check-behaviour --interfaces: unspecified reception, deadlock; `discloses a root machine do-send that the protocol walk drops` now requires no verdict; `refuses a shared port whose connections have different owners`; `refuses composition when a connected machine carries a load-refused step marker`); probe scripts/todo-dashboard/probes/cov-if-protocol.sysml (root-action refusal))",
    "weight": 0,
    "clause_ids": [
     "IF:interface-protocol#1"
@@ -2854,6 +2854,10 @@
     {
      "path": "test/unit/semantics.mc.refine.test.ts",
      "href": "../../test/unit/semantics.mc.refine.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-protocol.sysml",
+     "href": "probes/cov-if-protocol.sysml"
     }
    ],
    "weight_used": 1,
@@ -2894,9 +2898,9 @@
    "kind": "IF",
    "name": "Flow definition and usage typed by it",
    "source": "SysML v2 Part 1 7.16.2",
-   "note": "probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (loads clean, no diagnostic, icd lists no connection); no test reads a flow definition; the probe model is legal so the silence is not a wrong answer",
-   "state": "unmeasured",
-   "evidence": "",
+   "note": "Flow-definition structure is not read: non-abstract definitions are required to have exactly two ends (\u00a77.16.2), usage ends are not compared with definition ends, and definition payload is unreachable through this tool's ConnectionDefinition mapping. No flow-definition conformance claim is made.",
+   "state": "refused",
+   "evidence": "refused (test/unit/validation.interfaces.test.ts 'records the unread flow-definition limits: end count, usage ends and payload'; probe scripts/todo-dashboard/probes/cov-if-flowdef.sysml (zero, one and three ends load without a diagnostic; usage ends are not checked against the definition; ICD does not list a flow definition as a connection))",
    "weight": 0,
    "clause_ids": [
     "IF:flow-definition#1"
@@ -2908,9 +2912,18 @@
      "construct": "A flow usage must only be defined by flow definitions; a non-abstract flow definition has exactly two ends."
     }
    ],
-   "evidence_links": [],
-   "weight_used": null,
-   "weight_source": "unmeasured"
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.interfaces.test.ts",
+     "href": "../../test/unit/validation.interfaces.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-if-flowdef.sysml",
+     "href": "probes/cov-if-flowdef.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
   },
   {
    "id": "IF:message",
@@ -3034,9 +3047,9 @@
    "kind": "IF",
    "name": "Allocation definition and `allocation` usage keyword",
    "source": "SysML v2 Part 1 7.15.2",
-   "note": "the bare `allocate x to y;` form is read (see IF:allocation-exchange); the `allocation def` and `allocation x : T allocate ...` forms are refused with a named keyword",
+   "note": "The declared allocation forms in SysML v2 \u00a77.15.2 are not modelled and are refused as unsupported declaration keywords. The bare `allocate x to y;` shorthand is read.",
    "state": "refused",
-   "evidence": "refused (probe scripts/todo-dashboard/probes/cov-if-allocdef.sysml (mapper/unsupported-keyword `allocation`, error, exit 2 degraded))",
+   "evidence": "refused (test/unit/text.roundtrip.test.ts 'IF allocation declaration fence' (both declarations produce mapper/unsupported-keyword and survive a stable save); probe scripts/todo-dashboard/probes/cov-if-allocdef.sysml; bare `allocate x to y;` remains read under IF:allocation-exchange)",
    "weight": 0,
    "clause_ids": [
     "IF:allocation-keywords#1"
@@ -3049,6 +3062,10 @@
     }
    ],
    "evidence_links": [
+    {
+     "path": "test/unit/text.roundtrip.test.ts",
+     "href": "../../test/unit/text.roundtrip.test.ts"
+    },
     {
      "path": "scripts/todo-dashboard/probes/cov-if-allocdef.sysml",
      "href": "probes/cov-if-allocdef.sysml"
@@ -3063,9 +3080,9 @@
    "kind": "IF",
    "name": "Allocation between elements of other kinds",
    "source": "SysML v2 Part 1 7.15.1",
-   "note": "read by the trace report; only flow/function/node pairs have a judging rule, and the clause prescribes none for other kinds, so the silence is not a wrong answer",
-   "state": "partial",
-   "evidence": "partial (probe scripts/todo-dashboard/probes/cov-if-allocation.sysml (an attribute allocated to an action, an element to itself: loads clean))",
+   "note": "SysML v2 \u00a7\u00a77.15.1 and 8.4.11.1 prescribe no kind-compatibility rule for arbitrary allocation pairs. Only flow\u2192link/interface, link\u2192link, and function-parameter\u2192port pairs have the existing Arcadia-oriented judging rules; other pairs are listed but not judged.",
+   "state": "refused",
+   "evidence": "refused (test/campaign/cli.sysprose.test.ts 'trace lists arbitrary allocation pairs without judging their kinds'; probe scripts/todo-dashboard/probes/cov-if-allocation.sysml)",
    "weight": 0,
    "clause_ids": [
     "IF:allocation-other-kinds#1"
@@ -3078,6 +3095,10 @@
     }
    ],
    "evidence_links": [
+    {
+     "path": "test/campaign/cli.sysprose.test.ts",
+     "href": "../../test/campaign/cli.sysprose.test.ts"
+    },
     {
      "path": "scripts/todo-dashboard/probes/cov-if-allocation.sysml",
      "href": "probes/cov-if-allocation.sysml"
@@ -3645,9 +3666,9 @@
    "kind": "BD",
    "name": "Abstract definition and usage",
    "source": "SysML v2 Part 1 7.6.3",
-   "note": "probe scripts/todo-dashboard/probes/cov-bd-abstract.sysml (loads clean, nothing reported); the clause forbids no usage of an abstract definition, so the silence is not a wrong answer; no test pins the reading",
-   "state": "unmeasured",
-   "evidence": "",
+   "note": "SysML v2 \u00a77.6.2 constrains the instances represented by an abstract definition; this tool does not declare or enumerate an instance population. Abstract-typed usages are legal and no population conformance is claimed.",
+   "state": "refused",
+   "evidence": "refused (probe scripts/todo-dashboard/probes/cov-bd-abstract.sysml; test/unit/validation.rules.test.ts (an abstract definition may type a concrete usage; no instance population is declared))",
    "weight": 0,
    "clause_ids": [
     "BD:abstract#1"
@@ -3659,9 +3680,18 @@
      "construct": "An abstract definition is not instantiated directly; abstract usages are placeholders."
     }
    ],
-   "evidence_links": [],
-   "weight_used": null,
-   "weight_source": "unmeasured"
+   "evidence_links": [
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-abstract.sysml",
+     "href": "probes/cov-bd-abstract.sysml"
+    },
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
   },
   {
    "id": "BD:individual",
@@ -3669,9 +3699,9 @@
    "kind": "BD",
    "name": "Individual definition",
    "source": "SysML v2 Part 1 7.9.4",
-   "note": "probe scripts/todo-dashboard/probes/cov-bd-individual.sysml (loads clean, nothing reported); a plain usage of an individual definition is legal, so the silence is not a wrong answer",
-   "state": "unmeasured",
-   "evidence": "",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD individual and time-slice/snapshot conformance' (unique usage [3] over an individual definition warns; plain-typed and untyped individual usages warn; two distinct individual types warn, a repeated type does not; timeslice kind and nonunique / abstract / bounded controls stay silent; an unresolved declared specialization withholds the multiplicity claim); probe scripts/todo-dashboard/probes/cov-bd-individual.sysml)",
    "weight": 0,
    "clause_ids": [
     "BD:individual#1"
@@ -3683,9 +3713,18 @@
      "construct": "An individual definition has a single individual; an individual usage names it."
     }
    ],
-   "evidence_links": [],
-   "weight_used": null,
-   "weight_source": "unmeasured"
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-individual.sysml",
+     "href": "probes/cov-bd-individual.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
   },
   {
    "id": "BD:time-slice-snapshot",
@@ -3693,9 +3732,9 @@
    "kind": "BD",
    "name": "Time slices and snapshots",
    "source": "SysML v2 Part 1 7.9.3",
-   "note": "probe scripts/todo-dashboard/probes/cov-bd-occurrence.sysml (loads clean, nothing reported); read as parts; no rule on their time semantics",
-   "state": "unmeasured",
-   "evidence": "",
+   "note": "",
+   "state": "decided",
+   "evidence": "decided (test/unit/validation.rules.test.ts 'BD individual and time-slice/snapshot conformance' (bare reference forms inside occurrences stay silent; package-root and definition markers warn; non-occurrence typed usages are rejected); probe scripts/todo-dashboard/probes/cov-bd-occurrence.sysml (placement limits and legal any-kind controls))",
    "weight": 0,
    "clause_ids": [
     "BD:time-slice-snapshot#1"
@@ -3707,9 +3746,18 @@
      "construct": "timeslice and snapshot usages inside an individual."
     }
    ],
-   "evidence_links": [],
-   "weight_used": null,
-   "weight_source": "unmeasured"
+   "evidence_links": [
+    {
+     "path": "test/unit/validation.rules.test.ts",
+     "href": "../../test/unit/validation.rules.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-occurrence.sysml",
+     "href": "probes/cov-bd-occurrence.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
   },
   {
    "id": "SM:state-definition-usage",
@@ -4764,14 +4812,14 @@
  ],
  "metrics": {
   "rows": 155,
-  "measured": 121,
-  "unmeasured": 34,
+  "measured": 125,
+  "unmeasured": 30,
   "construct_weighted": 73.7,
-  "construct_equal": 70.2,
-  "construct_covered_rows": 85,
-  "construct_measured_rows": 121,
-  "construct_weighted_num": 2935,
-  "construct_weighted_den": 3982,
+  "construct_equal": 69.6,
+  "construct_covered_rows": 87,
+  "construct_measured_rows": 125,
+  "construct_weighted_num": 2937,
+  "construct_weighted_den": 3986,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
   "decision_weighted_num": 1198,

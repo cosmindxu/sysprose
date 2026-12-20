@@ -5,12 +5,12 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 195
-- **Tests:** 6588 total — 6588 passed, 0 failed, 0 skipped
+- **Tests:** 6603 total — 6603 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
 | test/campaign/authoring-campaign.test.ts | 144 | 0 | 0 |
-| test/campaign/cli.sysprose.test.ts | 162 | 0 | 0 |
+| test/campaign/cli.sysprose.test.ts | 163 | 0 | 0 |
 | test/campaign/cli.test.ts | 14 | 0 | 0 |
 | test/campaign/invariants.test.ts | 32 | 0 | 0 |
 | test/campaign/verification.test.ts | 218 | 0 | 0 |
@@ -64,7 +64,7 @@
 | test/unit/centrality.test.ts | 8 | 0 | 0 |
 | test/unit/checks-registry.test.ts | 140 | 0 | 0 |
 | test/unit/claims.test.ts | 40 | 0 | 0 |
-| test/unit/cli-reference.test.ts | 30 | 0 | 0 |
+| test/unit/cli-reference.test.ts | 31 | 0 | 0 |
 | test/unit/collab.binding.test.ts | 36 | 0 | 0 |
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
 | test/unit/contracts-table.test.ts | 10 | 0 | 0 |
@@ -138,7 +138,7 @@
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
-| test/unit/semantics.mc.refine.test.ts | 44 | 0 | 0 |
+| test/unit/semantics.mc.refine.test.ts | 47 | 0 | 0 |
 | test/unit/semantics.mc.scc.test.ts | 28 | 0 | 0 |
 | test/unit/semantics.mc.successors.test.ts | 40 | 0 | 0 |
 | test/unit/semantics.mc.traps.test.ts | 31 | 0 | 0 |
@@ -184,7 +184,7 @@
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |
 | test/unit/text.rehome.test.ts | 17 | 0 | 0 |
 | test/unit/text.resolution.test.ts | 26 | 0 | 0 |
-| test/unit/text.roundtrip.test.ts | 252 | 0 | 0 |
+| test/unit/text.roundtrip.test.ts | 253 | 0 | 0 |
 | test/unit/text.save-end-names.test.ts | 14 | 0 | 0 |
 | test/unit/text.spec-7-18.test.ts | 18 | 0 | 0 |
 | test/unit/text.state-forms.test.ts | 16 | 0 | 0 |
@@ -201,6 +201,6 @@
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 23 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 171 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 24 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 179 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 19 | 0 | 0 |

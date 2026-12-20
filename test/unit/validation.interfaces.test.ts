@@ -315,4 +315,23 @@ describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succ
     part def S { part a : A; part b : B; flow f : FD from a.w to b.w; } }`);
     expect(serializeModel(m)).toMatch(/flow f : FD from a\.w to b\.w;/);
   });
+
+  it('records the unread flow-definition limits: end count, usage ends and payload', async () => {
+    const m = await bound(`package P {
+      item def Water; item def Oil;
+      part def Tank { out item w : Water; } part def Pump { in item o : Oil; }
+      flow def NoEnds;
+      flow def OneEnd { end a : Tank; }
+      flow def Pipe { item f : Water; }
+      flow def ThreeEnds { end a : Tank; end b : Pump; end c : Tank; }
+      part def Sys { part t : Tank; part p : Pump;
+        flow a : NoEnds from t.w to p.o;
+        flow b : OneEnd from t.w to p.o;
+        flow c : Pipe from t.w to p.o;
+        flow d : ThreeEnds from t.w to p.o; }
+    }`);
+    expect(flowEndCompatibility.run(m)).toEqual([]);
+    expect(connectorTypingKind.run(m)).toEqual([]);
+    expect(serializeModel(m)).toMatch(/flow def ThreeEnds/);
+  });
 });

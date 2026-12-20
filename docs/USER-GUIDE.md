@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (62 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (56 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5075,6 +5075,33 @@ machine on a part gets `no verdict` with the reason; a walk cut by its bound is
 `undecided`, never compatible. There is no default row and no validation rule:
 without the flag nothing changes.
 
+**Known limits (no compatibility claim).** A send in the machine root's own
+`entry`/`do`/`exit` action makes the connected pair `no verdict`, because the
+composition reads state actions. A shared port connected by links under
+different owners also makes each affected pair `no verdict`; the owner-local
+composition cannot determine their joint protocol. A machine with a
+load-refused step also makes the pair `no verdict`, since the omitted step
+could change the protocol. Other forms outside the measured subset remain
+refused or undecided with a reason; the interface-protocol coverage row is
+refused, and a result involving an unread form must not be used as evidence of
+compatibility.
+
+**Flow definitions.** `flow def` structure is not checked as a connection
+definition. In particular, the required two ends of a non-abstract flow
+definition (§7.16.2), agreement between a flow usage's ends and its definition,
+and the definition's payload are not read. A clean load, ICD output, or flow
+usage typed by a flow definition does not establish those properties; the
+flow-definition coverage row is refused.
+
+**Allocation forms.** The declared `allocation def` and typed `allocation`
+usage forms (§7.15.2) are unsupported and produce
+`mapper/unsupported-keyword`; their text is preserved on save. The bare
+`allocate x to y` shorthand is read by the trace report. The trace report also
+lists arbitrary allocation pairs, but only its flow-to-link/interface,
+link-to-link, and function-parameter-to-port checks judge pair kinds. SysML v2
+§§7.15.1 and 8.4.11.1 prescribe no kind rule for other pairs, which are listed
+but not judged.
+
 **Time.** A discrete `after(n)` label and a SysML v2 §7.18.3 time trigger
 (`accept after 5`, `accept after 5[min]`, offered as `after 5`, `after 5[min]`)
 are both offered as a named event at any time, with no clock in the walk; every report of
@@ -5495,6 +5522,17 @@ any of these at the language level:
   overridden. An empty list `()` gives none. Any other expression (an unresolved
   name, a conditional, a range) may give any number of values and stays silent.
   A warning.
+- **`individual-conformance`.** An `individual` marker on a non-occurrence is
+  reported. An individual occurrence usage must name an individual occurrence
+  definition, and one individual definition cannot be used with a lower
+  multiplicity above one. Bounded usages whose lower bound is at most one,
+  nonunique or abstract usages, and an unresolved specialization chain do not
+  produce an individual-count claim (§7.9.4, §8.4.5.1).
+- **`timeslice-snapshot-placement`.** A time-slice or snapshot is a usage
+  inside an occurrence definition or usage (§7.9.3). The bare `timeslice t;`
+  and `snapshot s;` forms are read as occurrence usages; root-level markers,
+  definition markers and markers on another usage kind are reported. A usage
+  marked both ways is reported as well.
 - **`specialization-kind-incompatible`.** `item def C :> V` over `attribute def V`
   and `part def B :> Q` over `port def Q` cross lines of the metaclass hierarchy
   (§7.7.2); an `enum def` may not specialise another `enum def` (§7.8.2). A
@@ -5922,7 +5960,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:646-663`, `1479-1509` (the two rules that ask),
+`src/validation/rules.ts:648-665`, `1481-1511` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

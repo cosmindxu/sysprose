@@ -6,7 +6,7 @@ import { loadStandardLibrary } from '../../src/library/index';
 import { modelVersionOf, obligationDigest, proofScopeOf } from '@api/index';
 import { obligationsOf } from '@semantics/obligations';
 import { loadModelText } from '@text/load';
-import { valueMultiplicityMismatch } from '../../src/validation/rules-structure';
+import { individualConformance, timesliceSnapshotPlacement, valueMultiplicityMismatch } from '../../src/validation/rules-structure';
 import { parseModel, serializeElement, serializeModel } from '@text/index';
 import {
   NOTE_BODY_TERMINATOR,
@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 62 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(62);
+  it('exposes all 64 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(64);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -2621,5 +2621,103 @@ package A { public import P::*; }
 package B { import A::*; part b : Box; assert constraint { b.mass > 0.0 } }`);
     expect(allowed.report.diagnostics.filter(visibilityCode)).toEqual([]);
     expect(resultOfTheConstraint(allowed)).toBe('satisfied');
+  });
+});
+
+describe('BD individual and time-slice/snapshot conformance', () => {
+  it('limits a unique usage typed by an individual definition to one instance', async () => {
+    const { model } = await loadModelText(`package P {
+      individual part def Prime;
+      part def Car { part a : Prime [3]; }
+    }`, { library: 'none' });
+    const found = individualConformance.run(model!);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.message).toContain('§8.4.5.1');
+    expect(found[0]!.message).toContain('lower multiplicity 3');
+  });
+
+  it('keeps bounded, nonunique, abstract and unresolved-specialization cases silent', async () => {
+    const { model } = await loadModelText(`package P {
+      individual part def Prime; part def Car {
+        part a : Prime [0..1];
+        part b : Prime [1..3];
+        nonunique part c : Prime [3];
+        abstract part d : Prime [3];
+      }
+    }`, { library: 'none' });
+    expect(individualConformance.run(model!)).toEqual([]);
+  });
+
+  it('withholds the individual multiplicity claim when a declared specialization is unresolved', async () => {
+    const { model } = await loadModelText(`package P {
+      individual part def Prime;
+      part def Known;
+      part fleet : Prime [3] :> MissingType;
+      part fleetWithResolvedAndMissing : Prime [3] :> Known :> MissingType;
+    }`, { library: 'none' });
+    expect(individualConformance.run(model!)).toEqual([]);
+  });
+
+  it('warns when individual is attached to a non-occurrence feature or has no individual type', async () => {
+    const { model } = await loadModelText(`package P {
+      item def I; individual attribute bad; individual part def Person;
+      part car : Person;
+    }`, { library: 'none' });
+    const found = individualConformance.run(model!);
+    expect(found.some((d) => d.message.includes('only defined for an occurrence'))).toBe(true);
+  });
+
+  it('distinguishes plain-typed, untyped, and multiply typed individual usages, and exempts timeslices', async () => {
+    const { model } = await loadModelText(`package P {
+      part def Plain; individual part def A; individual part def B;
+      individual part plain : Plain;
+      individual part missing;
+      part several : A, B;
+      part same : A, A;
+      individual part def Whole; part def Car;
+      individual part car : Whole { individual timeslice part phase : Plain; }
+    }`, { library: 'none' });
+    const found = individualConformance.run(model!);
+    expect(found.filter((d) => d.message.includes('none of its resolved types'))).toHaveLength(1);
+    expect(found.filter((d) => d.message.includes('without an individual definition'))).toHaveLength(1);
+    expect(found.filter((d) => d.message.includes('more than one individual definition'))).toHaveLength(1);
+    expect(found.some((d) => d.message.includes('::same'))).toBe(false);
+    expect(found.some((d) => d.message.includes('::phase'))).toBe(false);
+  });
+
+  it('does not claim instance-level abstract-definition semantics from usage typing', async () => {
+    const { model } = await loadModelText(`package P { abstract part def Shape; part concrete : Shape; }`, { library: 'none' });
+    expect(individualConformance.run(model!)).toEqual([]);
+    expect(timesliceSnapshotPlacement.run(model!)).toEqual([]);
+  });
+
+  it('places time-slice and snapshot usages only on occurrence usages under occurrences', async () => {
+    const { model } = await loadModelText(`package P {
+      part def Car;
+      occurrence def Trip { timeslice t; snapshot s; }
+      part car : Car { timeslice validPartSlice; }
+      timeslice rootSlice; snapshot rootSnapshot;
+    }`, { library: 'none' });
+    const found = timesliceSnapshotPlacement.run(model!);
+    expect(found).toHaveLength(2);
+    expect(found.every((d) => /rootSlice|rootSnapshot/.test(d.message))).toBe(true);
+    expect(found.every((d) => d.message.includes('§7.9.3'))).toBe(true);
+  });
+
+  it('reports time-slice/snapshot markers on definitions, wrong usage kinds, and wrong owners', async () => {
+    const { model } = await loadModelText(`package P {
+      timeslice part def SliceDef;
+      snapshot attribute def SnapshotDef;
+      part def Car { timeslice part invalidChild; }
+      attribute def Values { snapshot attribute invalidNested; }
+      occurrence def Trip { timeslice part validChild; snapshot attribute validAttribute; }
+    }`, { library: 'none' });
+    const found = timesliceSnapshotPlacement.run(model!);
+    const messages = found.map((d) => d.message).join('\n');
+    expect(messages).toContain('SliceDef is a definition');
+    expect(messages).toContain('SnapshotDef is a definition');
+    expect(messages).toContain('invalidNested is not an occurrence usage');
+    expect(messages).not.toContain('validChild');
+    expect(messages).toContain('validAttribute is not an occurrence usage');
   });
 });
