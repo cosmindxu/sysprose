@@ -71,10 +71,10 @@ describe('pipeline: Parse → Validate (injected violations)', () => {
     expect(mult[0].message).toContain('1..2..3');
   });
 
-  it('flags the port with a missing direction', () => {
+  it('says the port with a missing direction has nothing to compare (an info: legal, §7.12.1)', () => {
     const dir = byRule('port-direction');
     expect(dir).toHaveLength(1);
-    expect(dir[0].severity).toBe('warning');
+    expect(dir[0].severity).toBe('info');
     expect(dir[0].elementId).toBeDefined();
   });
 

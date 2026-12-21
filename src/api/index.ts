@@ -41,6 +41,7 @@ export {
   orphanReport,
   CONNECTION_KINDS,
   connectivityReport,
+  naryConnections,
   signatureCensus,
   constraintReport,
   executionReport,

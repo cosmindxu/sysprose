@@ -133,7 +133,7 @@ const CODES = [
     code: 'mapper/unsupported-keyword',
     source: 'mapper',
     severity: 'error',
-    when: 'A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, …).',
+    when: 'A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, `succession flow`, …).',
     hint: 'This declaration keyword {found} is not modelled; the declaration and its body are preserved verbatim and re-emitted unchanged on save. Rewrite it with a supported keyword such as part, attribute, item, port, action or state.',
   },
 
@@ -152,6 +152,13 @@ const CODES = [
     hint: 'The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).',
   },
 
+  {
+    code: 'mapper/dotted-declaration-name',
+    source: 'mapper',
+    severity: 'error',
+    when: 'A declaration other than an interface writes a feature chain where its name goes (`part a.b;`, `connection a.p to b.q;`). Only an interface may omit `connect` and start with its first end (SysML v2 §8.2.2.14 InterfaceUsageDeclaration); a connection needs `connect` (§8.2.2.13).',
+    hint: 'The declaration {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Write `connect` before the ends (`connection connect a.p to b.q;`), or give the declaration a plain name.',
+  },
   {
     code: 'mapper/pre-name-multiplicity',
     source: 'mapper',
@@ -440,6 +447,48 @@ const CODES = [
     hint: 'Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).',
   },
   {
+    code: 'validation/definition-usage-prefix',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A definition is written with a direction, a usage-only modifier (`ref`, `derived`, `readonly`, `end`, `ordered`, …) or a multiplicity (`ref part def X;`, `part def X [2];`). SysML v2 §8.2.2.6.1 admits only `abstract` or `variation` before a definition and no multiplicity after its name; the parser accepts the rest and no reader takes it.',
+    hint: 'Drop the word or multiplicity from the definition and put it on the usages (`ref part x : X [2];`).',
+  },
+  {
+    code: 'validation/enumeration-members',
+    source: 'validation',
+    severity: 'warning',
+    when: 'An enumeration definition owns a feature that is not an enumerated value (`attribute a : Real;`), an enumerated value written with a direction or property keyword (`derived q;`, `in s;`), or one typed by another definition (`enum x : C;`). SysML v2 §7.8.2: every owned member is an enumeration usage, with no keywords and no definition but its enumeration definition.',
+    hint: 'Write each value as `enum v;` (or `v;`) with no keyword and no type; move other features to an attribute definition the enumeration specialises.',
+  },
+  {
+    code: 'validation/specialization-target-kind',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A definition specialises a usage (`part def D :> w1;`) or a usage subsets a definition (`part w :> W;`). SysML v2 §7.6.2: a definition specialises definitions; §7.6.3: a usage subsets usages.',
+    hint: 'Type the usage by the definition (`part w : W;`), or name the definition the specialisation means.',
+  },
+  {
+    code: 'validation/inherited-name-conflict',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A definition or usage inherits two features of one name from unrelated generals, or owns a feature named as an inherited one it does not redefine. SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other and any owned features of the specializing definition" (usages alike, §7.6.3). A behaviour\'s or constraint\'s parameter redefines the inherited one of its position and is not read as new.',
+    hint: 'Redefine the inherited features (`attribute :>> A::x, B::x;`, `attribute :>> x;`), or rename one.',
+  },
+  {
+    code: 'validation/message-non-occurrence',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A message goes from or to an attribute or enumeration usage (`message of V from a.x to b.y`, `x` an attribute). A message\'s ends are events, and an event occurrence usage references an occurrence (SysML v2 §7.16.3, validateEventOccurrenceUsageReference).',
+    hint: 'Send the message from and to occurrences (parts, items, ports, actions or their events), and carry the value as the payload: `message of V from a to b;`.',
+  },
+  {
+    code: 'validation/connection-definition-ends',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A non-abstract connection or interface definition has fewer than two end features, counting the ends it inherits (SysML v2 §7.13.2: "Unless it is abstract, a connection definition or usage must have at least two end features"); or a connection or interface usage connects more than two ends but is defined by a binary definition (KerML validateConnectorBinarySpecialization, SysML v2 §8.4.9).',
+    hint: 'Declare two ends (`connection def Link { end a : A; end b : B; }`), or write the definition `abstract`; for three or more ends, give the usage a definition with that many ends.',
+  },
+  {
     code: 'validation/flow-definition-conformance',
     source: 'validation',
     severity: 'warning',
@@ -527,8 +576,8 @@ const CODES = [
     code: 'validation/port-direction',
     source: 'validation',
     severity: 'error',
-    when: 'A port has no direction, or one that is not in/out/inout.',
-    hint: 'Declare the port direction, e.g. `in port fuelIn : FuelPort;`.',
+    when: 'A port has a direction that is not in/out/inout (an error), or declares no direction on itself or any feature, nested ports and conjugation included (an info: legal per SysML v2 §7.12.1, but a connection over it has no direction to compare).',
+    hint: 'Declare the direction on the port or on its features, e.g. `port def FuelPort { out item fuel : Fuel; }`, when its connections should be checked for direction.',
   },
   {
     code: 'validation/malformed-multiplicity',

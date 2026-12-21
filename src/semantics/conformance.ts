@@ -11,7 +11,7 @@
  */
 
 import { type ElementId, type Model } from '@core/index';
-import { generalizationsOf } from './inheritance';
+import { generalizationsOf, redefinedClosure } from './inheritance';
 
 /**
  * True iff `specificId` conforms to `generalId` — i.e. they are the same
@@ -46,7 +46,12 @@ export function valueConformsToType(model: Model, featureId: ElementId): 'ok' | 
   const el = model.get(featureId);
   if (!el) return 'unknown';
 
-  const typeName = declaredTypeName(model, featureId);
+  // A redefinition with no type of its own (`:>> n = "str"`) has the redefined feature's (SysML v2 §7.6.3).
+  // `model.typesOf` gives such a feature only the implicit library base, so the redefined feature is asked first.
+  const ownWritten = (typeof el.attrs.type === 'string' && el.attrs.type) || (typeof el.attrs.typeRef === 'string' && el.attrs.typeRef);
+  const typeName =
+    (ownWritten ? undefined : redefinedClosure(model, el).map((g) => declaredTypeName(model, g.id)).find((t) => !!t)) ??
+    declaredTypeName(model, featureId);
   if (!typeName) return 'unknown';
 
   const raw = el.attrs.value;

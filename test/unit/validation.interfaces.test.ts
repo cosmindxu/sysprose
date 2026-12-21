@@ -187,7 +187,7 @@ describe('interface conformance', () => {
     part def X { port bare : Bare; }
 }`);
     const f = RULES_BY_ID.get('port-direction')!.run(m).map((d) => d.message);
-    expect(f).toEqual(['Port "P::X::bare" has no direction (expected in/out/inout).']);
+    expect(f).toEqual(['Port "P::X::bare" declares no direction, on itself or any feature (legal, SysML v2 §7.12.1), so a connection over it has no direction for the connection checks to compare.']);
   });
 });
 
@@ -348,6 +348,19 @@ describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succ
     // the spec's own payload form binds to the library's payload: no unresolved-reference warning
     expect(flowDefinitionUnread.run(m)).toEqual([]);
     expect(serializeModel(m)).toMatch(/flow def ThreeEnds/);
+  });
+
+  it('connection-definition-ends: a non-abstract connection or interface definition has two ends, inherited counted; abstract is exempt (§7.13.2)', async () => {
+    const m = await bound(`package P { part def A; connection def None; connection def One { end a : A; } abstract connection def Open;
+      connection def Two { end a : A; end b : A; } connection def Sub :> One { end b : A; } interface def I0;
+      part def S { part x : A; abstract connection c; } }`);
+    const msgs = RULES_BY_ID.get('connection-definition-ends')!.run(m).map((d) => d.message);
+    expect(msgs).toHaveLength(3);
+    expect(msgs.some((x) => x.includes('"P::None" has 0'))).toBe(true);
+    expect(msgs.some((x) => x.includes('"P::One" has 1'))).toBe(true);
+    expect(msgs.some((x) => x.includes('Interface definition "P::I0"'))).toBe(true);
+    // an abstract connection usage carries no ends of its own: no connector-endpoints error (§7.13.2)
+    expect(RULES_BY_ID.get('connector-endpoints')!.run(m).filter((d) => d.message.includes('P::S::c'))).toEqual([]);
   });
 
   it('flow-definition-unread: an end not reached through the flow\'s own scope is said, not judged', async () => {

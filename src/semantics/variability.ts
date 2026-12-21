@@ -1206,10 +1206,43 @@ const QNAME = /^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/;
  * clause written in a configuration body is found in exactly the usages the report enumerates.
  */
 function configurationsOf(model: Model, owner: ElementRecord): ElementRecord[] {
-  return model
-    .all()
-    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
-    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
+  // What a configuration may stand on: the owner, and for a definition owner each user definition that specialises
+  // it (`part def V2 :> V`, which inherits V's points and constraints, §7.6.2).
+  const bases = new Set<string>([owner.id]);
+  const subtypeDefs: ElementRecord[] = [];
+  if (isDefinition(owner)) {
+    for (const d of model.all()) {
+      if (isLibrary(d) || !isDefinition(d) || d.id === owner.id) continue;
+      if (generalizationsOf(model, d.id).some((g) => g.id === owner.id)) {
+        bases.add(d.id);
+        subtypeDefs.push(d);
+      }
+    }
+  }
+  // A usage is a configuration when it is typed by one of them, subsets one, or (for a usage owner) redefines it
+  // (`part car : Vehicle { part :>> pt { … } }` configures the point owner `Vehicle::pt`); and so is a usage that
+  // subsets or redefines a configuration (`part pt1 :> pt0 { … }`). The closure is taken to a fixed point.
+  const kinds = isDefinition(owner) ? ['Subsetting', 'FeatureTyping'] : ['Subsetting', 'FeatureTyping', 'Redefinition'];
+  const out: ElementRecord[] = [];
+  const found = new Set<string>(bases);
+  const candidates = model.all().filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id && e.attrs.implicit !== true);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const e of candidates) {
+      if (found.has(e.id)) continue;
+      const via = out.length === 0 ? kinds : [...kinds, 'Redefinition'];
+      if (!via.some((c) => targets(model, e.id, c).some((t) => found.has(t.id)))) continue;
+      found.add(e.id);
+      out.push(e);
+      grew = true;
+    }
+  }
+  // A subtype definition that itself selects (`part def Car4 :> V { :>> engine = engine::e4; }`) is a configuration
+  // written as a definition: every usage of it carries the selection, so it is judged like one.
+  for (const d of subtypeDefs) {
+    if (model.children(d.id).some((c) => isUsage(c) && rels(model, c.id, 'Redefinition').length + (Array.isArray(c.attrs.redefines) ? 1 : 0) > 0)) out.push(d);
+  }
+  return out;
 }
 
 function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint[]): { rows: SelectionRow[]; chosen: Map<string, string[]> } {
@@ -1246,6 +1279,11 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
     for (const p of redefined) {
       const label = `:>> ${p.name}`;
       const value = typeof m.attrs.value === 'string' ? (m.attrs.value as string).trim() : null;
+      if (value === null && (typeof m.attrs.value === 'number' || typeof m.attrs.value === 'boolean')) {
+        // `:>> n = 5`: a literal names no variant, and a variation specifies all its possible variants (§7.6.7).
+        const lit = String(m.attrs.valueText ?? m.attrs.value);
+        rows.push({ point: p.name, text: `${label} = ${lit}`, status: 'invalid', reason: `the literal ${lit} names no variant of ${p.name} (variants: ${p.variants.map((x) => x.name).join(', ')}); a variation point takes only its variants` });
+      }
       if (value !== null) {
         if (m.attrs.defaultValue === true || m.attrs.initialValue === true) {
           rows.push({ point: p.name, text: `${label} ${m.attrs.defaultValue === true ? 'default' : ':='} ${value}`, status: 'not-read', reason: 'a default or initial value can be overridden; only `=` selects' });

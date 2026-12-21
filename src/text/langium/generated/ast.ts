@@ -690,6 +690,7 @@ export interface Definition extends langium.AstNode {
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: Name | PlainRefName | RefName | VariantRefPath;
+    nameChain: Array<RefName>;
     ofMult: Array<Multiplicity>;
     ofPayload?: QualifiedName;
     prefixes: Array<'variant' | Direction | Prefix>;
@@ -1642,6 +1643,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'modifiers', defaultValue: [] },
                         { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
+                        { name: 'nameChain', defaultValue: [] },
                         { name: 'ofMult', defaultValue: [] },
                         { name: 'ofPayload' },
                         { name: 'prefixes', defaultValue: [] },

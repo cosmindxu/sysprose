@@ -42,14 +42,14 @@ import { isRelationship } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { findLibraryType } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
-import { definitionEndsOf, endPairs } from '../semantics/port-conformance';
+import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, generalizationsOf } from '../semantics/inheritance';
+import { effectiveNameOf, generalizationsOf, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
 import type { Diagnostic, ValidationRule } from './types';
 
@@ -284,6 +284,13 @@ export const bindingConformance: ValidationRule = {
         mk(
           `Binding ${qualifiedLabel(model, el)} relates ${qualifiedLabel(model, a)} : ${model.get(ta)?.declaredName ?? ta} to ${qualifiedLabel(model, b)} : ${model.get(tb)?.declaredName ?? tb}, and neither type specialises the other: a binding makes its two features equivalent, so their types must be compatible (§7.13.3, §8.2.3.13).`,
         );
+      } else if (ta && tb && a.eClass === 'PortUsage' && b.eClass === 'PortUsage' && portConjugated(model, a.id) !== portConjugated(model, b.id)) {
+        // `bind q = inner.p` with `q : ~P`, `p : P`: a conjugated port definition specialises nothing (KerML disallows an
+        // ownedSpecialization on a conjugated type, §8.3.12), so ~P and P do not conform either way.
+        const [c, plain] = portConjugated(model, a.id) ? [a, b] : [b, a];
+        mk(
+          `Binding ${qualifiedLabel(model, el)} relates the conjugated port ${qualifiedLabel(model, c)} : ~${model.get(typeOf(model, c.id)!)?.declaredName ?? ''} to ${qualifiedLabel(model, plain)} : ${model.get(typeOf(model, plain.id)!)?.declaredName ?? ''}; a conjugated port definition does not specialise the original, so the two do not conform and the binding cannot make them equivalent (§7.12.3, §7.13.3). A delegating binding joins ports of the same conjugation.`,
+        );
       }
       const ra = rangeOf(model, a);
       const rb = rangeOf(model, b);
@@ -361,12 +368,16 @@ export const subsetTypeConformance: ValidationRule = {
       const supType = typeOf(model, superId);
       if (subTypes.length === 0 || !supType) continue;
       if (subTypes.some((t) => conforms(model, t, supType))) continue;
+      // A type MORE general than the subsetted one (`part :>> engine :> engine::e4`, `engine : Engine`, `e4 : E4 :>
+      // Engine`) is not in conflict: the feature is typed by both, and the subsetting already narrows its values to E4
+      // (§7.6.1, "may further constrain"). Only a type disjoint from it — neither specialising the other — is.
+      if (subTypes.some((t) => conforms(model, supType, t))) continue;
       const name = (id: ElementId): string => model.get(id)?.declaredName ?? id;
       out.push({
         id: `subset-type-conformance#${n++}`,
         ruleId: 'subset-type-conformance',
         severity: 'warning',
-        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, but its type does not specialise the subsetted feature's: a subset of the values must be values of that type (§7.6.1).`,
+        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, and neither type specialises the other: a subset of the values must be values of the subsetted feature's type (§7.6.1).`,
         elementId: sub.id,
       });
     }
@@ -705,7 +716,10 @@ export const enumValueNotMember: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const enumId = allDeclaredTypes(model, el.id).find((t) => model.get(t)?.eClass === 'EnumerationDefinition');
+      // A redefinition with no type of its own (`attribute :>> c = Size::big`) has the redefined feature's (§7.6.3).
+      const enumId = [el, ...redefinedClosure(model, el)]
+        .map((f) => allDeclaredTypes(model, f.id).find((t) => model.get(t)?.eClass === 'EnumerationDefinition'))
+        .find((t) => t !== undefined);
       if (!enumId) continue;
       const enumDef = model.require(enumId);
       const lits = literalsOf(model, enumId);
@@ -1571,6 +1585,192 @@ export const referentialFeatures: ValidationRule = {
         message: `${qualifiedLabel(model, el)} is a composite ${el.eClass} owned by ${qualifiedLabel(model, owner)}; ${clause}. Write it \`ref\`, or move it out.`,
         elementId: el.id,
       });
+    }
+    return out;
+  },
+};
+
+/** The modifiers SysML v2 admits on a usage only (`RefPrefix` / `BasicUsagePrefix`, §8.2.2.6.2), as the mapper stores them. */
+const USAGE_ONLY_FLAGS: ReadonlyArray<[string, string]> = [
+  ['isRef', 'ref'], ['isReadonly', 'readonly'], ['isDerived', 'derived'], ['isComposite', 'composite'],
+  ['isPortion', 'portion'], ['isEnd', 'end'], ['isNonunique', 'nonunique'], ['isOrdered', 'ordered'],
+  ['isConst', 'const'], ['isConstant', 'constant'], ['isVar', 'var'],
+];
+
+/**
+ * `definition-usage-prefix` — SysML v2 §8.2.2.6.1: a definition is declared with `BasicDefinitionPrefix = isAbstract ?=
+ * 'abstract' | isVariation ?= 'variation'` and `DefinitionDeclaration = Identification SubclassificationPart?`: no
+ * direction, no `ref`/`derived`/`readonly`/`end`/… (those are `RefPrefix` and `BasicUsagePrefix`, usages only) and no
+ * multiplicity. The parser accepts them on a definition and no reader takes them, so `ref part def X;` or
+ * `part def X [2];` would load as if the word were not there. Warning.
+ */
+export const definitionUsagePrefix: ValidationRule = {
+  id: 'definition-usage-prefix',
+  description: 'A definition is written with a direction, a usage-only modifier, or a multiplicity.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !isKindOf(el.eClass, 'Definition')) continue;
+      const words = USAGE_ONLY_FLAGS.filter(([k]) => el.attrs[k] === true).map(([, w]) => `\`${w}\``);
+      if (typeof el.attrs.direction === 'string') words.unshift(`the direction \`${el.attrs.direction}\``);
+      if (typeof el.attrs.multiplicity === 'string') words.push(`the multiplicity [${el.attrs.multiplicity}]`);
+      if (words.length === 0) continue;
+      out.push({
+        id: `definition-usage-prefix#${n++}`,
+        ruleId: 'definition-usage-prefix',
+        severity: 'warning',
+        message: `Definition "${qualifiedLabel(model, el)}" is written with ${words.join(', ')}, which only a usage takes: a definition admits \`abstract\` or \`variation\` and no multiplicity (SysML v2 §8.2.2.6.1), so this is not read.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+const ENUM_LITERAL_KEYWORDS: ReadonlyArray<[string, string]> = [
+  ['isAbstract', 'abstract'], ['isVariant', 'variant'], ['isVariation', 'variation'], ...USAGE_ONLY_FLAGS,
+];
+
+/**
+ * `enumeration-members` — SysML v2 §7.8.2: "Any owned members of an enumeration definition must be enumeration usages";
+ * an enumerated value "may not include the keyword variant nor any of the other property keywords … (i.e, any direction
+ * keywords, abstract, derived, etc.)" and "may not have any explicitly declared definition other than that enumeration
+ * definition". A non-enumeration feature in the body, a keyword on a literal, or a literal typed by another definition
+ * is reported. (An enumeration definition is a variation, validateEnumerationDefinitionIsVariation.) Warning.
+ */
+export const enumerationMembers: ValidationRule = {
+  id: 'enumeration-members',
+  description: 'An enumeration definition owns a feature that is not an enumerated value, or a value with a keyword or another type.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const mk = (message: string, elementId: ElementId): void => {
+      out.push({ id: `enumeration-members#${n++}`, ruleId: 'enumeration-members', severity: 'warning', message, elementId });
+    };
+    for (const def of model.ofKind('EnumerationDefinition')) {
+      if (!isUserElement(def)) continue;
+      const dn = qualifiedLabel(model, def);
+      for (const c of model.children(def.id)) {
+        if (!isUserElement(c) || isRelationship(c.eClass) || !isKindOf(c.eClass, 'Usage')) continue;
+        const literal = c.eClass === 'EnumerationUsage' || (c.eClass === 'ReferenceUsage' && typeof c.attrs.unparsedText !== 'string');
+        if (!literal) {
+          mk(`Enumeration definition "${dn}" owns ${qualifiedLabel(model, c)}, a ${c.eClass.replace(/Usage$/, '').toLowerCase()} usage; every owned member of an enumeration definition is an enumerated value (SysML v2 §7.8.2).`, c.id);
+          continue;
+        }
+        const words = ENUM_LITERAL_KEYWORDS.filter(([k]) => c.attrs[k] === true).map(([, w]) => `\`${w}\``);
+        if (typeof c.attrs.direction === 'string') words.unshift(`\`${c.attrs.direction}\``);
+        if (words.length > 0) {
+          mk(`The enumerated value ${qualifiedLabel(model, c)} is written with ${words.join(', ')}; an enumerated value takes no direction or property keyword (SysML v2 §7.8.2).`, c.id);
+        }
+        const others = allDeclaredTypes(model, c.id).filter((t) => t !== def.id);
+        if (others.length > 0) {
+          mk(`The enumerated value ${qualifiedLabel(model, c)} is typed by ${others.map((t) => model.get(t)?.declaredName ?? t).join(', ')}; an enumerated value has no definition other than its enumeration definition ${def.declaredName ?? ''} (SysML v2 §7.8.2).`, c.id);
+        }
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `specialization-target-kind` — SysML v2 §7.6.2: a definition specialises "general definitions" (`part def D :> W`);
+ * §7.6.3: a usage subsets "usages" (`part w :> v`). A definition whose `:>` names a usage, or a usage whose `:>` names a
+ * definition, relates things of the wrong kind (a definition classifies, a usage is a feature), and no reader gives
+ * it a meaning. (A redefinition naming a definition is `redefinition-not-inherited`.) Warning.
+ */
+export const specializationTargetKind: ValidationRule = {
+  id: 'specialization-target-kind',
+  description: 'A definition specialises a usage, or a usage subsets a definition.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const r of model.all()) {
+      if (r.attrs.isLibrary === true || (r.eClass !== 'Subclassification' && r.eClass !== 'Subsetting')) continue;
+      const src = r.source?.[0] ? model.get(r.source[0]) : undefined;
+      const tgt = r.target?.[0] ? model.get(r.target[0]) : undefined;
+      if (!src || !tgt || !isUserElement(src)) continue;
+      const badDef = r.eClass === 'Subclassification' && isKindOf(src.eClass, 'Definition') && isKindOf(tgt.eClass, 'Usage');
+      const badUse = r.eClass === 'Subsetting' && isKindOf(src.eClass, 'Usage') && isKindOf(tgt.eClass, 'Definition');
+      if (!badDef && !badUse) continue;
+      out.push({
+        id: `specialization-target-kind#${n++}`,
+        ruleId: 'specialization-target-kind',
+        severity: 'warning',
+        message: badDef
+          ? `Definition "${qualifiedLabel(model, src)}" specialises ${qualifiedLabel(model, tgt)}, a usage; a definition specialises definitions (SysML v2 §7.6.2). Type a usage by it instead, or name its definition.`
+          : `Usage "${qualifiedLabel(model, src)}" subsets ${qualifiedLabel(model, tgt)}, a definition; a usage subsets usages (SysML v2 §7.6.3). Write \`: ${tgt.declaredName ?? ''}\` to type it.`,
+        elementId: src.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `inherited-name-conflict` — SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other
+ * and any owned features of the specializing definition"; for usages "with the same rules for conflicting names"
+ * (§7.6.3). Two features of one name inherited from unrelated generals, or an owned feature named as an inherited one
+ * it does not redefine, give one type two features of one name. A feature redefined (by the specialising type or
+ * along the way) is not inherited, so `:>> A::x, B::x` resolves the conflict. Library features are not read. Warning.
+ */
+export const inheritedNameConflict: ValidationRule = {
+  id: 'inherited-name-conflict',
+  description: 'A type inherits two features of one name, or owns a feature named as an inherited one it does not redefine.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const named = (f: ElementRecord): boolean =>
+      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && f.declaredName !== undefined;
+    for (const el of model.all()) {
+      if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.isVariation === true) continue;
+      if (!isKindOf(el.eClass, 'Definition') && !isKindOf(el.eClass, 'Usage')) continue;
+      // A metadata body (`@PropertyPattern { attribute pattern = "absence"; }`) gives the metadata definition's features
+      // their values (§7.27.2); the features it writes are those, not new ones.
+      if (el.eClass === 'MetadataUsage' || el.eClass === 'MetadataDefinition') continue;
+      const generals = generalizationsOf(model, el.id).filter((g) => g.attrs.isLibrary !== true && g.id !== el.id);
+      if (generals.length === 0) continue;
+      const own = model.children(el.id).filter((c) => isUserElement(c) && !isRelationship(c.eClass) && isKindOf(c.eClass, 'Usage'));
+      const inherited = new Map<ElementId, ElementRecord>();
+      for (const g of generals) for (const c of model.children(g.id)) if (named(c)) inherited.set(c.id, c);
+      if (inherited.size === 0) continue;
+      const redefined = new Set<ElementId>();
+      for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);
+      const live = [...inherited.values()].filter((f) => !redefined.has(f.id));
+      const byName = new Map<string, ElementRecord[]>();
+      for (const f of live) byName.set(f.declaredName!, [...(byName.get(f.declaredName!) ?? []), f]);
+      const related = (a: ElementRecord, b: ElementRecord): boolean => {
+        if (a.ownerId === null || b.ownerId === null) return false;
+        if (a.ownerId === b.ownerId) return true;
+        return generalizationsOf(model, a.ownerId).some((g) => g.id === b.ownerId) ||
+          generalizationsOf(model, b.ownerId).some((g) => g.id === a.ownerId);
+      };
+      const behavioural = ['ActionUsage', 'ActionDefinition', 'ConstraintUsage', 'ConstraintDefinition'].some((k) => isKindOf(el.eClass, k));
+      const mk = (message: string): void => {
+        out.push({ id: `inherited-name-conflict#${n++}`, ruleId: 'inherited-name-conflict', severity: 'warning', message, elementId: el.id });
+      };
+      for (const [nm, fs0] of byName) {
+        const fs = fs0.filter((f) => typeof f.attrs.requirementRole !== 'string' && !(behavioural && typeof f.attrs.direction === 'string'));
+        const clash = fs.find((a) => fs.some((b) => b.id !== a.id && !related(a, b)));
+        if (clash === undefined) continue;
+        const pair = fs.filter((b) => b.id !== clash.id && !related(clash, b));
+        mk(`"${qualifiedLabel(model, el)}" inherits two features named \`${nm}\`, ${qualifiedLabel(model, clash)} and ${pair.map((p) => qualifiedLabel(model, p)).join(', ')}; inherited features must have distinct names (SysML v2 §7.6.2). Redefine both (\`:>> ${pair.concat(clash).map((p) => qualifiedLabel(model, p)).join(', ')}\`) or rename one.`);
+      }
+      // A parameter of a behaviour or constraint (`constraint c : R { in cap = 3; }`) redefines the inherited parameter
+      // of its position implicitly (KerML §7.4.7, SysML v2 §7.17.2, §7.19.2), so a directed feature there is not new.
+      for (const f of own) {
+        if (f.declaredName === undefined) continue;
+        if (behavioural && typeof f.attrs.direction === 'string') continue;
+        // A requirement's or case's `subject`, actors and stakeholders redefine the general's of that role (§7.20.2).
+        if (typeof f.attrs.requirementRole === 'string') continue;
+        const hit = byName.get(f.declaredName)?.find((i) => !redefinedClosure(model, f).some((r) => r.id === i.id));
+        if (hit === undefined) continue;
+        mk(`"${qualifiedLabel(model, el)}" owns ${qualifiedLabel(model, f)} and inherits ${qualifiedLabel(model, hit)} of the same name without redefining it; an owned feature's name must differ from the inherited ones (SysML v2 §7.6.2). Write \`:>> ${f.declaredName}\` to redefine it, or rename it.`);
+      }
     }
     return out;
   },

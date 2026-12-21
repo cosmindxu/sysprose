@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (67 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (67 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (73 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (73 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5448,6 +5448,28 @@ any of these at the language level:
   an interface usage typed by a plain connection definition, or a flow usage
   typed by an item definition (§7.13.2, §7.14.2, §7.16.2: "must only be defined
   by" connection, interface and flow definitions). A warning.
+- **`definition-usage-prefix`.** `ref part def X;`, `in item def Y;`,
+  `part def W [2];`: a direction, a usage-only modifier or a multiplicity on a
+  definition (§8.2.2.6.1 admits only `abstract` and `variation`). A warning.
+- **`enumeration-members`.** An enumeration definition owning an attribute, a
+  value written `derived q;` or `in s;`, or a value typed by another definition
+  (§7.8.2). A warning.
+- **`specialization-target-kind`.** `part def D :> w1;` (a definition
+  specialising a usage) or `part w :> W;` (a usage subsetting a definition),
+  §7.6.2 and §7.6.3. A warning.
+- **`inherited-name-conflict`.** Two features of one name inherited from
+  unrelated generals, or an owned feature named as an inherited one it does not
+  redefine (§7.6.2). `:>> A::x, B::x` resolves it; a behaviour's or constraint's
+  parameter redefines the inherited one of its position. A warning.
+- **`message-non-occurrence`.** `message of V from a.x to b.y` where `x` is an
+  attribute: a message's ends are events, and an event references an occurrence
+  (§7.16.3). A message typed by a flow definition that has ends is
+  `flow-definition-conformance`'s (§8.4.9). A warning.
+- **`connection-definition-ends`.** A non-abstract connection or interface
+  definition with fewer than two ends, counting inherited ones (§7.13.2: "Unless
+  it is abstract, a connection definition or usage must have at least two end
+  features"). An `abstract` connection usage is likewise not asked for two
+  endpoints by `connector-endpoints`. A warning.
 - **`flow-definition-conformance`.** A flow definition with more than two ends,
   or a non-abstract one without exactly two (§7.16.2); a flow usage relating, at
   its source or target, an occurrence that does not specialise the definition
@@ -5572,7 +5594,9 @@ any of these at the language level:
   names (plain or quoted, the head possibly `::` qualified) is read, and only where the types are resolved. A warning.
 
 `port-direction` no longer asks for `in`/`out` on a port whose features are
-directed: it reports only a port that says nothing about direction anywhere. A
+directed: it reports only a port that says nothing about direction anywhere, and
+that as an info, since the spec allows it (§7.12.1; its own example writes
+`port clientPort;`): such a port's connections have no direction to compare. A
 definition that is not given (an untyped feature, a payload name that does not
 resolve) gives no finding: the rules only report what the model states.
 
@@ -5735,7 +5759,7 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 **Source of truth:** `src/ui/store.ts:3608-3790` (`runValidation`,
 `solveParametric`: the four buttons), `2299-2491` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2411-2418` (`feasible`), `src/ui/App.tsx:46-94`
+`src/api/analytics.ts:2429-2436` (`feasible`), `src/ui/App.tsx:46-94`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -5987,7 +6011,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:652-669`, `1507-1537` (the two rules that ask),
+`src/validation/rules.ts:660-677`, `1515-1545` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6406,7 +6430,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 (`UNDO_LIMIT`: undo is bounded), `1781-1811` (`RECOMPUTE_DEBOUNCE_MS`: the
 derived surfaces lag), `5516-5639` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2411-2418` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2429-2436` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 

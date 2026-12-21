@@ -470,7 +470,10 @@ fragment DeclarationTail:
     // the multiplicity in DeclSpecs instead, which removes the ambiguity
     // between the two placements (same language, one derivation).
     ( preMult+=Multiplicity ('<' shortName=Name '>')? name=RefName
-    | ('<' shortName=Name '>')? (name=RefName)?
+    // `interface fuelTank.fuelingPort to engine.fuelingPort;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the
+    // `connect` keyword may be omitted): the first end is a feature chain where a name stands, kept in `nameChain` so
+    // the mapper reads it as the source end (an interface) or refuses it (any other keyword).
+    | ('<' shortName=Name '>')? (name=RefName ('.' nameChain+=RefName)*)?
     )
     DeclSpecs
     DeclTailRest;
@@ -611,7 +614,10 @@ BaseKeyword returns string:
     | 'concern' | 'case' | 'analysis' | 'verification'
     | 'view' | 'viewpoint' | 'render' | 'rendering' | 'enum' | 'occurrence'
     | 'allocation' | 'metadata' | 'message' | 'render'
-    | 'use' 'case';
+    | 'use' 'case'
+    // `succession flow sf of T from a to b;` (SysML v2 §8.2.2.16 SuccessionFlowUsage): read as one keyword so the
+    // mapper refuses it by name (no SuccessionFlowUsage metaclass here) instead of a `succession` with stray tokens.
+    | 'succession' 'flow';
 
 // ─────────────────────────── specialization ──────────────────────────
 // `:` typing, `:>` (sub)classification / subsetting, `:>>` redefinition,

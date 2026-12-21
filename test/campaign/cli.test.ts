@@ -115,8 +115,8 @@ describe('L7 — CLI contract', () => {
   }, 90_000);
 
   it('--strict turns warnings into a failure', () => {
-    const clean = run([`${FIX}/L4-port-no-direction/input.sysml`]);
-    const strict = run([`${FIX}/L4-port-no-direction/input.sysml`, '--strict']);
+    const clean = run([`${FIX}/L4-value-type-mismatch/input.sysml`]);
+    const strict = run([`${FIX}/L4-value-type-mismatch/input.sysml`, '--strict']);
     expect(clean.code, 'warnings alone do not fail by default').toBe(0);
     expect(strict.code, 'but they do with --strict').toBe(1);
   }, 90_000);

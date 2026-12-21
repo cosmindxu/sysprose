@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 67 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(67);
+  it('exposes all 73 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(73);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -151,7 +151,7 @@ describe('rule 5 — port-direction', () => {
     expect(runRule(m, 'port-direction')).toHaveLength(0);
   });
 
-  it('negative: an invalid direction is an error, a missing one a warning', () => {
+  it('negative: an invalid direction is an error, a missing one an info (legal, §7.12.1)', () => {
     const m = new Model();
     const f = new ModelFactory(m);
     const p = f.pkg('P');
@@ -161,7 +161,7 @@ describe('rule 5 — port-direction', () => {
     const diags = runRule(m, 'port-direction');
     expect(diags).toHaveLength(2);
     expect(diags.some((d) => d.severity === 'error')).toBe(true);
-    expect(diags.some((d) => d.severity === 'warning')).toBe(true);
+    expect(diags.some((d) => d.severity === 'info')).toBe(true);
   });
 });
 
@@ -892,6 +892,9 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
   });
   it('BD3: silent on a specialising type, the same type and an untyped subsetter', async () => {
     expect(await run('part def A; part def B :> A; part def X { part a : A [2]; part b : B subsets a; part c : A subsets a; part d subsets a; }', 'subset-type-conformance')).toEqual([]);
+  });
+  it('BD3: silent on a MORE general type, as a redefinition subsetting a variant gives (`part :>> engine :> engine::e4`, §7.6.1)', async () => {
+    expect(await run('part def A; part def B :> A; part def X { part b : B [2]; part c : A subsets b; } part def Base { part engine : A; part e4 : B; } part def Y :> Base { part :>> engine :> e4; }', 'subset-type-conformance')).toEqual([]);
   });
 
   it('BD3: the type a redefined feature gives is judged; a conforming one stays silent', async () => {

@@ -66,6 +66,10 @@ import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
+  definitionUsagePrefix,
+  enumerationMembers,
+  specializationTargetKind,
+  inheritedNameConflict,
   connectorEndMultiplicity,
   individualConformance,
   timesliceSnapshotPlacement,
@@ -79,7 +83,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
-import { connectionCompatibility, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
+import { connectionCompatibility, connectionDefinitionEnds, messageNonOccurrence, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
 // The one import this layer makes of `src/api`, and it is deliberate rather
@@ -502,7 +506,9 @@ const portDirection: ValidationRule = {
       // A port whose direction is on the features of the ports nested in it says something too.
       if (dir === undefined && hasDirectedFeatureDeep(model, el.id)) continue;
       if (dir === undefined) {
-        out.push(mk(`Port "${label(model, el)}" has no direction (expected in/out/inout).`, el.id, 'warning'));
+        // Legal (§7.12.1: a feature of a port MAY be directed; the §7.14.2 example declares `port clientPort;`), so
+        // this is said, not warned: a connection over it has no direction for the compatibility checks to compare.
+        out.push(mk(`Port "${label(model, el)}" declares no direction, on itself or any feature (legal, SysML v2 §7.12.1), so a connection over it has no direction for the connection checks to compare.`, el.id, 'info'));
       } else if (!VALID_DIRECTIONS.has(dir)) {
         out.push(mk(`Port "${label(model, el)}" has invalid direction "${dir}".`, el.id));
       }
@@ -626,6 +632,8 @@ const connectorEndpoints: ValidationRule = {
       // A `variation connection` is the point, not a link: its variants carry the ends, and a configuration
       // selects one of them (SysML v2 §7.6.7; each variant is checked here as a connector of its own).
       if (el.attrs.isVariation === true) continue;
+      // §7.13.2: "Unless it is abstract, a connection definition or usage must have at least two end features".
+      if (el.attrs.isAbstract === true) continue;
       // `connection c : L { end part hub references h; end part dev references d; }` (§8.2.2.13): the ends are
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
       const count = Math.max(endpointCount(el), relatedOwnedEnds(model, el.id));
@@ -1361,7 +1369,7 @@ const valueTypeMismatch: ValidationRule = {
       out.push(
         mk(
           `Value ${JSON.stringify(el.attrs.value)} of ${label(model, el)} is inconsistent with its declared type "${
-            asString(el.attrs.type) ?? '?'
+            asString(el.attrs.type) ?? redefinedClosure(model, el).map((g) => asString(g.attrs.type)).find((t) => !!t) ?? '?'
           }".`,
           el.id,
         ),
@@ -1812,6 +1820,18 @@ const dimensionalConsistency: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
       const facets = dimensionalFacets(model, el.id);
+      // `attribute :>> mass = 5 [m]` declares no kind of its own: a redefinition has the redefined feature's typing
+      // (§7.6.3), so the kind is the nearest redefined feature's.
+      if (facets.unitDimension && !facets.kindDimension) {
+        for (const g of redefinedClosure(model, el)) {
+          const k = dimensionalFacets(model, g.id);
+          if (k.kindDimension) {
+            facets.kindDimension = k.kindDimension;
+            facets.kindName = k.kindName;
+            break;
+          }
+        }
+      }
       if (!facets.unitDimension || !facets.kindDimension) continue;
       if (dimEqual(facets.unitDimension, facets.kindDimension)) continue;
       out.push(
@@ -2132,6 +2152,18 @@ const variationMemberNotVariant = variationBuilder(
         ),
       );
     }
+    // `alias A for a;` in a variation: a membership that is not a variant membership (§8.3.6.3 Usage::variantMembership,
+    // "If isVariation = true, then this must be all memberships of the Usage"; Definition likewise).
+    for (const m of model.children(el.id)) {
+      if (m.eClass !== 'Membership' || m.attrs.isLibrary === true) continue;
+      out.push(
+        mk(
+          `The alias ${m.declaredName ?? label(model, m)} is a membership of the variation ${label(model, el)} but not a variant membership — ` +
+            'SysML v2 §8.3.6.3 (variantMembership): "If isVariation = true, then this must be all memberships". Declare the alias outside the variation.',
+          el.id,
+        ),
+      );
+    }
   },
 );
 
@@ -2362,6 +2394,12 @@ export const RULES: ValidationRule[] = [
   interfaceEndNotPort,
   flowDefinitionConformance,
   flowDefinitionUnread,
+  connectionDefinitionEnds,
+  messageNonOccurrence,
+  definitionUsagePrefix,
+  enumerationMembers,
+  specializationTargetKind,
+  inheritedNameConflict,
   successionNonOccurrence,
   usageTypingKind,
   uniqueValueRepeated,

@@ -5,7 +5,7 @@
   "diagnostics": [
     {
       "code": "validation/port-direction",
-      "severity": "warning",
+      "severity": "info",
       "line": 7,
       "column": 9
     },

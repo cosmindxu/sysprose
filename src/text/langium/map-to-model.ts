@@ -3245,6 +3245,43 @@ class Mapper {
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
     const pair = this.ownedCrossPair(node);
     if (pair && pair.head === node) return;
+    // `interface a.p to b.q;` / `interface a to b;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the declaration
+    // part is empty and `connect` is omitted): what the grammar took as a name and a `to` target are the two ends.
+    const chain = node.nameChain ?? [];
+    if (
+      node.keyword === 'interface' && !node.isDef && node.name !== undefined && node.sendTarget !== undefined &&
+      node.connectSource === undefined && (node.specializations ?? []).length === 0 && (node.multiplicity ?? []).length === 0 &&
+      node.valueOp === undefined && node.ofPayload === undefined && node.flowFrom === undefined
+    ) {
+      const n = node as { -readonly [K in keyof Definition]: Definition[K] };
+      n.connectSource = [node.name, ...chain].join('.');
+      n.connectTarget = node.sendTarget;
+      n.connTgtMult = node.sendMult;
+      n.sendMult = [];
+      n.name = undefined;
+      n.sendTarget = undefined;
+      n.nameChain = [];
+    } else if (chain.length > 0) {
+      // A feature chain where a declaration's name stands is legal only as the first end of an interface's short form.
+      const code = 'mapper/dotted-declaration-name';
+      const found = [node.name, ...chain].join('.');
+      this.diagnostics.push({
+        message: `'${found}' stands where the name of this ${node.keyword ?? ''} declaration goes; a name has no '.' in it, and only an interface may omit 'connect' before its ends (SysML v2 §8.2.2.14).`,
+        ...posOf(node),
+        severity: 'error',
+        source: 'mapper',
+        code,
+        found,
+        hint: renderHint(code, { found }),
+        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+      });
+      const verbatim = node.$cstNode?.text;
+      this.create('ReferenceUsage', {
+        ownerId: ownerId ?? undefined,
+        attrs: { keywordless: true, ...(verbatim ? { unparsedText: verbatim } : {}) },
+      });
+      return;
+    }
     // A bare `parallel { … }` with no keyword of its own: `parallel` is valid only on a state (SysML v2 §7.18.2), so it is
     // the tail of the statement before it (`exhibit action ea parallel { … }`, `part p parallel { … }`), not an element.
     if (node.keyword === undefined && node.name === 'parallel' && node.body !== undefined) {
@@ -3330,14 +3367,15 @@ class Mapper {
       // re-emits that verbatim and nothing else, so a save can neither delete
       // the author's model nor pretend it was understood.
       const code = 'mapper/unsupported-keyword';
+      const kw = node.keyword === 'successionflow' ? 'succession flow' : node.keyword;
       this.diagnostics.push({
-        message: `Unsupported keyword '${node.keyword}'`,
+        message: `Unsupported keyword '${kw}'`,
         ...posOf(node),
         severity: 'error',
         source: 'mapper',
         code,
-        found: node.keyword,
-        hint: renderHint(code, { found: node.keyword }),
+        found: kw,
+        hint: renderHint(code, { found: kw }),
         ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
       });
       const verbatim = node.$cstNode?.text;
@@ -3357,6 +3395,9 @@ class Mapper {
     if (node.flowFrom !== undefined || node.flowTo !== undefined) {
       const flowAttrs: Record<string, AttrValue> = {};
       if (node.ofPayload) flowAttrs.payload = node.ofPayload;
+      // `message of T from a to b` (§7.16.3) is kept a message: its ends are events, not flow ends, and Save writes
+      // the keyword back instead of turning it into a streaming `flow`.
+      if (node.keyword === 'message') flowAttrs.isMessage = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
       if (node.flowTo) flowAttrs.targetRef = node.flowTo;
       // `flow f : FlowDef from … to …`: a Flow relationship is not a feature, so the typing is kept as the names written

@@ -1655,6 +1655,68 @@ function typedStateActionRefusal(model: Model, a: ElementRecord): string | undef
  * neither shows a value from a store an unapplied effect left wrong; a run that meets a different failure later
  * throws {@link EffectNotApplied} and is refused the same way.
  */
+const STATE_HOLDERS = new Set(['StateUsage', 'StateDefinition', 'ExhibitStateUsage']);
+
+const ACTION_KINDS = new Set([
+  'ActionUsage', 'StateUsage', 'ExhibitStateUsage', 'PerformActionUsage', 'AcceptActionUsage', 'SendActionUsage',
+  'AssignmentActionUsage', 'IfActionUsage', 'WhileLoopActionUsage', 'ForLoopActionUsage', 'TransitionUsage',
+  'CalculationUsage',
+]);
+
+/**
+ * Three shapes the interpreter and the explorer would read as a different machine, refused before either starts:
+ *
+ * - a nested state usage typed by a state definition that owns states or transitions: it inherits them (§7.6: a usage
+ *   inherits the features of its definition; §7.18.1: a non-parallel state with substates has exactly one active), but
+ *   the machine's region holds only the usage's own body, so the state would complete as if it had none;
+ * - two attributes of one name in the machine (one shadowing another in a nested state): the store is keyed by name,
+ *   so an assignment to one would be read by a guard over the other (§7.5 resolves a name in its own namespace first);
+ * - a transition whose target is neither a state nor an action (§8.3.18.9 validateTransitionUsageSuccession: the
+ *   target of a transition's succession is an ActionUsage), which the walk would otherwise enter as a state.
+ */
+function machineStructureRefusal(model: Model, machine: ElementRecord, descendants: readonly ElementRecord[]): string | undefined {
+  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+  for (const el of descendants) {
+    if (el.id === machine.id || (el.eClass !== 'StateUsage' && el.eClass !== 'ExhibitStateUsage')) continue;
+    for (const r of model.relationshipsFrom(el.id)) {
+      if (r.eClass !== 'FeatureTyping') continue;
+      for (const t of r.target ?? []) {
+        const def = model.get(t);
+        if (def?.eClass !== 'StateDefinition' || def.attrs.isLibrary === true) continue;
+        // Only where it moves a verdict: a completion transition out of the state fires when the state completes, which
+        // with inherited substates waits on them; the walk would fire it at once. A triggered exit is read soundly.
+        const completesOut = descendants.some((t) => t.eClass === 'TransitionUsage' && t.source?.[0] === el.id && isCompletion(t));
+        if (completesOut && model.children(def.id).some((c) => c.eClass === 'StateUsage')) {
+          return `${name(el)} is typed by ${name(def)}, whose states it inherits (SysML v2 §7.6, §7.18.1), and a completion transition leaves it; this reading walks only the state's own body, so it would complete the state at once`;
+        }
+      }
+    }
+  }
+  const seen = new Map<string, ElementRecord>();
+  for (const el of [machine, ...descendants]) {
+    if (el.eClass !== 'AttributeUsage' || el.attrs.implicit === true) continue;
+    // Only the machine's own and its states' attributes are store keys; a metadata carrier's are not.
+    const holder = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+    if (holder === undefined || !(holder.id === machine.id || STATE_HOLDERS.has(holder.eClass))) continue;
+    const n = el.declaredName;
+    if (n === undefined) continue;
+    const first = seen.get(n);
+    if (first !== undefined) {
+      return `${name(el)} and ${name(first)} are two attributes named \`${n}\` in one machine, and this reading keeps one value per name, so an assignment to one would be read as the other (SysML v2 §7.5)`;
+    }
+    seen.set(n, el);
+  }
+  for (const el of descendants) {
+    if (el.eClass !== 'TransitionUsage') continue;
+    for (const t of el.target ?? []) {
+      const tgt = model.get(t);
+      if (tgt === undefined || tgt.attrs.isLibrary === true || !isUsage(tgt.eClass) || ACTION_KINDS.has(tgt.eClass)) continue;
+      return `the transition ${name(el)} targets ${name(tgt)}, a ${tgt.eClass} — a transition's target is an action or a state (SysML v2 §8.3.18.9 validateTransitionUsageSuccession)`;
+    }
+  }
+  return undefined;
+}
+
 export function stateEffectRefusal(model: Model, machineId: ElementId): string | undefined {
   const machine = model.get(machineId);
   if (!machine) return undefined;
@@ -1682,6 +1744,8 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
       return `${name(id)} holds a transition statement that was refused at load (${code}), so the machine's graph is missing an edge`;
     }
   }
+  const structural = machineStructureRefusal(model, machine, view.descendants);
+  if (structural !== undefined) return structural;
   for (const el of [machine, ...view.descendants]) {
     if (el.id !== machineId && el.eClass === 'TransitionUsage') {
       const effect = strAttr(el, 'effect');

@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 195
-- **Tests:** 6611 total — 6611 passed, 0 failed, 0 skipped
+- **Files:** 196
+- **Tests:** 6634 total — 6634 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -91,6 +91,7 @@
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
 | test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
+| test/unit/fv-coverage-audit.test.ts | 21 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
 | test/unit/langium.direction.test.ts | 5 | 0 | 0 |
@@ -201,6 +202,6 @@
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 27 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 25 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 181 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 26 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 182 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 21 | 0 | 0 |

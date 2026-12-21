@@ -369,6 +369,21 @@ export const flowEndCompatibility: ValidationRule = {
       if (tgt !== undefined && owned(tgt) && effectiveDirection(model, tgt) === 'out') {
         out.push(mk(`Flow "${name}" delivers its payload to ${qualifiedLabel(model, model.get(tgt)!)}, an \`out\` feature of its port; a flow's target is an input (§7.12.1, §7.16).`, el.id));
       }
+      // A directed feature OF an occurrence beside the flow (`from a.w`, `w` a feature of the part `a`), not through a
+      // port: the flow receives its payload from the source's output and delivers it to the target's input (§7.16), so
+      // an `in` source or an `out` target runs the wrong way. A feature of the flow's own owner (`from x` where `x` is
+      // the owner's parameter) is a delegation and is not judged here.
+      const besideFeature = (id: ElementId | undefined): id is ElementId => {
+        if (id === undefined || owned(id)) return false;
+        const occ = flowEndOccurrence(model, el, id);
+        return occ !== undefined && occ.id !== id;
+      };
+      if (besideFeature(src) && effectiveDirection(model, src) === 'in') {
+        out.push(mk(`Flow "${name}" takes its payload from ${qualifiedLabel(model, model.get(src)!)}, an \`in\` feature; a flow receives its payload from an output feature of its source (SysML v2 §7.16).`, el.id));
+      }
+      if (besideFeature(tgt) && effectiveDirection(model, tgt) === 'out') {
+        out.push(mk(`Flow "${name}" delivers its payload to ${qualifiedLabel(model, model.get(tgt)!)}, an \`out\` feature; a flow delivers its payload to an input feature of its target (SysML v2 §7.16).`, el.id));
+      }
     }
     return out;
   },
@@ -544,6 +559,38 @@ export const successionNonOccurrence: ValidationRule = {
   },
 };
 
+/**
+ * `message-non-occurrence` — SysML v2 §7.16.3 and §8.4.9: a message's ends are its source and target EVENTS
+ * (`MessageEvent : EventOccurrenceUsage`), and an event occurrence usage references an occurrence
+ * (validateEventOccurrenceUsageReference: "the featureTarget of the referencedFeature must be an OccurrenceUsage").
+ * `message from a.x to b.y` where `x` or `y` is an attribute or enumeration usage (a value, not an occurrence) names no
+ * event. Only an end that resolves to such a usage is judged. Warning.
+ */
+export const messageNonOccurrence: ValidationRule = {
+  id: 'message-non-occurrence',
+  description: 'A message goes from or to an attribute, which is not an occurrence.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || el.attrs.isMessage !== true) continue;
+      for (const [role, id] of [['from', el.source?.[0]], ['to', el.target?.[0]]] as const) {
+        const end = id !== undefined ? model.get(id) : undefined;
+        if (!end || !NON_OCCURRENCE_KINDS.has(end.eClass)) continue;
+        out.push({
+          id: `message-non-occurrence#${n++}`,
+          ruleId: 'message-non-occurrence',
+          severity: 'warning',
+          message: `The message "${qualifiedLabel(model, el)}" goes ${role} ${qualifiedLabel(model, end)}, an ${end.eClass.replace(/Usage$/, '').toLowerCase()} usage, which is not an occurrence: a message's ends are events, and an event references an occurrence (SysML v2 §7.16.3, validateEventOccurrenceUsageReference).`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};
+
 /** The element a name written inside `scope` denotes, looked up outward through the owners. */
 function resolveFrom(model: Model, scope: ElementId | null, name: string): ElementRecord | undefined {
   const seen = new Set<ElementId>();
@@ -557,7 +604,7 @@ function resolveFrom(model: Model, scope: ElementId | null, name: string): Eleme
   return resolveName(model, null, name);
 }
 
-const FLOW_USAGE_KINDS = new Set(['Flow', 'FlowUsage', 'SuccessionFlowUsage']);
+const FLOW_USAGE_KINDS = new Set(['Flow', 'FlowUsage', 'SuccessionFlowUsage', 'MessageUsage']);
 
 /** The flow definitions a flow usage is typed by: its typing edges, and for a `Flow` relationship the names it was written with. */
 function flowDefinitionsOf(model: Model, el: ElementRecord): ElementRecord[] {
@@ -657,8 +704,15 @@ export const flowDefinitionConformance: ValidationRule = {
       }
       if (!FLOW_USAGE_KINDS.has(el.eClass)) continue;
       const name = qualifiedLabel(model, el);
+      const isMessage = el.eClass === 'MessageUsage' || el.attrs.isMessage === true;
       for (const def of flowDefinitionsOf(model, el)) {
         const ends = definitionEndsFor(model, def.id);
+        if (isMessage && ends.length > 0) {
+          // §8.4.9: a message owns no flow ends, so it "should only be defined by FlowDefinitions that are abstract and
+          // have no flowEnds"; otherwise it inherits ends from both and has more than two (validateConnectorBinarySpecialization).
+          out.push(mk(`Message "${name}" is defined by the flow definition ${def.declaredName ?? '«def»'}, which has ${ends.length} end feature(s); a message owns no flow ends, so it is defined only by an abstract flow definition with none, else it inherits more than two ends (SysML v2 §8.4.9, KerML validateConnectorBinarySpecialization).`, el.id));
+          continue;
+        }
         const related = [['source', el.source?.[0]], ['target', el.target?.[0]]] as const;
         if (ends.length === 2) {
           related.forEach(([role, featureId], i) => {
@@ -720,6 +774,58 @@ export const flowDefinitionUnread: ValidationRule = {
             elementId: el.id,
           });
         }
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `connection-definition-ends` — SysML v2 §7.13.2: "Unless it is abstract, a connection definition or usage must have
+ * at least two end features (which may be owned or inherited)". A non-abstract connection or interface definition with
+ * fewer than two ends, counting the ends it inherits, classifies no connection. (A usage is `connector-endpoints`; a flow
+ * definition is `flow-definition-conformance`, whose clause asks for exactly two; an allocation definition is refused
+ * at load.) Warning.
+ */
+export const connectionDefinitionEnds: ValidationRule = {
+  id: 'connection-definition-ends',
+  description: 'A non-abstract connection or interface definition has fewer than two end features, or a usage has more ends than its binary definition.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
+      if (el.eClass !== 'ConnectionDefinition' && el.eClass !== 'InterfaceDefinition') continue;
+      if (el.attrs.isAbstract === true) continue;
+      const ends = definitionEndsFor(model, el.id).length;
+      if (ends >= 2) continue;
+      out.push({
+        id: `connection-definition-ends#${out.length}`,
+        ruleId: 'connection-definition-ends',
+        severity: 'warning',
+        message: `${el.eClass === 'InterfaceDefinition' ? 'Interface' : 'Connection'} definition "${qualifiedLabel(model, el)}" has ${ends} end feature(s); unless it is abstract, a connection definition has at least two (SysML v2 §7.13.2). Declare its ends, or make it abstract.`,
+        elementId: el.id,
+      });
+    }
+    // A usage written with more ends than its binary definition (`connection c : L connect (x, y, z)`, L with two ends):
+    // a binary definition specialises BinaryConnection, and a connector with more than two ends may not (KerML
+    // validateConnectorBinarySpecialization, cited by SysML v2 §8.4.9).
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
+      if (el.eClass !== 'ConnectionUsage' && el.eClass !== 'InterfaceUsage') continue;
+      const own = model.children(el.id).filter((c) => c.attrs.isEnd === true).length;
+      if (own <= 2) continue;
+      for (const def of declaredDefinitions(model, el.id)) {
+        if (def.eClass !== 'ConnectionDefinition' && def.eClass !== 'InterfaceDefinition') continue;
+        const defEnds = definitionEndsFor(model, def.id).length;
+        if (defEnds !== 2) continue;
+        out.push({
+          id: `connection-definition-ends#${out.length}`,
+          ruleId: 'connection-definition-ends',
+          severity: 'warning',
+          message: `${el.eClass === 'InterfaceUsage' ? 'Interface' : 'Connection'} "${qualifiedLabel(model, el)}" connects ${own} ends but is defined by the binary ${def.declaredName ?? '«def»'}, which has two; a connector with more than two ends may not specialise a binary connection (KerML validateConnectorBinarySpecialization, SysML v2 §8.4.9).`,
+          elementId: el.id,
+        });
       }
     }
     return out;

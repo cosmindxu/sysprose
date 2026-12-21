@@ -2159,3 +2159,32 @@ reason the TOOL prints — a refusal written only in a coverage note is a silent
 - [x] **Body sends in state actions** disclosed on `reach` (G4 above).
 - [x] **Save drops a refused transition statement with no mark (G5)** — closed above: Save writes a `// Not saved:` note.
 
+### Adversarial audit, 2026-12-21
+
+Four auditors (one per area) wrote about 160 wrong-model probes for shapes the coverage probes did not hold, each finding
+grounded in a quoted clause and re-run before it was fixed. Every finding is pinned in
+`test/unit/fv-coverage-audit.test.ts`:
+
+- [x] **State machines** — the walk now REFUSES, naming the reason, a nested state typed by a state definition that
+      owns states (it inherits them, §7.6, §7.18.1: the walk read only the body and claimed completion), two attributes
+      of one name in one machine (the store is keyed by name, §7.5: it claimed a reachable state unreachable), and a
+      transition whose target is not an action or state (§8.3.18.9). `guard-not-boolean` reads qualified names
+      (`Mode::on`, `P::limit`) instead of warning on them.
+- [x] **Interfaces** — the short form `interface a.p to b.q;` (§8.2.2.14) loads; a dotted name elsewhere is
+      `mapper/dotted-declaration-name`; `succession flow` is refused by name. Undirected ports are an info, not a
+      warning (§7.12.1). New: a connection with more ends than its binary definition (`connection-definition-ends`),
+      `message-non-occurrence`, a message typed by a flow definition with ends (§8.4.9), an `in` source / `out` target
+      between sibling parts (§7.16), a binding between a conjugated and a plain port. Save keeps `message` (it wrote
+      `flow`). `icd` and `connectivity` print the connections of three or more ends they do not read.
+- [x] **Block diagrams** — new `definition-usage-prefix`, `enumeration-members`, `specialization-target-kind`,
+      `inherited-name-conflict` (behaviour and constraint parameters exempt: they redefine positionally); enum, value
+      type and unit checks follow a redefinition to the redefined feature's type (§7.6.3).
+- [x] **Variability** — configurations typed by a subtype of the owner, written as a definition, nested (a
+      redefinition of a point-owning usage) or subsetting another configuration are judged; a literal on a point is an
+      invalid selection; an alias in a variation is reported; `subset-type-conformance` no longer flags a type more
+      general than the subsetted one (a redefinition subsetting a variant).
+- [ ] **Outside the four areas: `first start then x;` / `then done;` in a plain action** report `start`/`done` as
+      unresolved with a false `connector-endpoints` error (§7.17.2: every action inherits `start` and `done` from
+      `Actions::Action`). Loud, not silent; needs the succession end bound to the library feature after the library is
+      merged, and Save support. Probe: `first start then step; action step; succession step then done;`.
+

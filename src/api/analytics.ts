@@ -1287,6 +1287,12 @@ export interface PortOccurrence {
 
 /** Ports, connections, and which ports are left unconnected. */
 export interface ConnectivityReport {
+  /**
+   * Connections written with three or more ends (`interface connect (a.p, b.p, c.p)`, §8.2.2.13 NaryConnectorPart).
+   * Their ends are owned end features, not a source and a target, and this report does not read them: the ports they
+   * reach are not counted as connected. Listed so the headline is not read as covering them.
+   */
+  naryUnread: ElementRef[];
   portCount: number;
   connectionCount: number;
   connectedPortCount: number;
@@ -1543,6 +1549,17 @@ function portOccurrences(model: Model): PortOccurrenceRecord[] {
  * checks that they agree ({@link ConnectivityReport.unreconciledPorts}) instead
  * of publishing two lists and leaving the reader to find the contradiction.
  */
+/** User connections with three or more owned ends and no source/target: the n-ary form the endpoint readers skip. */
+export function naryConnections(model: Model): ElementRecord[] {
+  return model.all().filter(
+    (e) =>
+      CONNECTION_KINDS.has(e.eClass) &&
+      isUserElement(model, e) &&
+      (e.source?.length ?? 0) + (e.target?.length ?? 0) === 0 &&
+      model.children(e.id).filter((c) => c.attrs.isEnd === true).length >= 3,
+  );
+}
+
 export function connectivityReport(model: Model): ConnectivityReport {
   const portCandidates = model.ofKind('PortUsage');
   const ports = portCandidates.filter((p) => isUserElement(model, p));
@@ -1702,6 +1719,7 @@ export function connectivityReport(model: Model): ConnectivityReport {
     unreconciledPorts,
     sharedOccurrences,
     connections: endpoints,
+    naryUnread: naryConnections(model).map((c) => ref(model, c)),
     libraryExcluded: candidates.filter(isLibrary).length,
     implicitExcluded: candidates.filter((e) => !isLibrary(e) && !isUserElement(model, e)).length,
     implicitResolved,

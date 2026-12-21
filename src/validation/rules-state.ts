@@ -143,7 +143,11 @@ export const guardNotBoolean: ValidationRule = {
         continue;
       }
       names ??= namesInModel(model);
-      const missing = read.filter((n) => !names!.has(n.split('.')[0]));
+      // A qualified name (`Mode::on`, `P::limit`) is read segment by segment: every `::` segment must be declared
+      // somewhere in the model (§7.5 resolves a qualified name through its qualifying namespaces), and of a feature
+      // chain only the head is looked up, as before.
+      const declared = (n: string): boolean => n.split('.')[0].split('::').every((seg) => names!.has(seg.replace(/^'|'$/g, '')));
+      const missing = read.filter((n) => !declared(n));
       if (missing.length > 0) {
         out.push(
           mk(

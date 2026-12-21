@@ -172,7 +172,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, …).
+- **Fires when:** A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, `succession flow`, …).
 - **Hint given:** This declaration keyword {found} is not modelled; the declaration and its body are preserved verbatim and re-emitted unchanged on save. Rewrite it with a supported keyword such as part, attribute, item, port, action or state.
 
 ### `mapper/cross-subsetting-non-end`
@@ -188,6 +188,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Source:** mapper
 - **Fires when:** A definition is written with a user-defined keyword and no reserved one (`#situation def Failure;`, SysML 7.27.4, BNF ExtendedDefinition). That is a plain Definition, which this tool has no metaclass for. A usage written so (`#situation batteryLow;`, `#k :>> L = 3;`) is read as the keyword-less feature it would be without the tag.
 - **Hint given:** The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).
+
+### `mapper/dotted-declaration-name`
+
+- **Severity:** error
+- **Source:** mapper
+- **Fires when:** A declaration other than an interface writes a feature chain where its name goes (`part a.b;`, `connection a.p to b.q;`). Only an interface may omit `connect` and start with its first end (SysML v2 §8.2.2.14 InterfaceUsageDeclaration); a connection needs `connect` (§8.2.2.13).
+- **Hint given:** The declaration {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Write `connect` before the ends (`connection connect a.p to b.q;`), or give the declaration a plain name.
 
 ### `mapper/pre-name-multiplicity`
 
@@ -407,6 +414,48 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A port usage is typed by a definition that is not a port definition (SysML v2 §7.12.2: a port usage is defined only by port definitions).
 - **Hint given:** Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).
 
+### `validation/definition-usage-prefix`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition is written with a direction, a usage-only modifier (`ref`, `derived`, `readonly`, `end`, `ordered`, …) or a multiplicity (`ref part def X;`, `part def X [2];`). SysML v2 §8.2.2.6.1 admits only `abstract` or `variation` before a definition and no multiplicity after its name; the parser accepts the rest and no reader takes it.
+- **Hint given:** Drop the word or multiplicity from the definition and put it on the usages (`ref part x : X [2];`).
+
+### `validation/enumeration-members`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An enumeration definition owns a feature that is not an enumerated value (`attribute a : Real;`), an enumerated value written with a direction or property keyword (`derived q;`, `in s;`), or one typed by another definition (`enum x : C;`). SysML v2 §7.8.2: every owned member is an enumeration usage, with no keywords and no definition but its enumeration definition.
+- **Hint given:** Write each value as `enum v;` (or `v;`) with no keyword and no type; move other features to an attribute definition the enumeration specialises.
+
+### `validation/specialization-target-kind`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition specialises a usage (`part def D :> w1;`) or a usage subsets a definition (`part w :> W;`). SysML v2 §7.6.2: a definition specialises definitions; §7.6.3: a usage subsets usages.
+- **Hint given:** Type the usage by the definition (`part w : W;`), or name the definition the specialisation means.
+
+### `validation/inherited-name-conflict`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition or usage inherits two features of one name from unrelated generals, or owns a feature named as an inherited one it does not redefine. SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other and any owned features of the specializing definition" (usages alike, §7.6.3). A behaviour's or constraint's parameter redefines the inherited one of its position and is not read as new.
+- **Hint given:** Redefine the inherited features (`attribute :>> A::x, B::x;`, `attribute :>> x;`), or rename one.
+
+### `validation/message-non-occurrence`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A message goes from or to an attribute or enumeration usage (`message of V from a.x to b.y`, `x` an attribute). A message's ends are events, and an event occurrence usage references an occurrence (SysML v2 §7.16.3, validateEventOccurrenceUsageReference).
+- **Hint given:** Send the message from and to occurrences (parts, items, ports, actions or their events), and carry the value as the payload: `message of V from a to b;`.
+
+### `validation/connection-definition-ends`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A non-abstract connection or interface definition has fewer than two end features, counting the ends it inherits (SysML v2 §7.13.2: "Unless it is abstract, a connection definition or usage must have at least two end features"); or a connection or interface usage connects more than two ends but is defined by a binary definition (KerML validateConnectorBinarySpecialization, SysML v2 §8.4.9).
+- **Hint given:** Declare two ends (`connection def Link { end a : A; end b : B; }`), or write the definition `abstract`; for three or more ends, give the usage a definition with that many ends.
+
 ### `validation/flow-definition-conformance`
 
 - **Severity:** warning
@@ -495,8 +544,8 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** error
 - **Source:** validation
-- **Fires when:** A port has no direction, or one that is not in/out/inout.
-- **Hint given:** Declare the port direction, e.g. `in port fuelIn : FuelPort;`.
+- **Fires when:** A port has a direction that is not in/out/inout (an error), or declares no direction on itself or any feature, nested ports and conjugation included (an info: legal per SysML v2 §7.12.1, but a connection over it has no direction to compare).
+- **Hint given:** Declare the direction on the port or on its features, e.g. `port def FuelPort { out item fuel : Fuel; }`, when its connections should be checked for direction.
 
 ### `validation/malformed-multiplicity`
 
@@ -1419,4 +1468,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*189 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*196 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

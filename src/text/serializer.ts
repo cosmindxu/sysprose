@@ -1529,7 +1529,8 @@ function flowLine(model: Model, el: ElementRecord, pad: string): string {
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
   const payload = typeof el.attrs.payload === 'string' ? ` of ${el.attrs.payload}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
-  return `${pad}flow${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
+  const word = el.attrs.isMessage === true ? 'message' : 'flow';
+  return `${pad}${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {

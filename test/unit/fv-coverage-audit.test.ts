@@ -1,0 +1,201 @@
+/**
+ * The silent passes and false findings a four-auditor sweep found in Variability, Interfaces, Block diagrams and
+ * State machines (fv-coverage, 2026-12-21). Each case is a model that is wrong per the cited clause (or legal, for a
+ * false finding) and pins what the tool now says about it: a coded finding, a refused walk with its reason, or silence
+ * on the legal model.
+ */
+import { describe, it, expect, beforeAll } from 'vitest';
+import { parseModel, resolveConnectorFeatureChains, serializeModel } from '@text/index';
+import { loadModelText } from '@text/load';
+import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
+import { resolveTypeReferences } from '../../src/library/resolve';
+import { RULES_BY_ID } from '@validation/index';
+import { reachReport } from '@semantics/mc/explore';
+import { variabilityReport } from '@semantics/variability';
+import { connectivityReport } from '../../src/api/analytics';
+import type { Model } from '@core/index';
+
+async function bound(src: string): Promise<Model> {
+  const { model } = parseModel(src);
+  loadFullStandardLibrary(model);
+  resolveTypeReferences(model);
+  resolveConnectorFeatureChains(model);
+  return model;
+}
+
+const said = (m: Model, rule: string): string[] => RULES_BY_ID.get(rule)!.run(m).map((d) => d.message);
+
+beforeAll(async () => {
+  await preloadFullLibrary();
+});
+
+describe('state machines: a walk that would read a different machine is refused, with the reason (§7.5, §7.6, §8.3.18.9)', () => {
+  const refusal = async (src: string): Promise<string> => {
+    const m = await bound(src);
+    const machine = reachReport(m).machines.find((x) => x.machine.qualifiedName.endsWith('::M'))!;
+    return machine.unsupported.map((u) => u.detail).join(' | ');
+  };
+
+  it('a substate typed by a state definition with states of its own (it inherits them)', async () => {
+    const why = await refusal(`package P { item def Go;
+      state def Sub { entry; then i1; state i1; state i2; transition first i1 accept Go then i2; }
+      state def M { entry; then outer; state outer : Sub; state fin; transition first outer then fin; } }`);
+    expect(why).toMatch(/is typed by `P::Sub`, whose states it inherits/);
+  });
+
+  it('two attributes of one name in one machine (the store keeps one value per name)', async () => {
+    const why = await refusal(`package P { item def Go; state def M { attribute y : Integer = 0; entry; then a;
+      state a { attribute y : Integer = 0; entry assign y := 5; } state b; transition t first a accept Go if y == 0 then b; } }`);
+    expect(why).toMatch(/two attributes named `y` in one machine/);
+  });
+
+  it('a transition whose target is an attribute', async () => {
+    const why = await refusal(`package P { item def Go; state def M { attribute z : Integer = 0; entry; then a; state a;
+      transition t first a accept Go then z; } }`);
+    expect(why).toMatch(/targets `P::M::z`, a AttributeUsage .* validateTransitionUsageSuccession/);
+  });
+
+  it('guard-not-boolean reads a qualified name (an enumeration literal, a package constant) as declared', async () => {
+    const m = await bound(`package P { item def Go; enum def Mode { enum on; enum off; } attribute limit : Integer = 3;
+      state def M { attribute mode : Mode = Mode::on; attribute n : Integer = 5; entry; then a; state a; state b;
+        transition t first a accept Go if mode == Mode::on then b; transition u first a accept Go if n > P::limit then b;
+        transition w first a accept Go if Mode::nosuch == mode then b; } }`);
+    const msgs = said(m, 'guard-not-boolean');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toContain('"Mode::nosuch"');
+  });
+});
+
+describe('interfaces', () => {
+  it('the short form `interface a.p to b.q;` loads with its two ends (§8.2.2.14); a dotted name elsewhere is refused', async () => {
+    const ok = await loadModelText(`package P { item def F; port def Q { out item f : F; }
+      part def V { part t { port p : Q; } part e { port p : ~Q; } interface t.p to e.p; } }`);
+    expect(ok.report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(serializeModel(ok.model!)).toContain('interface connect t.p to e.p;');
+    const bad = await loadModelText(`package P { part def A { port p; } part def S { part a : A; part b : A; connection a.p to b.p; } }`);
+    expect(bad.report.diagnostics.map((d) => d.code)).toContain('mapper/dotted-declaration-name');
+    const sf = await loadModelText(`package P { item def R; action def T { action p { out item r : R; } action c { in item g : R; } succession flow sf of R from p.r to c.g; } }`);
+    expect(sf.report.diagnostics.find((d) => d.code === 'mapper/unsupported-keyword')?.message).toBe("Unsupported keyword 'succession flow'");
+  });
+
+  it('a port with no direction anywhere is legal: an info, never a warning (§7.12.1)', async () => {
+    const m = await bound(`package P { part def S { part client { port clientPort; } } }`);
+    const d = RULES_BY_ID.get('port-direction')!.run(m);
+    expect(d.map((x) => x.severity)).toEqual(['info']);
+  });
+
+  it('a connection with more ends than its binary definition (validateConnectorBinarySpecialization)', async () => {
+    const m = await bound(`package P { part def A; connection def L { end part a : A; end part b : A; }
+      part def S { part x : A; part y : A; part z : A; connection c : L connect (x, y, z); } }`);
+    expect(said(m, 'connection-definition-ends').some((x) => x.includes('connects 3 ends but is defined by the binary L'))).toBe(true);
+  });
+
+  it('a message: its ends must be occurrences, its definition must have no ends, and Save keeps the keyword (§7.16.3, §8.4.9)', async () => {
+    const m = await bound(`package P { attribute def V; item def M; flow def F { end a : A; end b : A; } part def A { attribute x : V; }
+      part def S { part a : A; part b : A; message of V from a.x to b.x; message m : F of M; } }`);
+    expect(said(m, 'message-non-occurrence')).toHaveLength(2);
+    expect(said(m, 'flow-definition-conformance').some((x) => x.includes('Message "P::S::m" is defined by the flow definition F'))).toBe(true);
+    expect(serializeModel(m)).toContain('message of V from a.x to b.x;');
+  });
+
+  it('a flow from an `in` feature of a sibling part runs the wrong way; a delegation from the owner\'s parameter does not (§7.16)', async () => {
+    const m = await bound(`package P { item def W; part def A { in item w : W; } part def B { in item w : W; }
+      part def S { part a : A; part b : B; flow of W from a.w to b.w; }
+      action def T { in item x : W; action n { in item y : W; } flow from x to n.y; } }`);
+    const msgs = said(m, 'flow-end-compatibility');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/takes its payload from P::S::a::w, an `in` feature/);
+  });
+
+  it('a binding between a conjugated and a plain port of one definition (§7.12.3, §7.13.3)', async () => {
+    const m = await bound(`package P { item def W; port def Q { out item w : W; } part def Inner { port p : Q; }
+      part def Outer { port q : ~Q; part inner : Inner; bind q = inner.p; } part def Ok { port q : Q; part inner : Inner; bind q = inner.p; } }`);
+    const msgs = said(m, 'binding-conformance');
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/relates the conjugated port P::Outer::q/);
+  });
+
+  it('connectivity says it does not read a connection of three or more ends', async () => {
+    const m = await bound(`package P { port def Q; part def A { port p : Q; } part def S { part a : A; part b : A; part c : A; interface connect (a.p, b.p, c.p); } }`);
+    expect(connectivityReport(m).naryUnread).toHaveLength(1);
+  });
+});
+
+describe('block diagrams', () => {
+  it('usage-only keywords and a multiplicity on a definition (§8.2.2.6.1)', async () => {
+    const m = await bound(`package P { ref part def X; in item def Y; derived attribute def Z; part def W [2]; abstract part def Ok; }`);
+    expect(said(m, 'definition-usage-prefix')).toHaveLength(4);
+  });
+
+  it('enumeration bodies: keywords on a value, a typed value, a non-enumeration member (§7.8.2)', async () => {
+    const m = await bound(`package P { enum def C { r; } enum def E1 { derived q; } enum def E3 { in s; } enum def D { enum x : C; }
+      enum def F { r2; attribute a : Real; } enum def Ok { enum a; b; } }`);
+    expect(said(m, 'enumeration-members')).toHaveLength(4);
+  });
+
+  it('a definition specialising a usage, a usage subsetting a definition (§7.6.2, §7.6.3)', async () => {
+    const m = await bound(`package P { part def W; part w1 : W; part def D :> w1; part def A { part w :> W; } }`);
+    expect(said(m, 'specialization-target-kind')).toHaveLength(2);
+  });
+
+  it('inherited name conflicts; a redefinition and a behaviour parameter resolve them (§7.6.2)', async () => {
+    const m = await bound(`package P { part def A { attribute x : Real; } part def B { attribute x : Real; } part def C :> A, B;
+      part def W; part def A2 { part y : W; } part def B2 :> A2 { attribute y : Real; }
+      part def Ok :> A, B { attribute :>> A::x, B::x; }
+      constraint def R { in cap : Real; } constraint ok : R { in cap : Real = 3; } }`);
+    const msgs = said(m, 'inherited-name-conflict');
+    expect(msgs).toHaveLength(2);
+    expect(msgs.some((x) => x.includes('"P::C" inherits two features named `x`'))).toBe(true);
+    expect(msgs.some((x) => x.includes('"P::B2" owns P::B2::y'))).toBe(true);
+  });
+
+  it('a redefined value is judged against the redefined feature\'s type and unit (§7.6.3)', async () => {
+    const m = await bound(`package P { private import ISQ::*; private import SI::*; enum def Color { red; green; } enum def Size { big; }
+      part def Car { attribute c : Color; attribute n : Integer; attribute mass : MassValue; }
+      part car : Car { attribute :>> c = Size::big; attribute :>> n = "str"; attribute :>> mass = 5 [m]; } }`);
+    expect(said(m, 'enum-value-not-member')).toHaveLength(1);
+    expect(said(m, 'value-type-mismatch')[0]).toContain('"Integer"');
+    expect(said(m, 'dimensional-consistency')).toHaveLength(1);
+  });
+});
+
+describe('variability: every configuration is judged, however it is written (§7.6.1)', () => {
+  const verdicts = async (src: string): Promise<Record<string, string>> => {
+    const r = variabilityReport(await bound(src));
+    return Object.fromEntries(r.owners.flatMap((o) => o.configurations.map((c) => [c.name, c.status])));
+  };
+  const V = `part def E; part def V { variation part engine : E { variant part e4 : E; variant part e6 : E; }
+    variation part trans : E { variant part a : E; variant part m : E; }
+    assert constraint sel { not (engine == engine::e4 and trans == trans::a) } }`;
+
+  it('a usage typed by a subtype of the owner, and a configuration written as a definition', async () => {
+    const v = await verdicts(`package P { ${V} part def V2 :> V;
+      part car : V2 { part :>> engine = engine::e4; part :>> trans = trans::a; }
+      part def Car4 :> V { part :>> engine = engine::e4; part :>> trans = trans::a; } }`);
+    expect(v['P::car']).toBe('violated');
+    expect(v['P::Car4']).toBe('violated');
+  });
+
+  it('a configuration subsetting a configuration', async () => {
+    const v = await verdicts(`package P { part def E; part def PT { variation part engine : E { variant part e4 : E; variant part e6 : E; }
+      assert constraint no4 { not (engine == engine::e4) } } part pt0 : PT; part pt1 :> pt0 { part :>> engine = engine::e4; } }`);
+    expect(v['P::pt1']).toBe('violated');
+  });
+
+  it('a literal bound to a point names no variant', async () => {
+    const v = await verdicts(`package P { part def V { variation attribute n : ScalarValues::Integer { variant attribute two : ScalarValues::Integer = 2; } }
+      part c : V { :>> n = 5; } }`);
+    expect(v['P::c']).toBe('invalid');
+  });
+
+  it('an alias inside a variation is not a variant membership (§8.3.6.3)', async () => {
+    const m = await bound(`package P { part def E; part def V { variation part e : E { variant part a : E; alias A for a; } } }`);
+    expect(said(m, 'variation-member-not-variant').some((x) => x.includes('The alias A'))).toBe(true);
+  });
+
+  it('subsetting a variant from a redefinition of a more general type is not a type conflict', async () => {
+    const m = await bound(`package P { part def E; part def E4 :> E; part def V { variation part engine : E { variant part e4 : E4; } }
+      part c1 : V { part :>> engine :> engine::e4; } }`);
+    expect(said(m, 'subset-type-conformance')).toEqual([]);
+  });
+});
