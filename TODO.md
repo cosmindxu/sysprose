@@ -2186,6 +2186,14 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **No silent drop, by construction (2026-12-21):** the loader now tracks every property the parser sets
+      (src/text/langium/read-tracking.ts) and, on a clean parse, says each one the mapping never read
+      (`mapper/parsed-detail-unread`, warning, quoting the text). Expression subtrees are carried as source text and
+      exempt; a statement already refused with an error, and its members, are not reported twice. The enumeration
+      that led here: all 267 (AST type, property) pairs from generated/ast.ts, exercised by the corpus and two
+      grammar-forms files. Still warned (fenced, not read): `public`/`private` on connection, binding, allocation,
+      satisfy and relationship statements; `locale` on doc; `#M` prefix metadata on a dependency; `via` on a flow;
+      a dotted `perform a.b` chain; `:>` on a control node.
 - [x] **Grammar sweep (2026-12-21):** every AST property the parser set across the corpus, every probe and a
       grammar-forms file (one statement per alternative) was tracked for a read by the mapper. Silent drops found and
       closed: a succession's name (now kept and saved), and end multiplicities on successions, bindings and flows, `:>`

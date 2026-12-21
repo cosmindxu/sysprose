@@ -196,6 +196,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A succession, binding or flow carries an end multiplicity (`succession [1] first [1] a then [1] b`, `binding [1] bind [0..*] a = [0..*] b`, `flow from [1] a.o to [1] b.i`), a flow end carries a `:>` specialization, or a succession is written `all`. The statement is mapped without the detail; no check reads it and Save does not write it back.
 - **Hint given:** Drop the detail, or keep it knowing no verdict takes it into account and a save removes it.
 
+### `mapper/parsed-detail-unread`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A statement parsed cleanly, but part of what it says was carried by no element: the loader tracks every property the parser sets and reports, once per statement, each one the mapping never read. No check takes the part into account and Save does not write it back. A statement already refused with an error is not reported again.
+- **Hint given:** Remove the part, or write the statement in a form the tool reads; the message quotes the dropped text.
+
 ### `mapper/dotted-declaration-name`
 
 - **Severity:** error
@@ -1489,4 +1496,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*199 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*200 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

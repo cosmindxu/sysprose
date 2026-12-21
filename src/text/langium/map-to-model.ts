@@ -71,6 +71,7 @@ import type { AstNode } from 'langium';
 import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
+import { trackReads } from './read-tracking';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
 import {
@@ -1079,6 +1080,35 @@ class Mapper {
     const range = rangeOf(node ?? this.nodeStack[this.nodeStack.length - 1]);
     if (range) this.ranges.set(el.id, range);
     return el;
+  }
+
+  /**
+   * `mapper/parsed-detail-unread`: a statement whose parsed text the mapping did not carry (see read-tracking.ts).
+   * A statement the mapper already refused with an error is not reported twice.
+   */
+  reportUnread(details: ReadonlyArray<{ statement: AstNode; props: ReadonlyArray<{ prop: string; text: string }> }>): void {
+    const errorAt = this.diagnostics
+      .filter((d) => d.severity === 'error')
+      .map((d) => d.range?.start.offset ?? -1);
+    for (const d of details) {
+      const c = d.statement.$cstNode;
+      if (c !== undefined && errorAt.some((o) => o >= c.offset && o < c.end)) continue;
+      // A member of a statement refused whole (`allocation def …`, `namespace …`: an error at its start) was never mapped.
+      let refusedAncestor = false;
+      for (let a = d.statement.$container; a !== undefined && !refusedAncestor; a = a.$container) {
+        const ac = a.$cstNode;
+        if (ac !== undefined && errorAt.includes(ac.offset)) refusedAncestor = true;
+      }
+      if (refusedAncestor) continue;
+      const texts = [...new Set(d.props.map((p) => p.text || `its ${p.prop}`))];
+      // `:`, `Q` and `: Q` are one specialization read three ways: keep the widest.
+      const parts = texts.filter((t) => !texts.some((u) => u !== t && u.includes(t))).map((t) => (t.startsWith('its ') ? t : `\`${t}\``));
+      this.warn(
+        `This statement's ${parts.join(', ')} ${parts.length === 1 ? 'was' : 'were'} parsed and not read: no element carries ${parts.length === 1 ? 'it' : 'them'}, so no check takes ${parts.length === 1 ? 'it' : 'them'} into account and Save does not write ${parts.length === 1 ? 'it' : 'them'} back.`,
+        d.statement,
+        'mapper/parsed-detail-unread',
+      );
+    }
   }
 
   /**
@@ -4122,10 +4152,15 @@ export function astToModel(text: string): ParseResult {
       (e): e is { tokenOffset: number; previousToken: TokenSpan | undefined } =>
         typeof e.tokenOffset === 'number' && Number.isFinite(e.tokenOffset),
     );
+  // Every property the parser set is tracked for a read; a clean parse whose mapping leaves one unread has dropped a
+  // piece of the author's text, and says so (no silent drop). A file with parse errors is already loud, and recovery
+  // leaves partial nodes behind, so it is not asked.
+  const tracker = lexerErrors.length === 0 && parserErrors.length === 0 ? trackReads(ast) : undefined;
   mapper.run(
     ast.members ?? [],
     firstFault === undefined ? undefined : { text, offset: firstFault, errors: faultErrors },
   );
+  if (tracker !== undefined) mapper.reportUnread(tracker.unread());
   return {
     model: mapper.model,
     diagnostics: mapper.diagnostics,

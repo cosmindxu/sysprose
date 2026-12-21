@@ -160,6 +160,13 @@ const CODES = [
     hint: 'Drop the detail, or keep it knowing no verdict takes it into account and a save removes it.',
   },
   {
+    code: 'mapper/parsed-detail-unread',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A statement parsed cleanly, but part of what it says was carried by no element: the loader tracks every property the parser sets and reports, once per statement, each one the mapping never read. No check takes the part into account and Save does not write it back. A statement already refused with an error is not reported again.',
+    hint: 'Remove the part, or write the statement in a form the tool reads; the message quotes the dropped text.',
+  },
+  {
     code: 'mapper/dotted-declaration-name',
     source: 'mapper',
     severity: 'error',

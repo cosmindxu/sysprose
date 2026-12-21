@@ -126,6 +126,22 @@ describe('grammar sweep: every parsed property is read or said (2026-12-21)', ()
   });
 });
 
+describe('parsed-detail-unread: a clean parse that the mapping does not carry in full is said (by construction)', () => {
+  it('names the dropped text; an empty body, a refused statement and its members are not reported', async () => {
+    const r = await loadModelText(`package U { part a; part b; public allocate a to b; flow via a of U from a to b; succession first a then b { }
+      allocation def H { end src : U; } }`);
+    const un = r.report.diagnostics.filter((d) => d.code === 'mapper/parsed-detail-unread').map((d) => d.message);
+    expect(un).toHaveLength(2);
+    expect(un[0]).toContain('`public`');
+    expect(un[1]).toContain('`a`');
+    expect(r.report.diagnostics.some((d) => d.code === 'mapper/unsupported-keyword')).toBe(true);
+  });
+  it('a file with parse errors is not asked (already loud)', async () => {
+    const r = await loadModelText(`package U { part a; public allocate a to ; }`);
+    expect(r.report.diagnostics.filter((d) => d.code === 'mapper/parsed-detail-unread')).toEqual([]);
+  });
+});
+
 describe('interfaces', () => {
   it('the short form `interface a.p to b.q;` loads with its two ends (§8.2.2.14); a dotted name elsewhere is refused', async () => {
     const ok = await loadModelText(`package P { item def F; port def Q { out item f : F; }
