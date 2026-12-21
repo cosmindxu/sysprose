@@ -167,6 +167,13 @@ const CODES = [
     hint: 'Remove the part, or write the statement in a form the tool reads; the message quotes the dropped text.',
   },
   {
+    code: 'import/save-roundtrip-loss',
+    source: 'import',
+    severity: 'warning',
+    when: '`npm run check` saved the model, loaded the saved text, and an element or attribute did not come back the same (spelling-only differences are ignored). Some parsed text was read and then not kept. Only asked of a file with no error and no `…-unread` finding.',
+    hint: 'Report it: it is a loader or Save defect. Until then, do not rely on a verdict about the element named.',
+  },
+  {
     code: 'mapper/dotted-declaration-name',
     source: 'mapper',
     severity: 'error',

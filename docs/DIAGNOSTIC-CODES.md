@@ -1381,6 +1381,13 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 
 Problems with the input itself rather than its content: wrong format, encoding normalisation, or a failure inside the checker.
 
+### `import/save-roundtrip-loss`
+
+- **Severity:** warning
+- **Source:** import
+- **Fires when:** `npm run check` saved the model, loaded the saved text, and an element or attribute did not come back the same (spelling-only differences are ignored). Some parsed text was read and then not kept. Only asked of a file with no error and no `…-unread` finding.
+- **Hint given:** Report it: it is a loader or Save defect. Until then, do not rely on a verdict about the element named.
+
 ### `import/not-text`
 
 - **Severity:** error
@@ -1496,4 +1503,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*200 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*201 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

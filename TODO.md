@@ -2186,6 +2186,10 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **The round trip runs on every checked model (2026-12-21):** `npm run check` (sysml-check) now saves each
+      model with no error and no `…-unread` finding, loads the saved text and compares
+      (src/text/save-roundtrip.ts); a difference is `import/save-roundtrip-loss` (warning). `checkText` takes
+      `roundTrip: true` for the same; it is off in the API by default because it costs a second load.
 - [x] **Read-and-discarded text, checked (2026-12-21):** `scripts/check-save-roundtrip.ts` loads each file, saves the
       user model, loads the saved text and compares the two models element by element (spelling-only attributes
       normalised). Over the corpus, the probes and the audit files: 415 compared, 68 skipped as already loud (an

@@ -12,6 +12,8 @@ import { resolveTypeReferences } from '../../src/library/resolve';
 import { RULES_BY_ID } from '@validation/index';
 import { reachReport } from '@semantics/mc/explore';
 import { runActionFlow } from '../../src/semantics/execute';
+import { saveRoundTripLosses } from '../../src/text/save-roundtrip';
+import { checkText } from '../../src/text/check';
 import { variabilityReport } from '@semantics/variability';
 import { connectivityReport } from '../../src/api/analytics';
 import type { Model } from '@core/index';
@@ -139,6 +141,25 @@ describe('parsed-detail-unread: a clean parse that the mapping does not carry in
   it('a file with parse errors is not asked (already loud)', async () => {
     const r = await loadModelText(`package U { part a; public allocate a to ; }`);
     expect(r.report.diagnostics.filter((d) => d.code === 'mapper/parsed-detail-unread')).toEqual([]);
+  });
+});
+
+describe('save round trip: text read and not kept is said (import/save-roundtrip-loss)', () => {
+  it('a clean model comes back whole; an attribute Save cannot write is named as lost', async () => {
+    const src = `package T { part def W; part def P { end x : W; timeslice t; attribute a : Real :>> mass; } }`;
+    const r = await loadModelText(src);
+    expect(await saveRoundTripLosses(r.model!)).toEqual([]);
+    const p = r.model!.all().find((e) => e.declaredName === 'P')!;
+    r.model!.setAttrs(p.id, { unwrittenDetail: 'kept nowhere' });
+    const lost = await saveRoundTripLosses(r.model!);
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toContain('unwrittenDetail');
+  });
+  it('checkText reports a loss only when asked, and never on a loud file', async () => {
+    const ok = await checkText(`package T { part def W; part w : W; }`, { roundTrip: true });
+    expect(ok.diagnostics.filter((d) => d.code === 'import/save-roundtrip-loss')).toEqual([]);
+    const loud = await checkText(`package T { part w : Nope; part w; }`, { roundTrip: true });
+    expect(loud.diagnostics.filter((d) => d.code === 'import/save-roundtrip-loss')).toEqual([]);
   });
 });
 

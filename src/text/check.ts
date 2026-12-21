@@ -29,12 +29,19 @@
  */
 
 import { loadModelText, type CheckReport, type LoadOptions } from './load';
+import { saveRoundTripLosses } from './save-roundtrip';
 
 /**
  * Options for {@link checkText} — the loader's options, since checking is
- * loading and then discarding the model.
+ * loading and then discarding the model, plus `roundTrip`.
  */
-export type CheckOptions = LoadOptions;
+export type CheckOptions = LoadOptions & {
+  /**
+   * Also save the model, load the saved text and compare: anything parsed that does not come back is reported as
+   * `import/save-roundtrip-loss` (warning). The CLI turns it on; it costs a second load.
+   */
+  roundTrip?: boolean;
+};
 
 export type { CheckReport, Normalization, LoadOptions, LoadResult } from './load';
 
@@ -46,5 +53,30 @@ export type { CheckReport, Normalization, LoadOptions, LoadResult } from './load
  * want the model the report is about.
  */
 export async function checkText(text: string, opts: CheckOptions = {}): Promise<CheckReport> {
-  return (await loadModelText(text, opts)).report;
+  const { roundTrip, ...loadOpts } = opts;
+  const loaded = await loadModelText(text, loadOpts);
+  const report = loaded.report;
+  // A file with an error, or with a finding that already says a part was not read, is loud; the round trip asks the
+  // rest whether anything parsed and read was thrown away.
+  if (roundTrip !== true || loaded.model === undefined || report.diagnostics.some((d) => d.severity === 'error' || String(d.code ?? '').endsWith('-unread'))) return report;
+  let losses: string[];
+  try {
+    losses = await saveRoundTripLosses(loaded.model);
+  } catch (err) {
+    losses = [`the round trip failed: ${err instanceof Error ? err.message : String(err)}`];
+  }
+  losses.forEach((l, i) => {
+    report.diagnostics.push({
+      id: `save-roundtrip-loss#${i}`,
+      ruleId: 'save-roundtrip-loss',
+      severity: 'warning',
+      code: 'import/save-roundtrip-loss',
+      message: `Saving this model and loading it again does not give back: ${l}. A part of the text was read and not kept, so no check can be sure it took it into account.`,
+    });
+  });
+  if (losses.length > 0) {
+    report.summary.warnings += losses.length;
+    if (opts.strict === true) report.ok = false;
+  }
+  return report;
 }
