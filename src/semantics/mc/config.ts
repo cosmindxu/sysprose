@@ -44,6 +44,8 @@ import { dim, dimEqual, unitByName, unitBySymbol } from '../units';
 // relation uses it to decide that such an edge is not a step it can model. Two
 // readings of "does this edge carry an item" would be two semantics.
 import { payloadOf } from '../connectors';
+import { conforms } from '../conformance';
+import { resolveFullName } from '../bind';
 // Type-only, and erased by `isolatedModules`: the two record shapes an
 // interpreter run publishes are declared beside `runStateMachine` because they
 // are its result type, and importing them as types keeps this module free of a
@@ -1705,6 +1707,48 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
       return `${name(el)} and ${name(first)} are two attributes named \`${n}\` in one machine, and this reading keeps one value per name, so an assignment to one would be read as the other (SysML v2 §7.5)`;
     }
     seen.set(n, el);
+  }
+  // An accept inside an entry or do action's body: the action cannot complete before the item arrives (§7.17.8, §7.18.1),
+  // and this reading runs the body at once, so a completion out of the state would fire before the accept.
+  // Successions among such a body's members: the body is applied in declaration order, not in the order written.
+  for (const el of descendants) {
+    const sub = el.attrs.stateSubaction;
+    if (sub !== 'entry' && sub !== 'do' && sub !== 'exit') continue;
+    const inner = model.descendants(el.id);
+    const acc = inner.find((d) => d.eClass === 'AcceptActionUsage');
+    if (acc !== undefined && sub !== 'exit') {
+      return `the ${sub} action ${name(el)} holds an accept (${name(acc)}), so it does not complete until that item arrives (SysML v2 §7.17.8, §7.18.1); this reading runs the body at once`;
+    }
+    // Order matters only between members that change something: empty steps ordered by `then` read the same either way.
+    const effectful = inner.some((d) => d.eClass === 'AssignmentActionUsage' || d.eClass === 'SendActionUsage' || d.eClass === 'AcceptActionUsage');
+    if (effectful && inner.some((d) => d.eClass === 'Succession' || d.attrs.succession === 'then')) {
+      return `the ${sub} action ${name(el)} orders its members with successions, and this reading applies them in declaration order (SysML v2 §7.17.2)`;
+    }
+  }
+  // Triggers: one event per item type and per receiving port. Two accepts of one item through different ports are two
+  // events (§7.17.8: an accept receives through its receiver), and an item of a subtype is also accepted by a trigger
+  // on its supertype (§7.17.8: the payload declaration "identifies the type of values accepted"); this reading keys
+  // events by the type's name alone and matches it exactly.
+  const accepts = descendants.filter((d) => d.eClass === 'TransitionUsage' && typeof d.attrs.trigger === 'string');
+  const viaOf = new Map<string, Set<string>>();
+  for (const t of accepts) {
+    const k = String(t.attrs.trigger);
+    const s = viaOf.get(k) ?? new Set<string>();
+    s.add(typeof t.attrs.via === 'string' ? t.attrs.via : '');
+    viaOf.set(k, s);
+  }
+  for (const [trig, vias] of viaOf) {
+    if (vias.size > 1) {
+      return `\`${trig}\` is accepted through ${[...vias].map((v) => (v ? `\`${v}\`` : 'no port')).join(' and ')}, which are different events (SysML v2 §7.17.8), and this reading takes them as one`;
+    }
+  }
+  const trigTypes = [...viaOf.keys()].map((k) => ({ k, el: resolveFullName(model, k, machine.id) })).filter((x) => x.el !== undefined);
+  for (const a of trigTypes) {
+    for (const b of trigTypes) {
+      if (a.k !== b.k && conforms(model, a.el!.id, b.el!.id)) {
+        return `\`${a.k}\` specialises \`${b.k}\`, so a \`${a.k}\` is also accepted by a trigger on \`${b.k}\` (SysML v2 §7.17.8), and this reading matches triggers by exact type`;
+      }
+    }
   }
   for (const el of descendants) {
     if (el.eClass !== 'TransitionUsage') continue;

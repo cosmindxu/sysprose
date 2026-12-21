@@ -59,35 +59,12 @@ import type { Diagnostic, ValidationRule } from './types';
 const CONNECTOR_KINDS = new Set(['ConnectionUsage', 'InterfaceUsage', 'Connector']);
 
 /**
- * The conjugation the ports BEFORE the last step of an end's chain compose (§7.12.3): `b.q.inner` with `q : ~Outer`
- * reads `inner` conjugated. Read from the connector's owner; a step that does not resolve gives no conjugation (the
- * end is read as before).
+ * The conjugation the ports BEFORE the last step of an end's chain add to it: none. `~Outer` reverses Outer's directed
+ * features (§7.12.3); a port nested in it is undirected, so `b.q.inner` with `q : ~Outer` is still typed by `Inner`
+ * and is conjugated only by its own `~` (§8.4.8.1). Kept as a function so every call site states the reading.
  */
-function chainConjugation(model: Model, connector: ElementRecord, chain: string | undefined, endId?: ElementId): boolean {
-  if (chain === undefined) {
-    // No path kept: the end's owners spell it. Each conjugated port between the end and the connector's scope flips it.
-    let parity = false;
-    const seen = new Set<string>();
-    let cur = endId === undefined ? undefined : model.get(endId);
-    cur = cur?.ownerId == null ? undefined : model.get(cur.ownerId);
-    while (cur !== undefined && cur.id !== connector.ownerId && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      if (cur.eClass === 'PortUsage' && portConjugated(model, cur.id)) parity = !parity;
-      cur = cur.ownerId === null ? undefined : model.get(cur.ownerId);
-    }
-    return cur !== undefined && cur.id === connector.ownerId ? parity : false;
-  }
-  const segs = chain.split('.');
-  let cur = connector.ownerId === null ? undefined : model.get(connector.ownerId);
-  let parity = false;
-  for (let i = 0; i < segs.length - 1; i++) {
-    if (cur === undefined) return false;
-    const f = featureIn(model, cur, segs[i]!);
-    if (f === undefined) return false;
-    if (f.eClass === 'PortUsage' && portConjugated(model, f.id)) parity = !parity;
-    cur = f;
-  }
-  return parity;
+function chainConjugation(_model: Model, _connector: ElementRecord, _chain: string | undefined, _endId?: ElementId): boolean {
+  return false;
 }
 
 function qualifiedLabel(model: Model, el: ElementRecord): string {

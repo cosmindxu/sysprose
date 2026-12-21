@@ -205,7 +205,27 @@ export function resolveDeclaredTypeName(
 ): ElementRecord | undefined {
   const query = name.trim();
   if (query === '') return undefined;
-  return resolveUserType(model, query, scopeId, excludeId) ?? resolveLibraryTypeName(model, query);
+  return resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId) ?? resolveLibraryTypeName(model, query);
+}
+
+/**
+ * A library element the name reaches through the scope's own imports (`private import ISQElectromagnetism::*;` then
+ * `:> magneticDipoleMoment`), asked before the library's first-wins name index: that index answers a simple name
+ * with whichever library package declares it first (`ISQAtomicNuclear::magneticDipoleMoment`), ignoring what the
+ * writer imported (KerML §8.2.3.5.4: a name is resolved in its namespace, imports included, before any outer one).
+ * Only a bare name is asked here; a qualified path keeps the library walk.
+ */
+function resolveImportedLibraryType(
+  model: Model,
+  name: string,
+  scopeId: ElementId | null,
+  excludeId: ElementId,
+): ElementRecord | undefined {
+  if (name.includes('::') || name.includes('.')) return undefined;
+  return resolveFullName(model, name, scopeId, {
+    exclude: excludeId,
+    accept: (hit) => hit.attrs.isLibrary === true && isTypeCandidate(hit),
+  });
 }
 
 /**

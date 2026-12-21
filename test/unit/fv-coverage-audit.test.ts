@@ -349,3 +349,96 @@ describe('variability: every configuration is judged, however it is written (§7
     expect(said(m, 'subset-type-conformance')).toEqual([]);
   });
 });
+
+describe('semantic review (2026-12-21): readings the four reviewers found wrong on clean loads', () => {
+  const refused = async (src: string): Promise<string> => {
+    const m = await bound(src);
+    const machine = reachReport(m).machines.find((x) => x.machine.qualifiedName.endsWith('::M'))!;
+    return machine.unsupported.map((u) => u.detail).join(' | ');
+  };
+  const verdicts = async (src: string): Promise<Record<string, string>> => {
+    const r = variabilityReport(await bound(src));
+    return Object.fromEntries(r.owners.flatMap((o) => o.configurations.map((c) => [c.name, c.status])));
+  };
+  const owners = async (src: string): Promise<Record<string, string>> => {
+    const r = variabilityReport(await bound(src));
+    return Object.fromEntries(r.owners.map((o) => [o.name, o.status]));
+  };
+  const codes = async (src: string): Promise<string[]> => (await loadModelText(src)).report.diagnostics.map((d) => d.code ?? "");
+
+  it('state machines: an accept in a do action body blocks completion, so the walk is refused (§7.17.8, §7.18.1)', async () => {
+    expect(await refused(`package P { item def Go; state def M { entry; then a; state a { do action w { accept Go; } } transition first a then b; state b; } }`)).toMatch(/holds an accept/);
+  });
+
+  it('state machines: successions inside an entry action are refused, not applied in declaration order', async () => {
+    expect(await refused(`package P { item def Go; state def M { attribute n : ScalarValues::Integer = 1; entry; then a;
+      state a { entry action e { action s1 assign n := n * 10; action s2 assign n := n + 1; first s2 then s1; } } accept Go then b; state b; } }`)).toMatch(/orders its members with successions/);
+  });
+
+  it('state machines: one item through two ports, and a subtype trigger, are refused', async () => {
+    expect(await refused(`package P { item def Go; port def GP { in item g : Go; } part def C { port p1 : GP; port p2 : GP;
+      exhibit state M { entry; then a; state a; accept Go via p1 then b; accept Go via p2 then c; state b; state c; } } }`)).toMatch(/different events/);
+    expect(await refused(`package P { item def Go; item def Fast :> Go; state def M { entry; then i; state i; accept Fast then a; state a; accept Go then b; state b; } }`)).toMatch(/specialises/);
+  });
+
+  it('guards: two near-equal reals are not compared by floating point (§9.8.9.1)', async () => {
+    const { parseExpr, evaluate } = await import('../../src/semantics/expr');
+    const r = evaluate(parseExpr('0.1 + 0.2 == 0.3')!, () => undefined);
+    expect('value' in r ? r.value : 'unknown').not.toBe(false);
+    const i = evaluate(parseExpr('2 + 2 == 4')!, () => undefined);
+    expect('value' in i ? i.value : undefined).toBe(true);
+  });
+
+  it('interfaces: `~` on a keywordless end conjugates its features; a nested port keeps its own type (§7.12.3)', async () => {
+    const base = 'item def Fuel; port def FP3 { out item f1 : Fuel; in item f2 : Fuel; }';
+    expect(await codes(`package P { ${base} interface def FI { end a : ~FP3; end b : FP3; flow of Fuel from a.f1 to b.f2; } }`)).toContain('validation/flow-end-compatibility');
+    // `a.f2` is `out` under `~FP3`, so it is a sound source; `b.f1` is `out` on the plain end, which is still reported.
+    const msgs = (await loadModelText(`package P { ${base} interface def FI { end a : ~FP3; end b : FP3; flow of Fuel from a.f2 to b.f1; } }`)).report.diagnostics.map((d) => d.message);
+    expect(msgs.some((x) => x.includes('takes its payload from P::FI::a::f2'))).toBe(false);
+    expect(await codes(`package P { port def In { in attribute v : ScalarValues::Real; } port def Out { port inner : In; }
+      part def A { port po : Out; } part def B { port po : ~Out; } part s { part a : A; part b : B; connect a.po.inner to b.po.inner; } }`)).toContain('validation/connection-compatibility');
+  });
+
+  it('variability: selections are inherited from a general configuration, and re-redefinitions reach the point (§7.6.2)', async () => {
+    const V = `part def E; part def V { variation part engine : E { variant part e4 : E; variant part e6 : E; }
+      variation part trans : E { variant part a : E; variant part m : E; } assert constraint only6 { engine == engine::e6 } }`;
+    const v = await verdicts(`package P { ${V} part c1 : V { part :>> engine = engine::e4; } part c2 :> c1 { part :>> trans = trans::m; }
+      part c3 :> c1 { part :>> engine = engine::e6; part :>> trans = trans::a; } }`);
+    expect(v['P::c2']).toBe('violated');
+    expect(v['P::c3']).toBe('holds');
+  });
+
+  it('variability: a nested configuration selects in its own context (§7.6.2)', async () => {
+    const v = await verdicts(`package P { part def E; part def V { variation part engine : E { variant part e4 : E; variant part e6 : E; } }
+      part fleet : V { part :>> engine = engine::e4; part spare : V { part :>> engine = engine::e6; } } }`);
+    expect(v['P::fleet']).toBe('holds');
+    expect(v['P::fleet::spare']).toBe('holds');
+  });
+
+  it('variability: a same-named variant of another variation definition is not this point\'s (§8.3.6.2)', async () => {
+    const v = await verdicts(`package P { part def T; package A { variation part def TC :> T { variant part man : T; variant part auto : T; } }
+      package B { variation part def TC :> T { variant part man : T; } } part def V { part trans : A::TC; } part c1 : V { part :>> trans = B::TC::man; } }`);
+    expect(v['P::c1']).not.toBe('holds');
+  });
+
+  it('variability: `[1]` with no variant, a redefining variation, an enum point and a variant\'s inherited point are refused', async () => {
+    const v = await verdicts(`package P { part def R; part def V { variation part s : R [0..1] { variant part g : R; variant part m : R; } } part c : V { part :>> s [1]; } }`);
+    expect(v['P::c']).toBe('not-evaluated');
+    expect((await owners(`package P { part def E; part def V { part engine : E; }
+      part def V2 :> V { variation part :>> engine { variant part e4 : E; } } }`))['P::V2']).toBe('not-read');
+    expect((await owners(`package P { enum def C { enum red; enum green; } part def V { attribute c : C; assert constraint k { c == C::red } } }`))['P::V']).toBe('not-read');
+    expect((await owners(`package P { part def E; part def Six :> E { variation attribute d : ScalarValues::Real { variant attribute s : ScalarValues::Real; } }
+      part def V { variation part engine : E { variant part e4 : E; variant part e6 : Six; } } }`))['P::V']).toBe('not-read');
+  });
+
+  it('block diagrams: a bare name reaches the library package the writer imported; an imported alias exposes its own name', async () => {
+    const m = await bound(`package P { private import ISQElectromagnetism::*; part def Coil { attribute mu :> magneticDipoleMoment; } }`);
+    const mu = m.all().find((e) => m.qualifiedName(e.id) === 'P::Coil::mu')!;
+    const sub = m.relationshipsFrom(mu.id).find((r) => r.eClass === 'Subsetting')!;
+    expect(m.qualifiedName(sub.target![0]!)).toBe('ISQElectromagnetism::magneticDipoleMoment');
+    const m2 = await bound(`package P1 { part def A; alias C for A; } package P2 { private import P1::C; part c : C; }`);
+    const c = m2.all().find((e) => m2.qualifiedName(e.id) === 'P2::c')!;
+    const t = m2.relationshipsFrom(c.id).find((r) => r.eClass === 'FeatureTyping')!;
+    expect(m2.qualifiedName(t.target![0]!)).toBe('P1::A');
+  });
+});

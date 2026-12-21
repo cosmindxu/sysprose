@@ -2227,3 +2227,31 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
       (`assignment-to-constant`, §8.3.17.5); `portion`, `derived`, `var`, `event`, `member`, `all` draw
       `modifier-not-read` (info); `all` was silently dropped on load and Save, and is now kept.
 
+
+### Semantic review of the loader against the spec (2026-12-21)
+
+Four reviewers probed each area's reading against the spec text (probes in the session scratchpad). Each finding was a
+clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-12-21) …'.
+
+- [x] **State machines.** An accept inside an entry/do action body, effectful members ordered by successions inside an
+      entry/do/exit action, one item accepted through two ports, and a trigger on a supertype of another trigger's item
+      now refuse the walk with the reason (`machineStructureRefusal`). Two near-equal non-integer reals are no longer
+      compared by IEEE doubles: the comparison is undetermined (§9.8.9.1).
+- [x] **Interfaces, conjugation.** `~` on a keywordless end (`end a : ~P;`) conjugates its features; a port nested in a
+      conjugated port keeps its own type (§7.12.3, §8.4.8.1) — `effectiveDirection`, `chainConjugation`.
+- [x] **Variability.** Selections inherited from a general configuration or selecting definition; re-redefinitions
+      followed to the point; a nested configuration selects in its own context; a qualifier must name the point's own
+      variation definition. Refused with a reason: `:>> p [1]` with no variant, a variation that redefines an inherited
+      usage, an enum-typed point read by a constraint, a variant whose type carries a point or a re-typed port.
+- [x] **Block diagrams, names.** A bare name reaches the library package the writer imported before the first-wins
+      library index; a membership import of an alias exposes the alias name.
+- [ ] **Block diagrams F2.** `:>`, chains and qualified names bind the inherited feature, not the one redefining it
+      (`frontLeft :> wheels` in a usage typed by a subtype that redefines `wheels`); a chain through a re-typed feature
+      is a false unresolved error.
+- [ ] **Block diagrams F3.** A keywordless enumerated value maps to a ReferenceUsage, not an EnumerationUsage.
+- [ ] **Block diagrams F4.** `:>>` under two generals that both own the name redefines only the first.
+- [ ] **Interfaces.** Ends given in a connection's body (`end :>> e ::> x;`) leave the connection unconnected for
+      connectivity, the ICD and the end checks; `message of x : T from a to b` splits into a message and a flow;
+      a message between two parts gets a false payload warning.
+- [ ] **Actions.** `accept Go;` names the action after the type; `action acc accept h : Go;` splits in two and types
+      the payload by the sibling; `action s1 assign …` splits into an action and an assignment.

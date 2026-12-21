@@ -375,8 +375,13 @@ function resolveViaImports(
       const targetId = (rel.target ?? [])[0];
       const target = targetId ? model.get(targetId) : undefined;
       if (!target) continue;
-      const exposedName = aliasNameOf(rel) ?? target.declaredName ?? target.declaredShortName;
-      if (exposedName === name) return target;
+      // The imported MEMBERSHIP's name: `import P1::C;` with `alias C for A` makes `C` visible, not `A` (KerML
+      // §7.4.12: a membership import imports the membership, under its member name). The binder resolves the
+      // import's target through the alias, so the written path's last segment is the name it exposes.
+      const written = typeof rel.attrs.importedName === 'string' ? rel.attrs.importedName.split('::').pop()?.trim() : undefined;
+      const writtenName = written === undefined || written === '' || written.startsWith('*') ? undefined : written.replace(/^'(.*)'$/, '$1');
+      const exposedName = aliasNameOf(rel) ?? writtenName ?? target.declaredName ?? target.declaredShortName;
+      if (exposedName === name || (aliasNameOf(rel) === undefined && writtenName === undefined && target.declaredShortName === name)) return target;
     }
   }
   return undefined;

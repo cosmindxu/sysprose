@@ -735,6 +735,17 @@ function evalBinary(
   const a = l.value;
   const b = r.value;
 
+  // Real is the mathematical reals (SysML v2 §9.8.9.1); these are IEEE doubles. Two non-integers this close may be
+  // equal or ordered either way in the reals (`0.1 + 0.2 == 0.3`), so the comparison is not decided rather than
+  // decided by a rounding artefact.
+  if (
+    (op === '=' || op === '==' || op === '!=' || op === '<' || op === '<=' || op === '>' || op === '>=') &&
+    typeof a === 'number' && typeof b === 'number' && a !== b && !(Number.isInteger(a) && Number.isInteger(b)) &&
+    Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
+  ) {
+    return UNKNOWN;
+  }
+
   switch (op) {
     case '=':
     case '==':

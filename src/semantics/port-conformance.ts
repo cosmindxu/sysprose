@@ -80,24 +80,25 @@ export function portConjugated(model: Model, id: ElementId): boolean {
   return c;
 }
 
+/** A port, or an end standing for one (`end a : ~P;` maps to a reference usage that keeps the `~`). */
+function isPortLike(el: ElementRecord): boolean {
+  return el.eClass === 'PortUsage' || (el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true);
+}
+
 /**
- * The direction of `id` as seen from outside the outermost port it is reached
- * through: its declared direction, conjugated once for every conjugated port
- * between it and the first owner that is not a port (§7.12.3).
+ * The direction of `id` as seen through the port that owns it: its declared direction, conjugated when that port is
+ * conjugated (§7.12.3: "any directed features have conjugated directions"). Only the owning port counts: a port
+ * nested in a conjugated port is an undirected feature, so it keeps its own type and its features keep their
+ * directions (§8.4.8.1: the conjugated port definition reverses "in and out directions", nothing else). An end
+ * written without `port` (`end a : ~P;`) is the owning port too.
  */
 export function effectiveDirection(model: Model, id: ElementId): Direction | undefined {
-  let d = declaredDirection(model, id);
+  const d = declaredDirection(model, id);
   if (d === undefined) return undefined;
-  const seen = new Set<ElementId>([id]);
-  let cur = model.get(id)?.ownerId ?? null;
-  while (cur !== null && !seen.has(cur)) {
-    seen.add(cur);
-    const owner = model.get(cur);
-    if (!owner || owner.eClass !== 'PortUsage') break;
-    if (portConjugated(model, owner.id)) d = conjugateDirection(d);
-    cur = owner.ownerId;
-  }
-  return d;
+  const ownerId = model.get(id)?.ownerId ?? null;
+  const owner = ownerId === null ? undefined : model.get(ownerId);
+  if (owner === undefined || !isPortLike(owner)) return d;
+  return portConjugated(model, owner.id) ? conjugateDirection(d) : d;
 }
 
 /** The definitions a feature is typed by directly (own typings, else its prototype's), without library supertypes. */

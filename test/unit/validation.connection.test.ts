@@ -254,7 +254,7 @@ describe('connection-compatibility', () => {
   });
 });
 
-describe('connection-compatibility through a chain: the ports along it conjugate the end (§7.12.3)', () => {
+describe('connection-compatibility through a chain: only a port\'s own `~` conjugates it (§7.12.3, §8.4.8.1)', () => {
   const PD = 'attribute def Fuel; port def PD { out item x : Fuel; }';
   const codes = async (body: string) =>
     (await loadModelText(`package P { ${PD} ${body} }`)).report.diagnostics
@@ -263,11 +263,18 @@ describe('connection-compatibility through a chain: the ports along it conjugate
   const S = (pt: string, qt: string, inner = 'PD', conn = 'connect a.p.inner to b.q.inner;') =>
     `port def Outer { port inner : ${inner}; } part def A { port p : ${pt}; } part def B { port q : ${qt}; } part s { part a : A; part b : B; ${conn} }`;
 
-  it('reads a nested port through a conjugated outer port as conjugated, and a port whose direction is on nested ports as directed', async () => {
-    expect(await codes(S('Outer', '~Outer'))).toEqual([]);
+  it('a nested port keeps its type under a conjugated outer port: `~Outer` reverses only Outer\'s directed features', async () => {
+    // `inner` is undirected, so `b.q.inner` with `q : ~Outer` is still `inner : PD`: two `out x` meet.
+    expect(await codes(S('Outer', '~Outer'))).toEqual(['validation/connection-compatibility']);
+    // At the outer level `Outer` and `~Outer` are conjugates by type, which is what the rule judges there.
     expect(await codes(S('Outer', '~Outer', 'PD', 'connect a.p to b.q;'))).toEqual([]);
-    expect(await codes(S('Outer', '~Outer', '~PD'))).toEqual([]);
-    expect(await codes(S('Outer', '~Outer', 'PD', 'interface connect a.p.inner to b.q.inner;'))).toEqual([]);
+    expect(await codes(S('Outer', '~Outer', 'PD', 'interface connect a.p.inner to b.q.inner;'))).toEqual(['validation/connection-compatibility']);
+  });
+
+  it('nested ports that are conjugates of each other by their own `~` conform', async () => {
+    const body = `port def Outer { port inner : PD; } port def Outer2 { port inner : ~PD; }
+      part def A { port p : Outer; } part def B { port q : Outer2; } part s { part a : A; part b : B; connect a.p.inner to b.q.inner; connect a.p to b.q; }`;
+    expect(await codes(body)).toEqual([]);
   });
 
   it('still reports two nested ends on the same side', async () => {
