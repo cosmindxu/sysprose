@@ -1859,3 +1859,40 @@ export const modifierNotRead: ValidationRule = {
     return out;
   },
 };
+
+/**
+ * `setting-not-read` — text the loader keeps and Save writes back but no check or analysis reads (the setting
+ * inventory of 2026-12-21): the `to` target of a `send` or `perform` action (§7.17.7), the `to` of a `send … to`
+ * usage, an import's filter conditions (§7.5.4, `import P::*[@M];` — names are resolved as if unfiltered), and a
+ * `first`/`then` prefix that stands for no succession (a `first` prefix, or a `then` with no action member before
+ * it, or in a state body). Info, so that no verdict is read as having taken it into account.
+ */
+export const settingNotRead: ValidationRule = {
+  id: 'setting-not-read',
+  description: 'A kept setting (send/perform target, import filter, a first/then prefix with no succession) that no check reads.',
+  severity: 'info',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const say = (el: ElementRecord, what: string): void => {
+      out.push({
+        id: `setting-not-read#${n++}`,
+        ruleId: 'setting-not-read',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)}: ${what} is kept and saved, and no check or analysis reads it, so no verdict takes it into account.`,
+        elementId: el.id,
+      });
+    };
+    const thenTargets = new Set<string>();
+    for (const el of model.all()) if (el.attrs.thenPrefix === true) for (const t of el.target ?? []) thenTargets.add(t);
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      if (typeof el.attrs.actionTarget === 'string') say(el, `the \`to ${el.attrs.actionTarget}\` target`);
+      if (typeof el.attrs.sendTarget === 'string') say(el, `the \`to ${el.attrs.sendTarget}\` target`);
+      if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);
+      if (el.attrs.succession === 'first') say(el, 'the `first` prefix');
+      if (el.attrs.succession === 'then' && !thenTargets.has(el.id)) say(el, 'the `then` prefix (no action member before it to follow)');
+    }
+    return out;
+  },
+};

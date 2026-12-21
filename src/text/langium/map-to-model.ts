@@ -55,6 +55,7 @@ import {
 } from '@semantics/bind';
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
+import { CONTROL_NODE_KINDS } from '@core/metamodel';
 import { effectiveNameOf } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
@@ -1547,6 +1548,7 @@ class Mapper {
     this.bindEndpointRefs();
     this.bindDoneTargets();
     this.bindActionStartDone();
+    this.bindThenPrefixes();
 
     // Whatever is still unbound falls back to its textual form.
     this.recordUnresolvedSpecs();
@@ -1579,6 +1581,29 @@ class Mapper {
    * `start`, a `DoneNode` for `done`, which the interpreter reads as the action's start and end. Save writes the word
    * back and does not emit the node. States are left to their own reading (`entry; then s;`, `then done;`).
    */
+  /**
+   * `action a; then action b;` / `then if c { … }` / `then while c { … }` in an action (SysML v2 §7.17.2: a `then`
+   * before an action member is a succession from the member before it). The prefix becomes that Succession, marked
+   * `thenPrefix` so that Save writes the prefix back and not a second succession line. Only in actions: in a state
+   * body a `then` belongs to the entry action (read elsewhere).
+   */
+  private bindThenPrefixes(): void {
+    const isFlow = (e: ElementRecord): boolean =>
+      (CONTROL_NODE_KINDS as readonly string[]).includes(e.eClass) || e.eClass === 'ActionUsage' || e.eClass.endsWith('ActionUsage');
+    for (const owner of this.model.all()) {
+      if (['StateUsage', 'StateDefinition', 'ExhibitStateUsage'].some((k) => isKindOf(owner.eClass, k))) continue;
+      if (!isKindOf(owner.eClass, 'ActionUsage') && !isKindOf(owner.eClass, 'ActionDefinition')) continue;
+      let prev: ElementRecord | undefined;
+      for (const c of this.model.children(owner.id)) {
+        if (!isFlow(c)) continue;
+        if (c.attrs.succession === 'then' && prev !== undefined) {
+          this.create('Succession', { ownerId: owner.id, source: [prev.id], target: [c.id], attrs: { thenPrefix: true } });
+        }
+        prev = c;
+      }
+    }
+  }
+
   private bindActionStartDone(): void {
     const isAction = (id: ElementId | null): boolean => {
       const o = id == null ? undefined : this.model.get(id);

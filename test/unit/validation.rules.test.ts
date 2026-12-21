@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 75 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(75);
+  it('exposes all 76 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(76);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 

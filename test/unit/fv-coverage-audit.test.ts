@@ -196,6 +196,26 @@ describe('action control forms: kept, run as written, or said (2026-12-21)', () 
   });
 });
 
+describe('then prefixes and kept-but-unread settings (2026-12-21)', () => {
+  it('`then action b;` is the succession from the action before it, and Save writes the prefix, not a second line', async () => {
+    const r = await loadModelText(`package Q { action def A { attribute n : Integer = 0; action a; then assign n := 1; } }`);
+    const m = r.model!;
+    const edge = m.all().find((e) => e.eClass === 'Succession' && e.attrs.thenPrefix === true)!;
+    expect(m.get(edge.source![0])?.declaredName).toBe('a');
+    const out = serializeModel(m);
+    expect(out).not.toContain('succession first a');
+    expect(await saveRoundTripLosses(m)).toEqual([]);
+  });
+  it('a perform target, an import filter, a first prefix and a then with nothing before it are said', async () => {
+    const r = await loadModelText(`package Z { private import ScalarValues::*[true]; action def A { action t; perform action pf to t; first action c; }
+      state def S { entry; then s1; state s1; then state s2; } }`);
+    const said = r.report.diagnostics.filter((d) => d.code === 'validation/setting-not-read').map((d) => d.message);
+    expect(said).toHaveLength(4);
+    expect(said.join(' ')).toContain('import filter');
+    expect(said.join(' ')).toContain('`to t`');
+  });
+});
+
 describe('interfaces', () => {
   it('the short form `interface a.p to b.q;` loads with its two ends (§8.2.2.14); a dotted name elsewhere is refused', async () => {
     const ok = await loadModelText(`package P { item def F; port def Q { out item f : F; }

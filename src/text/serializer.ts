@@ -1496,6 +1496,8 @@ function allocateLine(model: Model, el: ElementRecord, pad: string): string {
 }
 
 function successionLine(model: Model, el: ElementRecord, pad: string): string {
+  // The succession a `then` prefix stands for (`then action b;`) is written by that prefix on its target.
+  if (el.attrs.thenPrefix === true) return '';
   // `entry; then off;` — the succession from a state's entry action to the state it opens in (SysML v2 §7.18.2) is
   // written as the bare `then` straight after that entry action, which is where the mapper reads it back from; the
   // entry action need not have a name.

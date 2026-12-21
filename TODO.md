@@ -2186,6 +2186,11 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **The last settings with meaning and no reader (2026-12-21):** `action a; then action b;` created no
+      succession (a and b ran as independent); the prefix is now the Succession from the action member before it
+      (`thenPrefix`, written back as the prefix). A send/perform `to` target, an import filter, a `first` prefix and
+      a `then` with nothing before it draw `setting-not-read` (info). Dependency client/supplier lists are rebuilt
+      into the endpoints and need no fence; the rest of the unread keys record spelling only.
 - [x] **Settings with no reader, enumerated from the mapper source (2026-12-21):** every attrs key map-to-model.ts
       can write, plus every prefix-keyword flag, was checked for a reader outside the text and UI layers. Spelling-only
       keys aside, two silent wrong results were found and fixed: `if c { p } else { q }` merged its branches at load

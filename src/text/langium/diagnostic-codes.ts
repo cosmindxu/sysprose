@@ -510,6 +510,13 @@ const CODES = [
     hint: 'Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.',
   },
   {
+    code: 'validation/setting-not-read',
+    source: 'validation',
+    severity: 'info',
+    when: 'A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.',
+    hint: 'Nothing to fix if the setting is meant; the checks judge the model as if it were absent.',
+  },
+  {
     code: 'validation/message-non-occurrence',
     source: 'validation',
     severity: 'warning',

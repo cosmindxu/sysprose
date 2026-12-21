@@ -470,6 +470,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.
 - **Hint given:** Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.
 
+### `validation/setting-not-read`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.
+- **Hint given:** Nothing to fix if the setting is meant; the checks judge the model as if it were absent.
+
 ### `validation/message-non-occurrence`
 
 - **Severity:** warning
@@ -1503,4 +1510,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*201 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*202 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

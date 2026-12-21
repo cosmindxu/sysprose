@@ -45,7 +45,7 @@ sequenceDiagram
     S->>M: setAttr → emits ChangeEvent
     S->>S: afterMutation()
     par synchronous fan-out
-        S->>V: validate(model) [75 rules, full scan]
+        S->>V: validate(model) [76 rules, full scan]
         S->>T: serialize(model) [full regeneration]
         S->>S: rev++
     and
