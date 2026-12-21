@@ -1775,3 +1775,87 @@ export const inheritedNameConflict: ValidationRule = {
     return out;
   },
 };
+
+/**
+ * `assignment-to-constant` — SysML v2 §8.3.17.5 validateAssignmentActionUsage: "The featureTarget of the referent of an
+ * AssignmentActionUsage must be able to have time-varying values", and a `constant` (or `readonly`) feature "must have
+ * the same values on every snapshot" (§8.3.6, isConstant). `entry assign x := 5;`, `assign x := 1;` in an action, or a
+ * transition's `do assign x := 2` over such an `x` asserts a change the declaration forbids; the walk and the
+ * interpreter would otherwise take the new value. The target is resolved from the assignment's own scope outward.
+ * Warning.
+ */
+export const assignmentToConstant: ValidationRule = {
+  id: 'assignment-to-constant',
+  description: 'An assignment changes a feature declared constant or readonly.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const constant = (f: ElementRecord | undefined): boolean =>
+      f !== undefined && (f.attrs.isReadonly === true || f.attrs.isConstant === true || f.attrs.isConst === true);
+    const report = (where: ElementRecord, target: ElementRecord, how: string): void => {
+      const word = target.attrs.isReadonly === true ? 'readonly' : 'constant';
+      out.push({
+        id: `assignment-to-constant#${n++}`,
+        ruleId: 'assignment-to-constant',
+        severity: 'warning',
+        message: `${how} assigns ${qualifiedLabel(model, target)}, which is declared \`${word}\`: an assignment's target must be able to vary over time, and a ${word} feature has the same value on every snapshot (SysML v2 §8.3.17.5 validateAssignmentActionUsage).`,
+        elementId: where.id,
+      });
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      if (el.eClass === 'AssignmentActionUsage' && el.declaredName !== undefined) {
+        const t = resolveFullName(model, el.declaredName, el.ownerId, { exclude: el.id });
+        if (constant(t)) report(el, t!, `The assignment \`${el.declaredName} := …\``);
+      } else if (el.eClass === 'TransitionUsage' && typeof el.attrs.effect === 'string') {
+        const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(el.attrs.effect);
+        if (m === null) continue;
+        const t = resolveFullName(model, m[1]!, el.ownerId, { exclude: el.id });
+        if (constant(t)) report(el, t!, `The effect \`do assign ${m[1]} := …\` of transition ${el.declaredName ?? qualifiedLabel(model, el)}`);
+      }
+    }
+    return out;
+  },
+};
+
+/** Modifiers the parser keeps and Save writes back, and no check or analysis reads — each said, never dropped. */
+const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
+  ['isPortion', 'portion', 'a portion of an occurrence (§7.9.2)'],
+  ['isDerived', 'derived', 'a feature whose values are computed from others (§7.6.1)'],
+  ['isVar', 'var', 'a variable feature (KerML §7.3.4)'],
+  ['isEvent', 'event', 'an event occurrence (§7.9.4)'],
+  ['isMember', 'member', 'a member that is not a feature of its owner (§7.5)'],
+  ['isSufficient', 'all', 'a sufficient type, classifying every instance with its features (KerML §7.3.2)'],
+];
+
+/**
+ * `modifier-not-read` — a usage written with a modifier the tool accepts and keeps but does not read in any check:
+ * `portion`, `derived`, `var`, `event`, `member`, `all`. No verdict depends on it, so a reader is told rather than
+ * left to assume the checks took it into account. (A definition with a usage-only modifier is
+ * `definition-usage-prefix`'s.) Info.
+ */
+export const modifierNotRead: ValidationRule = {
+  id: 'modifier-not-read',
+  description: 'A usage carries a modifier (portion, derived, var, event, member, all) that no check reads.',
+  severity: 'info',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || isRelationship(el.eClass)) continue;
+      const isDef = isKindOf(el.eClass, 'Definition');
+      for (const [k, w, what] of UNREAD_MODIFIERS) {
+        if (el.attrs[k] !== true || (isDef && k !== 'isSufficient')) continue;
+        out.push({
+          id: `modifier-not-read#${n++}`,
+          ruleId: 'modifier-not-read',
+          severity: 'info',
+          message: `${qualifiedLabel(model, el)} is written \`${w}\` (${what}); the keyword is kept and saved, and no check or analysis reads it, so no verdict takes it into account.`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};

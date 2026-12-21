@@ -553,7 +553,7 @@ function header(model: Model, el: ElementRecord): string {
   for (const k of Object.keys(el.attrs).sort()) {
     // `isParallel` is not a leading modifier: SysML v2 §7.18.2 puts `parallel`
     // just before the body, and it is written there ({@link parallelSuffix}).
-    if (k === 'isParallel') continue;
+    if (k === 'isParallel' || k === 'isSufficient') continue;
     if (k.startsWith('is') && k.length > 2 && el.attrs[k] === true && !MODIFIER_ORDER_SET.has(k)) {
       parts.push(k.slice(2).toLowerCase());
     }
@@ -567,6 +567,8 @@ function header(model: Model, el: ElementRecord): string {
   if (!variantRef && !(el.eClass === 'ReferenceUsage' && el.attrs.keywordless === true)) {
     parts.push(keywordOf(el));
   }
+  // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
+  if (el.attrs.isSufficient === true) parts.push('all');
 
   // Short name <…> — requirements carry their id here.
   //
@@ -1486,7 +1488,12 @@ function successionLine(model: Model, el: ElementRecord, pad: string): string {
     const g = typeof el.attrs.guard === 'string' && el.attrs.guard ? el.attrs.guard : undefined;
     return `${pad}${g !== undefined ? `if ${g} ` : ''}then ${endpoint(model, el, 'target')};`;
   }
-  return `${pad}succession first ${endpoint(model, el, 'source')} then ${endpoint(model, el, 'target')};`;
+  // An end bound to the action's inherited `start` / `done` (`attrs.actionEnd`, §7.17.2) is written as that word.
+  const word = (side: 'source' | 'target'): string => {
+    const e = model.get((el[side] ?? [])[0] ?? '');
+    return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
+  };
+  return `${pad}succession first ${word('source')} then ${word('target')};`;
 }
 
 /**
@@ -1638,6 +1645,8 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
 }
 
 function controlNodeLine(el: ElementRecord, pad: string): string {
+  // The node standing for an action's inherited `start` / `done` is not written: the succession names the feature.
+  if (typeof el.attrs.actionEnd === 'string') return '';
   const kw: Record<string, string> = {
     ForkNode: 'fork',
     JoinNode: 'join',

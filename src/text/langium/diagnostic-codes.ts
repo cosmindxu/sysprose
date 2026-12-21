@@ -475,6 +475,20 @@ const CODES = [
     hint: 'Redefine the inherited features (`attribute :>> A::x, B::x;`, `attribute :>> x;`), or rename one.',
   },
   {
+    code: 'validation/assignment-to-constant',
+    source: 'validation',
+    severity: 'warning',
+    when: 'An assignment (`assign x := 1;`, `entry assign x := 5;`, a transition\'s `do assign x := 2`) targets a feature declared `constant` or `readonly`. SysML v2 §8.3.17.5 validateAssignmentActionUsage: the target must be able to vary over time, and a constant feature has the same value on every snapshot.',
+    hint: 'Drop `constant`/`readonly` from the feature if it is meant to change, or stop assigning it.',
+  },
+  {
+    code: 'validation/modifier-not-read',
+    source: 'validation',
+    severity: 'info',
+    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.',
+    hint: 'Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.',
+  },
+  {
     code: 'validation/message-non-occurrence',
     source: 'validation',
     severity: 'warning',

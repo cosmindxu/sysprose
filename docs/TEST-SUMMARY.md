@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 196
-- **Tests:** 6634 total — 6634 passed, 0 failed, 0 skipped
+- **Tests:** 6637 total — 6637 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -91,7 +91,7 @@
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
 | test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
-| test/unit/fv-coverage-audit.test.ts | 21 | 0 | 0 |
+| test/unit/fv-coverage-audit.test.ts | 24 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
 | test/unit/langium.direction.test.ts | 5 | 0 | 0 |

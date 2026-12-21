@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (73 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (73 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (75 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (75 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5461,6 +5461,13 @@ any of these at the language level:
   unrelated generals, or an owned feature named as an inherited one it does not
   redefine (§7.6.2). `:>> A::x, B::x` resolves it; a behaviour's or constraint's
   parameter redefines the inherited one of its position. A warning.
+- **`assignment-to-constant`.** `assign x := 1;`, `entry assign x := 5;` or a
+  transition's `do assign x := 2` where `x` is declared `constant` or
+  `readonly`: an assignment's target must be able to vary over time (§8.3.17.5
+  validateAssignmentActionUsage). A warning.
+- **`modifier-not-read`.** A usage written `portion`, `derived`, `var`, `event`
+  or `member`, or a type written `all`: the keyword is kept and saved, and no
+  check or analysis reads it, so no verdict takes it into account. An info.
 - **`message-non-occurrence`.** `message of V from a.x to b.y` where `x` is an
   attribute: a message's ends are events, and an event references an occurrence
   (§7.16.3). A message typed by a flow definition that has ends is
@@ -6011,7 +6018,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:660-677`, `1515-1545` (the two rules that ask),
+`src/validation/rules.ts:664-681`, `1519-1549` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

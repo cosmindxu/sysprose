@@ -2183,8 +2183,11 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
       redefinition of a point-owning usage) or subsetting another configuration are judged; a literal on a point is an
       invalid selection; an alias in a variation is reported; `subset-type-conformance` no longer flags a type more
       general than the subsetted one (a redefinition subsetting a variant).
-- [ ] **Outside the four areas: `first start then x;` / `then done;` in a plain action** report `start`/`done` as
-      unresolved with a false `connector-endpoints` error (§7.17.2: every action inherits `start` and `done` from
-      `Actions::Action`). Loud, not silent; needs the succession end bound to the library feature after the library is
-      merged, and Save support. Probe: `first start then step; action step; succession step then done;`.
+- [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
+      from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
+      runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **Inventory pass over the stored attributes (2026-12-21):** every `attrs` key the mapper writes in the corpus
+      and the probes was checked for a reader. `constant`/`readonly` under an assignment is now decided
+      (`assignment-to-constant`, §8.3.17.5); `portion`, `derived`, `var`, `event`, `member`, `all` draw
+      `modifier-not-read` (info); `all` was silently dropped on load and Save, and is now kept.
 

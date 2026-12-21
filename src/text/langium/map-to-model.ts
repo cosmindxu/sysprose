@@ -1497,6 +1497,7 @@ class Mapper {
     // fixpoint.
     this.bindEndpointRefs();
     this.bindDoneTargets();
+    this.bindActionStartDone();
 
     // Whatever is still unbound falls back to its textual form.
     this.recordUnresolvedSpecs();
@@ -1519,6 +1520,39 @@ class Mapper {
       if (!done) done = this.create('DoneNode', { ownerId: owner });
       this.model.update(el.id, { target: [done.id] });
       this.model.setAttrs(el.id, { targetRef: undefined });
+    }
+  }
+
+  /**
+   * `first start then a;` / `succession a then done;` in an action (SysML v2 §7.17.2: "every action inherits the
+   * features start and done from … Actions::Action"). When no element of either name is visible, the end binds to a
+   * nameless control node of the action standing for the inherited feature (`attrs.actionEnd`): an `InitialNode` for
+   * `start`, a `DoneNode` for `done`, which the interpreter reads as the action's start and end. Save writes the word
+   * back and does not emit the node. States are left to their own reading (`entry; then s;`, `then done;`).
+   */
+  private bindActionStartDone(): void {
+    const isAction = (id: ElementId | null): boolean => {
+      const o = id == null ? undefined : this.model.get(id);
+      if (o === undefined) return false;
+      if (['StateUsage', 'StateDefinition', 'ExhibitStateUsage'].some((k) => isKindOf(o.eClass, k))) return false;
+      return isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition');
+    };
+    const nodeFor = (owner: ElementId, word: 'start' | 'done'): ElementRecord => {
+      const kind = word === 'start' ? 'InitialNode' : 'DoneNode';
+      const have = this.model.children(owner).find((c) => c.eClass === kind && c.attrs.actionEnd === word);
+      return have ?? this.create(kind, { ownerId: owner, attrs: { actionEnd: word } });
+    };
+    for (const el of this.model.all()) {
+      if (el.eClass !== 'Succession' || !isAction(el.ownerId)) continue;
+      const owner = el.ownerId!;
+      if (el.attrs.sourceRef === 'start' && (el.source?.length ?? 0) === 0 && this.resolveRef('start', owner, el.id) === undefined) {
+        this.model.update(el.id, { source: [nodeFor(owner, 'start').id] });
+        this.model.setAttrs(el.id, { sourceRef: undefined });
+      }
+      if (el.attrs.targetRef === 'done' && (el.target?.length ?? 0) === 0 && this.resolveRef('done', owner, el.id) === undefined) {
+        this.model.update(el.id, { target: [nodeFor(owner, 'done').id] });
+        this.model.setAttrs(el.id, { targetRef: undefined });
+      }
     }
   }
 
@@ -3427,6 +3461,8 @@ class Mapper {
     const attrs: Record<string, AttrValue> = {};
     if (direction) attrs.direction = direction;
     for (const f of flags) attrs[`is${f[0].toUpperCase()}${f.slice(1)}`] = true;
+    // `part def all S;` — a sufficient type (KerML §7.3.2); kept so Save writes it and `modifier-not-read` says it.
+    if (node.isSufficient) attrs.isSufficient = true;
     // `parallel` just before a state definition's or usage's body (SysML v2
     // §7.18.2). The flag name is `isParallel` because that is what the model
     // checker reads (`src/semantics/mc/explore.ts` also accepts the API's

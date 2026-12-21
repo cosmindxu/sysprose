@@ -70,6 +70,8 @@ import {
   enumerationMembers,
   specializationTargetKind,
   inheritedNameConflict,
+  assignmentToConstant,
+  modifierNotRead,
   connectorEndMultiplicity,
   individualConformance,
   timesliceSnapshotPlacement,
@@ -243,6 +245,8 @@ const duplicateName: ValidationRule = {
     const groups = new Map<string, Map<string, ElementRecord[]>>();
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue; // trusted, well-formed library content
+      // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
+      if (el.eClass === 'AssignmentActionUsage' && el.attrs.actionKind === 'assign') continue;
       const name = el.declaredName;
       if (name === undefined || name.trim() === '') continue;
       const ownerKey = el.ownerId ?? '\0root';
@@ -2400,6 +2404,8 @@ export const RULES: ValidationRule[] = [
   enumerationMembers,
   specializationTargetKind,
   inheritedNameConflict,
+  assignmentToConstant,
+  modifierNotRead,
   successionNonOccurrence,
   usageTypingKind,
   uniqueValueRepeated,

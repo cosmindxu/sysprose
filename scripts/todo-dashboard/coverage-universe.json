@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-21T00:23:56+01:00",
+  "generated": "2026-12-21T03:26:31+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -3784,6 +3784,76 @@
    "weight_source": "equal"
   },
   {
+   "id": "BD:constant-readonly",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Constant and readonly features",
+   "source": "SysML v2 Part 1 8.3.17.5",
+   "note": "decided by `assignment-to-constant` (warning, SysML v2 \u00a78.3.17.5 validateAssignmentActionUsage) for `assign x := \u2026` in an action, `entry assign \u2026` in a state and a transition's `do assign \u2026`, and by `constraint-violation` for a readonly value re-bound by a redefinition; `readonly` or `ref` on a definition is `definition-usage-prefix`'s",
+   "state": "decided",
+   "evidence": "decided (test/unit/fv-coverage-audit.test.ts 'an assignment to a constant or readonly feature is warned, from an action, an entry action and an effect (\u00a78.3.17.5)'; probe scripts/todo-dashboard/probes/cov-bd-constant.sysml (three assignment-to-constant warnings; the assignment to a plain attribute is silent); probe scripts/todo-dashboard/probes/cov-bd-readonly-derived.sysml (a readonly value re-valued by a redefinition: constraint-violation))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:constant-readonly#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:constant-readonly#1",
+     "clause": "SysML v2 Part 1 8.3.17.5",
+     "construct": "an assignment action whose target is a constant or readonly feature (validateAssignmentActionUsage)."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/fv-coverage-audit.test.ts",
+     "href": "../../test/unit/fv-coverage-audit.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-constant.sysml",
+     "href": "probes/cov-bd-constant.sysml"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-readonly-derived.sysml",
+     "href": "probes/cov-bd-readonly-derived.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
+   "id": "BD:unread-modifiers",
+   "area": "Block diagrams (structure)",
+   "kind": "BD",
+   "name": "Modifiers with no checked meaning (portion, derived, var, event, member, all)",
+   "source": "SysML v2 Part 1 7.6.1",
+   "note": "`portion`, `derived`, `var`, `event`, `member` and `all` are kept and saved but no check or analysis reads them, so each draws `modifier-not-read` (info) naming the keyword and saying no verdict takes it into account; `all` was silently dropped before 2026-12-21 and is now stored and written back",
+   "state": "refused",
+   "evidence": "refused (test/unit/fv-coverage-audit.test.ts 'portion, derived, var, event, member and all are said as unread, and all survives Save'; probe scripts/todo-dashboard/probes/cov-bd-modifiers.sysml (one modifier-not-read info per keyword))",
+   "weight": 0,
+   "clause_ids": [
+    "BD:unread-modifiers#1"
+   ],
+   "clauses": [
+    {
+     "id": "BD:unread-modifiers#1",
+     "clause": "SysML v2 Part 1 7.6.1",
+     "construct": "the portion, derived, var, event, member and all modifiers on a usage or definition."
+    }
+   ],
+   "evidence_links": [
+    {
+     "path": "test/unit/fv-coverage-audit.test.ts",
+     "href": "../../test/unit/fv-coverage-audit.test.ts"
+    },
+    {
+     "path": "scripts/todo-dashboard/probes/cov-bd-modifiers.sysml",
+     "href": "probes/cov-bd-modifiers.sysml"
+    }
+   ],
+   "weight_used": 1,
+   "weight_source": "equal"
+  },
+  {
    "id": "SM:state-definition-usage",
    "area": "State machines",
    "kind": "SM",
@@ -4843,15 +4913,15 @@
   }
  ],
  "metrics": {
-  "rows": 155,
-  "measured": 125,
+  "rows": 157,
+  "measured": 127,
   "unmeasured": 30,
   "construct_weighted": 73.7,
-  "construct_equal": 71.2,
-  "construct_covered_rows": 89,
-  "construct_measured_rows": 125,
-  "construct_weighted_num": 2939,
-  "construct_weighted_den": 3986,
+  "construct_equal": 70.9,
+  "construct_covered_rows": 90,
+  "construct_measured_rows": 127,
+  "construct_weighted_num": 2940,
+  "construct_weighted_den": 3988,
   "decision_weighted": 87.3,
   "decision_equal": 26.9,
   "decision_weighted_num": 1198,

@@ -11,6 +11,7 @@ import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/f
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { RULES_BY_ID } from '@validation/index';
 import { reachReport } from '@semantics/mc/explore';
+import { runActionFlow } from '../../src/semantics/execute';
 import { variabilityReport } from '@semantics/variability';
 import { connectivityReport } from '../../src/api/analytics';
 import type { Model } from '@core/index';
@@ -63,6 +64,44 @@ describe('state machines: a walk that would read a different machine is refused,
     const msgs = said(m, 'guard-not-boolean');
     expect(msgs).toHaveLength(1);
     expect(msgs[0]).toContain('"Mode::nosuch"');
+  });
+});
+
+describe('actions: `start` and `done` are the features every action inherits (§7.17.2)', () => {
+  it('bind, run from start to done, and are written back as the words', async () => {
+    const src = `package X { action def Run; action def A { first start then go1; action go1 : Run; succession go1 then done; } }`;
+    const r = await loadModelText(src);
+    expect(r.report.diagnostics.filter((d) => d.severity !== 'info')).toEqual([]);
+    const m = r.model!;
+    const a = m.all().find((e) => e.declaredName === 'A')!;
+    const trace = runActionFlow(m, a.id);
+    expect(trace.complete).toBe(true);
+    expect(trace.steps.map((s) => s.kind)).toEqual(['InitialNode', 'ActionUsage', 'DoneNode']);
+    const out = serializeModel(m);
+    expect(out).toContain('succession first start then go1;');
+    expect(out).toContain('succession first go1 then done;');
+    expect(out).not.toMatch(/^\s*(initial|done);\s*$/m);
+    expect(out).not.toMatch(/\n\s*\n\s*\n/);
+  });
+});
+
+describe('feature modifiers: decided or said (2026-12-21 inventory)', () => {
+  it('an assignment to a constant or readonly feature is warned, from an action, an entry action and an effect (§8.3.17.5)', async () => {
+    const src = `package G { item def Go; action def Act { readonly attribute w : Integer = 0; assign w := 1; }
+      state def M { readonly attribute x : Integer = 0; constant attribute k : Integer = 1; attribute free : Integer = 0;
+        entry; then s1; state s1 { entry assign x := 5; } state s2 { entry assign free := 2; }
+        transition first s1 accept Go do assign k := 2 then s2; } }`;
+    const r = await loadModelText(src);
+    const ds = r.report.diagnostics;
+    expect(ds.filter((d) => d.code === 'validation/assignment-to-constant').map((d) => /assigns (\S+),/.exec(d.message)?.[1])).toEqual(['G::Act::w', 'G::M::x', 'G::M::k']);
+    expect(ds.filter((d) => d.code === 'validation/duplicate-name')).toEqual([]);
+  });
+  it('portion, derived, var, event, member and all are said as unread, and all survives Save', async () => {
+    const src = `package H { part def W; part def P { portion part a : W; derived attribute d : Real; var attribute v : Real; event occurrence e; member part m; } part def all S; }`;
+    const r = await loadModelText(src);
+    const words = r.report.diagnostics.filter((d) => d.code === 'validation/modifier-not-read').map((d) => /written `(\w+)`/.exec(d.message)?.[1]);
+    expect(words.sort()).toEqual(['all', 'derived', 'event', 'member', 'portion', 'var']);
+    expect(serializeModel(r.model!)).toContain('part def all S;');
   });
 });
 

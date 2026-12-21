@@ -442,6 +442,20 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A definition or usage inherits two features of one name from unrelated generals, or owns a feature named as an inherited one it does not redefine. SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other and any owned features of the specializing definition" (usages alike, §7.6.3). A behaviour's or constraint's parameter redefines the inherited one of its position and is not read as new.
 - **Hint given:** Redefine the inherited features (`attribute :>> A::x, B::x;`, `attribute :>> x;`), or rename one.
 
+### `validation/assignment-to-constant`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An assignment (`assign x := 1;`, `entry assign x := 5;`, a transition's `do assign x := 2`) targets a feature declared `constant` or `readonly`. SysML v2 §8.3.17.5 validateAssignmentActionUsage: the target must be able to vary over time, and a constant feature has the same value on every snapshot.
+- **Hint given:** Drop `constant`/`readonly` from the feature if it is meant to change, or stop assigning it.
+
+### `validation/modifier-not-read`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.
+- **Hint given:** Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.
+
 ### `validation/message-non-occurrence`
 
 - **Severity:** warning
@@ -1468,4 +1482,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*196 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*198 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
