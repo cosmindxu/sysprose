@@ -189,6 +189,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A definition is written with a user-defined keyword and no reserved one (`#situation def Failure;`, SysML 7.27.4, BNF ExtendedDefinition). That is a plain Definition, which this tool has no metaclass for. A usage written so (`#situation batteryLow;`, `#k :>> L = 3;`) is read as the keyword-less feature it would be without the tag.
 - **Hint given:** The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).
 
+### `mapper/end-detail-unread`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A succession, binding or flow carries an end multiplicity (`succession [1] first [1] a then [1] b`, `binding [1] bind [0..*] a = [0..*] b`, `flow from [1] a.o to [1] b.i`), a flow end carries a `:>` specialization, or a succession is written `all`. The statement is mapped without the detail; no check reads it and Save does not write it back.
+- **Hint given:** Drop the detail, or keep it knowing no verdict takes it into account and a save removes it.
+
 ### `mapper/dotted-declaration-name`
 
 - **Severity:** error
@@ -1482,4 +1489,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*198 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*199 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

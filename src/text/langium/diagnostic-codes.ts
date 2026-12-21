@@ -153,6 +153,13 @@ const CODES = [
   },
 
   {
+    code: 'mapper/end-detail-unread',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A succession, binding or flow carries an end multiplicity (`succession [1] first [1] a then [1] b`, `binding [1] bind [0..*] a = [0..*] b`, `flow from [1] a.o to [1] b.i`), a flow end carries a `:>` specialization, or a succession is written `all`. The statement is mapped without the detail; no check reads it and Save does not write it back.',
+    hint: 'Drop the detail, or keep it knowing no verdict takes it into account and a save removes it.',
+  },
+  {
     code: 'mapper/dotted-declaration-name',
     source: 'mapper',
     severity: 'error',

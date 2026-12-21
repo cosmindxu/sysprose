@@ -328,6 +328,10 @@ function readableMultiplicities(mults: Multiplicity[] | undefined): string[] {
 const SATISFIER_CHAIN = /^(?:[A-Za-z_]\w*::)*(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*')(?:\.(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*'))+$/;
 
 /** Verbatim source text of an expression node (trimmed), for free-form fragments. */
+function cstText(n: AstNode | undefined): string {
+  return (n?.$cstNode?.text ?? '').trim();
+}
+
 function exprText(expr: Expression | undefined): string {
   return (expr?.$cstNode?.text ?? '').trim();
 }
@@ -1075,6 +1079,21 @@ class Mapper {
     const range = rangeOf(node ?? this.nodeStack[this.nodeStack.length - 1]);
     if (range) this.ranges.set(el.id, range);
     return el;
+  }
+
+  /**
+   * A detail the grammar reads on a connector-like statement and nothing downstream does: end multiplicities on a
+   * succession, binding or flow, `:>` on a flow end, `all` on a succession. Said, so that no verdict is read as having
+   * taken it into account, and so that Save, which does not write it, is not a silent loss.
+   */
+  private refuseEndDetail(node: AstNode, what: string, parts: Array<[string, boolean]>): void {
+    const live = parts.filter(([, on]) => on).map(([p]) => p);
+    if (live.length === 0) return;
+    this.warn(
+      `The ${live.join(', ')} on this ${what} ${live.length === 1 ? 'is' : 'are'} not read: no check, analysis or walk takes ${live.length === 1 ? 'it' : 'them'} into account, and Save does not write ${live.length === 1 ? 'it' : 'them'} back (SysML v2 §8.2.2.13 connector ends, §7.13.2).`,
+      node,
+      'mapper/end-detail-unread',
+    );
   }
 
   private warn(message: string, node?: AstNode, code?: string, subs: { found?: string } = {}): ParseDiagnostic {
@@ -2196,7 +2215,14 @@ class Mapper {
         return this.mapAllocate(node as Allocate, ownerId);
       case 'Succession': {
         const s = node as Succession;
-        this.makeEdge('Succession', ownerId, s.source, s.target, node);
+        const edge = this.makeEdge('Succession', ownerId, s.source, s.target, node);
+        // `succession s1 first a then b;` — the succession's own name (BNF SuccessionAsUsage).
+        const sName = unquoteName(s.name);
+        if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
+        this.refuseEndDetail(node, 'succession', [
+          ['`all`', s.isSufficient === true],
+          ...[...(s.succMult ?? []), ...(s.srcMult ?? []), ...(s.tgtMult ?? []), ...(s.t2Mult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
+        ]);
         return;
       }
       case 'FirstThen': {
@@ -2407,6 +2433,8 @@ class Mapper {
     const attrs: Record<string, AttrValue> = {};
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
     const el = this.makeEdge('BindingConnectorAsUsage', ownerId, node.source, node.target, node, attrs);
+    this.refuseEndDetail(node, 'binding', [...(node.bindMult ?? []), ...(node.srcMult ?? []), ...(node.ofMult ?? []), ...(node.tgtMult ?? [])]
+      .map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]));
     // F-follow-up: `bind a = b { … }` body members were silently dropped.
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
@@ -3433,6 +3461,10 @@ class Mapper {
       // the keyword back instead of turning it into a streaming `flow`.
       if (node.keyword === 'message') flowAttrs.isMessage = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
+      this.refuseEndDetail(node, node.keyword === 'message' ? 'message' : 'flow', [
+        ...[...(node.ofMult ?? []), ...(node.fromMult ?? []), ...(node.toMult ?? [])].map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]),
+        ...[...(node.fromSpecs ?? []), ...(node.toSpecs ?? [])].map((m): [string, boolean] => [`end specialization \`${cstText(m)}\``, true]),
+      ]);
       if (node.flowTo) flowAttrs.targetRef = node.flowTo;
       // `flow f : FlowDef from … to …`: a Flow relationship is not a feature, so the typing is kept as the names written
       // (`attrs.definedBy`), read by `connector-typing-kind` and written back by the serializer.

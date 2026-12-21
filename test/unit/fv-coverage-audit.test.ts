@@ -105,6 +105,27 @@ describe('feature modifiers: decided or said (2026-12-21 inventory)', () => {
   });
 });
 
+describe('grammar sweep: every parsed property is read or said (2026-12-21)', () => {
+  it('a succession keeps its name through Save; its end multiplicities and `all` are said, not dropped silently', async () => {
+    const r = await loadModelText(`package S { action def A { action x; action y; succession all s1 [1] first [1] x then [1] y; } }`);
+    const un = r.report.diagnostics.filter((d) => d.code === 'mapper/end-detail-unread');
+    expect(un).toHaveLength(1);
+    expect(un[0]!.message).toContain('`all`');
+    const s = r.model!.all().find((e) => e.eClass === 'Succession')!;
+    expect(s.declaredName).toBe('s1');
+    expect(serializeModel(r.model!)).toContain('succession s1 first x then y;');
+  });
+  it('binding multiplicities and flow end multiplicities and specializations are said', async () => {
+    const r = await loadModelText(`package F { item def W; part def P { part a { out item o : W; } part b { in item i : W; }
+      binding [1] bind [0..*] a.o = [0..*] b.i;
+      flow of W [1] from [1] a.o :> a.o to b.i; } }`);
+    const msgs = r.report.diagnostics.filter((d) => d.code === 'mapper/end-detail-unread').map((d) => d.message);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toContain('on this binding');
+    expect(msgs[1]).toContain('end specialization `:> a.o`');
+  });
+});
+
 describe('interfaces', () => {
   it('the short form `interface a.p to b.q;` loads with its two ends (§8.2.2.14); a dotted name elsewhere is refused', async () => {
     const ok = await loadModelText(`package P { item def F; port def Q { out item f : F; }

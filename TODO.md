@@ -2186,6 +2186,11 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **Grammar sweep (2026-12-21):** every AST property the parser set across the corpus, every probe and a
+      grammar-forms file (one statement per alternative) was tracked for a read by the mapper. Silent drops found and
+      closed: a succession's name (now kept and saved), and end multiplicities on successions, bindings and flows, `:>`
+      on flow ends and `all` on a succession, now `mapper/end-detail-unread` (warning). Expression subtrees are read
+      as their source text; the send effect is `mapper/state-form-unread` (error). Harness kept out of the repo.
 - [x] **Inventory pass over the stored attributes (2026-12-21):** every `attrs` key the mapper writes in the corpus
       and the probes was checked for a reader. `constant`/`readonly` under an assignment is now decided
       (`assignment-to-constant`, §8.3.17.5); `portion`, `derived`, `var`, `event`, `member`, `all` draw

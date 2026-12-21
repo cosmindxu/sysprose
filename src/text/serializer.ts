@@ -1493,7 +1493,8 @@ function successionLine(model: Model, el: ElementRecord, pad: string): string {
     const e = model.get((el[side] ?? [])[0] ?? '');
     return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
   };
-  return `${pad}succession first ${word('source')} then ${word('target')};`;
+  const named = el.declaredName !== undefined ? `${quoteName(el.declaredName)} ` : '';
+  return `${pad}succession ${named}first ${word('source')} then ${word('target')};`;
 }
 
 /**
