@@ -2186,6 +2186,11 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **Read-and-discarded text, checked (2026-12-21):** `scripts/check-save-roundtrip.ts` loads each file, saves the
+      user model, loads the saved text and compares the two models element by element (spelling-only attributes
+      normalised). Over the corpus, the probes and the audit files: 415 compared, 68 skipped as already loud (an
+      error or an unread finding), 0 with a loss. A property read and then thrown away would leave no element and
+      show here.
 - [x] **No silent drop, by construction (2026-12-21):** the loader now tracks every property the parser sets
       (src/text/langium/read-tracking.ts) and, on a clean parse, says each one the mapping never read
       (`mapper/parsed-detail-unread`, warning, quoting the text). Expression subtrees are carried as source text and
