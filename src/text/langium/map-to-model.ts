@@ -2542,6 +2542,16 @@ class Mapper {
 
   /** `while/until c { … }`, `for x : T in coll { … }`, `loop { … }`. */
   private mapLoopStmt(node: LoopStmt, ownerId: ElementId | null): void {
+    // `loop { … } until c;` (SysML v2 §7.17.6 WhileLoopNode): the grammar reads the trailing `until c;` as a statement
+    // of its own; it is the `until` of the loop just before it, and is kept on that loop.
+    if (node.kind === 'until' && node.body === undefined && node.cond !== undefined) {
+      const siblings = ownerId === null ? this.model.roots() : this.model.children(ownerId);
+      const prev = siblings[siblings.length - 1];
+      if (prev !== undefined && prev.attrs.loopKind === 'loop' && prev.attrs.until === undefined) {
+        this.model.setAttrs(prev.id, { until: exprText(node.cond) });
+        return;
+      }
+    }
     const eClass = LOOP_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { loopKind: node.kind };
     if (node.cond) attrs.condition = exprText(node.cond);
@@ -2594,7 +2604,13 @@ class Mapper {
     if (node.succession) attrs.succession = node.succession;
     const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs });
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
-    if (node.elseBody) for (const m of node.elseBody.members) this.mapMember(m, el.id);
+    // The else-branch members are tagged, so that the then/else split survives: Save writes them back in their
+    // branch, and the interpreter runs the branch the condition picks.
+    if (node.elseBody) {
+      const before = new Set(this.model.children(el.id).map((c) => c.id));
+      for (const m of node.elseBody.members) this.mapMember(m, el.id);
+      for (const c of this.model.children(el.id)) if (!before.has(c.id)) this.model.setAttrs(c.id, { ifBranch: 'else' });
+    }
   }
 
   /** accept / send / assign / perform / exhibit / include / terminate action. */

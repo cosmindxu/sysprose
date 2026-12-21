@@ -163,6 +163,39 @@ describe('save round trip: text read and not kept is said (import/save-roundtrip
   });
 });
 
+describe('action control forms: kept, run as written, or said (2026-12-21)', () => {
+  it('if/else keeps its branches through Save and runs the branch the condition picks', async () => {
+    const src = `package I { action def A { attribute v : Integer = 1; attribute w : Integer = 0;
+      if v > 0 { assign w := 10; } else { assign w := 20; } } }`;
+    const r = await loadModelText(src);
+    const out = serializeModel(r.model!);
+    expect(out).toMatch(/if v > 0 \{\s*assign w := 10;\s*\} else \{\s*assign w := 20;\s*\}/);
+    const a = r.model!.all().find((e) => e.declaredName === 'A')!;
+    const t = runActionFlow(r.model!, a.id);
+    expect(t.valueStore.get('w')).toBe(10);
+    expect(t.complete).toBe(true);
+    expect(await saveRoundTripLosses(r.model!)).toEqual([]);
+  });
+  it('for … in runs once per element; until stops once its condition holds; a bare loop is said, not run', async () => {
+    const run = async (body: string) => {
+      const r = await loadModelText(`package L { action def A { attribute n : Integer = 0; ${body} } }`);
+      const a = r.model!.all().find((e) => e.declaredName === 'A')!;
+      return runActionFlow(r.model!, a.id);
+    };
+    const f = await run(`for i in (1, 2, 3) { assign n := n + i; }`);
+    expect(f.valueStore.get('n')).toBe(6);
+    expect(f.complete).toBe(true);
+    const u = await run(`loop { assign n := n + 1; } until n >= 3;`);
+    expect(u.valueStore.get('n')).toBe(3);
+    const saved = await loadModelText(`package L { action def A { attribute n : Integer = 0; loop { assign n := n + 1; } until n >= 3; } }`);
+    expect(serializeModel(saved.model!)).toMatch(/loop \{\s*assign n := n \+ 1;\s*\} until n >= 3;/);
+    expect(await saveRoundTripLosses(saved.model!)).toEqual([]);
+    const b = await run(`loop { assign n := n + 1; }`);
+    expect(b.complete).toBe(false);
+    expect(b.unread?.[0]).toContain('no condition');
+  });
+});
+
 describe('interfaces', () => {
   it('the short form `interface a.p to b.q;` loads with its two ends (§8.2.2.14); a dotted name elsewhere is refused', async () => {
     const ok = await loadModelText(`package P { item def F; port def Q { out item f : F; }

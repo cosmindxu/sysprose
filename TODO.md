@@ -2186,6 +2186,15 @@ grounded in a quoted clause and re-run before it was fixed. Every finding is pin
 - [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
       from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
       runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **Settings with no reader, enumerated from the mapper source (2026-12-21):** every attrs key map-to-model.ts
+      can write, plus every prefix-keyword flag, was checked for a reader outside the text and UI layers. Spelling-only
+      keys aside, two silent wrong results were found and fixed: `if c { p } else { q }` merged its branches at load
+      (Save wrote `if c { p q } else { }`; the interpreter ran both) — the else members are now tagged
+      `ifBranch: 'else'`, saved in their branch and run only when c is false; and the action interpreter read a
+      `for x in coll` as having no bounds (0 iterations), `loop { … } until c;` as two loops (the second spinning to the
+      budget), `until c` as `while c`. Now: `for … in` iterates the evaluated sequence, `until` stops once c holds, and
+      a form it cannot run (no condition, a condition or collection that does not evaluate, the step budget reached)
+      is listed in the trace's `unread` with `complete: false`.
 - [x] **The round trip runs on every checked model (2026-12-21):** `npm run check` (sysml-check) now saves each
       model with no error and no `…-unread` finding, loads the saved text and compares
       (src/text/save-roundtrip.ts); a difference is `import/save-roundtrip-loss` (warning). `checkText` takes

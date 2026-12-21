@@ -1041,7 +1041,10 @@ function loopClause(el: ElementRecord): string[] {
 
 /** `while c`, `until c`, `for x : T in coll`, `loop` (standalone statement). */
 function loopLine(model: Model, el: ElementRecord, indent: number): string {
-  return renderWithBody(model, el, indent, [...successionPrefix(el), ...loopClause(el)].join(' '));
+  const line = renderWithBody(model, el, indent, [...successionPrefix(el), ...loopClause(el)].join(' '));
+  // `loop { … } until c;` — the `until` after the body (the mapper keeps it on the loop as `attrs.until`).
+  if (typeof el.attrs.until === 'string' && el.attrs.until !== '') return `${line.replace(/;$/, '')} until ${el.attrs.until};`;
+  return line;
 }
 
 /** `if c { … }` / `if c target;`, optional `else { … }` / `else target`. */
@@ -1059,7 +1062,19 @@ function ifLine(model: Model, el: ElementRecord, indent: number): string {
   // the then/else split is not recoverable (documented limitation) — but the
   // element SET is. When the then-branch is a bare target, any members must be
   // the else-body (grammar: target XOR then-body), so they go in the else block.
-  const members = bodyMembers(model, el)
+  // Members tagged `ifBranch: 'else'` (by the mapper) belong to the else body; the rest to the then body. A model
+  // built without the tag keeps the old reading: every member in the one block.
+  const all = bodyMembers(model, el);
+  const block = (cs: ElementRecord[]): string => {
+    const lines = cs.map((c) => serializeElement(model, c.id, indent + 1)).filter((s) => s !== '');
+    return lines.length ? ` {\n${lines.join('\n')}\n${pad}}` : ' { }';
+  };
+  const elseMembers = all.filter((c) => c.attrs.ifBranch === 'else');
+  if (elseMembers.length > 0 && typeof thenTarget !== 'string' && typeof elseTarget !== 'string') {
+    const thenMembers = all.filter((c) => c.attrs.ifBranch !== 'else');
+    return `${pad}${head}${block(thenMembers)} else${block(elseMembers)}`;
+  }
+  const members = all
     .map((c) => serializeElement(model, c.id, indent + 1))
     .filter((s) => s !== '');
   const memberBlock = members.length ? ` {\n${members.join('\n')}\n${pad}}` : ' { }';

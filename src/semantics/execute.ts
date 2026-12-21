@@ -162,6 +162,13 @@ export interface ExecutionTrace {
    * flow contains no nested/invoked sub-behaviors).
    */
   depth: number;
+  /**
+   * Control forms met on the walk that the interpreter did not run, each with its reason (an `if` whose condition
+   * did not evaluate, a `loop` with no condition, a `for` over a collection that did not evaluate to a list, a
+   * `while` with no condition). Present only when non-empty; `complete` is then false — the run is not a claim
+   * about the action as written.
+   */
+  unread?: string[];
 }
 
 /** Options for {@link runActionFlow}. */
@@ -224,13 +231,15 @@ export function runActionFlow(
     iterations: 0,
     maxReachedDepth: 0,
     visited: new Set<ElementId>(),
+    unread: [],
   };
 
   const res = walkActionFlow(ctx, actionId, 0);
   return {
     steps: res.steps,
     edgesFired: res.edgesFired,
-    complete: res.complete,
+    complete: res.complete && ctx.unread.length === 0,
+    ...(ctx.unread.length > 0 ? { unread: ctx.unread } : {}),
     valueStore,
     valueById,
     iterations: ctx.iterations,
@@ -250,6 +259,8 @@ interface WalkContext {
   maxReachedDepth: number;
   /** Behavior ids currently on the composite/call recursion stack (cycle-safe). */
   visited: Set<ElementId>;
+  /** Forms met and not run, with the reason (see {@link ExecutionTrace.unread}). */
+  unread: string[];
 }
 
 /** Result of walking one (sub-)flow. */
@@ -278,6 +289,8 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const compositeNodes = allFlow.filter((n) => n.id !== actionId && ownsSubFlow(model, n));
   const inside = new Set<ElementId>();
   for (const loop of loopNodes) for (const d of model.descendants(loop.id)) inside.add(d.id);
+  // An `if c { … } else { … }` runs its own branches (executeNode), so its members are not top-level nodes either.
+  for (const n of allFlow) if (n.eClass === 'IfActionUsage' && strAttr(n, 'condition') !== undefined) for (const d of model.descendants(n.id)) inside.add(d.id);
   for (const comp of compositeNodes) for (const d of model.descendants(comp.id)) inside.add(d.id);
   const nodeList = allFlow.filter((n) => !inside.has(n.id));
   const nodeIds = new Set(nodeList.map((n) => n.id));
@@ -353,6 +366,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     // Node effect against the value store (assignment / accept / send / loop).
     const eff = executeNode(model, el, valueStore, scope, ctx.budget - ctx.stepCount);
     ctx.iterations += eff.iterations;
+    if (eff.unread !== undefined) ctx.unread.push(eff.unread);
     if (eff.note !== undefined) step.note = eff.note;
     steps.push(step);
 
@@ -444,6 +458,8 @@ function hasGuard(edge: ElementRecord): boolean {
 interface NodeEffect {
   iterations: number;
   note?: string;
+  /** The form was not run, and why. */
+  unread?: string;
 }
 
 /**
@@ -479,14 +495,56 @@ function executeNode(
       const what = strAttr(el, 'payload') ?? strAttr(el, 'message') ?? el.declaredName ?? '';
       return { iterations: 0, note: `send ${what}`.trim() };
     }
+    case 'IfActionUsage': {
+      // `if c { … } else { … }`: run the branch the condition picks (members tagged `ifBranch: 'else'` are the else
+      // body). An `if` drawn as a decision with guarded successions out of it is routed by the walk instead.
+      const cond = strAttr(el, 'condition');
+      if (cond === undefined) return { iterations: 0 };
+      const v = evalStr(cond, store, scope);
+      const label = el.declaredName ?? `if ${cond}`;
+      if (v !== true && v !== false) return { iterations: 0, unread: `${label}: the condition \`${cond}\` did not evaluate to true or false, so neither branch was run` };
+      const branch = model.children(el.id).filter((c) => (c.attrs.ifBranch === 'else') === (v === false));
+      runLoopBody(el, branch.filter(isBodyStatement), store, scope);
+      return { iterations: 0, note: `if ${cond} → ${v ? 'then' : 'else'}` };
+    }
     case 'WhileLoopActionUsage':
     case 'ForLoopActionUsage': {
-      const iters = runLoop(model, el, store, scope, budget);
-      return { iterations: iters, note: `loop ×${iters}` };
+      const r = runLoop(model, el, store, scope, budget);
+      return { iterations: r.iterations, note: `loop ×${r.iterations}`, ...(r.unread !== undefined ? { unread: r.unread } : {}) };
     }
     default:
       return { iterations: 0 };
   }
+}
+
+/**
+ * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
+ * evaluated; undefined when the text is not one, or an item does not evaluate.
+ */
+function evalSequence(text: string, store: Map<string, unknown>, scope: Scope): unknown[] | undefined {
+  const t = text.trim();
+  if (!t.startsWith('(') || !t.endsWith(')')) return undefined;
+  const inner = t.slice(1, -1);
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of inner) {
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    if (ch === ')' || ch === ']' || ch === '}') depth--;
+    if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur);
+  if (parts.length < 2) return undefined;
+  const out: unknown[] = [];
+  for (const p of parts) {
+    const v = evalStr(p.trim(), store, scope);
+    if (v === undefined) return undefined;
+    out.push(v);
+  }
+  return out;
 }
 
 /** Node metaclasses that act as a loop-body statement. */
@@ -511,17 +569,33 @@ function runLoop(
   store: Map<string, unknown>,
   scope: Scope,
   budget: number,
-): number {
+): { iterations: number; unread?: string } {
   const cap = Math.max(0, Math.min(budget, 100000));
+  const label = loop.declaredName ?? `${strAttr(loop, 'loopKind') ?? 'loop'} action`;
   const body = model.children(loop.id).filter(isBodyStatement);
   let iters = 0;
 
   if (loop.eClass === 'ForLoopActionUsage') {
+    // `for x in coll { … }` (SysML v2 §7.17.6): one iteration per element of the collection.
+    const coll = strAttr(loop, 'collection');
+    if (coll !== undefined) {
+      const varName = strAttr(loop, 'loopVar') ?? 'i';
+      const items = evalSequence(coll, store, scope) ?? evalStr(coll, store, scope);
+      const list = Array.isArray(items) ? items : items !== undefined && items !== null && typeof items !== 'object' ? [items] : undefined;
+      if (list === undefined) return { iterations: 0, unread: `${label}: the collection \`${coll}\` did not evaluate to a list, so the loop was not run` };
+      for (const item of list) {
+        if (iters >= cap) break;
+        store.set(varName, item);
+        runLoopBody(loop, body, store, scope);
+        iters++;
+      }
+      return { iterations: iters };
+    }
     const varName = strAttr(loop, 'variable') ?? strAttr(loop, 'var') ?? 'i';
     const from = asNumber(evalStr(strAttr(loop, 'from') ?? '0', store, scope)) ?? 0;
     const to = asNumber(evalStr(strAttr(loop, 'to') ?? '', store, scope));
     const stepBy = asNumber(evalStr(strAttr(loop, 'step') ?? '1', store, scope)) ?? 1;
-    if (to === undefined || stepBy === 0) return 0;
+    if (to === undefined || stepBy === 0) return { iterations: 0, unread: `${label}: a for loop with no collection and no readable bounds, so it was not run` };
     for (
       let v = from;
       (stepBy > 0 ? v <= to : v >= to) && iters < cap;
@@ -531,18 +605,39 @@ function runLoop(
       runLoopBody(loop, body, store, scope);
       iters++;
     }
-    return iters;
+    return { iterations: iters };
   }
 
-  // WhileLoopActionUsage
-  const guard = strAttr(loop, 'guard') ?? strAttr(loop, 'while') ?? strAttr(loop, 'condition');
+  const until = strAttr(loop, 'until');
+  const kind = until !== undefined ? 'until' : strAttr(loop, 'loopKind');
+  const guard = until ?? strAttr(loop, 'guard') ?? strAttr(loop, 'while') ?? strAttr(loop, 'condition');
+  const capped = (n: number) => ({ iterations: n, unread: `${label}: the loop was still running at the step budget (${cap}), so where it ends was not reached` });
+  if (guard === undefined) {
+    // `loop { … }` with no `until`, or a while with no condition: nothing ends it but the step budget.
+    return { iterations: 0, unread: `${label}: a loop with no condition ends only at the step budget, so it was not run` };
+  }
+  if (kind === 'until') {
+    // `until c` (§7.17.6): the body runs, then the loop ends once c holds.
+    while (iters < cap) {
+      runLoopBody(loop, body, store, scope);
+      iters++;
+      const done = evalStr(guard, store, scope);
+      if (done === true) break;
+      if (done !== false) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
+      if (iters >= cap) return capped(iters);
+    }
+    return { iterations: iters };
+  }
+  // while c
   while (iters < cap) {
-    const cond = guard !== undefined ? evalStr(guard, store, scope) : false;
-    if (cond !== true) break;
+    const cond = evalStr(guard, store, scope);
+    if (cond === false) break;
+    if (cond !== true) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
     runLoopBody(loop, body, store, scope);
     iters++;
+    if (iters >= cap) return capped(iters);
   }
-  return iters;
+  return { iterations: iters };
 }
 
 /** Execute one pass of a loop body: inline `attrs.body`, then child statements. */
