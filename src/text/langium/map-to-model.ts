@@ -3007,7 +3007,25 @@ class Mapper {
     return el;
   }
 
+  /** Whether this file's first `->` transition was reported. */
+  private arrowSaid = false;
+
   private mapTransition(node: Transition, ownerId: ElementId | null): void {
+    if (node.arrow && !this.arrowSaid) {
+      // One finding a file: the form is read, and Save writes the standard one.
+      this.arrowSaid = true;
+      const code = 'mapper/transition-arrow';
+      this.diagnostics.push({
+        message: `\`transition ${node.source ?? ''} -> ${node.target ?? ''}\` is this tool's own notation, read as \`transition first ${node.source ?? ''} … then ${node.target ?? ''}\`; another SysML v2 tool may refuse it (§8.2.2.18.3).`,
+        ...posOf(node),
+        severity: 'info',
+        source: 'mapper',
+        code,
+        found: '->',
+        hint: renderHint(code, { found: '->' }),
+        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+      });
+    }
     let trigger: string | undefined;
     let guard: string | undefined;
     let effect: string | undefined;

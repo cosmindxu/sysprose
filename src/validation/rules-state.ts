@@ -80,8 +80,8 @@ export const acceptPayloadUnresolved: ValidationRule = {
     for (const tr of model.ofKind('TransitionUsage')) {
       if (!userEl(tr)) continue;
       const parts: [string, unknown][] = [
-        // A bare `accept name` declares the payload/event name (legal), so the trigger is read only when typed
-        // (`accept x : T`); the `via` port is always a reference.
+        // The trigger is read here only when typed (`accept x : T`); a bare `accept T` names its type too (§7.17.8) and
+        // is `trigger-not-declared`'s. The `via` port is always a reference.
         ['payload type', typeof tr.attrs.payloadName === 'string' ? tr.attrs.trigger : undefined],
         ['via port', tr.attrs.via],
       ];

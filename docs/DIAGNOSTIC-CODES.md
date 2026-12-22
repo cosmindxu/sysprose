@@ -189,6 +189,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A definition is written with a user-defined keyword and no reserved one (`#situation def Failure;`, SysML 7.27.4, BNF ExtendedDefinition). That is a plain Definition, which this tool has no metaclass for. A usage written so (`#situation batteryLow;`, `#k :>> L = 3;`) is read as the keyword-less feature it would be without the tag.
 - **Hint given:** The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).
 
+### `mapper/transition-arrow`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A transition is written `transition a -> b;`, a notation of this tool that the SysML v2 grammar (§8.2.2.18.3) does not have. It is read as `transition first a then b;`, which is what Save writes. Reported once a file.
+- **Hint given:** Write `transition first a then b;`, with any `accept`, `if` and `do` between the two.
+
 ### `mapper/end-detail-unread`
 
 - **Severity:** warning
@@ -490,6 +497,27 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Source:** validation
 - **Fires when:** An attribute is typed by a name nothing loaded has (`attribute r : Gone;`). The type may live in a package the tool was not given, so the name is kept as text and the file loads, but no check reads the attribute's type. A part, port or item typed so is an error instead.
 - **Hint given:** Correct the name, import or declare the type, or load the package that has it.
+
+### `validation/trigger-not-declared`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An accept written with a single name (`accept Go then b;`) names nothing loaded. SysML v2 §7.17.8 reads the name as the type of what is accepted; the walks take it as an event of that name.
+- **Hint given:** Declare what is accepted (`item def Go;`), or correct the name.
+
+### `validation/value-name-unresolved`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A feature value reads a name nothing in scope or in the library has (`attribute e : Real = nosuch + 1;`), so the value is not determined. Names inside a function call are not judged, nor any value where a supertype or an import is unresolved.
+- **Hint given:** Correct the name, or declare or import the feature the value reads.
+
+### `validation/feature-not-accessible`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A connector end or a subsetting names a feature of a definition where nothing is one (`connect V::a to b;`, `part c :> V::a;`). It is read as one feature every V shares; SysML names it through a usage (`v.a`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).
+- **Hint given:** Name the feature through the usage that has it: `connect v.a to b;`.
 
 ### `validation/import-visibility`
 
@@ -1538,4 +1566,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*206 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*210 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

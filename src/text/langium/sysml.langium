@@ -217,7 +217,7 @@ TransitionStmt infers Transition:
     (name=Name (specializations+=Specialization)? 'first' | specializations+=Specialization 'first' | ('first')?)
     source=QualifiedName
     (clauses+=TransitionClause)*
-    ('then' | '->') target=QualifiedName
+    ('then' | arrow?='->') target=QualifiedName
     (clauses+=TransitionClause)*
     (body=Body | ';')?;
 

@@ -25,7 +25,7 @@ export interface ParseDiagnostic {
   message: string;
   line: number;
   column: number;
-  severity: 'error' | 'warning';
+  severity: 'error' | 'warning' | 'info';
 
   /* ── Agent Diagnostics Contract ── */
 

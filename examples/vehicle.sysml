@@ -46,10 +46,10 @@ package VehicleModel {
         state off;
         state idling;
         state moving;
-        transition off -> idling;
-        transition idling -> moving;
-        transition moving -> idling;
-        transition idling -> off;
+        transition first off then idling;
+        transition first idling then moving;
+        transition first moving then idling;
+        transition first idling then off;
     }
 
     requirement def MassRequirement {

@@ -153,6 +153,13 @@ const CODES = [
   },
 
   {
+    code: 'mapper/transition-arrow',
+    source: 'mapper',
+    severity: 'info',
+    when: 'A transition is written `transition a -> b;`, a notation of this tool that the SysML v2 grammar (§8.2.2.18.3) does not have. It is read as `transition first a then b;`, which is what Save writes. Reported once a file.',
+    hint: 'Write `transition first a then b;`, with any `accept`, `if` and `do` between the two.',
+  },
+  {
     code: 'mapper/end-detail-unread',
     source: 'mapper',
     severity: 'warning',
@@ -529,6 +536,27 @@ const CODES = [
     severity: 'info',
     when: 'An attribute is typed by a name nothing loaded has (`attribute r : Gone;`). The type may live in a package the tool was not given, so the name is kept as text and the file loads, but no check reads the attribute\'s type. A part, port or item typed so is an error instead.',
     hint: 'Correct the name, import or declare the type, or load the package that has it.',
+  },
+  {
+    code: 'validation/trigger-not-declared',
+    source: 'validation',
+    severity: 'info',
+    when: 'An accept written with a single name (`accept Go then b;`) names nothing loaded. SysML v2 §7.17.8 reads the name as the type of what is accepted; the walks take it as an event of that name.',
+    hint: 'Declare what is accepted (`item def Go;`), or correct the name.',
+  },
+  {
+    code: 'validation/value-name-unresolved',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A feature value reads a name nothing in scope or in the library has (`attribute e : Real = nosuch + 1;`), so the value is not determined. Names inside a function call are not judged, nor any value where a supertype or an import is unresolved.',
+    hint: 'Correct the name, or declare or import the feature the value reads.',
+  },
+  {
+    code: 'validation/feature-not-accessible',
+    source: 'validation',
+    severity: 'info',
+    when: 'A connector end or a subsetting names a feature of a definition where nothing is one (`connect V::a to b;`, `part c :> V::a;`). It is read as one feature every V shares; SysML names it through a usage (`v.a`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).',
+    hint: 'Name the feature through the usage that has it: `connect v.a to b;`.',
   },
   {
     code: 'validation/import-visibility',

@@ -113,11 +113,11 @@ package UAVSurveillanceSystem {
         state manual;
         state autonomous;
         state failsafe;
-        transition standby -> manual;
-        transition manual -> autonomous;
-        transition autonomous -> manual;
-        transition autonomous -> failsafe;
-        transition failsafe -> standby;
+        transition first standby then manual;
+        transition first manual then autonomous;
+        transition first autonomous then manual;
+        transition first autonomous then failsafe;
+        transition first failsafe then standby;
     }
 
     requirement def EnduranceRequirement {

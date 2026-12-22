@@ -259,8 +259,9 @@ describe('§7.18.2 state definitions', () => {
   it('Operating: `do send new ReadySignal() to Controller;` is refused (state-form-unread, names `do send`); the entry assign is read; run and walk refuse over the unresolvable stateCode', async () => {
     const r = await run(EX.Operating, 'Spec::Operating');
     const d = r.l.report.diagnostics;
-    expect(d.map((x: any) => x.code)).toEqual(['mapper/state-form-unread']);
-    expect(d[0].message).toMatch(/`do send …`/);
+    // `StateCodes::Operating` is declared nowhere here, as in the spec's example, and the value reading it says so.
+    expect(d.map((x: any) => x.code)).toEqual(['validation/value-name-unresolved', 'mapper/state-form-unread']);
+    expect(d[1].message).toMatch(/`do send …`/);
     const m = r.l.model;
     expect(m.all().filter((e: any) => e.eClass === 'ActionUsage' && e.attrs.stateSubaction === 'do')).toEqual([]);
     expect(m.all().filter((e: any) => e.eClass === 'AssignmentActionUsage' && !e.attrs.isLibrary)).toHaveLength(1);

@@ -561,7 +561,7 @@ describe('clause (c), environment: a trigger nobody may send', () => {
     // PATH and the profile text both contain `verification/`, so the check is
     // on the payload, not on a substring of the transcript.)
     const j = await cli(['reach', root(file), '--json']);
-    expect((JSON.parse(j.stdout) as { reach: ReachReport }).reach.diagnostics).toEqual([]);
+    expect((JSON.parse(j.stdout.slice(j.stdout.search(/^\{/m), j.stdout.lastIndexOf('}') + 1)) as { reach: ReachReport }).reach.diagnostics).toEqual([]);
   }, 60_000);
 });
 

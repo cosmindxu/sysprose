@@ -2269,16 +2269,19 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **An attribute typed by nothing loaded** (`attribute r : Gone;`) was silent by a pinned decision; `value-type-not-found`
       (info) says it. The file still loads clean of errors.
 
-- [ ] **A trigger naming nothing.** `accept Nonexistent then b;` draws no finding, where `accept x : Missing` draws
-      `accept-payload-unresolved` (state machines).
-- [ ] **An end or a subsetting of a feature that is not accessible.** `connect V::a to b;` and `part c :> V::a;`, `V` a
-      definition the owner does not specialise, load clean (KerML validateConnectorTypeFeaturing and the featuring rule of
-      subsetting, cited from OpenSysML; clauses to be confirmed). Interfaces, block diagrams.
-- [ ] **A value reading an unknown name.** `attribute e : Real = nosuch + 1;` draws no finding (a constraint doing so does).
-- [ ] **About 30 files OpenSysML refuses and Sysprose loads without a word** (`referee-opensysml.ts`, "and Sysprose
-      nothing"), not yet judged one by one: notation it takes beyond the grammar (a transition with no `first`, `derive`
-      statements, two multiplicities), units and functions used without an import inside expressions, and
-      a re-selected fixed variant that `sysprose variability` reports and `sysml-check` does not.
+- [x] **A trigger naming nothing:** `trigger-not-declared` (info; §7.17.8: a single name is the type of what is accepted).
+- [x] **An end or a subsetting of a feature of a definition nothing around is:** `feature-not-accessible` (info: it is read
+      as one feature every such thing shares, the form `refine` is written with).
+- [x] **A value reading an unknown name:** `value-name-unresolved` (warning). Not read: names inside a function call.
+- [x] **`transition a -> b;`**, this tool's notation: `mapper/transition-arrow` (info, once a file; Save writes the standard
+      form). `nonunique` over an implicit library general (`part p : T[2..*] nonunique`) and a multiplicity after the type are
+      legal by the spec's own notation tables: OpenSysML's errors there are not followed.
+- [ ] **Notation beyond the grammar, still unsaid:** `done finished;` (a named done node) and `entry state off;` in a state;
+      in requirements, `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
+- [ ] **Ends of an `allocate` named by `::` through a usage** (`allocate fn::supply to s::t;`), which should be `fn.supply`.
+- [ ] **`send Go via p;`:** the payload is an expression, so a definition there is no value (`send new Go()`).
+- [ ] **A re-selected fixed variant** is reported by `sysprose variability`, not by `sysml-check`.
+- [ ] **`refine` through a usage's path** (`bind battery.outputVoltage = …`), so its models can be written as SysML names them.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings

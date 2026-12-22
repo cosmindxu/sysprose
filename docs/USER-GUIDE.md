@@ -240,7 +240,7 @@ action def FlyMission {
 state def FlightModes {
     state standby;
     state manual;
-    transition standby -> manual;
+    transition first standby then manual;
 }
 ```
 
@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (80 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (80 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (83 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (83 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5482,6 +5482,15 @@ any of these at the language level:
 - **`value-type-not-found`.** `attribute r : Gone;` where nothing loaded is named
   `Gone`: the name is kept as text and no check reads the attribute's type. A
   part, port or item typed so is an error (`unresolved-type-ref`). An info.
+- **`trigger-not-declared`.** `accept Go then b;` where nothing loaded is named
+  `Go`: a single name is the type of what is accepted (§7.17.8). The walks take
+  it as an event of that name. An info.
+- **`value-name-unresolved`.** `attribute e : ScalarValues::Real = nosuch + 1;`:
+  the value reads a name nothing in scope has, so it is not determined. Names
+  inside a function call are not judged. A warning.
+- **`feature-not-accessible`.** `connect V::a to b;` or `part c :> V::a;` where
+  nothing is a `V`: read as one feature every `V` shares, where SysML names it
+  through a usage (`v.a`). `refine` is written with this form. An info.
 - **`import-visibility`.** `import P::*;` with no `private`, `protected` or
   `public`, which §7.5.3 requires; it is read as `private`. An info.
 - **`nonunique-over-unique`.** A `nonunique` feature that subsets or redefines a
@@ -6037,7 +6046,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:671-688`, `1526-1556` (the two rules that ask),
+`src/validation/rules.ts:674-691`, `1529-1559` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

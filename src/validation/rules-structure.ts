@@ -46,10 +46,11 @@ import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-co
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
+import { namesReadIn } from '../semantics/relations';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, generalizationsOf, isEnumeratedValue, redefinedClosure } from '../semantics/inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
 import type { Diagnostic, ValidationRule } from './types';
 
@@ -2045,6 +2046,150 @@ export const valueTypeNotFound: ValidationRule = {
         message: `${qualifiedLabel(model, el)} is typed by \`${type}\`, which names nothing loaded: the name is kept as text and no check reads the attribute's type.`,
         elementId: el.id,
       });
+    }
+    return out;
+  },
+};
+
+/**
+ * `trigger-not-declared` — SysML v2 §7.17.8: an accept written with a single name (`accept Go then b;`) names the
+ * DEFINITION of what it accepts, not an event. A name nothing loaded has leaves the payload without a type; the walks
+ * still take it as an event of that name, so it is said. A typed payload (`accept x : T`) is judged by
+ * `accept-payload-unresolved`. Info.
+ */
+export const triggerNotDeclared: ValidationRule = {
+  id: 'trigger-not-declared',
+  description: 'An accept names a type nothing loaded has.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      let name: unknown;
+      if (el.eClass === 'TransitionUsage') name = typeof el.attrs.payloadName === 'string' ? undefined : el.attrs.trigger;
+      else if (el.eClass === 'AcceptActionUsage' && el.attrs.actionKind === 'accept') {
+        name = model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') || typeof el.attrs.typeRef === 'string' ? undefined : statementSubject(el);
+      }
+      if (typeof name !== 'string' || !/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(name.trim())) continue;
+      if (resolveFullName(model, name.trim(), el.id) !== undefined || findLibraryType(model, name.trim()) !== undefined) continue;
+      out.push({
+        id: `trigger-not-declared#${out.length}`,
+        ruleId: 'trigger-not-declared',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} accepts \`${name.trim()}\`, which names nothing loaded: an accept's single name is the type of what it accepts (SysML v2 §7.17.8). The walks take it as an event of that name.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `value-name-unresolved` — a feature value reads a name nothing in scope or in the library has (`attribute e : Real =
+ * nosuch + 1;`). KerML §8.2.3.5: a feature reference in an expression is resolved in the feature's scope. Only the first
+ * step of each path is judged (a later one is `unresolved-value-chain`'s), and nothing where a supertype is unresolved,
+ * which could have declared the name. Warning.
+ */
+export const valueNameUnresolved: ValidationRule = {
+  id: 'value-name-unresolved',
+  description: 'A feature value reads a name that resolves to nothing.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    const holed = (id: ElementId | null): boolean => {
+      for (let cur = id; cur !== null; cur = model.get(cur)?.ownerId ?? null) {
+        const e = model.get(cur);
+        if (e === undefined) return false;
+        for (const x of [e, ...generalizationsOf(model, e.id)]) {
+          if (x.attrs.isLibrary !== true && (x.attrs.typeRef !== undefined || x.attrs.specializes !== undefined || x.attrs.redefines !== undefined || x.attrs.references !== undefined)) return true;
+        }
+        for (const c of model.children(cur)) {
+          if ((c.eClass === 'NamespaceImport' || c.eClass === 'MembershipImport') && (c.target ?? []).length === 0) return true;
+        }
+      }
+      return false;
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !isKindOf(el.eClass, 'Usage') || typeof el.attrs.value !== 'string') continue;
+      let names: string[];
+      try {
+        names = namesReadIn(parseExpr(el.attrs.value));
+      } catch {
+        continue; // a list `(a, b)` or another form this expression reader does not take: its own rules judge it
+      }
+      for (const path of new Set(names)) {
+        const head = path.split('.')[0]!.trim();
+        const plain = head.replace(/'/g, '');
+        if (plain === '' || resolveFullName(model, head, el.id) !== undefined || findLibraryType(model, plain) !== undefined) continue;
+        if (head.includes('::')) {
+          // `engine::e4` where `engine` is redefined here with variants of its own; a word an enumeration lacks is
+          // `enum-value-not-member`'s.
+          if (resolveQualifiedNameFull(model, plain) !== undefined || resolveFullName(model, head, el.ownerId, { current: true }) !== undefined) continue;
+          if (resolveFullName(model, head.slice(0, head.lastIndexOf('::')), el.id)?.eClass === 'EnumerationDefinition') continue;
+        }
+        if (holed(el.id)) continue;
+        out.push({
+          id: `value-name-unresolved#${out.length}`,
+          ruleId: 'value-name-unresolved',
+          severity: 'warning',
+          message: `The value \`${el.attrs.value}\` of ${qualifiedLabel(model, el)} reads \`${head}\`, which names nothing in scope, so the value is not determined.`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `feature-not-accessible` — a connector end or a subsetting names a feature of a definition its own context is not: the
+ * `a` of `connect V::a to b;` or `part c :> V::a;` written where nothing is a `V`. A feature has values only in the things
+ * its owner types, so the path has to say which `V` (`v.a`) (KerML validateConnectorTypeFeaturing,
+ * validateSubsettingFeaturingTypes). Judged only for a feature a definition owns, named without a chain; a variant or an
+ * enumerated value is named by its definition legally (§7.6.7, §7.8), and a reference subsetting (`exhibit
+ * VehicleStates::operating`, §7.18.4) is not read here. Info: this tool reads the feature as one quantity that every `V`
+ * shares, which its contract refinement is written with (`bind BatteryPack::outputVoltage = Load::supplyVoltage;`).
+ */
+export const featureNotAccessible: ValidationRule = {
+  id: 'feature-not-accessible',
+  description: 'A connector end or subsetting names a feature of a definition its context is not.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const withheld = (featureId: ElementId | undefined, from: ElementId | null): ElementRecord | undefined => {
+      const f = featureId === undefined ? undefined : model.get(featureId);
+      if (!f || !isUserElement(f) || f.attrs.implicit === true || f.attrs.isVariant === true || !isKindOf(f.eClass, 'Usage')) return undefined;
+      const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+      if (!owner || !isKindOf(owner.eClass, 'Definition') || isEnumeratedValue(f, owner)) return undefined;
+      for (let cur = from; cur !== null; cur = model.get(cur)?.ownerId ?? null) {
+        if (cur === owner.id || generalizationsOf(model, cur).some((g) => g.id === owner.id)) return undefined;
+      }
+      return f;
+    };
+    const say = (el: ElementRecord, where: string, f: ElementRecord): void => {
+      const owner = model.get(f.ownerId!)!;
+      out.push({
+        id: `feature-not-accessible#${out.length}`,
+        ruleId: 'feature-not-accessible',
+        severity: 'info',
+        message: `${where} ${effectiveQualifiedName(model, f.id)}, a feature of the definition ${owner.declaredName ?? qualifiedLabel(model, owner)}, where nothing is one; it is read as one feature every ${owner.declaredName ?? 'such thing'} shares. SysML names it through a usage (\`x.${effectiveNameOf(model, f) ?? 'f'}\`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).`,
+        elementId: el.id,
+      });
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el) || el.attrs.implicit === true) continue;
+      if (['ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage'].includes(el.eClass)) {
+        for (const [id, chain] of [[el.source?.[0], el.attrs.sourceChain], [el.target?.[0], el.attrs.targetChain]] as const) {
+          const f = chain === undefined ? withheld(id, el.ownerId) : undefined;
+          if (f) say(el, `${qualifiedLabel(model, el)} connects`, f);
+        }
+      } else if (el.eClass === 'Subsetting' && el.attrs.chain === undefined) {
+        const src = model.get(el.source?.[0] ?? '');
+        const f = src && isUserElement(src) ? withheld(el.target?.[0], src.ownerId) : undefined;
+        if (f) say(src!, `${qualifiedLabel(model, src!)} subsets`, f);
+      }
     }
     return out;
   },

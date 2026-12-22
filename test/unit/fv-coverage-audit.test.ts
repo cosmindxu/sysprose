@@ -457,9 +457,9 @@ describe('semantic review, second part (2026-12-21): names, enumerations, ends, 
 
   it('`:>`, a chain and a qualified name bind the feature that redefines the inherited one, and Save keeps it (§7.6.2)', async () => {
     const { m, codes, losses } = await load(`package P { part def Cyl; part def E { part cyl : Cyl[2..*]; }
-      part def F :> E { part redefines cyl[4]; part first1 :> cyl[1]; } part e : F; part c1 :> e.cyl[1]; part c2 :> F::cyl[1]; }`);
+      part def F :> E { part redefines cyl[4]; part first1 :> cyl[1]; } part e : F; part c1 :> e.cyl[1]; part c2 :> F::cyl[1]; }`); // c2 says F::cyl where nothing is an F
     for (const q of ['P::F::first1', 'P::c1', 'P::c2']) expect(m.qualifiedName(to(m, q, 'Subsetting').ownerId!)).toBe('P::F');
-    expect(codes).toEqual([]);
+    expect(codes).toEqual(['validation/feature-not-accessible']);
     expect(losses).toEqual([]);
   });
 
@@ -576,5 +576,33 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
     const src = (up: string) => `package P { part def T; part def A { part q : T[*]${up}; } part def B :> A { part :>> q[*] nonunique; } }`;
     expect((await load(src(''))).said).toEqual(['warning validation/nonunique-over-unique']);
     expect((await load(src(' nonunique'))).said).toEqual([]);
+  });
+
+  it('an accept of a name nothing has is said, in a state and in an action (§7.17.8)', async () => {
+    const sm = (d: string) => `package P { ${d} state def M { entry; then a; state a; accept Go then b; state b; } action def A { accept Go; } }`;
+    expect((await load(sm(''))).said).toEqual(['info validation/trigger-not-declared', 'info validation/trigger-not-declared']);
+    expect((await load(sm('item def Go;'))).said).toEqual([]);
+  });
+
+  it('a value reading an unknown name is reported; a unit, a library function and an inherited name are not', async () => {
+    const v = (x: string) => load(`package P { private import SI::*; part def B { attribute k : ScalarValues::Real = 1.0; } part def V :> B { attribute e : ScalarValues::Real = ${x}; } }`);
+    expect((await v('nosuch + 1')).said).toEqual(['warning validation/value-name-unresolved']);
+    expect((await v('k + 1')).said).toEqual([]);
+    expect((await v('min(k, 2.0)')).said).toEqual([]);
+  });
+
+  it('a feature named by a definition nothing around is, is said; through a usage or inside a subtype it is not', async () => {
+    const w = (x: string) => load(`package P { part def E; part def V { part a : E; } part def W { part v : V; part b : E; ${x} } part def V2 :> V { part b : E; connect a to b; part c :> V::a; } }`);
+    expect((await w('connect V::a to b;')).said).toEqual(['info validation/feature-not-accessible']);
+    expect((await w('part c :> V::a;')).said).toEqual(['info validation/feature-not-accessible']);
+    expect((await w('connect v.a to b; part c :> v.a;')).said).toEqual([]);
+  });
+
+  it('the `->` transition is said to be this tool\'s notation, once a file, and Save writes the standard form', async () => {
+    const src = (a: string, b: string) => `package P { state def M { entry; then x; state x; state y; ${a} ${b} } }`;
+    const arrow = await load(src('transition x -> y;', 'transition y -> x;'));
+    expect(arrow.said).toEqual(['info mapper/transition-arrow']);
+    expect(serializeModel(arrow.m)).toContain('transition first x then y;');
+    expect((await load(src('transition first x then y;', 'transition first y then x;'))).said).toEqual([]);
   });
 });

@@ -2830,8 +2830,13 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                 "value": "then"
               },
               {
-                "$type": "Keyword",
-                "value": "->"
+                "$type": "Assignment",
+                "feature": "arrow",
+                "operator": "?=",
+                "terminal": {
+                  "$type": "Keyword",
+                  "value": "->"
+                }
               }
             ]
           },

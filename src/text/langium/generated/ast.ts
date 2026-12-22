@@ -1219,6 +1219,7 @@ export function isTrace(item: unknown): item is Trace {
 export interface Transition extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Transition';
+    arrow: boolean;
     body?: Body;
     clauses: Array<TransitionClause>;
     name?: Name;
@@ -2027,6 +2028,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                 return {
                     name: Transition,
                     properties: [
+                        { name: 'arrow', defaultValue: false },
                         { name: 'body' },
                         { name: 'clauses', defaultValue: [] },
                         { name: 'name' },

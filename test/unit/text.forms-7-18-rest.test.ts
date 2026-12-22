@@ -32,7 +32,7 @@ describe('exhibit A::B :> C;', () => {
   });
   it('a name beside it is still a named exhibit state (no chain, no reference subsetting)', async () => {
     const a = await load('package S { state def V { state a; } part p { exhibit state x :> V::a; } }');
-    expect(a.report.diagnostics).toEqual([]);
+    expect(codes(a.report)).toEqual(['validation/feature-not-accessible']); // `p` is no V
     const x = a.model.all().find((e: any) => e.declaredName === 'x');
     expect(a.model.children(x.id).map((c: any) => c.eClass)).toEqual(['Subsetting']);
   });

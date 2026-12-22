@@ -394,7 +394,8 @@ describe('the checks registry', () => {
       expect(words.slice(0, 4)).toEqual(['npm', 'run', 'sysprose', '--']);
       const args = [words[4], file, ...words.slice(6), '--json'];
       const { code, stdout } = await cli(args);
-      return { code, json: JSON.parse(stdout) as Record<string, unknown> };
+      // Both streams are collected: what is said of the file goes to stderr, before the JSON.
+      return { code, json: JSON.parse(stdout.slice(stdout.search(/^\{/m), stdout.lastIndexOf('}') + 1)) as Record<string, unknown> };
     };
 
     // The terminal's whole-model figures, which a scoped summary carries beside its own.
