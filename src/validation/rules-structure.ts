@@ -434,7 +434,7 @@ const CLIQUE_NODE_BUDGET = 500_000;
  * lower bounds add up inside the superset: the sum must not exceed the
  * superset's upper bound. (`wheels [4]` with `front [3]` and `rear [3]` disjoint
  * from each other would need six.) Only bounds written as literals are read; a
- * superset with no stated multiplicity gives no finding.
+ * superset that writes none is held to what it redefines, or to its implicit `[1..1]` (§7.6.3).
  *
  * Through variants (§7.6.1 variation, §8.4.2.3: exactly one variant of a variation
  * point is chosen): features that sit in different variants of one variation point are
@@ -473,6 +473,7 @@ export const disjointSumExceeds: ValidationRule = {
       }
     }
     if (disjoint.size === 0) return out;
+    const rangeMemo: EffectiveRangeMemo = new Map();
     const subsetters = new Map<ElementId, ElementId[]>();
     for (const rel of model.all()) {
       if (rel.eClass !== 'Subsetting' || rel.attrs.isLibrary === true) continue;
@@ -485,14 +486,15 @@ export const disjointSumExceeds: ValidationRule = {
     }
     for (const [supId, subs] of subsetters) {
       const sup = model.get(supId);
-      const hi = sup ? statedRange(sup) : undefined;
+      const hi = sup ? heldRange(model, sup, rangeMemo)?.range : undefined;
       if (!sup || !hi || hi.hi === Infinity || subs.length < 2) continue;
       const lowers = new Map<ElementId, number>();
       for (const s of subs) {
         const r = model.get(s) ? statedRange(model.get(s)!) : undefined;
         if (r && r.lo <= r.hi) lowers.set(s, r.lo);
       }
-      const cand = subs.filter((s) => lowers.has(s));
+      // One that may be empty takes no part: a subset too many by itself is `multiplicity-conformance`'s finding.
+      const cand = subs.filter((s) => (lowers.get(s) ?? 0) > 0);
       const guards = new Map<ElementId, ElementRecord[]>(cand.map((s) => [s, variantGuard(model, model.require(s))]));
       const supGuard = variantGuard(model, sup);
       const compat = (c: ElementId, s: ElementId): boolean => !!disjoint.get(c)?.has(s) && guardsCompatible(guards.get(c)!, guards.get(s)!) && guardsCompatible(supGuard, guards.get(s)!);

@@ -1,6 +1,6 @@
 """Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
 
-  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features] > test/fixtures/verification/rules-oracle.json
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds] > test/fixtures/verification/rules-oracle.json
 
 Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
 redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
@@ -17,6 +17,10 @@ definition has two ends unless it is abstract (§7.13.2).
 names are distinct unless redefined (§7.6.2), a feature redefines only what its owner inherits, a value list fits its
 feature (§7.6.3), an enumerated value is one of its type's (§7.8.2), a guard is Boolean (§7.18.3), and a definition
 specialises one of its own line of kinds (§8.3).
+
+`kinds` draws what a variation, a connector, an enumeration, a definition, an assignment and a disjoint set may be: a
+variant has its variation's kind and type (§7.6.7, §8.4.2.3), a connector is typed by its own kind (§7.13.2, §7.14.2),
+disjoint subsets fit their superset together (§7.6.1), and a constant is not assigned (§8.3.6).
 """
 import json,random,sys
 random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 3); N=int(sys.argv[2]) if len(sys.argv)>2 else 300; INF=10**9; out=[]
@@ -94,7 +98,44 @@ def features():
         if not line(x,y) and not line(y,x): want.add(f'specialization-kind-incompatible G::X{i}')
     if random.random()<0.5: t.append('part def Y { part u : U; } part def Y1 :> Y::u;'); want.add('specialization-target-kind G::Y1')
     return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
-SETS={'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),
+def kinds():
+    t=['part def A; part def B :> A; part def C; attribute def AT; port def PD; item def IT;']; want=set(); coin=lambda p=0.5:random.random()<p
+    for j in range(2):                                    # a variation usage, its type and its variants
+        base,kind=random.choice(['A','C']),'part'; b=[]
+        for i in range(2):
+            k,ty=random.choice([('part','A'),('part','B'),('part','C'),('attribute','AT'),('port','PD'),('item','IT')])
+            b.append(f'variant {k} w{i} : {ty};')
+            if k not in('part','item'): want.add(f'variation-variant-kind G::V{j}::v::w{i}')
+            if not(ty==base or (ty,base)==('B','A')): want.add(f'variation-variant-not-specializing G::V{j}::v::w{i}')
+        ab=coin(0.3); t.append(f'part def V{j} {{ {"abstract " if ab else ""}variation part v : {base} {{ '+' '.join(b)+' } }')
+        if ab: want.add(f'variation-abstract-keyword G::V{j}::v')
+    vb=coin(); t.append(f'variation part def VD {{ variant part a : A; }} part def VU {{ variation part u : {"VD" if vb else "A"} {{ variant part b : {"VD" if vb else "A"}; }} }}')
+    if vb: want.add('variation-usage-typed-by-variation G::VU::u')
+    ty=dict(connection='connection def KC { end part a : A; end part b : A; }',interface='interface def KI { end port a : PD; end port b : PD; }',part='')
+    t+=[x for x in ty.values() if x]; k=random.choice(['connection','interface']); d=random.choice(['KC','KI','C'])
+    t.append(f'part def J {{ {"part x : A; part y : A;" if k=="connection" and d!="KI" else "port x : PD; port y : PD;"} {k} l : {d} connect x to y; }}')
+    if d=='C' or (k=='interface' and d=='KC'): want.add('connector-typing-kind G::J::l')
+    h=mult(); h=None if h and h[0]>h[1] else h; hi=eff(h)[1]; lows=[random.randint(0,2) for _ in range(3)]; pairs=[q for q in((0,1),(0,2),(1,2)) if coin(0.6)]
+    t.append(f'part def Z {{ part f : A{mt(h)}; '+' '.join(f'part s{i} : A [{lo}..{max(lo,1)}] :> f;' for i,lo in enumerate(lows))+' '+' '.join(f'disjoint s{i} from s{j};' for i,j in pairs)+' }')
+    want|={f'multiplicity-conformance G::Z::s{i}' for i,lo in enumerate(lows) if max(lo,1)>hi}     # one that is too many by itself
+    if any(sum(lows[i] for i in q)>hi and min(lows[i] for i in q)>0 for q in pairs) or (len(pairs)==3 and sum(lows)>hi and sum(lo>0 for lo in lows)>1): want.add('disjoint-sum-exceeds G::Z')     # reported on one of the subsets
+    nu,nv,how=coin(),coin(),random.choice([':>',':>>']); t.append(f'part def N0 {{ part a : A [0..4]{" nonunique" if nu else ""}; }} part def N1 :> N0 {{ part b : A [0..4]{" nonunique" if nv else ""} {how} a; }}')
+    if nv and not nu: want.add('nonunique-over-unique G::N1::b')
+    vals=[random.randint(1,3) for _ in range(3)]; nn=coin(0.4); t.append(f'part def R {{ attribute r : ScalarValues::Integer [3]{" nonunique" if nn else ""} = ({", ".join(map(str,vals))}); }}')
+    if len(set(vals))<3 and not nn: want.add('unique-value-repeated G::R::r')
+    m=random.choice(['enum z;','attribute z;','part z : A;']); t.append(f'enum def E {{ enum a; {m} }}')
+    if not m.startswith('enum'): want.add('enumeration-members G::E::z'); want|={'referential-features G::E::z'} if m.startswith('part') else set()   # an enumeration definition is an attribute definition
+    q=random.choice(['','abstract ','in ','derived ','ref ']); mm=random.choice(['',' [2]']); t.append(f'{q}part def DP{mm};')
+    if q not in('','abstract ') or mm: want.add('definition-usage-prefix G::DP')
+    o,k,r=random.choice(['attribute','port','part']),random.choice(['part','item','attribute']),coin(0.4); t.append(f'{o} def RF {{ {"ref " if r else ""}{k} g : {dict(part="A",item="IT",attribute="AT")[k]}; }}')
+    if o!='part' and k!='attribute' and not r: want.add('referential-features G::RF::g')
+    c=random.choice(['','constant ','readonly ']); t.append(f'state def Q {{ {c}attribute n : ScalarValues::Integer = 1; entry; then p; state p {{ entry assign n := 2; }} }}')
+    if c: want.add('assignment-to-constant G::Q::p::«ActionUsage»::n')
+    e=random.choice(['part','attribute']); t.append(f'part def SU {{ action a1; {e if e=="attribute" else "action"} a2; succession sc first a1 then a2; }}')
+    if e=='attribute': want.add('succession-non-occurrence G::SU::sc')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),
+      'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),
       'features':(features,['inherited-name-conflict','redefinition-not-inherited','value-multiplicity-mismatch','enum-value-not-member','guard-not-boolean','specialization-kind-incompatible','specialization-target-kind'])}
 if len(sys.argv)>3:
     draw,rules=SETS[sys.argv[3]]; json.dump({'rules':rules,'cases':[draw() for _ in range(N)]},sys.stdout); sys.exit()
