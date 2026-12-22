@@ -16,15 +16,15 @@ of the air vehicle, scoped to it, above the definition that produces it
 serializer's normalised form of the source).
 <strong><a href="https://cosmindxu.github.io/sysprose/">Try it in your browser →</a></strong></em></p>
 
-### ▶ Demo: your models in your own Google Drive
+### Demo: edit a functional diagram and save it to Google Drive
 
-[![Watch the demo: a functional chain, focus, shoot, store, saved to Google Drive](docs/images/google-drive-demo.png)](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)
+[![Edit a functional diagram and save it to Google Drive: play the tutorial](docs/images/google-drive-demo.png)](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)
 
-**[Watch the 74-second demo →](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)** An OMG example model is
-opened from Google Drive, its functional chain extended, and saved. Another tool renames a function
-in the same file; Sysprose notices before overwriting anything, and shows the change. *(Silent.
-Filmed in the real app with a demo account; Google's side is simulated. Google Drive is optional
-and appears where a deployment [turns it on](#deploy).)*
+**[Watch the tutorial (72 seconds, silent)](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)**. It opens an OMG example from Drive, adds a
+function to its diagram and saves it. A colleague then changes the same file with OpenSysML, a
+separate SysML v2 tool, and the video shows what Sysprose does on the next save. It was filmed in
+the development version with a demo account, and Google's side is simulated. Google Drive is
+optional and appears only where a deployment [turns it on](#deploy).
 
 > **AI-agent focus.** Two things make the tool agent-friendly: models are developed as *textual
 > definitions* an agent can write and diff like code, and the whole app is exercised through the
