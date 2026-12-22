@@ -177,6 +177,7 @@ function implicitlyOne(model: Model, el: ElementRecord): boolean {
   if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
   const owner = model.get(el.ownerId);
   if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
+  if (isKindOf(owner.eClass, 'MetadataUsage') || isKindOf(owner.eClass, 'MetadataDefinition')) return false; // a body's features are the metadata definition's (§7.27.2)
   if (el.attrs.specializes !== undefined || el.attrs.redefines !== undefined || el.attrs.references !== undefined) return false; // one that did not resolve
   return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
 }
@@ -778,7 +779,7 @@ export const enumValueNotMember: ValidationRule = {
       if (hit) {
         if (!isLiteral(model, hit)) continue;
         const owner = hit.ownerId !== null ? model.get(hit.ownerId) : undefined;
-        if (owner?.eClass === 'EnumerationDefinition' && owner.id !== enumId && !literalsOf(model, enumId).has(effectiveNameOf(model, hit) ?? '')) {
+        if (owner?.eClass === 'EnumerationDefinition' && owner.id !== enumId && !generalsOfEnum.some((g) => g.id === owner.id)) {
           mk(`${qualifiedLabel(model, hit)}, a literal of ${owner.declaredName ?? 'another enumeration'}`);
         }
         continue;
@@ -1027,7 +1028,10 @@ export const valueMultiplicityMismatch: ValidationRule = {
     const memo: EffectiveRangeMemo = new Map();
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const range = effectiveRange(model, el, memo);
+      const held = heldRange(model, el, memo);
+      // `(1.0, 2.0, 3.0) [m]` is one vector quantity: `[` takes the numbers and the unit and gives one value.
+      if (held?.implicit === true && typeof el.attrs.unit === 'string') continue;
+      const range = held?.range;
       const vc = valueCount(model, el, memo);
       if (!range || !vc || range.lo > range.hi) continue;
       const bound = el.attrs.defaultValue !== true && el.attrs.initialValue !== true;
@@ -1043,7 +1047,7 @@ export const valueMultiplicityMismatch: ValidationRule = {
         id: `value-multiplicity-mismatch#${n++}`,
         ruleId: 'value-multiplicity-mismatch',
         severity: 'warning',
-        message: `${featureLabel(model, el)} ${declared ? `declares multiplicity ${show(range)}` : `inherits the effective multiplicity ${show(range)} from what it redefines`} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
+        message: `${featureLabel(model, el)} ${declared ? `declares multiplicity ${show(range)}` : held!.implicit ? `writes no multiplicity, so it has ${show(range)} (§7.6.3),` : `inherits the effective multiplicity ${show(range)} from what it redefines`} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
         elementId: el.id,
       });
     }
@@ -1747,8 +1751,10 @@ export const inheritedNameConflict: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
+    // `attribute :>> w;` goes by the name it redefines, and is inherited under it.
+    const nameHeld = (f: ElementRecord): string | undefined => f.declaredName ?? effectiveNameOf(model, f);
     const named = (f: ElementRecord): boolean =>
-      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && f.declaredName !== undefined;
+      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && nameHeld(f) !== undefined;
     for (const el of model.all()) {
       if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.isVariation === true) continue;
       if (!isKindOf(el.eClass, 'Definition') && !isKindOf(el.eClass, 'Usage')) continue;
@@ -1765,7 +1771,7 @@ export const inheritedNameConflict: ValidationRule = {
       for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);
       const live = [...inherited.values()].filter((f) => !redefined.has(f.id));
       const byName = new Map<string, ElementRecord[]>();
-      for (const f of live) byName.set(f.declaredName!, [...(byName.get(f.declaredName!) ?? []), f]);
+      for (const f of live) byName.set(nameHeld(f)!, [...(byName.get(nameHeld(f)!) ?? []), f]);
       const related = (a: ElementRecord, b: ElementRecord): boolean => {
         if (a.ownerId === null || b.ownerId === null) return false;
         if (a.ownerId === b.ownerId) return true;

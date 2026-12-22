@@ -823,8 +823,8 @@ describe('refine over a part the system may do without (§7.6.3)', () => {
 });
 
 describe('well-formedness rules against findings worked out from the declarations (scripts/gen-rules-oracle.py)', () => {
-  it('each of the eleven rules finds what it should, where it should, and nothing else', async () => {
-    const { rules, cases } = JSON.parse(readFileSync('test/fixtures/verification/rules-oracle.json', 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
+  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
+    const { rules, cases } = JSON.parse(readFileSync(`test/fixtures/verification/${set}.json`, 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
     const met = new Set<string>();
     for (const c of cases) {
       const model = (await loadModelText(c.text)).model!;
@@ -842,6 +842,19 @@ describe('well-formedness rules against findings worked out from the declaration
     // Owned by a package, a usage has no such default.
     expect(await said('part f : D; part g : D [2] :> f;', 'multiplicity-conformance')).toEqual([]);
     expect(await said('part def H { part u : D; part v : D [3..4]; bind u = v; }', 'binding-conformance')).toHaveLength(1);
+  });
+
+  it('a value list, an enumerated value and a guard are held to what the declarations say', async () => {
+    const said = async (body: string, rule: string) => RULES_BY_ID.get(rule)!.run((await loadModelText(`package G { ${body} }`)).model!).map((d) => d.message);
+    expect(await said('part def H { attribute v : ScalarValues::Real = (1.0, 2.0); }', 'value-multiplicity-mismatch')).toHaveLength(1);
+    // One vector quantity, and a metadata body's feature, which is its definition's.
+    expect(await said('part def H { attribute v : ISQ::CartesianPosition3dVector = (1.0, 2.0, 3.0) [SI::m]; }', 'value-multiplicity-mismatch')).toEqual([]);
+    expect(await said('metadata def K { attribute k : ScalarValues::Real [1..*]; } part def H { @K { k = (1.0, 2.0); } }', 'value-multiplicity-mismatch')).toEqual([]);
+    // A literal of another enumeration is not one of this one's because the two share a name.
+    expect(await said('enum def E { enum g; } enum def F { enum g; } part def H { attribute e : E = F::g; }', 'enum-value-not-member')).toHaveLength(1);
+    const guard = (g: string) => said(`state def S { attribute n : ScalarValues::Integer = 1; attribute b : ScalarValues::Boolean = true; attribute u; entry; then p; state p; state q; transition first p if ${g} then q; }`, 'guard-not-boolean');
+    for (const g of ['n', 'n + 1', 'b and n', 'not n']) expect(await guard(g), g).toHaveLength(1);
+    for (const g of ['b', 'n > 0', 'not b', 'u']) expect(await guard(g), g).toEqual([]); // u is untyped: not known
   });
 
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {

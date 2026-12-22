@@ -2320,7 +2320,9 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       substate always took: what the composite's led to was called unreachable, and its absence passed. A run repeated for
       ever is withheld where a dwell of a state it never leaves comes due. Checked over clocks: `gen-behaviour-oracle.py … timed`.
 - [x] **The implicit `[1..1]`** (§7.6.3) was not read by `multiplicity-conformance` and `binding-conformance`: `part f : D;`
-      redefined as `[0]`, or bound to a `[3..4]`, went unremarked. Eleven rules are checked by `scripts/gen-rules-oracle.py`.
+      redefined as `[0]`, or bound to a `[3..4]`, went unremarked. Twenty-three rules are checked by `scripts/gen-rules-oracle.py`.
+- [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
+      shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
 - [ ] **`allocation a allocate b to c;`** is refused with an error; `allocate b to c;` is read.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.

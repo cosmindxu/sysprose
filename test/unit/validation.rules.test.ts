@@ -1234,7 +1234,7 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     // A chain names the feature it ends at, in both declaration orders, and a name bound to a chain is followed.
     expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute ys : Real [3] = q.p.values; }', R)).toHaveLength(1);
     expect(await run('part def X { part q : E; attribute ys : Real [3] = q.p.values; } part def E { part p : F; } part def F { attribute values : Real [2] = (1.0, 2.0); }', R)).toHaveLength(1);
-    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real [2] = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
     // A chain through a part that itself has several values has an undecided count, so it gives no finding either way.
     expect(await run('part def F { attribute values : Real [1] = 1.0; } part def X { part p : F [2]; attribute ys : Real [2] = p.values; attribute zs : Real [1] = p.values; }', R)).toEqual([]);
     // A name of a defaulted feature reads its multiplicity first: the default can be overridden.
