@@ -12695,5 +12695,2315 @@
     "pEver": false
    }
   ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 2 then a2; transition first a1 accept after 3 then a0; transition first a2 accept after 1 then a1; } state rb { entry; then b0; state b0; state b1; transition first b0 accept after 1 then b1; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=after-until, p=state a2, q=state a1, r=state a0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state a1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state b0, q=state a0, r=state a1",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state b0, q=state b1, r=state a0",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state b0, q=state b0, r=state b1",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state a1, q=state a0, r=state a2",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state a2, s=state b1, q=state b0",
+    "pattern": "response",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept E1 then a1; transition first a1 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 3 then b1; transition first b1 accept after 3 then b0; transition first b1 accept after 2 then b2; transition first b2 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=existence, scope=after-until, p=state a1, q=state a1, r=state b2",
+    "pattern": "existence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b0, s=state b0, q=state b0, r=state a1",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=globally, p=state b0, s=state b1",
+    "pattern": "response",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b1, s=state b2, q=state b0, r=state a0",
+    "pattern": "response",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after-until, p=state a1, q=state a0, r=state b0",
+    "pattern": "existence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 2 then a1; transition first a2 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b1 accept after 2 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a1, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state a2",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state b2",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b0, q=state b0, r=state b2",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state b1",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=precedence, scope=after-until, p=state b0, s=state a1, q=state b1, r=state a0",
+    "pattern": "precedence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 3 then a2; transition first a0 accept after 2 then a1; transition first a2 accept after 1 then a1; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 1 then b2; transition first b0 accept after 3 then b1; transition first b2 accept after 1 then b0; transition first b2 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b0, q=state b2, r=state a2",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after, p=state b2, q=state a2",
+    "pattern": "existence",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a0, s=state a1, q=state b2, r=state b1",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a1, r=state a2",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a2, r=state a0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a1, r=state b0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state a1, q=state a2, r=state b0",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 3 then a2; transition first a0 accept after 1 then a1; transition first a2 accept after 1 then a1; transition first a2 accept after 2 then a1; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 2 then b1; transition first b0 accept after 1 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=precedence, scope=after, p=state a1, s=state a0, q=state a2",
+    "pattern": "precedence",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b0, q=state a1, r=state a0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state a2, s=state b2, q=state b0, r=state a1",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state b1, q=state b0, r=state b2",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state a0, q=state a1, r=state b0",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a0, s=state b1, r=state b2",
+    "pattern": "response",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 2 then a1; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b2 accept after 1 then b0; transition first b2 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state b2",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state b0, s=state b2, q=state a2, r=state a1",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state b2",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state b2, q=state b1, r=state b0",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state b2, r=state b1",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state b2, r=state b0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 1 then a2; transition first a1 accept after 3 then a2; transition first a2 accept after 2 then a1; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 1 then b1; transition first b1 accept after 1 then b2; transition first b2 accept after 3 then b1; } } }",
+  "props": [
+   {
+    "spec": "pattern=response, scope=after-until, p=state a1, s=state a0, q=state b2, r=state a2",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a1, s=state b0, r=state a1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state b2, s=state a1, q=state a2, r=state a0",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a2, r=state b2",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b0, s=state a1, q=state b2, r=state a0",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=before, p=state a1, s=state b2, r=state a2",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a1 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; transition first b0 accept after 1 then b1; transition first b1 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=absence, scope=globally, p=state b1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b1, q=state b1, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state a1, q=state b1, r=state b0",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b1, q=state a0, r=state b0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a1, r=state a0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state b0, q=state a0, r=state a1",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state b1, s=state a0, r=state a1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 1 then a2; transition first a1 accept after 3 then a0; transition first a1 accept after 2 then a2; transition first a2 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; transition first b0 accept after 3 then b1; transition first b1 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after, p=state b1, q=state b0",
+    "pattern": "absence",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state a0, q=state a0, r=state a0",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state a1, q=state b1",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=after, p=state a1, s=state a2, q=state b0",
+    "pattern": "precedence",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2;  } state rb { entry; then b0; state b0; state b1; transition first b1 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state a1, q=state a2, r=state b0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=precedence, scope=globally, p=state a2, s=state a0",
+    "pattern": "precedence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a2, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state a2, q=state a0, r=state b0",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after, p=state a2, q=state a0",
+    "pattern": "existence",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state a0, q=state b1, r=state a1",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state b1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=precedence, scope=before, p=state b1, s=state b0, r=state a1",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1;  } state rb { entry; then b0; state b0; state b1; transition first b1 accept after 2 then b0; transition first b1 accept after 1 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b0, q=state b1, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state a1, q=state b0, r=state b1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state b0, q=state a1",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state a0",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=after, p=state a1, s=state a0, q=state b0",
+    "pattern": "precedence",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state b0, q=state a0",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=globally, p=state b1",
+    "pattern": "existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 1 then a1; } state rb { entry; then b0; state b0; state b1; state b2; transition first b1 accept after 1 then b2; transition first b2 accept F1 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=before, p=state a1, r=state b1",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state a1, q=state a0, r=state b0",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state a0, q=state a1",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a0, r=state b0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b0, q=state b1, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state b0, q=state b1, r=state a1",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state b1, r=state a0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state b1, q=state b2, r=state a0",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 1 then a2; transition first a1 accept after 3 then a2; transition first a2 accept after 2 then a1; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 2 then b2; transition first b1 accept after 1 then b0; transition first b1 accept after 3 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=before, p=state b0, r=state a1",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=after-until, p=state a0, s=state b1, q=state a0, r=state b1",
+    "pattern": "precedence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=before, p=state b2, r=state a1",
+    "pattern": "absence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state b1, s=state a1, q=state a0",
+    "pattern": "response",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state b0, q=state a2",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a2, r=state b0",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a0, s=state b2, q=state a2, r=state b1",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a1 accept after 2 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b2 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=cover, scope=globally, p=state b2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=after, p=state a1, q=state b0",
+    "pattern": "absence",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a1, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state b2",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=after, p=state b0, q=state b1",
+    "pattern": "existence",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b1, q=state a0, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state a0, s=state a1, q=state b2",
+    "pattern": "response",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=before, p=state a1, r=state a0",
+    "pattern": "absence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 1 then a1; transition first a1 accept after 2 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept F1 then b1; transition first b2 accept F1 then b0; transition first b2 accept after 3 then b1; } } }",
+  "props": [
+   {
+    "spec": "pattern=absence, scope=after, p=state a1, q=state b2",
+    "pattern": "absence",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state b1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=before, p=state b0, s=state a0, r=state b0",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state a1",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state b0, r=state b2",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 1 then a1; transition first a1 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1;  } } }",
+  "props": [
+   {
+    "spec": "pattern=existence, scope=between, p=state b1, q=state b0, r=state a0",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state a1",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=before, p=state b1, s=state a0, r=state b0",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state b1, s=state a1, q=state b0, r=state a0",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state a0, q=state b1, r=state a1",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b0, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state a1, q=state b0",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a0, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=globally, p=state b0, s=state a0",
+    "pattern": "precedence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 3 then a1; transition first a1 accept after 2 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept F1 then b1; transition first b0 accept F1 then b2; transition first b1 accept after 2 then b0; transition first b1 accept after 2 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=existence, scope=globally, p=state a0",
+    "pattern": "existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state b2, s=state a1, q=state b0, r=state b1",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state a0, q=state b2, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state b1",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=globally, p=state a1, s=state b2",
+    "pattern": "response",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a1 accept after 1 then a0; transition first a1 accept after 2 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 2 then b1; transition first b1 accept after 1 then b2; transition first b2 accept after 3 then b1; } } }",
+  "props": [
+   {
+    "spec": "pattern=precedence, scope=after-until, p=state a1, s=state a0, q=state b2, r=state b1",
+    "pattern": "precedence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state b2, q=state a0",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after, p=state b2, q=state a1",
+    "pattern": "existence",
+    "scope": "after",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after-until, p=state b0, q=state b1, r=state b2",
+    "pattern": "existence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state b2, q=state a1, r=state b0",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=globally, p=state b0, s=state b1",
+    "pattern": "response",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a1, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b1, s=state a1, q=state b1, r=state a0",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept E1 then a1; transition first a1 accept E1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 1 then b1; transition first b1 accept after 3 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=after, p=state b0, s=state a0, q=state a1",
+    "pattern": "precedence",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=after-until, p=state b1, q=state b0, r=state b0",
+    "pattern": "existence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state b1, s=state b0, q=state a1, r=state a0",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=globally, p=state b1",
+    "pattern": "existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b1",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state b0, s=state b2, r=state b1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a1, s=state b0, r=state b2",
+    "pattern": "response",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state b2, r=state b0",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 2 then a1; transition first a1 accept after 1 then a0; transition first a1 accept E1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept F1 then b2; transition first b0 accept after 1 then b2; transition first b1 accept after 2 then b2; } } }",
+  "props": [
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state b2, q=state b0, r=state a1",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a0, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state a0, q=state a0, r=state b0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state a1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state a0, q=state b2, r=state b1",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=globally, p=state b2, s=state b1",
+    "pattern": "precedence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a2 accept after 3 then a0; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 1 then b1; transition first b0 accept F1 then b1; transition first b1 accept after 2 then b0; transition first b1 accept after 1 then b2; transition first b2 accept F1 then b0; transition first b2 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=precedence, scope=before, p=state a2, s=state b1, r=state a0",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=globally, p=state b0, s=state b2",
+    "pattern": "precedence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a0, s=state a2, r=state a1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state a1, q=state a2, r=state b2",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state a2",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state a1, q=state b0, r=state b2",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 2 then a1; transition first a1 accept after 3 then a0; transition first a1 accept after 1 then a2; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 3 then b1; transition first b2 accept F1 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=existence, scope=globally, p=state b1",
+    "pattern": "existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state a0",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a1, s=state a2, q=state b2, r=state b1",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b2, s=state b0, q=state a0, r=state a1",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=globally, p=state b0, s=state b2",
+    "pattern": "precedence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a0, s=state a0, r=state b0",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 1 then a1; transition first a2 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; transition first b1 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b0, q=state b1, r=state a0",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a0, r=state a0",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b0, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a2, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 2 then a1; transition first a0 accept after 3 then a1; transition first a1 accept after 2 then a0; } state rb { entry; then b0; state b0; state b1; transition first b0 accept after 2 then b1; transition first b0 accept after 1 then b1; transition first b1 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=universality, scope=between, p=state a0, q=state a1, r=state a0",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state b1, s=state b0, q=state a0",
+    "pattern": "response",
+    "scope": "after",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state a1, q=state b0, r=state a0",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state a1, q=state b0, r=state b1",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a1, s=state b0, q=state b1, r=state a0",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=before, p=state b1, s=state a0, r=state b0",
+    "pattern": "precedence",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=between, p=state a0, q=state b1, r=state b0",
+    "pattern": "universality",
+    "scope": "between",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a0 accept after 1 then a1; transition first a1 accept after 2 then a2; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b1 accept after 3 then b2; transition first b2 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=cover, scope=globally, p=state a2",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a0, r=state b2",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b1, s=state a1, q=state a0, r=state a2",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=before, p=state a1, r=state b2",
+    "pattern": "universality",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state b0, s=state b1, q=state a2",
+    "pattern": "response",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b1, q=state a1, r=state b0",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=existence, scope=before, p=state a2, r=state b0",
+    "pattern": "existence",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a2 accept after 1 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept after 2 then b1; transition first b0 accept after 1 then b1; transition first b1 accept after 3 then b2; transition first b2 accept after 2 then b1; transition first b2 accept after 2 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b2",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=globally, p=state a2",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b1, q=state b0, r=state a2",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a1, s=state a0, q=state b2, r=state b1",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b2, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after-until, p=state b0, q=state a2, r=state a2",
+    "pattern": "universality",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state a1, q=state a0, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state a0, q=state a1, r=state b2",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=globally, p=state a2",
+    "pattern": "universality",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 2 then a1; transition first a1 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; transition first b1 accept after 1 then b0; transition first b1 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=absence, scope=globally, p=state a1",
+    "pattern": "absence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state a1, q=state b1, r=state a0",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=between, p=state a0, q=state b0, r=state b1",
+    "pattern": "absence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after, p=state a0, q=state b0",
+    "pattern": "absence",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=globally, p=state b0, s=state a1",
+    "pattern": "response",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state a0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a2 accept after 1 then a0; transition first a2 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; transition first b0 accept after 1 then b1; transition first b1 accept after 3 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=before, p=state a0, r=state b1",
+    "pattern": "absence",
+    "scope": "before",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a0, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b0, s=state a1, q=state b1, r=state a0",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=between, p=state b0, s=state a2, q=state b0, r=state a0",
+    "pattern": "response",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=absence, scope=after-until, p=state b1, q=state a0, r=state a1",
+    "pattern": "absence",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state b0, q=state a0",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state b1, s=state a0, r=state a2",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=universality, scope=after, p=state a2, q=state b0",
+    "pattern": "universality",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; transition first a0 accept after 2 then a1; transition first a0 accept after 1 then a1; transition first a1 accept after 3 then a0; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept F1 then b1; transition first b1 accept after 1 then b0; transition first b2 accept F1 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=precedence, scope=between, p=state a0, s=state a1, q=state b0, r=state b2",
+    "pattern": "precedence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state b0, s=state b1, q=state a1, r=state b2",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state b0, s=state b1, q=state a0, r=state b2",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state b0",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after, p=state a0, s=state b2, q=state b1",
+    "pattern": "response",
+    "scope": "after",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=cover, scope=globally, p=state b0",
+    "pattern": "cover",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=recovery, scope=globally, p=state a1",
+    "pattern": "recovery",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b0, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   }
+  ]
+ },
+ {
+  "text": "package G { item def E1; item def F1; state def M parallel { state ra { entry; then a0; state a0; state a1; state a2; transition first a2 accept after 1 then a1; } state rb { entry; then b0; state b0; state b1; state b2; transition first b0 accept F1 then b1; transition first b2 accept after 1 then b0; transition first b2 accept F1 then b0; } } }",
+  "props": [
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state a2, n=2",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state a1, s=state a0, r=state b1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a0, s=state a1, q=state b1, r=state b2",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state b1, s=state b2, r=state a1",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=bounded-existence, scope=globally, p=state b1, n=1",
+    "pattern": "bounded-existence",
+    "scope": "globally",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=globally, p=state b2",
+    "pattern": "existence",
+    "scope": "globally",
+    "truth": false,
+    "opens": true,
+    "pEver": false
+   },
+   {
+    "spec": "pattern=response, scope=before, p=state b0, s=state a2, r=state a0",
+    "pattern": "response",
+    "scope": "before",
+    "truth": true,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=response, scope=after-until, p=state a0, s=state a2, q=state b1, r=state b0",
+    "pattern": "response",
+    "scope": "after-until",
+    "truth": false,
+    "opens": true,
+    "pEver": true
+   },
+   {
+    "spec": "pattern=existence, scope=between, p=state b1, q=state b0, r=state a1",
+    "pattern": "existence",
+    "scope": "between",
+    "truth": true,
+    "opens": false,
+    "pEver": true
+   }
+  ]
  }
 ]

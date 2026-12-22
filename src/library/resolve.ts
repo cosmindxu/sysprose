@@ -270,6 +270,30 @@ interface PendingBinding {
 }
 
 /**
+ * Bind each `alias Torque for ISQ::TorqueValue;` the parse left by name: it resolves within the file, and the library is
+ * only here. What the parse then typed by `Torque` it typed by the alias itself, there being nothing behind it, and every
+ * such typing was reported as typed by no type; those are moved to what the alias stands for.
+ */
+function resolveLibraryAliases(model: Model): void {
+  const found: { alias: ElementRecord; target: ElementId }[] = [];
+  for (const el of model.ofKind('Membership')) {
+    if (el.attrs.isLibrary === true || typeof el.attrs.aliasFor !== 'string') continue;
+    const target = resolveDeclaredTypeName(model, el.attrs.aliasFor, el.ownerId, el.id);
+    if (target && target.id !== el.id) found.push({ alias: el, target: target.id });
+  }
+  if (found.length === 0) return;
+  model.transaction(() => {
+    for (const { alias, target } of found) {
+      model.update(alias.id, { target: [target] });
+      clearAttr(model, alias.id, 'aliasFor');
+      for (const rel of [...model.relationshipsTo(alias.id)]) {
+        if (rel.id !== alias.id) model.update(rel.id, { target: (rel.target ?? []).map((t) => (t === alias.id ? target : t)) });
+      }
+    }
+  });
+}
+
+/**
  * Resolve every unresolved textual type reference on NON-library elements —
  * the element's own namespaces first (KerML §8.2.3.5.4), then the bundled
  * standard library, then a root-anchored qualified name — materialising a
@@ -289,6 +313,7 @@ interface PendingBinding {
 export function resolveTypeReferences(model: Model): number {
   let resolved = 0;
   resolveImportTargets(model);
+  resolveLibraryAliases(model);
 
   for (;;) {
     // Phase 1 — decide, without mutating.

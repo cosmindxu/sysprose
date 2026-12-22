@@ -823,12 +823,12 @@ describe('refine over a part the system may do without (§7.6.3)', () => {
 });
 
 describe('well-formedness rules against findings worked out from the declarations (scripts/gen-rules-oracle.py)', () => {
-  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
+  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds', 'rules-oracle-links'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
     const { rules, cases } = JSON.parse(readFileSync(`test/fixtures/verification/${set}.json`, 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
     const met = new Set<string>();
     for (const c of cases) {
       const model = (await loadModelText(c.text)).model!;
-      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z)::.*/, '$1')));
+      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info' || r === 'trigger-not-declared').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z)::.*/, '$1')));
       expect([...new Set(found)].sort(), c.text).toEqual(c.want);
       for (const w of c.want) met.add(w.split(' ')[0]!);
     }
@@ -855,6 +855,17 @@ describe('well-formedness rules against findings worked out from the declaration
     const guard = (g: string) => said(`state def S { attribute n : ScalarValues::Integer = 1; attribute b : ScalarValues::Boolean = true; attribute u; entry; then p; state p; state q; transition first p if ${g} then q; }`, 'guard-not-boolean');
     for (const g of ['n', 'n + 1', 'b and n', 'not n']) expect(await guard(g), g).toHaveLength(1);
     for (const g of ['b', 'n > 0', 'not b', 'u']) expect(await guard(g), g).toEqual([]); // u is untyped: not known
+  });
+
+  it('an alias of a library type types what it is written on, as the type itself does', async () => {
+    const { model, report } = await loadModelText('package G { alias Torque for ISQ::TorqueValue; action def A { in t : Torque; } package U { public import G::*; action def B { out u : Torque; } } }');
+    expect(report.diagnostics.filter((d) => d.severity === 'error' || String(d.code).startsWith('ref/'))).toEqual([]);
+    for (const name of ['t', 'u']) {
+      const f = model!.all().find((e) => e.declaredName === name && e.attrs.isLibrary !== true)!;
+      const types = model!.relationshipsFrom(f.id).filter((r) => r.eClass === 'FeatureTyping').map((r) => model!.get(r.target![0]!)!.declaredName);
+      expect(types, name).toEqual(['TorqueValue']);
+    }
+    expect(serializeUserModelSignals(model!).text).toContain('alias Torque for');
   });
 
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {

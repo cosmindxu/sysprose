@@ -1,6 +1,6 @@
 """Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
 
-  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds] > test/fixtures/verification/rules-oracle.json
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links] > test/fixtures/verification/rules-oracle.json
 
 Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
 redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
@@ -21,6 +21,8 @@ specialises one of its own line of kinds (§8.3).
 `kinds` draws what a variation, a connector, an enumeration, a definition, an assignment and a disjoint set may be: a
 variant has its variation's kind and type (§7.6.7, §8.4.2.3), a connector is typed by its own kind (§7.13.2, §7.14.2),
 disjoint subsets fit their superset together (§7.6.1), and a constant is not assigned (§8.3.6).
+
+`links` draws flow definitions and the flows they type (§7.16.2), message ends (§7.16.3) and accepted payloads (§7.17.8).
 """
 import json,random,sys
 random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 3); N=int(sys.argv[2]) if len(sys.argv)>2 else 300; INF=10**9; out=[]
@@ -134,7 +136,26 @@ def kinds():
     e=random.choice(['part','attribute']); t.append(f'part def SU {{ action a1; {e if e=="attribute" else "action"} a2; succession sc first a1 then a2; }}')
     if e=='attribute': want.add('succession-non-occurrence G::SU::sc')
     return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
-SETS={'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),
+def links():
+    t=['item def M; item def M1 :> M; item def Z; part def A { out item o : M; in item i : M; } part def B :> A; part def C { out item o : M; in item i : M; attribute q : ScalarValues::Real; }']; want=set(); coin=lambda p=0.5:random.random()<p
+    sp=lambda a,b:a==b or (a,b) in(('B','A'),('M1','M')); near=lambda a,b:sp(a,b) or sp(b,a)
+    k=random.randint(0,3); ab=coin(0.4); t.append(f'{"abstract " if ab else ""}flow def F0 {{ '+' '.join(f'end part e{i} : A;' for i in range(k))+' }')
+    if k>2 or (k<2 and not ab): want.add('flow-definition-conformance G::F0')
+    for j in range(2):
+        ea,eb=random.choice('ABC'),random.choice('ABC'); pay=random.choice([None,'M','M1','Z']); a,b=random.choice('ABC'),random.choice('ABC'); car=random.choice([None,'M','M1','Z'])
+        t.append(f'flow def D{j} {{ '+(f'ref item :>> payload : {pay}; ' if pay else '')+f'end part s : {ea}; end part r : {eb}; }} part def S{j} {{ part x : {a}; part y : {b}; flow f : D{j} {f"of {car} " if car else ""}from x.o to y.i; }}')
+        if not sp(a,ea) or not sp(b,eb) or (pay and (not near(pay,'M') or (car and not near(car,pay)))): want.add(f'flow-definition-conformance G::S{j}::f')
+    q=coin(); t.append(f'part def S9 {{ part x : A; part y : C; message m of M from x.o to y.{"q" if q else "i"}; }}')
+    if q: want.add('message-non-occurrence G::S9::m')
+    known,named,port=coin(),coin(),random.choice([None,'p','nop']); ty='M' if known else 'Ghost'
+    t.append(f'port def PD {{ in item g : M; }} state def T {{ port p : PD; entry; then a; state a; state b; transition t1 first a accept {"n : " if named else ""}{ty}{" via "+port if port else ""} then b; }}')
+    if (named and not known) or port=='nop': want.add('accept-payload-unresolved G::T::t1')
+    if not named and not known: want.add('trigger-not-declared G::T::t1')
+    sib=coin(); t.append('part def Q0 { attribute m : ScalarValues::Real; } part def Q :> Q0 { '+('attribute w : ScalarValues::Real; attribute v :>> w;' if sib else 'attribute v :>> m;')+' }')
+    if sib: want.add('redefinition-own-sibling G::Q::v')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'links':(links,['flow-definition-conformance','message-non-occurrence','accept-payload-unresolved','trigger-not-declared','redefinition-own-sibling']),
+      'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),
       'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),
       'features':(features,['inherited-name-conflict','redefinition-not-inherited','value-multiplicity-mismatch','enum-value-not-member','guard-not-boolean','specialization-kind-incompatible','specialization-target-kind'])}
 if len(sys.argv)>3:

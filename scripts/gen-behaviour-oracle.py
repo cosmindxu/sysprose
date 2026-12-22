@@ -1,6 +1,6 @@
 """Random state machines, each property pattern decided by an LTL model checker written here from the patterns' formulas.
 
-  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet|guarded|atoms|parallel|timed] > test/fixtures/verification/behaviour-oracle.json
+  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet|guarded|atoms|parallel|timed|regions] > test/fixtures/verification/behaviour-oracle.json
 
 The formulas are Dwyer, Avrunin and Corbett's, one for each pattern and scope; `precedence` after Q is asked of the first
 Q. A machine has three to five states, at most one of them composite, competing transitions and completion transitions
@@ -183,9 +183,40 @@ def timed():
     text='package G { '+' '.join(f'item def {e};' for e in evs)+' state def M { entry; then a; '+' '.join(f'state {s};' if s!=comp else f'state {s} {{ entry; then x; state x; state y; '+' '.join(line(*q) for q in inner)+' }' for s in names)+' '+' '.join(line(*q) for q in tr)+' } }'
     holds=lambda s,v:v in(s[0],par(s[0])); st=random.getstate(); A=props_for(*graph(True),None,names+subs,holds,extra=('recovery',)); random.setstate(st); B=props_for(*graph(False),None,names+subs,holds,extra=('recovery',))
     return {'text':text,'props':[x for x,y in zip(A,B) if x==y]}
+def regions():
+    """Two regions with dwells and events of their own, a clock for the state each is in. Dwells due at one instant are taken
+    together and one at a time; a property the two readings answer differently is left out."""
+    R=[]
+    for nm,ev in(('a','E'),('b','F')):
+        names=[f'{nm}{i}' for i in range(random.randint(2,3))]; evs=[ev+'1'] if random.random()<0.4 else []
+        tr=[(x,random.choice(evs) if evs and random.random()<0.35 else random.randint(1,3),random.choice([y for y in names if y!=x])) for x in names for _ in range(random.choice([0,1,1,2]))]; R.append((names,list(dict.fromkeys(tr)),evs))
+    left=lambda r,s,c:[2*e-c for f,e,_ in R[r][1] if f==s and isinstance(e,int)]; run=lambda r,s,c,d:c+d if left(r,s,0) else 0
+    def graph(together):
+        init=(R[0][0][0],0,R[1][0][0],0); succ={}; todo=[init]
+        while todo:
+            q=todo.pop()
+            if q in succ: continue
+            at=((q[0],q[1]),(q[2],q[3])); due=[min(left(r,*at[r]),default=None) for r in(0,1)]; ms=[d for d in due if d is not None]; m=min(ms) if ms else None; nx=set()
+            fire=lambda r,d:[t for f,e,t in R[r][1] if f==at[r][0] and isinstance(e,int) and 2*e-at[r][1]==d]
+            now=[r for r in(0,1) if m is not None and due[r]==m]
+            if len(now)==2 and together: nx|={(t,0,u,0) for t in fire(0,m) for u in fire(1,m)}
+            else:
+                for r in now:
+                    for t in fire(r,m):
+                        o=at[1-r]; oc=(o[0],run(1-r,*o,m)); nx.add((t,0)+oc if r==0 else oc+(t,0))
+            for r in(0,1):
+                for f,e,t in R[r][1]:
+                    if f==at[r][0] and isinstance(e,str):
+                        for d in(range(m+1) if m is not None else [0]): o=at[1-r]; oc=(o[0],run(1-r,*o,d)); nx.add((t,0)+oc if r==0 else oc+(t,0))
+            succ[q]=sorted(nx) or [q]; todo+=succ[q]
+        return init,succ
+    reg=lambda nm,r:f'state {nm} {{ entry; then {R[r][0][0]}; '+' '.join(f'state {x};' for x in R[r][0])+' '+' '.join(f'transition first {f} accept {"after " if isinstance(e,int) else ""}{e} then {t};' for f,e,t in R[r][1])+' }'
+    text='package G { item def E1; item def F1; state def M parallel { '+reg('ra',0)+' '+reg('rb',1)+' } }'
+    pool=R[0][0]+R[1][0]; holds=lambda s,v:v in(s[0],s[2]); st=random.getstate(); A=props_for(*graph(True),None,pool,holds,extra=('recovery',)); random.setstate(st); B=props_for(*graph(False),None,pool,holds,extra=('recovery',))
+    return {'text':text,'props':[x for x,y in zip(A,B) if x==y]}
 KIND=sys.argv[3] if len(sys.argv)>3 else ''; ATOMS=KIND=='atoms'
-if KIND in('guarded','atoms','parallel','timed'):
-    json.dump([{'parallel':parallel,'timed':timed}.get(KIND,guarded)() for _ in range(N)],sys.stdout); sys.exit()
+if KIND in('guarded','atoms','parallel','timed','regions'):
+    json.dump([{'parallel':parallel,'timed':timed,'regions':regions}.get(KIND,guarded)() for _ in range(N)],sys.stdout); sys.exit()
 out=[]
 for k in range(N):
     n=random.randint(3,5); names=['a','b','c','d','e'][:n]; comp=random.choice([None,None]+names[1:]); subs=['x','y'] if comp else []
