@@ -16,6 +16,16 @@ of the air vehicle, scoped to it, above the definition that produces it
 serializer's normalised form of the source).
 <strong><a href="https://cosmindxu.github.io/sysprose/">Try it in your browser →</a></strong></em></p>
 
+### ▶ Demo: your models in your own Google Drive
+
+[![Watch the demo: a functional chain, focus, shoot, store, saved to Google Drive](docs/images/google-drive-demo.png)](docs/media/sysprose-google-drive.mp4)
+
+**[Watch the 74-second demo →](docs/media/sysprose-google-drive.mp4)** An OMG example model is
+opened from Google Drive, its functional chain extended, and saved. Another tool renames a function
+in the same file; Sysprose notices before overwriting anything, and shows the change. *(Silent.
+Filmed in the real app with a demo account; Google's side is simulated. Google Drive is optional
+and appears where a deployment [turns it on](#deploy).)*
+
 > **AI-agent focus.** Two things make the tool agent-friendly: models are developed as *textual
 > definitions* an agent can write and diff like code, and the whole app is exercised through the
 > browser, so an agent can drive and test it end-to-end with a browser-automation harness (see
