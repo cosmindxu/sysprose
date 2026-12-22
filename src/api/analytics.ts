@@ -2057,10 +2057,12 @@ export function signatureCensus(
     const el = model.get(f.id);
     return el !== undefined && isUserElement(model, el);
   }).length;
+  // An end written through a part (`bind battery.v = radio.s`) is that part's implicit copy of the feature: the user's
+  // binding all the same, which {@link isUserElement} leaves out.
   const nonLibraryBindingClasses = bindingEquivalenceClasses(model).filter((cls) =>
     cls.some((id) => {
       const el = model.get(id);
-      return el !== undefined && isUserElement(model, el);
+      return el !== undefined && el.attrs.isLibrary !== true;
     }),
   ).length;
 

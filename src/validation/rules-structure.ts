@@ -2189,7 +2189,7 @@ export const valueNameUnresolved: ValidationRule = {
  * validateSubsettingFeaturingTypes). Judged only for a feature a definition owns, named without a chain; a variant or an
  * enumerated value is named by its definition legally (§7.6.7, §7.8), and a reference subsetting (`exhibit
  * VehicleStates::operating`, §7.18.4) is not read here. Info: this tool reads the feature as one quantity that every `V`
- * shares, which its contract refinement is written with (`bind BatteryPack::outputVoltage = Load::supplyVoltage;`).
+ * shares.
  */
 export const featureNotAccessible: ValidationRule = {
   id: 'feature-not-accessible',

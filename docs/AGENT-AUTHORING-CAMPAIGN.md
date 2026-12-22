@@ -4670,19 +4670,18 @@ of that `G`, and a gate that read the guarantee first called the point
 unreadable and degraded a genuine refutation to `verification/not-evaluable` — a
 code `--allow-inconclusive` does not lower.
 
-**A constraint body and a connector endpoint do not name the same element, and
-the shipped example says so.** `sys.battery.outputVoltage` in a clause resolves
-through the part's TYPE to `BatteryPack::outputVoltage`; `battery.outputVoltage`
-written as a connector end resolves to a usage-scoped implicit copy, which is
-what keeps `connect a.p to b.p` from collapsing into a self-edge on the
-definition. So an equality written the second way joins nothing the contracts
-talk about, and a decomposition wired that way reports its assumptions as
-undischarged rather than proving them — the conservative direction, and a real
-false negative. `examples/uav-power-budget.sysml` binds the definitions' features
-(`bind BatteryPack::outputVoltage = FlightController::supplyVoltage;`) for
-exactly that reason and records it in its own doc comment; it is sound there
-because each definition is instantiated once in that system. Closing the gap in
-general needs a delegation term in γ, which §3.6 does not specify.
+**A constraint body and a connector endpoint name one quantity, whichever way the
+part spells it.** `battery.outputVoltage` written as a connector end resolves to a
+usage-scoped implicit copy, which is what keeps `connect a.p to b.p` from
+collapsing into a self-edge on the definition, while `sys.battery.outputVoltage`
+in a clause reads the feature the part carries. γ reads the ends of a `bind` and
+of an item flow as that carried feature (`carriedEnd`), so
+`examples/uav-power-budget.sysml` wires its parts as SysML names them. Until
+2026-12-22 a flow was not read so: it joined nothing, and a decomposition that
+holds was called not refined. A sub-contract satisfied by a DEFINITION beside
+wiring between its parts is a different matter: it holds of each part, this lane
+reads it of the type alone, and the group is `inconclusive` with the `satisfy` to
+write.
 
 **A derivation chain is a refinement question too, and its orientation is
 measured rather than assumed.** `refine --via derive|refine` reuses the same

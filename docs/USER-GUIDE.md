@@ -5493,7 +5493,7 @@ any of these at the language level:
   so it is not determined. A warning.
 - **`feature-not-accessible`.** `connect V::a to b;` or `part c :> V::a;` where
   nothing is a `V`: read as one feature every `V` shares, where SysML names it
-  through a usage (`v.a`). `refine` is written with this form. An info.
+  through a usage (`v.a`). An info.
 - **`send-payload-is-type`.** `send Go via p;` where `Go` is a definition: the
   payload is an expression that gives a value (§7.17.7), and it is read as
   sending some `Go`. An info.
@@ -5800,7 +5800,7 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 **Source of truth:** `src/ui/store.ts:3608-3790` (`runValidation`,
 `solveParametric`: the four buttons), `2299-2491` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2429-2436` (`feasible`), `src/ui/App.tsx:46-94`
+`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/App.tsx:46-94`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6471,7 +6471,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 (`UNDO_LIMIT`: undo is bounded), `1781-1811` (`RECOMPUTE_DEBOUNCE_MS`: the
 derived surfaces lag), `5516-5639` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2429-2436` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 

@@ -27,17 +27,12 @@ package UAVPowerBudget {
          * quantity" and contributes no equality. `motorCommand` below is exactly
          * that case, kept so the report has one to list.
          *
-         * WHY THE BINDS NAME THE DEFINITIONS. A constraint body reaches a nested
-         * quantity through the TYPE of each part (`sys.battery.outputVoltage`
-         * resolves to `BatteryPack::outputVoltage`), while a connector endpoint
-         * written as `battery.outputVoltage` resolves to a usage-scoped copy
-         * that keeps `connect a.p to b.p` from collapsing into a self-edge. The
-         * two spellings therefore denote different elements, and an equality
-         * over the second would join nothing the contracts talk about. Naming
-         * the definition's feature is what puts γ and the contracts in one
-         * vocabulary, and it is sound HERE because each definition is
-         * instantiated exactly once in this system — a second `DataLink` would
-         * make the bind say more than the model means.
+         * THE WIRING NAMES THE PARTS (`battery.outputVoltage`), as SysML does. A
+         * constraint body reads the same quantity as `sys.battery.outputVoltage`,
+         * and the connection assertion γ reads both as one: the value the part's
+         * own feature carries. Two parts of one type stay two quantities, so a
+         * second `DataLink` would need its own flow, and its own contract by
+         * `satisfy RadioDraw by PowerSystem::radio2`.
          *
          * The values are a design point: 12 + 560 + 35 = 607 W against 720 W
          * available, at 24 V. They are what `verify` and `check` judge; the
@@ -74,9 +69,9 @@ package UAVPowerBudget {
         part propulsion : PropulsionUnit;
         part radio : DataLink;
 
-        bind BatteryPack::outputVoltage = FlightController::supplyVoltage;
-        bind BatteryPack::outputVoltage = PropulsionUnit::supplyVoltage;
-        flow busSupply from BatteryPack::outputVoltage to DataLink::supplyVoltage;
+        bind battery.outputVoltage = flightComputer.supplyVoltage;
+        bind battery.outputVoltage = propulsion.supplyVoltage;
+        flow busSupply from battery.outputVoltage to radio.supplyVoltage;
 
         // A bare connection: the flight computer commands the propulsion unit.
         // It joins two parts and states nothing about a value, so `refine` lists

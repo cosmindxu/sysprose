@@ -4,6 +4,7 @@
  * false finding) and pins what the tool now says about it: a coded finding, a refused walk with its reason, or silence
  * on the legal model.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { parseModel, resolveConnectorFeatureChains, serializeModel } from '@text/index';
 import { loadModelText } from '@text/load';
@@ -17,6 +18,9 @@ import { saveRoundTripLosses } from '../../src/text/save-roundtrip';
 import { checkText } from '../../src/text/check';
 import { variabilityReport } from '@semantics/variability';
 import { connectivityReport } from '../../src/api/analytics';
+import { computeFaultTree } from '@semantics/fault-tree';
+import { checkCompose, checkRefinement } from '@semantics/refinement';
+import { loadZ3 } from '@semantics/smt/z3-bridge';
 import type { Model } from '@core/index';
 
 async function bound(src: string): Promise<Model> {
@@ -669,6 +673,66 @@ describe('the standard send forms (§7.17.7)', () => {
   it('as the effect of a transition it stays refused, with the reason', async () => {
     expect((await load('package P { item def Go; state def M { entry; then a; state a; state b; transition first a accept Go do send new Go() then b; } }')).said).toContain('error mapper/state-form-unread');
   });
+});
+
+describe('refine over parts named as SysML names them (§7.6.6)', () => {
+  const outcome = async (satisfy: string, wire: string, goal = 'z.k1.o >= 1.0 and z.k2.o >= 1.0') => {
+    const m = await bound(`package T { part def Src { attribute v : ScalarValues::Real; } part def Snk { attribute s : ScalarValues::Real; attribute o : ScalarValues::Real; }
+      requirement def SrcC { subject x : Src; require constraint { x.v >= 10.0 } }
+      requirement def SnkC { subject y : Snk; assume constraint { y.s >= 10.0 } require constraint { y.o >= 1.0 } }
+      requirement def SysC { subject z : Sys; require constraint { ${goal} } }
+      part def Sys { part a : Src; part k1 : Snk; part k2 : Snk; ${wire} } ${satisfy} satisfy SysC by Sys; }`);
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error('z3 is not installed');
+    const r = await checkRefinement(m, { backend: z3 });
+    const g = r.groups.find((x) => x.system.qualifiedName === 'T::SysC')!;
+    const f = (await computeFaultTree(m, { backend: z3 })).groups.find((x) => x.top.qualifiedName === 'T::SysC')!;
+    const compose = (await checkCompose(m, { backend: z3 })).rows.map((x) => x.outcome).sort();
+    return { outcome: g.outcome, detail: g.detail, faults: f.outcome, sets: f.cutSets.map((c) => c.order).sort(), faultDetail: f.detail, compose };
+  };
+  const PARTS = 'satisfy SrcC by Sys::a; satisfy SnkC by Sys::k1; satisfy SnkC by Sys::k2;';
+  const TYPES = 'satisfy SrcC by Src; satisfy SnkC by Snk;';
+
+  it('a bind and a flow between parts are the equality the contracts read; a part left unwired is not refined', async () => {
+    const wired = await outcome(PARTS, 'bind a.v = k1.s; bind a.v = k2.s;');
+    expect(wired.outcome).toBe('refined');
+    // Each contract is needed: the source's for both assumptions, each sink's for its own output.
+    expect([wired.faults, wired.sets, wired.compose]).toEqual(['cut-sets', [1, 1, 1], ['discharged', 'discharged']]);
+    expect((await outcome(PARTS, 'flow from a.v to k1.s; flow from a.v to k2.s;')).outcome).toBe('refined');
+    const unwired = await outcome(PARTS, 'flow from a.v to k1.s;');
+    expect([unwired.outcome, unwired.compose]).toEqual(['not-refined', ['discharged', 'open']]);
+  }, 60_000);
+
+  it('a contract stated of the type, with the wiring part by part, is not decided, and says what to write', async () => {
+    const r = await outcome(TYPES, 'bind a.v = k1.s; bind a.v = k2.s;');
+    expect(r.outcome).toBe('inconclusive');
+    expect(r.detail).toMatch(/stated of a type.*satisfy … by Sys::part/);
+    // No fault is injected either: the tree called the top event open with every contract honoured.
+    expect(r.faults).not.toBe('top-event-open');
+    expect(r.faultDetail).toMatch(/stated of a type/);
+    expect(r.compose).toEqual(['undecided']); // it was called open: a `bind` does reach it, at the part
+    // A provider stated of its type is no reason to call the consumer's assumption the environment's.
+    expect((await outcome('satisfy SrcC by Src; satisfy SnkC by Sys::k1; satisfy SnkC by Sys::k2;', 'bind a.v = k1.s; bind a.v = k2.s;')).compose).toEqual(['undecided', 'undecided']);
+  }, 60_000);
+});
+
+describe('refine and fault-tree against answers computed without them', () => {
+  // `scripts/gen-refinement-oracle.py`: each system's obligations put to z3 from the definition of refinement.
+  const cases = JSON.parse(readFileSync('test/fixtures/verification/refinement-oracle.json', 'utf8')) as { text: string; verdict: string; cuts: 'top-open' | [number, number] }[];
+
+  it('agree with the oracle on every case, refined and not, with cut sets of one and of two', async () => {
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error('z3 is not installed');
+    expect(new Set(cases.map((c) => c.verdict))).toEqual(new Set(['refined', 'not-refined']));
+    for (const c of cases) {
+      const m = await bound(c.text);
+      const r = (await checkRefinement(m, { backend: z3 })).groups.find((x) => x.system.qualifiedName === 'G::Top')!;
+      expect(r.outcome, c.text).toBe(c.verdict);
+      const f = (await computeFaultTree(m, { backend: z3 })).groups.find((x) => x.top.qualifiedName === 'G::Top')!;
+      const sets = f.outcome === 'top-event-open' ? 'top-open' : [1, 2].map((n) => f.cutSets.filter((x) => x.order === n).length);
+      expect(sets, c.text).toEqual(c.cuts);
+    }
+  }, 300_000);
 });
 
 describe('found by comparing verdicts with OpenSysML (2026-12-22)', () => {

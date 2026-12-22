@@ -103,7 +103,9 @@ import {
   type Rational,
 } from './exact';
 import { type ExprNode } from './expr';
+import { redefinedClosure } from './inheritance';
 import {
+  carriedEnd,
   obligationsOf,
   reachOf,
   reachedBy,
@@ -959,7 +961,9 @@ function buildGamma(
     if (!el || !isUserModelElement(model, el)) continue;
     flowEdges.add(flow.id);
     if (flow.source === undefined || flow.target === undefined) continue;
-    const built = equalityRow(model, el, flow.target, flow.source, memo);
+    // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
+    // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
+    const built = equalityRow(model, el, carriedEnd(model, flow.target)!, carriedEnd(model, flow.source)!, memo);
     if (!built) continue;
     take(
       {
@@ -1009,7 +1013,7 @@ function buildGamma(
     // the OCRA reading, and a chain is what says so with n−1 equalities.
     let any = false;
     for (let i = 1; i < ends.length; i += 1) {
-      const built = equalityRow(model, el, ends[i], ends[i - 1], memo);
+      const built = equalityRow(model, el, carriedEnd(model, ends[i])!, carriedEnd(model, ends[i - 1])!, memo);
       if (!built) continue;
       any = true;
       take(
@@ -2271,6 +2275,11 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   if (misread.length > 0) {
     return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}. ${census}` };
   }
+  // Nor is one stated of a TYPE a premise about the parts the wiring and the system speak of ({@link typeReadComponents}).
+  const byType = typeReadComponents(model, system, components, prepared.gamma);
+  if (byType.length > 0) {
+    return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${typeReadSentence(byType)}. ${census}` };
+  }
 
   // A COMPONENT WHOSE `A` LOST A CONJUNCT IS NOT A PREMISE. Its `nf` as built
   // is STRONGER than the normal form the file states (`¬a₁` entails
@@ -2562,6 +2571,43 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     code: groupCodeOf(outcome, obligations),
     detail: groupDetail(outcome, obligations, premises.length, census, refused),
   };
+}
+
+/**
+ * The sub-contracts satisfied by a DEFINITION whose features the system contract or the connections read at a part of
+ * it: `satisfy SnkC by Snk;` reads `Snk::s`, while `bind a.v = k1.s;` equates `Sys::k1::s`. The contract holds of k1
+ * too, but this lane asserts it of the type's own symbol alone, so the premises are PARTIAL, as {@link misreadComponents}
+ * says of its case: a counterexample may break the contract at k1, a proof may stand on premises that cannot all hold
+ * there, and a cut set may be one only because k1's contract is missing. Each is named with the reading it leaves out.
+ */
+function typeReadComponents(
+  model: Model,
+  system: EncodedContract | null,
+  components: readonly EncodedContract[],
+  gamma: { encoded: readonly EncodedGamma[] },
+): string[] {
+  const varsOf = (c: EncodedContract) => [...c.assumptions, ...c.guarantees].flatMap((r) => r.row.vars);
+  const elsewhere = [...(system === null ? [] : varsOf(system)), ...gamma.encoded.flatMap((g) => g.row.row.vars)];
+  const out: string[] = [];
+  for (const c of components) {
+    if (c.part === null || !c.part.eClass.endsWith('Definition')) continue;
+    const own = new Set<ElementId>(varsOf(c).map((v) => v.featureId));
+    const at = elsewhere.find((v) => {
+      const f = model.get(v.featureId);
+      return f !== undefined && !own.has(f.id) && redefinedClosure(model, f).some((g) => own.has(g.id));
+    });
+    if (at) out.push(`${c.contract.qualifiedName} is satisfied by the definition \`${c.part.qualifiedName}\`, and the wiring or the system contract reads \`${at.qualifiedName}\``);
+  }
+  return out;
+}
+
+/** The sentence a decomposition with a contract stated of a type stands down with ({@link typeReadComponents}). */
+function typeReadSentence(byType: readonly string[]): string {
+  return (
+    `a sub-contract is stated of a type where the system is wired part by part (${byType.join('; ')}): it holds of each ` +
+    `part, and this lane reads it of the type alone, so the premises are PARTIAL and nothing is claimed either ` +
+    `way — state it of the part (\`satisfy … by Sys::part;\`)`
+  );
 }
 
 /**
@@ -3363,6 +3409,7 @@ function injectionTarget(
   );
 
   const misread = misreadComponents(system, components);
+  const byType = typeReadComponents(model, system, components, prepared.gamma);
   const standDown: { code: string; detail: string } | null =
     system.hasRefusal || system.nf === null
       ? {
@@ -3395,7 +3442,9 @@ function injectionTarget(
             }
           : misread.length > 0
             ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}, and no fault was injected` }
-            : null;
+            : byType.length > 0
+              ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${typeReadSentence(byType)}, and no fault was injected` }
+              : null;
 
   const variables = [
     ...system.vars,
@@ -4128,7 +4177,22 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       }));
 
       if (chain.length === 0) {
-        if (refusedGamma.length > 0 || withheldReach.length > 0) {
+        // Not an environment assumption when the wiring reaches this contract's part, or a provider's, and the contract
+        // is stated of the type ({@link typeReadComponents}).
+        const byType = [
+          ...typeReadComponents(model, null, [u], prepared.gamma),
+          ...typeReadComponents(model, null, enc.filter((p) => p !== u), { encoded: gammaRows }),
+        ];
+        if (byType.length > 0) {
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: 'stated-of-a-type',
+            detail: typeReadSentence(byType),
+            checks: 0,
+          });
+        } else if (refusedGamma.length > 0 || withheldReach.length > 0) {
           rows.push({
             ...base,
             outcome: 'undecided',

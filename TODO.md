@@ -2293,7 +2293,14 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **The start of a composite state** that names no initial substate was assumed without a word, so was a machine's whose
       `entry;` leads nowhere, and `check-behaviour` never said the start its verdict rests on. The `start:` note names each,
       in `reach` and `check-behaviour`, and the semantic profile states the reading.
-- [ ] **`refine` through a usage's path** (`bind battery.outputVoltage = …`), so its models can be written as SysML names them.
+- [x] **`refine` reads the standard form** (`bind battery.v = radio.s;`, `flow from battery.v to radio.s;`). A flow between parts
+      was left out without a word and a decomposition that holds was called NOT refined; its ends are now read as a
+      binding's are (`carriedEnd`), and the power-budget example is written so, with the same report.
+- [x] **A contract satisfied by a TYPE beside wiring between its parts** gave a false "does NOT refine": inconclusive now, with
+      the reason and what to write (`typeReadComponents`). So do `fault-tree` (it called the top event open) and
+      `contracts --compose` (it called the assumption the environment's).
+- [x] **`refine` and `fault-tree` checked against an independent oracle** (`scripts/gen-refinement-oracle.py`): 300 random
+      systems, 300 of 300 the same verdict and the same number of cut sets of one and two; a selection is a test.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
