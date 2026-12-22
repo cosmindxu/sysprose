@@ -736,6 +736,58 @@ describe('refine and fault-tree against answers computed without them', () => {
   }, 300_000);
 });
 
+describe('refine over mixed units and nested parts, against answers computed without it', () => {
+  it('is never wrong: it has the oracle\'s answer (scripts/gen-refinement-oracle-units.py) or says why it has none', async () => {
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error('z3 is not installed');
+    const cases = JSON.parse(readFileSync('test/fixtures/verification/refinement-oracle-units.json', 'utf8')) as { text: string; verdict: string; cuts: 'top-open' | [number, number] }[];
+    let decided = 0;
+    for (const c of cases) {
+      const m = await bound(c.text);
+      const r = (await checkRefinement(m, { backend: z3 })).groups.find((x) => x.system.qualifiedName === 'G::Top')!;
+      if (r.outcome === 'inconclusive') {
+        // Only a contract stated of a part inside a part is left undecided, and it says so.
+        expect(c.text).toContain('part def Box');
+        expect(r.detail, c.text).toMatch(/not read over the instances the system contract reads/);
+      } else {
+        decided++;
+        expect(r.outcome, c.text).toBe(c.verdict);
+      }
+      const f = (await computeFaultTree(m, { backend: z3 })).groups.find((x) => x.top.qualifiedName === 'G::Top')!;
+      if (f.outcome === 'inconclusive') continue;
+      expect(f.outcome === 'top-event-open' ? 'top-open' : [1, 2].map((n) => f.cutSets.filter((x) => x.order === n).length), c.text).toEqual(c.cuts);
+    }
+    expect(decided).toBe(cases.filter((c) => !c.text.includes('part def Box')).length);
+  }, 300_000);
+
+  it('a flow or a connection between parts leaves their features the unit they declare', async () => {
+    // The copy of `o` a flow names was a plain number, and every relation over it that writes a unit was refused.
+    const { model } = await loadModelText(`package T { private import SI::*; part def A { attribute i : ISQ::LengthValue; attribute o : ISQ::LengthValue = 2000.0 [mm]; }
+      part def Sys { part p : A; part q : A; flow from p.o to q.i; assert constraint c { p.o >= 1.0 [m] } assert constraint d { p.o >= 3.0 [m] } } }`);
+    const said = RULES_BY_ID.get('constraint-violation')!.run(model!).map((x) => x.message);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('p.o >= 3.0 [m]');
+  });
+
+  it('a promise a gate refused is no ground for a refutation, and a refused system clause is not "no guarantee"', async () => {
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error('z3 is not installed');
+    const run = async (promise: string, goal: string) => {
+      const m = await bound(`package T { private import SI::*; part def A { attribute i : ISQ::LengthValue; attribute o : ISQ::LengthValue; }
+        requirement def C { subject x : A; require constraint { ${promise} } } requirement def D { subject y : A; require constraint { y.o <= 100.0 [m] } } requirement def Top { subject s : Sys; assume constraint { s.p.i >= 1.0 [m] } require constraint { ${goal} } }
+        part def Sys { part p : A; part q : A; flow from p.o to q.i; } satisfy C by Sys::p; satisfy D by Sys::q; satisfy Top by Sys; }`);
+      return (await checkRefinement(m, { backend: z3 })).groups[0]!;
+    };
+    // The promise that carries the design is refused, and D alone does not: the counterexample breaks what was dropped.
+    const partial = await run('x.o >= max(x.i, 3.0 [m])', 's.p.o >= 2.0 [m]');
+    expect(partial.outcome).toBe('inconclusive');
+    expect(partial.obligations.some((o) => /a clause a gate refused/.test(o.detail))).toBe(true);
+    const goal = await run('x.o >= 3.0 [m]', 's.q.o >= max(s.q.i, 1.0 [mm])');
+    expect(goal.outcome).toBe('inconclusive');
+    expect(goal.detail).toMatch(/a gate refused 1 clause/);
+  });
+});
+
 describe('check-behaviour against answers computed without it', () => {
   const read = <T>(name: string): T => JSON.parse(readFileSync(`test/fixtures/verification/${name}.json`, 'utf8')) as T;
 

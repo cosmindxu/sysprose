@@ -1,13 +1,15 @@
 """Random state machines, each property pattern decided by an LTL model checker written here from the patterns' formulas.
 
-  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet] > test/fixtures/verification/behaviour-oracle.json
+  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet|guarded|atoms|parallel] > test/fixtures/verification/behaviour-oracle.json
 
 The formulas are Dwyer, Avrunin and Corbett's, one for each pattern and scope; `precedence` after Q is asked of the first
 Q. A machine has three to five states, at most one of them composite, competing transitions and completion transitions
-that go forward only; a run that nothing moves stays where it is. `quiet` names no events, where `recovery` is decided.
+that go forward only; a run that nothing moves stays where it is. `quiet` names no events, where `recovery` is decided;
+`guarded` has a variable, guards, and entry, exit and transition assignments; `atoms` puts expressions over the variable
+in the properties too; `parallel` has two regions with events of their own.
 """
 import collections, itertools, json, random, sys
-random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 11); N=int(sys.argv[2]) if len(sys.argv)>2 else 60; QUIET=len(sys.argv)>3
+random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 11); N=int(sys.argv[2]) if len(sys.argv)>2 else 60; QUIET=len(sys.argv)>3 and sys.argv[3]=='quiet'
 # formulas: ('ap',x) ('not',f) ('and',f,g) ('U',f,g); the rest is defined from them
 T=('ap',True); Not=lambda f:('not',f); And=lambda f,g:('and',f,g); Or=lambda f,g:Not(And(Not(f),Not(g))); Imp=lambda f,g:Or(Not(f),g)
 U=lambda f,g:('U',f,g); F=lambda f:U(T,f); G=lambda f:Not(F(Not(f))); W=lambda f,g:Or(G(f),U(f,g)); ap=lambda x:('ap',x)
@@ -75,6 +77,77 @@ def formula(pat,scope,n=1):
         f=G(Not(P))
         for _ in range(n): f=W(Not(P),And(P,W(P,And(Not(P),f))))
         return f
+def props_for(init,succ,lab_of,pool,holds,count=9):
+    """Random properties over the machine `succ`, whose states carry the names `holds` gives, with the oracle's answer."""
+    reach={init}; todo=[init]
+    while todo:
+        for t in succ[todo.pop()]:
+            if t not in reach: reach.add(t); todo.append(t)
+    S={s:succ[s] for s in reach}; props=[]
+    for _ in range(count):
+        pat=random.choice(['absence','universality','existence','response','precedence','bounded-existence','cover']); scope='globally' if pat in('bounded-existence','cover') else random.choice(['globally','before','after','between','after-until'])
+        at=dict(zip('PQRS',random.sample(pool,min(4,len(pool)))+[random.choice(pool)]*4)) if random.random()<0.7 else {x:random.choice(pool) for x in 'PQRS'}
+        bn=random.choice([1,2]); lab={s:{x for x,v in at.items() if holds(s,v)} for s in reach}
+        truth=any('P' in lab[s] for s in reach) if pat=='cover' else not exists(init,S,lab,Not(formula(pat,scope,bn)))
+        QnR=And(ap('Q'),Not(ap('R')))
+        opened={'globally':T,'before':F(ap('R')),'after':F(ap('Q')),'between':F(And(QnR,F(ap('R')))),'after-until':F(QnR)}[scope]
+        say=lambda v: v if v.startswith('n ') else f'state {v}'
+        spec=f'pattern={pat}, scope={scope}, p={say(at["P"])}'+(f', s={say(at["S"])}' if pat in('response','precedence') else '')+(f', q={say(at["Q"])}' if scope in('after','between','after-until') else '')+(f', r={say(at["R"])}' if scope in('before','between','after-until') else '')+(f', n={bn}' if pat=='bounded-existence' else '')
+        props.append({'spec':spec,'pattern':pat,'scope':scope,'truth':truth,'opens':exists(init,S,lab,opened),'pEver':any('P' in lab[s] for s in reach)})
+    return props
+OPS={'==':lambda a,b:a==b,'<':lambda a,b:a<b,'>':lambda a,b:a>b,'<=':lambda a,b:a<=b,'!=':lambda a,b:a!=b}
+def guarded():
+    n=random.randint(3,4); names=['a','b','c','d'][:n]; comp=random.choice([None,None]+names[1:]); subs=['x','y'] if comp else []; evs=['E1','E2'][:random.randint(1,2)]; n0=random.randint(0,2)
+    g=lambda p:(random.choice(list(OPS)),random.randint(0,2)) if random.random()<p else None
+    eff=lambda p:random.choice([('=',0),('=',1),('=',2),('up',0)]) if random.random()<p else None     # `up`: n + 1, taken only below 2
+    tr=[]
+    for s in names:
+        for _ in range(random.choice([1,1,2,2,3])): tr.append((s,random.choice(evs),g(0.5),eff(0.5),random.choice([x for x in names if x!=s])))
+    for s in names[:-1]:
+        if s!=comp and random.random()<0.3: tr.append((s,None,g(0.7),eff(0.3),random.choice(names[names.index(s)+1:])))
+    inner=[('x',random.choice(evs),g(0.4),eff(0.4),'y')]+([('y',random.choice(evs),g(0.4),eff(0.4),'x')] if random.random()<0.5 else []) if comp else []
+    tr=[(f,e,('<',2) if x and x[0]=='up' else gd,x,t) for f,e,gd,x,t in tr]; inner=[(f,e,('<',2) if x and x[0]=='up' else gd,x,t) for f,e,gd,x,t in inner]
+    ent={s:random.randint(0,2) for s in names+subs if random.random()<0.25}; ext={s:random.randint(0,2) for s in names+subs if random.random()<0.15}
+    par=lambda s:comp if s in subs else None; allt=tr+inner
+    def fire(leaf,v,f,x,t):
+        out_=[leaf]+([comp] if par(leaf) and f==comp else [])      # inner first
+        for s in out_: v=ext.get(s,v)
+        if x: v=v+1 if x[0]=='up' else x[1]
+        for s in ([t]+(['x'] if t==comp else [])): v=ent.get(s,v)
+        return ('x' if t==comp else t,v)
+    en=lambda gd,v: gd is None or OPS[gd[0]](v,gd[1])
+    leafs=[s for s in names if s!=comp]+subs; succ={}
+    for s in leafs:
+        for v in range(4):
+            chain=[s]+([comp] if par(s) else [])
+            done=[fire(s,v,f,x,t) for f,e,gd,x,t in allt if f==s and e is None and en(gd,v)]
+            nx=set(done)
+            if not done:
+                for e in evs:
+                    for lvl in chain:
+                        hit=[fire(s,v,f,x,t) for f,e2,gd,x,t in allt if f==lvl and e2==e and en(gd,v)]
+                        if hit: nx|=set(hit); break
+            succ[(s,v)]=sorted(nx) or [(s,v)]
+    line=lambda f,e,gd,x,t:f'transition first {f} '+(f'accept {e} ' if e else '')+(f'if n {gd[0]} {gd[1]} ' if gd else '')+((f'do assign n := '+('n + 1' if x[0]=='up' else str(x[1]))+' ') if x else '')+f'then {t};'
+    acts=lambda s:(f'entry assign n := {ent[s]}; ' if s in ent else '')+(f'exit assign n := {ext[s]}; ' if s in ext else '')
+    st=lambda s:f'state {s} {{ {acts(s)}}}' if s!=comp else f'state {s} {{ '+(f'entry assign n := {ent[s]}; ' if s in ent else 'entry; ')+f'then x; '+(f'exit assign n := {ext[s]}; ' if s in ext else '')+f'{st("x")} {st("y")} '+' '.join(line(*q) for q in inner)+' }'
+    random.shuffle(tr)
+    text='package G { '+' '.join(f'item def {e};' for e in evs)+f' state def M {{ attribute n : ScalarValues::Integer = {n0}; entry; then a; '+' '.join(st(s) for s in names)+' '+' '.join(line(*q) for q in tr)+' } }'
+    init=('a',ent.get('a',n0)); pool=names+subs+(['n == 0','n > 1','n < 2'] if ATOMS else [])
+    holds=lambda s,v:(OPS[v.split()[1]](s[1],int(v.split()[2])) if v.startswith('n ') else v in(s[0],par(s[0])))
+    return {'text':text,'props':props_for(init,succ,None,pool,holds)}
+def parallel():
+    """Two regions with events of their own: every interleaving, each event moving one region."""
+    R=[]
+    for r,(nm,ev) in enumerate((('a','E'),('b','F'))):
+        names=[f'{nm}{i}' for i in range(random.randint(2,3))]; tr=[(s,random.choice([ev+'1',ev+'2']),t) for s in names for t in random.sample([x for x in names if x!=s],random.randint(0,len(names)-1))]; R.append((names,tr))
+    (A,ta),(B,tb)=R; succ={(p,q):sorted({(t,q) for f,_,t in ta if f==p}|{(p,t) for f,_,t in tb if f==q}) or [(p,q)] for p in A for q in B}
+    reg=lambda nm,names,tr:f'state {nm} {{ entry; then {names[0]}; '+' '.join(f'state {s};' for s in names)+' '+' '.join(f'transition first {f} accept {e} then {t};' for f,e,t in tr)+' }'
+    text='package G { item def E1; item def E2; item def F1; item def F2; state def M parallel { '+reg('ra',A,ta)+' '+reg('rb',B,tb)+' } }'
+    return {'text':text,'props':props_for((A[0],B[0]),succ,None,A+B,lambda s,v:v in s)}
+KIND=sys.argv[3] if len(sys.argv)>3 else ''; ATOMS=KIND=='atoms'
+if KIND in('guarded','atoms','parallel'):
+    json.dump([(parallel if KIND=='parallel' else guarded)() for _ in range(N)],sys.stdout); sys.exit()
 out=[]
 for k in range(N):
     n=random.randint(3,5); names=['a','b','c','d','e'][:n]; comp=random.choice([None,None]+names[1:]); subs=['x','y'] if comp else []

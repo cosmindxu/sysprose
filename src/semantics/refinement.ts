@@ -1462,7 +1462,11 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
       prepared.gamma,
       reachedOfScript([parent, ...premises.map((p) => p.contract)], groupGamma.rows),
     ),
-    withheld: [] as EncodedContract[],
+    // A child whose `require` lost a conjunct is asserted, and weaker than the file states it.
+    withheld: withheldIn(
+      children.filter((c) => c.hasRefusal && !c.hasRefusedAssumption),
+      reachedOfScript([parent, ...premises.map((p) => p.contract)], groupGamma.rows),
+    ),
     census,
   };
   const parentAssume: ScriptAssertion[] =
@@ -2260,7 +2264,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       outcome: 'inconclusive',
       code: REFINEMENT_UNDECIDED_CODE,
       detail:
-        (system.nf === null
+        (system.nf === null && system.refused.length === 0
           ? `the system contract states no guarantee this lane encodes, so there is no \`nf(C)\` to entail: ` +
             `a refinement question needs something to refine TO`
           : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
@@ -2271,7 +2275,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   }
   // A SUB-CONTRACT READ OVER ANOTHER INSTANCE than the system reads is no
   // premise about the system's ({@link misreadComponents}).
-  const misread = misreadComponents(system, components);
+  const misread = misreadComponents(model, system, components);
   if (misread.length > 0) {
     return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}. ${census}` };
   }
@@ -2303,8 +2307,10 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   const reached = reachedOfScript([system, ...premises.map((p) => p.contract)], groupGamma.rows);
   const guard = {
     refusedGamma: refusedGammaIn(prepared.gamma, reached),
+    // One whose `assume` lost a conjunct is no premise; one whose `require` did is a weaker one than the file states.
+    // A proof stands on either set; a counterexample may break the very clause that was dropped.
     withheld: withheldIn(
-      components.filter((c) => c.hasRefusedAssumption),
+      components.filter((c) => c.hasRefusal || c.hasRefusedAssumption),
       reached,
     ),
     census,
@@ -2321,7 +2327,9 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       detail:
         `no sub-contract of this decomposition contributes a normal form this lane may assert — ` +
         `${components.filter((c) => c.hasRefusedAssumption).length} of ${components.length} had an ` +
-        `\`assume\` clause a gate refused, which is not a premise, and the rest state no guarantee ` +
+        `\`assume\` clause a gate refused, which is not a premise, ` +
+        `${components.filter((c) => c.hasRefusal && !c.hasRefusedAssumption).length} a \`require\` clause refused ` +
+        `(${[...new Set(components.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'none'}), and the rest state no guarantee ` +
         `this lane encodes. The antecedent of obligation (3) is therefore empty, and entailing a ` +
         `system contract from nothing is a claim about that contract alone and not about its ` +
         `decomposition. ${census}`,
@@ -2974,7 +2982,13 @@ function withheldIn(withheld: readonly EncodedContract[], reached: ReachedSet): 
  * set, and nothing is claimed about it. A sub-contract read at an instance
  * below the system's (pack's c2, beside the c1 the system reads) is its own.
  */
-function misreadComponents(system: EncodedContract, components: readonly EncodedContract[]): string[] {
+function misreadComponents(model: Model, system: EncodedContract, components: readonly EncodedContract[]): string[] {
+  // A part that a `bind` names, or that states a value, has its own copy of the feature: the two readings meet in what
+  // both redefine, not in one id.
+  const line = (id: ElementId): ElementId[] => {
+    const f = model.get(id);
+    return f === undefined ? [id] : [id, ...redefinedClosure(model, f).map((g) => g.id)];
+  };
   const clauses = (c: EncodedContract): EncodedRow[] => [...c.assumptions, ...c.guarantees];
   // The instances the system reads its subject as: `sys.c1.x` read at
   // `R::pack::c1` reads its subject at `R::pack`.
@@ -2982,7 +2996,7 @@ function misreadComponents(system: EncodedContract, components: readonly Encoded
   const features = new Set<ElementId>();
   for (const v of clauses(system).flatMap((r) => r.row.vars)) {
     if (!v.instance) continue;
-    features.add(v.featureId);
+    for (const id of line(v.featureId)) features.add(id);
     const segments = v.path.split('.');
     if (segments.length < 2) continue;
     const below = segments
@@ -2993,14 +3007,28 @@ function misreadComponents(system: EncodedContract, components: readonly Encoded
   }
   const under = (path: string): boolean => [...roots].some((r) => path === r || path.startsWith(`${r}::`));
   const out: string[] = [];
+  const systemVars = clauses(system).flatMap((r) => r.row.vars);
   for (const c of components) {
+    // A part nothing binds is read at the type's own feature, with no instance. That stands for the part, unless the
+    // system reads the same part by a longer path (`satisfy C by Box::p0;`, and `s.box.p0.o` at `Sys::box::p0`).
+    const partName = c.part?.qualifiedName.split('::').pop();
+    const longer = (x: { featureId: ElementId; qualifiedName: string }): boolean =>
+      c.part !== null &&
+      systemVars.some(
+        (v) =>
+          v.instance !== undefined &&
+          v.instance.path !== c.part!.qualifiedName &&
+          v.instance.path.split('::').pop() === partName &&
+          v.qualifiedName !== x.qualifiedName &&
+          line(v.featureId).some((id) => line(x.featureId).includes(id)),
+      );
     const v = clauses(c)
       .flatMap((r) => r.row.vars)
-      .find((x) => x.instance !== undefined && features.has(x.featureId) && !under(x.instance.path));
+      .find((x) => (x.instance !== undefined ? line(x.featureId).some((id) => features.has(id)) && !under(x.instance.path) : longer(x)));
     if (!v) continue;
     out.push(
       `${c.contract.qualifiedName}${c.part ? ` on \`${c.part.qualifiedName}\`` : ''} reads \`${v.path}\` at ` +
-        `\`${v.instance!.path}\`, outside ${[...roots].map((r) => `\`${r}\``).join(', ') || 'every instance'} the system contract reads`,
+        `\`${v.instance?.path ?? v.qualifiedName}\`, outside ${[...roots].map((r) => `\`${r}\``).join(', ') || 'every instance'} the system contract reads`,
     );
   }
   return out;
@@ -3127,7 +3155,7 @@ function rereadAt(model: Model, row: EncodedRow, values: PointValues): boolean |
 interface ObligationGuard {
   /** γ edges a gate refused that reach the group: a refutation over them is not one. */
   refusedGamma: readonly RefusedClause[];
-  /** Contracts withheld for a refused `assume` that reach the group: likewise. */
+  /** Contracts with a clause a gate refused, an `assume` or a `require`, that reach the group: likewise. */
   withheld: readonly EncodedContract[];
   /** Step (0)'s `sat` not shown of the contracts the file states — a proof of (3) may be vacuous. */
   zeroDoubt: string | null;
@@ -3167,8 +3195,8 @@ function guarded(o: RefinementObligation, g: ObligationGuard): RefinementObligat
       witnessConfirmed: false,
       detail:
         `a counterexample was found under a PARTIAL premise set: ${g.withheld.length} sub-contract(s) ` +
-        `(${g.withheld.map((c) => c.contract.qualifiedName).join(', ')}) had an \`assume\` clause a gate refused ` +
-        `and were not asserted, and the very clause that was dropped may exclude this point. A proof under a ` +
+        `(${g.withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a gate refused ` +
+        `(${[...new Set(g.withheld.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'not read'}), and the very clause that was dropped may exclude this point. A proof under a ` +
         `partial premise set would still be sound; a refutation is not. ${g.census}`,
     };
   }
@@ -3392,7 +3420,7 @@ function injectionTarget(
     ...components.flatMap((c) => c.refused),
     ...prepared.gamma.refused,
   ];
-  const withheld = components.filter((c) => c.hasRefusedAssumption);
+  const withheld = components.filter((c) => c.hasRefusal || c.hasRefusedAssumption);
   const premises = components
     .map((c, index) => ({ contract: c, term: c.nf, index }))
     .filter((p) => !p.contract.hasRefusedAssumption)
@@ -3408,14 +3436,14 @@ function injectionTarget(
     reachedOfScript([system, ...premises.map((p) => p.contract)], groupGamma.rows),
   );
 
-  const misread = misreadComponents(system, components);
+  const misread = misreadComponents(model, system, components);
   const byType = typeReadComponents(model, system, components, prepared.gamma);
   const standDown: { code: string; detail: string } | null =
     system.hasRefusal || system.nf === null
       ? {
           code: REFINEMENT_UNDECIDED_CODE,
           detail:
-            system.nf === null
+            system.nf === null && system.refused.length === 0
               ? 'the system contract states no guarantee this lane encodes, so there is no top event to ' +
                 'injure: a fault tree needs a failure to be a failure OF something'
               : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
@@ -3428,8 +3456,8 @@ function injectionTarget(
             code: REFINEMENT_UNDECIDED_CODE,
             detail:
               `${withheld.length} of ${components.length} sub-contract(s) ` +
-              `(${withheld.map((c) => c.contract.qualifiedName).join(', ')}) had an \`assume\` clause a ` +
-              'gate refused, so their normal forms are not the file’s and were not asserted. Every fault ' +
+              `(${withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a ` +
+              'gate refused, so their normal forms are not the file’s. Every fault ' +
               'set would then be judged against a premise set SMALLER than the model states — which ' +
               'invents cut sets and cannot rule one out — so nothing was enumerated',
           }
@@ -4169,7 +4197,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       const gammaRows = reachableGamma(gammaAll, [...seeds]);
       const reached = reachedOfScript([{ ...u, assumptions: [a], guarantees: [] }, ...chain], gammaRows);
       const refusedGamma = refusedGammaIn(prepared.gamma, reached);
-      const withheldReach = withheldIn(withheld, reached);
+      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal)], reached);
       const providers = chain.map((p) => ({
         contract: contractRef(p.contract),
         part: p.part,

@@ -2306,6 +2306,14 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       as that Q's. Fixed; none wrong since. The abstentions each give a reason.
 - [x] **`--interfaces` checked against interface automata** (`scripts/gen-interface-oracle.py`): 2,089 of 2,100 pairs decided and
       the same. It found a false INCOMPATIBLE: an accepted send that an event triggers counted as the components' own step.
+- [x] **The oracles over guards, variables, assignments and parallel regions:** 8,858 properties decided, none wrong.
+- [x] **`refine` over mixed units and nested parts** (`scripts/gen-refinement-oracle-units.py`): two false refutations. A
+      sub-contract whose `require` a gate refused was dropped and the design blamed; a part read by a longer path was not
+      always seen as the part its contract is on. Both are undecided now, with the reason; 215 systems, none wrong.
+- [x] **Units through a flow or a connection.** The copy of a part's feature that a flow names read as a plain number (a
+      binding's already took the declared unit, `declaredFacetsOf`), so every relation over it that writes a unit was refused:
+      108 of 108 systems in mixed units are decided now, 40 before.
+- [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
