@@ -69,7 +69,7 @@
  * rather than a fallback to anything.
  */
 
-import { type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   bindingEquivalenceClasses,
   connectorEndsOf,
@@ -2569,6 +2569,21 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   }
 
   const outcome = outcomeOf(obligations);
+  // A proof that used the promise or the wiring of a part the system may do without holds only where the part is there.
+  // A counterexample stands: the part may be there.
+  const optional = outcome === 'refined' ? optionalParts(model, components, groupGamma.edges) : [];
+  if (optional.length > 0) {
+    return {
+      ...base,
+      checks,
+      logic,
+      fragment,
+      obligations,
+      outcome: 'inconclusive',
+      code: REFINEMENT_UNDECIDED_CODE,
+      detail: `${optionalSentence(optional)}. ${census}`,
+    };
+  }
   return {
     ...base,
     checks,
@@ -2579,6 +2594,60 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     code: groupCodeOf(outcome, obligations),
     detail: groupDetail(outcome, obligations, premises.length, census, refused),
   };
+}
+
+/** Does the multiplicity a part has, its own or the nearest it inherits, admit none of it? One not a literal may. */
+function mayBeAbsent(model: Model, part: ElementRecord): boolean {
+  const seen = new Set<ElementId>();
+  for (let level = [part]; level.length > 0; ) {
+    const written = level.map((p) => p.attrs.multiplicity).filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+    if (written.length > 0) {
+      return written.every((m) => {
+        const lower = m.includes('..') ? m.split('..')[0]!.trim() : m.trim() === '*' ? '0' : m.trim();
+        return !/^\d+$/.test(lower) || Number(lower) === 0;
+      });
+    }
+    level = level.flatMap((p) => {
+      if (seen.has(p.id)) return [];
+      seen.add(p.id);
+      return model
+        .relationshipsFrom(p.id)
+        .filter((r) => r.eClass === 'Redefinition' || r.eClass === 'Subsetting')
+        .flatMap((r) => r.target ?? [])
+        .map((t) => model.get(t))
+        .filter((t): t is ElementRecord => t !== undefined && t.attrs.isLibrary !== true);
+    });
+  }
+  return false; // a part that writes none is exactly one (§7.6.3)
+}
+
+/**
+ * The parts a decomposition stands on that the system may do without (`part k : Mid [0..1];`): one that satisfies a
+ * sub-contract, or that an equality of γ goes through, itself or a part that holds it. Each is read as present, so with
+ * `flow a.o to k.s; flow k.o to b.s;` a system without its `k` was called refined on the promise `k` makes.
+ */
+function optionalParts(model: Model, components: readonly EncodedContract[], edges: readonly GammaEdge[], except?: ElementId): string[] {
+  const out = new Set<string>();
+  const above = (id: ElementId | null | undefined): void => {
+    for (let cur = id ?? null; cur !== null; ) {
+      const e = model.get(cur);
+      if (e === undefined || !isUsage(e.eClass)) return;
+      if (e.id !== except && e.eClass !== 'AttributeUsage' && mayBeAbsent(model, e)) out.add(model.qualifiedName(e.id));
+      cur = e.ownerId;
+    }
+  };
+  for (const c of components) above(c.part?.id);
+  for (const g of edges) for (const end of connectorEndsOf(model, g.id)) above(model.get(end)?.ownerId);
+  return [...out].sort();
+}
+
+/** The sentence a proof that stands on parts that may be absent is withheld with ({@link optionalParts}). */
+function optionalSentence(optional: readonly string[]): string {
+  return (
+    `every obligation is proved with ${optional.map((p) => `\`${p}\``).join(', ')} present, and ` +
+    `${optional.length === 1 ? 'its' : 'their'} multiplicity admits none: without ${optional.length === 1 ? 'it' : 'them'} the ` +
+    `promise and the wiring this stands on are gone, so nothing is claimed of every system the model admits`
+  );
 }
 
 /**
@@ -3438,6 +3507,7 @@ function injectionTarget(
 
   const misread = misreadComponents(model, system, components);
   const byType = typeReadComponents(model, system, components, prepared.gamma);
+  const optional = optionalParts(model, components, groupGamma.edges);
   const standDown: { code: string; detail: string } | null =
     system.hasRefusal || system.nf === null
       ? {
@@ -3472,7 +3542,15 @@ function injectionTarget(
             ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}, and no fault was injected` }
             : byType.length > 0
               ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${typeReadSentence(byType)}, and no fault was injected` }
-              : null;
+              : optional.length > 0
+                ? {
+                    code: REFINEMENT_UNDECIDED_CODE,
+                    detail:
+                      `the multiplicity of ${optional.map((p) => `\`${p}\``).join(', ')} admits none, and a system without ` +
+                      `${optional.length === 1 ? 'it' : 'them'} has no such contract to lose: the cut sets would be those of the ` +
+                      `system that has every part, so no fault was injected`,
+                  }
+                : null;
 
   const variables = [
     ...system.vars,
@@ -4273,6 +4351,16 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
             providers,
             reason: 'vacuous',
             detail: 'the providers\' contracts and the equalities between them cannot hold together, so the entailment holds for nothing and none is claimed',
+            checks: checks - before,
+          });
+        } else if (alive.status === 'sat' && optionalParts(model, chain, gammaRows.map((g) => g.edge), u.part?.id).length > 0) {
+          const optional = optionalParts(model, chain, gammaRows.map((g) => g.edge), u.part?.id);
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: 'optional-part',
+            detail: optionalSentence(optional),
             checks: checks - before,
           });
         } else if (alive.status === 'sat') {

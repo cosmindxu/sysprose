@@ -2313,6 +2313,9 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Units through a flow or a connection.** The copy of a part's feature that a flow names read as a plain number (a
       binding's already took the declared unit, `declaredFacetsOf`), so every relation over it that writes a unit was refused:
       108 of 108 systems in mixed units are decided now, 40 before.
+- [x] **A part or port the system may do without** (`part k : Mid [0..1];`) was read as present, and a design that fails
+      without it was called refined, given cut sets, and composed. `refine`, `fault-tree` and `contracts --compose` leave
+      it undecided and name the part; a counterexample stands.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

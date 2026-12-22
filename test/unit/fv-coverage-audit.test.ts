@@ -788,6 +788,39 @@ describe('refine over mixed units and nested parts, against answers computed wit
   });
 });
 
+describe('refine over a part the system may do without (§7.6.3)', () => {
+  const run = async (mult: string, goal = 'z.b.o >= 1.0') => {
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error('z3 is not installed');
+    const m = await bound(`package T { part def N { attribute s : ScalarValues::Real; attribute o : ScalarValues::Real; }
+      requirement def First { subject x : N; require constraint { x.o >= 10.0 } }
+      requirement def Mid { subject y : N; assume constraint { y.s >= 10.0 } require constraint { y.o >= 5.0 } }
+      requirement def End { subject w : N; assume constraint { w.s >= 5.0 } require constraint { w.o >= 1.0 } }
+      requirement def SysC { subject z : Sys; require constraint { ${goal} } }
+      part def Sys { part a : N; part k : N ${mult}; part b : N; flow from a.o to k.s; flow from k.o to b.s; }
+      satisfy First by Sys::a; satisfy Mid by Sys::k; satisfy End by Sys::b; satisfy SysC by Sys; }`);
+    const g = (await checkRefinement(m, { backend: z3 })).groups.find((x) => x.system.qualifiedName === 'T::SysC')!;
+    const f = (await computeFaultTree(m, { backend: z3 })).groups.find((x) => x.top.qualifiedName === 'T::SysC')!;
+    const compose = (await checkCompose(m, { backend: z3 })).rows.map((x) => `${x.contract.qualifiedName} ${x.outcome}`).sort();
+    return { outcome: g.outcome, detail: g.detail, faults: f.outcome, compose };
+  };
+
+  it('a proof that stands on an optional part is withheld, and names it', async () => {
+    // Without k nothing drives b, and b promises nothing: the design was called refined.
+    for (const mult of ['[0..1]', '[*]', '[0..3]']) {
+      const r = await run(mult);
+      expect([r.outcome, r.faults], mult).toEqual(['inconclusive', 'inconclusive']);
+      expect(r.detail).toContain('T::Sys::k');
+      expect(r.compose, mult).toEqual(['T::End undecided', 'T::Mid discharged']); // k's own assumption is asked only of a k
+    }
+  }, 60_000);
+
+  it('one the system always has decides as before, and a counterexample stands whatever the multiplicity', async () => {
+    for (const mult of ['', '[1]', '[2]', '[1..3]']) expect((await run(mult)).outcome, mult).toBe('refined');
+    expect((await run('[0..1]', 'z.b.o >= 9.0')).outcome).toBe('not-refined');
+  }, 60_000);
+});
+
 describe('check-behaviour against answers computed without it', () => {
   const read = <T>(name: string): T => JSON.parse(readFileSync(`test/fixtures/verification/${name}.json`, 'utf8')) as T;
 
