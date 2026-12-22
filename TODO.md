@@ -2245,13 +2245,23 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       usage, an enum-typed point read by a constraint, a variant whose type carries a point or a re-typed port.
 - [x] **Block diagrams, names.** A bare name reaches the library package the writer imported before the first-wins
       library index; a membership import of an alias exposes the alias name.
-- [ ] **Block diagrams F2.** `:>`, chains and qualified names bind the inherited feature, not the one redefining it
-      (`frontLeft :> wheels` in a usage typed by a subtype that redefines `wheels`); a chain through a re-typed feature
-      is a false unresolved error.
-- [ ] **Block diagrams F3.** A keywordless enumerated value maps to a ReferenceUsage, not an EnumerationUsage.
-- [ ] **Block diagrams F4.** `:>>` under two generals that both own the name redefines only the first.
-- [ ] **Interfaces.** Ends given in a connection's body (`end :>> e ::> x;`) leave the connection unconnected for
-      connectivity, the ICD and the end checks; `message of x : T from a to b` splits into a message and a flow;
-      a message between two parts gets a false payload warning.
-- [ ] **Actions.** `accept Go;` names the action after the type; `action acc accept h : Go;` splits in two and types
-      the payload by the sibling; `action s1 assign …` splits into an action and an assignment.
+- [x] **Block diagrams F2.** `:>`, `::>`, chains and qualified names bind the feature that redefines the inherited one
+      (`currentFeature`, asked by the specialization binder and by Save); a member the scope declares itself stands. A chain
+      through a re-typed feature reaches the new type. An unnamed target is saved by its effective name (`effectiveRef`).
+- [x] **Block diagrams F3.** A keywordless enumerated value is an EnumerationUsage, defined by its enumeration by rule
+      (`isEnumeratedValue`, `variantGeneral`), and is not passed on as a feature.
+- [x] **Block diagrams F4.** `:>> w` under two generals that both own a `w`: `inherited-name-conflict` names the one left.
+- [x] **Interfaces.** Ends given in a connection's body connect (`bindBodyEnds`, `attrs.bodyEnds` keeps the form for Save);
+      `of x : T` is one payload; a message's ends are not compared with its payload unless they are items.
+- [x] **Actions.** `action NAME accept|assign|send …` is one action (`namedStatement`); the word of an unnamed one is a
+      label no name resolves to (`isStatementLabel`).
+
+### Found by comparing with OpenSysML v0.14.0 (2026-12-22), confirmed against the spec text
+
+- [ ] **A fixed value overridden.** §7.6 (feature values): a value written `=` "cannot be overridden in a redefinition of
+      the usage"; only a `default` can. `part c2 :> c1 { part :>> engine = engine::e6; }` over c1's `= engine::e4` is
+      judged HOLDS, and fv-coverage-audit pins that answer.
+- [ ] **An import with no visibility.** §7.5.3 and the grammar (`Import = visibility = VisibilityIndicator 'import'`)
+      require the word; it is read as private without a finding.
+- [ ] **`nonunique` on a feature that subsets or redefines a unique one** draws no finding (KerML
+      validateSubsettingUniquenessConformance per OpenSysML; clause to be confirmed).

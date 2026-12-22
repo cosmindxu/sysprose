@@ -14,6 +14,7 @@
  * satisfy/allocate, successions) are rendered as their own statements.
  */
 
+import { statementSubject } from '@core/index';
 import {
   Model,
   TEXTUAL_KEYWORD,
@@ -564,7 +565,7 @@ function header(model: Model, el: ElementRecord): string {
   // keyword-less so the reparse does not add a spurious isRef flag.
   // A variant reference (`variant smallEngine;`, SysML v2 §7.6.7) has no keyword: its name is the subsetting's target.
   const variantRef = el.attrs.variantRef === true && el.attrs.isVariant === true && el.declaredName === undefined;
-  if (!variantRef && !(el.eClass === 'ReferenceUsage' && el.attrs.keywordless === true)) {
+  if (!variantRef && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
     parts.push(keywordOf(el));
   }
   // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
@@ -626,7 +627,11 @@ function header(model: Model, el: ElementRecord): string {
   // value, ctrl). `sendTarget`/`ofPayload`/`via` here are the definition-path
   // variants (behaviour statements carry their own via/target via behaviorLine).
   if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
-  if (typeof el.attrs.ofPayload === 'string') parts.push('of', el.attrs.ofPayload);
+  if (typeof el.attrs.ofPayload === 'string') {
+    parts.push('of');
+    if (typeof el.attrs.payloadName === 'string') parts.push(quoteName(el.attrs.payloadName), ':');
+    parts.push(el.attrs.ofPayload);
+  }
   if (typeof el.attrs.sendTarget === 'string') parts.push('to', el.attrs.sendTarget);
 
   // Feature value. `:=` marks an initial value, `default` an overridable one;
@@ -772,6 +777,8 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     // A subsetting the author wrote as a path (`:> q.p1`) is written as the path while it still reads the same target.
     const chain = (rel.eClass === 'Subsetting' || rel.eClass === 'ReferenceSubsetting' || rel.eClass === 'CrossSubsetting') && typeof rel.attrs.chain === 'string' ? rel.attrs.chain : undefined;
     if (chain !== undefined && !unprintableRef(chain) && specResolver(model, rel.eClass, el.id)(chain, el.ownerId)?.id === targetId) ref = chain;
+    // An unnamed redefinition (`part :>> wheels [4];`) goes by its effective name, which the binder reads back as it.
+    if (rel.eClass !== 'Redefinition' && unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
     const op = rel.eClass === 'CrossSubsetting' ? crossFormOf(rel.attrs.crossForm) : operatorFor(rel.eClass);
     // Do not restate a typing the display string already expresses. After the
     // library binder runs, an attribute carries BOTH `attrs.type = 'Real'` and a
@@ -787,6 +794,25 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     out.push(`${op} ${conj}${ref}`);
   }
   return out;
+}
+
+/** A reference to an unnamed redefinition by its effective name, where `reads` takes that spelling back to it. */
+function effectiveRef(model: Model, targetId: ElementId, scope: ElementId | null, reads: RefResolver): string | undefined {
+  const target = model.get(targetId);
+  // A variant written as a reference (`variant smallEngine;`) goes by the name of the usage it references (§7.6.7).
+  const referenced = target?.attrs.isVariant === true ? model.relationshipsFrom(targetId).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
+  const name = target ? effectiveNameOf(model, target) ?? (referenced ? model.get(referenced)?.declaredName : undefined) : undefined;
+  if (target === undefined || name === undefined || target.ownerId === null) return undefined;
+  const last = quoteName(name);
+  const owner = model.get(target.ownerId);
+  const candidates = [last];
+  if (owner !== undefined) {
+    const sep = owner.eClass.endsWith('Usage') ? '.' : '::';
+    const path = refTo(model, owner.id, scope);
+    candidates.push(`${unprintableRef(path) ? effectiveRef(model, owner.id, scope, reads) ?? path : path}${sep}${last}`);
+    candidates.push(`${qualifiedRef(model, owner.id)}::${last}`);
+  }
+  return candidates.find((c) => !unprintableRef(c) && reads(c, scope)?.id === targetId);
 }
 
 function pushRefList(out: string[], op: string, v: unknown, conj = ''): void {
@@ -1002,6 +1028,19 @@ export function unitLexeme(unit: string): string {
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   const parts = [...successionPrefix(el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
+  // `action s1 assign n := 1;`: the declaration's name before the statement, whose own word is its referent or payload.
+  if (el.attrs.statementNamed === true) {
+    const own = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
+    const subject = statementSubject({ ...el, declaredName: undefined });
+    parts.splice(parts.length - 1, 0, 'action', ...own);
+    if (typeof el.attrs.visibility === 'string') parts.unshift(el.attrs.visibility);
+    if (subject !== undefined) parts.push(quoteName(subject));
+    parts.push(...specializationFragments(model, el), ...multFragment(el));
+    if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
+    if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
+    parts.push(...valueClause(el));
+    return renderWithBody(model, el, indent, parts.join(' '));
+  }
   // `exhibit state es parallel { … }`: the grammar reads `parallel` after `exhibit` only behind a name or a short
   // name, and `exhibit state` is the spec's spelling of the usage that carries one (SysML v2 §7.18.4).
   const parallel = el.attrs.actionKind === 'exhibit' ? parallelSuffix(el) : [];
@@ -1299,6 +1338,8 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
 
 /** Whether a connection/flow carries any endpoint (resolved id or unresolved ref). */
 function hasEndpoints(el: ElementRecord, model?: Model): boolean {
+  // Ends its own body spells (`{ end :>> a ::> x; … }`) are written there, not in a `connect` clause.
+  if (el.attrs.bodyEnds === true) return false;
   return (
     (model !== undefined && naryListEnds(model, el) !== undefined) ||
     (el.source?.length ?? 0) > 0 ||
@@ -1552,7 +1593,8 @@ function flowLine(model: Model, el: ElementRecord, pad: string): string {
   // A flow is a `from … to …` usage; the optional `of <payload>` precedes it.
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
-  const payload = typeof el.attrs.payload === 'string' ? ` of ${el.attrs.payload}` : '';
+  const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
+  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
   const word = el.attrs.isMessage === true ? 'message' : 'flow';
   return `${pad}${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
@@ -1706,7 +1748,8 @@ function specResolver(model: Model, relClass: string, sourceId: ElementId): RefR
   // source, the target is spelled by its dotted or qualified path. `:`/`::>` keep the exclusion the mapper applies.
   const op = operatorFor(relClass);
   const exclude = op === ':' || op === '::>' ? { exclude: sourceId } : {};
-  return (simple, scope) => resolveFullName(model, simple, scope, exclude);
+  const current = op === ':' ? {} : { current: true };
+  return (simple, scope) => resolveFullName(model, simple, scope, { ...exclude, ...current });
 }
 
 /**

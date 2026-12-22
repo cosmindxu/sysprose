@@ -706,7 +706,59 @@ function resolveEndFeatureChains(model: Model, el: ElementRecord): number {
       n++;
     }
   }
+  bindBodyEnds(model, el);
   return n;
+}
+
+/**
+ * A connection or interface whose ends are written in its body (`connection c : D { end :>> a ::> x; end :>> b ::> y; }`,
+ * SysML v2 §7.13.2) connects the features they reference, as `connect a ::> x to b ::> y` does. Two such ends become its
+ * `source` and `target`, with the definition end each redefines by name, so every reading of a binary connection sees
+ * them. `bodyEnds` tells Save that the body spells them; three or more are read end by end, like the list form.
+ * An end with no `:>>` is matched by position (KerML checkFeatureEndRedefinition). Idempotent.
+ */
+function bindBodyEnds(model: Model, el: ElementRecord): void {
+  if (el.eClass !== 'ConnectionUsage' && el.eClass !== 'InterfaceUsage') return;
+  const cur = model.get(el.id);
+  if (cur === undefined || cur.attrs.naryList === true) return;
+  if (cur.attrs.bodyEnds !== true && ((cur.source?.length ?? 0) > 0 || (cur.target?.length ?? 0) > 0)) return;
+  if (typeof cur.attrs.sourceRef === 'string' || typeof cur.attrs.targetRef === 'string') return;
+  const read: { ref: ElementId; chain?: string; name?: string; cross?: AttrValue }[] = [];
+  for (const end of model.children(el.id)) {
+    if (end.attrs.isEnd !== true) continue;
+    const from = model.relationshipsFrom(end.id);
+    const refs = from.filter((r) => r.eClass === 'ReferenceSubsetting');
+    const ref = refs.length === 1 ? refs[0]!.target?.[0] : undefined;
+    if (ref === undefined) return;
+    const redefined = from.filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.target ?? []);
+    const named = redefined.length === 1 ? model.get(redefined[0]!) : undefined;
+    const name = named ? effectiveNameOf(model, named) : undefined;
+    const written = refs[0]!.attrs.chain;
+    const target = model.get(ref);
+    read.push({
+      ref,
+      ...(typeof written === 'string' && target && chainBeyondOwnership(model, target, written, el.ownerId) ? { chain: written } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(end.attrs.endCrossMult !== undefined ? { cross: end.attrs.endCrossMult } : {}),
+    });
+  }
+  if (read.length < 2) return;
+  if (read.length > 2) {
+    if (cur.attrs.bodyEnds !== true) model.setAttrs(el.id, { bodyEnds: true });
+    return;
+  }
+  const [a, b] = read as [(typeof read)[0], (typeof read)[0]];
+  if (cur.source?.[0] === a.ref && cur.target?.[0] === b.ref) return;
+  model.update(el.id, { source: [a.ref], target: [b.ref] });
+  model.setAttrs(el.id, {
+    bodyEnds: true,
+    ...(a.chain ? { sourceChain: a.chain } : {}),
+    ...(b.chain ? { targetChain: b.chain } : {}),
+    ...(a.name ? { sourceEndName: a.name } : {}),
+    ...(b.name ? { targetEndName: b.name } : {}),
+    ...(a.cross !== undefined ? { sourceCrossMult: a.cross } : {}),
+    ...(b.cross !== undefined ? { targetCrossMult: b.cross } : {}),
+  });
 }
 
 /* ─────────────────────────────── the mapper ─────────────────────────────── */
@@ -1885,7 +1937,10 @@ class Mapper {
     // and `:`/`::>` still exclude the element they type.
     return req.op === ':>>'
       ? resolveRedefinedFeature(this.model, req.ref, el.id, scope)
-      : resolveFullName(this.model, req.ref, scope, req.op === ':>' ? {} : { exclude: el.id });
+      : resolveFullName(this.model, req.ref, scope, {
+          ...(req.op === ':>' ? {} : { exclude: el.id }),
+          ...(req.op === ':' ? {} : { current: true }),
+        });
   }
 
   /**
@@ -2639,7 +2694,26 @@ class Mapper {
   }
 
   /** accept / send / assign / perform / exhibit / include / terminate action. */
-  private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null): void {
+  /** Statements read as part of the `action NAME` written before them ({@link namedStatement}). */
+  private readonly namedStatements = new Set<AstNode>();
+
+  /**
+   * `action acc accept k : Go via p;`, `action s1 assign n := 1;`, `action snd send Sig to c;` (SysML v2 §7.17.8,
+   * §7.17.9: "an assignment part between the usual action declaration part and the action body"): ONE action usage with
+   * the declared name. The grammar reads the declaration and the statement as two members; a declaration that ends in
+   * neither `;` nor a body, followed by such a statement, is the first half of it.
+   */
+  private namedStatement(node: Definition): BehaviorStmt | undefined {
+    if (node.keyword !== 'action' || node.isDef || node.body !== undefined) return undefined;
+    if ((node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) return undefined;
+    const members = ((node.$container as { members?: AstNode[] } | undefined)?.members ?? []) as AstNode[];
+    const next = members[members.indexOf(node) + 1] as BehaviorStmt | undefined;
+    if (next === undefined || next.$type !== 'BehaviorStmt' || next.succession !== undefined || next.visibility !== undefined) return undefined;
+    return next.kind === 'accept' || next.kind === 'assign' || next.kind === 'send' ? next : undefined;
+  }
+
+  private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null, declared?: Definition): void {
+    if (declared === undefined && this.namedStatements.has(node)) return;
     if (node.kind === 'accept' && (node.delay || node.guard || node.effect || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
       // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
       // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
@@ -2651,7 +2725,7 @@ class Mapper {
       }
       return;
     }
-    if (node.kind === 'accept' && node.succession === undefined && this.isStateOwner(ownerId)) {
+    if (node.kind === 'accept' && declared === undefined && node.succession === undefined && this.isStateOwner(ownerId)) {
       // `state off; accept TurnOn via commPort then on;` (OnOff5/6, SysML v2 §7.18.3): the TARGET TRANSITION, a
       // transition out of the state written just before (and, chained, out of the same state again). It is read as
       // the long form `transition first off accept TurnOn via commPort then on;`. With no state before it, no `then X;`
@@ -2732,7 +2806,19 @@ class Mapper {
     // grammar admits the keyword on `exhibit` alone, and `exhibit state <M> parallel { … }` the way `state` does.
     const shortParallel = node.kind === 'exhibit' && node.exhibitState && readsShortNameParallel(node);
     if (node.isParallel || shortParallel) attrs.isParallel = true;
-    const el = this.create(eClass, {
+    if (declared !== undefined) {
+      attrs.statementNamed = true;
+      if (declared.succession) attrs.succession = declared.succession;
+      if (declared.visibility) attrs.visibility = declared.visibility;
+      const subject = unquoteName(node.name);
+      if (subject !== undefined) attrs[node.kind === 'assign' ? 'referent' : 'payload'] = subject;
+    }
+    const el = this.create(eClass, declared !== undefined ? {
+      ownerId: ownerId ?? undefined,
+      declaredName: unquoteName(declared.name),
+      declaredShortName: unquoteName(declared.shortName),
+      attrs,
+    } : {
       ownerId: ownerId ?? undefined,
       declaredName: shortParallel || exhibitedChain !== undefined || performedRef !== undefined ? undefined : unquoteName(node.name),
       declaredShortName: unquoteName(node.shortName),
@@ -3376,6 +3462,18 @@ class Mapper {
   }
 
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
+    const statement = this.namedStatement(node);
+    if (statement !== undefined) {
+      this.namedStatements.add(statement);
+      const extra = node.specializations.length > 0 || node.multiplicity.length > 0 || node.valueOp !== undefined || node.via !== undefined ||
+        (node.prefixes ?? []).length > 0 || (node.prefixMeta ?? []).length > 0 || (node.modifiers ?? []).length > 0;
+      if (extra) {
+        this.refuseStateForm(node, `\`${cstText(node)} ${statement.kind} …\`, a typing, multiplicity or modifier on a named ${statement.kind} action`);
+        return;
+      }
+      this.mapBehaviorStmt(statement, ownerId, node);
+      return;
+    }
     const pair = this.ownedCrossPair(node);
     if (pair && pair.head === node) return;
     // `interface a.p to b.q;` / `interface a to b;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the declaration
@@ -3467,7 +3565,10 @@ class Mapper {
       // Keyword-less feature: `out fuelOut : Fuel;` or `end p : T;`: a ReferenceUsage, directed or not (BNF
       // DefaultReferenceUsage, SysML v2 §8.2.2.6), and one a user-defined keyword leads (`#situation batteryLow;`,
       // `#k :>> L = 3;`: BNF ExtendedUsage), which is read as the same feature tagged.
-      eClass = 'ReferenceUsage';
+      // In an enumeration definition's body it is an enumerated value (BNF EnumeratedValue : EnumerationUsage =
+      // 'enum'? Usage, §8.2.2.8).
+      const inEnum = ownerId !== null && this.model.get(ownerId)?.eClass === 'EnumerationDefinition' && prefixes.length === 0;
+      eClass = inEnum ? 'EnumerationUsage' : 'ReferenceUsage';
     } else {
       // `#situation def Failure;` (BNF ExtendedDefinition): a plain Definition, which this tool models no metaclass
       // for. Kept verbatim, as an unsupported keyword is, so a save neither drops nor rewrites it.
@@ -3528,6 +3629,8 @@ class Mapper {
     if (node.flowFrom !== undefined || node.flowTo !== undefined) {
       const flowAttrs: Record<string, AttrValue> = {};
       if (node.ofPayload) flowAttrs.payload = node.ofPayload;
+      // `of item1 : Item1` (BNF PayloadFeature, §8.2.2.16): the payload's own name, beside its type.
+      if (node.ofName) flowAttrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
       // `message of T from a to b` (§7.16.3) is kept a message: its ends are events, not flow ends, and Save writes
       // the keyword back instead of turning it into a streaming `flow`.
       if (node.keyword === 'message') flowAttrs.isMessage = true;
@@ -3578,7 +3681,7 @@ class Mapper {
     // keyword; the serializer uses this marker to re-emit it keyword-less.
     // A `ref x :>> A;` declaration leads with the `ref` PREFIX (not a keyword),
     // so it keeps its keyword on re-emission.
-    if (!node.keyword && eClass === 'ReferenceUsage' && prefixes.every((p) => DIRECTIONS.has(p))) {
+    if (!node.keyword && (eClass === 'ReferenceUsage' || eClass === 'EnumerationUsage') && prefixes.every((p) => DIRECTIONS.has(p))) {
       attrs.keywordless = true;
     }
 
@@ -3588,6 +3691,7 @@ class Mapper {
     if (node.succession) attrs.succession = node.succession;
     if (node.via) attrs.via = node.via;
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
+    if (node.ofName) attrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
     if (node.sendTarget) attrs.sendTarget = node.sendTarget;
     if (node.modifiers && node.modifiers.length) attrs.modifiers = [...node.modifiers];
     if (node.prefixMeta && node.prefixMeta.length) {

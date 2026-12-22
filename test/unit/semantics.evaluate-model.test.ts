@@ -7486,11 +7486,16 @@ describe('a value, a reference and a binding that equate two parts or structured
       }
       expect(report.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), name).toEqual([]);
     }
-    // The sentence names the usage in its own owner, and the subsetted feature as its element has it: w's `part p3
-    // :> p1;` is w's (it said "as GI::W's own"), and `p2 :> q.p1` reads Q's own p1, never what w's q makes it.
+    // Written in w itself, `part p3 :> p1;` names w's own `p1` (`:>> p1` is what w has under that name, §7.6.2), so its
+    // load is 50 and the relation is decided: it was bound to W's `p1` and abstained.
+    {
+      const { model: gi } = await loadModelText(`package GI { ${T0} part def W { part p1 : T0; } part w : W { part :>> p1 { attribute :>> load = 50.0; } part p3 :> p1; }
+        constraint k { w.p3.load <= 5.0 } constraint kR { w.p3.load >= 5.0 } }`);
+      expect([check(gi!, 'GI::k').result, numeric(gi!, 'GI::k')]).toEqual(['violated', 'violated']);
+      expect(check(gi!, 'GI::kR').result).toBe('satisfied');
+    }
+    // The sentence names the usage in its own owner, and the subsetted feature as its element has it: `p2 :> q.p1` reads Q's own p1, never what w's q makes it.
     for (const [name, text, read, sentence] of [
-      ['GI', 'part def W { part p1 : T0; } part w : W { part :>> p1 { attribute :>> load = 50.0; } part p3 :> p1; }', 'w.p3.load',
-        '`p3` in GI::w subsets `p1`, which GI::w reads otherwise: this tool reads `p3` through GI::W\'s own `p1`, never as one of what `p1` is in GI::w'],
       ['SC', 'part def Q { part p1 : T0; } part def W { part q : Q; part p2 :> q.p1; } part w : W { part :>> q { part :>> p1 { attribute :>> load = 50.0; } } }', 'w.p2.load',
         '`p2` in SC::W subsets `q.p1`, which SC::w::q reads otherwise: this tool reads `p2` through SC::Q\'s own `p1`, never as one of what `p1` is in SC::w::q'],
     ] as const) {

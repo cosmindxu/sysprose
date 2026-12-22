@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { isStatementLabel } from '@core/index';
 import {
   type AttrValue,
   type ElementId,
@@ -247,7 +248,8 @@ const duplicateName: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue; // trusted, well-formed library content
       // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
-      if (el.eClass === 'AssignmentActionUsage' && el.attrs.actionKind === 'assign') continue;
+      // `accept Go;` and `send Sig;` likewise carry their payload's type (§7.17.8).
+      if (isStatementLabel(el)) continue;
       const name = el.declaredName;
       if (name === undefined || name.trim() === '') continue;
       const ownerKey = el.ownerId ?? '\0root';

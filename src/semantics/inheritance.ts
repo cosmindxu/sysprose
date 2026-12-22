@@ -40,16 +40,26 @@ export function generalizationsOf(model: Model, typeId: ElementId): ElementRecor
  */
 export function variantGeneral(model: Model, id: ElementId): ElementRecord[] {
   const el = model.get(id);
-  if (el === undefined || el.attrs.isVariant !== true || !isUsage(el.eClass) || el.ownerId === null) return [];
+  if (el === undefined || !isUsage(el.eClass) || el.ownerId === null) return [];
   const owner = model.get(el.ownerId);
+  if (owner !== undefined && isEnumeratedValue(el, owner)) return [owner];
+  if (el.attrs.isVariant !== true) return [];
   if (owner === undefined || owner.attrs.isVariation !== true || owner.id === id) return [];
   if (owner.eClass.endsWith('Definition') || isUsage(owner.eClass)) return [owner];
   return [];
 }
 
+/**
+ * Whether `f` is an enumerated value of `owner`: an enumeration definition is always a variation and its enumerated
+ * values are its variants, written without `variant` (SysML v2 §7.8.1, §8.3.8 validateEnumerationDefinitionIsVariation).
+ */
+export function isEnumeratedValue(f: ElementRecord, owner: ElementRecord): boolean {
+  return owner.eClass === 'EnumerationDefinition' && f.eClass === 'EnumerationUsage' && f.ownerId === owner.id;
+}
+
 /** Whether `f` is a variant of the variation `owner` (a variant is a variation's member, not a feature it passes on). */
 function isVariantOfVariation(model: Model, f: ElementRecord, owner: ElementRecord): boolean {
-  return f.attrs.isVariant === true && owner.attrs.isVariation === true && f.ownerId === owner.id;
+  return isEnumeratedValue(f, owner) || f.attrs.isVariant === true && owner.attrs.isVariation === true && f.ownerId === owner.id;
 }
 
 function generalsBfs(model: Model, typeId: ElementId): ElementRecord[] {

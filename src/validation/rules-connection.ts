@@ -43,6 +43,7 @@ import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/c
 import { featureIn } from '../semantics/instance-read';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
+  declaredDirection,
   directedFeaturesOf,
   declaredDefinitions,
   effectiveDirection,
@@ -313,6 +314,10 @@ export const flowEndCompatibility: ValidationRule = {
           [tgt, 'target'],
         ] as const) {
           if (end === undefined) continue;
+          // A message's ends are the events or occurrences it goes between (§7.16.3), not features that hold what it
+          // carries: `message of Sig from a to b` between two parts says nothing about a part being a Sig.
+          const endFeature = model.get(end);
+          if (el.attrs.isMessage === true && endFeature !== undefined && endFeature.eClass !== 'ItemUsage' && declaredDirection(model, end) === undefined) continue;
           const defs = declaredDefinitions(model, end);
           if (defs.length === 0) continue;
           const conforms = defs.some(

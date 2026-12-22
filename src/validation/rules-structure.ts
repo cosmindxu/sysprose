@@ -38,7 +38,7 @@
  * inherited multiplicity, or an unresolved type gives no finding.
  */
 
-import { isRelationship } from '@core/index';
+import { isRelationship, statementSubject } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { findLibraryType } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
@@ -49,7 +49,7 @@ import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, generalizationsOf, redefinedClosure } from '../semantics/inheritance';
+import { effectiveNameOf, generalizationsOf, isEnumeratedValue, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
 import type { Diagnostic, ValidationRule } from './types';
 
@@ -1353,7 +1353,7 @@ export const connectorEndMultiplicity: ValidationRule = {
         return rel;
       };
       const ends: (End | undefined)[] = [];
-      if (el.source?.[0] && el.target?.[0]) {
+      if (el.source?.[0] && el.target?.[0] && el.attrs.bodyEnds !== true) {
         const pairs = endPairs(model, el.id);
         (['source', 'target'] as const).forEach((which) => {
           const rel = sameOwner(el[which]![0]);
@@ -1736,7 +1736,7 @@ export const inheritedNameConflict: ValidationRule = {
       if (generals.length === 0) continue;
       const own = model.children(el.id).filter((c) => isUserElement(c) && !isRelationship(c.eClass) && isKindOf(c.eClass, 'Usage'));
       const inherited = new Map<ElementId, ElementRecord>();
-      for (const g of generals) for (const c of model.children(g.id)) if (named(c)) inherited.set(c.id, c);
+      for (const g of generals) for (const c of model.children(g.id)) if (named(c) && !isEnumeratedValue(c, g)) inherited.set(c.id, c);
       if (inherited.size === 0) continue;
       const redefined = new Set<ElementId>();
       for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);
@@ -1763,12 +1763,27 @@ export const inheritedNameConflict: ValidationRule = {
       // A parameter of a behaviour or constraint (`constraint c : R { in cap = 3; }`) redefines the inherited parameter
       // of its position implicitly (KerML §7.4.7, SysML v2 §7.17.2, §7.19.2), so a directed feature there is not new.
       for (const f of own) {
-        if (f.declaredName === undefined) continue;
+        // `:>> w` declares no name and goes by the one it redefines: under two generals that each own a `w` it takes
+        // the first, and the other stays inherited beside it.
+        const name = f.declaredName ?? effectiveNameOf(model, f);
+        if (name === undefined) continue;
         if (behavioural && typeof f.attrs.direction === 'string') continue;
         // A requirement's or case's `subject`, actors and stakeholders redefine the general's of that role (§7.20.2).
         if (typeof f.attrs.requirementRole === 'string') continue;
-        const hit = byName.get(f.declaredName)?.find((i) => !redefinedClosure(model, f).some((r) => r.id === i.id));
+        // A connection's end redefines the end of its definition at the same position implicitly (KerML
+        // checkFeatureEndRedefinition, SysML v2 §7.13.2), so `end hub ::> x;` under that end's name is not new.
+        if (f.attrs.isEnd === true && f.declaredName !== undefined) {
+          const at = own.filter((c) => c.attrs.isEnd === true).findIndex((c) => c.id === f.id);
+          const end = definitionEndsOf(model, el.id)[at];
+          if (end !== undefined && (end.declaredName ?? effectiveNameOf(model, end)) === f.declaredName) continue;
+        }
+        const hit = byName.get(name)?.find((i) => !redefinedClosure(model, f).some((r) => r.id === i.id));
         if (hit === undefined) continue;
+        if (f.declaredName === undefined) {
+          const taken = redefinedClosure(model, f).find((r) => r.declaredName === name);
+          mk(`"${qualifiedLabel(model, el)}" redefines ${taken ? qualifiedLabel(model, taken) : `\`${name}\``} and still inherits ${qualifiedLabel(model, hit)} of the same name; \`:>> ${name}\` redefines one feature, so name both (\`:>> ${taken ? qualifiedLabel(model, taken) : name}, ${qualifiedLabel(model, hit)}\`) (SysML v2 §7.6.2).`);
+          continue;
+        }
         mk(`"${qualifiedLabel(model, el)}" owns ${qualifiedLabel(model, f)} and inherits ${qualifiedLabel(model, hit)} of the same name without redefining it; an owned feature's name must differ from the inherited ones (SysML v2 §7.6.2). Write \`:>> ${f.declaredName}\` to redefine it, or rename it.`);
       }
     }
@@ -1805,9 +1820,10 @@ export const assignmentToConstant: ValidationRule = {
     };
     for (const el of model.all()) {
       if (!isUserElement(el)) continue;
-      if (el.eClass === 'AssignmentActionUsage' && el.declaredName !== undefined) {
-        const t = resolveFullName(model, el.declaredName, el.ownerId, { exclude: el.id });
-        if (constant(t)) report(el, t!, `The assignment \`${el.declaredName} := …\``);
+      const assigned = el.eClass === 'AssignmentActionUsage' ? statementSubject(el) : undefined;
+      if (assigned !== undefined) {
+        const t = resolveFullName(model, assigned, el.ownerId, { exclude: el.id });
+        if (constant(t)) report(el, t!, `The assignment \`${assigned} := …\``);
       } else if (el.eClass === 'TransitionUsage' && typeof el.attrs.effect === 'string') {
         const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(el.attrs.effect);
         if (m === null) continue;

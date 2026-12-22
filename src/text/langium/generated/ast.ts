@@ -692,6 +692,7 @@ export interface Definition extends langium.AstNode {
     name?: Name | PlainRefName | RefName | VariantRefPath;
     nameChain: Array<RefName>;
     ofMult: Array<Multiplicity>;
+    ofName?: Name;
     ofPayload?: QualifiedName;
     prefixes: Array<'variant' | Direction | Prefix>;
     prefixMeta: Array<PrefixMetadata>;
@@ -1645,6 +1646,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'name' },
                         { name: 'nameChain', defaultValue: [] },
                         { name: 'ofMult', defaultValue: [] },
+                        { name: 'ofName' },
                         { name: 'ofPayload' },
                         { name: 'prefixes', defaultValue: [] },
                         { name: 'prefixMeta', defaultValue: [] },

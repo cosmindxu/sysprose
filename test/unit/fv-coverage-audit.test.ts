@@ -442,3 +442,97 @@ describe('semantic review (2026-12-21): readings the four reviewers found wrong 
     expect(m2.qualifiedName(t.target![0]!)).toBe('P1::A');
   });
 });
+
+describe('semantic review, second part (2026-12-21): names, enumerations, ends, messages and named statements', () => {
+  const el = (m: Model, qn: string) => m.all().find((e) => m.qualifiedName(e.id) === qn && !e.eClass.includes('Relationship'))!;
+  const load = async (src: string) => {
+    const l = await loadModelText(src);
+    return { m: l.model!, codes: l.report.diagnostics.map((d) => d.code ?? ''), losses: await saveRoundTripLosses(l.model!) };
+  };
+  /** The one target of `from`'s relationships of a kind. */
+  const to = (m: Model, qn: string, kind: string) => m.get(m.relationshipsFrom(el(m, qn).id).find((r) => r.eClass === kind)!.target![0]!)!;
+
+  it('`:>`, a chain and a qualified name bind the feature that redefines the inherited one, and Save keeps it (§7.6.2)', async () => {
+    const { m, codes, losses } = await load(`package P { part def Cyl; part def E { part cyl : Cyl[2..*]; }
+      part def F :> E { part redefines cyl[4]; part first1 :> cyl[1]; } part e : F; part c1 :> e.cyl[1]; part c2 :> F::cyl[1]; }`);
+    for (const q of ['P::F::first1', 'P::c1', 'P::c2']) expect(m.qualifiedName(to(m, q, 'Subsetting').ownerId!)).toBe('P::F');
+    expect(codes).toEqual([]);
+    expect(losses).toEqual([]);
+  });
+
+  it('a chain through a re-typed feature reaches what only the new type has', async () => {
+    const { codes } = await load(`package P { part def E; part def E2 :> E { attribute boost : ScalarValues::Real; } part def V { part eng : E; }
+      part def V2 :> V { part redefines eng : E2; } part car : V2; part def S { attribute b :> car.eng.boost; } }`);
+    expect(codes).toEqual([]);
+  });
+
+  it('a feature the scope declares itself keeps its name beside one that redefines it', async () => {
+    const { m } = await load('package P { part def C { part w; part r :>> w; part s :> w; } }');
+    expect(m.qualifiedName(to(m, 'P::C::s', 'Subsetting').id)).toBe('P::C::w');
+  });
+
+  it('a value written without `enum` is an enumeration usage defined by its enumeration (§7.8, §8.2.2.8)', async () => {
+    const { m, codes, losses } = await load(`package P { enum def Color { red; green; } attribute def L { attribute color : Color; }
+      enum def Risk :> L { enum low { :>> color = Color::green; } enum high { :>> color = Color::red; } } }`);
+    expect(el(m, 'P::Color::red').eClass).toBe('EnumerationUsage');
+    expect(codes).toEqual([]);
+    expect(losses).toEqual([]);
+  });
+
+  it('Save keeps a subsetting of a variant written as a reference', async () => {
+    const { losses } = await load(`package P { part def E; part small : E; variation part def EC :> E { variant small; }
+      part def V { part engine : EC; } part c : V { part :>> engine :> EC::small; } }`);
+    expect(losses).toEqual([]);
+  });
+
+  it('`:>> w` under two generals that each own a `w` is reported for the one it leaves', async () => {
+    const m = await bound('package P { part def A { part w; } part def B { part w; } part def C :> A, B { part :>> w; } }');
+    expect(said(m, 'inherited-name-conflict').join()).toMatch(/redefines P::A::w and still inherits P::B::w/);
+    const ok = await bound('package P { part def A { part w; } part def B { part w; } part def C :> A, B { part :>> A::w, B::w; } }');
+    expect(said(ok, 'inherited-name-conflict')).toEqual([]);
+  });
+
+  const FI = `item def Fuel; port def FP { out item fuel : Fuel; } interface def FI { end supplier : FP; end consumer : ~FP; }
+    part def Tank { port fp : FP; } part def Eng { port fp : ~FP; }`;
+  it('ends given in the body connect, are judged by the end they redefine, and are saved in the body (§7.13.2)', async () => {
+    const body = (a: string, b: string) => `package P { ${FI} part s { part t : Tank; part e : Eng; interface i : FI { ${a} ${b} } } }`;
+    const good = await load(body('end :>> supplier ::> t.fp;', 'end :>> consumer ::> e.fp;'));
+    expect(good.codes).toEqual([]);
+    expect(good.losses).toEqual([]);
+    expect(connectivityReport(good.m).unconnectedPorts).toEqual([]);
+    const swapped = await load(body('end :>> supplier ::> e.fp;', 'end :>> consumer ::> t.fp;'));
+    expect(swapped.codes.filter((c) => c === 'validation/interface-end-conformance')).toHaveLength(2);
+    expect((await load(body('end supplier ::> t.fp;', 'end consumer ::> e.fp;'))).codes).toEqual([]);
+  });
+
+  it('three body ends are matched by the end they redefine, else by position', async () => {
+    const D = 'part def A; part def B; part def C; connection def T { end ea : A; end eb : B; end ec : C; }';
+    const c = (ends: string) => load(`package P { ${D} part s { part a : A; part b : B; part c : C; connection k : T { ${ends} } } }`);
+    expect((await c('end :>> eb ::> b; end :>> ea ::> a; end :>> ec ::> c;')).codes).toEqual([]);
+    expect((await c('end :>> eb ::> a; end :>> ea ::> b; end ::> c;')).codes).toEqual(['validation/interface-end-conformance', 'validation/interface-end-conformance']);
+  });
+
+  it('`of x : T` is one payload, and a message between parts is not compared with it (§7.16)', async () => {
+    const { m, codes, losses } = await load(`package P { item def Fuel; part def A { out item f : Fuel; } part def B { in item g : Fuel; }
+      part s { part a : A; part b : B; flow ff of f : Fuel from a.f to b.g; message mm of x : Fuel from a to b; } }`);
+    expect(el(m, 'P::s::mm').attrs).toMatchObject({ payload: 'Fuel', payloadName: 'x', isMessage: true });
+    expect(codes).toEqual([]);
+    expect(losses).toEqual([]);
+  });
+
+  it('`action s1 assign …` and `action acc accept …` are one named action each (§7.17.8, §7.17.9)', async () => {
+    const { m, codes, losses } = await load(`package P { item def Go; action def A { attribute n : ScalarValues::Integer = 1;
+      action s1 assign n := n * 10; action s2 assign n := n + 1; first start then s2; first s2 then s1; first s1 then acc; action acc accept h : Go; first acc then done; } }`);
+    expect(el(m, 'P::A::s1').eClass).toBe('AssignmentActionUsage');
+    expect(el(m, 'P::A::acc').eClass).toBe('AcceptActionUsage');
+    expect(codes).toEqual([]);
+    expect(losses).toEqual([]);
+    expect(runActionFlow(m, el(m, 'P::A').id).valueStore.get('n')).toBe(20);
+  });
+
+  it('an unnamed accept declares no name: its payload type resolves past it, and two are no duplicates', async () => {
+    const { m, codes } = await load('package P { item def Go; action def A { accept Go; accept g : Go; accept Go; } }');
+    expect(m.qualifiedName(to(m, 'P::A::g', 'FeatureTyping').id)).toBe('P::Go');
+    expect(codes).toEqual([]);
+  });
+});

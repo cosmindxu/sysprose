@@ -35,7 +35,7 @@
  */
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { resolveName } from './resolve-names';
 import { connectorEndsOf } from './connectors';
 
@@ -391,7 +391,7 @@ export interface EndMismatch {
  */
 export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
   const c = model.get(connId);
-  if (c?.attrs.naryList === true) {
+  if (c?.attrs.naryList === true || (c?.attrs.bodyEnds === true && (c.source?.length ?? 0) === 0)) {
     // N-ary connection (three or more related features, written `connect (a, b, c)`): each related feature meets the
     // definition end in the same position (KerML §7.4.6.2, "matched in order"). Fewer related features than ends, or
     // a definition with fewer ends than features, pairs only the positions both have.
@@ -399,8 +399,13 @@ export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
     const related = connectorEndsOf(model, connId);
     if (ends.length < 3 || related.length < 3) return [];
     const pairs: PairedEnd[] = [];
+    // An end written `:>> hub ::> x` says which definition end it is; the others are matched by position.
+    const own = model.children(connId).filter((k) => k.attrs.isEnd === true);
     related.forEach((r, i) => {
-      if (ends[i]) pairs.push({ end: ends[i], related: r, written: 'position' });
+      const line = own.length === related.length ? redefinedClosure(model, own[i]!).map((g) => g.id) : [];
+      const named = ends.find((e) => line.includes(e.id));
+      const end = named ?? ends[i];
+      if (end) pairs.push({ end, related: r, written: named ? 'name' : 'position' });
     });
     return endMismatchesOfPairs(model, pairs);
   }
@@ -448,7 +453,7 @@ export type EndPairing = { pairs: PairedEnd[] } | { reason: EndPairReason; detai
 export function pairEndsAgainst(model: Model, usageId: ElementId, defId: ElementId): EndPairing {
   const c = model.get(usageId);
   if (!c) return { reason: 'unbound-interface', detail: `the interface usage \`${usageId}\` is not in the model` };
-  if (c.attrs.naryList === true) {
+  if (c.attrs.naryList === true || (c.attrs.bodyEnds === true && (c.source?.length ?? 0) === 0)) {
     return { reason: 'nary-interface', detail: 'an interface usage with three or more ends has no two-end mapping' };
   }
   const ends = definitionEndsFor(model, defId);

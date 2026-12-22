@@ -51,6 +51,7 @@
  * Memberships, Imports & name resolution).
  */
 
+import { isStatementLabel } from '@core/index';
 import { type ElementId, type ElementRecord, type Model, isRelationship } from '@core/index';
 import { findLibraryType } from '@core/index';
 import { generalizationsWithImplicit } from './featuring';
@@ -121,6 +122,7 @@ export function isPublic(el: ElementRecord): boolean {
 
 /** Does an element expose `name` as its (own) declared or short name? */
 function matchesOwnName(el: ElementRecord, name: string): boolean {
+  if (isStatementLabel(el)) return el.declaredShortName === name; // `accept Go;` declares no `Go`
   return el.declaredName === name || el.declaredShortName === name;
 }
 
@@ -170,7 +172,7 @@ function scopeIndex(model: Model, scopeId: ElementId | null): ScopeIndex | undef
   };
   for (const child of children) {
     if (!isRelationship(child.eClass)) {
-      add(index.own, child.declaredName, child);
+      if (!isStatementLabel(child)) add(index.own, child.declaredName, child);
       add(index.own, child.declaredShortName, child);
     } else if (child.eClass === 'Membership') {
       const alias = aliasNameOf(child);

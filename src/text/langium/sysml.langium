@@ -544,7 +544,7 @@ FeatureModifier returns string:
 // loop/while/for control clause.
 fragment DeclMiddle:
     ('via' via=QualifiedName)?
-    ('of' ofPayload=QualifiedName (ofMult+=Multiplicity)?)?
+    ('of' (ofName=Name ':')? ofPayload=QualifiedName (ofMult+=Multiplicity)?)?
     ('from' (fromMult+=Multiplicity)? flowFrom=QualifiedName (fromSpecs+=Specialization)*
         'to' (toMult+=Multiplicity)? flowTo=QualifiedName (toSpecs+=Specialization)*)?
     // SysML v2 §8.2.2.13 ConnectorEnd: an end may name the definition end it

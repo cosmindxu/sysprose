@@ -548,7 +548,7 @@ describe('statement kinds — what the writer accepts, a save keeps', () => {
       'Flow ff', // flow ff from a to b;
       'BindingConnectorAsUsage', // bind a = b;
       'Disjoining', // disjoint PD from PD2;  (the one statement form isRelationship misses)
-      'ReferenceUsage low', // enum literal
+      'EnumerationUsage low', // enum literal
       'ReferenceUsage v', // subject
       'ConstraintUsage ac', // assume
       'ConstraintUsage rc', // require
