@@ -1,12 +1,13 @@
 """Random state machines, each property pattern decided by an LTL model checker written here from the patterns' formulas.
 
-  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet|guarded|atoms|parallel] > test/fixtures/verification/behaviour-oracle.json
+  python3 scripts/gen-behaviour-oracle.py [seed] [machines] [quiet|guarded|atoms|parallel|timed] > test/fixtures/verification/behaviour-oracle.json
 
 The formulas are Dwyer, Avrunin and Corbett's, one for each pattern and scope; `precedence` after Q is asked of the first
 Q. A machine has three to five states, at most one of them composite, competing transitions and completion transitions
 that go forward only; a run that nothing moves stays where it is. `quiet` names no events, where `recovery` is decided;
 `guarded` has a variable, guards, and entry, exit and transition assignments; `atoms` puts expressions over the variable
-in the properties too; `parallel` has two regions with events of their own.
+in the properties too; `parallel` has two regions with events of their own; `timed` has `accept after n`, decided over clocks
+kept here, one for each active state: a composite's runs on while its substates change, and what is due fires.
 """
 import collections, itertools, json, random, sys
 random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 11); N=int(sys.argv[2]) if len(sys.argv)>2 else 60; QUIET=len(sys.argv)>3 and sys.argv[3]=='quiet'
@@ -77,7 +78,7 @@ def formula(pat,scope,n=1):
         f=G(Not(P))
         for _ in range(n): f=W(Not(P),And(P,W(P,And(Not(P),f))))
         return f
-def props_for(init,succ,lab_of,pool,holds,count=9):
+def props_for(init,succ,lab_of,pool,holds,count=9,extra=()):
     """Random properties over the machine `succ`, whose states carry the names `holds` gives, with the oracle's answer."""
     reach={init}; todo=[init]
     while todo:
@@ -85,10 +86,17 @@ def props_for(init,succ,lab_of,pool,holds,count=9):
             if t not in reach: reach.add(t); todo.append(t)
     S={s:succ[s] for s in reach}; props=[]
     for _ in range(count):
-        pat=random.choice(['absence','universality','existence','response','precedence','bounded-existence','cover']); scope='globally' if pat in('bounded-existence','cover') else random.choice(['globally','before','after','between','after-until'])
+        pat=random.choice(['absence','universality','existence','response','precedence','bounded-existence','cover',*extra]); scope='globally' if pat in('bounded-existence','cover','recovery') else random.choice(['globally','before','after','between','after-until'])
         at=dict(zip('PQRS',random.sample(pool,min(4,len(pool)))+[random.choice(pool)]*4)) if random.random()<0.7 else {x:random.choice(pool) for x in 'PQRS'}
         bn=random.choice([1,2]); lab={s:{x for x,v in at.items() if holds(s,v)} for s in reach}
-        truth=any('P' in lab[s] for s in reach) if pat=='cover' else not exists(init,S,lab,Not(formula(pat,scope,bn)))
+        def back(s):
+            seen={s}; td=[s]
+            while td:
+                q=td.pop()
+                if 'P' in lab[q]: return True
+                td+=[t for t in S[q] if t not in seen and not seen.add(t)]
+            return False
+        truth=any('P' in lab[s] for s in reach) if pat=='cover' else all(back(s) for s in reach) if pat=='recovery' else not exists(init,S,lab,Not(formula(pat,scope,bn)))
         QnR=And(ap('Q'),Not(ap('R')))
         opened={'globally':T,'before':F(ap('R')),'after':F(ap('Q')),'between':F(And(QnR,F(ap('R')))),'after-until':F(QnR)}[scope]
         say=lambda v: v if v.startswith('n ') else f'state {v}'
@@ -145,9 +153,39 @@ def parallel():
     reg=lambda nm,names,tr:f'state {nm} {{ entry; then {names[0]}; '+' '.join(f'state {s};' for s in names)+' '+' '.join(f'transition first {f} accept {e} then {t};' for f,e,t in tr)+' }'
     text='package G { item def E1; item def E2; item def F1; item def F2; state def M parallel { '+reg('ra',A,ta)+' '+reg('rb',B,tb)+' } }'
     return {'text':text,'props':props_for((A[0],B[0]),succ,None,A+B,lambda s,v:v in s)}
+def timed():
+    """Clocks in half units. A property whose answer hangs on which of two transitions due at one instant goes first is left out."""
+    n=random.randint(3,4); names=['a','b','c','d'][:n]; comp=random.choice([None]+names); subs=['x','y'] if comp else []; evs=['E1'] if random.random()<0.6 else []
+    trig=lambda pe:random.choice(evs) if evs and random.random()<pe else random.randint(1,4)
+    tr=[(s,trig(0.3),random.choice([x for x in names if x!=s])) for s in names for _ in range(random.choice([0,1,1,2]))]
+    inner=[('x',trig(0.3),'y')]+([('y',trig(0.3),'x')] if random.random()<0.7 else []) if comp else []
+    tr=list(dict.fromkeys(tr)); allt=tr+inner; par=lambda s:comp if s in subs else None; dwell=lambda s:[2*e for f,e,_ in allt if f==s and isinstance(e,int)]
+    def go(leaf,cl,cc,f,t,d):
+        if f==leaf and par(leaf) and t in subs: return (t,0,cc+d if dwell(comp) else 0)      # inside: the composite's clock runs on
+        return ('x' if t==comp else t,0,0)
+    def graph(inner_first):
+        init=('x' if comp=='a' else 'a',0,0); succ={}; todo=[init]
+        while todo:
+            q=todo.pop()
+            if q in succ: continue
+            leaf,cl,cc=q; lv=[(leaf,cl)]+([(comp,cc)] if par(leaf) else []); due=[2*e-c for s,c in lv for f,e,_ in allt if f==s and isinstance(e,int)]; m=min(due) if due else None; nx=set()
+            for s,c in lv:
+                hit=[go(leaf,cl,cc,f,t,m) for f,e,t in allt if f==s and isinstance(e,int) and 2*e-c==m]
+                nx|=set(hit)
+                if hit and inner_first: break
+            for e in evs:
+                for s,_ in lv:
+                    hit=[go(leaf,cl,cc,f,t,d) for f,g,t in allt if f==s and g==e for d in (range(m+1) if m is not None else [0])]
+                    if hit: nx|=set(hit); break
+            succ[q]=sorted(nx) or [q]; todo+=succ[q]
+        return init,succ
+    line=lambda f,e,t:f'transition first {f} accept '+(f'after {e}' if isinstance(e,int) else e)+f' then {t};'
+    text='package G { '+' '.join(f'item def {e};' for e in evs)+' state def M { entry; then a; '+' '.join(f'state {s};' if s!=comp else f'state {s} {{ entry; then x; state x; state y; '+' '.join(line(*q) for q in inner)+' }' for s in names)+' '+' '.join(line(*q) for q in tr)+' } }'
+    holds=lambda s,v:v in(s[0],par(s[0])); st=random.getstate(); A=props_for(*graph(True),None,names+subs,holds,extra=('recovery',)); random.setstate(st); B=props_for(*graph(False),None,names+subs,holds,extra=('recovery',))
+    return {'text':text,'props':[x for x,y in zip(A,B) if x==y]}
 KIND=sys.argv[3] if len(sys.argv)>3 else ''; ATOMS=KIND=='atoms'
-if KIND in('guarded','atoms','parallel'):
-    json.dump([(parallel if KIND=='parallel' else guarded)() for _ in range(N)],sys.stdout); sys.exit()
+if KIND in('guarded','atoms','parallel','timed'):
+    json.dump([{'parallel':parallel,'timed':timed}.get(KIND,guarded)() for _ in range(N)],sys.stdout); sys.exit()
 out=[]
 for k in range(N):
     n=random.randint(3,5); names=['a','b','c','d','e'][:n]; comp=random.choice([None,None]+names[1:]); subs=['x','y'] if comp else []

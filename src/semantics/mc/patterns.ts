@@ -104,6 +104,7 @@ import {
   MAX_COMPLETION,
   afterDuration,
   dwellTicks,
+  priorityLevel,
   hashConfig,
   leafOf,
   activeLeavesOf,
@@ -1459,9 +1460,9 @@ function search(
       const enabled =
         input.kind === 'completion' ? completion.enabled : candidatesOf(model, here.config, input).enabled;
       if (enabled.length === 0) continue;
-      const innermost = enabled[0].level;
+      const priority = priorityLevel(enabled);
       for (const choice of enabled) {
-        if (choice.level !== innermost) continue;
+        if (choice.level < priority) continue;
         const next = advanceConfig(model, here.config, choice);
         const run = input.kind === 'completion' ? here.completionRun + 1 : 0;
         // THE CHASE BUDGET CUT THE RELATION HERE, and the source is marked BEFORE anything can drop
@@ -1918,6 +1919,35 @@ function traceOf(model: Model, leaf: ProductNode): TraceStep[] {
       ...(n.config.par === undefined ? {} : { leaves: activeLeavesOf(n.config) }),
     };
   });
+}
+
+/**
+ * Why a cycle cannot be run for ever, where it takes time and never leaves a state with a dwell of its own: that state's
+ * count is not started again by a pass, so it is met on some pass, however long. `undefined` where there is none.
+ */
+function outlastedDwell(model: Model, entry: TraceStep, cycle: readonly TraceStep[]): string | undefined {
+  const timed = (id: ElementId): boolean => {
+    const t = model.get(id);
+    return t !== undefined && afterDuration(t) !== undefined;
+  };
+  if (!cycle.some((s) => (s.fires ?? (s.transition === null ? [] : [s.transition.id])).some(timed))) return undefined;
+  const active = (s: TraceStep): Set<ElementId> => {
+    const out = new Set<ElementId>(s.stack.map((x) => x.id));
+    for (const leaf of s.leaves ?? []) {
+      for (let e = model.get(leaf); e !== undefined; e = e.ownerId == null ? undefined : model.get(e.ownerId)) out.add(e.id);
+    }
+    return out;
+  };
+  const sets = [entry, ...cycle].map(active);
+  const left = new Set(cycle.flatMap((s) => s.fires ?? (s.transition === null ? [] : [s.transition.id])).flatMap((id) => model.get(id)?.source ?? []));
+  for (const id of sets[0]) {
+    if (left.has(id) || !sets.every((s) => s.has(id))) continue; // left, and its count started again, in the cycle
+    const dwell = model.all().find((t) => t.eClass === 'TransitionUsage' && t.source?.includes(id) === true && afterDuration(t) !== undefined);
+    if (dwell !== undefined) {
+      return `the cycle takes time and never leaves \`${model.qualifiedName(id)}\`, whose own dwell ${transitionLabel(transitionRef(model, dwell))} comes due on some pass`;
+    }
+  }
+  return undefined;
 }
 
 /** Does a witness replay through the interpreter — and, where it does not, where not and why. */
@@ -2903,7 +2933,11 @@ function livenessRow(
     const trace = traceOf(model, leaf);
     const prefixSteps = trace.length - 1 - lasso.cycle.length;
     const witness = trace.map((t) => (t.index > prefixSteps ? { ...t, cycle: true } : t));
-    const replay = replayWitness(model, machineId, witness, bounds.maxCompletion);
+    const cycle = witness.filter((t) => t.cycle === true);
+    const outlasted = outlastedDwell(model, witness[prefixSteps], cycle);
+    if (outlasted !== undefined) return notReplayed(witness, 'lasso', outlasted);
+    // Twice round: the first pass starts from the clocks the prefix left, every later one from those a pass leaves.
+    const replay = replayWitness(model, machineId, [...witness, ...cycle], bounds.maxCompletion);
     if (!replay.replays) return notReplayed(witness, 'lasso', replay.reason);
     const stutter = lasso.cycle.length === 0;
     const shape = stutter

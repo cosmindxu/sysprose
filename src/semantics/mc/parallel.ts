@@ -59,6 +59,7 @@ import {
   isParallelState,
   machineRegion,
   parallelRegions,
+  priorityLevel,
   regionScope,
   runStatePhase,
   stepCandidates,
@@ -469,13 +470,15 @@ export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput,
         // A region that ends in a parallel state of its own answers with that state's macros (its choices came with them).
         const nestedMacros = found.enabled[0].macro !== undefined;
         const innermost = found.enabled[0].level;
-        const alts = nestedMacros ? found.enabled : found.enabled.filter((e) => e.level === innermost);
+        const priority = priorityLevel(found.enabled);
+        const alts = nestedMacros ? found.enabled : found.enabled.filter((e) => e.level >= priority);
         // A dwell is offered to each region independently: under the clock a region takes it only once its own state's
         // count is met, so two regions carrying one dwell label need not fire together. The skip branch keeps the walk a
         // superset of the clocked runs (an existential result still has to replay through the interpreter).
         if (input.kind === 'trigger' && isDwellLabel(input.trigger)) next.push(b);
         if (oi === 0) regionChoices.push(...found.regionChoices);
-        if (!nestedMacros && alts.length > 1 && oi === 0) regionChoices.push({ cfg: regionView(b.at, i), enabled: alts });
+        const hidden = found.enabled.filter((e) => e.level === innermost);
+        if (!nestedMacros && hidden.length > 1 && oi === 0) regionChoices.push({ cfg: regionView(b.at, i), enabled: hidden });
         for (const a of alts) {
           const picks = b.picks.slice();
           picks[i] = a;
@@ -493,13 +496,15 @@ export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput,
     }
   });
   if (input.kind === 'completion' && macros.length === 0) return { ...outer, undetermined, regionChoices: [] };
-  if (input.kind === 'trigger' && outer.enabled.length > 0) return { ...outer, regionChoices: [] };
+  // One event goes to the outer state that takes it; a dwell of its own is one more thing that may come due.
+  const dwell = input.kind === 'trigger' && isDwellLabel(input.trigger);
+  if (input.kind === 'trigger' && outer.enabled.length > 0 && !dwell) return { ...outer, regionChoices: [] };
   const level = cfg.stack.length - 1;
   const enabled: EnabledTransition[] = macros.map((b) => {
     const rep = b.picks.find((p) => p !== null)!;
     return { transition: rep.transition, level, label: rep.label, macro: { picks: b.picks, order: b.order } };
   });
-  return { enabled, undetermined, regionChoices };
+  return { enabled: dwell ? [...enabled, ...outer.enabled] : enabled, undetermined, regionChoices };
 }
 
 /**

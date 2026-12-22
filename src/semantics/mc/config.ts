@@ -1080,6 +1080,16 @@ export function afterDuration(tr: ElementRecord): number | undefined {
   return undefined;
 }
 
+/**
+ * The level below which an enabled transition is beaten: the innermost one an EVENT or a completion is enabled at. A
+ * dwell beats nothing. Two states that both write `accept after 3` share a label and not an instant, each counting from
+ * its own entry: a composite's fires while a substate waits out its own, where one event goes to the innermost state
+ * that takes it. Read as one event, the composite's never fired and what it leads to was called unreachable.
+ */
+export function priorityLevel(enabled: readonly EnabledTransition[]): number {
+  return Math.max(-1, ...enabled.filter((e) => afterDuration(e.transition) === undefined).map((e) => e.level));
+}
+
 /** The outermost state (usage or definition) that holds an element: the machine its dwells are counted in. */
 function machineRootOf(model: Model, el: ElementRecord): ElementId {
   let root = el.id;

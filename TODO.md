@@ -2316,6 +2316,9 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **A part or port the system may do without** (`part k : Mid [0..1];`) was read as present, and a design that fails
       without it was called refined, given cut sets, and composed. `refine`, `fault-tree` and `contracts --compose` leave
       it undecided and name the part; a counterexample stands.
+- [x] **Two dwells of one length in a composite and its substate** (`accept after 3` on both) were offered as one event the
+      substate always took: what the composite's led to was called unreachable, and its absence passed. A run repeated for
+      ever is withheld where a dwell of a state it never leaves comes due. Checked over clocks: `gen-behaviour-oracle.py … timed`.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

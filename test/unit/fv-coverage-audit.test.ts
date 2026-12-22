@@ -843,6 +843,22 @@ describe('check-behaviour against answers computed without it', () => {
     expect([...decided.keys()].sort()).toEqual(['absence', 'bounded-existence', 'cover', 'existence', 'precedence', 'recovery', 'response', 'universality']);
   }, 300_000);
 
+  it('two dwells of one length in a composite and its substate are two dwells (§7.18.3)', async () => {
+    // `c`'s own 3 comes due while `y` waits out its 3: read as one event, the substate always took it, and `d` was
+    // not covered, its absence a pass.
+    const m = await bound(`package G { item def E; state def M { entry; then c; state d; state c { entry; then x; state x; state y; transition first x accept E then y; transition first y accept after 3 then x; }
+      transition first c accept after 3 then d; } state def P { entry; then c; state d; state c parallel { state r { entry; then x; state x; state y; transition first x accept after 3 then y; } state q { entry; then u; state u; } }
+      transition first c accept after 3 then d; } }`);
+    const claim = (name: string, pattern: string) => behaviourReport(m, { machineId: m.all().find((e) => m.qualifiedName(e.id) === name)!.id, pattern }).properties[0]!;
+    expect(claim('G::M', 'pattern=cover, scope=globally, p=state d').claim).toBe('covered');
+    expect(claim('G::M', 'pattern=absence, scope=globally, p=state d').claim).toBe('fail');
+    expect(claim('G::P', 'pattern=absence, scope=globally, p=state d').claim).not.toBe('pass');
+    // x, E, y, 3, x, … for ever is no run: c's own 3 comes due.
+    const forever = claim('G::M', 'pattern=existence, scope=globally, p=state d');
+    expect(forever.claim).toBe('inconclusive');
+    expect(forever.detail).toContain('`G::M::c`');
+  });
+
   it('precedence asks an S of every Q in `after Q until R`, one that stays active or comes again included', async () => {
     // Q is composite `c`, S its first substate: from `y`, still in `c`, the run goes to `b` with no S since.
     const m = await bound(`package G { item def E; state def M { entry; then a; state a; state b; state c { entry; then x; state x; state y; transition first x accept E then y; }
@@ -852,6 +868,18 @@ describe('check-behaviour against answers computed without it', () => {
     expect(claim('x')).toBe('fail');
     expect(claim('y')).toBe('pass');
   });
+
+  it('three connected machines, synchronous or over queues, have the findings of a walk written apart (scripts/gen-interface-system-oracle.py)', async () => {
+    type Case = { text: string; queue: number; compatible: boolean; found: string[]; overflow: string[]; dead: boolean };
+    for (const c of read<Case[]>('interface-system-oracle')) {
+      const { model } = await loadModelText(c.text, { library: 'none' });
+      const o = interfacesReport(model!, c.queue > 0 ? { queue: c.queue } : {}).systems[0]!;
+      if ('reason' in o) throw new Error(`${o.reason}\n${c.text}`);
+      const items = (kind: string): string[] => [...new Set(o.findings.filter((f) => f.kind === kind).map((f) => f.item!))].sort();
+      const said = { compatible: o.kind === 'compatible', found: items('unspecified-reception'), overflow: items('queue-overflow'), dead: o.findings.some((f) => f.kind === 'deadlock') };
+      expect(said, c.text).toEqual({ compatible: c.compatible, found: c.found, overflow: c.overflow, dead: c.dead });
+    }
+  }, 120_000);
 
   it('two connected machines have the compatibility and the unspecified receptions of interface automata (scripts/gen-interface-oracle.py)', async () => {
     let decided = 0;

@@ -122,6 +122,7 @@ import {
   isParallelState,
   triggerLabelOf,
   type EnabledTransition,
+  priorityLevel,
   type MachineConfig,
   type MachineRegion,
   type StepCandidates,
@@ -2205,6 +2206,7 @@ function walkConfigurations(
       // TRUE — a row manufactured by the withholding, which is the one thing
       // this lane may not do. Rows at or outside a level that is still fully
       // decided stand.
+      const priority = priorityLevel(enabled); // a dwell inside beats none outside
       const withheldInside = undetermined.some((u) => u.level > innermost);
       // A hidden choice INSIDE a region of a parallel state is a choice of that region, at its own state.
       if (enabled[0].macro !== undefined) {
@@ -2264,7 +2266,7 @@ function walkConfigurations(
 
       for (const choice of enabled) {
         for (const t of transitionsOf(choice)) everEnabled.add(t.transition.id);
-        if (choice.level !== innermost) continue;
+        if (choice.level < priority) continue;
         // TAKEN, so `fired` — unless it is the completion step one past the
         // budget, from a configuration a chase reaches on its last step. The
         // walk without the position still takes that step on a machine that
