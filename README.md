@@ -18,9 +18,9 @@ serializer's normalised form of the source).
 
 ### ▶ Demo: your models in your own Google Drive
 
-[![Watch the demo: a functional chain, focus, shoot, store, saved to Google Drive](docs/images/google-drive-demo.png)](docs/media/sysprose-google-drive.mp4)
+[![Watch the demo: a functional chain, focus, shoot, store, saved to Google Drive](docs/images/google-drive-demo.png)](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)
 
-**[Watch the 74-second demo →](docs/media/sysprose-google-drive.mp4)** An OMG example model is
+**[Watch the 74-second demo →](https://cosmindxu.github.io/sysprose/media/sysprose-google-drive.mp4)** An OMG example model is
 opened from Google Drive, its functional chain extended, and saved. Another tool renames a function
 in the same file; Sysprose notices before overwriting anything, and shows the change. *(Silent.
 Filmed in the real app with a demo account; Google's side is simulated. Google Drive is optional

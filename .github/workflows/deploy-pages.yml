@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # The README's demo video, played from the site: GitHub's own file page does not play one this size.
+      - run: mkdir -p dist/media && cp docs/media/*.mp4 dist/media/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
