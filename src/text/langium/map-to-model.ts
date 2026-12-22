@@ -33,6 +33,7 @@ import {
   Model,
   ModelFactory,
   isDefinition,
+  isUsage,
   isMembership,
   isRequirement as isRequirementKind,
   isRelationship,
@@ -1348,6 +1349,7 @@ class Mapper {
         rehomeAfterFault(this.model, fault.text, this.ranges, fault.offset);
       }
       this.resolveDeferredRefs();
+      this.sayUsagePaths();
       this.emitPendingWarnings();
     });
   }
@@ -2877,6 +2879,28 @@ class Mapper {
     this.deferEnds(el.id, srcRef, tgtRef, node, 'ref/unresolved-connection-end', (r) => `Unresolved connection end '${r}'`);
   }
 
+  /** The ends written with `::`, looked at once every name is bound ({@link sayUsagePaths}). */
+  private readonly qualifiedEnds: { elementId: ElementId; ref: string; node: AstNode }[] = [];
+
+  /**
+   * `allocate fn::supply to s::t;`: `::` names a feature AS A MEMBER of `fn`, `fn.supply` names it as fn's own value
+   * (§7.6.6). The two bind the same feature here; a connector relates values, so SysML writes the chain.
+   */
+  private sayUsagePaths(): void {
+    for (const { elementId, ref, node } of this.qualifiedEnds) {
+      const el = this.model.get(elementId);
+      if (!el || !['Allocation', 'ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage', 'Flow'].includes(el.eClass)) continue;
+      const cut = ref.lastIndexOf('::');
+      const owner = this.resolveRef(ref.slice(0, cut), el.ownerId, el.id);
+      if (!owner || !isUsage(owner.eClass)) continue;
+      let inside = false;
+      for (let cur: ElementId | null = el.ownerId; cur !== null; cur = this.model.get(cur)?.ownerId ?? null) if (cur === owner.id) inside = true;
+      if (inside) continue;
+      this.sayNotation(node, 'mapper/usage-path-spelling', '::',
+        `\`${ref}\` names a feature through the usage \`${ref.slice(0, cut)}\` with \`::\`; it is read as \`${ref.slice(0, cut)}.${ref.slice(cut + 2)}\`, the feature chain SysML v2 §7.6.6 writes there, and another tool may refuse it.`);
+    }
+  }
+
   /**
    * Queue the "unresolved endpoint" warnings for a two-ended statement. They
    * fire only if the deferred pass leaves the ref in place.
@@ -2890,6 +2914,7 @@ class Mapper {
     message: (ref: string) => string,
     srcMessage?: (ref: string) => string,
   ): void {
+    for (const ref of [srcRef, tgtRef]) if (ref?.includes('::')) this.qualifiedEnds.push({ elementId, ref, node });
     if (srcRef) this.defer(elementId, 'sourceRef', srcRef, (srcMessage ?? message)(srcRef), code, node);
     if (tgtRef) this.defer(elementId, 'targetRef', tgtRef, message(tgtRef), code, node);
   }
@@ -3007,24 +3032,29 @@ class Mapper {
     return el;
   }
 
-  /** Whether this file's first `->` transition was reported. */
-  private arrowSaid = false;
+  /** The notations of this tool's own already reported, each once a file. */
+  private readonly saidNotations = new Set<string>();
+
+  /** An info that `written` is read, and is not SysML v2 notation, which writes `standard`. Once a file for each code and form. */
+  private sayNotation(node: AstNode, code: string, form: string, message: string): void {
+    if (this.saidNotations.has(form)) return;
+    this.saidNotations.add(form);
+    this.diagnostics.push({
+      message,
+      ...posOf(node),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found: form,
+      hint: renderHint(code, { found: form }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
 
   private mapTransition(node: Transition, ownerId: ElementId | null): void {
-    if (node.arrow && !this.arrowSaid) {
-      // One finding a file: the form is read, and Save writes the standard one.
-      this.arrowSaid = true;
-      const code = 'mapper/transition-arrow';
-      this.diagnostics.push({
-        message: `\`transition ${node.source ?? ''} -> ${node.target ?? ''}\` is this tool's own notation, read as \`transition first ${node.source ?? ''} … then ${node.target ?? ''}\`; another SysML v2 tool may refuse it (§8.2.2.18.3).`,
-        ...posOf(node),
-        severity: 'info',
-        source: 'mapper',
-        code,
-        found: '->',
-        hint: renderHint(code, { found: '->' }),
-        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
-      });
+    if (node.arrow) {
+      this.sayNotation(node, 'mapper/transition-arrow', '->',
+        `\`transition ${node.source ?? ''} -> ${node.target ?? ''}\` is this tool's own notation, read as \`transition first ${node.source ?? ''} … then ${node.target ?? ''}\`; another SysML v2 tool may refuse it (§8.2.2.18.3).`);
     }
     let trigger: string | undefined;
     let guard: string | undefined;
@@ -3138,6 +3168,11 @@ class Mapper {
 
   /** `entry` / `do` / `exit` (action)? (name)? (: T)? (= value)? (body)? — kept like any behaviour statement's. */
   private mapStateBehavior(node: StateBehavior, ownerId: ElementId | null): void {
+    // `entry state off;`: the word ends nothing, and the grammar reads an empty behaviour before the next declaration.
+    if (node.inline === undefined && node.body === undefined && !(node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) {
+      this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
+        `\`${(node.$cstNode?.text ?? node.kind).trim()}\` ends in neither \`;\` nor a body, and is read as \`${(node.$cstNode?.text ?? node.kind).trim()};\` before what follows it; SysML v2 §8.2.2.18.1 requires one, and another tool may refuse it.`);
+    }
     if (node.inline) {
       // `entry assign x := 1;` (SysML v2 §7.18.2): the entry/do/exit action is the assignment, read as the long form
       // `entry action { assign x := 1; }` reads: a nameless behaviour owning the assignment. Only an assignment is
@@ -3197,6 +3232,13 @@ class Mapper {
 
   private mapControlNode(node: ControlNode, ownerId: ElementId | null): void {
     const eClass = CONTROL_NODE_ECLASS[node.kind] ?? node.kind;
+    if (node.kind === 'done' || node.kind === 'initial') {
+      // `fork`, `join`, `merge` and `decide` are the control nodes of the notation (§8.2.2.17.3); an action starts at
+      // `start` and ends at `done`, features every action has, named by a succession.
+      const own = `${node.kind}${node.name === undefined ? '' : ` ${node.name}`}`;
+      this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
+        `\`${own};\` declares a node of this tool's own; SysML v2 names ${node.kind === 'done' ? 'the end of an action in a succession (`then done;`' : 'the start of an action in a succession (`first start;`'}, §7.17.4), and another tool may refuse it.`);
+    }
     this.create(eClass, {
       ownerId: ownerId ?? undefined,
       declaredName: unquoteName(node.name),

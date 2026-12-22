@@ -605,4 +605,32 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
     expect(serializeModel(arrow.m)).toContain('transition first x then y;');
     expect((await load(src('transition first x then y;', 'transition first y then x;'))).said).toEqual([]);
   });
+
+  it('a done node, and an entry that nothing ends, are said to be beyond the grammar', async () => {
+    const beyond = await load('package P { state def M { entry state off; } action def A { action q; first start then q; then z; done z; } }');
+    expect(beyond.said).toEqual(['info mapper/notation-beyond-grammar', 'info mapper/notation-beyond-grammar']);
+    expect((await load('package P { state def M { entry; state off; } action def A { action q; first start then q; then done; } }')).said).toEqual([]);
+  });
+
+  it('an end through a usage by `::` is said to be the chain, and binds the same feature', async () => {
+    const src = (e: string) => `package P { action def F { action supply; } part def S { part t; } part sys { action fn : F { action supply2; } part s { part t; } allocate ${e}; } }`;
+    const q = await load(src('fn::supply2 to s::t'));
+    expect(q.said).toEqual(['info mapper/usage-path-spelling']);
+    const c = await load(src('fn.supply2 to s.t'));
+    expect(c.said).toEqual([]);
+    const ends = (m: Model) => m.all().filter((e) => e.eClass === 'Allocation').map((a) => [...a.source!, ...a.target!].map((i) => m.qualifiedName(i)));
+    expect(ends(q.m)).toEqual(ends(c.m));
+  });
+
+  it('a send of a definition is said (§7.17.7)', async () => {
+    const src = (x: string) => `package P { item def Go; action def A { item g : Go; send ${x}; } }`;
+    expect((await load(src('Go'))).said).toEqual(['info validation/send-payload-is-type']);
+    expect((await load(src('g'))).said).toEqual([]);
+  });
+
+  it('a re-selected fixed variant is said by the general check too', async () => {
+    const { text } = await load(`package P { part def E; part def V { variation part x : E { variant part a : E; variant part b : E; } }
+      part c1 : V { part :>> x = x::a; } part c2 :> c1 { part :>> x = x::b; } }`);
+    expect(text).toContain('a binding every c1 holds');
+  });
 });

@@ -2194,3 +2194,31 @@ export const featureNotAccessible: ValidationRule = {
     return out;
   },
 };
+
+/**
+ * `send-payload-is-type` — SysML v2 §7.17.7: the payload of a send action is an EXPRESSION whose result is sent.
+ * `send Go via p;` where `Go` is a definition names a type, not a value (`send new Go() via p;` makes one). The walks
+ * and the interface checks read it as sending some `Go`, and it is said. Info.
+ */
+export const sendPayloadIsType: ValidationRule = {
+  id: 'send-payload-is-type',
+  description: 'A send names a definition where the payload is a value.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || el.eClass !== 'SendActionUsage' || el.attrs.actionKind !== 'send') continue;
+      const name = statementSubject(el);
+      const t = name === undefined ? undefined : resolveFullName(model, name, el.ownerId, { exclude: el.id });
+      if (!t || !isKindOf(t.eClass, 'Definition')) continue;
+      out.push({
+        id: `send-payload-is-type#${out.length}`,
+        ruleId: 'send-payload-is-type',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} sends \`${name}\`, a definition, where SysML v2 §7.17.7 takes an expression that gives a value; it is read as sending some ${name}.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};

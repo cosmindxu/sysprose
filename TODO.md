@@ -2276,11 +2276,14 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **`transition a -> b;`**, this tool's notation: `mapper/transition-arrow` (info, once a file; Save writes the standard
       form). `nonunique` over an implicit library general (`part p : T[2..*] nonunique`) and a multiplicity after the type are
       legal by the spec's own notation tables: OpenSysML's errors there are not followed.
-- [ ] **Notation beyond the grammar, still unsaid:** `done finished;` (a named done node) and `entry state off;` in a state;
-      in requirements, `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
-- [ ] **Ends of an `allocate` named by `::` through a usage** (`allocate fn::supply to s::t;`), which should be `fn.supply`.
-- [ ] **`send Go via p;`:** the payload is an expression, so a definition there is no value (`send new Go()`).
-- [ ] **A re-selected fixed variant** is reported by `sysprose variability`, not by `sysml-check`.
+- [x] **Notation beyond the grammar:** `done finished;` and an `entry` nothing ends (`mapper/notation-beyond-grammar`), an end
+      through a usage by `::` (`mapper/usage-path-spelling`), `send Go;` of a definition (`send-payload-is-type`). Infos.
+- [x] **A re-selected fixed variant** is said by `sysml-check` too (a `constraint-violation` info naming the binding).
+- [ ] **In requirements, still unsaid:** `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
+- [ ] **The interface-protocol walk reads `send Req via p;` only**, the form `send-payload-is-type` reports; the standard
+      `send new Req() via p;` is refused (`mapper/state-form-unread`), so a standard model gets no protocol verdict.
+- [ ] **Verdicts are not compared with another tool:** `referee-opensysml.ts` compares names and bindings only, not what a
+      state machine reaches or which configurations are valid.
 - [ ] **`refine` through a usage's path** (`bind battery.outputVoltage = …`), so its models can be written as SysML names them.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

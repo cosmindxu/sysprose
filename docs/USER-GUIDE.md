@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (83 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (83 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5491,6 +5491,9 @@ any of these at the language level:
 - **`feature-not-accessible`.** `connect V::a to b;` or `part c :> V::a;` where
   nothing is a `V`: read as one feature every `V` shares, where SysML names it
   through a usage (`v.a`). `refine` is written with this form. An info.
+- **`send-payload-is-type`.** `send Go via p;` where `Go` is a definition: the
+  payload is an expression that gives a value (§7.17.7), and it is read as
+  sending some `Go`. An info.
 - **`import-visibility`.** `import P::*;` with no `private`, `protected` or
   `public`, which §7.5.3 requires; it is read as `private`. An info.
 - **`nonunique-over-unique`.** A `nonunique` feature that subsets or redefines a
@@ -6046,7 +6049,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:674-691`, `1529-1559` (the two rules that ask),
+`src/validation/rules.ts:675-692`, `1530-1560` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

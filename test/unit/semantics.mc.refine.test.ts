@@ -11,6 +11,9 @@ import { checkConformance } from '../../src/semantics/mc/conformance';
 import { checkInterfacePair, interfacesLines, interfacesReport } from '../../src/semantics/mc/interfaces';
 import { isKnownCode } from '@text/langium/diagnostic-codes';
 
+/** These models send an item by its type (`send Req via p;`), the form the protocol walk reads; `send-payload-is-type` says so. */
+const notASend = (d: { code?: string }): boolean => d.code !== 'validation/send-payload-is-type';
+
 const BASE = `
   state def Base {
     entry; then a;
@@ -20,7 +23,7 @@ const BASE = `
 
 async function load(body: string) {
   const r = await loadModelText(`package P {${body}\n}\n`, { fileName: 'c.sysml', library: 'none' });
-  expect(r.report.diagnostics).toEqual([]);
+  expect(r.report.diagnostics.filter(notASend)).toEqual([]);
   const model = r.model!;
   const id = (qn: string) => model.all().find((e) => model.qualifiedName(e.id) === qn)!.id;
   return { model, id };
@@ -219,7 +222,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
 
   async function run(body: string) {
     const r = await loadModelText(`package P {${HEAD}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
-    expect(r.report.diagnostics).toEqual([]);
+    expect(r.report.diagnostics.filter(notASend)).toEqual([]);
     const out = interfacesReport(r.model!);
     expect(out.pairs).toHaveLength(1);
     return { out: out.pairs[0], text: interfacesLines(r.model!, out).join('\n'), model: r.model! };
@@ -296,7 +299,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
           transition t first idle accept ping then busy; } }
       ${SYS}
     }`, { fileName: 'root-do.sysml', library: 'none' });
-    expect(r.report.diagnostics).toEqual([]);
+    expect(r.report.diagnostics.filter(notASend)).toEqual([]);
     const out = interfacesReport(r.model!);
     expect(out.pairs).toHaveLength(1);
     expect(out.pairs[0].kind).toBe('no-verdict');
@@ -484,7 +487,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   async function runSys(body: string, opts: { queue?: number; warn?: boolean } = {}) {
     const r = await loadModelText(`package P {${MSG}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
     // a relay hop's own port conformance is connection-compatibility's warning, not this reading's
-    if (opts.warn !== true) expect(r.report.diagnostics).toEqual([]);
+    if (opts.warn !== true) expect(r.report.diagnostics.filter(notASend)).toEqual([]);
     const rep = interfacesReport(r.model!, opts);
     return { rep, text: interfacesLines(r.model!, rep).join('\n'), model: r.model! };
   }

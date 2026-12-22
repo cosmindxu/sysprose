@@ -160,6 +160,20 @@ const CODES = [
     hint: 'Write `transition first a then b;`, with any `accept`, `if` and `do` between the two.',
   },
   {
+    code: 'mapper/notation-beyond-grammar',
+    source: 'mapper',
+    severity: 'info',
+    when: 'A statement the SysML v2 grammar does not have is read: `done finished;` or `initial begin;` (a node declared where the notation names `done` or `start` in a succession), or an `entry`, `do` or `exit` that ends in neither `;` nor a body (`entry state off;`, read as `entry; state off;`). Reported once a file for each form.',
+    hint: 'Write the standard form: `then done;`, `first start;`, `entry;`.',
+  },
+  {
+    code: 'mapper/usage-path-spelling',
+    source: 'mapper',
+    severity: 'info',
+    when: 'An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.',
+    hint: 'Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.',
+  },
+  {
     code: 'mapper/end-detail-unread',
     source: 'mapper',
     severity: 'warning',
@@ -557,6 +571,13 @@ const CODES = [
     severity: 'info',
     when: 'A connector end or a subsetting names a feature of a definition where nothing is one (`connect V::a to b;`, `part c :> V::a;`). It is read as one feature every V shares; SysML names it through a usage (`v.a`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).',
     hint: 'Name the feature through the usage that has it: `connect v.a to b;`.',
+  },
+  {
+    code: 'validation/send-payload-is-type',
+    source: 'validation',
+    severity: 'info',
+    when: 'A send names a definition (`send Go via p;`). SysML v2 §7.17.7 takes an expression that gives the value sent; it is read as sending some Go.',
+    hint: 'Send a value: `send new Go() via p;`, which this tool keeps and does not interpret, or a feature typed by the definition.',
   },
   {
     code: 'validation/import-visibility',

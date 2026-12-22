@@ -196,6 +196,20 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A transition is written `transition a -> b;`, a notation of this tool that the SysML v2 grammar (§8.2.2.18.3) does not have. It is read as `transition first a then b;`, which is what Save writes. Reported once a file.
 - **Hint given:** Write `transition first a then b;`, with any `accept`, `if` and `do` between the two.
 
+### `mapper/notation-beyond-grammar`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A statement the SysML v2 grammar does not have is read: `done finished;` or `initial begin;` (a node declared where the notation names `done` or `start` in a succession), or an `entry`, `do` or `exit` that ends in neither `;` nor a body (`entry state off;`, read as `entry; state off;`). Reported once a file for each form.
+- **Hint given:** Write the standard form: `then done;`, `first start;`, `entry;`.
+
+### `mapper/usage-path-spelling`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.
+- **Hint given:** Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.
+
 ### `mapper/end-detail-unread`
 
 - **Severity:** warning
@@ -518,6 +532,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Source:** validation
 - **Fires when:** A connector end or a subsetting names a feature of a definition where nothing is one (`connect V::a to b;`, `part c :> V::a;`). It is read as one feature every V shares; SysML names it through a usage (`v.a`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).
 - **Hint given:** Name the feature through the usage that has it: `connect v.a to b;`.
+
+### `validation/send-payload-is-type`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A send names a definition (`send Go via p;`). SysML v2 §7.17.7 takes an expression that gives the value sent; it is read as sending some Go.
+- **Hint given:** Send a value: `send new Go() via p;`, which this tool keeps and does not interpret, or a feature typed by the definition.
 
 ### `validation/import-visibility`
 
@@ -1566,4 +1587,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*210 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*213 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
