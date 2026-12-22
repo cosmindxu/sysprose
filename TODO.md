@@ -2269,6 +2269,17 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **An attribute typed by nothing loaded** (`attribute r : Gone;`) was silent by a pinned decision; `value-type-not-found`
       (info) says it. The file still loads clean of errors.
 
+- [ ] **A trigger naming nothing.** `accept Nonexistent then b;` draws no finding, where `accept x : Missing` draws
+      `accept-payload-unresolved` (state machines).
+- [ ] **An end or a subsetting of a feature that is not accessible.** `connect V::a to b;` and `part c :> V::a;`, `V` a
+      definition the owner does not specialise, load clean (KerML validateConnectorTypeFeaturing and the featuring rule of
+      subsetting, cited from OpenSysML; clauses to be confirmed). Interfaces, block diagrams.
+- [ ] **A value reading an unknown name.** `attribute e : Real = nosuch + 1;` draws no finding (a constraint doing so does).
+- [ ] **About 30 files OpenSysML refuses and Sysprose loads without a word** (`referee-opensysml.ts`, "and Sysprose
+      nothing"), not yet judged one by one: notation it takes beyond the grammar (a transition with no `first`, `derive`
+      statements, two multiplicities), units and functions used without an import inside expressions, and
+      a re-selected fixed variant that `sysprose variability` reports and `sysml-check` does not.
+
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
 agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
