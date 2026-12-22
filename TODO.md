@@ -2326,6 +2326,8 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
 - [ ] **`allocation a allocate b to c;`** is refused with an error; `allocate b to c;` is read.
+- [x] **`//` comments and flow notes were lost on a save** (144 and 33 in the drone model). A comment is kept with the
+      declaration it stands by (`src/text/langium/line-comments.ts`); one inside a statement is said not to be.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

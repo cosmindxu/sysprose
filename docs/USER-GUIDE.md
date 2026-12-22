@@ -6318,8 +6318,10 @@ keeps the previous version for about 30 days (up to 100 versions): **Open in
 Google Drive ↗**, then *Manage versions*; mark one *Keep forever* to keep it
 longer.
 
-**A file written by hand.** The app writes files in its own layout: `//`
-comments go, while `doc` and `comment` bodies stay. The first time you save a
+**A file written by hand.** The app writes files in its own layout. A `//`
+comment on a line of its own, behind a declaration or at the end of a body stays with
+the declaration it stands by; one inside a statement goes, and Problems says so
+(`mapper/comment-not-kept`). `doc` and `comment` bodies stay. The first time you save a
 file that was written by hand or by another tool, the strip asks once: **Save
 anyway**, **Save as copy** (the original stays as it is), or **Cancel**. Files
 the app wrote itself never ask. A file with a syntax error opens with its parse
@@ -6568,7 +6570,7 @@ standard library: see the *Strip · error or note* row.)
 | Strip · link to copy by hand | When the browser refuses the clipboard — for the strip's **Copy link** or the panel's — the link, read-only and selected, beside whatever row the strip shows; it goes once you click elsewhere | `drive-link-text` |
 | Strip · unsaved changes | **Save to Drive**, as `Ctrl/⌘ + Shift + S` does | `drive-strip-save` |
 | Strip · Save to Drive as… | The file name, prefilled (`.sysml` added when missing), then **Save**: a new file in the root of My Drive, attached. Signed out, the button reads **Sign in and save** — disabled, reading *Loading Google sign-in…*, until Google's script has loaded | `drive-saveas-name`, `drive-saveas-confirm`, `drive-saveas-cancel` |
-| Strip · rewrite question | The first save of a file written by hand or by another tool: **Save anyway** (in this app's layout, `//` comments dropped), **Save as copy**, **Cancel** | `drive-strip-rewrite-ok`, `drive-strip-rewrite-copy`, `drive-strip-rewrite-cancel` |
+| Strip · rewrite question | The first save of a file written by hand or by another tool: **Save anyway** (in this app's layout; a `//` comment inside a statement is not kept), **Save as copy**, **Cancel** | `drive-strip-rewrite-ok`, `drive-strip-rewrite-copy`, `drive-strip-rewrite-cancel` |
 | Strip · guard | Before New, Open, Import, a branch switch or a merge that resolves, joining a room, Close Drive file, Sign out or a Drive open replaces a model with unsaved Drive changes, or lets go of its file: **Save to Drive and continue**, **Discard and continue**, **Keep editing**. Before a Drive open replaces work no save holds: **Open anyway**, **Keep editing** | `drive-guard-save`, `drive-guard-discard`, `drive-guard-keep`, `drive-guard-open-anyway` |
 | Strip · conflict | The file changed in Drive since you opened it: **Save as copy**, **Overwrite** (Drive keeps the other version for about 30 days, under Manage versions), **Reload from Drive** (one Undo step back to yours) | `drive-strip-copy-save`, `drive-strip-overwrite`, `drive-strip-reload` |
 | Strip · view access, or gone | **Save to Drive as…** writes your own copy | `drive-strip-save-as` |

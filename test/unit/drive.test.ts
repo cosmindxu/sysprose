@@ -3668,7 +3668,7 @@ describe('DriveStrip — the strip under the toolbar, and the gate a ?drive= lin
     expect(status()).toBe('rewrite');
     expect(strip()).toHaveAttribute('role', 'status');
     expect(strip()).toHaveTextContent(
-      'Swarm.sysml was written by hand or by another tool. Sysprose writes files in its own layout and drops // comments. Save anyway? Drive keeps the previous version for about 30 days (Manage versions → Keep forever holds it longer).',
+      'Swarm.sysml was written by hand or by another tool. Sysprose writes files in its own layout; a // comment inside a statement is not kept. Save anyway? Drive keeps the previous version for about 30 days (Manage versions → Keep forever holds it longer).',
     );
     for (const [id, how] of [
       ['drive-strip-rewrite-ok', 'save'],

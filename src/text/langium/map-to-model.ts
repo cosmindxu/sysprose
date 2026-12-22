@@ -69,11 +69,12 @@ import {
 import { resolveName } from '@semantics/resolve-names';
 import { RM_METADATA_NAME, VERIFICATION_METHOD_VALUES, negatedClauseExpression } from '@semantics/requirements';
 import { VERIFICATION_METHOD_DEF } from '@semantics/verify';
-import type { AstNode } from 'langium';
+import type { AstNode, CstNode } from 'langium';
 import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
 import { trackReads } from './read-tracking';
+import { NOT_SAVED_MARK, placeLineComments } from './line-comments';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
 import {
@@ -277,7 +278,10 @@ function tokenTypeName(token: unknown): string | undefined {
  * honest position to report. Callers must degrade rather than invent one.
  */
 function rangeOf(node: AstNode | undefined): TextRange | undefined {
-  const cst = node?.$cstNode;
+  return spanOf(node?.$cstNode);
+}
+
+function spanOf(cst: CstNode | undefined): TextRange | undefined {
   const r = cst?.range;
   if (!cst || !r) return undefined;
   return {
@@ -1128,6 +1132,7 @@ class Mapper {
     node?: AstNode,
   ): ElementRecord {
     const el = this.model.create(eClass, opts);
+    if (this.nodeStack.length > 0) this.made.push(el);
     // `node` is for elements built AFTER the AST walk (the deferred resolution
     // sweep), where the declaration stack is empty but the declaration that
     // asked for the element is still known.
@@ -1351,6 +1356,48 @@ class Mapper {
       this.resolveDeferredRefs();
       this.sayUsagePaths();
       this.emitPendingWarnings();
+      this.keepLineComments(members, fault !== undefined);
+    });
+  }
+
+  /** The element each member's text became: the first one made for it in its owner. */
+  private readonly memberElement = new Map<AstNode, ElementId>();
+  private readonly made: ElementRecord[] = [];
+
+  /** Keep the file's `//` comments beside the declarations they stand by (./line-comments), and say which have no place. */
+  private keepLineComments(members: Member[], faulted: boolean): void {
+    const root = members[0]?.$container;
+    if (root === undefined) return;
+    // Past a syntax error the parser's spans are not the author's, so no comment is placed by them: all are named instead.
+    const { placed, notKept } = placeLineComments(
+      root,
+      faulted ? [] : members,
+      (n) => {
+        const id = this.memberElement.get(n);
+        return id !== undefined && this.model.has(id) ? id : undefined;
+      },
+      (id) => typeof this.model.get(id)?.attrs.unparsedText === 'string',
+      (text) => text.startsWith(NOT_SAVED_MARK),
+    );
+    for (const [id, v] of placed) this.model.setAttrs(id, { lineComments: { ...v } });
+    const first = notKept[0];
+    if (first === undefined) return;
+    const code = 'mapper/comment-not-kept';
+    const found = first.text.trim().slice(0, 60);
+    this.diagnostics.push({
+      message:
+        (faulted
+          ? `The file has a syntax error, so its ${notKept.length} \`//\` comment(s), from \`${found}\` on, are not kept: a save of the model does not write them back. `
+          : `${notKept.length} \`//\` comment(s) stand inside a statement, the first being \`${found}\`: a save does not write them back. `) +
+        'One on a line of its own between declarations, or behind one, is kept.',
+      line: first.range.start.line + 1,
+      column: first.range.start.character + 1,
+      range: spanOf(first),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found,
+      hint: renderHint(code, { found }),
     });
   }
 
@@ -2230,10 +2277,16 @@ class Mapper {
     // The `satisfy` of `assert not satisfy R by s;`, and a block comment before it, are kept whole by the clause.
     if (this.negatedSatisfyKept.has(node)) return;
     this.nodeStack.push(node);
+    const from = this.made.length;
     try {
       this.mapMemberInner(node, ownerId);
     } finally {
       this.nodeStack.pop();
+      for (let i = from; i < this.made.length; i++) {
+        if (this.made[i].ownerId !== ownerId) continue;
+        this.memberElement.set(node, this.made[i].id);
+        break;
+      }
     }
   }
 
@@ -3735,6 +3788,8 @@ class Mapper {
         (r) => `Unresolved flow target '${r}'`,
         (r) => `Unresolved flow source '${r}'`,
       );
+      // `flow … from a to b { doc /* … */ }`: the body is the flow's (UsageBody).
+      if (node.body) for (const m of node.body.members) this.mapMember(m, flow.id);
       return;
     }
 

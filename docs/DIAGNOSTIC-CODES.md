@@ -210,6 +210,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.
 - **Hint given:** Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.
 
+### `mapper/comment-not-kept`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A `//` comment stands inside a statement (`part a // why` with `: A;` on the next line), where no declaration can hold it. Save writes back a `//` comment that stands on a line of its own between declarations, behind one, or at the end of a body; one inside a statement it does not, nor any in a file with a syntax error. Reported once a file, with the number of them.
+- **Hint given:** Move the comment to the line above the declaration to keep it on a save.
+
 ### `mapper/end-detail-unread`
 
 - **Severity:** warning
@@ -1587,4 +1594,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*213 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*214 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

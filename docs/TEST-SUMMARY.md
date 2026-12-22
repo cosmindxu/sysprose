@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 196
-- **Tests:** 6708 total — 6708 passed, 0 failed, 0 skipped
+- **Files:** 197
+- **Tests:** 6713 total — 6713 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -178,6 +178,7 @@
 | test/unit/text.forms-7-18-rest.test.ts | 6 | 0 | 0 |
 | test/unit/text.grammar2.test.ts | 15 | 0 | 0 |
 | test/unit/text.lexer.test.ts | 6 | 0 | 0 |
+| test/unit/text.line-comments.test.ts | 5 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
 | test/unit/text.load.test.ts | 14 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |

@@ -35,6 +35,7 @@ import { astToModel as parseModel } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { resolveInherited } from '@semantics/resolve-names';
 import { UnwritableNoteBodyError, isWritableNoteBody } from '@semantics/notes';
+import { NOT_SAVED_MARK, type LineComments } from './langium/line-comments';
 import { negatedClauseBody } from '@semantics/requirements';
 
 const INDENT = '    ';
@@ -238,7 +239,7 @@ const STATEMENT_WORD: Record<string, string> = {
 };
 
 /** What the note written in a statement's place starts with ({@link serializeElement}): a writer that cannot keep the text looks for it. */
-export const NOT_SAVED_MARK = '// Not saved: ';
+export { NOT_SAVED_MARK };
 
 /**
  * Serialize a single element (and its body) at the given indentation depth.
@@ -253,7 +254,7 @@ export function serializeElement(model: Model, id: ElementId, indent = 0): strin
   const mine = new Set<string>();
   leftOut = mine;
   try {
-    const text = serializeElementOf(model, id, indent);
+    const text = withLineComments(model.require(id), serializeElementOf(model, id, indent), indent);
     // A specialization written on the declaration's own line (`attribute w :> q.v`) that no name reaches is left out of the
     // line, and the note stands above it: the declaration and its body are kept.
     return mine.size === 0 ? text : [...mine].map((note) => `${INDENT.repeat(indent)}${note}`).join('\n') + `\n${text}`;
@@ -263,6 +264,20 @@ export function serializeElement(model: Model, id: ElementId, indent = 0): strin
   } finally {
     leftOut = outer;
   }
+}
+
+/** The `//` comments kept beside a declaration (./langium/line-comments), written where they stood. */
+function withLineComments(el: ElementRecord, text: string, indent: number): string {
+  const c = el.attrs.lineComments as LineComments | undefined;
+  if (c === undefined || c === null || typeof c !== 'object' || el.attrs.implicit === true) return text;
+  const pad = INDENT.repeat(indent);
+  const lines = (c.before ?? []).map((x) => pad + x);
+  // One with no body left to hold them has them above it.
+  if (!text.trimEnd().endsWith('}')) lines.push(...(c.end ?? []).map((x) => pad + x));
+  if (text !== '') lines.push(typeof c.after === 'string' ? `${text} ${c.after}` : text);
+  else if (typeof c.after === 'string') lines.push(pad + c.after);
+  lines.push(...(c.tail ?? []).map((x) => pad + x));
+  return lines.join('\n');
 }
 
 /** The notes of the inline specializations the declaration being written leaves out ({@link serializeElement}). */
@@ -377,7 +392,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
     return transitionLine(model, el, pad);
   if (el.eClass === 'Dependency') return dependencyLine(model, el, pad);
   if ((el.eClass === 'Flow' || el.eClass === 'FlowUsage') && hasEndpoints(el))
-    return flowLine(model, el, pad);
+    return flowLine(model, el, indent);
   if (el.eClass === 'BindingConnectorAsUsage') return bindLine(model, el, indent);
   if (el.eClass === 'Disjoining') return disjoiningLine(model, el, pad);
   if (el.eClass === 'Membership') return aliasLine(model, el, indent);
@@ -874,6 +889,9 @@ function renderWithBody(
     const s = serializeElement(model, child.id, indent + 1);
     if (s !== '') lines.push(s);
   }
+
+  const kept = (el.attrs.lineComments as LineComments | undefined)?.end;
+  if (Array.isArray(kept)) for (const c of kept) lines.push(`${INDENT.repeat(indent + 1)}${c}`);
 
   // A statement the mapper refused (`accept at …`, `accept when …`, a `do send …` effect) is not in the model, so it is
   // not written; Save says so in the body that held it, with the statement and its code, instead of dropping it unmarked.
@@ -1596,7 +1614,7 @@ function dependencyLine(model: Model, el: ElementRecord, pad: string): string {
   return `${pad}dependency ${named}${clients} to ${suppliers};`;
 }
 
-function flowLine(model: Model, el: ElementRecord, pad: string): string {
+function flowLine(model: Model, el: ElementRecord, indent: number): string {
   // A flow is a `from … to …` usage; the optional `of <payload>` precedes it.
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
@@ -1604,7 +1622,7 @@ function flowLine(model: Model, el: ElementRecord, pad: string): string {
   const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
   const word = el.attrs.isMessage === true ? 'message' : 'flow';
-  return `${pad}${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
+  return renderWithBody(model, el, indent, `${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {

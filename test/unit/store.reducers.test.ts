@@ -4534,7 +4534,7 @@ describe('google drive', () => {
   const HOUR = 3600_000;
   const SWARM = 'package Swarm {\n    part def Drone;\n}\n';
   /** Hand-written: a `//` comment and a blank-padded line the app's layout drops. */
-  const HAND = 'package Swarm {\n    // the airframe\n    part def Drone;  \n}\n';
+  const HAND = 'package Swarm {\n  // the airframe\n  part def Drone;  \n}\n';
   const FAULTED = 'package Swarm {\n    blok bad;\n}\n';
 
   let clock = T0;
@@ -5605,7 +5605,7 @@ describe('google drive', () => {
      * A hand-written file is the kind that arrives with a syntax error. The
      * refresh keeps such a text as fetched, so it compares equal to itself —
      * and once the student fixes the error, the save regenerates it in the
-     * app's layout, `//` comments gone. That is the save that must ask.
+     * app's layout. That is the save that must ask.
      */
     it('asks before rewriting a hand-written file that opened with a syntax error', async () => {
       const handFaulted = 'package Swarm {\n    // the airframe\n    part def Drone;\n    blok bad;\n}\n';
@@ -5621,7 +5621,7 @@ describe('google drive', () => {
       await st().driveAcknowledgeRewrite('save');
       expect(gateway.textOf(meta.id)).toBe(withFinalNewline(st().textBuffer));
       expect(gateway.textOf(meta.id)).toContain('part def Bad;');
-      expect(gateway.textOf(meta.id)).not.toContain('// the airframe');
+      expect(gateway.textOf(meta.id), 'the comment stays').toContain('    // the airframe\n    part def Drone;');
     });
 
     /**
