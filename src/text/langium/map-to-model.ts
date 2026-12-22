@@ -33,6 +33,7 @@ import {
   Model,
   ModelFactory,
   isDefinition,
+  isUsage,
   isMembership,
   isRequirement as isRequirementKind,
   isRelationship,
@@ -55,6 +56,7 @@ import {
 } from '@semantics/bind';
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
+import { CONTROL_NODE_KINDS } from '@core/metamodel';
 import { effectiveNameOf } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
@@ -67,10 +69,12 @@ import {
 import { resolveName } from '@semantics/resolve-names';
 import { RM_METADATA_NAME, VERIFICATION_METHOD_VALUES, negatedClauseExpression } from '@semantics/requirements';
 import { VERIFICATION_METHOD_DEF } from '@semantics/verify';
-import type { AstNode } from 'langium';
+import type { AstNode, CstNode } from 'langium';
 import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
+import { trackReads } from './read-tracking';
+import { NOT_SAVED_MARK, placeLineComments } from './line-comments';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
 import {
@@ -274,7 +278,10 @@ function tokenTypeName(token: unknown): string | undefined {
  * honest position to report. Callers must degrade rather than invent one.
  */
 function rangeOf(node: AstNode | undefined): TextRange | undefined {
-  const cst = node?.$cstNode;
+  return spanOf(node?.$cstNode);
+}
+
+function spanOf(cst: CstNode | undefined): TextRange | undefined {
   const r = cst?.range;
   if (!cst || !r) return undefined;
   return {
@@ -328,6 +335,10 @@ function readableMultiplicities(mults: Multiplicity[] | undefined): string[] {
 const SATISFIER_CHAIN = /^(?:[A-Za-z_]\w*::)*(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*')(?:\.(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*'))+$/;
 
 /** Verbatim source text of an expression node (trimmed), for free-form fragments. */
+function cstText(n: AstNode | undefined): string {
+  return (n?.$cstNode?.text ?? '').trim();
+}
+
 function exprText(expr: Expression | undefined): string {
   return (expr?.$cstNode?.text ?? '').trim();
 }
@@ -700,7 +711,59 @@ function resolveEndFeatureChains(model: Model, el: ElementRecord): number {
       n++;
     }
   }
+  bindBodyEnds(model, el);
   return n;
+}
+
+/**
+ * A connection or interface whose ends are written in its body (`connection c : D { end :>> a ::> x; end :>> b ::> y; }`,
+ * SysML v2 §7.13.2) connects the features they reference, as `connect a ::> x to b ::> y` does. Two such ends become its
+ * `source` and `target`, with the definition end each redefines by name, so every reading of a binary connection sees
+ * them. `bodyEnds` tells Save that the body spells them; three or more are read end by end, like the list form.
+ * An end with no `:>>` is matched by position (KerML checkFeatureEndRedefinition). Idempotent.
+ */
+function bindBodyEnds(model: Model, el: ElementRecord): void {
+  if (el.eClass !== 'ConnectionUsage' && el.eClass !== 'InterfaceUsage') return;
+  const cur = model.get(el.id);
+  if (cur === undefined || cur.attrs.naryList === true) return;
+  if (cur.attrs.bodyEnds !== true && ((cur.source?.length ?? 0) > 0 || (cur.target?.length ?? 0) > 0)) return;
+  if (typeof cur.attrs.sourceRef === 'string' || typeof cur.attrs.targetRef === 'string') return;
+  const read: { ref: ElementId; chain?: string; name?: string; cross?: AttrValue }[] = [];
+  for (const end of model.children(el.id)) {
+    if (end.attrs.isEnd !== true) continue;
+    const from = model.relationshipsFrom(end.id);
+    const refs = from.filter((r) => r.eClass === 'ReferenceSubsetting');
+    const ref = refs.length === 1 ? refs[0]!.target?.[0] : undefined;
+    if (ref === undefined) return;
+    const redefined = from.filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.target ?? []);
+    const named = redefined.length === 1 ? model.get(redefined[0]!) : undefined;
+    const name = named ? effectiveNameOf(model, named) : undefined;
+    const written = refs[0]!.attrs.chain;
+    const target = model.get(ref);
+    read.push({
+      ref,
+      ...(typeof written === 'string' && target && chainBeyondOwnership(model, target, written, el.ownerId) ? { chain: written } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(end.attrs.endCrossMult !== undefined ? { cross: end.attrs.endCrossMult } : {}),
+    });
+  }
+  if (read.length < 2) return;
+  if (read.length > 2) {
+    if (cur.attrs.bodyEnds !== true) model.setAttrs(el.id, { bodyEnds: true });
+    return;
+  }
+  const [a, b] = read as [(typeof read)[0], (typeof read)[0]];
+  if (cur.source?.[0] === a.ref && cur.target?.[0] === b.ref) return;
+  model.update(el.id, { source: [a.ref], target: [b.ref] });
+  model.setAttrs(el.id, {
+    bodyEnds: true,
+    ...(a.chain ? { sourceChain: a.chain } : {}),
+    ...(b.chain ? { targetChain: b.chain } : {}),
+    ...(a.name ? { sourceEndName: a.name } : {}),
+    ...(b.name ? { targetEndName: b.name } : {}),
+    ...(a.cross !== undefined ? { sourceCrossMult: a.cross } : {}),
+    ...(b.cross !== undefined ? { targetCrossMult: b.cross } : {}),
+  });
 }
 
 /* ─────────────────────────────── the mapper ─────────────────────────────── */
@@ -857,8 +920,15 @@ class Mapper {
    * itself lands in F4, so at F3 the marker is written only (SysML v2 §7.18.3: a refused transition is absent, so the
    * graph is not the one written); the serializer names the attributes it emits, so the saved text does not move.
    */
-  private markRefusedStep(ownerId: ElementId | null, code: string): void {
-    if (ownerId !== null) this.model.setAttrs(ownerId, { stateFormRefused: code });
+  private markRefusedStep(ownerId: ElementId | null, code: string, node?: AstNode): void {
+    if (ownerId === null) return;
+    // The refused statement's own text, kept on the owner so Save can say what it leaves out (`// Not saved:`) rather
+    // than drop the statement unmarked: it is not mapped, so no element would otherwise remember it.
+    const text = node?.$cstNode?.text.replace(/\s+/g, ' ').trim();
+    const prior = this.model.get(ownerId)?.attrs.refusedSteps;
+    const steps = Array.isArray(prior) ? prior.map(String) : [];
+    if (text !== undefined && text !== '') steps.push(`${text} (${code})`);
+    this.model.setAttrs(ownerId, { stateFormRefused: code, ...(steps.length > 0 ? { refusedSteps: steps } : {}) });
   }
 
   /** Refuse an accepter written with a payload name and a duration (`mapper/accept-delay-unread`). */
@@ -1062,12 +1132,57 @@ class Mapper {
     node?: AstNode,
   ): ElementRecord {
     const el = this.model.create(eClass, opts);
+    if (this.nodeStack.length > 0) this.made.push(el);
     // `node` is for elements built AFTER the AST walk (the deferred resolution
     // sweep), where the declaration stack is empty but the declaration that
     // asked for the element is still known.
     const range = rangeOf(node ?? this.nodeStack[this.nodeStack.length - 1]);
     if (range) this.ranges.set(el.id, range);
     return el;
+  }
+
+  /**
+   * `mapper/parsed-detail-unread`: a statement whose parsed text the mapping did not carry (see read-tracking.ts).
+   * A statement the mapper already refused with an error is not reported twice.
+   */
+  reportUnread(details: ReadonlyArray<{ statement: AstNode; props: ReadonlyArray<{ prop: string; text: string }> }>): void {
+    const errorAt = this.diagnostics
+      .filter((d) => d.severity === 'error')
+      .map((d) => d.range?.start.offset ?? -1);
+    for (const d of details) {
+      const c = d.statement.$cstNode;
+      if (c !== undefined && errorAt.some((o) => o >= c.offset && o < c.end)) continue;
+      // A member of a statement refused whole (`allocation def …`, `namespace …`: an error at its start) was never mapped.
+      let refusedAncestor = false;
+      for (let a = d.statement.$container; a !== undefined && !refusedAncestor; a = a.$container) {
+        const ac = a.$cstNode;
+        if (ac !== undefined && errorAt.includes(ac.offset)) refusedAncestor = true;
+      }
+      if (refusedAncestor) continue;
+      const texts = [...new Set(d.props.map((p) => p.text || `its ${p.prop}`))];
+      // `:`, `Q` and `: Q` are one specialization read three ways: keep the widest.
+      const parts = texts.filter((t) => !texts.some((u) => u !== t && u.includes(t))).map((t) => (t.startsWith('its ') ? t : `\`${t}\``));
+      this.warn(
+        `This statement's ${parts.join(', ')} ${parts.length === 1 ? 'was' : 'were'} parsed and not read: no element carries ${parts.length === 1 ? 'it' : 'them'}, so no check takes ${parts.length === 1 ? 'it' : 'them'} into account and Save does not write ${parts.length === 1 ? 'it' : 'them'} back.`,
+        d.statement,
+        'mapper/parsed-detail-unread',
+      );
+    }
+  }
+
+  /**
+   * A detail the grammar reads on a connector-like statement and nothing downstream does: end multiplicities on a
+   * succession, binding or flow, `:>` on a flow end, `all` on a succession. Said, so that no verdict is read as having
+   * taken it into account, and so that Save, which does not write it, is not a silent loss.
+   */
+  private refuseEndDetail(node: AstNode, what: string, parts: Array<[string, boolean]>): void {
+    const live = parts.filter(([, on]) => on).map(([p]) => p);
+    if (live.length === 0) return;
+    this.warn(
+      `The ${live.join(', ')} on this ${what} ${live.length === 1 ? 'is' : 'are'} not read: no check, analysis or walk takes ${live.length === 1 ? 'it' : 'them'} into account, and Save does not write ${live.length === 1 ? 'it' : 'them'} back (SysML v2 §8.2.2.13 connector ends, §7.13.2).`,
+      node,
+      'mapper/end-detail-unread',
+    );
   }
 
   private warn(message: string, node?: AstNode, code?: string, subs: { found?: string } = {}): ParseDiagnostic {
@@ -1239,7 +1354,50 @@ class Mapper {
         rehomeAfterFault(this.model, fault.text, this.ranges, fault.offset);
       }
       this.resolveDeferredRefs();
+      this.sayUsagePaths();
       this.emitPendingWarnings();
+      this.keepLineComments(members, fault !== undefined);
+    });
+  }
+
+  /** The element each member's text became: the first one made for it in its owner. */
+  private readonly memberElement = new Map<AstNode, ElementId>();
+  private readonly made: ElementRecord[] = [];
+
+  /** Keep the file's `//` comments beside the declarations they stand by (./line-comments), and say which have no place. */
+  private keepLineComments(members: Member[], faulted: boolean): void {
+    const root = members[0]?.$container;
+    if (root === undefined) return;
+    // Past a syntax error the parser's spans are not the author's, so no comment is placed by them: all are named instead.
+    const { placed, notKept } = placeLineComments(
+      root,
+      faulted ? [] : members,
+      (n) => {
+        const id = this.memberElement.get(n);
+        return id !== undefined && this.model.has(id) ? id : undefined;
+      },
+      (id) => typeof this.model.get(id)?.attrs.unparsedText === 'string',
+      (text) => text.startsWith(NOT_SAVED_MARK),
+    );
+    for (const [id, v] of placed) this.model.setAttrs(id, { lineComments: { ...v } });
+    const first = notKept[0];
+    if (first === undefined) return;
+    const code = 'mapper/comment-not-kept';
+    const found = first.text.trim().slice(0, 60);
+    this.diagnostics.push({
+      message:
+        (faulted
+          ? `The file has a syntax error, so its ${notKept.length} \`//\` comment(s), from \`${found}\` on, are not kept: a save of the model does not write them back. `
+          : `${notKept.length} \`//\` comment(s) stand inside a statement, the first being \`${found}\`: a save does not write them back. `) +
+        'One on a line of its own between declarations, or behind one, is kept.',
+      line: first.range.start.line + 1,
+      column: first.range.start.character + 1,
+      range: spanOf(first),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found,
+      hint: renderHint(code, { found }),
     });
   }
 
@@ -1490,6 +1648,8 @@ class Mapper {
     // fixpoint.
     this.bindEndpointRefs();
     this.bindDoneTargets();
+    this.bindActionStartDone();
+    this.bindThenPrefixes();
 
     // Whatever is still unbound falls back to its textual form.
     this.recordUnresolvedSpecs();
@@ -1512,6 +1672,62 @@ class Mapper {
       if (!done) done = this.create('DoneNode', { ownerId: owner });
       this.model.update(el.id, { target: [done.id] });
       this.model.setAttrs(el.id, { targetRef: undefined });
+    }
+  }
+
+  /**
+   * `first start then a;` / `succession a then done;` in an action (SysML v2 §7.17.2: "every action inherits the
+   * features start and done from … Actions::Action"). When no element of either name is visible, the end binds to a
+   * nameless control node of the action standing for the inherited feature (`attrs.actionEnd`): an `InitialNode` for
+   * `start`, a `DoneNode` for `done`, which the interpreter reads as the action's start and end. Save writes the word
+   * back and does not emit the node. States are left to their own reading (`entry; then s;`, `then done;`).
+   */
+  /**
+   * `action a; then action b;` / `then if c { … }` / `then while c { … }` in an action (SysML v2 §7.17.2: a `then`
+   * before an action member is a succession from the member before it). The prefix becomes that Succession, marked
+   * `thenPrefix` so that Save writes the prefix back and not a second succession line. Only in actions: in a state
+   * body a `then` belongs to the entry action (read elsewhere).
+   */
+  private bindThenPrefixes(): void {
+    const isFlow = (e: ElementRecord): boolean =>
+      (CONTROL_NODE_KINDS as readonly string[]).includes(e.eClass) || e.eClass === 'ActionUsage' || e.eClass.endsWith('ActionUsage');
+    for (const owner of this.model.all()) {
+      if (['StateUsage', 'StateDefinition', 'ExhibitStateUsage'].some((k) => isKindOf(owner.eClass, k))) continue;
+      if (!isKindOf(owner.eClass, 'ActionUsage') && !isKindOf(owner.eClass, 'ActionDefinition')) continue;
+      let prev: ElementRecord | undefined;
+      for (const c of this.model.children(owner.id)) {
+        if (!isFlow(c)) continue;
+        if (c.attrs.succession === 'then' && prev !== undefined) {
+          this.create('Succession', { ownerId: owner.id, source: [prev.id], target: [c.id], attrs: { thenPrefix: true } });
+        }
+        prev = c;
+      }
+    }
+  }
+
+  private bindActionStartDone(): void {
+    const isAction = (id: ElementId | null): boolean => {
+      const o = id == null ? undefined : this.model.get(id);
+      if (o === undefined) return false;
+      if (['StateUsage', 'StateDefinition', 'ExhibitStateUsage'].some((k) => isKindOf(o.eClass, k))) return false;
+      return isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition');
+    };
+    const nodeFor = (owner: ElementId, word: 'start' | 'done'): ElementRecord => {
+      const kind = word === 'start' ? 'InitialNode' : 'DoneNode';
+      const have = this.model.children(owner).find((c) => c.eClass === kind && c.attrs.actionEnd === word);
+      return have ?? this.create(kind, { ownerId: owner, attrs: { actionEnd: word } });
+    };
+    for (const el of this.model.all()) {
+      if (el.eClass !== 'Succession' || !isAction(el.ownerId)) continue;
+      const owner = el.ownerId!;
+      if (el.attrs.sourceRef === 'start' && (el.source?.length ?? 0) === 0 && this.resolveRef('start', owner, el.id) === undefined) {
+        this.model.update(el.id, { source: [nodeFor(owner, 'start').id] });
+        this.model.setAttrs(el.id, { sourceRef: undefined });
+      }
+      if (el.attrs.targetRef === 'done' && (el.target?.length ?? 0) === 0 && this.resolveRef('done', owner, el.id) === undefined) {
+        this.model.update(el.id, { target: [nodeFor(owner, 'done').id] });
+        this.model.setAttrs(el.id, { targetRef: undefined });
+      }
     }
   }
 
@@ -1770,7 +1986,10 @@ class Mapper {
     // and `:`/`::>` still exclude the element they type.
     return req.op === ':>>'
       ? resolveRedefinedFeature(this.model, req.ref, el.id, scope)
-      : resolveFullName(this.model, req.ref, scope, req.op === ':>' ? {} : { exclude: el.id });
+      : resolveFullName(this.model, req.ref, scope, {
+          ...(req.op === ':>' ? {} : { exclude: el.id }),
+          ...(req.op === ':' ? {} : { current: true }),
+        });
   }
 
   /**
@@ -2058,10 +2277,16 @@ class Mapper {
     // The `satisfy` of `assert not satisfy R by s;`, and a block comment before it, are kept whole by the clause.
     if (this.negatedSatisfyKept.has(node)) return;
     this.nodeStack.push(node);
+    const from = this.made.length;
     try {
       this.mapMemberInner(node, ownerId);
     } finally {
       this.nodeStack.pop();
+      for (let i = from; i < this.made.length; i++) {
+        if (this.made[i].ownerId !== ownerId) continue;
+        this.memberElement.set(node, this.made[i].id);
+        break;
+      }
     }
   }
 
@@ -2155,7 +2380,15 @@ class Mapper {
         return this.mapAllocate(node as Allocate, ownerId);
       case 'Succession': {
         const s = node as Succession;
-        this.makeEdge('Succession', ownerId, s.source, s.target, node);
+        const edge = this.makeEdge('Succession', ownerId, s.source, s.target, node);
+        // `succession s1 first a then b;` — the succession's own name (BNF SuccessionAsUsage).
+        const sName = unquoteName(s.name);
+        if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
+        for (const spec of s.specializations ?? []) this.applySpecialization(edge, spec);
+        this.refuseEndDetail(node, 'succession', [
+          ['`all`', s.isSufficient === true],
+          ...[...(s.succMult ?? []), ...(s.srcMult ?? []), ...(s.tgtMult ?? []), ...(s.t2Mult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
+        ]);
         return;
       }
       case 'FirstThen': {
@@ -2365,7 +2598,10 @@ class Mapper {
   private mapBind(node: Bind, ownerId: ElementId | null): void {
     const attrs: Record<string, AttrValue> = {};
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
-    const el = this.makeEdge('BindingConnectorAsUsage', ownerId, node.source, node.target, node, attrs);
+    const el = this.makeEdge('BindingConnectorAsUsage', ownerId, node.source, node.target, node, attrs, node.name);
+    for (const spec of node.specializations ?? []) this.applySpecialization(el, spec);
+    this.refuseEndDetail(node, 'binding', [...(node.bindMult ?? []), ...(node.srcMult ?? []), ...(node.ofMult ?? []), ...(node.tgtMult ?? [])]
+      .map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]));
     // F-follow-up: `bind a = b { … }` body members were silently dropped.
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
@@ -2443,6 +2679,16 @@ class Mapper {
 
   /** `while/until c { … }`, `for x : T in coll { … }`, `loop { … }`. */
   private mapLoopStmt(node: LoopStmt, ownerId: ElementId | null): void {
+    // `loop { … } until c;` (SysML v2 §7.17.6 WhileLoopNode): the grammar reads the trailing `until c;` as a statement
+    // of its own; it is the `until` of the loop just before it, and is kept on that loop.
+    if (node.kind === 'until' && node.body === undefined && node.cond !== undefined) {
+      const siblings = ownerId === null ? this.model.roots() : this.model.children(ownerId);
+      const prev = siblings[siblings.length - 1];
+      if (prev !== undefined && prev.attrs.loopKind === 'loop' && prev.attrs.until === undefined) {
+        this.model.setAttrs(prev.id, { until: exprText(node.cond) });
+        return;
+      }
+    }
     const eClass = LOOP_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { loopKind: node.kind };
     if (node.cond) attrs.condition = exprText(node.cond);
@@ -2483,7 +2729,7 @@ class Mapper {
           : `\`if ${exprText(node.cond)} then ${node.thenTarget}\` outside a state body`,
       );
       if (this.isStateOwner(ownerId)) {
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
       }
       return;
@@ -2495,11 +2741,36 @@ class Mapper {
     if (node.succession) attrs.succession = node.succession;
     const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs });
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
-    if (node.elseBody) for (const m of node.elseBody.members) this.mapMember(m, el.id);
+    // The else-branch members are tagged, so that the then/else split survives: Save writes them back in their
+    // branch, and the interpreter runs the branch the condition picks.
+    if (node.elseBody) {
+      const before = new Set(this.model.children(el.id).map((c) => c.id));
+      for (const m of node.elseBody.members) this.mapMember(m, el.id);
+      for (const c of this.model.children(el.id)) if (!before.has(c.id)) this.model.setAttrs(c.id, { ifBranch: 'else' });
+    }
   }
 
   /** accept / send / assign / perform / exhibit / include / terminate action. */
-  private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null): void {
+  /** Statements read as part of the `action NAME` written before them ({@link namedStatement}). */
+  private readonly namedStatements = new Set<AstNode>();
+
+  /**
+   * `action acc accept k : Go via p;`, `action s1 assign n := 1;`, `action snd send Sig to c;` (SysML v2 §7.17.8,
+   * §7.17.9: "an assignment part between the usual action declaration part and the action body"): ONE action usage with
+   * the declared name. The grammar reads the declaration and the statement as two members; a declaration that ends in
+   * neither `;` nor a body, followed by such a statement, is the first half of it.
+   */
+  private namedStatement(node: Definition): BehaviorStmt | undefined {
+    if (node.keyword !== 'action' || node.isDef || node.body !== undefined) return undefined;
+    if ((node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) return undefined;
+    const members = ((node.$container as { members?: AstNode[] } | undefined)?.members ?? []) as AstNode[];
+    const next = members[members.indexOf(node) + 1] as BehaviorStmt | undefined;
+    if (next === undefined || next.$type !== 'BehaviorStmt' || next.succession !== undefined || next.visibility !== undefined) return undefined;
+    return next.kind === 'accept' || next.kind === 'assign' || next.kind === 'send' ? next : undefined;
+  }
+
+  private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null, declared?: Definition): void {
+    if (declared === undefined && this.namedStatements.has(node)) return;
     if (node.kind === 'accept' && (node.delay || node.guard || node.effect || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
       // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
       // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
@@ -2511,7 +2782,7 @@ class Mapper {
       }
       return;
     }
-    if (node.kind === 'accept' && node.succession === undefined && this.isStateOwner(ownerId)) {
+    if (node.kind === 'accept' && declared === undefined && node.succession === undefined && this.isStateOwner(ownerId)) {
       // `state off; accept TurnOn via commPort then on;` (OnOff5/6, SysML v2 §7.18.3): the TARGET TRANSITION, a
       // transition out of the state written just before (and, chained, out of the same state again). It is read as
       // the long form `transition first off accept TurnOn via commPort then on;`. With no state before it, no `then X;`
@@ -2533,7 +2804,7 @@ class Mapper {
       const timed = node.name === 'after' && node.delay !== undefined && !node.via;
       if (node.isSend) {
         this.refuseStateForm(node, `${what} with an effect \`do send …\`, a send action as an effect`);
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
@@ -2542,14 +2813,14 @@ class Mapper {
       const kind = this.plainTriggerKind(node);
       if (kind !== undefined) {
         this.refuseTriggerKind(node, kind);
-        this.markRefusedStep(ownerId, 'mapper/accept-trigger-kind-unread');
+        this.markRefusedStep(ownerId, 'mapper/accept-trigger-kind-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
       if (src === undefined || then === undefined || extras || node.name === undefined || (node.delay !== undefined && !timed)) {
         const why = src === undefined ? 'with no state before it to leave' : then === undefined ? 'with no `then` target' : 'with a part this tool does not read';
         this.refuseStateForm(node, `${what} ${why}`);
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         this.refusedTargetThen.add(ownerId);
         return;
       }
@@ -2570,10 +2841,15 @@ class Mapper {
       this.createTargetTransition(node, ownerId, src, then.target!, attrs);
       return;
     }
-    if (node.kind === 'send' && node.sendPayload !== undefined) {
-      this.refuseStateForm(node, `\`send ${exprText(node.sendPayload)}…\`, a send action with a payload expression`);
+    if (node.kind !== 'send' && node.kind !== 'perform' && node.kind !== 'exhibit' && node.chain.length > 0) {
+      this.refuseStateForm(node, `\`${node.kind} ${[node.name, ...node.chain].join('.')}\`, whose name is a path`);
       return;
     }
+    // `send new Req(…) via p;` (§7.17.7): the payload is a new value of the type named. The element is the one `send Req`
+    // makes, so every reading of what is sent finds the type where it looks; how it was written is kept beside it.
+    const made = node.kind === 'send' && node.sendPayload?.$type === 'ConstructorExpr' ? node.sendPayload : undefined;
+    const sentPath = node.kind === 'send' && node.name !== undefined && node.chain.length > 0
+      ? [node.name, ...node.chain].join((node.$cstNode?.text ?? '').includes('::') ? '::' : '.') : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
     const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? [node.name, ...node.chain].join('::') : undefined;
@@ -2584,6 +2860,7 @@ class Mapper {
       ? [node.name, ...node.chain].join('::') : undefined;
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
+    if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
     if (node.isAbstract) attrs.isAbstract = true;
     if (node.via) attrs.via = node.via;
     if (node.target) attrs.actionTarget = node.target;
@@ -2592,9 +2869,21 @@ class Mapper {
     // grammar admits the keyword on `exhibit` alone, and `exhibit state <M> parallel { … }` the way `state` does.
     const shortParallel = node.kind === 'exhibit' && node.exhibitState && readsShortNameParallel(node);
     if (node.isParallel || shortParallel) attrs.isParallel = true;
-    const el = this.create(eClass, {
+    if (declared !== undefined) {
+      attrs.statementNamed = true;
+      if (declared.succession) attrs.succession = declared.succession;
+      if (declared.visibility) attrs.visibility = declared.visibility;
+      const subject = made !== undefined ? made.type : sentPath ?? unquoteName(node.name);
+      if (subject !== undefined) attrs[node.kind === 'assign' ? 'referent' : 'payload'] = subject;
+    }
+    const el = this.create(eClass, declared !== undefined ? {
       ownerId: ownerId ?? undefined,
-      declaredName: shortParallel || exhibitedChain !== undefined || performedRef !== undefined ? undefined : unquoteName(node.name),
+      declaredName: unquoteName(declared.name),
+      declaredShortName: unquoteName(declared.shortName),
+      attrs,
+    } : {
+      ownerId: ownerId ?? undefined,
+      declaredName: shortParallel || exhibitedChain !== undefined || performedRef !== undefined ? undefined : made !== undefined ? made.type : sentPath ?? unquoteName(node.name),
       declaredShortName: unquoteName(node.shortName),
       attrs,
     });
@@ -2651,6 +2940,28 @@ class Mapper {
     this.deferEnds(el.id, srcRef, tgtRef, node, 'ref/unresolved-connection-end', (r) => `Unresolved connection end '${r}'`);
   }
 
+  /** The ends written with `::`, looked at once every name is bound ({@link sayUsagePaths}). */
+  private readonly qualifiedEnds: { elementId: ElementId; ref: string; node: AstNode }[] = [];
+
+  /**
+   * `allocate fn::supply to s::t;`: `::` names a feature AS A MEMBER of `fn`, `fn.supply` names it as fn's own value
+   * (§7.6.6). The two bind the same feature here; a connector relates values, so SysML writes the chain.
+   */
+  private sayUsagePaths(): void {
+    for (const { elementId, ref, node } of this.qualifiedEnds) {
+      const el = this.model.get(elementId);
+      if (!el || !['Allocation', 'ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage', 'Flow'].includes(el.eClass)) continue;
+      const cut = ref.lastIndexOf('::');
+      const owner = this.resolveRef(ref.slice(0, cut), el.ownerId, el.id);
+      if (!owner || !isUsage(owner.eClass)) continue;
+      let inside = false;
+      for (let cur: ElementId | null = el.ownerId; cur !== null; cur = this.model.get(cur)?.ownerId ?? null) if (cur === owner.id) inside = true;
+      if (inside) continue;
+      this.sayNotation(node, 'mapper/usage-path-spelling', '::',
+        `\`${ref}\` names a feature through the usage \`${ref.slice(0, cut)}\` with \`::\`; it is read as \`${ref.slice(0, cut)}.${ref.slice(cut + 2)}\`, the feature chain SysML v2 §7.6.6 writes there, and another tool may refuse it.`);
+    }
+  }
+
   /**
    * Queue the "unresolved endpoint" warnings for a two-ended statement. They
    * fire only if the deferred pass leaves the ref in place.
@@ -2664,6 +2975,7 @@ class Mapper {
     message: (ref: string) => string,
     srcMessage?: (ref: string) => string,
   ): void {
+    for (const ref of [srcRef, tgtRef]) if (ref?.includes('::')) this.qualifiedEnds.push({ elementId, ref, node });
     if (srcRef) this.defer(elementId, 'sourceRef', srcRef, (srcMessage ?? message)(srcRef), code, node);
     if (tgtRef) this.defer(elementId, 'targetRef', tgtRef, message(tgtRef), code, node);
   }
@@ -2766,9 +3078,11 @@ class Mapper {
     bRef: string | undefined,
     node: AstNode,
     attrs: Record<string, AttrValue> = {},
+    name?: string,
   ): ElementRecord {
     const el = this.create(eClass, {
       ownerId: ownerId ?? undefined,
+      ...(name === undefined ? {} : { declaredName: unquoteName(name) }),
       source: [],
       target: [],
       attrs: {
@@ -2781,7 +3095,30 @@ class Mapper {
     return el;
   }
 
+  /** The notations of this tool's own already reported, each once a file. */
+  private readonly saidNotations = new Set<string>();
+
+  /** An info that `written` is read, and is not SysML v2 notation, which writes `standard`. Once a file for each code and form. */
+  private sayNotation(node: AstNode, code: string, form: string, message: string): void {
+    if (this.saidNotations.has(form)) return;
+    this.saidNotations.add(form);
+    this.diagnostics.push({
+      message,
+      ...posOf(node),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found: form,
+      hint: renderHint(code, { found: form }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
+
   private mapTransition(node: Transition, ownerId: ElementId | null): void {
+    if (node.arrow) {
+      this.sayNotation(node, 'mapper/transition-arrow', '->',
+        `\`transition ${node.source ?? ''} -> ${node.target ?? ''}\` is this tool's own notation, read as \`transition first ${node.source ?? ''} … then ${node.target ?? ''}\`; another SysML v2 tool may refuse it (§8.2.2.18.3).`);
+    }
     let trigger: string | undefined;
     let guard: string | undefined;
     let effect: string | undefined;
@@ -2836,21 +3173,21 @@ class Mapper {
       // `accept E [g]` (UML's guard): SysML v2 writes a guard `if g` (§7.18.3) and reads `[g]` after the payload as its
       // multiplicity (§7.17.8). Reading it as either would change what the transition means, so it is refused with the hint.
       this.refuseStateForm(node, `the guard written \`[…]\` (in SysML v2 a guard is \`if …\`; \`[…]\` after the payload is its multiplicity)`);
-      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
       return;
     }
     if (sendEffect) {
       // `do send new T() via p` as an effect (OnOff4): a send action is not interpreted, so the transition is refused
       // whole rather than kept without its effect.
       this.refuseStateForm(node, `the transition's effect \`do send …\`, a send action as an effect`);
-      this.markRefusedStep(ownerId, 'mapper/state-form-unread');
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
       return;
     }
     if (refusedAccept) {
       // I1 — a refused accepter is refused WHOLE: returning before the TransitionUsage is created is what stops the
       // walk reading `accept at …` / `accept when …` as an untriggered completion edge. The marker on the owner records
       // the edge the machine's graph is missing; both engines read it at the F4 pre-run gate (SysML v2 §7.18.3).
-      this.markRefusedStep(ownerId, refusedAcceptCode!);
+      this.markRefusedStep(ownerId, refusedAcceptCode!, node);
       return;
     }
     const srcRef = node.source;
@@ -2894,6 +3231,11 @@ class Mapper {
 
   /** `entry` / `do` / `exit` (action)? (name)? (: T)? (= value)? (body)? — kept like any behaviour statement's. */
   private mapStateBehavior(node: StateBehavior, ownerId: ElementId | null): void {
+    // `entry state off;`: the word ends nothing, and the grammar reads an empty behaviour before the next declaration.
+    if (node.inline === undefined && node.body === undefined && !(node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) {
+      this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
+        `\`${(node.$cstNode?.text ?? node.kind).trim()}\` ends in neither \`;\` nor a body, and is read as \`${(node.$cstNode?.text ?? node.kind).trim()};\` before what follows it; SysML v2 §8.2.2.18.1 requires one, and another tool may refuse it.`);
+    }
     if (node.inline) {
       // `entry assign x := 1;` (SysML v2 §7.18.2): the entry/do/exit action is the assignment, read as the long form
       // `entry action { assign x := 1; }` reads: a nameless behaviour owning the assignment. Only an assignment is
@@ -2907,8 +3249,13 @@ class Mapper {
         i.succession === undefined && i.visibility === undefined && !i.isAbstract && i.shortName === undefined &&
         i.specializations.length === 0 && i.multiplicity.length === 0 && i.via === undefined && i.target === undefined &&
         i.body === undefined && i.chain.length === 0;
-      if (!plain) {
-        this.refuseStateForm(node, `\`${node.kind} ${i.kind} …\`, an action written in place of the ${node.kind} action's body (only \`${node.kind} assign x := e;\` is read)`);
+      const sends =
+        i.kind === 'send' && i.sendPayload !== undefined && !node.isAction && node.name === undefined && node.chain.length === 0 &&
+        node.specializations.length === 0 && node.multiplicity.length === 0 && node.value === undefined && node.body === undefined &&
+        i.succession === undefined && i.visibility === undefined && !i.isAbstract && i.shortName === undefined && i.name === undefined &&
+        i.specializations.length === 0 && i.multiplicity.length === 0 && i.value === undefined && i.body === undefined;
+      if (!plain && !sends) {
+        this.refuseStateForm(node, `\`${node.kind} ${i.kind} …\`, an action written in place of the ${node.kind} action's body (only \`${node.kind} assign x := e;\` and \`${node.kind} send new T() via p;\` are read)`);
         return;
       }
       const behaviour = this.create('ActionUsage', { ownerId: ownerId ?? undefined, attrs: { stateSubaction: node.kind } });
@@ -2953,6 +3300,13 @@ class Mapper {
 
   private mapControlNode(node: ControlNode, ownerId: ElementId | null): void {
     const eClass = CONTROL_NODE_ECLASS[node.kind] ?? node.kind;
+    if (node.kind === 'done' || node.kind === 'initial') {
+      // `fork`, `join`, `merge` and `decide` are the control nodes of the notation (§8.2.2.17.3); an action starts at
+      // `start` and ends at `done`, features every action has, named by a succession.
+      const own = `${node.kind}${node.name === undefined ? '' : ` ${node.name}`}`;
+      this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
+        `\`${own};\` declares a node of this tool's own; SysML v2 names ${node.kind === 'done' ? 'the end of an action in a succession (`then done;`' : 'the start of an action in a succession (`first start;`'}, §7.17.4), and another tool may refuse it.`);
+    }
     this.create(eClass, {
       ownerId: ownerId ?? undefined,
       declaredName: unquoteName(node.name),
@@ -3236,8 +3590,57 @@ class Mapper {
   }
 
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
+    const statement = this.namedStatement(node);
+    if (statement !== undefined) {
+      this.namedStatements.add(statement);
+      const extra = node.specializations.length > 0 || node.multiplicity.length > 0 || node.valueOp !== undefined || node.via !== undefined ||
+        (node.prefixes ?? []).length > 0 || (node.prefixMeta ?? []).length > 0 || (node.modifiers ?? []).length > 0;
+      if (extra) {
+        this.refuseStateForm(node, `\`${cstText(node)} ${statement.kind} …\`, a typing, multiplicity or modifier on a named ${statement.kind} action`);
+        return;
+      }
+      this.mapBehaviorStmt(statement, ownerId, node);
+      return;
+    }
     const pair = this.ownedCrossPair(node);
     if (pair && pair.head === node) return;
+    // `interface a.p to b.q;` / `interface a to b;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the declaration
+    // part is empty and `connect` is omitted): what the grammar took as a name and a `to` target are the two ends.
+    const chain = node.nameChain ?? [];
+    if (
+      node.keyword === 'interface' && !node.isDef && node.name !== undefined && node.sendTarget !== undefined &&
+      node.connectSource === undefined && (node.specializations ?? []).length === 0 && (node.multiplicity ?? []).length === 0 &&
+      node.valueOp === undefined && node.ofPayload === undefined && node.flowFrom === undefined
+    ) {
+      const n = node as { -readonly [K in keyof Definition]: Definition[K] };
+      n.connectSource = [node.name, ...chain].join('.');
+      n.connectTarget = node.sendTarget;
+      n.connTgtMult = node.sendMult;
+      n.sendMult = [];
+      n.name = undefined;
+      n.sendTarget = undefined;
+      n.nameChain = [];
+    } else if (chain.length > 0) {
+      // A feature chain where a declaration's name stands is legal only as the first end of an interface's short form.
+      const code = 'mapper/dotted-declaration-name';
+      const found = [node.name, ...chain].join('.');
+      this.diagnostics.push({
+        message: `'${found}' stands where the name of this ${node.keyword ?? ''} declaration goes; a name has no '.' in it, and only an interface may omit 'connect' before its ends (SysML v2 §8.2.2.14).`,
+        ...posOf(node),
+        severity: 'error',
+        source: 'mapper',
+        code,
+        found,
+        hint: renderHint(code, { found }),
+        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+      });
+      const verbatim = node.$cstNode?.text;
+      this.create('ReferenceUsage', {
+        ownerId: ownerId ?? undefined,
+        attrs: { keywordless: true, ...(verbatim ? { unparsedText: verbatim } : {}) },
+      });
+      return;
+    }
     // A bare `parallel { … }` with no keyword of its own: `parallel` is valid only on a state (SysML v2 §7.18.2), so it is
     // the tail of the statement before it (`exhibit action ea parallel { … }`, `part p parallel { … }`), not an element.
     if (node.keyword === undefined && node.name === 'parallel' && node.body !== undefined) {
@@ -3290,7 +3693,10 @@ class Mapper {
       // Keyword-less feature: `out fuelOut : Fuel;` or `end p : T;`: a ReferenceUsage, directed or not (BNF
       // DefaultReferenceUsage, SysML v2 §8.2.2.6), and one a user-defined keyword leads (`#situation batteryLow;`,
       // `#k :>> L = 3;`: BNF ExtendedUsage), which is read as the same feature tagged.
-      eClass = 'ReferenceUsage';
+      // In an enumeration definition's body it is an enumerated value (BNF EnumeratedValue : EnumerationUsage =
+      // 'enum'? Usage, §8.2.2.8).
+      const inEnum = ownerId !== null && this.model.get(ownerId)?.eClass === 'EnumerationDefinition' && prefixes.length === 0;
+      eClass = inEnum ? 'EnumerationUsage' : 'ReferenceUsage';
     } else {
       // `#situation def Failure;` (BNF ExtendedDefinition): a plain Definition, which this tool models no metaclass
       // for. Kept verbatim, as an unsupported keyword is, so a save neither drops nor rewrites it.
@@ -3323,14 +3729,15 @@ class Mapper {
       // re-emits that verbatim and nothing else, so a save can neither delete
       // the author's model nor pretend it was understood.
       const code = 'mapper/unsupported-keyword';
+      const kw = node.keyword === 'successionflow' ? 'succession flow' : node.keyword;
       this.diagnostics.push({
-        message: `Unsupported keyword '${node.keyword}'`,
+        message: `Unsupported keyword '${kw}'`,
         ...posOf(node),
         severity: 'error',
         source: 'mapper',
         code,
-        found: node.keyword,
-        hint: renderHint(code, { found: node.keyword }),
+        found: kw,
+        hint: renderHint(code, { found: kw }),
         ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
       });
       const verbatim = node.$cstNode?.text;
@@ -3350,7 +3757,16 @@ class Mapper {
     if (node.flowFrom !== undefined || node.flowTo !== undefined) {
       const flowAttrs: Record<string, AttrValue> = {};
       if (node.ofPayload) flowAttrs.payload = node.ofPayload;
+      // `of item1 : Item1` (BNF PayloadFeature, §8.2.2.16): the payload's own name, beside its type.
+      if (node.ofName) flowAttrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
+      // `message of T from a to b` (§7.16.3) is kept a message: its ends are events, not flow ends, and Save writes
+      // the keyword back instead of turning it into a streaming `flow`.
+      if (node.keyword === 'message') flowAttrs.isMessage = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
+      this.refuseEndDetail(node, node.keyword === 'message' ? 'message' : 'flow', [
+        ...[...(node.ofMult ?? []), ...(node.fromMult ?? []), ...(node.toMult ?? [])].map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]),
+        ...[...(node.fromSpecs ?? []), ...(node.toSpecs ?? [])].map((m): [string, boolean] => [`end specialization \`${cstText(m)}\``, true]),
+      ]);
       if (node.flowTo) flowAttrs.targetRef = node.flowTo;
       // `flow f : FlowDef from … to …`: a Flow relationship is not a feature, so the typing is kept as the names written
       // (`attrs.definedBy`), read by `connector-typing-kind` and written back by the serializer.
@@ -3372,6 +3788,8 @@ class Mapper {
         (r) => `Unresolved flow target '${r}'`,
         (r) => `Unresolved flow source '${r}'`,
       );
+      // `flow … from a to b { doc /* … */ }`: the body is the flow's (UsageBody).
+      if (node.body) for (const m of node.body.members) this.mapMember(m, flow.id);
       return;
     }
 
@@ -3379,6 +3797,8 @@ class Mapper {
     const attrs: Record<string, AttrValue> = {};
     if (direction) attrs.direction = direction;
     for (const f of flags) attrs[`is${f[0].toUpperCase()}${f.slice(1)}`] = true;
+    // `part def all S;` — a sufficient type (KerML §7.3.2); kept so Save writes it and `modifier-not-read` says it.
+    if (node.isSufficient) attrs.isSufficient = true;
     // `parallel` just before a state definition's or usage's body (SysML v2
     // §7.18.2). The flag name is `isParallel` because that is what the model
     // checker reads (`src/semantics/mc/explore.ts` also accepts the API's
@@ -3391,7 +3811,7 @@ class Mapper {
     // keyword; the serializer uses this marker to re-emit it keyword-less.
     // A `ref x :>> A;` declaration leads with the `ref` PREFIX (not a keyword),
     // so it keeps its keyword on re-emission.
-    if (!node.keyword && eClass === 'ReferenceUsage' && prefixes.every((p) => DIRECTIONS.has(p))) {
+    if (!node.keyword && (eClass === 'ReferenceUsage' || eClass === 'EnumerationUsage') && prefixes.every((p) => DIRECTIONS.has(p))) {
       attrs.keywordless = true;
     }
 
@@ -3401,6 +3821,7 @@ class Mapper {
     if (node.succession) attrs.succession = node.succession;
     if (node.via) attrs.via = node.via;
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
+    if (node.ofName) attrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
     if (node.sendTarget) attrs.sendTarget = node.sendTarget;
     if (node.modifiers && node.modifiers.length) attrs.modifiers = [...node.modifiers];
     if (node.prefixMeta && node.prefixMeta.length) {
@@ -4006,10 +4427,15 @@ export function astToModel(text: string): ParseResult {
       (e): e is { tokenOffset: number; previousToken: TokenSpan | undefined } =>
         typeof e.tokenOffset === 'number' && Number.isFinite(e.tokenOffset),
     );
+  // Every property the parser set is tracked for a read; a clean parse whose mapping leaves one unread has dropped a
+  // piece of the author's text, and says so (no silent drop). A file with parse errors is already loud, and recovery
+  // leaves partial nodes behind, so it is not asked.
+  const tracker = lexerErrors.length === 0 && parserErrors.length === 0 ? trackReads(ast) : undefined;
   mapper.run(
     ast.members ?? [],
     firstFault === undefined ? undefined : { text, offset: firstFault, errors: faultErrors },
   );
+  if (tracker !== undefined) mapper.reportUnread(tracker.unread());
   return {
     model: mapper.model,
     diagnostics: mapper.diagnostics,

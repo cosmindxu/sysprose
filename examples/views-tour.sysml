@@ -45,8 +45,8 @@ package DroneDemo {
     state def FlightModes {
         state standby;
         state flying;
-        transition standby -> flying;
-        transition flying -> standby;
+        transition first standby then flying;
+        transition first flying then standby;
     }
 
     // ---- parametric view ----

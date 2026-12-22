@@ -14437,7 +14437,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     ),
     // A subsetting usage an instance writes (GI: w's `part p3 :> p1;`) and one that subsets through a chain (SC: W's
     // `part p2 :> q.p1;`, which w's q changes): read as before through the subsetted feature's own element, `k` read T
-    // on all four surfaces, where w's load is 50 (true F); each abstains, its sentence naming the usage's owner.
+    // on all four surfaces, where w's load is 50 (true F). SC abstains, its sentence naming the usage's owner; GI is
+    // decided: `p1` written in w names w's own `:>> p1` (§7.6.2), which the binder now takes.
     'sub-inst-gi': probe(`package GI {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
         part def W { part p1 : T0; }
@@ -14445,8 +14446,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { w.p3.load <= 5.0 }
         constraint kR { w.p3.load >= 5.0 }
       }`, {
-      'GI::k': ['?/?/?/?', 'F'],
-      'GI::kR': ['?/?/?/?', 'T'],
+      'GI::k': ['F/F/F/F', 'F'],
+      'GI::kR': ['T/T/T/T', 'T'],
     }),
     'sub-chain-sc': probe(`package SC {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }

@@ -41,6 +41,7 @@ Member:
     | Annotation
     | ConnectStmt
     | BindStmt
+    | NamedBindingStmt
     | BindingStmt
     | SatisfyStmt
     | VerifyStmt
@@ -155,6 +156,12 @@ BindingStmt infers Bind:
     ('=' (tgtMult+=Multiplicity)? target=QualifiedName)?
     (body=Body | ';')?;
 
+// `binding w : B bind [m]? a = [m]? b;` — the declaration before `bind` (SysML v2 §8.2.2.13.2 BindingConnectorAsUsage).
+NamedBindingStmt infers Bind:
+    (visibility=Visibility)? 'binding' name=PlainRefName (bindMult+=Multiplicity)? (specializations+=Specialization)*
+    'bind' (srcMult+=Multiplicity)? source=QualifiedName '=' (tgtMult+=Multiplicity)? target=QualifiedName
+    (body=Body | ';')?;
+
 SatisfyStmt infers Satisfy:
     (visibility=Visibility)? 'satisfy' ('requirement')? requirement=QualifiedName
     ('by' satisfier=QualifiedName)? (body=Body | ';')?;
@@ -188,7 +195,7 @@ AllocateStmt infers Allocate:
 SuccessionStmt infers Succession:
     (visibility=Visibility)? 'succession' (isSufficient?='all')?
     (succMult+=Multiplicity)?
-    ( name=Name (succMult+=Multiplicity)? 'first' (srcMult+=Multiplicity)?
+    ( name=Name (succMult+=Multiplicity)? (specializations+=Specialization)* 'first' (srcMult+=Multiplicity)?
     | 'first' (srcMult+=Multiplicity)? )?
     source=QualifiedName
     (tgtMult+=Multiplicity)? 'then' (t2Mult+=Multiplicity)? target=QualifiedName
@@ -217,7 +224,7 @@ TransitionStmt infers Transition:
     (name=Name (specializations+=Specialization)? 'first' | specializations+=Specialization 'first' | ('first')?)
     source=QualifiedName
     (clauses+=TransitionClause)*
-    ('then' | '->') target=QualifiedName
+    ('then' | arrow?='->') target=QualifiedName
     (clauses+=TransitionClause)*
     (body=Body | ';')?;
 
@@ -315,10 +322,11 @@ BehaviorStmt infers BehaviorStmt:
       (name=Name (('::' | '.') chain+=RefName)*)?
       BehaviorStmtRest
       (body=Body | ';')?
+    // The payload of a send may be a chain (`send getReading.reading to destination`, §7.17.7).
     | kind=('send' | 'assign' | 'include' | 'terminate')
       ('action' | 'state' | 'use' 'case')?
       ('<' shortName=Name '>')?
-      (name=Name)?
+      (name=Name (('::' | '.') chain+=RefName)*)?
       (sendPayload=NewPayload)?
       BehaviorStmtRest
       (body=Body | ';')?
@@ -470,7 +478,10 @@ fragment DeclarationTail:
     // the multiplicity in DeclSpecs instead, which removes the ambiguity
     // between the two placements (same language, one derivation).
     ( preMult+=Multiplicity ('<' shortName=Name '>')? name=RefName
-    | ('<' shortName=Name '>')? (name=RefName)?
+    // `interface fuelTank.fuelingPort to engine.fuelingPort;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the
+    // `connect` keyword may be omitted): the first end is a feature chain where a name stands, kept in `nameChain` so
+    // the mapper reads it as the source end (an interface) or refuses it (any other keyword).
+    | ('<' shortName=Name '>')? (name=RefName ('.' nameChain+=RefName)*)?
     )
     DeclSpecs
     DeclTailRest;
@@ -541,7 +552,7 @@ FeatureModifier returns string:
 // loop/while/for control clause.
 fragment DeclMiddle:
     ('via' via=QualifiedName)?
-    ('of' ofPayload=QualifiedName (ofMult+=Multiplicity)?)?
+    ('of' (ofName=Name ':')? ofPayload=QualifiedName (ofMult+=Multiplicity)?)?
     ('from' (fromMult+=Multiplicity)? flowFrom=QualifiedName (fromSpecs+=Specialization)*
         'to' (toMult+=Multiplicity)? flowTo=QualifiedName (toSpecs+=Specialization)*)?
     // SysML v2 §8.2.2.13 ConnectorEnd: an end may name the definition end it
@@ -611,7 +622,10 @@ BaseKeyword returns string:
     | 'concern' | 'case' | 'analysis' | 'verification'
     | 'view' | 'viewpoint' | 'render' | 'rendering' | 'enum' | 'occurrence'
     | 'allocation' | 'metadata' | 'message' | 'render'
-    | 'use' 'case';
+    | 'use' 'case'
+    // `succession flow sf of T from a to b;` (SysML v2 §8.2.2.16 SuccessionFlowUsage): read as one keyword so the
+    // mapper refuses it by name (no SuccessionFlowUsage metaclass here) instead of a `succession` with stray tokens.
+    | 'succession' 'flow';
 
 // ─────────────────────────── specialization ──────────────────────────
 // `:` typing, `:>` (sub)classification / subsetting, `:>>` redefinition,

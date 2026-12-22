@@ -95,6 +95,7 @@ import {
   behaviourMachineFor,
   boundsReport,
   connectivityReport,
+  naryConnections,
   signatureCensus,
   CONTRACT_LEVEL_NOTE,
   consistencyReport,
@@ -1033,6 +1034,9 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
     libraryExcluded,
     implicitExcluded,
     unresolvedTypings,
+    // `allocate` lists every pair and judges none of their kinds here: SysML v2 §7.15.1 / §8.4.11.1 prescribe no
+    // kind-compatibility rule for an allocation, so the fence is said on the report rather than left to a note.
+    ...(relation === 'allocate' ? { kindsJudged: false, kindsNote: ALLOCATE_KINDS_NOTE } : {}),
   };
 
   const axes =
@@ -1051,6 +1055,7 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
       ? [`  nothing links to: ${unlinkedColumns.join(', ')}`]
       : []),
     ...(unlinkedRows.length > 0 ? [`  links to nothing: ${unlinkedRows.join(', ')}`] : []),
+    ...(relation === 'allocate' ? [`  kinds not judged: ${ALLOCATE_KINDS_NOTE}`] : []),
     `  ${libraryExcluded} library and ${implicitExcluded} re-derived candidate(s) left out of the axes; ` +
       `${unresolvedTypings} declared type(s) this walk cannot follow`,
   ].join('\n');
@@ -1101,6 +1106,12 @@ function reportConnectivity(model: Model, name: string, signature: boolean): Rep
       ),
       'no connections',
     ),
+    ...(c.naryUnread.length > 0
+      ? [
+          `  not read: ${c.naryUnread.length} connection(s) with three or more ends (${c.naryUnread.map((x) => x.qualifiedName || label(x)).join(', ')}); ` +
+            'the ports they reach are not counted as connected here',
+        ]
+      : []),
     // "Every declared port is wired" is a reassurance, and it may not stand
     // next to a list of dangling ends — not even as a substring, or a reader
     // grepping the transcript still finds it there. When both readings have
@@ -1191,6 +1202,12 @@ function whereUsedDepth(args: ParsedArgs): number {
   }
   return depth;
 }
+
+/** Why `trace --relation allocate` lists allocation pairs without judging their kinds. */
+const ALLOCATE_KINDS_NOTE =
+  'SysML v2 §7.15.1 and §8.4.11.1 prescribe no kind-compatibility rule for an allocation, so a pair of any kinds is ' +
+  'listed and not judged here; flow-to-link, link-to-link and function-parameter-to-port allocations are judged by the ' +
+  '`exchange-allocation` and `function-port-allocation` checks.';
 
 function reportWhereUsed(model: Model, name: string, args: ParsedArgs): Report {
   const ref = whereUsedRef(args);
@@ -3809,7 +3826,12 @@ async function buildReport(
     case 'icd': {
       const ref = flagValue(args, 'element');
       const r = icdReport(model, ref === undefined ? undefined : resolveElementRef(model, ref).id);
-      return { json: r, text: icdLines(r, name).join('\n'), icd: r };
+      // A connection of three or more ends has no source and target, so the ICD rows do not read it; say so.
+      const nary = naryConnections(model).map((c) => model.qualifiedName(c.id) || c.id);
+      const naryLine = nary.length > 0
+        ? [`  not read: ${nary.length} connection(s) with three or more ends (${nary.join(', ')}); an ICD row is a two-ended connection`]
+        : [];
+      return { json: { ...r, naryUnread: nary }, text: [...icdLines(r, name), ...naryLine].join('\n'), icd: r };
     }
     case 'variability': {
       const r = variabilityReport(model);

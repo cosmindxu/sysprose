@@ -44,6 +44,8 @@ import { dim, dimEqual, unitByName, unitBySymbol } from '../units';
 // relation uses it to decide that such an edge is not a step it can model. Two
 // readings of "does this edge carry an item" would be two semantics.
 import { payloadOf } from '../connectors';
+import { conforms } from '../conformance';
+import { resolveFullName } from '../bind';
 // Type-only, and erased by `isolatedModules`: the two record shapes an
 // interpreter run publishes are declared beside `runStateMachine` because they
 // are its result type, and importing them as types keeps this module free of a
@@ -1078,6 +1080,16 @@ export function afterDuration(tr: ElementRecord): number | undefined {
   return undefined;
 }
 
+/**
+ * The level below which an enabled transition is beaten: the innermost one an EVENT or a completion is enabled at. A
+ * dwell beats nothing. Two states that both write `accept after 3` share a label and not an instant, each counting from
+ * its own entry: a composite's fires while a substate waits out its own, where one event goes to the innermost state
+ * that takes it. Read as one event, the composite's never fired and what it leads to was called unreachable.
+ */
+export function priorityLevel(enabled: readonly EnabledTransition[]): number {
+  return Math.max(-1, ...enabled.filter((e) => afterDuration(e.transition) === undefined).map((e) => e.level));
+}
+
 /** The outermost state (usage or definition) that holds an element: the machine its dwells are counted in. */
 function machineRootOf(model: Model, el: ElementRecord): ElementId {
   let root = el.id;
@@ -1655,6 +1667,110 @@ function typedStateActionRefusal(model: Model, a: ElementRecord): string | undef
  * neither shows a value from a store an unapplied effect left wrong; a run that meets a different failure later
  * throws {@link EffectNotApplied} and is refused the same way.
  */
+const STATE_HOLDERS = new Set(['StateUsage', 'StateDefinition', 'ExhibitStateUsage']);
+
+const ACTION_KINDS = new Set([
+  'ActionUsage', 'StateUsage', 'ExhibitStateUsage', 'PerformActionUsage', 'AcceptActionUsage', 'SendActionUsage',
+  'AssignmentActionUsage', 'IfActionUsage', 'WhileLoopActionUsage', 'ForLoopActionUsage', 'TransitionUsage',
+  'CalculationUsage',
+]);
+
+/**
+ * Three shapes the interpreter and the explorer would read as a different machine, refused before either starts:
+ *
+ * - a nested state usage typed by a state definition that owns states or transitions: it inherits them (§7.6: a usage
+ *   inherits the features of its definition; §7.18.1: a non-parallel state with substates has exactly one active), but
+ *   the machine's region holds only the usage's own body, so the state would complete as if it had none;
+ * - two attributes of one name in the machine (one shadowing another in a nested state): the store is keyed by name,
+ *   so an assignment to one would be read by a guard over the other (§7.5 resolves a name in its own namespace first);
+ * - a transition whose target is neither a state nor an action (§8.3.18.9 validateTransitionUsageSuccession: the
+ *   target of a transition's succession is an ActionUsage), which the walk would otherwise enter as a state.
+ */
+function machineStructureRefusal(model: Model, machine: ElementRecord, descendants: readonly ElementRecord[]): string | undefined {
+  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+  for (const el of descendants) {
+    if (el.id === machine.id || (el.eClass !== 'StateUsage' && el.eClass !== 'ExhibitStateUsage')) continue;
+    for (const r of model.relationshipsFrom(el.id)) {
+      if (r.eClass !== 'FeatureTyping') continue;
+      for (const t of r.target ?? []) {
+        const def = model.get(t);
+        if (def?.eClass !== 'StateDefinition' || def.attrs.isLibrary === true) continue;
+        // Only where it moves a verdict: a completion transition out of the state fires when the state completes, which
+        // with inherited substates waits on them; the walk would fire it at once. A triggered exit is read soundly.
+        const completesOut = descendants.some((t) => t.eClass === 'TransitionUsage' && t.source?.[0] === el.id && isCompletion(t));
+        if (completesOut && model.children(def.id).some((c) => c.eClass === 'StateUsage')) {
+          return `${name(el)} is typed by ${name(def)}, whose states it inherits (SysML v2 §7.6, §7.18.1), and a completion transition leaves it; this reading walks only the state's own body, so it would complete the state at once`;
+        }
+      }
+    }
+  }
+  const seen = new Map<string, ElementRecord>();
+  for (const el of [machine, ...descendants]) {
+    if (el.eClass !== 'AttributeUsage' || el.attrs.implicit === true) continue;
+    // Only the machine's own and its states' attributes are store keys; a metadata carrier's are not.
+    const holder = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+    if (holder === undefined || !(holder.id === machine.id || STATE_HOLDERS.has(holder.eClass))) continue;
+    const n = el.declaredName;
+    if (n === undefined) continue;
+    const first = seen.get(n);
+    if (first !== undefined) {
+      return `${name(el)} and ${name(first)} are two attributes named \`${n}\` in one machine, and this reading keeps one value per name, so an assignment to one would be read as the other (SysML v2 §7.5)`;
+    }
+    seen.set(n, el);
+  }
+  // An accept inside an entry or do action's body: the action cannot complete before the item arrives (§7.17.8, §7.18.1),
+  // and this reading runs the body at once, so a completion out of the state would fire before the accept.
+  // Successions among such a body's members: the body is applied in declaration order, not in the order written.
+  for (const el of descendants) {
+    const sub = el.attrs.stateSubaction;
+    if (sub !== 'entry' && sub !== 'do' && sub !== 'exit') continue;
+    const inner = model.descendants(el.id);
+    const acc = inner.find((d) => d.eClass === 'AcceptActionUsage');
+    if (acc !== undefined && sub !== 'exit') {
+      return `the ${sub} action ${name(el)} holds an accept (${name(acc)}), so it does not complete until that item arrives (SysML v2 §7.17.8, §7.18.1); this reading runs the body at once`;
+    }
+    // Order matters only between members that change something: empty steps ordered by `then` read the same either way.
+    const effectful = inner.some((d) => d.eClass === 'AssignmentActionUsage' || d.eClass === 'SendActionUsage' || d.eClass === 'AcceptActionUsage');
+    if (effectful && inner.some((d) => d.eClass === 'Succession' || d.attrs.succession === 'then')) {
+      return `the ${sub} action ${name(el)} orders its members with successions, and this reading applies them in declaration order (SysML v2 §7.17.2)`;
+    }
+  }
+  // Triggers: one event per item type and per receiving port. Two accepts of one item through different ports are two
+  // events (§7.17.8: an accept receives through its receiver), and an item of a subtype is also accepted by a trigger
+  // on its supertype (§7.17.8: the payload declaration "identifies the type of values accepted"); this reading keys
+  // events by the type's name alone and matches it exactly.
+  const accepts = descendants.filter((d) => d.eClass === 'TransitionUsage' && typeof d.attrs.trigger === 'string');
+  const viaOf = new Map<string, Set<string>>();
+  for (const t of accepts) {
+    const k = String(t.attrs.trigger);
+    const s = viaOf.get(k) ?? new Set<string>();
+    s.add(typeof t.attrs.via === 'string' ? t.attrs.via : '');
+    viaOf.set(k, s);
+  }
+  for (const [trig, vias] of viaOf) {
+    if (vias.size > 1) {
+      return `\`${trig}\` is accepted through ${[...vias].map((v) => (v ? `\`${v}\`` : 'no port')).join(' and ')}, which are different events (SysML v2 §7.17.8), and this reading takes them as one`;
+    }
+  }
+  const trigTypes = [...viaOf.keys()].map((k) => ({ k, el: resolveFullName(model, k, machine.id) })).filter((x) => x.el !== undefined);
+  for (const a of trigTypes) {
+    for (const b of trigTypes) {
+      if (a.k !== b.k && conforms(model, a.el!.id, b.el!.id)) {
+        return `\`${a.k}\` specialises \`${b.k}\`, so a \`${a.k}\` is also accepted by a trigger on \`${b.k}\` (SysML v2 §7.17.8), and this reading matches triggers by exact type`;
+      }
+    }
+  }
+  for (const el of descendants) {
+    if (el.eClass !== 'TransitionUsage') continue;
+    for (const t of el.target ?? []) {
+      const tgt = model.get(t);
+      if (tgt === undefined || tgt.attrs.isLibrary === true || !isUsage(tgt.eClass) || ACTION_KINDS.has(tgt.eClass)) continue;
+      return `the transition ${name(el)} targets ${name(tgt)}, a ${tgt.eClass} — a transition's target is an action or a state (SysML v2 §8.3.18.9 validateTransitionUsageSuccession)`;
+    }
+  }
+  return undefined;
+}
+
 export function stateEffectRefusal(model: Model, machineId: ElementId): string | undefined {
   const machine = model.get(machineId);
   if (!machine) return undefined;
@@ -1682,6 +1798,8 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
       return `${name(id)} holds a transition statement that was refused at load (${code}), so the machine's graph is missing an edge`;
     }
   }
+  const structural = machineStructureRefusal(model, machine, view.descendants);
+  if (structural !== undefined) return structural;
   for (const el of [machine, ...view.descendants]) {
     if (el.id !== machineId && el.eClass === 'TransitionUsage') {
       const effect = strAttr(el, 'effect');

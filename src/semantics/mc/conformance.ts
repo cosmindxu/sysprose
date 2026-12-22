@@ -28,7 +28,7 @@
  * `inconclusive` with the reason, never a pass. The comparison reads active states, event labels and the actions of
  * each step, not stores or the values an action computes beyond its text: the row's sentence says what it read.
  */
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { machineRegion, namedEffectAction, strAttr } from './config';
 import { evaluate, parseExpr, type ExprNode } from '../expr';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
@@ -87,7 +87,8 @@ function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | nu
   const parts: Item[] = [];
   const asg = (a: ElementRecord): Item => {
     const v = a.attrs.value ?? a.attrs.expression ?? null;
-    return { text: `assign ${a.declaredName ?? ''} := ${typeof v === 'string' ? canon(v) : JSON.stringify(v)}`, asg: { target: a.declaredName ?? '', value: v } };
+    const target = statementSubject(a) ?? '';
+    return { text: `assign ${target} := ${typeof v === 'string' ? canon(v) : JSON.stringify(v)}`, asg: { target, value: v } };
   };
   if (el.attrs.stateSubactionRef === true) {
     const subs = model.children(el.id).filter((c) => c.eClass === 'Subsetting').flatMap((c) => c.target ?? []);
@@ -101,7 +102,7 @@ function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | nu
   if (el.eClass === 'AssignmentActionUsage') parts.push(asg(el));
   for (const c of model.children(el.id)) {
     if (c.eClass === 'AssignmentActionUsage') parts.push(asg(c));
-    else if (c.eClass === 'SendActionUsage') parts.push({ text: `send ${c.declaredName ?? ''} via ${strAttr(c, 'via') ?? ''}`, send: c });
+    else if (c.eClass === 'SendActionUsage') parts.push({ text: `send ${statementSubject(c) ?? ''} via ${strAttr(c, 'via') ?? ''}`, send: c });
     else if (c.eClass === 'FeatureTyping') parts.push({ text: `typed ${(c.target ?? []).map((t) => model.qualifiedName(t) || t).join(',')}` });
     else if (c.eClass === 'Subsetting' || c.eClass === 'Redefinition') continue;
     else return null;
@@ -205,7 +206,7 @@ function sendEnds(model: Model, sd: ElementRecord): { port: ElementRecord; item:
     if (hits.length === 0) continue;
     const port = hits[0];
     if (!hits.every((h) => samePort(model, h, port))) return null;
-    const payload = sd.declaredName ?? '';
+    const payload = statementSubject(sd) ?? '';
     const feats = directedFeaturesOf(model, port.id);
     const exact = feats.filter((f) => f.name === payload);
     const pick = exact.length > 0 ? exact : feats.filter((f) => declaredDefinitions(model, f.el.id).some((d) => d.declaredName === payload));

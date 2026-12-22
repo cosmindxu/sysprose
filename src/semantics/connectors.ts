@@ -64,6 +64,16 @@ export const CONNECTOR_KINDS: ReadonlySet<string> = new Set([
 const END_REFERENCE_KINDS = new Set(['ReferenceSubsetting', 'Subsetting', 'Redefinition']);
 
 /**
+ * The relationships by which an end feature names what it connects: its reference subsetting when it has one
+ * (`end :>> a ::> x` connects `x`; `:>> a` says which definition end it is, §7.13.2), else any of the kinds above.
+ */
+function endReferences(model: Model, endId: ElementId): ElementRecord[] {
+  const rels = model.relationshipsFrom(endId).filter((r) => END_REFERENCE_KINDS.has(r.eClass));
+  const refs = rels.filter((r) => r.eClass === 'ReferenceSubsetting');
+  return refs.length > 0 ? refs : rels;
+}
+
+/**
  * The connected features of the connector `connectorId`: its `source` then
  * `target` endpoints, in order. When a connector carries no endpoint arrays
  * (its ends are modelled as child end sub-features), the referents of those
@@ -85,8 +95,7 @@ export function connectorEndsOf(model: Model, connectorId: ElementId): ElementId
       ends.push(rf);
       continue;
     }
-    for (const r of model.relationshipsFrom(child.id)) {
-      if (!END_REFERENCE_KINDS.has(r.eClass)) continue;
+    for (const r of endReferences(model, child.id)) {
       for (const target of r.target ?? []) ends.push(target);
     }
   }
@@ -111,8 +120,7 @@ export function connectorEndChainsOf(model: Model, connectorId: ElementId): (str
       out.push(undefined);
       continue;
     }
-    for (const r of model.relationshipsFrom(child.id)) {
-      if (!END_REFERENCE_KINDS.has(r.eClass)) continue;
+    for (const r of endReferences(model, child.id)) {
       for (const _ of r.target ?? []) out.push(text(r.attrs.chain));
     }
   }

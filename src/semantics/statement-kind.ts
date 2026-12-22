@@ -345,7 +345,7 @@ export function canCarryStatementKind(model: Model, id: ElementId): boolean {
   // prefix-metadata slot); a user-defined keyword may now lead a keyword-less
   // feature (SysML 7.27.4), so it reads back. The refusal is kept: it is the
   // weaker answer, and no writer test pins the tagged literal's save.
-  if (el.eClass === 'ReferenceUsage' && el.attrs.keywordless === true) return false;
+  if ((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true) return false;
 
   return true;
 }

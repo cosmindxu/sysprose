@@ -638,7 +638,26 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
       variants.push(ref === undefined ? { key, name: vn } : { key, name: vn, referenced: ref });
       nested.push({ el: v, key });
     }
-    points.push({
+    // A variant's type or the usage it references may carry its own points or redefine features (a nested
+    // variation, a re-typed port): it inherits them (§7.6.2), and this reading takes only what is written inside
+    // the variant, so the same model would be judged differently by where it is written.
+    for (const v of source) {
+      const carriers = [
+        ...targets(model, v.id, 'FeatureTyping').filter((t) => !isLibrary(t)),
+        ...targets(model, v.id, 'ReferenceSubsetting').filter((t) => !isLibrary(t)),
+      ];
+      for (const t of carriers) {
+        const inherited = [t, ...generalizationsOf(model, t.id).filter((g) => !isLibrary(g))].flatMap((x) => members(model, x.id));
+        // Machines and values a variant's type redefines are read per configuration; a nested point and a re-typed port
+        // (which the connection and flow checks read from the variant's own body) are not.
+        const carried = inherited.find((c) => isUsage(c) && (isPointUsage(model, c) || c.attrs.isVariation === true || (c.eClass === 'PortUsage' && isRedefinition(model, c))));
+        if (carried !== undefined) {
+          reasons.push(`${q}: the variant ${nameOf(model, v) ?? '<anonymous>'} inherits ${model.qualifiedName(carried.id) || carried.declaredName || 'a feature'} from ${model.qualifiedName(t.id) || t.declaredName} (SysML v2 §7.6.2), and this profile reads only what is written inside a variant`);
+          return;
+        }
+      }
+    }
+    const point: VariabilityPoint = {
       id: e.id,
       name,
       qualifiedName: q,
@@ -648,7 +667,9 @@ function extractPoints(model: Model, owner: ElementRecord): Owned {
       activatedBy,
       sharedAcrossInstances: shared,
       configurable: variants.length > 0,
-    });
+    };
+    if (point.viaDefinition !== null) defQualifiedNames.set(point, defs.map((d) => model.qualifiedName(d.id) || d.declaredName || ''));
+    points.push(point);
     for (const n of nested) walk(n.el, n.key, shared);
   };
 
@@ -756,8 +777,21 @@ function parseConstraint(text: string): RawAst {
   return ast;
 }
 
-const qualifierNames = (p: VariabilityPoint, prefix: string): boolean =>
-  prefix === p.name || (p.viaDefinition !== null && p.viaDefinition.split(', ').some((d) => d === prefix || prefix.endsWith(`::${d}`)));
+/** The qualified names of a point's variation definitions, kept beside the point (not in its report shape). */
+const defQualifiedNames = new WeakMap<VariabilityPoint, string[]>();
+// A qualifier names the point's own variation definition: its simple name, or a qualified name that is a `::`-suffix
+// of the definition's qualified name. `B::TC::man` does not name a variant of `A::TC` (§8.3.6.2: the variants of a
+// definition are its own variant memberships), however the last segment reads.
+const qualifierNames = (p: VariabilityPoint, prefix: string): boolean => {
+  if (prefix === p.name) return true;
+  if (p.viaDefinition === null) return false;
+  const qns = defQualifiedNames.get(p);
+  return p.viaDefinition.split(', ').some((d, i) => {
+    if (d === prefix) return true;
+    const qn = qns?.[i];
+    return qn === undefined ? false : qn === prefix || qn.endsWith(`::${prefix}`);
+  });
+};
 
 function resolveAst(raw: RawAst, points: VariabilityPoint[]): Ast {
   if (raw.k === 'not') return { k: 'not', a: resolveAst(raw.a, points) };
@@ -1206,16 +1240,71 @@ const QNAME = /^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/;
  * clause written in a configuration body is found in exactly the usages the report enumerates.
  */
 function configurationsOf(model: Model, owner: ElementRecord): ElementRecord[] {
-  return model
-    .all()
-    .filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id)
-    .filter((e) => ['Subsetting', 'FeatureTyping'].some((c) => targets(model, e.id, c).some((t) => t.id === owner.id)));
+  // What a configuration may stand on: the owner, and for a definition owner each user definition that specialises
+  // it (`part def V2 :> V`, which inherits V's points and constraints, §7.6.2).
+  const bases = new Set<string>([owner.id]);
+  const subtypeDefs: ElementRecord[] = [];
+  if (isDefinition(owner)) {
+    for (const d of model.all()) {
+      if (isLibrary(d) || !isDefinition(d) || d.id === owner.id) continue;
+      if (generalizationsOf(model, d.id).some((g) => g.id === owner.id)) {
+        bases.add(d.id);
+        subtypeDefs.push(d);
+      }
+    }
+  }
+  // A usage is a configuration when it is typed by one of them, subsets one, or (for a usage owner) redefines it
+  // (`part car : Vehicle { part :>> pt { … } }` configures the point owner `Vehicle::pt`); and so is a usage that
+  // subsets or redefines a configuration (`part pt1 :> pt0 { … }`). The closure is taken to a fixed point.
+  const kinds = isDefinition(owner) ? ['Subsetting', 'FeatureTyping'] : ['Subsetting', 'FeatureTyping', 'Redefinition'];
+  const out: ElementRecord[] = [];
+  const found = new Set<string>(bases);
+  const candidates = model.all().filter((e) => !isLibrary(e) && isUsage(e) && e.id !== owner.id && e.attrs.implicit !== true);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const e of candidates) {
+      if (found.has(e.id)) continue;
+      const via = out.length === 0 ? kinds : [...kinds, 'Redefinition'];
+      if (!via.some((c) => targets(model, e.id, c).some((t) => found.has(t.id)))) continue;
+      found.add(e.id);
+      out.push(e);
+      grew = true;
+    }
+  }
+  // A subtype definition that itself selects (`part def Car4 :> V { :>> engine = engine::e4; }`) is a configuration
+  // written as a definition: every usage of it carries the selection, so it is judged like one.
+  for (const d of subtypeDefs) {
+    if (model.children(d.id).some((c) => isUsage(c) && rels(model, c.id, 'Redefinition').length + (Array.isArray(c.attrs.redefines) ? 1 : 0) > 0)) out.push(d);
+  }
+  return out;
 }
 
-function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint[]): { rows: SelectionRow[]; chosen: Map<string, string[]> } {
+function selectionsOf(
+  model: Model,
+  cfg: ElementRecord,
+  points: VariabilityPoint[],
+  cfgIds: ReadonlySet<string> = new Set(),
+  seen: Set<string> = new Set(),
+): { rows: SelectionRow[]; chosen: Map<string, string[]> } {
   const rows: SelectionRow[] = [];
   const chosen = new Map<string, string[]>();
   const pointById = new Map(points.map((p) => [p.id, p]));
+  seen.add(cfg.id);
+  // The point a redefinition stands for: its target, or what that target redefines in turn (`c2 :> c1 { :>> engine }`
+  // redefines c1's `:>> engine`, which redefines the point; `part def V2 :> V { part :>> engine; }` likewise).
+  const pointOf = (t: ElementRecord): VariabilityPoint | undefined => {
+    const stack = [t];
+    const visited = new Set<string>();
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      if (visited.has(x.id)) continue;
+      visited.add(x.id);
+      const p = pointById.get(x.id);
+      if (p !== undefined) return p;
+      stack.push(...targets(model, x.id, 'Redefinition'));
+    }
+    return undefined;
+  };
 
   const addValid = (p: VariabilityPoint, key: string, text: string, how: string): void => {
     rows.push({ point: p.name, text, status: 'valid', reason: `${how} names a variant of ${p.name}` });
@@ -1230,7 +1319,7 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
       }
     }
     const redefined = targets(model, m.id, 'Redefinition')
-      .map((t) => pointById.get(t.id))
+      .map((t) => pointOf(t))
       .filter((p): p is VariabilityPoint => p !== undefined);
     // A redefinition the binder could not resolve (a nested point written
     // `:>> diameter` from the configuration's own scope) survives as the written
@@ -1246,6 +1335,11 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
     for (const p of redefined) {
       const label = `:>> ${p.name}`;
       const value = typeof m.attrs.value === 'string' ? (m.attrs.value as string).trim() : null;
+      if (value === null && (typeof m.attrs.value === 'number' || typeof m.attrs.value === 'boolean')) {
+        // `:>> n = 5`: a literal names no variant, and a variation specifies all its possible variants (§7.6.7).
+        const lit = String(m.attrs.valueText ?? m.attrs.value);
+        rows.push({ point: p.name, text: `${label} = ${lit}`, status: 'invalid', reason: `the literal ${lit} names no variant of ${p.name} (variants: ${p.variants.map((x) => x.name).join(', ')}); a variation point takes only its variants` });
+      }
       if (value !== null) {
         if (m.attrs.defaultValue === true || m.attrs.initialValue === true) {
           rows.push({ point: p.name, text: `${label} ${m.attrs.defaultValue === true ? 'default' : ':='} ${value}`, status: 'not-read', reason: 'a default or initial value can be overridden; only `=` selects' });
@@ -1297,10 +1391,50 @@ function selectionsOf(model: Model, cfg: ElementRecord, points: VariabilityPoint
       if (typed.length > 0 && value === null) {
         rows.push({ point: p.name, text: `${label} : ${typed.map((t) => t.declaredName).join(', ')}`, status: 'not-read', reason: 'typing names a type, not a variant; it is not a selection' });
       }
+      const mult = multiplicityOf(m);
+      if (mult !== null && value === null && targets(model, m.id, 'Subsetting').length === 0 && typed.length === 0) {
+        // `:>> sunroof [1]` requires a variant without naming one (§7.6.3, §7.6.7): neither "none" nor a choice.
+        rows.push({ point: p.name, text: `${label} [${mult}]`, status: 'not-read', reason: 'a multiplicity on the point names no variant, and a required point with no variant named is not the "no variant" configuration' });
+      }
     }
-    for (const c of members(model, m.id)) visit(c);
+    // A nested configuration (`part spare : V { … }`) selects in its own context (§7.6.2), not this one's.
+    for (const c of members(model, m.id)) if (!cfgIds.has(c.id)) visit(c);
   };
-  for (const c of members(model, cfg.id)) visit(c);
+  for (const c of members(model, cfg.id)) if (!cfgIds.has(c.id)) visit(c);
+  // Selections a configuration inherits from the configuration or selecting definition it specialises (`c2 :> c1`,
+  // `c3 : V4`): a usage inherits its general's features (§7.6.2), so every point the configuration does not redefine
+  // itself keeps the general's selection.
+  for (const kind of ['Subsetting', 'FeatureTyping', 'Redefinition']) {
+    for (const g of targets(model, cfg.id, kind)) {
+      if (!cfgIds.has(g.id) || seen.has(g.id)) continue;
+      const inh = selectionsOf(model, g, points, cfgIds, seen);
+      const gName = model.qualifiedName(g.id) || g.declaredName || g.id;
+      for (const [pid, picks] of inh.chosen) {
+        const own = chosen.get(pid);
+        if (own === undefined) {
+          chosen.set(pid, picks);
+          continue;
+        }
+        // The general fixed the choice (`= p::v`): "such a binding cannot be overridden in a redefinition of the usage"
+        // (§7.13.1), so another variant here states two values for the point.
+        const p = pointById.get(pid);
+        const variant = (key: string | undefined): string => p?.variants.find((x) => x.key === key)?.name ?? '?';
+        if (p !== undefined && picks.length === 1 && own.length === 1 && own[0] !== picks[0]) {
+          rows.push({
+            point: p.name,
+            text: `${p.name}::${variant(own[0])} over ${p.name}::${variant(picks[0])}`,
+            status: 'invalid',
+            reason: `${gName} fixes ${p.name} to ${variant(picks[0])}, and a value written with \`=\` cannot be overridden in a redefinition (SysML v2 §7.13.1)`,
+          });
+        }
+      }
+      for (const r of inh.rows) {
+        const p = r.point === null ? undefined : points.find((x) => x.name === r.point);
+        if (p !== undefined && rows.some((x) => x.point === p.name)) continue;
+        rows.push({ ...r, text: `${r.text} (from ${gName})` });
+      }
+    }
+  }
   return { rows, chosen };
 }
 
@@ -1316,9 +1450,10 @@ function configurations(
 ): ConfigurationReport[] {
   const out: ConfigurationReport[] = [];
   const conf = f.points.filter((p) => p.configurable);
+  const cfgIdSet = new Set(cfgs.map((c) => c.id));
   for (const cfg of cfgs) {
     const name = model.qualifiedName(cfg.id) || cfg.declaredName || cfg.id;
-    const { rows, chosen } = selectionsOf(model, cfg, f.points);
+    const { rows, chosen } = selectionsOf(model, cfg, f.points, cfgIdSet);
     // Points are in preorder, so a parent is settled before its nested points.
     const sel: Sel = new Map();
     const active = new Set<string>();
@@ -2188,11 +2323,42 @@ export function variabilityReport(model: Model): VariabilityReport {
   // Every constraint with a body, collected once for the per-owner displaced scan (which only runs for owners
   // that directly hold a point, so the 637-model corpus and v9 pay nothing).
   const allConstraints = model.all().filter((c) => !isLibrary(c) && c.eClass === 'ConstraintUsage' && typeof c.attrs.expression === 'string' && (c.attrs.expression as string).trim() !== '');
+  // Points this profile does not read, stated rather than passed over as "no variation point":
+  // - a variation usage that redefines an inherited usage (`variation part :>> engine { … }`), legal by §8.3.6.4
+  //   validateUsageVariationSpecialization when the redefined usage is not a variation;
+  // - a usage typed by an enumeration definition, which is always a variation whose enumerated values are its
+  //   variants (§7.8, §8.3.8 validateEnumerationDefinitionIsVariation), in an owner a constraint reads it in.
+  const fenced = new Map<string, string[]>();
+  const fence = (ownerId: string | null, why: string): void => {
+    if (ownerId === null) return;
+    fenced.set(ownerId, [...(fenced.get(ownerId) ?? []), why]);
+  };
+  for (const e of model.all()) {
+    if (isLibrary(e) || !isUsage(e) || insideVariant(model, e)) continue;
+    const q = (): string => model.qualifiedName(e.id) || e.declaredName || nameOf(model, e) || e.id;
+    if (e.attrs.isVariation === true && !isVariantUsage(e) && isRedefinition(model, e)) {
+      fence(e.ownerId, `${q()}: a variation that redefines an inherited usage is a variation point (SysML v2 §8.3.6.4), and this profile does not read one`);
+    }
+    const en = targets(model, e.id, 'FeatureTyping').find((t) => t.eClass === 'EnumerationDefinition' && !isLibrary(t));
+    if (en !== undefined && e.ownerId !== null) {
+      const nm = e.declaredName ?? nameOf(model, e);
+      const read = nm !== null && members(model, e.ownerId).some((c) => c.eClass === 'ConstraintUsage' && typeof c.attrs.expression === 'string' && new RegExp(`\\b${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(c.attrs.expression as string));
+      if (read) fence(e.ownerId, `${q()}: typed by the enumeration ${en.declaredName}, which is a variation whose values are its variants (SysML v2 §7.8, §8.3.8), and this profile does not read an enumeration as a variation point`);
+    }
+  }
+  for (const [ownerId, reasons] of fenced) {
+    const o = model.get(ownerId);
+    if (o === undefined || members(model, ownerId).some((c) => isPointUsage(model, c))) continue;
+    const name = model.qualifiedName(ownerId) || o.declaredName || ownerId;
+    owners.push({ id: ownerId, name, status: 'not-read', reasons, points: [], constraints: [], displaced: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
+    for (const r of reasons) diagnostics.push({ code: VARIABILITY_CODES.ownerNotRead, severity: 'info', message: `${name} is not read as a variability model — ${r}`, elementId: ownerId });
+  }
   for (const e of model.all()) {
     if (isLibrary(e) || !(isUsage(e) || isDefinition(e)) || insideVariant(model, e)) continue;
     if (!members(model, e.id).some((c) => isPointUsage(model, c))) continue;
     const name = model.qualifiedName(e.id) || e.declaredName || e.id;
     const { points, reasons } = extractPoints(model, e);
+    reasons.push(...(fenced.get(e.id) ?? []));
     if (reasons.length > 0) {
       owners.push({ id: e.id, name, status: 'not-read', reasons, points: [], constraints: [], displaced: [], analysis: null, configurations: [], evaluations: [], behaviour: { machines: [], supersetOnly: [], noMachine: [] } });
       for (const r of reasons) diagnostics.push({ code: VARIABILITY_CODES.ownerNotRead, severity: 'info', message: `${name} is not read as a variability model — ${r}`, elementId: e.id });

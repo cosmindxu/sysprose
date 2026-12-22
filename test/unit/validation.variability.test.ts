@@ -141,6 +141,20 @@ describe('validation — variability spec fences (warnings)', () => {
     expect(fences('package P { enum def Color { enum red; enum green; } enum def C2 :> Color { enum blue; } }')).toEqual([]);
   });
 
+  it('a `variation enum` usage is flagged (§7.6.1: variation applies to anything except enumeration)', () => {
+    const d = run('package P { enum def Color { enum r; enum g; } part def Car { variation enum c : Color { variant enum r; variant enum g; } enum plain : Color; } }', 'variation-enum-keyword');
+    expect(d).toHaveLength(1);
+    expect(d[0].message).toContain('§7.6.1');
+    expect(d[0].message).toContain('Car::c');
+  });
+
+  it('a `variation interface` point carries no ends of its own: no connector-endpoints error, its variants are judged', () => {
+    const src = 'package P { port def Q; part def A { port q : Q; } part def B { port q : ~Q; } interface def W { end a : Q; end b : ~Q; } ' +
+      'part def S { part a : A; part b : B; variation interface link : W { variant interface d : W connect a.q to b.q; variant interface e : W; } } }';
+    const d = run(src, 'connector-endpoints');
+    expect(d.map((x) => x.message)).toEqual(['Connector "P::S::link::e" has 0 endpoint(s); at least 2 are required.']);
+  });
+
   it('a variant that does not specialize its variation (p4) is flagged, definition and usage forms', () => {
     const d = run(
       'package P { part def Engine; part def Other; variation part def EC :> Engine { variant part a : Other; } part v { variation part e : Engine { variant part b : Other; } } }',

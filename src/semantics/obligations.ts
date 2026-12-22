@@ -2162,7 +2162,7 @@ function longLexemeOf(value: number | boolean, lexeme: unknown): string | undefi
  * `refine` read CellReq's `c.x <= 1.0` on `Cell::x` and γ on `Pack::cell::x`,
  * and called a decomposition that holds "not refined".
  */
-function carriedEnd(model: Model, id: ElementId | undefined): ElementId | undefined {
+export function carriedEnd(model: Model, id: ElementId | undefined): ElementId | undefined {
   const end = id !== undefined ? model.get(id) : undefined;
   if (!end || end.ownerId == null) return id;
   return sharedDefinitions(model).carrier(end.ownerId, end).id;

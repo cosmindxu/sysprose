@@ -133,6 +133,20 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
     ]);
   });
 
+  it('Save marks a refused statement `// Not saved:` with its text and code instead of dropping it unmarked (G5)', async () => {
+    for (const file of ['cov-sm-at-when', 'cov-sm-send-effect']) {
+      const probe = await load(readFileSync(resolve(process.cwd(), `scripts/todo-dashboard/probes/${file}.sysml`), 'utf8'));
+      const roots = probe.model!.roots().filter((r) => r.attrs.isLibrary !== true);
+      const saved = roots.map((r) => serializeElement(probe.model!, r.id)).join('\n');
+      const notes = saved.split('\n').filter((l) => l.includes('// Not saved: a statement refused at load'));
+      expect(notes.length, file).toBeGreaterThan(0);
+      expect(notes.every((l) => /\(mapper\/(accept-trigger-kind-unread|state-form-unread)\)$/.test(l)), file).toBe(true);
+      // the note is a comment: the saved text reloads with no new error, and the refused step stays absent
+      const again = await load(saved);
+      expect(again.report.diagnostics.filter((d) => d.severity === 'error'), file).toEqual([]);
+    }
+  });
+
   it('round-trips the time trigger through the serializer', async () => {
     const { model } = await load(machine('accept after 5[min]'));
     const again = await load(serializeElement(model!, find(model, 'P').id));

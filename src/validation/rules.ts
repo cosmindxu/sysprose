@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { isStatementLabel } from '@core/index';
 import {
   type AttrValue,
   type ElementId,
@@ -66,9 +67,25 @@ import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
+  definitionUsagePrefix,
+  enumerationMembers,
+  specializationTargetKind,
+  inheritedNameConflict,
+  assignmentToConstant,
+  modifierNotRead,
+  settingNotRead,
+  libraryNameNotImported,
+  importVisibility,
+  nonuniqueOverUnique,
+  valueTypeNotFound,
+  triggerNotDeclared,
+  valueNameUnresolved,
+  featureNotAccessible,
+  sendPayloadIsType,
   connectorEndMultiplicity,
   individualConformance,
   timesliceSnapshotPlacement,
+  referentialFeatures,
   crossSubsettingCrossedFeature,
   disjointSumExceeds,
   enumValueNotMember,
@@ -78,7 +95,7 @@ import {
   unresolvedValueChain,
   valueMultiplicityMismatch,
 } from './rules-structure';
-import { connectionCompatibility, connectorTypingKind, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
+import { connectionCompatibility, connectionDefinitionEnds, messageNonOccurrence, connectorTypingKind, flowDefinitionConformance, flowDefinitionUnread, flowEndCompatibility, interfaceEndConformance, interfaceEndNotPort, portTyping, successionNonOccurrence } from './rules-connection';
 import { stateActionDuplicate, acceptPayloadUnresolved, guardNotBoolean } from './rules-state';
 import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from './rules-allocation';
 // The one import this layer makes of `src/api`, and it is deliberate rather
@@ -238,6 +255,9 @@ const duplicateName: ValidationRule = {
     const groups = new Map<string, Map<string, ElementRecord[]>>();
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue; // trusted, well-formed library content
+      // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
+      // `accept Go;` and `send Sig;` likewise carry their payload's type (§7.17.8).
+      if (isStatementLabel(el)) continue;
       const name = el.declaredName;
       if (name === undefined || name.trim() === '') continue;
       const ownerKey = el.ownerId ?? '\0root';
@@ -430,8 +450,8 @@ const unresolvedTypeRef: ValidationRule = {
       // `attrs.typeRef` (an unresolved `:` FeatureTyping) plus the node-level
       // keys the parser fills when an inline `:>`/`:>>`/`::>` target cannot be
       // resolved. `attrs.type` — the SILENT fallback for an unresolved `:` on
-      // an Attribute* — is deliberately not judged (pinned by
-      // `L3-unresolved-attribute-type-is-silent`), though it does count as a
+      // an Attribute* — is deliberately no error (`value-type-not-found` says
+      // it as an info), though it does count as a
       // hole for the scope test below.
       for (const { key, ref } of textualRefsOf(el)) {
         if (referenceResolves(model, el, key, ref)) continue;
@@ -501,7 +521,9 @@ const portDirection: ValidationRule = {
       // A port whose direction is on the features of the ports nested in it says something too.
       if (dir === undefined && hasDirectedFeatureDeep(model, el.id)) continue;
       if (dir === undefined) {
-        out.push(mk(`Port "${label(model, el)}" has no direction (expected in/out/inout).`, el.id, 'warning'));
+        // Legal (§7.12.1: a feature of a port MAY be directed; the §7.14.2 example declares `port clientPort;`), so
+        // this is said, not warned: a connection over it has no direction for the compatibility checks to compare.
+        out.push(mk(`Port "${label(model, el)}" declares no direction, on itself or any feature (legal, SysML v2 §7.12.1), so a connection over it has no direction for the connection checks to compare.`, el.id, 'info'));
       } else if (!VALID_DIRECTIONS.has(dir)) {
         out.push(mk(`Port "${label(model, el)}" has invalid direction "${dir}".`, el.id));
       }
@@ -622,6 +644,11 @@ const connectorEndpoints: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
       if (!CONNECTOR_KINDS.has(el.eClass)) continue;
+      // A `variation connection` is the point, not a link: its variants carry the ends, and a configuration
+      // selects one of them (SysML v2 §7.6.7; each variant is checked here as a connector of its own).
+      if (el.attrs.isVariation === true) continue;
+      // §7.13.2: "Unless it is abstract, a connection definition or usage must have at least two end features".
+      if (el.attrs.isAbstract === true) continue;
       // `connection c : L { end part hub references h; end part dev references d; }` (§8.2.2.13): the ends are
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
       const count = Math.max(endpointCount(el), relatedOwnedEnds(model, el.id));
@@ -1074,6 +1101,8 @@ const USAGE_TYPING_ALLOWED: Record<string, { by: string[]; text: string }> = {
   RequirementUsage: { by: ['RequirementDefinition'], text: 'requirement definitions (§7.21)' },
   CaseUsage: { by: ['CaseDefinition'], text: 'case definitions (§7.22)' },
   ViewUsage: { by: ['ViewDefinition'], text: 'view definitions (§7.23)' },
+  OccurrenceUsage: { by: ['OccurrenceDefinition'], text: 'occurrence definitions or KerML classes (§7.9.2)' },
+  EnumerationUsage: { by: ['EnumerationDefinition'], text: 'a single enumeration definition (§7.8.1)' },
 };
 const KIND_PHRASE: Record<string, string> = {
   AttributeUsage: 'an attribute usage',
@@ -1087,6 +1116,8 @@ const KIND_PHRASE: Record<string, string> = {
   RequirementUsage: 'a requirement usage',
   CaseUsage: 'a case usage',
   ViewUsage: 'a view usage',
+  OccurrenceUsage: 'an occurrence usage',
+  EnumerationUsage: 'an enumeration usage',
 };
 const usageTypingKind: ValidationRule = {
   id: 'usage-typing-kind',
@@ -1110,6 +1141,24 @@ const usageTypingKind: ValidationRule = {
               el.id,
             ),
           );
+        }
+      }
+      // §7.8.1: "An enumeration usage is an attribute usage that is required to have a single definition that is an
+      // enumeration definition" (EnumerationUsage::enumerationDefinition [1..1], §8.3.8). Two enumeration definitions
+      // are two; an enumerated value (owned by an enumeration definition or by an enumeration usage's body) and a usage
+      // that inherits its typing through a specialization are not read here.
+      if (el.eClass === 'EnumerationUsage') {
+        const owner = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+        if (owner !== undefined && owner.eClass.startsWith('Enumeration')) continue;
+        const enumDefs = new Set(
+          model
+            .relationshipsFrom(el.id)
+            .filter((r) => r.eClass === 'FeatureTyping')
+            .flatMap((r) => r.target ?? [])
+            .filter((t) => model.get(t)?.eClass === 'EnumerationDefinition'),
+        );
+        if (enumDefs.size > 1) {
+          out.push(mk(`«EnumerationUsage» ${label(model, el)} is defined by ${enumDefs.size} enumeration definitions; an enumeration usage has a single definition that is an enumeration definition (§7.8.1).`, el.id));
         }
       }
     }
@@ -1335,7 +1384,7 @@ const valueTypeMismatch: ValidationRule = {
       out.push(
         mk(
           `Value ${JSON.stringify(el.attrs.value)} of ${label(model, el)} is inconsistent with its declared type "${
-            asString(el.attrs.type) ?? '?'
+            asString(el.attrs.type) ?? redefinedClosure(model, el).map((g) => asString(g.attrs.type)).find((t) => !!t) ?? '?'
           }".`,
           el.id,
         ),
@@ -1786,6 +1835,18 @@ const dimensionalConsistency: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
       const facets = dimensionalFacets(model, el.id);
+      // `attribute :>> mass = 5 [m]` declares no kind of its own: a redefinition has the redefined feature's typing
+      // (§7.6.3), so the kind is the nearest redefined feature's.
+      if (facets.unitDimension && !facets.kindDimension) {
+        for (const g of redefinedClosure(model, el)) {
+          const k = dimensionalFacets(model, g.id);
+          if (k.kindDimension) {
+            facets.kindDimension = k.kindDimension;
+            facets.kindName = k.kindName;
+            break;
+          }
+        }
+      }
       if (!facets.unitDimension || !facets.kindDimension) continue;
       if (dimEqual(facets.unitDimension, facets.kindDimension)) continue;
       out.push(
@@ -2106,6 +2167,18 @@ const variationMemberNotVariant = variationBuilder(
         ),
       );
     }
+    // `alias A for a;` in a variation: a membership that is not a variant membership (§8.3.6.3 Usage::variantMembership,
+    // "If isVariation = true, then this must be all memberships of the Usage"; Definition likewise).
+    for (const m of model.children(el.id)) {
+      if (m.eClass !== 'Membership' || m.attrs.isLibrary === true) continue;
+      out.push(
+        mk(
+          `The alias ${m.declaredName ?? label(model, m)} is a membership of the variation ${label(model, el)} but not a variant membership — ` +
+            'SysML v2 §8.3.6.3 (variantMembership): "If isVariation = true, then this must be all memberships". Declare the alias outside the variation.',
+          el.id,
+        ),
+      );
+    }
   },
 );
 
@@ -2195,6 +2268,20 @@ const variationEnumKeyword = variationBuilder(
         : el.eClass === 'EnumerationUsage' && el.attrs.isVariant === true && el.ownerId !== null && model.get(el.ownerId)?.eClass === 'EnumerationDefinition'
           ? (['variant'] as const)
           : [];
+    // §7.6.1: "Variation can apply to any kind of definition or usage in the model (except for enumeration, see 7.8)".
+    // An enumeration usage written `variation` is outside that, although the variability analysis still reads it.
+    if (el.eClass === 'EnumerationUsage' && el.attrs.isVariation === true) {
+      out.push(
+        mk(
+          `${label(model, el)} is an enumeration usage written with \`variation\` — SysML v2 §7.6.1: "Variation can ` +
+            'apply to any kind of definition or usage in the model (except for enumeration, see 7.8)"; the enumeration ' +
+            'definition that types it is already the variation, and its enumerated values are the variants. The ' +
+            'variability analysis still reads the point, so its family is a reading of a declaration the spec excludes.',
+          el.id,
+        ),
+      );
+      return;
+    }
     if (bad.length === 0) return;
     out.push(
       mk(
@@ -2320,6 +2407,25 @@ export const RULES: ValidationRule[] = [
   portTyping,
   connectorTypingKind,
   interfaceEndNotPort,
+  flowDefinitionConformance,
+  flowDefinitionUnread,
+  connectionDefinitionEnds,
+  messageNonOccurrence,
+  definitionUsagePrefix,
+  enumerationMembers,
+  specializationTargetKind,
+  inheritedNameConflict,
+  assignmentToConstant,
+  modifierNotRead,
+  settingNotRead,
+  libraryNameNotImported,
+  importVisibility,
+  nonuniqueOverUnique,
+  valueTypeNotFound,
+  triggerNotDeclared,
+  valueNameUnresolved,
+  featureNotAccessible,
+  sendPayloadIsType,
   successionNonOccurrence,
   usageTypingKind,
   uniqueValueRepeated,
@@ -2342,6 +2448,7 @@ export const RULES: ValidationRule[] = [
   guardNotBoolean,
   individualConformance,
   timesliceSnapshotPlacement,
+  referentialFeatures,
 ];
 
 /** Rule lookup by id. */

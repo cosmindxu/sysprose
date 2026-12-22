@@ -68,8 +68,8 @@ type DriveWindow = {
 
 /** A model as this app writes it. */
 const SWARM = 'package Swarm {\n    part def Drone;\n}\n';
-/** The same model written by hand: a `//` comment and trailing blanks, which this app's layout drops. */
-const HAND = 'package Swarm {\n    // the airframe\n    part def Drone;  \n}\n';
+/** The same model written by hand: indented by two and with trailing blanks, which this app lays out anew. */
+const HAND = 'package Swarm {\n  // the airframe\n  part def Drone;  \n}\n';
 /** A model with a syntax error (`blok`). */
 const FAULTED = 'package Faulted {\n    part def Drone;\n    blok bad;\n}\n';
 /**
@@ -1480,7 +1480,7 @@ test('a hand-written file is rewritten only when the user says so; a syntax erro
   await expect(strip(page)).toHaveAttribute('data-status', 'clean');
   const copy = fakes.files().find((f) => f.name === 'Hand (copy).sysml');
   if (copy === undefined) throw new Error('no copy was written');
-  expect(copy.body).toBe('package Swarm {\n    part def Rotor;\n}\n');
+  expect(copy.body).toBe('package Swarm {\n    // the airframe\n    part def Rotor;\n}\n');
   expect(fakes.file(hand.id)).toMatchObject({ body: HAND, headRevisionId: 'r1' });
 
   // Opened again, Save anyway rewrites it in this app's layout — once asked,
@@ -1494,7 +1494,7 @@ test('a hand-written file is rewritten only when the user says so; a syntax erro
   await page.getByTestId('drive-strip-rewrite-ok').click();
   await expect.poll(() => fakes.file(hand.id).headRevisionId).toBe('r2');
   await expect(strip(page)).toHaveAttribute('data-status', 'clean');
-  expect(fakes.file(hand.id).body).toBe('package Swarm {\n    part def Rotor;\n}\n');
+  expect(fakes.file(hand.id).body).toBe('package Swarm {\n    // the airframe\n    part def Rotor;\n}\n');
   await rename(page, 'Rotor', 'Blade');
   await saveFromStrip(page);
   await expect.poll(() => fakes.file(hand.id).headRevisionId).toBe('r3');

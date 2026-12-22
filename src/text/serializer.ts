@@ -14,6 +14,7 @@
  * satisfy/allocate, successions) are rendered as their own statements.
  */
 
+import { statementSubject } from '@core/index';
 import {
   Model,
   TEXTUAL_KEYWORD,
@@ -34,6 +35,7 @@ import { astToModel as parseModel } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { resolveInherited } from '@semantics/resolve-names';
 import { UnwritableNoteBodyError, isWritableNoteBody } from '@semantics/notes';
+import { NOT_SAVED_MARK, type LineComments } from './langium/line-comments';
 import { negatedClauseBody } from '@semantics/requirements';
 
 const INDENT = '    ';
@@ -237,7 +239,7 @@ const STATEMENT_WORD: Record<string, string> = {
 };
 
 /** What the note written in a statement's place starts with ({@link serializeElement}): a writer that cannot keep the text looks for it. */
-export const NOT_SAVED_MARK = '// Not saved: ';
+export { NOT_SAVED_MARK };
 
 /**
  * Serialize a single element (and its body) at the given indentation depth.
@@ -252,7 +254,7 @@ export function serializeElement(model: Model, id: ElementId, indent = 0): strin
   const mine = new Set<string>();
   leftOut = mine;
   try {
-    const text = serializeElementOf(model, id, indent);
+    const text = withLineComments(model.require(id), serializeElementOf(model, id, indent), indent);
     // A specialization written on the declaration's own line (`attribute w :> q.v`) that no name reaches is left out of the
     // line, and the note stands above it: the declaration and its body are kept.
     return mine.size === 0 ? text : [...mine].map((note) => `${INDENT.repeat(indent)}${note}`).join('\n') + `\n${text}`;
@@ -262,6 +264,20 @@ export function serializeElement(model: Model, id: ElementId, indent = 0): strin
   } finally {
     leftOut = outer;
   }
+}
+
+/** The `//` comments kept beside a declaration (./langium/line-comments), written where they stood. */
+function withLineComments(el: ElementRecord, text: string, indent: number): string {
+  const c = el.attrs.lineComments as LineComments | undefined;
+  if (c === undefined || c === null || typeof c !== 'object' || el.attrs.implicit === true) return text;
+  const pad = INDENT.repeat(indent);
+  const lines = (c.before ?? []).map((x) => pad + x);
+  // One with no body left to hold them has them above it.
+  if (!text.trimEnd().endsWith('}')) lines.push(...(c.end ?? []).map((x) => pad + x));
+  if (text !== '') lines.push(typeof c.after === 'string' ? `${text} ${c.after}` : text);
+  else if (typeof c.after === 'string') lines.push(pad + c.after);
+  lines.push(...(c.tail ?? []).map((x) => pad + x));
+  return lines.join('\n');
 }
 
 /** The notes of the inline specializations the declaration being written leaves out ({@link serializeElement}). */
@@ -376,7 +392,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
     return transitionLine(model, el, pad);
   if (el.eClass === 'Dependency') return dependencyLine(model, el, pad);
   if ((el.eClass === 'Flow' || el.eClass === 'FlowUsage') && hasEndpoints(el))
-    return flowLine(model, el, pad);
+    return flowLine(model, el, indent);
   if (el.eClass === 'BindingConnectorAsUsage') return bindLine(model, el, indent);
   if (el.eClass === 'Disjoining') return disjoiningLine(model, el, pad);
   if (el.eClass === 'Membership') return aliasLine(model, el, indent);
@@ -553,7 +569,7 @@ function header(model: Model, el: ElementRecord): string {
   for (const k of Object.keys(el.attrs).sort()) {
     // `isParallel` is not a leading modifier: SysML v2 §7.18.2 puts `parallel`
     // just before the body, and it is written there ({@link parallelSuffix}).
-    if (k === 'isParallel') continue;
+    if (k === 'isParallel' || k === 'isSufficient') continue;
     if (k.startsWith('is') && k.length > 2 && el.attrs[k] === true && !MODIFIER_ORDER_SET.has(k)) {
       parts.push(k.slice(2).toLowerCase());
     }
@@ -564,9 +580,11 @@ function header(model: Model, el: ElementRecord): string {
   // keyword-less so the reparse does not add a spurious isRef flag.
   // A variant reference (`variant smallEngine;`, SysML v2 §7.6.7) has no keyword: its name is the subsetting's target.
   const variantRef = el.attrs.variantRef === true && el.attrs.isVariant === true && el.declaredName === undefined;
-  if (!variantRef && !(el.eClass === 'ReferenceUsage' && el.attrs.keywordless === true)) {
+  if (!variantRef && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
     parts.push(keywordOf(el));
   }
+  // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
+  if (el.attrs.isSufficient === true) parts.push('all');
 
   // Short name <…> — requirements carry their id here.
   //
@@ -624,7 +642,11 @@ function header(model: Model, el: ElementRecord): string {
   // value, ctrl). `sendTarget`/`ofPayload`/`via` here are the definition-path
   // variants (behaviour statements carry their own via/target via behaviorLine).
   if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
-  if (typeof el.attrs.ofPayload === 'string') parts.push('of', el.attrs.ofPayload);
+  if (typeof el.attrs.ofPayload === 'string') {
+    parts.push('of');
+    if (typeof el.attrs.payloadName === 'string') parts.push(quoteName(el.attrs.payloadName), ':');
+    parts.push(el.attrs.ofPayload);
+  }
   if (typeof el.attrs.sendTarget === 'string') parts.push('to', el.attrs.sendTarget);
 
   // Feature value. `:=` marks an initial value, `default` an overridable one;
@@ -770,6 +792,8 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     // A subsetting the author wrote as a path (`:> q.p1`) is written as the path while it still reads the same target.
     const chain = (rel.eClass === 'Subsetting' || rel.eClass === 'ReferenceSubsetting' || rel.eClass === 'CrossSubsetting') && typeof rel.attrs.chain === 'string' ? rel.attrs.chain : undefined;
     if (chain !== undefined && !unprintableRef(chain) && specResolver(model, rel.eClass, el.id)(chain, el.ownerId)?.id === targetId) ref = chain;
+    // An unnamed redefinition (`part :>> wheels [4];`) goes by its effective name, which the binder reads back as it.
+    if (rel.eClass !== 'Redefinition' && unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
     const op = rel.eClass === 'CrossSubsetting' ? crossFormOf(rel.attrs.crossForm) : operatorFor(rel.eClass);
     // Do not restate a typing the display string already expresses. After the
     // library binder runs, an attribute carries BOTH `attrs.type = 'Real'` and a
@@ -785,6 +809,25 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     out.push(`${op} ${conj}${ref}`);
   }
   return out;
+}
+
+/** A reference to an unnamed redefinition by its effective name, where `reads` takes that spelling back to it. */
+function effectiveRef(model: Model, targetId: ElementId, scope: ElementId | null, reads: RefResolver): string | undefined {
+  const target = model.get(targetId);
+  // A variant written as a reference (`variant smallEngine;`) goes by the name of the usage it references (§7.6.7).
+  const referenced = target?.attrs.isVariant === true ? model.relationshipsFrom(targetId).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
+  const name = target ? effectiveNameOf(model, target) ?? (referenced ? model.get(referenced)?.declaredName : undefined) : undefined;
+  if (target === undefined || name === undefined || target.ownerId === null) return undefined;
+  const last = quoteName(name);
+  const owner = model.get(target.ownerId);
+  const candidates = [last];
+  if (owner !== undefined) {
+    const sep = owner.eClass.endsWith('Usage') ? '.' : '::';
+    const path = refTo(model, owner.id, scope);
+    candidates.push(`${unprintableRef(path) ? effectiveRef(model, owner.id, scope, reads) ?? path : path}${sep}${last}`);
+    candidates.push(`${qualifiedRef(model, owner.id)}::${last}`);
+  }
+  return candidates.find((c) => !unprintableRef(c) && reads(c, scope)?.id === targetId);
 }
 
 function pushRefList(out: string[], op: string, v: unknown, conj = ''): void {
@@ -845,6 +888,18 @@ function renderWithBody(
     // otherwise the empty string would spuriously force an empty `{ }` body.
     const s = serializeElement(model, child.id, indent + 1);
     if (s !== '') lines.push(s);
+  }
+
+  const kept = (el.attrs.lineComments as LineComments | undefined)?.end;
+  if (Array.isArray(kept)) for (const c of kept) lines.push(`${INDENT.repeat(indent + 1)}${c}`);
+
+  // A statement the mapper refused (`accept at …`, `accept when …`, a `do send …` effect) is not in the model, so it is
+  // not written; Save says so in the body that held it, with the statement and its code, instead of dropping it unmarked.
+  const refused = el.attrs.refusedSteps;
+  if (Array.isArray(refused)) {
+    for (const step of refused) {
+      lines.push(`${INDENT.repeat(indent + 1)}${NOT_SAVED_MARK}a statement refused at load, not in the model: ${String(step).replace(/\s+/g, ' ')}`);
+    }
   }
 
   // Constraint/calculation expression body — emitted LAST because the grammar
@@ -988,9 +1043,29 @@ export function unitLexeme(unit: string): string {
   return unit.split('::').map((seg) => quoteName(seg)).join('::');
 }
 
+/** What a statement names, as written: `new Req(…)`, a path (`getReading.reading`), or a name. */
+function sentText(el: ElementRecord, subject: string): string {
+  const made = el.attrs.payloadNew;
+  if (made !== undefined) return `new ${subject}(${typeof made === 'string' ? made : ''})`;
+  return el.attrs.actionKind === 'send' && /[.:]/.test(subject) ? subject : quoteName(subject);
+}
+
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   const parts = [...successionPrefix(el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
+  // `action s1 assign n := 1;`: the declaration's name before the statement, whose own word is its referent or payload.
+  if (el.attrs.statementNamed === true) {
+    const own = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
+    const subject = statementSubject({ ...el, declaredName: undefined });
+    parts.splice(parts.length - 1, 0, 'action', ...own);
+    if (typeof el.attrs.visibility === 'string') parts.unshift(el.attrs.visibility);
+    if (subject !== undefined) parts.push(sentText(el, subject));
+    parts.push(...specializationFragments(model, el), ...multFragment(el));
+    if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
+    if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
+    parts.push(...valueClause(el));
+    return renderWithBody(model, el, indent, parts.join(' '));
+  }
   // `exhibit state es parallel { … }`: the grammar reads `parallel` after `exhibit` only behind a name or a short
   // name, and `exhibit state` is the spec's spelling of the usage that carries one (SysML v2 §7.18.4).
   const parallel = el.attrs.actionKind === 'exhibit' ? parallelSuffix(el) : [];
@@ -999,7 +1074,7 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   // perform usage keeps `action` unless it is the unresolved `perform x;` reading (attrs.performByName).
   if (el.attrs.actionKind === 'perform' && el.declaredName !== undefined && el.attrs.performByName !== true) parts.push('action');
   if (el.declaredShortName !== undefined) parts.push(`<${quoteName(el.declaredShortName)}>`);
-  if (el.declaredName !== undefined) parts.push(stateDeclName(el, el.declaredShortName));
+  if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
   const frags = [...specializationFragments(model, el), ...multFragment(el)];
   // An unnamed `perform` whose only fragment is the reference subsetting reads back as `perform x;`.
   if (el.attrs.actionKind === 'perform' && el.declaredName === undefined && el.declaredShortName === undefined && frags.length === 1 && frags[0].startsWith('::> ') && !frags[0].includes(',')) {
@@ -1030,7 +1105,10 @@ function loopClause(el: ElementRecord): string[] {
 
 /** `while c`, `until c`, `for x : T in coll`, `loop` (standalone statement). */
 function loopLine(model: Model, el: ElementRecord, indent: number): string {
-  return renderWithBody(model, el, indent, [...successionPrefix(el), ...loopClause(el)].join(' '));
+  const line = renderWithBody(model, el, indent, [...successionPrefix(el), ...loopClause(el)].join(' '));
+  // `loop { … } until c;` — the `until` after the body (the mapper keeps it on the loop as `attrs.until`).
+  if (typeof el.attrs.until === 'string' && el.attrs.until !== '') return `${line.replace(/;$/, '')} until ${el.attrs.until};`;
+  return line;
 }
 
 /** `if c { … }` / `if c target;`, optional `else { … }` / `else target`. */
@@ -1048,7 +1126,19 @@ function ifLine(model: Model, el: ElementRecord, indent: number): string {
   // the then/else split is not recoverable (documented limitation) — but the
   // element SET is. When the then-branch is a bare target, any members must be
   // the else-body (grammar: target XOR then-body), so they go in the else block.
-  const members = bodyMembers(model, el)
+  // Members tagged `ifBranch: 'else'` (by the mapper) belong to the else body; the rest to the then body. A model
+  // built without the tag keeps the old reading: every member in the one block.
+  const all = bodyMembers(model, el);
+  const block = (cs: ElementRecord[]): string => {
+    const lines = cs.map((c) => serializeElement(model, c.id, indent + 1)).filter((s) => s !== '');
+    return lines.length ? ` {\n${lines.join('\n')}\n${pad}}` : ' { }';
+  };
+  const elseMembers = all.filter((c) => c.attrs.ifBranch === 'else');
+  if (elseMembers.length > 0 && typeof thenTarget !== 'string' && typeof elseTarget !== 'string') {
+    const thenMembers = all.filter((c) => c.attrs.ifBranch !== 'else');
+    return `${pad}${head}${block(thenMembers)} else${block(elseMembers)}`;
+  }
+  const members = all
     .map((c) => serializeElement(model, c.id, indent + 1))
     .filter((s) => s !== '');
   const memberBlock = members.length ? ` {\n${members.join('\n')}\n${pad}}` : ' { }';
@@ -1273,6 +1363,8 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
 
 /** Whether a connection/flow carries any endpoint (resolved id or unresolved ref). */
 function hasEndpoints(el: ElementRecord, model?: Model): boolean {
+  // Ends its own body spells (`{ end :>> a ::> x; … }`) are written there, not in a `connect` clause.
+  if (el.attrs.bodyEnds === true) return false;
   return (
     (model !== undefined && naryListEnds(model, el) !== undefined) ||
     (el.source?.length ?? 0) > 0 ||
@@ -1470,6 +1562,8 @@ function allocateLine(model: Model, el: ElementRecord, pad: string): string {
 }
 
 function successionLine(model: Model, el: ElementRecord, pad: string): string {
+  // The succession a `then` prefix stands for (`then action b;`) is written by that prefix on its target.
+  if (el.attrs.thenPrefix === true) return '';
   // `entry; then off;` — the succession from a state's entry action to the state it opens in (SysML v2 §7.18.2) is
   // written as the bare `then` straight after that entry action, which is where the mapper reads it back from; the
   // entry action need not have a name.
@@ -1477,7 +1571,13 @@ function successionLine(model: Model, el: ElementRecord, pad: string): string {
     const g = typeof el.attrs.guard === 'string' && el.attrs.guard ? el.attrs.guard : undefined;
     return `${pad}${g !== undefined ? `if ${g} ` : ''}then ${endpoint(model, el, 'target')};`;
   }
-  return `${pad}succession first ${endpoint(model, el, 'source')} then ${endpoint(model, el, 'target')};`;
+  // An end bound to the action's inherited `start` / `done` (`attrs.actionEnd`, §7.17.2) is written as that word.
+  const word = (side: 'source' | 'target'): string => {
+    const e = model.get((el[side] ?? [])[0] ?? '');
+    return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
+  };
+  const named = el.declaredName !== undefined ? `${[quoteName(el.declaredName), ...specializationFragments(model, el)].join(' ')} ` : '';
+  return `${pad}succession ${named}first ${word('source')} then ${word('target')};`;
 }
 
 /**
@@ -1514,19 +1614,23 @@ function dependencyLine(model: Model, el: ElementRecord, pad: string): string {
   return `${pad}dependency ${named}${clients} to ${suppliers};`;
 }
 
-function flowLine(model: Model, el: ElementRecord, pad: string): string {
+function flowLine(model: Model, el: ElementRecord, indent: number): string {
   // A flow is a `from … to …` usage; the optional `of <payload>` precedes it.
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
-  const payload = typeof el.attrs.payload === 'string' ? ` of ${el.attrs.payload}` : '';
+  const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
+  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
-  return `${pad}flow${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
+  const word = el.attrs.isMessage === true ? 'message' : 'flow';
+  return renderWithBody(model, el, indent, `${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {
   const src = endpoint(model, el, 'source');
   const tgt = endpoint(model, el, 'target');
   const payload = typeof el.attrs.ofPayload === 'string' ? el.attrs.ofPayload : '';
+  const declared = [...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : []), ...specializationFragments(model, el)];
+  if (el.declaredName !== undefined && src && tgt && !payload) return renderWithBody(model, el, indent, `binding ${declared.join(' ')} bind ${src} = ${tgt}`);
   // The plain `bind` form requires a source and cannot carry a payload.
   if (src && !payload) {
     const head = tgt ? `bind ${src} = ${tgt}` : `bind ${src}`;
@@ -1628,6 +1732,8 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
 }
 
 function controlNodeLine(el: ElementRecord, pad: string): string {
+  // The node standing for an action's inherited `start` / `done` is not written: the succession names the feature.
+  if (typeof el.attrs.actionEnd === 'string') return '';
   const kw: Record<string, string> = {
     ForkNode: 'fork',
     JoinNode: 'join',
@@ -1669,7 +1775,8 @@ function specResolver(model: Model, relClass: string, sourceId: ElementId): RefR
   // source, the target is spelled by its dotted or qualified path. `:`/`::>` keep the exclusion the mapper applies.
   const op = operatorFor(relClass);
   const exclude = op === ':' || op === '::>' ? { exclude: sourceId } : {};
-  return (simple, scope) => resolveFullName(model, simple, scope, exclude);
+  const current = op === ':' ? {} : { current: true };
+  return (simple, scope) => resolveFullName(model, simple, scope, { ...exclude, ...current });
 }
 
 /**

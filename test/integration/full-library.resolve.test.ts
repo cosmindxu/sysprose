@@ -289,13 +289,14 @@ describe('full library — a dangling QUALIFIED reference is not bound to a stra
 
     expect(typeOf('wheel'), 'NoSuchPkg::B names nothing').toBeUndefined();
     expect(typeOf('gear'), 'Totally::Bogus::Path::m names nothing').toBeUndefined();
-    // The BARE name is the recorded leniency and still binds.
-    expect(typeOf('engine')).toBe('SI::byte');
+    // A bare name was a recorded leniency: `B` bound a PART to the unit byte. A unit is no part's type (2026-12-22).
+    expect(typeOf('engine'), 'B names no type in scope').toBeUndefined();
 
     const unresolved = report.diagnostics.filter(
       (d) => d.code === 'ref/unresolved-specialization',
     );
     expect(unresolved.map((d) => d.message).sort()).toEqual([
+      "Unresolved reference 'B'",
       "Unresolved reference 'NoSuchPkg::B'",
       "Unresolved reference 'Totally::Bogus::Path::m'",
     ]);

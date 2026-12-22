@@ -1,0 +1,283 @@
+[
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 7.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 2.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p2.o >= 1.0 or s.p0.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; bind p0.o = p1.i; bind p1.o = p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= x.i + 6.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p0.o >= 4.0 or s.p3.o >= 4.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; part p3 : T1; bind p0.o = p1.i; flow from p0.o to p2.i; bind p2.o = p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   0,
+   1
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 5.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p0.o >= 3.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; part p2 : T2; flow from p0.o to p1.i; bind p1.o = p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 7.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o <= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p1.o >= 3.0 or s.p1.o >= 3.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": "top-open"
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o >= 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p0.o >= 4.0 or s.p1.o >= 4.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 9.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p0.o >= 4.0 or s.p3.o >= 4.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; part p3 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p0.o >= 2.0 or s.p0.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; flow from p0.o to p1.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= x.i + 7.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p1.o >= 3.0 or s.p1.o >= 3.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; bind p0.o = p1.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 2.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p2.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; part p3 : T1; flow from p0.o to p1.i; flow from p1.o to p2.i; flow from p2.o to p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 9.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p0.o >= 4.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; flow from p0.o to p1.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": "top-open"
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 4.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p2.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T1; flow from p0.o to p1.i; bind p1.o = p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 7.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p1.o >= 2.0 or s.p1.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; part p3 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; flow from p2.o to p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 4.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p1.o >= 2.0 or s.p1.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; bind p0.o = p1.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 9.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 7.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p0.o >= 3.0 or s.p0.o >= 3.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; bind p0.o = p1.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o >= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o <= 7.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p0.o >= 1.0 or s.p0.o >= 1.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; flow from p0.o to p1.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": "top-open"
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= 5.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p1.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; flow from p0.o to p1.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 9.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 5.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p1.o >= 3.0 or s.p0.o >= 3.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; part p3 : T2; flow from p0.o to p1.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= x.i + 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p0.o >= 4.0 or s.p1.o >= 4.0 } }\n  part def Sys { part p0 : T2; part p1 : T2;  }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 4.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p2.o >= 4.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T2; flow from p0.o to p1.i; bind p0.o = p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= 4.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 9.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p3.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T1; part p3 : T2; flow from p0.o to p2.i; flow from p2.o to p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o <= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 9.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p2.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T2; part p3 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; bind p1.o = p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": "top-open"
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o <= 3.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 2.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 2.0 } require constraint { s.p3.o >= 2.0 or s.p3.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; part p2 : T2; part p3 : T1; bind p0.o = p1.i; flow from p1.o to p2.i; flow from p0.o to p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": "top-open"
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 6.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p1.o >= 3.0 or s.p1.o >= 3.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; bind p0.o = p1.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o <= 3.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p1.o >= 1.0 or s.p0.o >= 1.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; part p2 : T1; part p3 : T2; bind p0.o = p1.i; flow from p1.o to p2.i; bind p2.o = p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   1,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= x.i + 6.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 6.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p1.o >= 1.0 or s.p2.o >= 1.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; bind p0.o = p1.i; bind p0.o = p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   1
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= x.i + 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p1.o >= 1.0 or s.p1.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; part p3 : T2; flow from p0.o to p1.i; flow from p0.o to p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 9.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 4.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p2.o >= 3.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T2; part p3 : T2; bind p0.o = p1.i; bind p0.o = p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p2.o >= 2.0 or s.p1.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; part p3 : T2; flow from p0.o to p1.i; flow from p1.o to p2.i; bind p0.o = p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   0,
+   2
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 4.0 } require constraint { s.p2.o >= 1.0 } }\n  part def Sys { part p0 : T2; part p1 : T2; part p2 : T2; flow from p0.o to p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 8.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 8.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p2.o >= 2.0 or s.p2.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; bind p0.o = p1.i; bind p1.o = p2.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= x.i + 6.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 5.0 } require constraint { s.p2.o >= 2.0 } }\n  part def Sys { part p0 : T2; part p1 : T1; part p2 : T1; part p3 : T2; bind p0.o = p1.i; flow from p1.o to p2.i; bind p1.o = p3.i; }\n  satisfy CT2 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 7.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 1.0 } require constraint { x.o >= 5.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p2.o >= 3.0 or s.p1.o >= 3.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T1; flow from p0.o to p1.i; bind p0.o = p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   0,
+   2
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 4.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p3.o >= 1.0 or s.p0.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T2; part p2 : T2; part p3 : T1; bind p0.o = p1.i; bind p0.o = p2.i; flow from p0.o to p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT2 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   0,
+   1
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= 2.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 3.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p1.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T2; bind p0.o = p1.i; bind p1.o = p2.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy Top by Sys;\n}",
+  "verdict": "not-refined",
+  "cuts": [
+   2,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; require constraint { x.o >= 9.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= x.i + 5.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p0.o >= 2.0 or s.p3.o >= 2.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T2; part p3 : T1; bind p0.o = p1.i; flow from p0.o to p2.i; bind p2.o = p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   0,
+   1
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 1.0 } require constraint { x.o >= 5.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 3.0 } require constraint { x.o >= 6.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 3.0 } require constraint { s.p3.o >= 3.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T2; part p3 : T1; flow from p0.o to p1.i; flow from p1.o to p2.i; flow from p1.o to p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT2 by Sys::p2;\n  satisfy CT1 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   3,
+   0
+  ]
+ },
+ {
+  "text": "package G { private import ScalarValues::*;\n  part def T1 { attribute i : Real; attribute o : Real; }\n  part def T2 { attribute i : Real; attribute o : Real; }\n  requirement def CT1 { subject x : T1; assume constraint { x.i >= 2.0 } require constraint { x.o >= x.i + 7.0 } }\n  requirement def CT2 { subject x : T2; assume constraint { x.i >= 2.0 } require constraint { x.o <= 6.0 } }\n  requirement def Top { subject s : Sys; assume constraint { s.p0.i >= 6.0 } require constraint { s.p2.o >= 1.0 or s.p1.o >= 1.0 } }\n  part def Sys { part p0 : T1; part p1 : T1; part p2 : T1; part p3 : T2; flow from p0.o to p1.i; flow from p0.o to p2.i; flow from p1.o to p3.i; }\n  satisfy CT1 by Sys::p0;\n  satisfy CT1 by Sys::p1;\n  satisfy CT1 by Sys::p2;\n  satisfy CT2 by Sys::p3;\n  satisfy Top by Sys;\n}",
+  "verdict": "refined",
+  "cuts": [
+   1,
+   1
+  ]
+ }
+]

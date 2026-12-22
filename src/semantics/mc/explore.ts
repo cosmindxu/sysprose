@@ -122,11 +122,14 @@ import {
   isParallelState,
   triggerLabelOf,
   type EnabledTransition,
+  priorityLevel,
   type MachineConfig,
   type MachineRegion,
   type StepCandidates,
   type StepInput,
   type UndeterminedGuard,
+  entryControlEdges,
+  initialSubstate,
 } from './config';
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, firesApplied, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
@@ -2203,6 +2206,7 @@ function walkConfigurations(
       // TRUE — a row manufactured by the withholding, which is the one thing
       // this lane may not do. Rows at or outside a level that is still fully
       // decided stand.
+      const priority = priorityLevel(enabled); // a dwell inside beats none outside
       const withheldInside = undetermined.some((u) => u.level > innermost);
       // A hidden choice INSIDE a region of a parallel state is a choice of that region, at its own state.
       if (enabled[0].macro !== undefined) {
@@ -2262,7 +2266,7 @@ function walkConfigurations(
 
       for (const choice of enabled) {
         for (const t of transitionsOf(choice)) everEnabled.add(t.transition.id);
-        if (choice.level !== innermost) continue;
+        if (choice.level < priority) continue;
         // TAKEN, so `fired` — unless it is the completion step one past the
         // budget, from a configuration a chase reaches on its last step. The
         // walk without the position still takes that step on a machine that
@@ -3405,6 +3409,14 @@ export interface MachineReach {
    */
   startNote?: string;
   /**
+   * Set when an entry, do or exit action under this machine holds a `send` (SysML v2 §7.17.7 in a §7.18.2 state
+   * action). The walk does not deliver the sent event anywhere: it offers every event of the machine's alphabet from an
+   * open environment at every step, so a run in which the machine receives its own sent event is already among the runs
+   * walked, and the absence rows stay sound; nothing is claimed about the event's delivery to another part (that is
+   * `check-behaviour --interfaces`). A note on the reach result, never a finding; absent where no state action sends.
+   */
+  sendNote?: string;
+  /**
    * Every edge under this machine, walked or refused — see {@link edgeCensus}.
    *
    * Published on `--json` and not in the text block, because it is the kill
@@ -3912,31 +3924,78 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     undeterminedGuards: walk.undeterminedGuards,
     suppressed: !publishable,
     ...noEntryNote(model, machine),
+    ...stateActionSendNote(model, machine),
   };
 }
 
 /**
  * SysML v2 §7.18.2 names the initial state by a succession from the entry action and names no default. A machine
- * with two or more substates joined by transitions and neither an entry action nor an `initial` node therefore has
- * no stated start; the walk starts at the first state declared, and says so (a note, not a validation finding).
+ * with two or more substates joined by transitions, and neither a succession from an entry action (a bare `entry;`
+ * names nothing) nor an `initial` node, therefore has no stated start; the walk starts at the first state declared, and
+ * says so (a note, not a validation finding). So does every composite state in it: one with substates and no such
+ * succession of its own opens in its first substate when it is entered.
  */
-function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string } {
-  if (isParallelState(model, machine.id)) return {};
+export function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string } {
   const region = machineRegion(model, machine.id);
+  const notes: string[] = [];
+  const root = unstatedStart(model, machine, region);
+  if (root !== undefined) {
+    notes.push(
+      `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
+        `the walk starts at the first state declared${root ? ` ("${root}")` : ''}`,
+    );
+  }
+  const nested: string[] = [];
+  for (const st of region.descendants) {
+    if (st.eClass !== 'StateUsage' || isParallelState(model, st.id)) continue;
+    const kids = region.directStates(st.id);
+    if (kids.length === 0) continue;
+    const own = model.children(st.id);
+    if (entryControlEdges(model, st.id).length > 0 || own.some((c) => c.eClass === 'InitialNode')) continue;
+    const first = initialSubstate(model, st.id);
+    nested.push(`${st.declaredName ?? st.id} ("${(first !== null ? model.get(first)?.declaredName : undefined) ?? '?'}")`);
+  }
+  if (nested.length > 0) {
+    notes.push(`${nested.length === 1 ? 'a composite state names' : 'composite states name'} no initial substate either, and ${nested.length === 1 ? 'is' : 'each is'} entered at the first one declared: ${nested.join(', ')}`);
+  }
+  return notes.length === 0 ? {} : { startNote: notes.join('; ') };
+}
+
+/** The first state declared, when the machine's root names no start (`''` when it has no name); undefined when it names one. */
+function unstatedStart(model: Model, machine: ElementRecord, region: ReturnType<typeof machineRegion>): string | undefined {
+  if (isParallelState(model, machine.id)) return undefined;
   const direct = region.directStates(machine.id);
-  if (direct.length < 2) return {};
+  if (direct.length < 2) return undefined;
   const owners = [region.root, ...(region.bases ?? [])];
-  if (owners.some((o) => model.children(o).some((c) => c.attrs.stateSubaction === 'entry'))) return {};
-  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return {};
+  if (owners.some((o) => entryControlEdges(model, o).length > 0)) return undefined;
+  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return undefined;
   const ids = new Set(direct.map((d) => d.id));
   if (!region.descendants.some((e) => e.eClass === 'TransitionUsage' && e.source?.[0] !== undefined && ids.has(e.source[0]))) {
-    return {};
+    return undefined;
   }
-  const first = entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined;
+  return (entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined) ?? '';
+}
+
+/** The disclosure for sends written in the machine's entry/do/exit actions — see {@link MachineReach.sendNote}. */
+function stateActionSendNote(model: Model, machine: ElementRecord): { sendNote?: string } {
+  const region = machineRegion(model, machine.id);
+  const sends: string[] = [];
+  // The state actions hang off the machine's states (and its root), outside the region's descendants, so they are read
+  // from each state the region holds: every send anywhere under an entry/do/exit action of one of them.
+  for (const st of [machine, ...region.descendants]) {
+    for (const a of model.children(st.id)) {
+      if (a.attrs.stateSubaction === undefined) continue;
+      const n = [a, ...model.descendants(a.id)].filter((d) => d.eClass === 'SendActionUsage').length;
+      if (n > 0) sends.push(`${String(a.attrs.stateSubaction)} of "${st.declaredName ?? model.qualifiedName(st.id)}"${n > 1 ? ` ×${n}` : ''}`);
+    }
+  }
+  if (sends.length === 0) return {};
   return {
-    startNote:
-      `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
-      `the walk starts at the first state declared${first ? ` ("${first}")` : ''}`,
+    sendNote:
+      `${sends.length} send action(s) in state behaviour (${[...new Set(sends)].join(', ')}) are not delivered by this walk; ` +
+      'it offers every event of the alphabet from an open environment at every step, so a run that receives a sent ' +
+      'event is among the runs walked, and nothing is claimed about delivery to another part (SysML v2 §7.17.7, §7.18.2; ' +
+      'composition is `check-behaviour --interfaces`)',
   };
 }
 

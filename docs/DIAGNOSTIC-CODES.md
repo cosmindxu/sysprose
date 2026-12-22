@@ -172,7 +172,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, …).
+- **Fires when:** A declaration keyword the grammar accepts has no metaclass in this tool — a KerML or SysML declaration family (namespace, class, feature, step, connector, allocation, `succession flow`, …).
 - **Hint given:** This declaration keyword {found} is not modelled; the declaration and its body are preserved verbatim and re-emitted unchanged on save. Rewrite it with a supported keyword such as part, attribute, item, port, action or state.
 
 ### `mapper/cross-subsetting-non-end`
@@ -188,6 +188,55 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Source:** mapper
 - **Fires when:** A definition is written with a user-defined keyword and no reserved one (`#situation def Failure;`, SysML 7.27.4, BNF ExtendedDefinition). That is a plain Definition, which this tool has no metaclass for. A usage written so (`#situation batteryLow;`, `#k :>> L = 3;`) is read as the keyword-less feature it would be without the tag.
 - **Hint given:** The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).
+
+### `mapper/transition-arrow`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A transition is written `transition a -> b;`, a notation of this tool that the SysML v2 grammar (§8.2.2.18.3) does not have. It is read as `transition first a then b;`, which is what Save writes. Reported once a file.
+- **Hint given:** Write `transition first a then b;`, with any `accept`, `if` and `do` between the two.
+
+### `mapper/notation-beyond-grammar`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A statement the SysML v2 grammar does not have is read: `done finished;` or `initial begin;` (a node declared where the notation names `done` or `start` in a succession), or an `entry`, `do` or `exit` that ends in neither `;` nor a body (`entry state off;`, read as `entry; state off;`). Reported once a file for each form.
+- **Hint given:** Write the standard form: `then done;`, `first start;`, `entry;`.
+
+### `mapper/usage-path-spelling`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.
+- **Hint given:** Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.
+
+### `mapper/comment-not-kept`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A `//` comment stands inside a statement (`part a // why` with `: A;` on the next line), where no declaration can hold it. Save writes back a `//` comment that stands on a line of its own between declarations, behind one, or at the end of a body; one inside a statement it does not, nor any in a file with a syntax error. Reported once a file, with the number of them.
+- **Hint given:** Move the comment to the line above the declaration to keep it on a save.
+
+### `mapper/end-detail-unread`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A succession, binding or flow carries an end multiplicity (`succession [1] first [1] a then [1] b`, `binding [1] bind [0..*] a = [0..*] b`, `flow from [1] a.o to [1] b.i`), a flow end carries a `:>` specialization, or a succession is written `all`. The statement is mapped without the detail; no check reads it and Save does not write it back.
+- **Hint given:** Drop the detail, or keep it knowing no verdict takes it into account and a save removes it.
+
+### `mapper/parsed-detail-unread`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A statement parsed cleanly, but part of what it says was carried by no element: the loader tracks every property the parser sets and reports, once per statement, each one the mapping never read. No check takes the part into account and Save does not write it back. A statement already refused with an error is not reported again.
+- **Hint given:** Remove the part, or write the statement in a form the tool reads; the message quotes the dropped text.
+
+### `mapper/dotted-declaration-name`
+
+- **Severity:** error
+- **Source:** mapper
+- **Fires when:** A declaration other than an interface writes a feature chain where its name goes (`part a.b;`, `connection a.p to b.q;`). Only an interface may omit `connect` and start with its first end (SysML v2 §8.2.2.14 InterfaceUsageDeclaration); a connection needs `connect` (§8.2.2.13).
+- **Hint given:** The declaration {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Write `connect` before the ends (`connection connect a.p to b.q;`), or give the declaration a plain name.
 
 ### `mapper/pre-name-multiplicity`
 
@@ -228,7 +277,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` is read, as the long form `entry action { assign x := 1; }`), a send action as the effect of a transition (`do send new T() via p`, OnOff4/5) or any `send new T()…` with a payload expression, or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send action is refused, not read as one with no effect: where its payload goes is not walked, and a send to a port of this very machine can trigger one of its own `accept … via p` transitions, so reading it as nothing would be a wrong answer. (A `send … ;` written INSIDE an entry, do or exit action body is mapped as an action; the single-machine run and walk do not model its event, and TODO.md records it.) The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)
+- **Fires when:** A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment or a `send new T()` written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` and `entry send new T() via p;` are read, as the long form `entry action { … }`), a send action as the effect of a transition (`do send new T() via p`, OnOff4/5) or any `send new T()…` with a payload expression, or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send action is refused, not read as one with no effect: where its payload goes is not walked, and a send to a port of this very machine can trigger one of its own `accept … via p` transitions, so reading it as nothing would be a wrong answer. (A `send … ;` written INSIDE an entry, do or exit action body is mapped as an action; the single-machine run and walk do not model its event, and TODO.md records it.) The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)
 - **Hint given:** The statement is not read. Write a target transition after the state it leaves (`state off; accept TurnOn then on;`) or in the long form, `transition first off accept TurnOn then on;`, an action in an entry/do/exit body (`entry assign x := 1;` or `entry action a { assign x := 1; }`); the load stays degraded and the checks abstain until you do.
 
 ### `mapper/state-ref-unresolved`
@@ -407,6 +456,139 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A port usage is typed by a definition that is not a port definition (SysML v2 §7.12.2: a port usage is defined only by port definitions).
 - **Hint given:** Declare a port definition whose directed features carry the item, and type the port by it: `port def TaskingPort { in item tasking : TaskingOrder; }` then `port taskingIn : TaskingPort;` (and `~TaskingPort` on the sending side).
 
+### `validation/definition-usage-prefix`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition is written with a direction, a usage-only modifier (`ref`, `derived`, `readonly`, `end`, `ordered`, …) or a multiplicity (`ref part def X;`, `part def X [2];`). SysML v2 §8.2.2.6.1 admits only `abstract` or `variation` before a definition and no multiplicity after its name; the parser accepts the rest and no reader takes it.
+- **Hint given:** Drop the word or multiplicity from the definition and put it on the usages (`ref part x : X [2];`).
+
+### `validation/enumeration-members`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An enumeration definition owns a feature that is not an enumerated value (`attribute a : Real;`), an enumerated value written with a direction or property keyword (`derived q;`, `in s;`), or one typed by another definition (`enum x : C;`). SysML v2 §7.8.2: every owned member is an enumeration usage, with no keywords and no definition but its enumeration definition.
+- **Hint given:** Write each value as `enum v;` (or `v;`) with no keyword and no type; move other features to an attribute definition the enumeration specialises.
+
+### `validation/specialization-target-kind`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition specialises a usage (`part def D :> w1;`) or a usage subsets a definition (`part w :> W;`). SysML v2 §7.6.2: a definition specialises definitions; §7.6.3: a usage subsets usages.
+- **Hint given:** Type the usage by the definition (`part w : W;`), or name the definition the specialisation means.
+
+### `validation/inherited-name-conflict`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A definition or usage inherits two features of one name from unrelated generals, or owns a feature named as an inherited one it does not redefine. SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other and any owned features of the specializing definition" (usages alike, §7.6.3). A behaviour's or constraint's parameter redefines the inherited one of its position and is not read as new.
+- **Hint given:** Redefine the inherited features (`attribute :>> A::x, B::x;`, `attribute :>> x;`), or rename one.
+
+### `validation/assignment-to-constant`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An assignment (`assign x := 1;`, `entry assign x := 5;`, a transition's `do assign x := 2`) targets a feature declared `constant` or `readonly`. SysML v2 §8.3.17.5 validateAssignmentActionUsage: the target must be able to vary over time, and a constant feature has the same value on every snapshot.
+- **Hint given:** Drop `constant`/`readonly` from the feature if it is meant to change, or stop assigning it.
+
+### `validation/modifier-not-read`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.
+- **Hint given:** Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.
+
+### `validation/setting-not-read`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.
+- **Hint given:** Nothing to fix if the setting is meant; the checks judge the model as if it were absent.
+
+### `validation/library-name-not-imported`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A bare library name (`attribute m : Real;`, `item x :> Item;`) is used where nothing the scope declares, inherits or imports has it, and the bundled library index answered it. KerML §8.2.3.5.4 gives the name no meaning there, so another tool may refuse the file. One finding per root, listing each name and the element taken.
+- **Hint given:** Import the library package (`private import ScalarValues::*;`), or write the qualified name (`ScalarValues::Real`).
+
+### `validation/value-type-not-found`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An attribute is typed by a name nothing loaded has (`attribute r : Gone;`). The type may live in a package the tool was not given, so the name is kept as text and the file loads, but no check reads the attribute's type. A part, port or item typed so is an error instead.
+- **Hint given:** Correct the name, import or declare the type, or load the package that has it.
+
+### `validation/trigger-not-declared`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An accept written with a single name (`accept Go then b;`), or a send (`send new Go();`), names nothing loaded. SysML v2 §7.17.8 reads the name as the type of what is accepted; the walks take it as an event of that name.
+- **Hint given:** Declare what is accepted (`item def Go;`), or correct the name.
+
+### `validation/value-name-unresolved`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A feature value reads a name nothing in scope or in the library has (`attribute e : Real = nosuch + 1;`), so the value is not determined. Every form of expression is read, its function calls and lists included; a unit in brackets is left to the unit checks. Nothing is said where a supertype or an import is unresolved.
+- **Hint given:** Correct the name, or declare or import the feature the value reads.
+
+### `validation/feature-not-accessible`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A connector end or a subsetting names a feature of a definition where nothing is one (`connect V::a to b;`, `part c :> V::a;`). It is read as one feature every V shares; SysML names it through a usage (`v.a`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).
+- **Hint given:** Name the feature through the usage that has it: `connect v.a to b;`.
+
+### `validation/send-payload-is-type`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A send names a definition (`send Go via p;`). SysML v2 §7.17.7 takes an expression that gives the value sent; it is read as sending some Go.
+- **Hint given:** Send a value: `send new Go() via p;`, or a feature typed by the definition.
+
+### `validation/import-visibility`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An import is written with no `private`, `protected` or `public`. SysML v2 §7.5.3 and the grammar require the word; the import is read as `private`, the default of the abstract syntax.
+- **Hint given:** Write `private import P::*;`, or `public import P::*;` to re-export what it imports.
+
+### `validation/nonunique-over-unique`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A feature written `nonunique` subsets or redefines a feature that is unique, the default (KerML validateSubsettingUniquenessConformance): its values are among the other's, which admit no repetition.
+- **Hint given:** Drop `nonunique`, or declare the feature it subsets or redefines `nonunique` too.
+
+### `validation/message-non-occurrence`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A message goes from or to an attribute or enumeration usage (`message of V from a.x to b.y`, `x` an attribute). A message's ends are events, and an event occurrence usage references an occurrence (SysML v2 §7.16.3, validateEventOccurrenceUsageReference).
+- **Hint given:** Send the message from and to occurrences (parts, items, ports, actions or their events), and carry the value as the payload: `message of V from a to b;`.
+
+### `validation/connection-definition-ends`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A non-abstract connection or interface definition has fewer than two end features, counting the ends it inherits (SysML v2 §7.13.2: "Unless it is abstract, a connection definition or usage must have at least two end features"); or a connection or interface usage connects more than two ends but is defined by a binary definition (KerML validateConnectorBinarySpecialization, SysML v2 §8.4.9).
+- **Hint given:** Declare two ends (`connection def Link { end a : A; end b : B; }`), or write the definition `abstract`; for three or more ends, give the usage a definition with that many ends.
+
+### `validation/flow-definition-conformance`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A flow definition has more than two end features, or a non-abstract one does not have exactly two (SysML v2 §7.16.2, validateFlowDefinitionFlowEnds, counting inherited ends); or a flow usage typed by a binary flow definition relates, at its source or target, an occurrence that does not specialise the definition end of that position; or the payload the definition constrains (`ref item :>> payload : T;`) and what the usage carries (its `of T`, the features it flows from and to) are on disjoint lines.
+- **Hint given:** Give the flow definition exactly two ends (or make it `abstract`), connect occurrences of the end types in order (`flow f : FuelFlow from tank.fuelOut to engine.fuelIn;` for `end tank : FuelTank; end eng : Engine;`), and carry the payload the definition names.
+
+### `validation/flow-definition-unread`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A flow usage typed by a binary flow definition relates a feature that is not reached through a feature of the flow's own scope (an inherited or out-of-scope chain), so its conformance to the definition end is not judged — said, not passed (SysML v2 §7.16.2).
+- **Hint given:** Write the flow end through a feature of the flow's owner (`from t.out to p.in` with `t` and `p` declared beside the flow), or accept that the end conformance is not checked.
+
 ### `validation/connector-typing-kind`
 
 - **Severity:** warning
@@ -481,8 +663,8 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** error
 - **Source:** validation
-- **Fires when:** A port has no direction, or one that is not in/out/inout.
-- **Hint given:** Declare the port direction, e.g. `in port fuelIn : FuelPort;`.
+- **Fires when:** A port has a direction that is not in/out/inout (an error), or declares no direction on itself or any feature, nested ports and conjugation included (an info: legal per SysML v2 §7.12.1, but a connection over it has no direction to compare).
+- **Hint given:** Declare the direction on the port or on its features, e.g. `port def FuelPort { out item fuel : Fuel; }`, when its connections should be checked for direction.
 
 ### `validation/malformed-multiplicity`
 
@@ -544,7 +726,7 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 
 - **Severity:** warning
 - **Source:** validation
-- **Fires when:** An enumeration definition is written with `abstract` or `variation`, or an enumerated value with `variant` (SysML v2 §7.8.2: an enumeration definition is always a variation and its values are its variants).
+- **Fires when:** An enumeration definition is written with `abstract` or `variation`, or an enumerated value with `variant` (SysML v2 §7.8.2: an enumeration definition is always a variation and its values are its variants); or an enumeration usage is written `variation` (SysML v2 §7.6.1: variation applies to any kind of definition or usage except enumeration).
 - **Hint given:** Remove the keyword; write `enum def Color { enum red; enum green; }`.
 
 ### `validation/variation-variant-not-specializing`
@@ -735,6 +917,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Source:** validation
 - **Fires when:** An individual declaration violates SysML v2 §8.4.5.1, or a unique occurrence usage has a written lower multiplicity above one while typed by an individual definition.
 - **Hint given:** Use `individual` only on an occurrence, type it by one individual definition, and keep a unique usage multiplicity at most one. Unresolved specialization chains are left unread.
+
+### `validation/referential-features`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** An occurrence, item, part, connection, interface, action or state usage not written `ref`, `end` or directed is owned by an attribute definition or usage (SysML v2 §8.3.7: all features of an attribute must be non-composite) or by a port definition or usage (§7.12.2: every feature of a port other than a nested port must be referential).
+- **Hint given:** Write the feature `ref` (`ref part engine : Engine;`), give a port feature a direction (`out item fuel : Fuel;`), or move a part out of the attribute into the part that owns it.
 
 ### `validation/timeslice-snapshot-placement`
 
@@ -1283,6 +1472,13 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 
 Problems with the input itself rather than its content: wrong format, encoding normalisation, or a failure inside the checker.
 
+### `import/save-roundtrip-loss`
+
+- **Severity:** warning
+- **Source:** import
+- **Fires when:** `npm run check` saved the model, loaded the saved text, and an element or attribute did not come back the same (spelling-only differences are ignored). Some parsed text was read and then not kept. Only asked of a file with no error and no `…-unread` finding.
+- **Hint given:** Report it: it is a loader or Save defect. Until then, do not rely on a verdict about the element named.
+
 ### `import/not-text`
 
 - **Severity:** error
@@ -1398,4 +1594,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*186 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*214 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

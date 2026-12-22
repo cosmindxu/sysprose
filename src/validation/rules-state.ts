@@ -10,12 +10,15 @@
  *    legal (it declares the payload name) and is never reported.
  *  - `guard-not-boolean` (warning): a transition guard is a Boolean expression (§7.18.3: a transition usage can also
  *    have a Boolean-valued guard expression); a guard that evaluates to
- *    a value that is not a Boolean without reading any feature (`if 3`), or that names a feature no element of the
+ *    a value that is not a Boolean without reading any feature (`if 3`), that is arithmetic or reads a feature typed
+ *    as something else where a Boolean is asked for (`if n`, `n : Integer`), or that names a feature no element of the
  *    model carries (`if nosuch > 1`), reads as no guard at all. The walk treats it as an undetermined guard.
  */
 import type { ElementRecord, Model } from '@core/index';
 import { resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
+import type { ExprNode } from '../semantics/expr';
+import { generalizationsOf } from '../semantics/inheritance';
 import { isKindOf } from '../semantics/metaclasses';
 import { namesReadIn } from '../semantics/relations';
 import type { Diagnostic, Severity, ValidationRule } from './types';
@@ -80,8 +83,8 @@ export const acceptPayloadUnresolved: ValidationRule = {
     for (const tr of model.ofKind('TransitionUsage')) {
       if (!userEl(tr)) continue;
       const parts: [string, unknown][] = [
-        // A bare `accept name` declares the payload/event name (legal), so the trigger is read only when typed
-        // (`accept x : T`); the `via` port is always a reference.
+        // The trigger is read here only when typed (`accept x : T`); a bare `accept T` names its type too (§7.17.8) and
+        // is `trigger-not-declared`'s. The `via` port is always a reference.
         ['payload type', typeof tr.attrs.payloadName === 'string' ? tr.attrs.trigger : undefined],
         ['via port', tr.attrs.via],
       ];
@@ -109,6 +112,39 @@ function namesInModel(model: Model): Set<string> {
     if (e.declaredShortName) names.add(e.declaredShortName);
   }
   return names;
+}
+
+/** Is the feature `path` names from `scope` typed by something no Boolean is? `false` where its type is not known. */
+function neverBoolean(model: Model, path: string, scope: string): boolean {
+  const f = resolveFullName(model, path, scope);
+  const boolean = resolveFullName(model, 'ScalarValues::Boolean', null);
+  if (f === undefined || boolean === undefined || !isKindOf(f.eClass, 'Usage')) return false;
+  const closure = generalizationsOf(model, f.id);
+  if (closure.some((g) => g.id === boolean.id)) return false;
+  const types = [f, ...closure].flatMap((g) => model.relationshipsFrom(g.id)).filter((r) => r.eClass === 'FeatureTyping').flatMap((r) => r.target ?? []);
+  const above = new Set(generalizationsOf(model, boolean.id).map((g) => g.id)); // a ScalarValue may be a Boolean
+  return types.length > 0 && types.every((t) => !above.has(t));
+}
+
+const ARITHMETIC = new Set(['+', '-', '*', '/', '%', '^', '**']);
+const LOGICAL = new Set(['and', 'or', 'xor', 'implies', '&', '|']);
+
+/** The part of a guard that gives no Boolean where one is asked for, as text; `undefined` where none is known to. */
+function nonBooleanPart(model: Model, node: ExprNode, scope: string): string | undefined {
+  switch (node.kind) {
+    case 'num':
+    case 'str':
+      return 'a literal that is no Boolean';
+    case 'ref':
+      return neverBoolean(model, node.path.join('.'), scope) ? `\`${node.path.join('.')}\`, which is typed as something else` : undefined;
+    case 'unary':
+      return node.op === 'not' ? nonBooleanPart(model, node.operand, scope) : 'an arithmetic value';
+    case 'binary':
+      if (ARITHMETIC.has(node.op)) return 'an arithmetic value';
+      return LOGICAL.has(node.op) ? nonBooleanPart(model, node.left, scope) ?? nonBooleanPart(model, node.right, scope) : undefined;
+    default:
+      return undefined;
+  }
 }
 
 export const guardNotBoolean: ValidationRule = {
@@ -143,7 +179,11 @@ export const guardNotBoolean: ValidationRule = {
         continue;
       }
       names ??= namesInModel(model);
-      const missing = read.filter((n) => !names!.has(n.split('.')[0]));
+      // A qualified name (`Mode::on`, `P::limit`) is read segment by segment: every `::` segment must be declared
+      // somewhere in the model (§7.5 resolves a qualified name through its qualifying namespaces), and of a feature
+      // chain only the head is looked up, as before.
+      const declared = (n: string): boolean => n.split('.')[0].split('::').every((seg) => names!.has(seg.replace(/^'|'$/g, '')));
+      const missing = read.filter((n) => !declared(n));
       if (missing.length > 0) {
         out.push(
           mk(
@@ -151,6 +191,11 @@ export const guardNotBoolean: ValidationRule = {
             tr.id,
           ),
         );
+        continue;
+      }
+      const part = nonBooleanPart(model, node, tr.id);
+      if (part !== undefined) {
+        out.push(mk(`The guard \`${g.trim()}\` of transition "${nameOf(tr)}" is not a Boolean expression: it reads ${part}; a guard is a Boolean-valued expression (SysML v2 §7.18.3).`, tr.id));
       }
     }
     return out;

@@ -1087,11 +1087,16 @@ describe('L7 — sysprose reporting command', () => {
     }`;
     const r = spawnCli(['trace', '-', '--relation', 'allocate', '--json'], model);
     expect(r.code).toBe(0);
-    const { body } = payload<{ trace: { links: Array<{ fromName: string; toName: string }> } }>(r);
+    const { body } = payload<{ trace: { links: Array<{ fromName: string; toName: string }>; kindsJudged?: boolean; kindsNote?: string } }>(r);
     expect(body.trace.links).toEqual(expect.arrayContaining([
       expect.objectContaining({ fromName: 'A::k', toName: 'A::f' }),
       expect.objectContaining({ fromName: 'A::n', toName: 'A::n' }),
     ]));
+    // the fence is printed, not left to a coverage note: no kind rule exists for an allocation (§7.15.1)
+    expect(body.trace.kindsJudged).toBe(false);
+    expect(body.trace.kindsNote).toContain('§7.15.1');
+    const text = spawnCli(['trace', '-', '--relation', 'allocate'], model);
+    expect(text.stdout).toMatch(/kinds not judged: SysML v2 §7\.15\.1/);
   });
 
   it('an ambiguous element name exits 2 and lists the candidates the reader wrote', async () => {
@@ -5024,6 +5029,7 @@ package P {
     expect(fm.deadlocksWithheld).toEqual([]);
     // Every report carries the reading it holds under (plan §3.8).
     expect(body.reach.profile.map((f) => f.field)).toEqual([
+      'start',
       'run-to-completion',
       'priority',
       'exits',
@@ -5683,6 +5689,7 @@ package P {
     expect(p.modality).toMatchObject({ value: 'guaranteed', failedClause: null, avoiding: null });
     // Every verdict carries the reading it holds under (plan §3.8).
     expect(body.behaviour.profile.map((f) => f.field)).toEqual([
+      'start',
       'run-to-completion',
       'priority',
       'exits',

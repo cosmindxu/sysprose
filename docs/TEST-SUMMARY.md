@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 195
-- **Tests:** 6603 total — 6603 passed, 0 failed, 0 skipped
+- **Files:** 197
+- **Tests:** 6715 total — 6715 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -91,6 +91,7 @@
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
 | test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
+| test/unit/fv-coverage-audit.test.ts | 96 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
 | test/unit/langium.direction.test.ts | 5 | 0 | 0 |
@@ -134,7 +135,7 @@
 | test/unit/semantics.mc.patterns.test.ts | 112 | 0 | 0 |
 | test/unit/semantics.mc.publishable.test.ts | 49 | 0 | 0 |
 | test/unit/semantics.mc.quoted-atom.test.ts | 1 | 0 | 0 |
-| test/unit/semantics.mc.reach.test.ts | 155 | 0 | 0 |
+| test/unit/semantics.mc.reach.test.ts | 157 | 0 | 0 |
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
@@ -177,6 +178,7 @@
 | test/unit/text.forms-7-18-rest.test.ts | 6 | 0 | 0 |
 | test/unit/text.grammar2.test.ts | 15 | 0 | 0 |
 | test/unit/text.lexer.test.ts | 6 | 0 | 0 |
+| test/unit/text.line-comments.test.ts | 5 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
 | test/unit/text.load.test.ts | 14 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
@@ -189,7 +191,7 @@
 | test/unit/text.spec-7-18.test.ts | 18 | 0 | 0 |
 | test/unit/text.state-forms.test.ts | 16 | 0 | 0 |
 | test/unit/text.target-transition.test.ts | 11 | 0 | 0 |
-| test/unit/text.time-trigger.test.ts | 10 | 0 | 0 |
+| test/unit/text.time-trigger.test.ts | 11 | 0 | 0 |
 | test/unit/text.transition-redefinition.test.ts | 5 | 0 | 0 |
 | test/unit/text.variability.test.ts | 13 | 0 | 0 |
 | test/unit/ui.contracts-table.test.ts | 12 | 0 | 0 |
@@ -199,8 +201,8 @@
 | test/unit/ui.requirements-table.test.ts | 29 | 0 | 0 |
 | test/unit/ui.text-editor.test.ts | 9 | 0 | 0 |
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
-| test/unit/validation.connection.test.ts | 27 | 0 | 0 |
+| test/unit/validation.connection.test.ts | 28 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 24 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 179 | 0 | 0 |
-| test/unit/validation.variability.test.ts | 19 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 26 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 182 | 0 | 0 |
+| test/unit/validation.variability.test.ts | 21 | 0 | 0 |

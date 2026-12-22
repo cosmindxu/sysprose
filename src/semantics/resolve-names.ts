@@ -51,6 +51,7 @@
  * Memberships, Imports & name resolution).
  */
 
+import { isStatementLabel } from '@core/index';
 import { type ElementId, type ElementRecord, type Model, isRelationship } from '@core/index';
 import { findLibraryType } from '@core/index';
 import { generalizationsWithImplicit } from './featuring';
@@ -121,6 +122,7 @@ export function isPublic(el: ElementRecord): boolean {
 
 /** Does an element expose `name` as its (own) declared or short name? */
 function matchesOwnName(el: ElementRecord, name: string): boolean {
+  if (isStatementLabel(el)) return el.declaredShortName === name; // `accept Go;` declares no `Go`
   return el.declaredName === name || el.declaredShortName === name;
 }
 
@@ -170,7 +172,7 @@ function scopeIndex(model: Model, scopeId: ElementId | null): ScopeIndex | undef
   };
   for (const child of children) {
     if (!isRelationship(child.eClass)) {
-      add(index.own, child.declaredName, child);
+      if (!isStatementLabel(child)) add(index.own, child.declaredName, child);
       add(index.own, child.declaredShortName, child);
     } else if (child.eClass === 'Membership') {
       const alias = aliasNameOf(child);
@@ -375,8 +377,13 @@ function resolveViaImports(
       const targetId = (rel.target ?? [])[0];
       const target = targetId ? model.get(targetId) : undefined;
       if (!target) continue;
-      const exposedName = aliasNameOf(rel) ?? target.declaredName ?? target.declaredShortName;
-      if (exposedName === name) return target;
+      // The imported MEMBERSHIP's name: `import P1::C;` with `alias C for A` makes `C` visible, not `A` (KerML
+      // §7.4.12: a membership import imports the membership, under its member name). The binder resolves the
+      // import's target through the alias, so the written path's last segment is the name it exposes.
+      const written = typeof rel.attrs.importedName === 'string' ? rel.attrs.importedName.split('::').pop()?.trim() : undefined;
+      const writtenName = written === undefined || written === '' || written.startsWith('*') ? undefined : written.replace(/^'(.*)'$/, '$1');
+      const exposedName = aliasNameOf(rel) ?? writtenName ?? target.declaredName ?? target.declaredShortName;
+      if (exposedName === name || (aliasNameOf(rel) === undefined && writtenName === undefined && target.declaredShortName === name)) return target;
     }
   }
   return undefined;

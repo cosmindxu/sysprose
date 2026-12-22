@@ -70,7 +70,7 @@ package UAVSurveillanceSystem {
         attribute mtow : ISQ::MassValue = 18.5 [kg];
         attribute cruisePower : ISQ::PowerValue = 650.0 [W];
         // A pure ratio; DimensionOneValue would also do, Real reads better here.
-        attribute usableEnergyFraction : Real = 0.8;
+        attribute usableEnergyFraction : ScalarValues::Real = 0.8;
         // Derived: the flight time the usable pack energy buys at cruise power,
         // a duration in its own right — 640 Wh x 0.8 / 650 W = 2836 s = 47.3 min.
         // No hand conversion: the requirement's `[min]` literal converts.
@@ -113,11 +113,11 @@ package UAVSurveillanceSystem {
         state manual;
         state autonomous;
         state failsafe;
-        transition standby -> manual;
-        transition manual -> autonomous;
-        transition autonomous -> manual;
-        transition autonomous -> failsafe;
-        transition failsafe -> standby;
+        transition first standby then manual;
+        transition first manual then autonomous;
+        transition first autonomous then manual;
+        transition first autonomous then failsafe;
+        transition first failsafe then standby;
     }
 
     requirement def EnduranceRequirement {

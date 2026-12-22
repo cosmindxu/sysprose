@@ -8,7 +8,7 @@ import { serializeElement } from '@text/serializer';
 
 const load = async (text: string): Promise<any> => loadModelText(text, { fileName: 'f.sysml' });
 const codes = (r: any) => r.diagnostics.map((d: any) => d.code);
-const W = (b: string) => `package P {\n item def E;\n attribute g : Boolean;\n attribute n : Integer;\n action eff;\n state def M {\n${b}\n }\n}\n`;
+const W = (b: string) => `package P {\n item def E;\n attribute g : ScalarValues::Boolean;\n attribute n : ScalarValues::Integer;\n action eff;\n state def M {\n${b}\n }\n}\n`;
 const ts = (m: any) => m.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary);
 const EX = `package Spec {
  state def VS parallel { state operating; state monitoring; }
@@ -32,7 +32,7 @@ describe('exhibit A::B :> C;', () => {
   });
   it('a name beside it is still a named exhibit state (no chain, no reference subsetting)', async () => {
     const a = await load('package S { state def V { state a; } part p { exhibit state x :> V::a; } }');
-    expect(a.report.diagnostics).toEqual([]);
+    expect(codes(a.report)).toEqual(['validation/feature-not-accessible']); // `p` is no V
     const x = a.model.all().find((e: any) => e.declaredName === 'x');
     expect(a.model.children(x.id).map((c: any) => c.eClass)).toEqual(['Subsetting']);
   });
@@ -73,15 +73,18 @@ describe('target-transition shorthand with [g]', () => {
     expect(ts(l.model).map((t: any) => t.attrs.guard)).toEqual(['n < 0']);
     const e = await load(W('state s { entry assign n := 1; do eff; }\n state s2 { do action x; }'));
     expect(e.report.diagnostics.filter((d: any) => d.severity === 'error')).toEqual([]);
-    const c = await load('package P { calc def C { in a : Boolean; in b : Boolean; in c : Boolean; if a then b else c } }');
+    const c = await load('package P { calc def C { in a : ScalarValues::Boolean; in b : ScalarValues::Boolean; in c : ScalarValues::Boolean; if a then b else c } }');
     expect(c.report.diagnostics).toEqual([]);
   });
 });
 
 describe('do send …', () => {
-  it('stays refused (state-form-unread), as an entry/do/exit action and as a transition effect', async () => {
+  it('is read in place of an entry/do/exit body (§7.17.7), and stays refused (state-form-unread) as a transition effect', async () => {
     const a = await load(W('state s { do send new E() via p; }'));
-    expect(codes(a.report)).toContain('mapper/state-form-unread');
+    expect(codes(a.report)).not.toContain('mapper/state-form-unread');
+    const sent = a.model.all().find((e: any) => e.eClass === 'SendActionUsage' && !e.attrs.isLibrary);
+    expect([sent.declaredName, sent.attrs.payloadNew, sent.attrs.via]).toEqual(['E', true, 'p']);
+    expect(a.model.get(sent.ownerId).attrs.stateSubaction).toBe('do');
     const b = await load(W('entry; then a;\n state a; state b;\n transition t first a accept E do send new E() via p then b;'));
     expect(codes(b.report)).toContain('mapper/state-form-unread');
     expect(ts(b.model)).toEqual([]);

@@ -2104,17 +2104,26 @@ bound), and `p != p::v` / `assert not constraint` refused although the equivalen
 Residuals the §7.18 coverage wave (sm-rows) states rather than fixes; each is a refusal or a silent drop, named in
 the row notes and the guide, and none is a claim of absence:
 
-- [ ] **A parse-error degraded load can still be walked, and no mapper marker covers it (G2).** `reach` keeps its
+- [x] **A parse-error degraded load can still be walked, and no mapper marker covers it (G2).** Closed as fenced
+      (fv-coverage, 2026-12-20): the fence is the run, not the machine — `reach` exits 1 with the `degraded … reporting on
+      what parsed` banner, every judging command exits 2, and the UI's `reachResult` demotes any pass on a load with
+      errors (`degradedRow`), so no absence row from a degraded load is ever a clean verdict. A per-machine attribution
+      of the parse error stays a precision item, not a silent pass. `reach` keeps its
       documented "report of what parsed" contract: a parse error that drops an edge sets no `stateFormRefused` marker
       (the marker is the mapper's record), so a mixed machine whose malformed statement did not map can still be
       walked and publish an absence row. A step the mapper refused is refused whole (the marker); a per-machine
       refusal for parse errors would touch `explore.ts`/`execute.ts` and the pinned walk-on-degraded-load tests
       (`text.spec-7-18.test.ts`), so it is a separate change.
-- [ ] **Save drops a refused transition statement with no mark (G5).** `accept at …` / `accept when …` and a
+- [x] **Save drops a refused transition statement with no mark (G5).** Closed (fv-coverage, 2026-12-20): the mapper keeps
+      the refused statement's text on its owner (`attrs.refusedSteps`) and Save writes `// Not saved: a statement refused at
+      load, not in the model: <text> (<code>)` in that body (test 'Save marks a refused statement `// Not saved:`…'). Old text: `accept at …` / `accept when …` and a
       `do send …` transition effect are refused and not mapped, so Save/Export writes a model without them and gives
       no `// Not saved:` note; the at/when laundering into a rewritten completion edge is gone, the silent drop stays.
-- [ ] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
-      single-machine run and walk (G4).** The load is clean and the model holds a `SendActionUsage`; the run and the
+- [x] **A body `send X via p;` inside an entry, do or exit action is mapped and its event is not modelled by the
+      single-machine run and walk (G4).** Closed (fv-coverage, 2026-12-20): the walk offers every alphabet event from an
+      open environment at every step, so a run receiving the machine's own sent event is already walked and the
+      absence rows are sound; the gap was only that nothing SAID so at run time. `MachineReach.sendNote` and the
+      `sends:` report line now say it on every machine whose state action sends (`cov-sm-body-send.sysml`). Old text: The load is clean and the model holds a `SendActionUsage`; the run and the
       walk carry on past the action WITHOUT modelling the event it emits, so a machine whose behaviour turns on that
       send is explored as if the send had not happened. This is a DISCLOSED LIMIT, not a misread figure: every figure
       is about the receive side the walk does model, and the catalogue's parenthetical and the USER-GUIDE's sentence
@@ -2122,7 +2131,211 @@ the row notes and the guide, and none is a claim of absence:
       alternative fence — refusing a machine that holds a body send in the run/explore lens, conformance exempt —
       needs an option threaded through `checkConformance` and `exploreMachine`. Filed, not silent: the disclosure is
       the fence until one of the two lands.
-- [ ] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Lines
+- [x] **`docs/06-model-checking-implementation-plan.md` still says timed transitions are API-only (G11).** Closed
+      (fv-coverage, 2026-12-20): `sm-live` merged; a dated status note atop docs/06 says correction 22 is superseded. Lines
       naming `accept after(n)` as a parse error and timed transitions as API-only are stale before this wave; the file
       is concurrently edited by the in-flight `sm-live` branch, so editing it here would collide. Named known-stale;
       the row notes do not cite it.
+
+## Formal-verification coverage of the four focus areas (fv-coverage, 2026-12-20)
+
+Goal: every Variability, Interfaces, Block-diagram and State-machine construct is decided by a checker or fenced by a
+reason the TOOL prints — a refusal written only in a coverage note is a silent pass. This pass reviewed the
+`interfaces-rows` commits (written by another agent), which had relabelled `IF:flow-definition` from unmeasured to
+"refused" on the strength of a test pinning that zero, one and three ends load with no diagnostic. Done:
+
+- [x] **Flow definitions are decided** — `flow-definition-conformance` (warning: end count per §7.16.2 and
+      validateFlowDefinitionFlowEnds, usage occurrences against the definition ends, the payload the definition
+      constrains) and `flow-definition-unread` (info: an end not reached through the flow's own scope). The spec's own
+      `ref item :>> payload : Fuel;` no longer draws a false `ref/unresolved-specialization`: a flow's `:>> payload` binds
+      to the library base's payload (`libraryAnnotationHomes`, `payload` only).
+- [x] **Composite features in an attribute or a port** — `referential-features` (warning; §8.3.7
+      validateAttributeDefinitionFeatures/UsageFeatures, §7.12.2). Calculation, constraint and requirement usages are
+      not read by it (expressions; whether a constraint in an attribute definition is composite is not settled here).
+- [x] **Occurrence and enumeration usage typing** — `usage-typing-kind` now reads `occurrence` (§7.9.2) and `enum`
+      usages (§7.8.1: a single enumeration definition, so two are reported).
+- [x] **`variation enum` usage** — warned (`variation-enum-keyword`, §7.6.1); **`variation interface/connection`** —
+      the point is no longer a false `connector-endpoints` error, and its variants are judged by the connection rules.
+- [x] **Body sends in state actions** disclosed on `reach` (G4 above).
+- [x] **Save drops a refused transition statement with no mark (G5)** — closed above: Save writes a `// Not saved:` note.
+
+### Adversarial audit, 2026-12-21
+
+Four auditors (one per area) wrote about 160 wrong-model probes for shapes the coverage probes did not hold, each finding
+grounded in a quoted clause and re-run before it was fixed. Every finding is pinned in
+`test/unit/fv-coverage-audit.test.ts`:
+
+- [x] **State machines** — the walk now REFUSES, naming the reason, a nested state typed by a state definition that
+      owns states (it inherits them, §7.6, §7.18.1: the walk read only the body and claimed completion), two attributes
+      of one name in one machine (the store is keyed by name, §7.5: it claimed a reachable state unreachable), and a
+      transition whose target is not an action or state (§8.3.18.9). `guard-not-boolean` reads qualified names
+      (`Mode::on`, `P::limit`) instead of warning on them.
+- [x] **Interfaces** — the short form `interface a.p to b.q;` (§8.2.2.14) loads; a dotted name elsewhere is
+      `mapper/dotted-declaration-name`; `succession flow` is refused by name. Undirected ports are an info, not a
+      warning (§7.12.1). New: a connection with more ends than its binary definition (`connection-definition-ends`),
+      `message-non-occurrence`, a message typed by a flow definition with ends (§8.4.9), an `in` source / `out` target
+      between sibling parts (§7.16), a binding between a conjugated and a plain port. Save keeps `message` (it wrote
+      `flow`). `icd` and `connectivity` print the connections of three or more ends they do not read.
+- [x] **Block diagrams** — new `definition-usage-prefix`, `enumeration-members`, `specialization-target-kind`,
+      `inherited-name-conflict` (behaviour and constraint parameters exempt: they redefine positionally); enum, value
+      type and unit checks follow a redefinition to the redefined feature's type (§7.6.3).
+- [x] **Variability** — configurations typed by a subtype of the owner, written as a definition, nested (a
+      redefinition of a point-owning usage) or subsetting another configuration are judged; a literal on a point is an
+      invalid selection; an alias in a variation is reported; `subset-type-conformance` no longer flags a type more
+      general than the subsetted one (a redefinition subsetting a variant).
+- [x] **`first start then x;` / `then done;` in a plain action** (§7.17.2: every action inherits `start` and `done`
+      from `Actions::Action`) bind to a nameless initial / done node of the action (`attrs.actionEnd`); the interpreter
+      runs start → x → done, and Save writes the words back without the node. Test: fv-coverage-audit 'actions: …'.
+- [x] **The last settings with meaning and no reader (2026-12-21):** `action a; then action b;` created no
+      succession (a and b ran as independent); the prefix is now the Succession from the action member before it
+      (`thenPrefix`, written back as the prefix). A send/perform `to` target, an import filter, a `first` prefix and
+      a `then` with nothing before it draw `setting-not-read` (info). Dependency client/supplier lists are rebuilt
+      into the endpoints and need no fence; the rest of the unread keys record spelling only.
+- [x] **Settings with no reader, enumerated from the mapper source (2026-12-21):** every attrs key map-to-model.ts
+      can write, plus every prefix-keyword flag, was checked for a reader outside the text and UI layers. Spelling-only
+      keys aside, two silent wrong results were found and fixed: `if c { p } else { q }` merged its branches at load
+      (Save wrote `if c { p q } else { }`; the interpreter ran both) — the else members are now tagged
+      `ifBranch: 'else'`, saved in their branch and run only when c is false; and the action interpreter read a
+      `for x in coll` as having no bounds (0 iterations), `loop { … } until c;` as two loops (the second spinning to the
+      budget), `until c` as `while c`. Now: `for … in` iterates the evaluated sequence, `until` stops once c holds, and
+      a form it cannot run (no condition, a condition or collection that does not evaluate, the step budget reached)
+      is listed in the trace's `unread` with `complete: false`.
+- [x] **The round trip runs on every checked model (2026-12-21):** `npm run check` (sysml-check) now saves each
+      model with no error and no `…-unread` finding, loads the saved text and compares
+      (src/text/save-roundtrip.ts); a difference is `import/save-roundtrip-loss` (warning). `checkText` takes
+      `roundTrip: true` for the same; it is off in the API by default because it costs a second load.
+- [x] **Read-and-discarded text, checked (2026-12-21):** `scripts/check-save-roundtrip.ts` loads each file, saves the
+      user model, loads the saved text and compares the two models element by element (spelling-only attributes
+      normalised). Over the corpus, the probes and the audit files: 415 compared, 68 skipped as already loud (an
+      error or an unread finding), 0 with a loss. A property read and then thrown away would leave no element and
+      show here.
+- [x] **No silent drop, by construction (2026-12-21):** the loader now tracks every property the parser sets
+      (src/text/langium/read-tracking.ts) and, on a clean parse, says each one the mapping never read
+      (`mapper/parsed-detail-unread`, warning, quoting the text). Expression subtrees are carried as source text and
+      exempt; a statement already refused with an error, and its members, are not reported twice. The enumeration
+      that led here: all 267 (AST type, property) pairs from generated/ast.ts, exercised by the corpus and two
+      grammar-forms files. Still warned (fenced, not read): `public`/`private` on connection, binding, allocation,
+      satisfy and relationship statements; `locale` on doc; `#M` prefix metadata on a dependency; `via` on a flow;
+      a dotted `perform a.b` chain; `:>` on a control node.
+- [x] **Grammar sweep (2026-12-21):** every AST property the parser set across the corpus, every probe and a
+      grammar-forms file (one statement per alternative) was tracked for a read by the mapper. Silent drops found and
+      closed: a succession's name (now kept and saved), and end multiplicities on successions, bindings and flows, `:>`
+      on flow ends and `all` on a succession, now `mapper/end-detail-unread` (warning). Expression subtrees are read
+      as their source text; the send effect is `mapper/state-form-unread` (error). Harness kept out of the repo.
+- [x] **Inventory pass over the stored attributes (2026-12-21):** every `attrs` key the mapper writes in the corpus
+      and the probes was checked for a reader. `constant`/`readonly` under an assignment is now decided
+      (`assignment-to-constant`, §8.3.17.5); `portion`, `derived`, `var`, `event`, `member`, `all` draw
+      `modifier-not-read` (info); `all` was silently dropped on load and Save, and is now kept.
+
+
+### Semantic review of the loader against the spec (2026-12-21)
+
+Four reviewers probed each area's reading against the spec text (probes in the session scratchpad). Each finding was a
+clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-12-21) …'.
+
+- [x] **State machines.** An accept inside an entry/do action body, effectful members ordered by successions inside an
+      entry/do/exit action, one item accepted through two ports, and a trigger on a supertype of another trigger's item
+      now refuse the walk with the reason (`machineStructureRefusal`). Two near-equal non-integer reals are no longer
+      compared by IEEE doubles: the comparison is undetermined (§9.8.9.1).
+- [x] **Interfaces, conjugation.** `~` on a keywordless end (`end a : ~P;`) conjugates its features; a port nested in a
+      conjugated port keeps its own type (§7.12.3, §8.4.8.1) — `effectiveDirection`, `chainConjugation`.
+- [x] **Variability.** Selections inherited from a general configuration or selecting definition; re-redefinitions
+      followed to the point; a nested configuration selects in its own context; a qualifier must name the point's own
+      variation definition. Refused with a reason: `:>> p [1]` with no variant, a variation that redefines an inherited
+      usage, an enum-typed point read by a constraint, a variant whose type carries a point or a re-typed port.
+- [x] **Block diagrams, names.** A bare name reaches the library package the writer imported before the first-wins
+      library index; a membership import of an alias exposes the alias name.
+- [x] **Block diagrams F2.** `:>`, `::>`, chains and qualified names bind the feature that redefines the inherited one
+      (`currentFeature`, asked by the specialization binder and by Save); a member the scope declares itself stands. A chain
+      through a re-typed feature reaches the new type. An unnamed target is saved by its effective name (`effectiveRef`).
+- [x] **Block diagrams F3.** A keywordless enumerated value is an EnumerationUsage, defined by its enumeration by rule
+      (`isEnumeratedValue`, `variantGeneral`), and is not passed on as a feature.
+- [x] **Block diagrams F4.** `:>> w` under two generals that both own a `w`: `inherited-name-conflict` names the one left.
+- [x] **Interfaces.** Ends given in a connection's body connect (`bindBodyEnds`, `attrs.bodyEnds` keeps the form for Save);
+      `of x : T` is one payload; a message's ends are not compared with its payload unless they are items.
+- [x] **Actions.** `action NAME accept|assign|send …` is one action (`namedStatement`); the word of an unnamed one is a
+      label no name resolves to (`isStatementLabel`).
+
+### Found by comparing with OpenSysML v0.14.0 (2026-12-22), confirmed against the spec text
+
+- [x] **A fixed variant re-selected.** §7.13.1: a value written `=` "cannot be overridden in a redefinition of the usage".
+      `part c2 :> c1 { part :>> engine = engine::e6; }` over c1's `= engine::e4` is an invalid configuration now, not HOLDS
+      (plain values already were a `constraint-violation`).
+- [x] **An import with no visibility** (§7.5.3) is still read as private, and `import-visibility` (info) says so.
+- [x] **`nonunique` over a unique feature:** `nonunique-over-unique` (warning; KerML validateSubsettingUniquenessConformance,
+      cited from OpenSysML, the KerML text not at hand).
+- [x] **A library name used without an import:** `library-name-not-imported` (info) lists what each was read as. The index no
+      longer answers a part's type with a unit: `part a : A` was the ampere, and `part engine : B` the byte (a pinned leniency).
+- [x] **An attribute typed by nothing loaded** (`attribute r : Gone;`) was silent by a pinned decision; `value-type-not-found`
+      (info) says it. The file still loads clean of errors.
+
+- [x] **A trigger naming nothing:** `trigger-not-declared` (info; §7.17.8: a single name is the type of what is accepted).
+- [x] **An end or a subsetting of a feature of a definition nothing around is:** `feature-not-accessible` (info: it is read
+      as one feature every such thing shares, the form `refine` is written with).
+- [x] **A value reading an unknown name:** `value-name-unresolved` (warning), in every form of
+      expression: calls, lists and bodies too (`headNamesOf`).
+- [x] **`transition a -> b;`**, this tool's notation: `mapper/transition-arrow` (info, once a file; Save writes the standard
+      form). `nonunique` over an implicit library general (`part p : T[2..*] nonunique`) and a multiplicity after the type are
+      legal by the spec's own notation tables: OpenSysML's errors there are not followed.
+- [x] **Notation beyond the grammar:** `done finished;` and an `entry` nothing ends (`mapper/notation-beyond-grammar`), an end
+      through a usage by `::` (`mapper/usage-path-spelling`), `send Go;` of a definition (`send-payload-is-type`). Infos.
+- [x] **A re-selected fixed variant** is said by `sysml-check` too (a `constraint-violation` info naming the binding).
+- [ ] **In requirements, still unsaid:** `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
+- [x] **`send new Req() via p;`**, the standard form (§7.17.7), is read in an action's body, named, and in place of an entry,
+      do or exit body, and `check-behaviour --interfaces` gives it a verdict (its tests are written in it); so is a payload
+      that is a path (`send getReading.reading`), a syntax error before. Still refused: a send as a transition's effect.
+- [x] **Every undecided case states its reason** (2026-12-22): 43 machines and 17 families over 314 files, none without one.
+- [x] **Verdicts compared with OpenSysML** (`scripts/referee-verdicts.ts`, 2026-12-22, 314 files): 22 of 22 families have the
+      same valid configurations; 83 of 88 state machines enter the same states over every event sequence of length 3, and the
+      5 others are choices it resolves by declaration order (each missing state is entered once the two transitions are
+      swapped). It entered no state Sysprose calls unreachable. Not compared: 43 machines and 17 families Sysprose does not
+      decide, 36 families without constraints, which it does not answer, and 9 machines it does not parse or run.
+- [x] **The start of a composite state** that names no initial substate was assumed without a word, so was a machine's whose
+      `entry;` leads nowhere, and `check-behaviour` never said the start its verdict rests on. The `start:` note names each,
+      in `reach` and `check-behaviour`, and the semantic profile states the reading.
+- [x] **`refine` reads the standard form** (`bind battery.v = radio.s;`, `flow from battery.v to radio.s;`). A flow between parts
+      was left out without a word and a decomposition that holds was called NOT refined; its ends are now read as a
+      binding's are (`carriedEnd`), and the power-budget example is written so, with the same report.
+- [x] **A contract satisfied by a TYPE beside wiring between its parts** gave a false "does NOT refine": inconclusive now, with
+      the reason and what to write (`typeReadComponents`). So do `fault-tree` (it called the top event open) and
+      `contracts --compose` (it called the assumption the environment's).
+- [x] **`refine` and `fault-tree` checked against an independent oracle** (`scripts/gen-refinement-oracle.py`): 300 random
+      systems, 300 of 300 the same verdict and the same number of cut sets of one and two; a selection is a test.
+- [x] **`check-behaviour` checked against an LTL model checker** (`scripts/gen-behaviour-oracle.py`): 22,500 properties decided
+      over 2,900 machines. It found a false PASS: `precedence` in `between` and `after … until` took an S before a later Q
+      as that Q's. Fixed; none wrong since. The abstentions each give a reason.
+- [x] **`--interfaces` checked against interface automata** (`scripts/gen-interface-oracle.py`): 2,089 of 2,100 pairs decided and
+      the same. It found a false INCOMPATIBLE: an accepted send that an event triggers counted as the components' own step.
+- [x] **The oracles over guards, variables, assignments and parallel regions:** 8,858 properties decided, none wrong.
+- [x] **`refine` over mixed units and nested parts** (`scripts/gen-refinement-oracle-units.py`): two false refutations. A
+      sub-contract whose `require` a gate refused was dropped and the design blamed; a part read by a longer path was not
+      always seen as the part its contract is on. Both are undecided now, with the reason; 215 systems, none wrong.
+- [x] **Units through a flow or a connection.** The copy of a part's feature that a flow names read as a plain number (a
+      binding's already took the declared unit, `declaredFacetsOf`), so every relation over it that writes a unit was refused:
+      108 of 108 systems in mixed units are decided now, 40 before.
+- [x] **A part or port the system may do without** (`part k : Mid [0..1];`) was read as present, and a design that fails
+      without it was called refined, given cut sets, and composed. `refine`, `fault-tree` and `contracts --compose` leave
+      it undecided and name the part; a counterexample stands.
+- [x] **Two dwells of one length in a composite and its substate** (`accept after 3` on both) were offered as one event the
+      substate always took: what the composite's led to was called unreachable, and its absence passed. A run repeated for
+      ever is withheld where a dwell of a state it never leaves comes due. Checked over clocks: `gen-behaviour-oracle.py … timed`.
+- [x] **The implicit `[1..1]`** (§7.6.3) was not read by `multiplicity-conformance` and `binding-conformance`: `part f : D;`
+      redefined as `[0]`, or bound to a `[3..4]`, went unremarked. `disjoint-sum-exceeds`
+      skipped it too. Forty-one rules are checked by `scripts/gen-rules-oracle.py`.
+- [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
+      shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
+- [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
+- [ ] **`allocation a allocate b to c;`** is refused with an error; `allocate b to c;` is read.
+- [x] **`//` comments and flow notes were lost on a save** (144 and 33 in the drone model). A comment is kept with the
+      declaration it stands by (`src/text/langium/line-comments.ts`); one inside a statement is said not to be.
+- [x] **An alias of a library type** (`alias Torque for ISQ::TorqueValue;`) was never bound, and what it typed was reported as
+      typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
+- [ ] **Two notations of the same OMG model** are refused with an error: `flow a.x to b.y;` without `from`, and `merge
+      continue { … }` after a `first … then … { … }`.
+- [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
+
+`scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
+verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
+agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
+typing for an entry/do/exit action (5), `p10` is a name the scope declares itself (Sysprose's reading, §7.6.2), and two
+were units taken for a part's type, closed above.

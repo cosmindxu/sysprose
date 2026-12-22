@@ -38,18 +38,18 @@
  * inherited multiplicity, or an unresolved type gives no finding.
  */
 
-import { isRelationship } from '@core/index';
+import { isRelationship, statementSubject } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { findLibraryType } from '../library/resolve';
+import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
-import { definitionEndsOf, endPairs } from '../semantics/port-conformance';
+import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, generalizationsOf } from '../semantics/inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
 import type { Diagnostic, ValidationRule } from './types';
 
@@ -169,6 +169,31 @@ function effectiveRange(model: Model, el: ElementRecord, memo: EffectiveRangeMem
   return range === null ? undefined : range;
 }
 
+/** The owned usage kinds §7.6.3 gives the implicit `[1..1]` to (the same set `effectiveMultiplicityOf` reads). */
+const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'PartUsage', 'PortUsage', 'ItemUsage']);
+
+/** Has the usage the `[1..1]` that §7.6.3 declares for one that writes none, owned by a type, subsetting and redefining nothing? */
+function implicitlyOne(model: Model, el: ElementRecord): boolean {
+  if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
+  const owner = model.get(el.ownerId);
+  if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
+  if (isKindOf(owner.eClass, 'MetadataUsage') || isKindOf(owner.eClass, 'MetadataDefinition')) return false; // a body's features are the metadata definition's (§7.27.2)
+  if (el.attrs.specializes !== undefined || el.attrs.redefines !== undefined || el.attrs.references !== undefined) return false; // one that did not resolve
+  return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
+}
+
+/**
+ * The multiplicity a usage is held to: the one it states or redefines, else the `[1..1]` it, or the usage it redefines,
+ * is implicitly declared with. A `part f : D;` redefined as `[0]`, or bound to a `[3..4]`, went unremarked without it.
+ */
+function heldRange(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): { range: Range; implicit: boolean } | undefined {
+  const range = effectiveRangeOf(model, el, new Set(), memo);
+  if (range === null) return undefined;
+  if (range !== undefined) return { range, implicit: false };
+  const one = implicitlyOne(model, el) || redefinedClosure(model, el).some((g) => g.attrs.isLibrary !== true && implicitlyOne(model, g));
+  return one ? { range: { lo: 1, hi: 1 }, implicit: true } : undefined;
+}
+
 function show(r: Range): string {
   const hi = r.hi === Infinity ? '*' : String(r.hi);
   return r.lo === r.hi ? `[${hi}]` : `[${r.lo}..${hi}]`;
@@ -201,6 +226,7 @@ export const multiplicityConformance: ValidationRule = {
   severity: 'warning',
   run(model) {
     let n = 0;
+    const memo: EffectiveRangeMemo = new Map();
     const out: Diagnostic[] = [];
     const mk = (message: string, elementId: ElementId): void => {
       out.push({ id: `multiplicity-conformance#${n++}`, ruleId: 'multiplicity-conformance', severity: 'warning', message, elementId });
@@ -222,14 +248,17 @@ export const multiplicityConformance: ValidationRule = {
       const sup = model.get(superId);
       if (!sub || !sup || sub.attrs.implicit === true) continue;
       const a = statedRange(sub);
-      const b = statedRange(sup);
-      if (!a || !b || a.lo > a.hi || b.lo > b.hi) continue;
+      const held = a && heldRange(model, sup, memo);
+      if (!a || !held) continue;
+      const b = held.range;
+      const said = `${show(b)}${held.implicit ? ', which it has by default (§7.6.3),' : ''}`;
+      if (a.lo > a.hi || b.lo > b.hi) continue;
       if (rel.eClass === 'Subsetting') {
         if (a.hi > b.hi) {
-          mk(`${featureLabel(model, sub)} ${show(a)} subsets ${qualifiedLabel(model, sup)} ${show(b)}, but its upper bound is above the subsetted feature's: a subset of the values cannot have more of them (§7.6.1).`, sub.id);
+          mk(`${featureLabel(model, sub)} ${show(a)} subsets ${qualifiedLabel(model, sup)} ${said}, but its upper bound is above the subsetted feature's: a subset of the values cannot have more of them (§7.6.1).`, sub.id);
         }
       } else if (a.hi > b.hi || a.lo < b.lo) {
-        mk(`${featureLabel(model, sub)} ${show(a)} redefines ${qualifiedLabel(model, sup)} ${show(b)} and widens its bounds: a redefinition may only narrow the multiplicity of the feature it redefines (§7.6.3).`, sub.id);
+        mk(`${featureLabel(model, sub)} ${show(a)} redefines ${qualifiedLabel(model, sup)} ${said} and widens its bounds: a redefinition may only narrow the multiplicity of the feature it redefines (§7.6.3).`, sub.id);
       }
     }
     return out;
@@ -267,6 +296,7 @@ export const bindingConformance: ValidationRule = {
   severity: 'warning',
   run(model) {
     let n = 0;
+    const memo: EffectiveRangeMemo = new Map();
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (el.attrs.isLibrary === true || el.eClass !== 'BindingConnectorAsUsage' || el.attrs.staleEnd === true) continue;
@@ -284,9 +314,16 @@ export const bindingConformance: ValidationRule = {
         mk(
           `Binding ${qualifiedLabel(model, el)} relates ${qualifiedLabel(model, a)} : ${model.get(ta)?.declaredName ?? ta} to ${qualifiedLabel(model, b)} : ${model.get(tb)?.declaredName ?? tb}, and neither type specialises the other: a binding makes its two features equivalent, so their types must be compatible (§7.13.3, §8.2.3.13).`,
         );
+      } else if (ta && tb && a.eClass === 'PortUsage' && b.eClass === 'PortUsage' && portConjugated(model, a.id) !== portConjugated(model, b.id)) {
+        // `bind q = inner.p` with `q : ~P`, `p : P`: a conjugated port definition specialises nothing (KerML disallows an
+        // ownedSpecialization on a conjugated type, §8.3.12), so ~P and P do not conform either way.
+        const [c, plain] = portConjugated(model, a.id) ? [a, b] : [b, a];
+        mk(
+          `Binding ${qualifiedLabel(model, el)} relates the conjugated port ${qualifiedLabel(model, c)} : ~${model.get(typeOf(model, c.id)!)?.declaredName ?? ''} to ${qualifiedLabel(model, plain)} : ${model.get(typeOf(model, plain.id)!)?.declaredName ?? ''}; a conjugated port definition does not specialise the original, so the two do not conform and the binding cannot make them equivalent (§7.12.3, §7.13.3). A delegating binding joins ports of the same conjugation.`,
+        );
       }
-      const ra = rangeOf(model, a);
-      const rb = rangeOf(model, b);
+      const ra = rangeOf(model, a) ?? heldRange(model, a, memo)?.range;
+      const rb = rangeOf(model, b) ?? heldRange(model, b, memo)?.range;
       if (ra && rb && ra.lo <= ra.hi && rb.lo <= rb.hi && (ra.hi < rb.lo || rb.hi < ra.lo)) {
         mk(
           `Binding ${qualifiedLabel(model, el)} relates ${qualifiedLabel(model, a)} ${show(ra)} to ${qualifiedLabel(model, b)} ${show(rb)}: the two multiplicities have no cardinality in common, so the binding cannot hold (§7.13.3).`,
@@ -361,12 +398,16 @@ export const subsetTypeConformance: ValidationRule = {
       const supType = typeOf(model, superId);
       if (subTypes.length === 0 || !supType) continue;
       if (subTypes.some((t) => conforms(model, t, supType))) continue;
+      // A type MORE general than the subsetted one (`part :>> engine :> engine::e4`, `engine : Engine`, `e4 : E4 :>
+      // Engine`) is not in conflict: the feature is typed by both, and the subsetting already narrows its values to E4
+      // (§7.6.1, "may further constrain"). Only a type disjoint from it — neither specialising the other — is.
+      if (subTypes.some((t) => conforms(model, supType, t))) continue;
       const name = (id: ElementId): string => model.get(id)?.declaredName ?? id;
       out.push({
         id: `subset-type-conformance#${n++}`,
         ruleId: 'subset-type-conformance',
         severity: 'warning',
-        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, but its type does not specialise the subsetted feature's: a subset of the values must be values of that type (§7.6.1).`,
+        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, and neither type specialises the other: a subset of the values must be values of the subsetted feature's type (§7.6.1).`,
         elementId: sub.id,
       });
     }
@@ -393,7 +434,7 @@ const CLIQUE_NODE_BUDGET = 500_000;
  * lower bounds add up inside the superset: the sum must not exceed the
  * superset's upper bound. (`wheels [4]` with `front [3]` and `rear [3]` disjoint
  * from each other would need six.) Only bounds written as literals are read; a
- * superset with no stated multiplicity gives no finding.
+ * superset that writes none is held to what it redefines, or to its implicit `[1..1]` (§7.6.3).
  *
  * Through variants (§7.6.1 variation, §8.4.2.3: exactly one variant of a variation
  * point is chosen): features that sit in different variants of one variation point are
@@ -432,6 +473,7 @@ export const disjointSumExceeds: ValidationRule = {
       }
     }
     if (disjoint.size === 0) return out;
+    const rangeMemo: EffectiveRangeMemo = new Map();
     const subsetters = new Map<ElementId, ElementId[]>();
     for (const rel of model.all()) {
       if (rel.eClass !== 'Subsetting' || rel.attrs.isLibrary === true) continue;
@@ -444,14 +486,15 @@ export const disjointSumExceeds: ValidationRule = {
     }
     for (const [supId, subs] of subsetters) {
       const sup = model.get(supId);
-      const hi = sup ? statedRange(sup) : undefined;
+      const hi = sup ? heldRange(model, sup, rangeMemo)?.range : undefined;
       if (!sup || !hi || hi.hi === Infinity || subs.length < 2) continue;
       const lowers = new Map<ElementId, number>();
       for (const s of subs) {
         const r = model.get(s) ? statedRange(model.get(s)!) : undefined;
         if (r && r.lo <= r.hi) lowers.set(s, r.lo);
       }
-      const cand = subs.filter((s) => lowers.has(s));
+      // One that may be empty takes no part: a subset too many by itself is `multiplicity-conformance`'s finding.
+      const cand = subs.filter((s) => (lowers.get(s) ?? 0) > 0);
       const guards = new Map<ElementId, ElementRecord[]>(cand.map((s) => [s, variantGuard(model, model.require(s))]));
       const supGuard = variantGuard(model, sup);
       const compat = (c: ElementId, s: ElementId): boolean => !!disjoint.get(c)?.has(s) && guardsCompatible(guards.get(c)!, guards.get(s)!) && guardsCompatible(supGuard, guards.get(s)!);
@@ -705,7 +748,10 @@ export const enumValueNotMember: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const enumId = allDeclaredTypes(model, el.id).find((t) => model.get(t)?.eClass === 'EnumerationDefinition');
+      // A redefinition with no type of its own (`attribute :>> c = Size::big`) has the redefined feature's (§7.6.3).
+      const enumId = [el, ...redefinedClosure(model, el)]
+        .map((f) => allDeclaredTypes(model, f.id).find((t) => model.get(t)?.eClass === 'EnumerationDefinition'))
+        .find((t) => t !== undefined);
       if (!enumId) continue;
       const enumDef = model.require(enumId);
       const lits = literalsOf(model, enumId);
@@ -735,7 +781,7 @@ export const enumValueNotMember: ValidationRule = {
       if (hit) {
         if (!isLiteral(model, hit)) continue;
         const owner = hit.ownerId !== null ? model.get(hit.ownerId) : undefined;
-        if (owner?.eClass === 'EnumerationDefinition' && owner.id !== enumId && !literalsOf(model, enumId).has(effectiveNameOf(model, hit) ?? '')) {
+        if (owner?.eClass === 'EnumerationDefinition' && owner.id !== enumId && !generalsOfEnum.some((g) => g.id === owner.id)) {
           mk(`${qualifiedLabel(model, hit)}, a literal of ${owner.declaredName ?? 'another enumeration'}`);
         }
         continue;
@@ -800,9 +846,6 @@ function valueCountPath(model: Model, scope: ElementRecord, node: Extract<ExprNo
   return path;
 }
 
-/** The owned usage kinds §7.6.3 gives the implicit `[1..1]` to (the same set `effectiveMultiplicityOf` reads). */
-const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'PartUsage', 'PortUsage', 'ItemUsage']);
-
 /**
  * Is this segment of a feature chain exactly ONE value per value of the feature before it? A chain that spans a
  * feature with several values (`part p : F [2]`, then `p.values`) would need every segment's count multiplied; this
@@ -812,10 +855,7 @@ const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'Part
 function oneValueSegment(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): boolean {
   const range = effectiveRange(model, el, memo);
   if (range) return range.lo === 1 && range.hi === 1;
-  if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
-  const owner = model.get(el.ownerId);
-  if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
-  return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
+  return implicitlyOne(model, el);
 }
 
 /**
@@ -990,7 +1030,10 @@ export const valueMultiplicityMismatch: ValidationRule = {
     const memo: EffectiveRangeMemo = new Map();
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
-      const range = effectiveRange(model, el, memo);
+      const held = heldRange(model, el, memo);
+      // `(1.0, 2.0, 3.0) [m]` is one vector quantity: `[` takes the numbers and the unit and gives one value.
+      if (held?.implicit === true && typeof el.attrs.unit === 'string') continue;
+      const range = held?.range;
       const vc = valueCount(model, el, memo);
       if (!range || !vc || range.lo > range.hi) continue;
       const bound = el.attrs.defaultValue !== true && el.attrs.initialValue !== true;
@@ -1006,7 +1049,7 @@ export const valueMultiplicityMismatch: ValidationRule = {
         id: `value-multiplicity-mismatch#${n++}`,
         ruleId: 'value-multiplicity-mismatch',
         severity: 'warning',
-        message: `${featureLabel(model, el)} ${declared ? `declares multiplicity ${show(range)}` : `inherits the effective multiplicity ${show(range)} from what it redefines`} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
+        message: `${featureLabel(model, el)} ${declared ? `declares multiplicity ${show(range)}` : held!.implicit ? `writes no multiplicity, so it has ${show(range)} (§7.6.3),` : `inherits the effective multiplicity ${show(range)} from what it redefines`} but its value gives ${why}: a feature value provides the values of the feature, so their number must fit its multiplicity (§7.13.4, §7.6.3).`,
         elementId: el.id,
       });
     }
@@ -1339,7 +1382,7 @@ export const connectorEndMultiplicity: ValidationRule = {
         return rel;
       };
       const ends: (End | undefined)[] = [];
-      if (el.source?.[0] && el.target?.[0]) {
+      if (el.source?.[0] && el.target?.[0] && el.attrs.bodyEnds !== true) {
         const pairs = endPairs(model, el.id);
         (['source', 'target'] as const).forEach((which) => {
           const rel = sameOwner(el[which]![0]);
@@ -1523,6 +1566,728 @@ export const timesliceSnapshotPlacement: ValidationRule = {
       if (!owner || !(isKindOf(owner.eClass, 'OccurrenceUsage') || isKindOf(owner.eClass, 'OccurrenceDefinition'))) {
         add('owner', `${label} is not owned by an occurrence usage or occurrence definition (§7.9.3).`, el);
       }
+    }
+    return out;
+  },
+};
+
+const COMPOSITE_BY_DEFAULT = new Set(['OccurrenceUsage', 'ItemUsage', 'PartUsage', 'ConnectionUsage', 'InterfaceUsage', 'ActionUsage', 'StateUsage']);
+
+/**
+ * `referential-features` — features that the spec requires to be referential (non-composite), written composite:
+ *
+ * - SysML v2 §8.3.7.2 validateAttributeDefinitionFeatures, §8.3.7.3 validateAttributeUsageFeatures: "All features of an
+ *   AttributeDefinition [AttributeUsage] must be non-composite" — an attribute has no independent identity other than
+ *   its value, so it owns no parts, items or occurrences;
+ * - §7.12.2: "All the features of a port definition or port usage, other than any nested port usages, must be
+ *   referential (non-composite)".
+ *
+ * Read: a usage of one of the structural and behavioural kinds that are composite unless written otherwise
+ * (occurrence, item, part, connection, interface, action, state), owned directly by an attribute or port definition or
+ * usage, and not written `ref`, not an `end` and not directed (§8.3 Usage: "A Usage that is directed, an end feature or has no
+ * featuringTypes must be referential"). A port usage
+ * is referential wherever its owner is not a port (validatePortUsageIsReference), and an attribute is always
+ * referential, so neither is judged; calculation, constraint and requirement usages are expressions this rule does not
+ * read. Warning.
+ */
+export const referentialFeatures: ValidationRule = {
+  id: 'referential-features',
+  description: 'A composite feature is written in an attribute or port definition or usage, whose features must be referential.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || !COMPOSITE_BY_DEFAULT.has(el.eClass)) continue;
+      if (el.attrs.isRef === true || el.attrs.isEnd === true || typeof el.attrs.direction === 'string') continue;
+      const owner = el.ownerId !== null ? model.get(el.ownerId) : undefined;
+      if (owner === undefined || owner.attrs.isLibrary === true) continue;
+      const attributeOwner = isKindOf(owner.eClass, 'AttributeDefinition') || isKindOf(owner.eClass, 'AttributeUsage');
+      const portOwner = owner.eClass === 'PortDefinition' || owner.eClass === 'PortUsage';
+      if (!attributeOwner && !portOwner) continue;
+      const clause = attributeOwner
+        ? 'all features of an attribute definition or usage must be non-composite (SysML v2 §8.3.7, validateAttributeDefinitionFeatures / validateAttributeUsageFeatures)'
+        : 'all the features of a port definition or port usage, other than nested port usages, must be referential (SysML v2 §7.12.2)';
+      out.push({
+        id: `referential-features#${out.length}`,
+        ruleId: 'referential-features',
+        severity: 'warning',
+        message: `${qualifiedLabel(model, el)} is a composite ${el.eClass} owned by ${qualifiedLabel(model, owner)}; ${clause}. Write it \`ref\`, or move it out.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/** The modifiers SysML v2 admits on a usage only (`RefPrefix` / `BasicUsagePrefix`, §8.2.2.6.2), as the mapper stores them. */
+const USAGE_ONLY_FLAGS: ReadonlyArray<[string, string]> = [
+  ['isRef', 'ref'], ['isReadonly', 'readonly'], ['isDerived', 'derived'], ['isComposite', 'composite'],
+  ['isPortion', 'portion'], ['isEnd', 'end'], ['isNonunique', 'nonunique'], ['isOrdered', 'ordered'],
+  ['isConst', 'const'], ['isConstant', 'constant'], ['isVar', 'var'],
+];
+
+/**
+ * `definition-usage-prefix` — SysML v2 §8.2.2.6.1: a definition is declared with `BasicDefinitionPrefix = isAbstract ?=
+ * 'abstract' | isVariation ?= 'variation'` and `DefinitionDeclaration = Identification SubclassificationPart?`: no
+ * direction, no `ref`/`derived`/`readonly`/`end`/… (those are `RefPrefix` and `BasicUsagePrefix`, usages only) and no
+ * multiplicity. The parser accepts them on a definition and no reader takes them, so `ref part def X;` or
+ * `part def X [2];` would load as if the word were not there. Warning.
+ */
+export const definitionUsagePrefix: ValidationRule = {
+  id: 'definition-usage-prefix',
+  description: 'A definition is written with a direction, a usage-only modifier, or a multiplicity.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !isKindOf(el.eClass, 'Definition')) continue;
+      const words = USAGE_ONLY_FLAGS.filter(([k]) => el.attrs[k] === true).map(([, w]) => `\`${w}\``);
+      if (typeof el.attrs.direction === 'string') words.unshift(`the direction \`${el.attrs.direction}\``);
+      if (typeof el.attrs.multiplicity === 'string') words.push(`the multiplicity [${el.attrs.multiplicity}]`);
+      if (words.length === 0) continue;
+      out.push({
+        id: `definition-usage-prefix#${n++}`,
+        ruleId: 'definition-usage-prefix',
+        severity: 'warning',
+        message: `Definition "${qualifiedLabel(model, el)}" is written with ${words.join(', ')}, which only a usage takes: a definition admits \`abstract\` or \`variation\` and no multiplicity (SysML v2 §8.2.2.6.1), so this is not read.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+const ENUM_LITERAL_KEYWORDS: ReadonlyArray<[string, string]> = [
+  ['isAbstract', 'abstract'], ['isVariant', 'variant'], ['isVariation', 'variation'], ...USAGE_ONLY_FLAGS,
+];
+
+/**
+ * `enumeration-members` — SysML v2 §7.8.2: "Any owned members of an enumeration definition must be enumeration usages";
+ * an enumerated value "may not include the keyword variant nor any of the other property keywords … (i.e, any direction
+ * keywords, abstract, derived, etc.)" and "may not have any explicitly declared definition other than that enumeration
+ * definition". A non-enumeration feature in the body, a keyword on a literal, or a literal typed by another definition
+ * is reported. (An enumeration definition is a variation, validateEnumerationDefinitionIsVariation.) Warning.
+ */
+export const enumerationMembers: ValidationRule = {
+  id: 'enumeration-members',
+  description: 'An enumeration definition owns a feature that is not an enumerated value, or a value with a keyword or another type.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const mk = (message: string, elementId: ElementId): void => {
+      out.push({ id: `enumeration-members#${n++}`, ruleId: 'enumeration-members', severity: 'warning', message, elementId });
+    };
+    for (const def of model.ofKind('EnumerationDefinition')) {
+      if (!isUserElement(def)) continue;
+      const dn = qualifiedLabel(model, def);
+      for (const c of model.children(def.id)) {
+        if (!isUserElement(c) || isRelationship(c.eClass) || !isKindOf(c.eClass, 'Usage')) continue;
+        const literal = c.eClass === 'EnumerationUsage' || (c.eClass === 'ReferenceUsage' && typeof c.attrs.unparsedText !== 'string');
+        if (!literal) {
+          mk(`Enumeration definition "${dn}" owns ${qualifiedLabel(model, c)}, a ${c.eClass.replace(/Usage$/, '').toLowerCase()} usage; every owned member of an enumeration definition is an enumerated value (SysML v2 §7.8.2).`, c.id);
+          continue;
+        }
+        const words = ENUM_LITERAL_KEYWORDS.filter(([k]) => c.attrs[k] === true).map(([, w]) => `\`${w}\``);
+        if (typeof c.attrs.direction === 'string') words.unshift(`\`${c.attrs.direction}\``);
+        if (words.length > 0) {
+          mk(`The enumerated value ${qualifiedLabel(model, c)} is written with ${words.join(', ')}; an enumerated value takes no direction or property keyword (SysML v2 §7.8.2).`, c.id);
+        }
+        const others = allDeclaredTypes(model, c.id).filter((t) => t !== def.id);
+        if (others.length > 0) {
+          mk(`The enumerated value ${qualifiedLabel(model, c)} is typed by ${others.map((t) => model.get(t)?.declaredName ?? t).join(', ')}; an enumerated value has no definition other than its enumeration definition ${def.declaredName ?? ''} (SysML v2 §7.8.2).`, c.id);
+        }
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `specialization-target-kind` — SysML v2 §7.6.2: a definition specialises "general definitions" (`part def D :> W`);
+ * §7.6.3: a usage subsets "usages" (`part w :> v`). A definition whose `:>` names a usage, or a usage whose `:>` names a
+ * definition, relates things of the wrong kind (a definition classifies, a usage is a feature), and no reader gives
+ * it a meaning. (A redefinition naming a definition is `redefinition-not-inherited`.) Warning.
+ */
+export const specializationTargetKind: ValidationRule = {
+  id: 'specialization-target-kind',
+  description: 'A definition specialises a usage, or a usage subsets a definition.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const r of model.all()) {
+      if (r.attrs.isLibrary === true || (r.eClass !== 'Subclassification' && r.eClass !== 'Subsetting')) continue;
+      const src = r.source?.[0] ? model.get(r.source[0]) : undefined;
+      const tgt = r.target?.[0] ? model.get(r.target[0]) : undefined;
+      if (!src || !tgt || !isUserElement(src)) continue;
+      const badDef = r.eClass === 'Subclassification' && isKindOf(src.eClass, 'Definition') && isKindOf(tgt.eClass, 'Usage');
+      const badUse = r.eClass === 'Subsetting' && isKindOf(src.eClass, 'Usage') && isKindOf(tgt.eClass, 'Definition');
+      if (!badDef && !badUse) continue;
+      out.push({
+        id: `specialization-target-kind#${n++}`,
+        ruleId: 'specialization-target-kind',
+        severity: 'warning',
+        message: badDef
+          ? `Definition "${qualifiedLabel(model, src)}" specialises ${qualifiedLabel(model, tgt)}, a usage; a definition specialises definitions (SysML v2 §7.6.2). Type a usage by it instead, or name its definition.`
+          : `Usage "${qualifiedLabel(model, src)}" subsets ${qualifiedLabel(model, tgt)}, a definition; a usage subsets usages (SysML v2 §7.6.3). Write \`: ${tgt.declaredName ?? ''}\` to type it.`,
+        elementId: src.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `inherited-name-conflict` — SysML v2 §7.6.2: "All inherited features must have names that are distinct from each other
+ * and any owned features of the specializing definition"; for usages "with the same rules for conflicting names"
+ * (§7.6.3). Two features of one name inherited from unrelated generals, or an owned feature named as an inherited one
+ * it does not redefine, give one type two features of one name. A feature redefined (by the specialising type or
+ * along the way) is not inherited, so `:>> A::x, B::x` resolves the conflict. Library features are not read. Warning.
+ */
+export const inheritedNameConflict: ValidationRule = {
+  id: 'inherited-name-conflict',
+  description: 'A type inherits two features of one name, or owns a feature named as an inherited one it does not redefine.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    // `attribute :>> w;` goes by the name it redefines, and is inherited under it.
+    const nameHeld = (f: ElementRecord): string | undefined => f.declaredName ?? effectiveNameOf(model, f);
+    const named = (f: ElementRecord): boolean =>
+      isUserElement(f) && !isRelationship(f.eClass) && isKindOf(f.eClass, 'Usage') && nameHeld(f) !== undefined;
+    for (const el of model.all()) {
+      if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.isVariation === true) continue;
+      if (!isKindOf(el.eClass, 'Definition') && !isKindOf(el.eClass, 'Usage')) continue;
+      // A metadata body (`@PropertyPattern { attribute pattern = "absence"; }`) gives the metadata definition's features
+      // their values (§7.27.2); the features it writes are those, not new ones.
+      if (el.eClass === 'MetadataUsage' || el.eClass === 'MetadataDefinition') continue;
+      const generals = generalizationsOf(model, el.id).filter((g) => g.attrs.isLibrary !== true && g.id !== el.id);
+      if (generals.length === 0) continue;
+      const own = model.children(el.id).filter((c) => isUserElement(c) && !isRelationship(c.eClass) && isKindOf(c.eClass, 'Usage'));
+      const inherited = new Map<ElementId, ElementRecord>();
+      for (const g of generals) for (const c of model.children(g.id)) if (named(c) && !isEnumeratedValue(c, g)) inherited.set(c.id, c);
+      if (inherited.size === 0) continue;
+      const redefined = new Set<ElementId>();
+      for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);
+      const live = [...inherited.values()].filter((f) => !redefined.has(f.id));
+      const byName = new Map<string, ElementRecord[]>();
+      for (const f of live) byName.set(nameHeld(f)!, [...(byName.get(nameHeld(f)!) ?? []), f]);
+      const related = (a: ElementRecord, b: ElementRecord): boolean => {
+        if (a.ownerId === null || b.ownerId === null) return false;
+        if (a.ownerId === b.ownerId) return true;
+        return generalizationsOf(model, a.ownerId).some((g) => g.id === b.ownerId) ||
+          generalizationsOf(model, b.ownerId).some((g) => g.id === a.ownerId);
+      };
+      const behavioural = ['ActionUsage', 'ActionDefinition', 'ConstraintUsage', 'ConstraintDefinition'].some((k) => isKindOf(el.eClass, k));
+      const mk = (message: string): void => {
+        out.push({ id: `inherited-name-conflict#${n++}`, ruleId: 'inherited-name-conflict', severity: 'warning', message, elementId: el.id });
+      };
+      for (const [nm, fs0] of byName) {
+        const fs = fs0.filter((f) => typeof f.attrs.requirementRole !== 'string' && !(behavioural && typeof f.attrs.direction === 'string'));
+        const clash = fs.find((a) => fs.some((b) => b.id !== a.id && !related(a, b)));
+        if (clash === undefined) continue;
+        const pair = fs.filter((b) => b.id !== clash.id && !related(clash, b));
+        mk(`"${qualifiedLabel(model, el)}" inherits two features named \`${nm}\`, ${qualifiedLabel(model, clash)} and ${pair.map((p) => qualifiedLabel(model, p)).join(', ')}; inherited features must have distinct names (SysML v2 §7.6.2). Redefine both (\`:>> ${pair.concat(clash).map((p) => qualifiedLabel(model, p)).join(', ')}\`) or rename one.`);
+      }
+      // A parameter of a behaviour or constraint (`constraint c : R { in cap = 3; }`) redefines the inherited parameter
+      // of its position implicitly (KerML §7.4.7, SysML v2 §7.17.2, §7.19.2), so a directed feature there is not new.
+      for (const f of own) {
+        // `:>> w` declares no name and goes by the one it redefines: under two generals that each own a `w` it takes
+        // the first, and the other stays inherited beside it.
+        const name = f.declaredName ?? effectiveNameOf(model, f);
+        if (name === undefined) continue;
+        if (behavioural && typeof f.attrs.direction === 'string') continue;
+        // A requirement's or case's `subject`, actors and stakeholders redefine the general's of that role (§7.20.2).
+        if (typeof f.attrs.requirementRole === 'string') continue;
+        // A connection's end redefines the end of its definition at the same position implicitly (KerML
+        // checkFeatureEndRedefinition, SysML v2 §7.13.2), so `end hub ::> x;` under that end's name is not new.
+        if (f.attrs.isEnd === true && f.declaredName !== undefined) {
+          const at = own.filter((c) => c.attrs.isEnd === true).findIndex((c) => c.id === f.id);
+          const end = definitionEndsOf(model, el.id)[at];
+          if (end !== undefined && (end.declaredName ?? effectiveNameOf(model, end)) === f.declaredName) continue;
+        }
+        const hit = byName.get(name)?.find((i) => !redefinedClosure(model, f).some((r) => r.id === i.id));
+        if (hit === undefined) continue;
+        if (f.declaredName === undefined) {
+          const taken = redefinedClosure(model, f).find((r) => r.declaredName === name);
+          mk(`"${qualifiedLabel(model, el)}" redefines ${taken ? qualifiedLabel(model, taken) : `\`${name}\``} and still inherits ${qualifiedLabel(model, hit)} of the same name; \`:>> ${name}\` redefines one feature, so name both (\`:>> ${taken ? qualifiedLabel(model, taken) : name}, ${qualifiedLabel(model, hit)}\`) (SysML v2 §7.6.2).`);
+          continue;
+        }
+        mk(`"${qualifiedLabel(model, el)}" owns ${qualifiedLabel(model, f)} and inherits ${qualifiedLabel(model, hit)} of the same name without redefining it; an owned feature's name must differ from the inherited ones (SysML v2 §7.6.2). Write \`:>> ${f.declaredName}\` to redefine it, or rename it.`);
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `assignment-to-constant` — SysML v2 §8.3.17.5 validateAssignmentActionUsage: "The featureTarget of the referent of an
+ * AssignmentActionUsage must be able to have time-varying values", and a `constant` (or `readonly`) feature "must have
+ * the same values on every snapshot" (§8.3.6, isConstant). `entry assign x := 5;`, `assign x := 1;` in an action, or a
+ * transition's `do assign x := 2` over such an `x` asserts a change the declaration forbids; the walk and the
+ * interpreter would otherwise take the new value. The target is resolved from the assignment's own scope outward.
+ * Warning.
+ */
+export const assignmentToConstant: ValidationRule = {
+  id: 'assignment-to-constant',
+  description: 'An assignment changes a feature declared constant or readonly.',
+  severity: 'warning',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const constant = (f: ElementRecord | undefined): boolean =>
+      f !== undefined && (f.attrs.isReadonly === true || f.attrs.isConstant === true || f.attrs.isConst === true);
+    const report = (where: ElementRecord, target: ElementRecord, how: string): void => {
+      const word = target.attrs.isReadonly === true ? 'readonly' : 'constant';
+      out.push({
+        id: `assignment-to-constant#${n++}`,
+        ruleId: 'assignment-to-constant',
+        severity: 'warning',
+        message: `${how} assigns ${qualifiedLabel(model, target)}, which is declared \`${word}\`: an assignment's target must be able to vary over time, and a ${word} feature has the same value on every snapshot (SysML v2 §8.3.17.5 validateAssignmentActionUsage).`,
+        elementId: where.id,
+      });
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      const assigned = el.eClass === 'AssignmentActionUsage' ? statementSubject(el) : undefined;
+      if (assigned !== undefined) {
+        const t = resolveFullName(model, assigned, el.ownerId, { exclude: el.id });
+        if (constant(t)) report(el, t!, `The assignment \`${assigned} := …\``);
+      } else if (el.eClass === 'TransitionUsage' && typeof el.attrs.effect === 'string') {
+        const m = /^\s*([A-Za-z_]\w*)\s*=(?!=)/.exec(el.attrs.effect);
+        if (m === null) continue;
+        const t = resolveFullName(model, m[1]!, el.ownerId, { exclude: el.id });
+        if (constant(t)) report(el, t!, `The effect \`do assign ${m[1]} := …\` of transition ${el.declaredName ?? qualifiedLabel(model, el)}`);
+      }
+    }
+    return out;
+  },
+};
+
+/** Modifiers the parser keeps and Save writes back, and no check or analysis reads — each said, never dropped. */
+const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
+  ['isPortion', 'portion', 'a portion of an occurrence (§7.9.2)'],
+  ['isDerived', 'derived', 'a feature whose values are computed from others (§7.6.1)'],
+  ['isVar', 'var', 'a variable feature (KerML §7.3.4)'],
+  ['isEvent', 'event', 'an event occurrence (§7.9.4)'],
+  ['isMember', 'member', 'a member that is not a feature of its owner (§7.5)'],
+  ['isSufficient', 'all', 'a sufficient type, classifying every instance with its features (KerML §7.3.2)'],
+];
+
+/**
+ * `modifier-not-read` — a usage written with a modifier the tool accepts and keeps but does not read in any check:
+ * `portion`, `derived`, `var`, `event`, `member`, `all`. No verdict depends on it, so a reader is told rather than
+ * left to assume the checks took it into account. (A definition with a usage-only modifier is
+ * `definition-usage-prefix`'s.) Info.
+ */
+export const modifierNotRead: ValidationRule = {
+  id: 'modifier-not-read',
+  description: 'A usage carries a modifier (portion, derived, var, event, member, all) that no check reads.',
+  severity: 'info',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || isRelationship(el.eClass)) continue;
+      const isDef = isKindOf(el.eClass, 'Definition');
+      for (const [k, w, what] of UNREAD_MODIFIERS) {
+        if (el.attrs[k] !== true || (isDef && k !== 'isSufficient')) continue;
+        out.push({
+          id: `modifier-not-read#${n++}`,
+          ruleId: 'modifier-not-read',
+          severity: 'info',
+          message: `${qualifiedLabel(model, el)} is written \`${w}\` (${what}); the keyword is kept and saved, and no check or analysis reads it, so no verdict takes it into account.`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `setting-not-read` — text the loader keeps and Save writes back but no check or analysis reads (the setting
+ * inventory of 2026-12-21): the `to` target of a `send` or `perform` action (§7.17.7), the `to` of a `send … to`
+ * usage, an import's filter conditions (§7.5.4, `import P::*[@M];` — names are resolved as if unfiltered), and a
+ * `first`/`then` prefix that stands for no succession (a `first` prefix, or a `then` with no action member before
+ * it, or in a state body). Info, so that no verdict is read as having taken it into account.
+ */
+export const settingNotRead: ValidationRule = {
+  id: 'setting-not-read',
+  description: 'A kept setting (send/perform target, import filter, a first/then prefix with no succession) that no check reads.',
+  severity: 'info',
+  run(model) {
+    let n = 0;
+    const out: Diagnostic[] = [];
+    const say = (el: ElementRecord, what: string): void => {
+      out.push({
+        id: `setting-not-read#${n++}`,
+        ruleId: 'setting-not-read',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)}: ${what} is kept and saved, and no check or analysis reads it, so no verdict takes it into account.`,
+        elementId: el.id,
+      });
+    };
+    const thenTargets = new Set<string>();
+    for (const el of model.all()) if (el.attrs.thenPrefix === true) for (const t of el.target ?? []) thenTargets.add(t);
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      if (typeof el.attrs.actionTarget === 'string') say(el, `the \`to ${el.attrs.actionTarget}\` target`);
+      if (typeof el.attrs.sendTarget === 'string') say(el, `the \`to ${el.attrs.sendTarget}\` target`);
+      if (typeof el.attrs.payloadNew === 'string') say(el, `what \`new ${statementSubject(el) ?? ''}(${el.attrs.payloadNew})\` gives the item sent`);
+      if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);
+      if (el.attrs.succession === 'first') say(el, 'the `first` prefix');
+      if (el.attrs.succession === 'then' && !thenTargets.has(el.id)) say(el, 'the `then` prefix (no action member before it to follow)');
+    }
+    return out;
+  },
+};
+
+/**
+ * `library-name-not-imported` — KerML §8.2.3.5.4: a name is resolved among what its namespace declares, inherits and
+ * imports. `attribute m : Real;` with no import of `ScalarValues` names nothing there; this tool takes the element the
+ * bundled library has under the name, which another tool refuses. One finding per root, listing the names. Info.
+ */
+export const libraryNameNotImported: ValidationRule = {
+  id: 'library-name-not-imported',
+  description: 'A bare library name used where no import brings it in, found by the library index.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const byRoot = new Map<ElementId, Map<string, string>>();
+    const first = new Map<ElementId, ElementId>();
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      const names = Array.isArray(el.attrs.unimportedNames) ? el.attrs.unimportedNames.filter((x): x is string => typeof x === 'string') : [];
+      if (typeof el.attrs.type === 'string' && isUnimportedLibraryName(model, el.attrs.type, el.ownerId, el.id)) names.push(el.attrs.type.trim());
+      if (names.length === 0) continue;
+      let root = el;
+      for (let o = el.ownerId; o !== null; o = root.ownerId) {
+        const up = model.get(o);
+        if (up === undefined) break;
+        root = up;
+      }
+      if (!first.has(root.id)) first.set(root.id, el.id);
+      const found = byRoot.get(root.id) ?? new Map<string, string>();
+      for (const n of names) {
+        const lib = findLibraryType(model, n);
+        if (lib) found.set(n, model.qualifiedName(lib.id));
+      }
+      byRoot.set(root.id, found);
+    }
+    let n = 0;
+    for (const [root, names] of byRoot) {
+      if (names.size === 0) continue;
+      const list = [...names].map(([k, v]) => `\`${k}\` as ${v}`).join(', ');
+      out.push({
+        id: `library-name-not-imported#${n++}`,
+        ruleId: 'library-name-not-imported',
+        severity: 'info',
+        message: `${qualifiedLabel(model, model.get(root)!)} uses library names no import brings into scope, read by the library's own index: ${list}. Another tool may refuse them (KerML §8.2.3.5.4).`,
+        elementId: first.get(root)!,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `import-visibility` — SysML v2 §7.5.3: "The visibility of an import is always shown explicitly by placing the keyword
+ * private, protected, or public before the import declaration" (BNF `Import = visibility = VisibilityIndicator 'import'
+ * …`). An import without one is read as `private`, the default of the abstract syntax. Info.
+ */
+export const importVisibility: ValidationRule = {
+  id: 'import-visibility',
+  description: 'An import written without private, protected or public.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || (el.eClass !== 'NamespaceImport' && el.eClass !== 'MembershipImport')) continue;
+      if (typeof el.attrs.visibility === 'string' || typeof el.attrs.importedName !== 'string') continue;
+      out.push({
+        id: `import-visibility#${out.length}`,
+        ruleId: 'import-visibility',
+        severity: 'info',
+        message: `\`import ${el.attrs.importedName};\` states no visibility, which SysML v2 §7.5.3 requires; it is read as \`private import ${el.attrs.importedName};\`.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `nonunique-over-unique` — KerML validateSubsettingUniquenessConformance: a feature that subsets or redefines a unique
+ * one is unique, its values being among the other's, which admit no repetition (SysML v2 §7.6.3: a usage is unique
+ * unless written `nonunique`). Only an explicit general of the model is judged. Warning.
+ */
+export const nonuniqueOverUnique: ValidationRule = {
+  id: 'nonunique-over-unique',
+  description: 'A nonunique feature subsets or redefines a unique one.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const nonunique = (f: ElementRecord): boolean =>
+      f.attrs.isNonunique === true || (Array.isArray(f.attrs.modifiers) && f.attrs.modifiers.includes('nonunique'));
+    // A feature that states nothing inherits what it redefines states.
+    const isNonunique = (f: ElementRecord): boolean => nonunique(f) || redefinedClosure(model, f).some(nonunique);
+    for (const rel of model.all()) {
+      if (!isUserElement(rel) || (rel.eClass !== 'Subsetting' && rel.eClass !== 'Redefinition' && rel.eClass !== 'ReferenceSubsetting')) continue;
+      const sub = model.get(rel.source?.[0] ?? '');
+      const sup = model.get(rel.target?.[0] ?? '');
+      if (!sub || !sup || !isUserElement(sup) || sub.attrs.implicit === true || !nonunique(sub) || isNonunique(sup)) continue;
+      out.push({
+        id: `nonunique-over-unique#${out.length}`,
+        ruleId: 'nonunique-over-unique',
+        severity: 'warning',
+        message: `${qualifiedLabel(model, sub)} is \`nonunique\` and ${rel.eClass === 'Redefinition' ? 'redefines' : 'subsets'} ${qualifiedLabel(model, sup)}, which is unique: its values are among the other's, which admit no repetition (KerML validateSubsettingUniquenessConformance).`,
+        elementId: sub.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `value-type-not-found` — an attribute typed by a name nothing loaded has (`attribute r : Gone;`). The name is kept as
+ * text and the file loads, since a value type may live in a package not given to the tool; but no check reads the type,
+ * so it is said. A part, port or item typed so is an error (`unresolved-type-ref`), and a name an import withholds is
+ * `mapper/import-visibility`. Asked only with the library loaded. Info.
+ */
+export const valueTypeNotFound: ValidationRule = {
+  id: 'value-type-not-found',
+  description: 'An attribute is typed by a name nothing loaded has.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    for (const el of model.all()) {
+      if (!isUserElement(el) || (el.eClass !== 'AttributeUsage' && el.eClass !== 'AttributeDefinition') || typeof el.attrs.type !== 'string') continue;
+      const type = el.attrs.type.trim();
+      if (type === '' || model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping')) continue;
+      if (resolveDeclaredTypeName(model, type, el.ownerId, el.id)) continue;
+      if (resolveFullName(model, type, el.ownerId, { exclude: el.id, allowNonPublicImports: true })) continue;
+      out.push({
+        id: `value-type-not-found#${out.length}`,
+        ruleId: 'value-type-not-found',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} is typed by \`${type}\`, which names nothing loaded: the name is kept as text and no check reads the attribute's type.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `trigger-not-declared` — SysML v2 §7.17.8: an accept written with a single name (`accept Go then b;`) names the
+ * DEFINITION of what it accepts, not an event. A name nothing loaded has leaves the payload without a type; the walks
+ * still take it as an event of that name, so it is said. A typed payload (`accept x : T`) is judged by
+ * `accept-payload-unresolved`. Info.
+ */
+export const triggerNotDeclared: ValidationRule = {
+  id: 'trigger-not-declared',
+  description: 'An accept names a type nothing loaded has.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      let name: unknown;
+      if (el.eClass === 'TransitionUsage') name = typeof el.attrs.payloadName === 'string' ? undefined : el.attrs.trigger;
+      else if (el.eClass === 'AcceptActionUsage' && el.attrs.actionKind === 'accept') {
+        name = model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') || typeof el.attrs.typeRef === 'string' ? undefined : statementSubject(el);
+      }
+      const sent = el.eClass === 'SendActionUsage' && el.attrs.actionKind === 'send' ? statementSubject(el) : undefined;
+      if (sent !== undefined) {
+        if (resolveFullName(model, sent, el.ownerId, { exclude: el.id }) !== undefined || findLibraryType(model, sent) !== undefined) continue;
+        out.push({
+          id: `trigger-not-declared#${out.length}`,
+          ruleId: 'trigger-not-declared',
+          severity: 'info',
+          message: `${qualifiedLabel(model, el)} sends \`${sent}\`, which names nothing loaded (SysML v2 §7.17.7): what is sent has no type a receiver could accept.`,
+          elementId: el.id,
+        });
+        continue;
+      }
+      if (typeof name !== 'string' || !/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(name.trim())) continue;
+      if (resolveFullName(model, name.trim(), el.id) !== undefined || findLibraryType(model, name.trim()) !== undefined) continue;
+      out.push({
+        id: `trigger-not-declared#${out.length}`,
+        ruleId: 'trigger-not-declared',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} accepts \`${name.trim()}\`, which names nothing loaded: an accept's single name is the type of what it accepts (SysML v2 §7.17.8). The walks take it as an event of that name.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/** Words of the expression notation that name nothing (KerML §8.2.5.8). */
+const EXPRESSION_WORDS = new Set([
+  'if', 'else', 'and', 'or', 'xor', 'not', 'implies', 'true', 'false', 'null', 'new', 'all', 'istype', 'hastype', 'as', 'meta', 'in', 'out',
+  'inout', 'return', 'about', 'default', 'ref', 'attribute', 'private', 'doc',
+]);
+
+/**
+ * The first name of every path an expression's text reads: `a` of `a.b`, `Q::x` whole, the arguments and the function of
+ * `min(a, b)`, the items of a list, what stands in an `->op(…)` or a body `{in x; x + a}` (whose own `x` is left out).
+ * Read off the text, as the expression reader takes only a part of the notation. Left out: strings, what `[…]` holds (a
+ * unit or an index), a later step (after `.`, `->`), and the name of a named argument (`f(x = 1)`).
+ */
+export function headNamesOf(text: string): string[] {
+  const t = text.replace(/"(?:[^"\\]|\\.)*"/g, ' 0 ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+  const name = "(?:[A-Za-z_]\\w*|'(?:[^'\\\\]|\\\\.)+')";
+  const locals = new Set<string>();
+  if (t.includes('{')) for (const m of t.matchAll(new RegExp(`\\b(?:in|out|inout|attribute|ref|private)\\s+(${name})`, 'g'))) locals.add(m[1]!);
+  const out: string[] = [];
+  let bracket = 0;
+  let last = 0;
+  for (const m of t.matchAll(new RegExp(`${name}(?:\\s*::\\s*${name})*`, 'g'))) {
+    for (const ch of t.slice(last, m.index)) bracket += ch === '[' ? 1 : ch === ']' ? -1 : 0;
+    const before = t.slice(0, m.index).trimEnd();
+    const after = t.slice(m.index + m[0].length).trimStart();
+    last = m.index + m[0].length;
+    if (bracket > 0 || EXPRESSION_WORDS.has(m[0]) || locals.has(m[0])) continue;
+    if (/\d$/.test(t.slice(0, m.index))) continue; // the exponent of `1e3`
+    if ((before.endsWith('.') && !/\d\.$/.test(before)) || before.endsWith('->') || before.endsWith('::')) continue;
+    if (/^=(?!=)/.test(after) && /[(,]$/.test(before)) continue;
+    out.push(m[0].replace(/\s+/g, ''));
+  }
+  return out;
+}
+
+/**
+ * `value-name-unresolved` — a feature value reads a name nothing in scope or in the library has (`attribute e : Real =
+ * nosuch + 1;`). KerML §8.2.3.5: a feature reference in an expression is resolved in the feature's scope. Only the first
+ * step of each path is judged (a later one is `unresolved-value-chain`'s), and nothing where a supertype is unresolved,
+ * which could have declared the name. Warning.
+ */
+export const valueNameUnresolved: ValidationRule = {
+  id: 'value-name-unresolved',
+  description: 'A feature value reads a name that resolves to nothing.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    const holed = (id: ElementId | null): boolean => {
+      for (let cur = id; cur !== null; cur = model.get(cur)?.ownerId ?? null) {
+        const e = model.get(cur);
+        if (e === undefined) return false;
+        for (const x of [e, ...generalizationsOf(model, e.id)]) {
+          if (x.attrs.isLibrary !== true && (x.attrs.typeRef !== undefined || x.attrs.specializes !== undefined || x.attrs.redefines !== undefined || x.attrs.references !== undefined)) return true;
+        }
+        for (const c of model.children(cur)) {
+          if ((c.eClass === 'NamespaceImport' || c.eClass === 'MembershipImport') && (c.target ?? []).length === 0) return true;
+        }
+      }
+      return false;
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !isKindOf(el.eClass, 'Usage') || typeof el.attrs.value !== 'string') continue;
+      for (const head of new Set(headNamesOf(el.attrs.value))) {
+        const plain = head.replace(/'/g, '');
+        if (plain === '' || resolveFullName(model, head, el.id) !== undefined || findLibraryType(model, plain) !== undefined) continue;
+        if (head.includes('::')) {
+          // `engine::e4` where `engine` is redefined here with variants of its own; a word an enumeration lacks is
+          // `enum-value-not-member`'s.
+          if (resolveQualifiedNameFull(model, plain) !== undefined || resolveFullName(model, head, el.ownerId, { current: true }) !== undefined) continue;
+          if (resolveFullName(model, head.slice(0, head.lastIndexOf('::')), el.id)?.eClass === 'EnumerationDefinition') continue;
+        }
+        if (holed(el.id)) continue;
+        out.push({
+          id: `value-name-unresolved#${out.length}`,
+          ruleId: 'value-name-unresolved',
+          severity: 'warning',
+          message: `The value \`${el.attrs.value}\` of ${qualifiedLabel(model, el)} reads \`${head}\`, which names nothing in scope, so the value is not determined.`,
+          elementId: el.id,
+        });
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `feature-not-accessible` — a connector end or a subsetting names a feature of a definition its own context is not: the
+ * `a` of `connect V::a to b;` or `part c :> V::a;` written where nothing is a `V`. A feature has values only in the things
+ * its owner types, so the path has to say which `V` (`v.a`) (KerML validateConnectorTypeFeaturing,
+ * validateSubsettingFeaturingTypes). Judged only for a feature a definition owns, named without a chain; a variant or an
+ * enumerated value is named by its definition legally (§7.6.7, §7.8), and a reference subsetting (`exhibit
+ * VehicleStates::operating`, §7.18.4) is not read here. Info: this tool reads the feature as one quantity that every `V`
+ * shares.
+ */
+export const featureNotAccessible: ValidationRule = {
+  id: 'feature-not-accessible',
+  description: 'A connector end or subsetting names a feature of a definition its context is not.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const withheld = (featureId: ElementId | undefined, from: ElementId | null): ElementRecord | undefined => {
+      const f = featureId === undefined ? undefined : model.get(featureId);
+      if (!f || !isUserElement(f) || f.attrs.implicit === true || f.attrs.isVariant === true || !isKindOf(f.eClass, 'Usage')) return undefined;
+      const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+      if (!owner || !isKindOf(owner.eClass, 'Definition') || isEnumeratedValue(f, owner)) return undefined;
+      for (let cur = from; cur !== null; cur = model.get(cur)?.ownerId ?? null) {
+        if (cur === owner.id || generalizationsOf(model, cur).some((g) => g.id === owner.id)) return undefined;
+      }
+      return f;
+    };
+    const say = (el: ElementRecord, where: string, f: ElementRecord): void => {
+      const owner = model.get(f.ownerId!)!;
+      out.push({
+        id: `feature-not-accessible#${out.length}`,
+        ruleId: 'feature-not-accessible',
+        severity: 'info',
+        message: `${where} ${effectiveQualifiedName(model, f.id)}, a feature of the definition ${owner.declaredName ?? qualifiedLabel(model, owner)}, where nothing is one; it is read as one feature every ${owner.declaredName ?? 'such thing'} shares. SysML names it through a usage (\`x.${effectiveNameOf(model, f) ?? 'f'}\`) (KerML validateConnectorTypeFeaturing, validateSubsettingFeaturingTypes).`,
+        elementId: el.id,
+      });
+    };
+    for (const el of model.all()) {
+      if (!isUserElement(el) || el.attrs.implicit === true) continue;
+      if (['ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage'].includes(el.eClass)) {
+        for (const [id, chain] of [[el.source?.[0], el.attrs.sourceChain], [el.target?.[0], el.attrs.targetChain]] as const) {
+          const f = chain === undefined ? withheld(id, el.ownerId) : undefined;
+          if (f) say(el, `${qualifiedLabel(model, el)} connects`, f);
+        }
+      } else if (el.eClass === 'Subsetting' && el.attrs.chain === undefined) {
+        const src = model.get(el.source?.[0] ?? '');
+        const f = src && isUserElement(src) ? withheld(el.target?.[0], src.ownerId) : undefined;
+        if (f) say(src!, `${qualifiedLabel(model, src!)} subsets`, f);
+      }
+    }
+    return out;
+  },
+};
+
+/**
+ * `send-payload-is-type` — SysML v2 §7.17.7: the payload of a send action is an EXPRESSION whose result is sent.
+ * `send Go via p;` where `Go` is a definition names a type, not a value (`send new Go() via p;` makes one). The walks
+ * and the interface checks read both alike, as sending some `Go`, and the first is said. Info.
+ */
+export const sendPayloadIsType: ValidationRule = {
+  id: 'send-payload-is-type',
+  description: 'A send names a definition where the payload is a value.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || el.eClass !== 'SendActionUsage' || el.attrs.actionKind !== 'send' || el.attrs.payloadNew !== undefined) continue;
+      const name = statementSubject(el);
+      const t = name === undefined ? undefined : resolveFullName(model, name, el.ownerId, { exclude: el.id });
+      if (!t || !isKindOf(t.eClass, 'Definition')) continue;
+      out.push({
+        id: `send-payload-is-type#${out.length}`,
+        ruleId: 'send-payload-is-type',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} sends \`${name}\`, a definition, where SysML v2 §7.17.7 takes an expression that gives a value; it is read as sending some ${name}.`,
+        elementId: el.id,
+      });
     }
     return out;
   },

@@ -5941,8 +5941,8 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
       },
       {
         name: 'the usable-energy fraction',
-        from: 'usableEnergyFraction : Real = 0.8',
-        to: 'usableEnergyFraction : Real = 0.75',
+        from: 'usableEnergyFraction : ScalarValues::Real = 0.8',
+        to: 'usableEnergyFraction : ScalarValues::Real = 0.75',
         expect: { EnduranceRequirement: 'wc.a..', MassRequirement: 'w..a..' },
       },
       {
@@ -6294,7 +6294,7 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
   withZ3('a name two axioms share is compared as a multiset, not through a map', async () => {
     const { text: base } = await recorded('examples/uav-power-budget.sysml');
     const BIND =
-      'bind UAVPowerBudget::BatteryPack::outputVoltage = UAVPowerBudget::PropulsionUnit::supplyVoltage;';
+      'bind battery.outputVoltage = propulsion.supplyVoltage;';
     expect(base.includes(BIND), 'the anchor is not in the attached file').toBe(true);
 
     // The duplicate is a fact about the recorded scope, and the case is

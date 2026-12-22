@@ -1669,7 +1669,7 @@ describe('a property in the file, and a run with nothing to decide', () => {
 
   it('reads a `@PropertyPattern` carrier, and round-trips it idempotently from the second save', async () => {
     const first = await loadModelText(SRC, { fileName: 'p.sysml', library: 'none' });
-    expect(first.report.diagnostics).toEqual([]);
+    expect(first.report.diagnostics.map((d) => d.code)).toEqual(['mapper/transition-arrow']);
     const machines = stateMachinesIn(first.model!);
     expect(machines.map((m) => m.declaredName)).toEqual(['FlightModes']);
     expect(propertiesOf(first.model!, machines[0].id)).toEqual([
@@ -1713,7 +1713,7 @@ describe('a property in the file, and a run with nothing to decide', () => {
       'attribute p = "state manual";\n            attribute q = "state failsafe";',
     );
     const loaded = await loadModelText(src, { fileName: 'p.sysml', library: 'none' });
-    expect(loaded.report.diagnostics).toEqual([]);
+    expect(loaded.report.diagnostics.map((d) => d.code)).toEqual(['mapper/transition-arrow']);
     const machineId = stateMachinesIn(loaded.model!)[0].id;
     expect(propertiesOf(loaded.model!, machineId)[0].unknownFields).toEqual(['scpoe']);
     const r = behaviourReport(loaded.model!, { machineId });
@@ -1746,7 +1746,7 @@ describe('a property in the file, and a run with nothing to decide', () => {
       'attribute p = "state standby";\n            attribute s = "state failsafe";',
     );
     const loaded = await loadModelText(src, { fileName: 'p.sysml', library: 'none' });
-    expect(loaded.report.diagnostics).toEqual([]);
+    expect(loaded.report.diagnostics.map((d) => d.code)).toEqual(['mapper/transition-arrow']);
     const machineId = stateMachinesIn(loaded.model!)[0].id;
     const r = behaviourReport(loaded.model!, { machineId });
     expect(r.properties).toHaveLength(1);
@@ -2591,7 +2591,7 @@ describe('`cover` — a positive reachability intent gets a claim word of its ow
 }
 `;
     const first = await loadModelText(SRC, { fileName: 'c.sysml', library: 'none' });
-    expect(first.report.diagnostics).toEqual([]);
+    expect(first.report.diagnostics.map((d) => d.code)).toEqual(['mapper/transition-arrow']);
     const machineId = stateMachinesIn(first.model!)[0].id;
     expect(propertiesOf(first.model!, machineId)[0]).toMatchObject({ pattern: 'cover', source: 'model' });
     const rep = behaviourReport(first.model!, { machineId });

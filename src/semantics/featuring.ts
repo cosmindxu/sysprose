@@ -33,7 +33,7 @@
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { findLibraryType } from '@core/index';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- JSDoc @link target
-import { generalizationsOf, variantGeneral } from './inheritance';
+import { generalizationsOf, isEnumeratedValue, variantGeneral } from './inheritance';
 import { conforms } from './conformance';
 import { isFeatureMetaclass, isTypeMetaclass } from './metaclasses';
 
@@ -285,7 +285,7 @@ export function effectiveFeaturesWithLibrary(model: Model, id: ElementId): Eleme
   for (const f of featureChildren(model, id)) contribute(f);
   for (const general of generalizationsWithImplicit(model, id)) {
     for (const f of featureChildren(model, general.id)) {
-      if (f.attrs.isVariant === true && general.attrs.isVariation === true) continue; // a variation's variants are not passed on
+      if ((f.attrs.isVariant === true && general.attrs.isVariation === true) || isEnumeratedValue(f, general)) continue; // a variation's variants are not passed on
       contribute(f);
     }
   }

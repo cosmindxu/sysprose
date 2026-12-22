@@ -69,6 +69,7 @@ export type ReportLineKind =
   | 'counts'
   | 'not-explored'
   | 'start-note'
+  | 'send-note'
   | 'undecided'
   | 'unreachable'
   | 'dead'
@@ -203,6 +204,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
     ),
   ];
   if (m.startNote !== undefined) out.push(line('start-note', `    start: ${m.startNote}`, { elementId: id }));
+  if (m.sendNote !== undefined) out.push(line('send-note', `    sends: ${m.sendNote}`, { elementId: id }));
   for (const u of m.unsupported) {
     out.push(
       line('not-explored', `    not explored: ${u.construct} — ${u.detail}`, {
@@ -863,6 +865,7 @@ export function behaviourLines(
       '  a pass is a claim about every configuration this walk reached, under the bounds printed beside it, and about nothing outside them; a covered is a claim that ONE run this walk saw reaches the situation named, and not covered that none it saw whole does: pass, fail, vacuous, inconclusive, covered, not covered are the six words this command reaches',
     ),
     line('remit', `  ${LIVENESS_REMIT}`),
+    ...(r.startNote !== undefined ? [line('start-note', `  start: ${r.startNote}`)] : []),
     ...(r.properties.length === 0
       ? [
           line(

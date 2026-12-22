@@ -69,7 +69,7 @@
  * rather than a fallback to anything.
  */
 
-import { type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   bindingEquivalenceClasses,
   connectorEndsOf,
@@ -103,7 +103,9 @@ import {
   type Rational,
 } from './exact';
 import { type ExprNode } from './expr';
+import { redefinedClosure } from './inheritance';
 import {
+  carriedEnd,
   obligationsOf,
   reachOf,
   reachedBy,
@@ -959,7 +961,9 @@ function buildGamma(
     if (!el || !isUserModelElement(model, el)) continue;
     flowEdges.add(flow.id);
     if (flow.source === undefined || flow.target === undefined) continue;
-    const built = equalityRow(model, el, flow.target, flow.source, memo);
+    // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
+    // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
+    const built = equalityRow(model, el, carriedEnd(model, flow.target)!, carriedEnd(model, flow.source)!, memo);
     if (!built) continue;
     take(
       {
@@ -1009,7 +1013,7 @@ function buildGamma(
     // the OCRA reading, and a chain is what says so with n−1 equalities.
     let any = false;
     for (let i = 1; i < ends.length; i += 1) {
-      const built = equalityRow(model, el, ends[i], ends[i - 1], memo);
+      const built = equalityRow(model, el, carriedEnd(model, ends[i])!, carriedEnd(model, ends[i - 1])!, memo);
       if (!built) continue;
       any = true;
       take(
@@ -1458,7 +1462,11 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
       prepared.gamma,
       reachedOfScript([parent, ...premises.map((p) => p.contract)], groupGamma.rows),
     ),
-    withheld: [] as EncodedContract[],
+    // A child whose `require` lost a conjunct is asserted, and weaker than the file states it.
+    withheld: withheldIn(
+      children.filter((c) => c.hasRefusal && !c.hasRefusedAssumption),
+      reachedOfScript([parent, ...premises.map((p) => p.contract)], groupGamma.rows),
+    ),
     census,
   };
   const parentAssume: ScriptAssertion[] =
@@ -2256,7 +2264,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       outcome: 'inconclusive',
       code: REFINEMENT_UNDECIDED_CODE,
       detail:
-        (system.nf === null
+        (system.nf === null && system.refused.length === 0
           ? `the system contract states no guarantee this lane encodes, so there is no \`nf(C)\` to entail: ` +
             `a refinement question needs something to refine TO`
           : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
@@ -2267,9 +2275,14 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   }
   // A SUB-CONTRACT READ OVER ANOTHER INSTANCE than the system reads is no
   // premise about the system's ({@link misreadComponents}).
-  const misread = misreadComponents(system, components);
+  const misread = misreadComponents(model, system, components);
   if (misread.length > 0) {
     return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}. ${census}` };
+  }
+  // Nor is one stated of a TYPE a premise about the parts the wiring and the system speak of ({@link typeReadComponents}).
+  const byType = typeReadComponents(model, system, components, prepared.gamma);
+  if (byType.length > 0) {
+    return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${typeReadSentence(byType)}. ${census}` };
   }
 
   // A COMPONENT WHOSE `A` LOST A CONJUNCT IS NOT A PREMISE. Its `nf` as built
@@ -2294,8 +2307,10 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   const reached = reachedOfScript([system, ...premises.map((p) => p.contract)], groupGamma.rows);
   const guard = {
     refusedGamma: refusedGammaIn(prepared.gamma, reached),
+    // One whose `assume` lost a conjunct is no premise; one whose `require` did is a weaker one than the file states.
+    // A proof stands on either set; a counterexample may break the very clause that was dropped.
     withheld: withheldIn(
-      components.filter((c) => c.hasRefusedAssumption),
+      components.filter((c) => c.hasRefusal || c.hasRefusedAssumption),
       reached,
     ),
     census,
@@ -2312,7 +2327,9 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       detail:
         `no sub-contract of this decomposition contributes a normal form this lane may assert — ` +
         `${components.filter((c) => c.hasRefusedAssumption).length} of ${components.length} had an ` +
-        `\`assume\` clause a gate refused, which is not a premise, and the rest state no guarantee ` +
+        `\`assume\` clause a gate refused, which is not a premise, ` +
+        `${components.filter((c) => c.hasRefusal && !c.hasRefusedAssumption).length} a \`require\` clause refused ` +
+        `(${[...new Set(components.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'none'}), and the rest state no guarantee ` +
         `this lane encodes. The antecedent of obligation (3) is therefore empty, and entailing a ` +
         `system contract from nothing is a claim about that contract alone and not about its ` +
         `decomposition. ${census}`,
@@ -2552,6 +2569,21 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   }
 
   const outcome = outcomeOf(obligations);
+  // A proof that used the promise or the wiring of a part the system may do without holds only where the part is there.
+  // A counterexample stands: the part may be there.
+  const optional = outcome === 'refined' ? optionalParts(model, components, groupGamma.edges) : [];
+  if (optional.length > 0) {
+    return {
+      ...base,
+      checks,
+      logic,
+      fragment,
+      obligations,
+      outcome: 'inconclusive',
+      code: REFINEMENT_UNDECIDED_CODE,
+      detail: `${optionalSentence(optional)}. ${census}`,
+    };
+  }
   return {
     ...base,
     checks,
@@ -2562,6 +2594,97 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     code: groupCodeOf(outcome, obligations),
     detail: groupDetail(outcome, obligations, premises.length, census, refused),
   };
+}
+
+/** Does the multiplicity a part has, its own or the nearest it inherits, admit none of it? One not a literal may. */
+function mayBeAbsent(model: Model, part: ElementRecord): boolean {
+  const seen = new Set<ElementId>();
+  for (let level = [part]; level.length > 0; ) {
+    const written = level.map((p) => p.attrs.multiplicity).filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+    if (written.length > 0) {
+      return written.every((m) => {
+        const lower = m.includes('..') ? m.split('..')[0]!.trim() : m.trim() === '*' ? '0' : m.trim();
+        return !/^\d+$/.test(lower) || Number(lower) === 0;
+      });
+    }
+    level = level.flatMap((p) => {
+      if (seen.has(p.id)) return [];
+      seen.add(p.id);
+      return model
+        .relationshipsFrom(p.id)
+        .filter((r) => r.eClass === 'Redefinition' || r.eClass === 'Subsetting')
+        .flatMap((r) => r.target ?? [])
+        .map((t) => model.get(t))
+        .filter((t): t is ElementRecord => t !== undefined && t.attrs.isLibrary !== true);
+    });
+  }
+  return false; // a part that writes none is exactly one (§7.6.3)
+}
+
+/**
+ * The parts a decomposition stands on that the system may do without (`part k : Mid [0..1];`): one that satisfies a
+ * sub-contract, or that an equality of γ goes through, itself or a part that holds it. Each is read as present, so with
+ * `flow a.o to k.s; flow k.o to b.s;` a system without its `k` was called refined on the promise `k` makes.
+ */
+function optionalParts(model: Model, components: readonly EncodedContract[], edges: readonly GammaEdge[], except?: ElementId): string[] {
+  const out = new Set<string>();
+  const above = (id: ElementId | null | undefined): void => {
+    for (let cur = id ?? null; cur !== null; ) {
+      const e = model.get(cur);
+      if (e === undefined || !isUsage(e.eClass)) return;
+      if (e.id !== except && e.eClass !== 'AttributeUsage' && mayBeAbsent(model, e)) out.add(model.qualifiedName(e.id));
+      cur = e.ownerId;
+    }
+  };
+  for (const c of components) above(c.part?.id);
+  for (const g of edges) for (const end of connectorEndsOf(model, g.id)) above(model.get(end)?.ownerId);
+  return [...out].sort();
+}
+
+/** The sentence a proof that stands on parts that may be absent is withheld with ({@link optionalParts}). */
+function optionalSentence(optional: readonly string[]): string {
+  return (
+    `every obligation is proved with ${optional.map((p) => `\`${p}\``).join(', ')} present, and ` +
+    `${optional.length === 1 ? 'its' : 'their'} multiplicity admits none: without ${optional.length === 1 ? 'it' : 'them'} the ` +
+    `promise and the wiring this stands on are gone, so nothing is claimed of every system the model admits`
+  );
+}
+
+/**
+ * The sub-contracts satisfied by a DEFINITION whose features the system contract or the connections read at a part of
+ * it: `satisfy SnkC by Snk;` reads `Snk::s`, while `bind a.v = k1.s;` equates `Sys::k1::s`. The contract holds of k1
+ * too, but this lane asserts it of the type's own symbol alone, so the premises are PARTIAL, as {@link misreadComponents}
+ * says of its case: a counterexample may break the contract at k1, a proof may stand on premises that cannot all hold
+ * there, and a cut set may be one only because k1's contract is missing. Each is named with the reading it leaves out.
+ */
+function typeReadComponents(
+  model: Model,
+  system: EncodedContract | null,
+  components: readonly EncodedContract[],
+  gamma: { encoded: readonly EncodedGamma[] },
+): string[] {
+  const varsOf = (c: EncodedContract) => [...c.assumptions, ...c.guarantees].flatMap((r) => r.row.vars);
+  const elsewhere = [...(system === null ? [] : varsOf(system)), ...gamma.encoded.flatMap((g) => g.row.row.vars)];
+  const out: string[] = [];
+  for (const c of components) {
+    if (c.part === null || !c.part.eClass.endsWith('Definition')) continue;
+    const own = new Set<ElementId>(varsOf(c).map((v) => v.featureId));
+    const at = elsewhere.find((v) => {
+      const f = model.get(v.featureId);
+      return f !== undefined && !own.has(f.id) && redefinedClosure(model, f).some((g) => own.has(g.id));
+    });
+    if (at) out.push(`${c.contract.qualifiedName} is satisfied by the definition \`${c.part.qualifiedName}\`, and the wiring or the system contract reads \`${at.qualifiedName}\``);
+  }
+  return out;
+}
+
+/** The sentence a decomposition with a contract stated of a type stands down with ({@link typeReadComponents}). */
+function typeReadSentence(byType: readonly string[]): string {
+  return (
+    `a sub-contract is stated of a type where the system is wired part by part (${byType.join('; ')}): it holds of each ` +
+    `part, and this lane reads it of the type alone, so the premises are PARTIAL and nothing is claimed either ` +
+    `way — state it of the part (\`satisfy … by Sys::part;\`)`
+  );
 }
 
 /**
@@ -2928,7 +3051,13 @@ function withheldIn(withheld: readonly EncodedContract[], reached: ReachedSet): 
  * set, and nothing is claimed about it. A sub-contract read at an instance
  * below the system's (pack's c2, beside the c1 the system reads) is its own.
  */
-function misreadComponents(system: EncodedContract, components: readonly EncodedContract[]): string[] {
+function misreadComponents(model: Model, system: EncodedContract, components: readonly EncodedContract[]): string[] {
+  // A part that a `bind` names, or that states a value, has its own copy of the feature: the two readings meet in what
+  // both redefine, not in one id.
+  const line = (id: ElementId): ElementId[] => {
+    const f = model.get(id);
+    return f === undefined ? [id] : [id, ...redefinedClosure(model, f).map((g) => g.id)];
+  };
   const clauses = (c: EncodedContract): EncodedRow[] => [...c.assumptions, ...c.guarantees];
   // The instances the system reads its subject as: `sys.c1.x` read at
   // `R::pack::c1` reads its subject at `R::pack`.
@@ -2936,7 +3065,7 @@ function misreadComponents(system: EncodedContract, components: readonly Encoded
   const features = new Set<ElementId>();
   for (const v of clauses(system).flatMap((r) => r.row.vars)) {
     if (!v.instance) continue;
-    features.add(v.featureId);
+    for (const id of line(v.featureId)) features.add(id);
     const segments = v.path.split('.');
     if (segments.length < 2) continue;
     const below = segments
@@ -2947,14 +3076,28 @@ function misreadComponents(system: EncodedContract, components: readonly Encoded
   }
   const under = (path: string): boolean => [...roots].some((r) => path === r || path.startsWith(`${r}::`));
   const out: string[] = [];
+  const systemVars = clauses(system).flatMap((r) => r.row.vars);
   for (const c of components) {
+    // A part nothing binds is read at the type's own feature, with no instance. That stands for the part, unless the
+    // system reads the same part by a longer path (`satisfy C by Box::p0;`, and `s.box.p0.o` at `Sys::box::p0`).
+    const partName = c.part?.qualifiedName.split('::').pop();
+    const longer = (x: { featureId: ElementId; qualifiedName: string }): boolean =>
+      c.part !== null &&
+      systemVars.some(
+        (v) =>
+          v.instance !== undefined &&
+          v.instance.path !== c.part!.qualifiedName &&
+          v.instance.path.split('::').pop() === partName &&
+          v.qualifiedName !== x.qualifiedName &&
+          line(v.featureId).some((id) => line(x.featureId).includes(id)),
+      );
     const v = clauses(c)
       .flatMap((r) => r.row.vars)
-      .find((x) => x.instance !== undefined && features.has(x.featureId) && !under(x.instance.path));
+      .find((x) => (x.instance !== undefined ? line(x.featureId).some((id) => features.has(id)) && !under(x.instance.path) : longer(x)));
     if (!v) continue;
     out.push(
       `${c.contract.qualifiedName}${c.part ? ` on \`${c.part.qualifiedName}\`` : ''} reads \`${v.path}\` at ` +
-        `\`${v.instance!.path}\`, outside ${[...roots].map((r) => `\`${r}\``).join(', ') || 'every instance'} the system contract reads`,
+        `\`${v.instance?.path ?? v.qualifiedName}\`, outside ${[...roots].map((r) => `\`${r}\``).join(', ') || 'every instance'} the system contract reads`,
     );
   }
   return out;
@@ -3081,7 +3224,7 @@ function rereadAt(model: Model, row: EncodedRow, values: PointValues): boolean |
 interface ObligationGuard {
   /** γ edges a gate refused that reach the group: a refutation over them is not one. */
   refusedGamma: readonly RefusedClause[];
-  /** Contracts withheld for a refused `assume` that reach the group: likewise. */
+  /** Contracts with a clause a gate refused, an `assume` or a `require`, that reach the group: likewise. */
   withheld: readonly EncodedContract[];
   /** Step (0)'s `sat` not shown of the contracts the file states — a proof of (3) may be vacuous. */
   zeroDoubt: string | null;
@@ -3121,8 +3264,8 @@ function guarded(o: RefinementObligation, g: ObligationGuard): RefinementObligat
       witnessConfirmed: false,
       detail:
         `a counterexample was found under a PARTIAL premise set: ${g.withheld.length} sub-contract(s) ` +
-        `(${g.withheld.map((c) => c.contract.qualifiedName).join(', ')}) had an \`assume\` clause a gate refused ` +
-        `and were not asserted, and the very clause that was dropped may exclude this point. A proof under a ` +
+        `(${g.withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a gate refused ` +
+        `(${[...new Set(g.withheld.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'not read'}), and the very clause that was dropped may exclude this point. A proof under a ` +
         `partial premise set would still be sound; a refutation is not. ${g.census}`,
     };
   }
@@ -3346,7 +3489,7 @@ function injectionTarget(
     ...components.flatMap((c) => c.refused),
     ...prepared.gamma.refused,
   ];
-  const withheld = components.filter((c) => c.hasRefusedAssumption);
+  const withheld = components.filter((c) => c.hasRefusal || c.hasRefusedAssumption);
   const premises = components
     .map((c, index) => ({ contract: c, term: c.nf, index }))
     .filter((p) => !p.contract.hasRefusedAssumption)
@@ -3362,13 +3505,15 @@ function injectionTarget(
     reachedOfScript([system, ...premises.map((p) => p.contract)], groupGamma.rows),
   );
 
-  const misread = misreadComponents(system, components);
+  const misread = misreadComponents(model, system, components);
+  const byType = typeReadComponents(model, system, components, prepared.gamma);
+  const optional = optionalParts(model, components, groupGamma.edges);
   const standDown: { code: string; detail: string } | null =
     system.hasRefusal || system.nf === null
       ? {
           code: REFINEMENT_UNDECIDED_CODE,
           detail:
-            system.nf === null
+            system.nf === null && system.refused.length === 0
               ? 'the system contract states no guarantee this lane encodes, so there is no top event to ' +
                 'injure: a fault tree needs a failure to be a failure OF something'
               : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
@@ -3381,8 +3526,8 @@ function injectionTarget(
             code: REFINEMENT_UNDECIDED_CODE,
             detail:
               `${withheld.length} of ${components.length} sub-contract(s) ` +
-              `(${withheld.map((c) => c.contract.qualifiedName).join(', ')}) had an \`assume\` clause a ` +
-              'gate refused, so their normal forms are not the file’s and were not asserted. Every fault ' +
+              `(${withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a ` +
+              'gate refused, so their normal forms are not the file’s. Every fault ' +
               'set would then be judged against a premise set SMALLER than the model states — which ' +
               'invents cut sets and cannot rule one out — so nothing was enumerated',
           }
@@ -3395,7 +3540,17 @@ function injectionTarget(
             }
           : misread.length > 0
             ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}, and no fault was injected` }
-            : null;
+            : byType.length > 0
+              ? { code: REFINEMENT_UNDECIDED_CODE, detail: `${typeReadSentence(byType)}, and no fault was injected` }
+              : optional.length > 0
+                ? {
+                    code: REFINEMENT_UNDECIDED_CODE,
+                    detail:
+                      `the multiplicity of ${optional.map((p) => `\`${p}\``).join(', ')} admits none, and a system without ` +
+                      `${optional.length === 1 ? 'it' : 'them'} has no such contract to lose: the cut sets would be those of the ` +
+                      `system that has every part, so no fault was injected`,
+                  }
+                : null;
 
   const variables = [
     ...system.vars,
@@ -4120,7 +4275,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       const gammaRows = reachableGamma(gammaAll, [...seeds]);
       const reached = reachedOfScript([{ ...u, assumptions: [a], guarantees: [] }, ...chain], gammaRows);
       const refusedGamma = refusedGammaIn(prepared.gamma, reached);
-      const withheldReach = withheldIn(withheld, reached);
+      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal)], reached);
       const providers = chain.map((p) => ({
         contract: contractRef(p.contract),
         part: p.part,
@@ -4128,7 +4283,22 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       }));
 
       if (chain.length === 0) {
-        if (refusedGamma.length > 0 || withheldReach.length > 0) {
+        // Not an environment assumption when the wiring reaches this contract's part, or a provider's, and the contract
+        // is stated of the type ({@link typeReadComponents}).
+        const byType = [
+          ...typeReadComponents(model, null, [u], prepared.gamma),
+          ...typeReadComponents(model, null, enc.filter((p) => p !== u), { encoded: gammaRows }),
+        ];
+        if (byType.length > 0) {
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: 'stated-of-a-type',
+            detail: typeReadSentence(byType),
+            checks: 0,
+          });
+        } else if (refusedGamma.length > 0 || withheldReach.length > 0) {
           rows.push({
             ...base,
             outcome: 'undecided',
@@ -4181,6 +4351,16 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
             providers,
             reason: 'vacuous',
             detail: 'the providers\' contracts and the equalities between them cannot hold together, so the entailment holds for nothing and none is claimed',
+            checks: checks - before,
+          });
+        } else if (alive.status === 'sat' && optionalParts(model, chain, gammaRows.map((g) => g.edge), u.part?.id).length > 0) {
+          const optional = optionalParts(model, chain, gammaRows.map((g) => g.edge), u.part?.id);
+          rows.push({
+            ...base,
+            outcome: 'undecided',
+            providers,
+            reason: 'optional-part',
+            detail: optionalSentence(optional),
             checks: checks - before,
           });
         } else if (alive.status === 'sat') {

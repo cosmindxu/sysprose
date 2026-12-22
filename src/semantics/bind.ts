@@ -38,6 +38,7 @@
  * stopped resolving, and nothing they reach can shadow a spec-correct answer.
  */
 
+import { isStatementLabel } from '@core/index';
 import {
   isDefinition,
   isRelationship,
@@ -75,11 +76,42 @@ export interface ResolveFullNameOptions {
    * (SH1); no binding decision is ever made from it.
    */
   allowNonPublicImports?: boolean;
+  /**
+   * Read each inherited feature as the one that REDEFINES it in the namespace it is found through. A redefined
+   * feature is not inherited (§7.6.2: "a redefining usage replaces the redefined usage in the context of redefining
+   * usage"), so in `part def V2 :> V { part :>> wheels[4]; part front :> wheels[1]; }` the name `wheels` is V2's
+   * feature, not V's. Asked by the `:>`/`::>` binder and by Save, which has to spell what that binder reads back.
+   */
+  current?: boolean;
+}
+
+/**
+ * `hit`, found by name in `contextId`, or the one feature of `contextId` (own or inherited) that redefines it and that
+ * no other such feature redefines. Two unrelated redefiners leave the name ambiguous, and `hit` stands.
+ */
+function currentFeature(
+  model: Model,
+  contextId: ElementId,
+  hit: ElementRecord | undefined,
+  exclude: ElementId | undefined,
+): ElementRecord | undefined {
+  if (hit === undefined || !isUsage(hit.eClass) || redefinerIds(model, hit.id).length === 0) return hit;
+  const owners = new Set<ElementId>([contextId, ...redefinitionGenerals(model, contextId).map((g) => g.id)]);
+  // The context's OWN member of the name is the one the name finds; only an inherited one gives way.
+  if (hit.ownerId === null || hit.ownerId === contextId || !owners.has(hit.ownerId)) return hit;
+  const found = new Set<ElementId>();
+  for (const id of allRedefinersOf(model, hit.id)) {
+    const f = model.get(id);
+    if (!f || id === exclude || f.attrs.implicit === true || f.ownerId === null || !owners.has(f.ownerId)) continue;
+    found.add(id);
+  }
+  const most = [...found].filter((id) => !redefinedByOneOf(model, id, found));
+  return most.length === 1 ? model.get(most[0]!) : hit;
 }
 
 /** Does this element answer to `seg`, by declared name or short name? */
 function named(el: ElementRecord, seg: string): boolean {
-  return el.declaredName === seg || el.declaredShortName === seg;
+  return (el.declaredName === seg && !isStatementLabel(el)) || el.declaredShortName === seg;
 }
 
 /** Enclosing-scope chain (innermost → outermost → the `null` root scope). */
@@ -108,6 +140,8 @@ function descendFrom(
   rest: readonly string[],
   allowNonPublicImports: boolean,
   insider: ReadonlySet<ElementId>,
+  current = false,
+  exclude?: ElementId,
 ): ElementRecord | undefined {
   let cur: ElementRecord | undefined = anchor;
   for (const seg of rest) {
@@ -123,9 +157,11 @@ function descendFrom(
     // (only 43 of 576), so the qualified library paths (`ISQ::MassValue`) are
     // still resolved through the walk that follows them.
     const inside: boolean = cur.attrs.isLibrary === true || insider.has(cur.id);
-    cur =
+    const from: ElementId = cur.id;
+    const next: ElementRecord | undefined =
       resolveSegment(model, cur, seg, allowNonPublicImports, insider) ??
-      model.children(cur.id).find((c) => named(c, seg) && (inside || isPublic(c)));
+      model.children(from).find((c) => named(c, seg) && (inside || isPublic(c)));
+    cur = current ? currentFeature(model, from, next, exclude) : next;
   }
   return cur;
 }
@@ -194,11 +230,12 @@ export function resolveFullName(
   const fromAnchor = (anchor: ElementRecord | undefined): ElementRecord | undefined =>
     anchor === undefined
       ? undefined
-      : ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest, allowNonPublicImports, insider));
+      : ok(rest.length === 0 ? anchor : descendFrom(model, anchor, rest, allowNonPublicImports, insider, opts.current === true, exclude));
 
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {
-    const hit = fromAnchor(resolveName(model, scope, head, allowNonPublicImports));
+    const local = resolveName(model, scope, head, allowNonPublicImports);
+    const hit = fromAnchor(opts.current === true && scope !== null ? currentFeature(model, scope, local, exclude) : local);
     if (hit) return hit;
   }
 

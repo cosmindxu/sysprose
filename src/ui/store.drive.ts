@@ -1685,7 +1685,7 @@ export function createDriveActions(
         return asked();
       }
       // The first save of a file this app did not write asks before rewriting
-      // it in this app's layout (and dropping its `//` comments).
+      // it in this app's layout (and dropping a `//` comment inside a statement).
       if (d.file.rewrites && !d.file.rewriteAcknowledged) {
         patch({ prompt: { kind: 'rewrite' }, notice: null });
         return asked();

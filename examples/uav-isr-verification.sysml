@@ -31,7 +31,7 @@ package UAVSurveillanceVerification {
     part def AirVehicle {
         attribute mtow : ISQ::MassValue = 18.5 [kg];
         attribute cruisePower : ISQ::PowerValue = 650.0 [W];
-        attribute usableEnergyFraction : Real = 0.8;
+        attribute usableEnergyFraction : ScalarValues::Real = 0.8;
         // 640 Wh x 0.8 / 650 W = 0.7877 h = 47.3 min. The requirement's `[min]`
         // literal converts; nothing is hand-converted here.
         attribute endurance : ISQ::DurationValue = battery.capacity * usableEnergyFraction / cruisePower;

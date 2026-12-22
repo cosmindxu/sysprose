@@ -511,9 +511,11 @@ export interface Bind extends langium.AstNode {
     readonly $type: 'Bind';
     bindMult: Array<Multiplicity>;
     body?: Body;
+    name?: PlainRefName;
     ofMult: Array<Multiplicity>;
     ofPayload?: QualifiedName;
     source: QualifiedName;
+    specializations: Array<Specialization>;
     srcMult: Array<Multiplicity>;
     target?: QualifiedName;
     tgtMult: Array<Multiplicity>;
@@ -690,7 +692,9 @@ export interface Definition extends langium.AstNode {
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: Name | PlainRefName | RefName | VariantRefPath;
+    nameChain: Array<RefName>;
     ofMult: Array<Multiplicity>;
+    ofName?: Name;
     ofPayload?: QualifiedName;
     prefixes: Array<'variant' | Direction | Prefix>;
     prefixMeta: Array<PrefixMetadata>;
@@ -1119,7 +1123,7 @@ export function isSequenceExpr(item: unknown): item is SequenceExpr {
 }
 
 export interface Specialization extends langium.AstNode {
-    readonly $container: BehaviorStmt | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | StateBehavior | Transition;
+    readonly $container: BehaviorStmt | Bind | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | StateBehavior | Succession | Transition;
     readonly $type: 'Specialization';
     conjugated: boolean;
     op: SpecOp;
@@ -1172,6 +1176,7 @@ export interface Succession extends langium.AstNode {
     isSufficient: boolean;
     name?: Name;
     source: QualifiedName;
+    specializations: Array<Specialization>;
     srcMult: Array<Multiplicity>;
     succMult: Array<Multiplicity>;
     t2Mult: Array<Multiplicity>;
@@ -1217,6 +1222,7 @@ export function isTrace(item: unknown): item is Trace {
 export interface Transition extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Transition';
+    arrow: boolean;
     body?: Body;
     clauses: Array<TransitionClause>;
     name?: Name;
@@ -1507,9 +1513,11 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'bindMult', defaultValue: [] },
                         { name: 'body' },
+                        { name: 'name' },
                         { name: 'ofMult', defaultValue: [] },
                         { name: 'ofPayload' },
                         { name: 'source' },
+                        { name: 'specializations', defaultValue: [] },
                         { name: 'srcMult', defaultValue: [] },
                         { name: 'target' },
                         { name: 'tgtMult', defaultValue: [] },
@@ -1642,7 +1650,9 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'modifiers', defaultValue: [] },
                         { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
+                        { name: 'nameChain', defaultValue: [] },
                         { name: 'ofMult', defaultValue: [] },
+                        { name: 'ofName' },
                         { name: 'ofPayload' },
                         { name: 'prefixes', defaultValue: [] },
                         { name: 'prefixMeta', defaultValue: [] },
@@ -1990,6 +2000,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'isSufficient', defaultValue: false },
                         { name: 'name' },
                         { name: 'source' },
+                        { name: 'specializations', defaultValue: [] },
                         { name: 'srcMult', defaultValue: [] },
                         { name: 'succMult', defaultValue: [] },
                         { name: 't2Mult', defaultValue: [] },
@@ -2023,6 +2034,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                 return {
                     name: Transition,
                     properties: [
+                        { name: 'arrow', defaultValue: false },
                         { name: 'body' },
                         { name: 'clauses', defaultValue: [] },
                         { name: 'name' },

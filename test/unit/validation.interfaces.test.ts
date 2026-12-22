@@ -14,6 +14,8 @@ import { resolveTypeReferences } from '../../src/library/resolve';
 import {
   connectionCompatibility,
   connectorTypingKind,
+  flowDefinitionConformance,
+  flowDefinitionUnread,
   flowEndCompatibility,
   interfaceEndConformance,
   interfaceEndNotPort,
@@ -185,7 +187,7 @@ describe('interface conformance', () => {
     part def X { port bare : Bare; }
 }`);
     const f = RULES_BY_ID.get('port-direction')!.run(m).map((d) => d.message);
-    expect(f).toEqual(['Port "P::X::bare" has no direction (expected in/out/inout).']);
+    expect(f).toEqual(['Port "P::X::bare" declares no direction, on itself or any feature (legal, SysML v2 §7.12.1), so a connection over it has no direction for the connection checks to compare.']);
   });
 });
 
@@ -316,22 +318,63 @@ describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succ
     expect(serializeModel(m)).toMatch(/flow f : FD from a\.w to b\.w;/);
   });
 
-  it('records the unread flow-definition limits: end count, usage ends and payload', async () => {
+  it('flow-definition-conformance: end count, usage ends against definition ends, and the payload (§7.16.2)', async () => {
     const m = await bound(`package P {
       item def Water; item def Oil;
-      part def Tank { out item w : Water; } part def Pump { in item o : Oil; }
+      part def Tank { out item w : Water; } part def Pump { in item o : Oil; in item w : Water; }
       flow def NoEnds;
+      abstract flow def AbstractNoEnds;
       flow def OneEnd { end a : Tank; }
-      flow def Pipe { item f : Water; }
       flow def ThreeEnds { end a : Tank; end b : Pump; end c : Tank; }
+      flow def Base { end src : Tank; }
+      flow def Derived :> Base { end dst : Pump; }
+      flow def WaterFlow { ref item :>> payload : Water; end src : Tank; end dst : Pump; }
       part def Sys { part t : Tank; part p : Pump;
-        flow a : NoEnds from t.w to p.o;
-        flow b : OneEnd from t.w to p.o;
-        flow c : Pipe from t.w to p.o;
-        flow d : ThreeEnds from t.w to p.o; }
+        flow ok : WaterFlow from t.w to p.w;
+        flow backwards : WaterFlow from p.w to t.w;
+        flow oily : WaterFlow from t.w to p.o;
+        flow wrongOf : WaterFlow of Oil from t.w to p.w; }
     }`);
-    expect(flowEndCompatibility.run(m)).toEqual([]);
-    expect(connectorTypingKind.run(m)).toEqual([]);
+    const msgs = flowDefinitionConformance.run(m).map((d) => d.message);
+    expect(msgs.filter((x) => x.includes('"P::NoEnds" has 0 end'))).toHaveLength(1);
+    expect(msgs.filter((x) => x.includes('"P::OneEnd" has 1 end'))).toHaveLength(1);
+    expect(msgs.filter((x) => x.includes('"P::ThreeEnds" has 3 end features; a flow definition may not have more than two'))).toHaveLength(1);
+    // abstract with fewer than two ends is legal; ends inherited from a flow definition count
+    expect(msgs.some((x) => x.includes('AbstractNoEnds') || x.includes('"P::Derived"') || x.includes('"P::WaterFlow" has'))).toBe(false);
+    expect(msgs.filter((x) => x.includes('"P::Sys::ok"'))).toEqual([]);
+    expect(msgs.filter((x) => x.includes('"P::Sys::backwards" relates'))).toHaveLength(2);
+    expect(msgs.filter((x) => x.includes('"P::Sys::oily" delivers its payload to P::Sys::p::o : Oil'))).toHaveLength(1);
+    expect(msgs.filter((x) => x.includes('"P::Sys::wrongOf" carries Oil'))).toHaveLength(1);
+    // the spec's own payload form binds to the library's payload: no unresolved-reference warning
+    expect(flowDefinitionUnread.run(m)).toEqual([]);
     expect(serializeModel(m)).toMatch(/flow def ThreeEnds/);
+  });
+
+  it('connection-definition-ends: a non-abstract connection or interface definition has two ends, inherited counted; abstract is exempt (§7.13.2)', async () => {
+    const m = await bound(`package P { part def A; connection def None; connection def One { end a : A; } abstract connection def Open;
+      connection def Two { end a : A; end b : A; } connection def Sub :> One { end b : A; } interface def I0;
+      part def S { part x : A; abstract connection c; } }`);
+    const msgs = RULES_BY_ID.get('connection-definition-ends')!.run(m).map((d) => d.message);
+    expect(msgs).toHaveLength(3);
+    expect(msgs.some((x) => x.includes('"P::None" has 0'))).toBe(true);
+    expect(msgs.some((x) => x.includes('"P::One" has 1'))).toBe(true);
+    expect(msgs.some((x) => x.includes('Interface definition "P::I0"'))).toBe(true);
+    // an abstract connection usage carries no ends of its own: no connector-endpoints error (§7.13.2)
+    expect(RULES_BY_ID.get('connector-endpoints')!.run(m).filter((d) => d.message.includes('P::S::c'))).toEqual([]);
+  });
+
+  it('flow-definition-unread: an end not reached through the flow\'s own scope is said, not judged', async () => {
+    const m = await bound(`package P {
+      item def Water;
+      part def Tank { out item w : Water; } part def Pump { in item w : Water; }
+      flow def WaterFlow { end src : Tank; end dst : Pump; }
+      part def Base { part t : Tank; part p : Pump; }
+      part def Sys :> Base { flow f : WaterFlow from t.w to p.w; }
+    }`);
+    const unread = flowDefinitionUnread.run(m);
+    const judged = flowDefinitionConformance.run(m);
+    // either the inherited ends are located and judged clean, or each unlocated end is said
+    expect(judged).toEqual([]);
+    expect(unread.every((d) => d.severity === 'info' && /is not judged/.test(d.message))).toBe(true);
   });
 });

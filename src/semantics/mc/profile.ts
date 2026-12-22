@@ -44,6 +44,14 @@ export interface ProfileField {
  */
 export const SEMANTIC_PROFILE: readonly ProfileField[] = [
   {
+    field: 'start',
+    reading:
+      'the target of the succession from the entry action, or of an `initial` node. SysML v2 §7.18.2 names no default: ' +
+      'where the text names none, a machine starts, and a composite state is entered, at the first state it declares, ' +
+      'and a `start:` line names each place that was assumed.',
+    provenance: 'src/semantics/mc/config.ts — regionStart',
+  },
+  {
     field: 'run-to-completion',
     reading:
       `a fired transition is followed by trigger-less (completion) transitions until none is ` +

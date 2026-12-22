@@ -44,7 +44,6 @@ import {
   GUARD_CONTACT,
   MAX_DERIVATION_DEPTH,
   baseIdOf,
-  bindingEndsOf,
   boundPartnerSafe,
   boundSourceIn,
   chooseDefinition,
@@ -509,8 +508,8 @@ export function dimensionalFacets(
 
 /**
  * {@link dimensionalFacets} of the feature a value is DECLARED in: `featureId`'s
- * own — or, for the implicit connector-end copy a user's binding ends at (the
- * `:>> load` the mapper writes under `part p : P` for `bind p.load = L`), which
+ * own — or, for the implicit connector-end copy a binding, a flow or a connection
+ * ends at (the `:>> load` the mapper writes under `part p : P` for `bind p.load = L`), which
  * declares no unit and no kind, those of the nearest feature it redefines that
  * declares either. The copy is P's `load` at that end: the value the binding
  * carries into it is P's `load`'s value there, in P's `load`'s unit — where the
@@ -523,7 +522,7 @@ export function declaredFacetsOf(model: Model, featureId: ElementId): ReturnType
   const own = dimensionalFacets(model, featureId);
   if (own.unit !== undefined || own.kindDimension !== undefined) return own;
   const el = model.get(featureId);
-  if (!el || el.attrs.implicit !== true || !hasUserBindings(model) || !bindingEndsOf(model).has(featureId)) return own;
+  if (!el || el.attrs.implicit !== true) return own;
   for (const g of redefinedClosure(model, el)) {
     const declared = dimensionalFacets(model, g.id);
     if (declared.unit !== undefined || declared.kindDimension !== undefined) return declared;

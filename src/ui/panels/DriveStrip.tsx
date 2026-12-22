@@ -287,8 +287,8 @@ export function DriveStrip(): JSX.Element | null {
     case 'rewrite':
       text = (
         <>
-          {fileName} was written by hand or by another tool. Sysprose writes files in its own layout and drops{' '}
-          <code>//</code> comments. Save anyway? Drive keeps the previous version for about 30 days (Manage versions →
+          {fileName} was written by hand or by another tool. Sysprose writes files in its own layout; a{' '}
+          <code>//</code> comment inside a statement is not kept. Save anyway? Drive keeps the previous version for about 30 days (Manage versions →
           Keep forever holds it longer).
         </>
       );

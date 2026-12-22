@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 64 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(64);
+  it('exposes all 84 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(84);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -151,7 +151,7 @@ describe('rule 5 — port-direction', () => {
     expect(runRule(m, 'port-direction')).toHaveLength(0);
   });
 
-  it('negative: an invalid direction is an error, a missing one a warning', () => {
+  it('negative: an invalid direction is an error, a missing one an info (legal, §7.12.1)', () => {
     const m = new Model();
     const f = new ModelFactory(m);
     const p = f.pkg('P');
@@ -161,7 +161,7 @@ describe('rule 5 — port-direction', () => {
     const diags = runRule(m, 'port-direction');
     expect(diags).toHaveLength(2);
     expect(diags.some((d) => d.severity === 'error')).toBe(true);
-    expect(diags.some((d) => d.severity === 'warning')).toBe(true);
+    expect(diags.some((d) => d.severity === 'info')).toBe(true);
   });
 });
 
@@ -893,6 +893,9 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
   it('BD3: silent on a specialising type, the same type and an untyped subsetter', async () => {
     expect(await run('part def A; part def B :> A; part def X { part a : A [2]; part b : B subsets a; part c : A subsets a; part d subsets a; }', 'subset-type-conformance')).toEqual([]);
   });
+  it('BD3: silent on a MORE general type, as a redefinition subsetting a variant gives (`part :>> engine :> engine::e4`, §7.6.1)', async () => {
+    expect(await run('part def A; part def B :> A; part def X { part b : B [2]; part c : A subsets b; } part def Base { part engine : A; part e4 : B; } part def Y :> Base { part :>> engine :> e4; }', 'subset-type-conformance')).toEqual([]);
+  });
 
   it('BD3: the type a redefined feature gives is judged; a conforming one stays silent', async () => {
     const w = await run('part def A; part def B; part def Base { part x : B; part a : A [2]; } part def X :> Base { part c redefines x subsets a; }', 'subset-type-conformance');
@@ -1231,7 +1234,7 @@ describe('structural fences wave 2 (BD3, BD6-BD9, BD11)', () => {
     // A chain names the feature it ends at, in both declaration orders, and a name bound to a chain is followed.
     expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute ys : Real [3] = q.p.values; }', R)).toHaveLength(1);
     expect(await run('part def X { part q : E; attribute ys : Real [3] = q.p.values; } part def E { part p : F; } part def F { attribute values : Real [2] = (1.0, 2.0); }', R)).toHaveLength(1);
-    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
+    expect(await run('part def F { attribute values : Real [2] = (1.0, 2.0); } part def E { part p : F; } part def X { part q : E; attribute r : Real [2] = q.p.values; attribute a : Real [3] = r; }', R)).toHaveLength(1);
     // A chain through a part that itself has several values has an undecided count, so it gives no finding either way.
     expect(await run('part def F { attribute values : Real [1] = 1.0; } part def X { part p : F [2]; attribute ys : Real [2] = p.values; attribute zs : Real [1] = p.values; }', R)).toEqual([]);
     // A name of a defaulted feature reads its multiplicity first: the default can be overridden.
@@ -2321,6 +2324,29 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
   it('stays silent on the allowed pairs and on library types', async () => {
     const f = await run(`package P { ${DEFS} part def C { part a : Eng; part b : Fuel; item c : Eng; attribute d : Mass; attribute e : Real; action f : Run; action g : St; action h : Cl; state i : St; exhibit state j : St; part k : Eng :> a; calc cc : Cl; constraint q : Cd; requirement r : Rd; case kk : Cs; view v : Vw; } }`, 'usage-typing-kind');
     expect(f).toEqual([]);
+  });
+  it('occurrence and enumeration usages: the kind and the single enumeration definition (§7.9.2, §7.8.1)', async () => {
+    const f = await run(
+      `package P { ${DEFS} enum def Color { enum r; enum g; } enum def Size { enum s; } occurrence def Ev; part def C { enum a : Eng; enum b : Color, Size; enum c : Mass; occurrence o : Mass; ` +
+        'enum ok : Color; occurrence o1 : Ev; occurrence o2 : Eng; attribute x : Color; } }',
+      'usage-typing-kind',
+    );
+    expect(f).toHaveLength(4);
+    expect(f.filter((m) => /an enumeration usage is defined only by a single enumeration definition/.test(m))).toHaveLength(2);
+    expect(f.filter((m) => /is defined by 2 enumeration definitions/.test(m))).toHaveLength(1);
+    expect(f.filter((m) => /an occurrence usage is defined only by occurrence definitions/.test(m))).toHaveLength(1);
+  });
+  it('referential-features: composite features of an attribute or a port are flagged; ref, directed, end and nested ports are not (§8.3.7, §7.12.2)', async () => {
+    const f = await run(
+      'package P { part def E; item def I; port def Q2; port def Q { part e : E; ref part r : E; in item d : I; item x : I; port nested : Q2; } ' +
+        'attribute def A { part e : E; ref part r : E; attribute v : Real; item i : I; occurrence o; port p : Q2; } ' +
+        'part def C { part e : E; item i : I; attribute a : A { part inner : E; } } }',
+      'referential-features',
+    );
+    expect(f).toHaveLength(6);
+    expect(f.filter((m) => /owned by P::Q;/.test(m))).toHaveLength(2);
+    expect(f.filter((m) => /owned by P::A;/.test(m))).toHaveLength(3);
+    expect(f.filter((m) => /P::C::a::inner/.test(m))).toHaveLength(1);
   });
   it('unique-value-repeated: a redefinition inherits nonunique, and a unique target still fires', async () => {
     const silent = await run('package P { part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (1.0, 1.0); } }', 'unique-value-repeated');

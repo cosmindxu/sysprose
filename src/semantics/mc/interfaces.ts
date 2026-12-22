@@ -28,7 +28,7 @@
  * Untimed. More than two parts (one system of connections inside an enclosing part) and bounded FIFO queues are read by
  * `checkInterfaceSystem` below (if-multi); assume-guarantee contracts are not read.
  */
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { connectorEndsOf, isConnector } from '../connectors';
 import { directedFeaturesOf, declaredDefinitions, portMismatches } from '../port-conformance';
@@ -262,11 +262,11 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
   const mineOf = (sd: ElementRecord, name: string): string | undefined => {
     seen.add(sd.id);
     const sv = typeof sd.attrs.via === 'string' && sd.attrs.via !== '' ? sd.attrs.via : undefined;
-    if (sv === undefined) return refuse(`${name} sends \`${sd.declaredName}\` without a port`);
+    if (sv === undefined) return refuse(`${name} sends \`${statementSubject(sd)}\` without a port`);
     const p = resolvePort(model, owner, sv, name);
-    const f = itemOf(model, p, sd.declaredName ?? '', name);
+    const f = itemOf(model, p, statementSubject(sd) ?? '', name);
     if (f.direction === 'inout') return refuse(`${name}: item \`${f.name}\` is inout`);
-    if (f.direction !== 'out') return refuse(`${name} sends \`${sd.declaredName}\` via \`${sv}\`, where it is an in item`);
+    if (f.direction !== 'out') return refuse(`${name} sends \`${statementSubject(sd)}\` via \`${sv}\`, where it is an in item`);
     return keyOf(p, f.name);
   };
   const phase = new Map<string, string[]>();
@@ -469,7 +469,9 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
           }
           for (const t of takers) {
             const [na, nb] = pair(m.to, t.to);
-            n.uncontrolled.push(add(na, nb, head, who === 'A' ? 'A!' : 'B!', `${who}: ${m.label}; ${peer}: ${t.label}`));
+            const k = add(na, nb, head, who === 'A' ? 'A!' : 'B!', `${who}: ${m.label}; ${peer}: ${t.label}`);
+            // An output an event triggers (`accept go do ask`) is the environment's to withhold, taken or not.
+            if (m.triggered !== true) n.uncontrolled.push(k);
             enabled++;
           }
           continue;

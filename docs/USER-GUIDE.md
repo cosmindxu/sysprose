@@ -191,7 +191,7 @@ quantity is a ratio.
 
 ```sysml
 attribute mass : ISQ::MassValue = 3.4 [kg];
-attribute usableEnergyFraction : Real = 0.8;
+attribute usableEnergyFraction : ScalarValues::Real = 0.8;
 attribute endurance : ISQ::DurationValue = battery.capacity * usableEnergyFraction / cruisePower;
 ```
 
@@ -240,7 +240,7 @@ action def FlyMission {
 state def FlightModes {
     state standby;
     state manual;
-    transition standby -> manual;
+    transition first standby then manual;
 }
 ```
 
@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (64 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -4041,8 +4041,10 @@ count as `transitions.fired`, and the transitions in the gap as
 `transitions.enabledNeverFired`.
 
 **Every figure carries the reading it holds under.** The semantic profile
-printed under each machine names seven things every published formalisation of
-state machines disagrees about — run-to-completion (chasing is bounded at 64
+printed under each machine names eight things every published formalisation of
+state machines disagrees about — start (the target of the entry succession;
+where the text names none, the first state declared, and a `start:` line says
+so, for the machine and for each composite state), run-to-completion (chasing is bounded at 64
 steps), priority (innermost substate first), exits (a step exits to the least
 common ancestor of its source and its target, and every transition is external:
 the next paragraph), history (shallow, by parent map), regions (a parallel state
@@ -4053,7 +4055,7 @@ definition or usage, an exhibit state among them, marked `parallel`, SysML v2
 attribute is not explored, and a witness on a parallel machine is published only if the interpreter replays it, so one that needs a non-declaration order of coupled regions is withheld), deferred
 events (none — there is no event pool), and time (discrete `after(n)`; the walk
 offers each `after(n)` label and each `accept after 5` time trigger as an event rather than advancing a clock). A
-verdict about a machine is a verdict under a reading of those seven, and one
+verdict about a machine is a verdict under a reading of those eight, and one
 that does not say which reading is one you cannot check. `exits` is the newest:
 it was added on 2026-10-21, after the step's reading changed and moved verdicts
 that none of the other six showed, so a `reach` or `check-behaviour` report
@@ -4451,9 +4453,10 @@ over which the walk and the interpreter refuse the machine), `entry assign …;`
 `exhibit A::B :> C;`, `abstract exhibit state x;`, `entry X;`/`do X;`/`exit X;`
 as a reference to the action `X` where one is visible (`mapper/state-ref-unresolved`
 says so where none is), and `do assign …` / `do action X : T` / `do X` as a
-transition effect. Refused with a code and a reason: `do send new T() …` as a
-transition effect and a send written in place of an entry, do or exit body
-(`mapper/state-form-unread`, §7.17.7/§7.18.3); `accept at <time expression>` (an
+transition effect. A send is written `send new T() via p;` (§7.17.7), in an
+action's body or in place of an entry, do or exit body, and the interface
+protocol check reads it. Refused with a code and a reason: `do send new T() …`
+as a transition effect (`mapper/state-form-unread`, §7.18.3); `accept at <time expression>` (an
 absolute-time trigger) and `accept when <expression>` (a change trigger), two of
 the three trigger kinds §7.17.8 names — this tool reads only the relative
 `accept after <duration>`, because it has no clock and no change monitor
@@ -4463,14 +4466,20 @@ trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
 when` with no expression is read as an event acceptance named `at`/`when` — it
 names no §7.17.8 trigger kind and is not refused. A refused transition statement
 refuses the machine it belongs to: the walk and the interpreter print no
-unreachable/dead list over a graph missing that edge. Two shapes still do not
+unreachable/dead list over a graph missing that edge. Save does not write a
+refused statement (it is not in the model); it writes `// Not saved: a statement
+refused at load, not in the model: <the statement> (<code>)` in the body that
+held it. Two shapes still do not
 parse: the expression spellings
 `accept when <Boolean expression>` and `accept at <time expression>`, and the
 effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
 state action typed by an action definition with a body is not run and not walked,
 with the reason stated; a bare `send X via p;` written inside an entry, do or
-exit action body is mapped, and the single-machine run and walk do not model its
-event (TODO.md).
+exit action body is mapped, and the walk does not deliver its event. The walk
+already offers every event of the machine's alphabet from an open environment at
+every step, so a run in which the machine receives its own sent event is among the
+runs walked and the absence rows stay sound; `reach` says so on the machine's
+`sends:` line, and delivery to another part is `check-behaviour --interfaces`.
 
 A transition that **crosses** that boundary — written in the outer machine and
 leading into one of the nested definition's states or to the definition itself,
@@ -4922,7 +4931,10 @@ over `Q & !R`, so an observation where the opening **and** closing atoms hold
 together opens no segment at all: there is nothing between a `Q` and an `R` that
 are the same observation. On a hierarchical machine that is not a corner case —
 a composite state and the substate its entry cascades into hold together at
-every observation.
+every observation. `precedence` asks an S of **every** observation where Q
+holds: an S before a later Q does not answer for it, so where Q is a composite
+state that stays active, or one entered again before an R, the S has to come
+after the last of them.
 
 **The five atoms**: `state X` (X is on the active stack), `node N` (N is the
 active leaf, which is how you name a `done` node), `trigger t` (the event
@@ -5086,12 +5098,17 @@ refused or undecided with a reason; the interface-protocol coverage row is
 refused, and a result involving an unread form must not be used as evidence of
 compatibility.
 
-**Flow definitions.** `flow def` structure is not checked as a connection
-definition. In particular, the required two ends of a non-abstract flow
-definition (§7.16.2), agreement between a flow usage's ends and its definition,
-and the definition's payload are not read. A clean load, ICD output, or flow
-usage typed by a flow definition does not establish those properties; the
-flow-definition coverage row is refused.
+**Flow definitions.** `validation/flow-definition-conformance` (warning) checks
+a `flow def` against §7.16.2: no more than two ends, and exactly two unless it is
+`abstract`, counting the ends it inherits. A flow usage typed by a binary flow
+definition must relate, at its source and its target, occurrences that specialise
+the definition's first and second end (`flow f : FuelFlow from tank.fuelOut to
+engine.fuelIn;` for `end tank : FuelTank; end eng : Engine;`). The payload the
+definition constrains (`ref item :>> payload : Fuel;`, which binds to the
+library's payload) must not be disjoint from the usage's own `of T` or from the
+features it flows from and to. An untyped end, occurrence or payload is
+unconstrained. An end the check cannot locate through a feature of the flow's own
+scope is reported by `validation/flow-definition-unread` (info) and is not judged.
 
 **Allocation forms.** The declared `allocation def` and typed `allocation`
 usage forms (§7.15.2) are unsupported and produce
@@ -5301,11 +5318,12 @@ profile; in short:
   error, exit 1). A kind enters only where a reading is kind-specific (port
   conformance for a port point's connectors, a state machine for a state
   variant), and `variation-variant-kind` is the only kind rule (§7.6.7; §7.6.1
-  "Variation can apply to any kind of definition or usage"). Variation of an
-  interface/connection usage is not claimed (those probe models are degraded by
-  connector-endpoint validation), and a `variation enum` usage is read although
-  §7.6.1 excludes enumerations — the `VAR:variation-keyword-fences` gap,
-  recorded in `TODO.md`.
+  "Variation can apply to any kind of definition or usage"). A `variation
+  interface` or `variation connection` point carries no ends of its own, so
+  `connector-endpoints` does not ask it for two; each of its variants is a
+  connector the connection rules judge. A `variation enum` usage is warned
+  (`validation/variation-enum-keyword`: §7.6.1 applies variation to anything
+  except enumeration), and the analysis still reads it, as the warning says.
 - **Optional or not.** No multiplicity, `[1]` or `[1..1]` means exactly one
   variant; `[0..1]` means at most one, and the enumeration gains the option of
   no variant (`point e [0..1]`). The multiplicity read is the point's own
@@ -5436,6 +5454,72 @@ any of these at the language level:
   an interface usage typed by a plain connection definition, or a flow usage
   typed by an item definition (§7.13.2, §7.14.2, §7.16.2: "must only be defined
   by" connection, interface and flow definitions). A warning.
+- **`definition-usage-prefix`.** `ref part def X;`, `in item def Y;`,
+  `part def W [2];`: a direction, a usage-only modifier or a multiplicity on a
+  definition (§8.2.2.6.1 admits only `abstract` and `variation`). A warning.
+- **`enumeration-members`.** An enumeration definition owning an attribute, a
+  value written `derived q;` or `in s;`, or a value typed by another definition
+  (§7.8.2). A warning.
+- **`specialization-target-kind`.** `part def D :> w1;` (a definition
+  specialising a usage) or `part w :> W;` (a usage subsetting a definition),
+  §7.6.2 and §7.6.3. A warning.
+- **`inherited-name-conflict`.** Two features of one name inherited from
+  unrelated generals, or an owned feature named as an inherited one it does not
+  redefine (§7.6.2). `:>> A::x, B::x` resolves it; a behaviour's or constraint's
+  parameter redefines the inherited one of its position. A warning.
+- **`assignment-to-constant`.** `assign x := 1;`, `entry assign x := 5;` or a
+  transition's `do assign x := 2` where `x` is declared `constant` or
+  `readonly`: an assignment's target must be able to vary over time (§8.3.17.5
+  validateAssignmentActionUsage). A warning.
+- **`modifier-not-read`.** A usage written `portion`, `derived`, `var`, `event`
+  or `member`, or a type written `all`: the keyword is kept and saved, and no
+  check or analysis reads it, so no verdict takes it into account. An info.
+- **`setting-not-read`.** The `to` target of a `send` or `perform` action, an
+  import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first`
+  prefix, or a `then` prefix with no action member before it: kept and saved,
+  and no check reads it. An info. (A `then` after an action member is the
+  succession from it, §7.17.2.)
+- **`library-name-not-imported`.** `attribute m : Real;` with no import of
+  `ScalarValues`: nothing in scope has the name (KerML §8.2.3.5.4), so the
+  bundled library's own index answered it, and another tool may refuse the file.
+  One finding for each root, naming what each name was read as. A unit symbol is
+  never taken for a part's type: `part a : A;` with no `A` in sight stays
+  unresolved. An info.
+- **`value-type-not-found`.** `attribute r : Gone;` where nothing loaded is named
+  `Gone`: the name is kept as text and no check reads the attribute's type. A
+  part, port or item typed so is an error (`unresolved-type-ref`). An info.
+- **`trigger-not-declared`.** `accept Go then b;` where nothing loaded is named
+  `Go`: a single name is the type of what is accepted (§7.17.8). The walks take
+  it as an event of that name. An info.
+- **`value-name-unresolved`.** `attribute e : ScalarValues::Real = nosuch + 1;`:
+  the value reads a name nothing in scope has, alone or inside a call or a list,
+  so it is not determined. A warning.
+- **`feature-not-accessible`.** `connect V::a to b;` or `part c :> V::a;` where
+  nothing is a `V`: read as one feature every `V` shares, where SysML names it
+  through a usage (`v.a`). An info.
+- **`send-payload-is-type`.** `send Go via p;` where `Go` is a definition: the
+  payload is an expression that gives a value (§7.17.7), and it is read as
+  sending some `Go`. An info.
+- **`import-visibility`.** `import P::*;` with no `private`, `protected` or
+  `public`, which §7.5.3 requires; it is read as `private`. An info.
+- **`nonunique-over-unique`.** A `nonunique` feature that subsets or redefines a
+  unique one, whose values admit no repetition (KerML
+  validateSubsettingUniquenessConformance). A warning.
+- **`message-non-occurrence`.** `message of V from a.x to b.y` where `x` is an
+  attribute: a message's ends are events, and an event references an occurrence
+  (§7.16.3). A message typed by a flow definition that has ends is
+  `flow-definition-conformance`'s (§8.4.9). A warning.
+- **`connection-definition-ends`.** A non-abstract connection or interface
+  definition with fewer than two ends, counting inherited ones (§7.13.2: "Unless
+  it is abstract, a connection definition or usage must have at least two end
+  features"). An `abstract` connection usage is likewise not asked for two
+  endpoints by `connector-endpoints`. A warning.
+- **`flow-definition-conformance`.** A flow definition with more than two ends,
+  or a non-abstract one without exactly two (§7.16.2); a flow usage relating, at
+  its source or target, an occurrence that does not specialise the definition
+  end of that position; a payload the definition constrains that is disjoint
+  from what the usage carries. A warning; `flow-definition-unread` (info) names
+  an end the check could not locate. See **Flow definitions** above.
 - **`interface-end-not-port`.** An interface definition end typed by a part or
   item definition, or an interface usage joining parts (§7.14.2: all the end
   features of an interface must be port usages). A keyword-less end typed by a
@@ -5448,8 +5532,11 @@ any of these at the language level:
   over a part definition, `constraint q : Eng`, `requirement r : Eng`,
   `case k : Eng` or `view v : Eng`: a usage is defined only by definitions of
   its own kind (§7.9.2, §7.10.2, §7.11.1 a part also by item definitions,
-  §7.17.2, §7.18, §7.19–§7.23). Library and KerML types are allowed; ports are
-  `port-typing`.
+  §7.17.2, §7.18, §7.19–§7.23). `occurrence o : Weight` over an attribute
+  definition is reported (§7.9.2: occurrence definitions only), and an
+  enumeration usage is defined by a single enumeration definition (§7.8.1), so
+  `enum e : Box` and `enum e : Color, Size` are reported. Library and KerML
+  types are allowed; ports are `port-typing`.
 - **`unique-value-repeated`.** `attribute ys : Real [2] = (1.0, 1.0)` repeats a
   value on a unique feature (§7.6.3: no two values of a unique feature may be
   the same); add `nonunique` if the repeat is meant. A redefinition inherits a
@@ -5533,6 +5620,12 @@ any of these at the language level:
   and `snapshot s;` forms are read as occurrence usages; root-level markers,
   definition markers and markers on another usage kind are reported. A usage
   marked both ways is reported as well.
+- **`referential-features`.** A part, item, occurrence, connection, action or
+  state usage written composite (not `ref`, `end` or directed) inside an
+  attribute definition or usage (§8.3.7: all features of an attribute are
+  non-composite), or inside a port definition or usage other than a nested port
+  (§7.12.2: they must be referential). Write it `ref`, give a port feature a
+  direction, or move the part out. A warning.
 - **`specialization-kind-incompatible`.** `item def C :> V` over `attribute def V`
   and `part def B :> Q` over `port def Q` cross lines of the metaclass hierarchy
   (§7.7.2); an `enum def` may not specialise another `enum def` (§7.8.2). A
@@ -5545,7 +5638,9 @@ any of these at the language level:
   names (plain or quoted, the head possibly `::` qualified) is read, and only where the types are resolved. A warning.
 
 `port-direction` no longer asks for `in`/`out` on a port whose features are
-directed: it reports only a port that says nothing about direction anywhere. A
+directed: it reports only a port that says nothing about direction anywhere, and
+that as an info, since the spec allows it (§7.12.1; its own example writes
+`port clientPort;`): such a port's connections have no direction to compare. A
 definition that is not given (an untyped feature, a payload name that does not
 resolve) gives no finding: the rules only report what the model states.
 
@@ -5708,7 +5803,7 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 **Source of truth:** `src/ui/store.ts:3608-3790` (`runValidation`,
 `solveParametric`: the four buttons), `2299-2491` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2411-2418` (`feasible`), `src/ui/App.tsx:46-94`
+`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/App.tsx:46-94`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -5960,7 +6055,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:648-665`, `1481-1511` (the two rules that ask),
+`src/validation/rules.ts:675-692`, `1530-1560` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6223,8 +6318,10 @@ keeps the previous version for about 30 days (up to 100 versions): **Open in
 Google Drive ↗**, then *Manage versions*; mark one *Keep forever* to keep it
 longer.
 
-**A file written by hand.** The app writes files in its own layout: `//`
-comments go, while `doc` and `comment` bodies stay. The first time you save a
+**A file written by hand.** The app writes files in its own layout. A `//`
+comment on a line of its own, behind a declaration or at the end of a body stays with
+the declaration it stands by; one inside a statement goes, and Problems says so
+(`mapper/comment-not-kept`). `doc` and `comment` bodies stay. The first time you save a
 file that was written by hand or by another tool, the strip asks once: **Save
 anyway**, **Save as copy** (the original stays as it is), or **Cancel**. Files
 the app wrote itself never ask. A file with a syntax error opens with its parse
@@ -6379,7 +6476,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 (`UNDO_LIMIT`: undo is bounded), `1781-1811` (`RECOMPUTE_DEBOUNCE_MS`: the
 derived surfaces lag), `5516-5639` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2411-2418` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 
@@ -6473,7 +6570,7 @@ standard library: see the *Strip · error or note* row.)
 | Strip · link to copy by hand | When the browser refuses the clipboard — for the strip's **Copy link** or the panel's — the link, read-only and selected, beside whatever row the strip shows; it goes once you click elsewhere | `drive-link-text` |
 | Strip · unsaved changes | **Save to Drive**, as `Ctrl/⌘ + Shift + S` does | `drive-strip-save` |
 | Strip · Save to Drive as… | The file name, prefilled (`.sysml` added when missing), then **Save**: a new file in the root of My Drive, attached. Signed out, the button reads **Sign in and save** — disabled, reading *Loading Google sign-in…*, until Google's script has loaded | `drive-saveas-name`, `drive-saveas-confirm`, `drive-saveas-cancel` |
-| Strip · rewrite question | The first save of a file written by hand or by another tool: **Save anyway** (in this app's layout, `//` comments dropped), **Save as copy**, **Cancel** | `drive-strip-rewrite-ok`, `drive-strip-rewrite-copy`, `drive-strip-rewrite-cancel` |
+| Strip · rewrite question | The first save of a file written by hand or by another tool: **Save anyway** (in this app's layout; a `//` comment inside a statement is not kept), **Save as copy**, **Cancel** | `drive-strip-rewrite-ok`, `drive-strip-rewrite-copy`, `drive-strip-rewrite-cancel` |
 | Strip · guard | Before New, Open, Import, a branch switch or a merge that resolves, joining a room, Close Drive file, Sign out or a Drive open replaces a model with unsaved Drive changes, or lets go of its file: **Save to Drive and continue**, **Discard and continue**, **Keep editing**. Before a Drive open replaces work no save holds: **Open anyway**, **Keep editing** | `drive-guard-save`, `drive-guard-discard`, `drive-guard-keep`, `drive-guard-open-anyway` |
 | Strip · conflict | The file changed in Drive since you opened it: **Save as copy**, **Overwrite** (Drive keeps the other version for about 30 days, under Manage versions), **Reload from Drive** (one Undo step back to yours) | `drive-strip-copy-save`, `drive-strip-overwrite`, `drive-strip-reload` |
 | Strip · view access, or gone | **Save to Drive as…** writes your own copy | `drive-strip-save-as` |

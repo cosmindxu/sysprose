@@ -31,6 +31,7 @@ import {
   Model,
   findLibraryType,
   isRelationship,
+  isUsage,
   type ElementId,
   type ElementRecord,
 } from '@core/index';
@@ -100,8 +101,16 @@ function addSpecialization(model: Model, id: ElementId, targetId: ElementId, nam
  * `:>>` as a name until the library is merged. Empty for any other owner, and for a type of the user's own, which the
  * parse already read.
  */
+const FLOW_OWNERS = new Set(['FlowDefinition', 'FlowUsage', 'Flow', 'SuccessionFlowUsage']);
+
 function libraryAnnotationHomes(model: Model, cell: ElementRecord): Set<ElementId> {
   const owner = cell.ownerId !== null ? model.get(cell.ownerId) : undefined;
+  // A flow definition or usage redefines the payload of its library base (SysML v2 §7.16.2: "The payload of a flow
+  // definition can be constrained by redefining the payload feature of the flow", `ref item :>> payload : Fuel;`).
+  // Only the library bases its implicit specialization reaches are homes, so a user feature is never bound this way.
+  if (owner !== undefined && owner.attrs.isLibrary !== true && FLOW_OWNERS.has(owner.eClass)) {
+    return new Set(generalizationsWithImplicit(model, owner.id).filter((g) => g.attrs.isLibrary === true).map((g) => g.id));
+  }
   if (owner?.eClass !== 'MetadataUsage' || owner.attrs.annotation !== true || typeof owner.attrs.type !== 'string') return new Set();
   const def = resolveDeclaredTypeName(model, owner.attrs.type, owner.ownerId, owner.id);
   if (def?.eClass !== 'MetadataDefinition' || def.attrs.isLibrary !== true) return new Set();
@@ -197,7 +206,39 @@ export function resolveDeclaredTypeName(
 ): ElementRecord | undefined {
   const query = name.trim();
   if (query === '') return undefined;
-  return resolveUserType(model, query, scopeId, excludeId) ?? resolveLibraryTypeName(model, query);
+  return resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId) ?? resolveLibraryTypeName(model, query);
+}
+
+/**
+ * Whether a bare name reaches a library element only by the library's name index: nothing the scope declares, inherits
+ * or imports has it. KerML gives such a name no meaning there (§8.2.3.5.4); this tool takes the library's element, and
+ * the `library-name-not-imported` rule says so.
+ */
+export function isUnimportedLibraryName(model: Model, name: string, scopeId: ElementId | null, excludeId: ElementId): boolean {
+  const query = name.trim();
+  if (query === '' || query.includes('::') || query.includes('.')) return false;
+  if (resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId)) return false;
+  return findLibraryType(model, query) !== undefined;
+}
+
+/**
+ * A library element the name reaches through the scope's own imports (`private import ISQElectromagnetism::*;` then
+ * `:> magneticDipoleMoment`), asked before the library's first-wins name index: that index answers a simple name
+ * with whichever library package declares it first (`ISQAtomicNuclear::magneticDipoleMoment`), ignoring what the
+ * writer imported (KerML §8.2.3.5.4: a name is resolved in its namespace, imports included, before any outer one).
+ * Only a bare name is asked here; a qualified path keeps the library walk.
+ */
+function resolveImportedLibraryType(
+  model: Model,
+  name: string,
+  scopeId: ElementId | null,
+  excludeId: ElementId,
+): ElementRecord | undefined {
+  if (name.includes('::') || name.includes('.')) return undefined;
+  return resolveFullName(model, name, scopeId, {
+    exclude: excludeId,
+    accept: (hit) => hit.attrs.isLibrary === true && isTypeCandidate(hit),
+  });
 }
 
 /**
@@ -217,6 +258,8 @@ interface PendingBinding {
   elementId: ElementId;
   targetId: ElementId;
   clearTypeRef: boolean;
+  /** The bare name, when only the library's name index has it ({@link isUnimportedLibraryName}). */
+  unimported?: string;
   /**
    * Set for a `:>` the parse left unresolved: the name as written, to drop
    * from `attrs.specializes` once the relationship stands in for it.
@@ -224,6 +267,30 @@ interface PendingBinding {
   specializes?: string;
   /** Set for a `:>>` the parse left unresolved: the name as written, to drop from `attrs.redefines`. */
   redefines?: string;
+}
+
+/**
+ * Bind each `alias Torque for ISQ::TorqueValue;` the parse left by name: it resolves within the file, and the library is
+ * only here. What the parse then typed by `Torque` it typed by the alias itself, there being nothing behind it, and every
+ * such typing was reported as typed by no type; those are moved to what the alias stands for.
+ */
+function resolveLibraryAliases(model: Model): void {
+  const found: { alias: ElementRecord; target: ElementId }[] = [];
+  for (const el of model.ofKind('Membership')) {
+    if (el.attrs.isLibrary === true || typeof el.attrs.aliasFor !== 'string') continue;
+    const target = resolveDeclaredTypeName(model, el.attrs.aliasFor, el.ownerId, el.id);
+    if (target && target.id !== el.id) found.push({ alias: el, target: target.id });
+  }
+  if (found.length === 0) return;
+  model.transaction(() => {
+    for (const { alias, target } of found) {
+      model.update(alias.id, { target: [target] });
+      clearAttr(model, alias.id, 'aliasFor');
+      for (const rel of [...model.relationshipsTo(alias.id)]) {
+        if (rel.id !== alias.id) model.update(rel.id, { target: (rel.target ?? []).map((t) => (t === alias.id ? target : t)) });
+      }
+    }
+  });
 }
 
 /**
@@ -246,6 +313,7 @@ interface PendingBinding {
 export function resolveTypeReferences(model: Model): number {
   let resolved = 0;
   resolveImportTargets(model);
+  resolveLibraryAliases(model);
 
   for (;;) {
     // Phase 1 — decide, without mutating.
@@ -266,7 +334,7 @@ export function resolveTypeReferences(model: Model): number {
           if (typeof name !== 'string' || name.trim() === '') continue;
           const target = resolveDeclaredTypeName(model, name, el.ownerId, el.id);
           if (target && target.id !== el.id) {
-            pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, specializes: name });
+            pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, specializes: name, ...(isUnimportedLibraryName(model, name, el.ownerId, el.id) ? { unimported: name.trim() } : {}) });
           }
         }
       }
@@ -278,8 +346,10 @@ export function resolveTypeReferences(model: Model): number {
       const redefines = el.attrs.redefines;
       if (Array.isArray(redefines)) {
         const homes = libraryAnnotationHomes(model, el);
+        const flowOwned = homes.size > 0 && FLOW_OWNERS.has(model.get(el.ownerId ?? '')?.eClass ?? '');
         for (const name of homes.size > 0 ? redefines : []) {
           if (typeof name !== 'string' || name.trim() === '') continue;
+          if (flowOwned && name !== 'payload') continue; // a flow's only library redefinition read here is its payload
           const target = resolveRedefinedFeature(model, name, el.id, el.ownerId);
           if (target && target.ownerId !== null && homes.has(target.ownerId)) {
             pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, redefines: name });
@@ -295,8 +365,12 @@ export function resolveTypeReferences(model: Model): number {
           continue;
         }
         const target = resolveDeclaredTypeName(model, typeRef, el.ownerId, el.id);
+        const unimported = isUnimportedLibraryName(model, typeRef, el.ownerId, el.id);
+        // The index answers unit symbols too: `part a : A;` with no `A` in sight is no ampere. A usage is no type to
+        // guess, so the name stays unresolved and its warning stands.
+        if (unimported && target && isUsage(target.eClass)) continue;
         if (target && target.id !== el.id) {
-          pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: true });
+          pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: true, ...(unimported ? { unimported: typeRef.trim() } : {}) });
         }
         continue;
       }
@@ -325,6 +399,7 @@ export function resolveTypeReferences(model: Model): number {
     model.transaction(() => {
       for (const id of redundant) clearAttr(model, id, 'typeRef');
       for (const b of pending) {
+        if (b.unimported !== undefined) model.setAttrs(b.elementId, { unimportedNames: [...((model.get(b.elementId)?.attrs.unimportedNames as string[] | undefined) ?? []), b.unimported] });
         if (b.specializes !== undefined) {
           addSpecialization(model, b.elementId, b.targetId, b.specializes);
         } else if (b.redefines !== undefined) {
