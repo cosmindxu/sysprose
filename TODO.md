@@ -2265,3 +2265,12 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       require the word; it is read as private without a finding.
 - [ ] **`nonunique` on a feature that subsets or redefines a unique one** draws no finding (KerML
       validateSubsettingUniquenessConformance per OpenSysML; clause to be confirmed).
+- [ ] **A library name used without an import** (`attribute m : Real;`) is found by a last-resort index and nothing says
+      so; the index also answers unit symbols, so a part typed by a name that is not visible is typed by a unit
+      (`part a : A` by the ampere, `part t : T` by the tesla).
+
+`scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
+verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
+agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
+typing for an entry/do/exit action (5), `p10` is a name the scope declares itself (Sysprose's reading, §7.6.2), and two
+are the open item above.
