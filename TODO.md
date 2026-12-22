@@ -2272,7 +2272,8 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **A trigger naming nothing:** `trigger-not-declared` (info; §7.17.8: a single name is the type of what is accepted).
 - [x] **An end or a subsetting of a feature of a definition nothing around is:** `feature-not-accessible` (info: it is read
       as one feature every such thing shares, the form `refine` is written with).
-- [x] **A value reading an unknown name:** `value-name-unresolved` (warning). Not read: names inside a function call.
+- [x] **A value reading an unknown name:** `value-name-unresolved` (warning), in every form of
+      expression: calls, lists and bodies too (`headNamesOf`).
 - [x] **`transition a -> b;`**, this tool's notation: `mapper/transition-arrow` (info, once a file; Save writes the standard
       form). `nonunique` over an implicit library general (`part p : T[2..*] nonunique`) and a multiplicity after the type are
       legal by the spec's own notation tables: OpenSysML's errors there are not followed.
@@ -2282,8 +2283,14 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [ ] **In requirements, still unsaid:** `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
 - [ ] **The interface-protocol walk reads `send Req via p;` only**, the form `send-payload-is-type` reports; the standard
       `send new Req() via p;` is refused (`mapper/state-form-unread`), so a standard model gets no protocol verdict.
-- [ ] **Verdicts are not compared with another tool:** `referee-opensysml.ts` compares names and bindings only, not what a
-      state machine reaches or which configurations are valid.
+- [x] **Verdicts compared with OpenSysML** (`scripts/referee-verdicts.ts`, 2026-12-22, 314 files): 22 of 22 families have the
+      same valid configurations; 83 of 88 state machines enter the same states over every event sequence of length 3, and the
+      5 others are choices it resolves by declaration order (each missing state is entered once the two transitions are
+      swapped). It entered no state Sysprose calls unreachable. Not compared: 43 machines and 17 families Sysprose does not
+      decide, 36 families without constraints, which it does not answer, and 9 machines it does not parse or run.
+- [x] **The start of a composite state** that names no initial substate was assumed without a word, so was a machine's whose
+      `entry;` leads nowhere, and `check-behaviour` never said the start its verdict rests on. The `start:` note names each,
+      in `reach` and `check-behaviour`, and the semantic profile states the reading.
 - [ ] **`refine` through a usage's path** (`bind battery.outputVoltage = …`), so its models can be written as SysML names them.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

@@ -562,7 +562,7 @@ const CODES = [
     code: 'validation/value-name-unresolved',
     source: 'validation',
     severity: 'warning',
-    when: 'A feature value reads a name nothing in scope or in the library has (`attribute e : Real = nosuch + 1;`), so the value is not determined. Names inside a function call are not judged, nor any value where a supertype or an import is unresolved.',
+    when: 'A feature value reads a name nothing in scope or in the library has (`attribute e : Real = nosuch + 1;`), so the value is not determined. Every form of expression is read, its function calls and lists included; a unit in brackets is left to the unit checks. Nothing is said where a supertype or an import is unresolved.',
     hint: 'Correct the name, or declare or import the feature the value reads.',
   },
   {

@@ -4041,8 +4041,10 @@ count as `transitions.fired`, and the transitions in the gap as
 `transitions.enabledNeverFired`.
 
 **Every figure carries the reading it holds under.** The semantic profile
-printed under each machine names seven things every published formalisation of
-state machines disagrees about — run-to-completion (chasing is bounded at 64
+printed under each machine names eight things every published formalisation of
+state machines disagrees about — start (the target of the entry succession;
+where the text names none, the first state declared, and a `start:` line says
+so, for the machine and for each composite state), run-to-completion (chasing is bounded at 64
 steps), priority (innermost substate first), exits (a step exits to the least
 common ancestor of its source and its target, and every transition is external:
 the next paragraph), history (shallow, by parent map), regions (a parallel state
@@ -4053,7 +4055,7 @@ definition or usage, an exhibit state among them, marked `parallel`, SysML v2
 attribute is not explored, and a witness on a parallel machine is published only if the interpreter replays it, so one that needs a non-declaration order of coupled regions is withheld), deferred
 events (none — there is no event pool), and time (discrete `after(n)`; the walk
 offers each `after(n)` label and each `accept after 5` time trigger as an event rather than advancing a clock). A
-verdict about a machine is a verdict under a reading of those seven, and one
+verdict about a machine is a verdict under a reading of those eight, and one
 that does not say which reading is one you cannot check. `exits` is the newest:
 it was added on 2026-10-21, after the step's reading changed and moved verdicts
 that none of the other six showed, so a `reach` or `check-behaviour` report
@@ -5486,8 +5488,8 @@ any of these at the language level:
   `Go`: a single name is the type of what is accepted (§7.17.8). The walks take
   it as an event of that name. An info.
 - **`value-name-unresolved`.** `attribute e : ScalarValues::Real = nosuch + 1;`:
-  the value reads a name nothing in scope has, so it is not determined. Names
-  inside a function call are not judged. A warning.
+  the value reads a name nothing in scope has, alone or inside a call or a list,
+  so it is not determined. A warning.
 - **`feature-not-accessible`.** `connect V::a to b;` or `part c :> V::a;` where
   nothing is a `V`: read as one feature every `V` shares, where SysML names it
   through a usage (`v.a`). `refine` is written with this form. An info.

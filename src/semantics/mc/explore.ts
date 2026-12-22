@@ -127,6 +127,8 @@ import {
   type StepCandidates,
   type StepInput,
   type UndeterminedGuard,
+  entryControlEdges,
+  initialSubstate,
 } from './config';
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, firesApplied, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
@@ -3926,27 +3928,50 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
 
 /**
  * SysML v2 §7.18.2 names the initial state by a succession from the entry action and names no default. A machine
- * with two or more substates joined by transitions and neither an entry action nor an `initial` node therefore has
- * no stated start; the walk starts at the first state declared, and says so (a note, not a validation finding).
+ * with two or more substates joined by transitions, and neither a succession from an entry action (a bare `entry;`
+ * names nothing) nor an `initial` node, therefore has no stated start; the walk starts at the first state declared, and
+ * says so (a note, not a validation finding). So does every composite state in it: one with substates and no such
+ * succession of its own opens in its first substate when it is entered.
  */
-function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string } {
-  if (isParallelState(model, machine.id)) return {};
+export function noEntryNote(model: Model, machine: ElementRecord): { startNote?: string } {
   const region = machineRegion(model, machine.id);
+  const notes: string[] = [];
+  const root = unstatedStart(model, machine, region);
+  if (root !== undefined) {
+    notes.push(
+      `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
+        `the walk starts at the first state declared${root ? ` ("${root}")` : ''}`,
+    );
+  }
+  const nested: string[] = [];
+  for (const st of region.descendants) {
+    if (st.eClass !== 'StateUsage' || isParallelState(model, st.id)) continue;
+    const kids = region.directStates(st.id);
+    if (kids.length === 0) continue;
+    const own = model.children(st.id);
+    if (entryControlEdges(model, st.id).length > 0 || own.some((c) => c.eClass === 'InitialNode')) continue;
+    const first = initialSubstate(model, st.id);
+    nested.push(`${st.declaredName ?? st.id} ("${(first !== null ? model.get(first)?.declaredName : undefined) ?? '?'}")`);
+  }
+  if (nested.length > 0) {
+    notes.push(`${nested.length === 1 ? 'a composite state names' : 'composite states name'} no initial substate either, and ${nested.length === 1 ? 'is' : 'each is'} entered at the first one declared: ${nested.join(', ')}`);
+  }
+  return notes.length === 0 ? {} : { startNote: notes.join('; ') };
+}
+
+/** The first state declared, when the machine's root names no start (`''` when it has no name); undefined when it names one. */
+function unstatedStart(model: Model, machine: ElementRecord, region: ReturnType<typeof machineRegion>): string | undefined {
+  if (isParallelState(model, machine.id)) return undefined;
   const direct = region.directStates(machine.id);
-  if (direct.length < 2) return {};
+  if (direct.length < 2) return undefined;
   const owners = [region.root, ...(region.bases ?? [])];
-  if (owners.some((o) => model.children(o).some((c) => c.attrs.stateSubaction === 'entry'))) return {};
-  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return {};
+  if (owners.some((o) => entryControlEdges(model, o).length > 0)) return undefined;
+  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return undefined;
   const ids = new Set(direct.map((d) => d.id));
   if (!region.descendants.some((e) => e.eClass === 'TransitionUsage' && e.source?.[0] !== undefined && ids.has(e.source[0]))) {
-    return {};
+    return undefined;
   }
-  const first = entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined;
-  return {
-    startNote:
-      `no entry succession, so no initial state is named (SysML v2 §7.18.2 names none by default); ` +
-      `the walk starts at the first state declared${first ? ` ("${first}")` : ''}`,
-  };
+  return (entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined) ?? '';
 }
 
 /** The disclosure for sends written in the machine's entry/do/exit actions — see {@link MachineReach.sendNote}. */

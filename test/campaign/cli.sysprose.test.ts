@@ -5029,6 +5029,7 @@ package P {
     expect(fm.deadlocksWithheld).toEqual([]);
     // Every report carries the reading it holds under (plan §3.8).
     expect(body.reach.profile.map((f) => f.field)).toEqual([
+      'start',
       'run-to-completion',
       'priority',
       'exits',
@@ -5688,6 +5689,7 @@ package P {
     expect(p.modality).toMatchObject({ value: 'guaranteed', failedClause: null, avoiding: null });
     // Every verdict carries the reading it holds under (plan §3.8).
     expect(body.behaviour.profile.map((f) => f.field)).toEqual([
+      'start',
       'run-to-completion',
       'priority',
       'exits',

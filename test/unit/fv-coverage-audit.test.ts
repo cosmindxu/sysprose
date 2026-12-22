@@ -11,6 +11,7 @@ import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/f
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { RULES_BY_ID } from '@validation/index';
 import { reachReport } from '@semantics/mc/explore';
+import { behaviourReport } from '@semantics/mc/patterns';
 import { runActionFlow } from '../../src/semantics/execute';
 import { saveRoundTripLosses } from '../../src/text/save-roundtrip';
 import { checkText } from '../../src/text/check';
@@ -588,7 +589,12 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
     const v = (x: string) => load(`package P { private import SI::*; part def B { attribute k : ScalarValues::Real = 1.0; } part def V :> B { attribute e : ScalarValues::Real = ${x}; } }`);
     expect((await v('nosuch + 1')).said).toEqual(['warning validation/value-name-unresolved']);
     expect((await v('k + 1')).said).toEqual([]);
-    expect((await v('min(k, 2.0)')).said).toEqual([]);
+    for (const x of ['min(nosuch, 2.0)', '(k, nosuch)', 'k->collect {in y; y + nosuch}', 'nosuch#(1)', 'nosuch.a.b', 'if k > 1 ? nosuch else k']) {
+      expect((await v(x)).said, x).toContain('warning validation/value-name-unresolved');
+    }
+    for (const x of ['min(k, 2.0)', '(k, 1.0e3)', 'k->collect {in y; y + k}', '2.0 [kg]', '1e3 + k', 'k as ScalarValues::Real']) {
+      expect((await v(x)).said, x).not.toContain('warning validation/value-name-unresolved');
+    }
   });
 
   it('a feature named by a definition nothing around is, is said; through a usage or inside a subtype it is not', async () => {
@@ -632,5 +638,30 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
     const { text } = await load(`package P { part def E; part def V { variation part x : E { variant part a : E; variant part b : E; } }
       part c1 : V { part :>> x = x::a; } part c2 :> c1 { part :>> x = x::b; } }`);
     expect(text).toContain('a binding every c1 holds');
+  });
+});
+
+describe('found by comparing verdicts with OpenSysML (2026-12-22)', () => {
+  const start = async (body: string): Promise<string | undefined> =>
+    reachReport(await bound(`package P { item def Go; state def M { ${body} } }`)).machines[0]!.startNote;
+  const T = 'transition first a accept Go then b;';
+
+  it('a composite state that names no initial substate is entered at the first, and reach says so (§7.18.2)', async () => {
+    expect(await start(`entry; then a; state a; state b { state c; state d; } ${T}`)).toMatch(/composite state names no initial substate.*b \("c"\)/);
+    expect(await start(`entry; then a; state a; state b { entry; then c; state c; state d; } ${T}`)).toBeUndefined();
+    expect(await start(`entry; then a; state a; state b parallel { state c; state d; } ${T}`)).toBeUndefined();
+  });
+
+  it('an `entry;` that leads nowhere names no start either', async () => {
+    expect(await start(`entry; state a; state b; ${T}`)).toMatch(/no initial state is named.*\("a"\)/);
+    expect(await start(`entry; then a; state a; state b; ${T}`)).toBeUndefined();
+  });
+
+  it('a check-behaviour verdict states the start it rests on', async () => {
+    const m = await bound(`package P { item def Go; state def M { state a; state b; ${T} } }`);
+    const id = m.all().find((e) => m.qualifiedName(e.id) === 'P::M')!.id;
+    const r = behaviourReport(m, { machineId: id, pattern: 'pattern=absence, scope=globally, p=state b' });
+    expect(r.startNote).toMatch(/starts at the first state declared \("a"\)/);
+    expect(r.profile[0]!.field).toBe('start');
   });
 });

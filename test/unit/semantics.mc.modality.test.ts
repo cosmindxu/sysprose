@@ -641,6 +641,7 @@ describe('the field is required and `null` on every claim but `fail`', () => {
       'machine',
       'profile',
       'properties',
+      'startNote', // this machine names no start: the verdict says which one it rests on
       'strictVacuity',
     ]);
     expect(report.properties[0].modality).toMatchObject({ value: 'not-decided', failedClause: 'store' });

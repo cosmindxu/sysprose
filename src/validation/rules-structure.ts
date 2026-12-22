@@ -46,7 +46,6 @@ import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-co
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
-import { namesReadIn } from '../semantics/relations';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
@@ -2085,6 +2084,40 @@ export const triggerNotDeclared: ValidationRule = {
   },
 };
 
+/** Words of the expression notation that name nothing (KerML §8.2.5.8). */
+const EXPRESSION_WORDS = new Set([
+  'if', 'else', 'and', 'or', 'xor', 'not', 'implies', 'true', 'false', 'null', 'new', 'all', 'istype', 'hastype', 'as', 'meta', 'in', 'out',
+  'inout', 'return', 'about', 'default', 'ref', 'attribute', 'private', 'doc',
+]);
+
+/**
+ * The first name of every path an expression's text reads: `a` of `a.b`, `Q::x` whole, the arguments and the function of
+ * `min(a, b)`, the items of a list, what stands in an `->op(…)` or a body `{in x; x + a}` (whose own `x` is left out).
+ * Read off the text, as the expression reader takes only a part of the notation. Left out: strings, what `[…]` holds (a
+ * unit or an index), a later step (after `.`, `->`), and the name of a named argument (`f(x = 1)`).
+ */
+export function headNamesOf(text: string): string[] {
+  const t = text.replace(/"(?:[^"\\]|\\.)*"/g, ' 0 ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+  const name = "(?:[A-Za-z_]\\w*|'(?:[^'\\\\]|\\\\.)+')";
+  const locals = new Set<string>();
+  if (t.includes('{')) for (const m of t.matchAll(new RegExp(`\\b(?:in|out|inout|attribute|ref|private)\\s+(${name})`, 'g'))) locals.add(m[1]!);
+  const out: string[] = [];
+  let bracket = 0;
+  let last = 0;
+  for (const m of t.matchAll(new RegExp(`${name}(?:\\s*::\\s*${name})*`, 'g'))) {
+    for (const ch of t.slice(last, m.index)) bracket += ch === '[' ? 1 : ch === ']' ? -1 : 0;
+    const before = t.slice(0, m.index).trimEnd();
+    const after = t.slice(m.index + m[0].length).trimStart();
+    last = m.index + m[0].length;
+    if (bracket > 0 || EXPRESSION_WORDS.has(m[0]) || locals.has(m[0])) continue;
+    if (/\d$/.test(t.slice(0, m.index))) continue; // the exponent of `1e3`
+    if ((before.endsWith('.') && !/\d\.$/.test(before)) || before.endsWith('->') || before.endsWith('::')) continue;
+    if (/^=(?!=)/.test(after) && /[(,]$/.test(before)) continue;
+    out.push(m[0].replace(/\s+/g, ''));
+  }
+  return out;
+}
+
 /**
  * `value-name-unresolved` — a feature value reads a name nothing in scope or in the library has (`attribute e : Real =
  * nosuch + 1;`). KerML §8.2.3.5: a feature reference in an expression is resolved in the feature's scope. Only the first
@@ -2113,14 +2146,7 @@ export const valueNameUnresolved: ValidationRule = {
     };
     for (const el of model.all()) {
       if (!isUserElement(el) || !isKindOf(el.eClass, 'Usage') || typeof el.attrs.value !== 'string') continue;
-      let names: string[];
-      try {
-        names = namesReadIn(parseExpr(el.attrs.value));
-      } catch {
-        continue; // a list `(a, b)` or another form this expression reader does not take: its own rules judge it
-      }
-      for (const path of new Set(names)) {
-        const head = path.split('.')[0]!.trim();
+      for (const head of new Set(headNamesOf(el.attrs.value))) {
         const plain = head.replace(/'/g, '');
         if (plain === '' || resolveFullName(model, head, el.id) !== undefined || findLibraryType(model, plain) !== undefined) continue;
         if (head.includes('::')) {

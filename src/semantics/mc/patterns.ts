@@ -136,6 +136,7 @@ import {
   classifyBottoms,
   constructsOf,
   exploreMachine,
+  noEntryNote,
   instanceContextsOf,
   hasChoice,
   livelockFinding,
@@ -617,6 +618,8 @@ export interface PropertyVerdict {
 export interface BehaviourReport {
   /** The machine the run was scoped to. */
   machine: (StateRef & { eClass: string }) | null;
+  /** Where the walk starts when the text names no start, which every verdict below rests on (`MachineReach.startNote`). */
+  startNote?: string;
   properties: readonly PropertyVerdict[];
   /** The reading every verdict holds under (plan §3.8). */
   profile: readonly ProfileField[];
@@ -4109,6 +4112,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
 
   return {
     machine,
+    ...(machineEl !== undefined && machine !== null ? noEntryNote(model, machineEl) : {}),
     properties: rows,
     profile: SEMANTIC_PROFILE,
     counts,

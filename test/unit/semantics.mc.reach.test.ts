@@ -166,6 +166,7 @@ describe('reach on FlightModes — the finding is the hidden choice', () => {
   it('carries the semantic profile on the report', () => {
     const r = reachReport(model);
     expect(r.profile.map((f) => f.field)).toEqual([
+      'start',
       'run-to-completion',
       'priority',
       'exits',
