@@ -40,7 +40,7 @@
 
 import { isRelationship, statementSubject } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { findLibraryType } from '../library/resolve';
+import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
 import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
@@ -1908,6 +1908,143 @@ export const settingNotRead: ValidationRule = {
       if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);
       if (el.attrs.succession === 'first') say(el, 'the `first` prefix');
       if (el.attrs.succession === 'then' && !thenTargets.has(el.id)) say(el, 'the `then` prefix (no action member before it to follow)');
+    }
+    return out;
+  },
+};
+
+/**
+ * `library-name-not-imported` — KerML §8.2.3.5.4: a name is resolved among what its namespace declares, inherits and
+ * imports. `attribute m : Real;` with no import of `ScalarValues` names nothing there; this tool takes the element the
+ * bundled library has under the name, which another tool refuses. One finding per root, listing the names. Info.
+ */
+export const libraryNameNotImported: ValidationRule = {
+  id: 'library-name-not-imported',
+  description: 'A bare library name used where no import brings it in, found by the library index.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const byRoot = new Map<ElementId, Map<string, string>>();
+    const first = new Map<ElementId, ElementId>();
+    for (const el of model.all()) {
+      if (!isUserElement(el)) continue;
+      const names = Array.isArray(el.attrs.unimportedNames) ? el.attrs.unimportedNames.filter((x): x is string => typeof x === 'string') : [];
+      if (typeof el.attrs.type === 'string' && isUnimportedLibraryName(model, el.attrs.type, el.ownerId, el.id)) names.push(el.attrs.type.trim());
+      if (names.length === 0) continue;
+      let root = el;
+      for (let o = el.ownerId; o !== null; o = root.ownerId) {
+        const up = model.get(o);
+        if (up === undefined) break;
+        root = up;
+      }
+      if (!first.has(root.id)) first.set(root.id, el.id);
+      const found = byRoot.get(root.id) ?? new Map<string, string>();
+      for (const n of names) {
+        const lib = findLibraryType(model, n);
+        if (lib) found.set(n, model.qualifiedName(lib.id));
+      }
+      byRoot.set(root.id, found);
+    }
+    let n = 0;
+    for (const [root, names] of byRoot) {
+      if (names.size === 0) continue;
+      const list = [...names].map(([k, v]) => `\`${k}\` as ${v}`).join(', ');
+      out.push({
+        id: `library-name-not-imported#${n++}`,
+        ruleId: 'library-name-not-imported',
+        severity: 'info',
+        message: `${qualifiedLabel(model, model.get(root)!)} uses library names no import brings into scope, read by the library's own index: ${list}. Another tool may refuse them (KerML §8.2.3.5.4).`,
+        elementId: first.get(root)!,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `import-visibility` — SysML v2 §7.5.3: "The visibility of an import is always shown explicitly by placing the keyword
+ * private, protected, or public before the import declaration" (BNF `Import = visibility = VisibilityIndicator 'import'
+ * …`). An import without one is read as `private`, the default of the abstract syntax. Info.
+ */
+export const importVisibility: ValidationRule = {
+  id: 'import-visibility',
+  description: 'An import written without private, protected or public.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || (el.eClass !== 'NamespaceImport' && el.eClass !== 'MembershipImport')) continue;
+      if (typeof el.attrs.visibility === 'string' || typeof el.attrs.importedName !== 'string') continue;
+      out.push({
+        id: `import-visibility#${out.length}`,
+        ruleId: 'import-visibility',
+        severity: 'info',
+        message: `\`import ${el.attrs.importedName};\` states no visibility, which SysML v2 §7.5.3 requires; it is read as \`private import ${el.attrs.importedName};\`.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `nonunique-over-unique` — KerML validateSubsettingUniquenessConformance: a feature that subsets or redefines a unique
+ * one is unique, its values being among the other's, which admit no repetition (SysML v2 §7.6.3: a usage is unique
+ * unless written `nonunique`). Only an explicit general of the model is judged. Warning.
+ */
+export const nonuniqueOverUnique: ValidationRule = {
+  id: 'nonunique-over-unique',
+  description: 'A nonunique feature subsets or redefines a unique one.',
+  severity: 'warning',
+  run(model) {
+    const out: Diagnostic[] = [];
+    const nonunique = (f: ElementRecord): boolean =>
+      f.attrs.isNonunique === true || (Array.isArray(f.attrs.modifiers) && f.attrs.modifiers.includes('nonunique'));
+    // A feature that states nothing inherits what it redefines states.
+    const isNonunique = (f: ElementRecord): boolean => nonunique(f) || redefinedClosure(model, f).some(nonunique);
+    for (const rel of model.all()) {
+      if (!isUserElement(rel) || (rel.eClass !== 'Subsetting' && rel.eClass !== 'Redefinition' && rel.eClass !== 'ReferenceSubsetting')) continue;
+      const sub = model.get(rel.source?.[0] ?? '');
+      const sup = model.get(rel.target?.[0] ?? '');
+      if (!sub || !sup || !isUserElement(sup) || sub.attrs.implicit === true || !nonunique(sub) || isNonunique(sup)) continue;
+      out.push({
+        id: `nonunique-over-unique#${out.length}`,
+        ruleId: 'nonunique-over-unique',
+        severity: 'warning',
+        message: `${qualifiedLabel(model, sub)} is \`nonunique\` and ${rel.eClass === 'Redefinition' ? 'redefines' : 'subsets'} ${qualifiedLabel(model, sup)}, which is unique: its values are among the other's, which admit no repetition (KerML validateSubsettingUniquenessConformance).`,
+        elementId: sub.id,
+      });
+    }
+    return out;
+  },
+};
+
+/**
+ * `value-type-not-found` — an attribute typed by a name nothing loaded has (`attribute r : Gone;`). The name is kept as
+ * text and the file loads, since a value type may live in a package not given to the tool; but no check reads the type,
+ * so it is said. A part, port or item typed so is an error (`unresolved-type-ref`), and a name an import withholds is
+ * `mapper/import-visibility`. Asked only with the library loaded. Info.
+ */
+export const valueTypeNotFound: ValidationRule = {
+  id: 'value-type-not-found',
+  description: 'An attribute is typed by a name nothing loaded has.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    if (!model.hasLibrary) return out;
+    for (const el of model.all()) {
+      if (!isUserElement(el) || (el.eClass !== 'AttributeUsage' && el.eClass !== 'AttributeDefinition') || typeof el.attrs.type !== 'string') continue;
+      const type = el.attrs.type.trim();
+      if (type === '' || model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping')) continue;
+      if (resolveDeclaredTypeName(model, type, el.ownerId, el.id)) continue;
+      if (resolveFullName(model, type, el.ownerId, { exclude: el.id, allowNonPublicImports: true })) continue;
+      out.push({
+        id: `value-type-not-found#${out.length}`,
+        ruleId: 'value-type-not-found',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} is typed by \`${type}\`, which names nothing loaded: the name is kept as text and no check reads the attribute's type.`,
+        elementId: el.id,
+      });
     }
     return out;
   },

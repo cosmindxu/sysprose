@@ -73,7 +73,7 @@ describe('`entry action initial`', () => {
 });
 
 describe('`entry assign x := 1;` and `do send X to Y;`', () => {
-  const pre = '  attribute x : Integer;\n';
+  const pre = '  attribute x : ScalarValues::Integer;\n';
   it('reads `entry assign` as the long form reads it: a nameless entry action owning the assignment', async () => {
     const a = await load(wrap('    entry assign x := 1;\n    state off;', pre));
     const b = await load(wrap('    entry action { assign x := 1; }\n    state off;', pre));

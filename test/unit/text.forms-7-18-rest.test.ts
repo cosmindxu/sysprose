@@ -8,7 +8,7 @@ import { serializeElement } from '@text/serializer';
 
 const load = async (text: string): Promise<any> => loadModelText(text, { fileName: 'f.sysml' });
 const codes = (r: any) => r.diagnostics.map((d: any) => d.code);
-const W = (b: string) => `package P {\n item def E;\n attribute g : Boolean;\n attribute n : Integer;\n action eff;\n state def M {\n${b}\n }\n}\n`;
+const W = (b: string) => `package P {\n item def E;\n attribute g : ScalarValues::Boolean;\n attribute n : ScalarValues::Integer;\n action eff;\n state def M {\n${b}\n }\n}\n`;
 const ts = (m: any) => m.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary);
 const EX = `package Spec {
  state def VS parallel { state operating; state monitoring; }
@@ -73,7 +73,7 @@ describe('target-transition shorthand with [g]', () => {
     expect(ts(l.model).map((t: any) => t.attrs.guard)).toEqual(['n < 0']);
     const e = await load(W('state s { entry assign n := 1; do eff; }\n state s2 { do action x; }'));
     expect(e.report.diagnostics.filter((d: any) => d.severity === 'error')).toEqual([]);
-    const c = await load('package P { calc def C { in a : Boolean; in b : Boolean; in c : Boolean; if a then b else c } }');
+    const c = await load('package P { calc def C { in a : ScalarValues::Boolean; in b : ScalarValues::Boolean; in c : ScalarValues::Boolean; if a then b else c } }');
     expect(c.report.diagnostics).toEqual([]);
   });
 });

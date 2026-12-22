@@ -403,9 +403,12 @@ describe('semantic review (2026-12-21): readings the four reviewers found wrong 
     const V = `part def E; part def V { variation part engine : E { variant part e4 : E; variant part e6 : E; }
       variation part trans : E { variant part a : E; variant part m : E; } assert constraint only6 { engine == engine::e6 } }`;
     const v = await verdicts(`package P { ${V} part c1 : V { part :>> engine = engine::e4; } part c2 :> c1 { part :>> trans = trans::m; }
-      part c3 :> c1 { part :>> engine = engine::e6; part :>> trans = trans::a; } }`);
+      part def V3 :> V { part :>> engine; } part c3 : V3 { part :>> engine = engine::e6; part :>> trans = trans::a; }
+      part c4 :> c1 { part :>> engine = engine::e6; part :>> trans = trans::a; } }`);
     expect(v['P::c2']).toBe('violated');
     expect(v['P::c3']).toBe('holds');
+    // c1 fixed e4 with `=`: "such a binding cannot be overridden in a redefinition of the usage".
+    expect(v['P::c4']).toBe('invalid');
   });
 
   it('variability: a nested configuration selects in its own context (§7.6.2)', async () => {
@@ -534,5 +537,44 @@ describe('semantic review, second part (2026-12-21): names, enumerations, ends, 
     const { m, codes } = await load('package P { item def Go; action def A { accept Go; accept g : Go; accept Go; } }');
     expect(m.qualifiedName(to(m, 'P::A::g', 'FeatureTyping').id)).toBe('P::Go');
     expect(codes).toEqual([]);
+  });
+});
+
+describe('found by comparing with OpenSysML (2026-12-22)', () => {
+  const load = async (src: string) => {
+    const { model, report } = await loadModelText(src);
+    return { m: model!, said: report.diagnostics.map((d) => `${d.severity} ${d.code}`), text: report.diagnostics.map((d) => d.message).join(' | ') };
+  };
+
+  it('a library name no import brings in is read, and said; an import or a qualified name is silent', async () => {
+    const bare = await load('package P { part def A { attribute m : Real; attribute n : Real; } }');
+    expect(bare.said).toEqual(['info validation/library-name-not-imported']);
+    expect(bare.text).toContain('`Real` as ScalarValues::Real');
+    expect((await load('package P { private import ScalarValues::*; part def A { attribute m : Real; } }')).said).toEqual([]);
+    expect((await load('package P { part def A { attribute m : ScalarValues::Real; } }')).said).toEqual([]);
+  });
+
+  it('a part typed by a name nothing in scope has is unresolved, never a unit of that symbol', async () => {
+    const { m, said } = await load('package P1 { part def A; alias C for A; } package P2 { private import P1::C; part a : A; }');
+    const a = m.all().find((e) => m.qualifiedName(e.id) === 'P2::a')!;
+    expect(m.relationshipsFrom(a.id).filter((r) => r.eClass === 'FeatureTyping')).toEqual([]);
+    expect(said.some((c) => c.includes('unresolved'))).toBe(true);
+  });
+
+  it('an attribute typed by a name nothing loaded has is said, not passed over', async () => {
+    expect((await load('package P { attribute r : Gone; attribute s : Gone::X; }')).said).toEqual(['info validation/value-type-not-found', 'info validation/value-type-not-found']);
+    expect((await load('package P { attribute def T; attribute r : T; attribute m : ISQ::MassValue; attribute n : ScalarValues::Real; }')).said).toEqual([]);
+  });
+
+  it('an import with no visibility is read as private, and said (§7.5.3)', async () => {
+    const src = (v: string) => `package A { part def T; } package B { ${v}import A::*; part t : T; }`;
+    expect((await load(src(''))).said).toEqual(['info validation/import-visibility']);
+    expect((await load(src('private '))).said).toEqual([]);
+  });
+
+  it('a nonunique feature over a unique one is reported', async () => {
+    const src = (up: string) => `package P { part def T; part def A { part q : T[*]${up}; } part def B :> A { part :>> q[*] nonunique; } }`;
+    expect((await load(src(''))).said).toEqual(['warning validation/nonunique-over-unique']);
+    expect((await load(src(' nonunique'))).said).toEqual([]);
   });
 });

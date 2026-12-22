@@ -32,12 +32,11 @@ const ENDS: Record<string, [string, string]> = {
 
 /**
  * Differences a person has already judged, by OpenSysML's code: why they are no news. A file whose only errors are these
- * is still compared name by name. Judged against v0.14.0 on 2026-12-22; an entry that names a gap of Sysprose stays
- * here only while TODO.md holds it open.
+ * is still compared name by name. Judged against v0.14.0 on 2026-12-22.
  */
 const JUDGED: { code: string; when?: RegExp; why: string }[] = [
-  { code: 'unresolved', when: /import its package/, why: 'a library name used without an import: Sysprose finds it by its last-resort library index (open in TODO.md: it does not say so)' },
-  { code: 'import-visibility', why: 'an import with no visibility word: read as private (open in TODO.md: it does not say so)' },
+  { code: 'unresolved', when: /import its package/, why: 'a library name used without an import: Sysprose finds it by its last-resort library index and says so (`library-name-not-imported`)' },
+  { code: 'import-visibility', why: 'an import with no visibility word: read as private, and said (`import-visibility`)' },
 ];
 const judged = (error: string): string | undefined => JUDGED.find((j) => error.startsWith(`${j.code}:`) && (j.when?.test(error) ?? true))?.why;
 

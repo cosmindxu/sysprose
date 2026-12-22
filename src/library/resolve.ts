@@ -31,6 +31,7 @@ import {
   Model,
   findLibraryType,
   isRelationship,
+  isUsage,
   type ElementId,
   type ElementRecord,
 } from '@core/index';
@@ -209,6 +210,18 @@ export function resolveDeclaredTypeName(
 }
 
 /**
+ * Whether a bare name reaches a library element only by the library's name index: nothing the scope declares, inherits
+ * or imports has it. KerML gives such a name no meaning there (§8.2.3.5.4); this tool takes the library's element, and
+ * the `library-name-not-imported` rule says so.
+ */
+export function isUnimportedLibraryName(model: Model, name: string, scopeId: ElementId | null, excludeId: ElementId): boolean {
+  const query = name.trim();
+  if (query === '' || query.includes('::') || query.includes('.')) return false;
+  if (resolveUserType(model, query, scopeId, excludeId) ?? resolveImportedLibraryType(model, query, scopeId, excludeId)) return false;
+  return findLibraryType(model, query) !== undefined;
+}
+
+/**
  * A library element the name reaches through the scope's own imports (`private import ISQElectromagnetism::*;` then
  * `:> magneticDipoleMoment`), asked before the library's first-wins name index: that index answers a simple name
  * with whichever library package declares it first (`ISQAtomicNuclear::magneticDipoleMoment`), ignoring what the
@@ -245,6 +258,8 @@ interface PendingBinding {
   elementId: ElementId;
   targetId: ElementId;
   clearTypeRef: boolean;
+  /** The bare name, when only the library's name index has it ({@link isUnimportedLibraryName}). */
+  unimported?: string;
   /**
    * Set for a `:>` the parse left unresolved: the name as written, to drop
    * from `attrs.specializes` once the relationship stands in for it.
@@ -294,7 +309,7 @@ export function resolveTypeReferences(model: Model): number {
           if (typeof name !== 'string' || name.trim() === '') continue;
           const target = resolveDeclaredTypeName(model, name, el.ownerId, el.id);
           if (target && target.id !== el.id) {
-            pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, specializes: name });
+            pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, specializes: name, ...(isUnimportedLibraryName(model, name, el.ownerId, el.id) ? { unimported: name.trim() } : {}) });
           }
         }
       }
@@ -325,8 +340,12 @@ export function resolveTypeReferences(model: Model): number {
           continue;
         }
         const target = resolveDeclaredTypeName(model, typeRef, el.ownerId, el.id);
+        const unimported = isUnimportedLibraryName(model, typeRef, el.ownerId, el.id);
+        // The index answers unit symbols too: `part a : A;` with no `A` in sight is no ampere. A usage is no type to
+        // guess, so the name stays unresolved and its warning stands.
+        if (unimported && target && isUsage(target.eClass)) continue;
         if (target && target.id !== el.id) {
-          pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: true });
+          pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: true, ...(unimported ? { unimported: typeRef.trim() } : {}) });
         }
         continue;
       }
@@ -355,6 +374,7 @@ export function resolveTypeReferences(model: Model): number {
     model.transaction(() => {
       for (const id of redundant) clearAttr(model, id, 'typeRef');
       for (const b of pending) {
+        if (b.unimported !== undefined) model.setAttrs(b.elementId, { unimportedNames: [...((model.get(b.elementId)?.attrs.unimportedNames as string[] | undefined) ?? []), b.unimported] });
         if (b.specializes !== undefined) {
           addSpecialization(model, b.elementId, b.targetId, b.specializes);
         } else if (b.redefines !== undefined) {

@@ -265,7 +265,7 @@ describe('semantics — import visibility with the standard library bound (SH1)'
     expect(hidden.diagnostics.some((d) => d.message.startsWith('Constraint violated'))).toBe(false);
     // A value type is otherwise silent when unresolved; one that visibility withholds is reported.
     const attr = await checkText('package P { attribute def T; } package A { import P::*; } package B { attribute q : A::T; attribute r : Gone; }');
-    expect(attr.diagnostics.map((d) => d.code)).toEqual(['mapper/import-visibility']);
+    expect(attr.diagnostics.map((d) => d.code).sort()).toEqual(['mapper/import-visibility', 'validation/import-visibility', 'validation/value-type-not-found']);
     // A LIBRARY name is invisible to the mapper (no library yet): reported once the library is bound.
     const lib = (imp: string) =>
       `package A { ${imp} ScalarValues::*; ${imp} ISQ::*; } package B { attribute r : A::Real; attribute m : A::MassValue; item i : A::MassValue; }`;

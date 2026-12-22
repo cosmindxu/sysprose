@@ -15,7 +15,9 @@ const load = async (src: string): Promise<any> => loadModelText(src, { fileName:
 const find = (m: any, n: string): any => m.all().find((e: any) => m.qualifiedName(e.id) === n);
 const codes = (r: any): string[] => r.diagnostics.map((d: any) => d.code);
 /** `port commPort;` is written with no direction in the spec, so `validation/port-direction` is the one warning allowed. */
-const stray = (r: any): any[] => r.diagnostics.filter((d: any) => d.code !== 'validation/port-direction');
+/** What the load reports, but for the spec's own examples naming `Boolean`/`Integer` with no import in sight. */
+const written = (r: any): any[] => r.diagnostics.filter((d: any) => d.code !== 'validation/library-name-not-imported');
+const stray = (r: any): any[] => written(r).filter((d: any) => d.code !== 'validation/port-direction');
 const trans = (m: any, owner: string): any[] =>
   m.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary && m.qualifiedName(e.id).startsWith(`${owner}::`));
 const tr = (m: any, n: string): any => find(m, n);
@@ -248,7 +250,7 @@ describe('§7.18.2 state definitions', () => {
     // skipped body left `n` at its default, and the walk published `1 of 2 state(s) reachable … 1 dead` over a machine
     // whose entry action would have changed it). The empty-type reading above stays the no-op it was.
     const body = await run(EX.Exercising.replace('action def WarmUp;', 'attribute n : Integer = 0; action def WarmUp { assign n := 1; }'), 'Spec::Exercising');
-    expect(body.l.report.diagnostics).toEqual([]);
+    expect(written(body.l.report)).toEqual([]);
     expect(body.run.unopened).toMatch(/typed by .*whose body this interpreter does not read/);
     expect(body.walk.exhaustive).toBe(false);
     expect(constructs(body.walk)).toContain('state-effect');
@@ -295,7 +297,7 @@ describe('§7.18.2 state definitions', () => {
 
   it('OperationalStates (conditional successions): `initial.isStarting` guards kept; run and walk refuse the guarded start', async () => {
     const r = await run(EX.Op2, 'Spec::OperationalStates');
-    expect(r.l.report.diagnostics).toEqual([]);
+    expect(written(r.l.report)).toEqual([]);
     const m = r.l.model;
     const starts = m.all().filter((e: any) => e.eClass === 'Succession' && e.attrs.entryTransition);
     expect(starts.map((s: any) => s.attrs.guard)).toEqual(['not initial.isStarting', 'initial.isStarting']);
@@ -403,7 +405,7 @@ describe('§7.18.3 transition usages', () => {
     const seen: any[] = [];
     for (const c of reads) {
       const { model, report } = await load(body(c));
-      expect(report.diagnostics).toEqual([]);
+      expect(written(report)).toEqual([]);
       const t = tr(model, 'Spec::M::t');
       seen.push([t.attrs.trigger, t.attrs.guard, t.attrs.effect, t.attrs.effectType]);
     }

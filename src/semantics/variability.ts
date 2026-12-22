@@ -1410,8 +1410,23 @@ function selectionsOf(
       const inh = selectionsOf(model, g, points, cfgIds, seen);
       const gName = model.qualifiedName(g.id) || g.declaredName || g.id;
       for (const [pid, picks] of inh.chosen) {
-        if (chosen.has(pid)) continue;
-        chosen.set(pid, picks);
+        const own = chosen.get(pid);
+        if (own === undefined) {
+          chosen.set(pid, picks);
+          continue;
+        }
+        // The general fixed the choice (`= p::v`): "such a binding cannot be overridden in a redefinition of the usage"
+        // (§7.13.1), so another variant here states two values for the point.
+        const p = pointById.get(pid);
+        const variant = (key: string | undefined): string => p?.variants.find((x) => x.key === key)?.name ?? '?';
+        if (p !== undefined && picks.length === 1 && own.length === 1 && own[0] !== picks[0]) {
+          rows.push({
+            point: p.name,
+            text: `${p.name}::${variant(own[0])} over ${p.name}::${variant(picks[0])}`,
+            status: 'invalid',
+            reason: `${gName} fixes ${p.name} to ${variant(picks[0])}, and a value written with \`=\` cannot be overridden in a redefinition (SysML v2 §7.13.1)`,
+          });
+        }
       }
       for (const r of inh.rows) {
         const p = r.point === null ? undefined : points.find((x) => x.name === r.point);

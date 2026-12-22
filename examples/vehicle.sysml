@@ -1,30 +1,30 @@
 package VehicleModel {
 
     part def Vehicle {
-        attribute mass : Real = 1500.0;
-        attribute maxSpeed : Real = 220.0;
+        attribute mass : ScalarValues::Real = 1500.0;
+        attribute maxSpeed : ScalarValues::Real = 220.0;
         in port fuelIn : FuelPort;
         part engine : Engine;
         part transmission : Transmission;
     }
 
     part def Engine {
-        attribute power : Real = 150.0;
+        attribute power : ScalarValues::Real = 150.0;
         out port fuelOut : FuelPort;
         out port driveOut : TorquePort;
     }
 
     part def Transmission {
         in port driveIn : TorquePort;
-        attribute gears : Integer = 6;
+        attribute gears : ScalarValues::Integer = 6;
     }
 
     port def FuelPort {
-        attribute flowRate : Real;
+        attribute flowRate : ScalarValues::Real;
     }
 
     port def TorquePort {
-        attribute torque : Real;
+        attribute torque : ScalarValues::Real;
     }
 
     part vehicle : Vehicle {

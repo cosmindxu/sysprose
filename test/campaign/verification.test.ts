@@ -5941,8 +5941,8 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
       },
       {
         name: 'the usable-energy fraction',
-        from: 'usableEnergyFraction : Real = 0.8',
-        to: 'usableEnergyFraction : Real = 0.75',
+        from: 'usableEnergyFraction : ScalarValues::Real = 0.8',
+        to: 'usableEnergyFraction : ScalarValues::Real = 0.75',
         expect: { EnduranceRequirement: 'wc.a..', MassRequirement: 'w..a..' },
       },
       {

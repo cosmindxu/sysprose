@@ -263,7 +263,7 @@ test('deep modeling session: powertrain from scratch → text → validate → u
   expect(text1).toContain(marker);
   const text2 = text1.replace(
     marker,
-    'attribute torque : Real = 320;\n            ' + marker,
+    'attribute torque : ScalarValues::Real = 320;\n            ' + marker,
   );
   await editor.fill(text2);
   await page.getByTestId('text-apply').click();

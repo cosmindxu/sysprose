@@ -191,7 +191,7 @@ quantity is a ratio.
 
 ```sysml
 attribute mass : ISQ::MassValue = 3.4 [kg];
-attribute usableEnergyFraction : Real = 0.8;
+attribute usableEnergyFraction : ScalarValues::Real = 0.8;
 attribute endurance : ISQ::DurationValue = battery.capacity * usableEnergyFraction / cruisePower;
 ```
 
@@ -743,8 +743,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (76 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (76 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (80 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (80 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -5473,6 +5473,20 @@ any of these at the language level:
   prefix, or a `then` prefix with no action member before it: kept and saved,
   and no check reads it. An info. (A `then` after an action member is the
   succession from it, §7.17.2.)
+- **`library-name-not-imported`.** `attribute m : Real;` with no import of
+  `ScalarValues`: nothing in scope has the name (KerML §8.2.3.5.4), so the
+  bundled library's own index answered it, and another tool may refuse the file.
+  One finding for each root, naming what each name was read as. A unit symbol is
+  never taken for a part's type: `part a : A;` with no `A` in sight stays
+  unresolved. An info.
+- **`value-type-not-found`.** `attribute r : Gone;` where nothing loaded is named
+  `Gone`: the name is kept as text and no check reads the attribute's type. A
+  part, port or item typed so is an error (`unresolved-type-ref`). An info.
+- **`import-visibility`.** `import P::*;` with no `private`, `protected` or
+  `public`, which §7.5.3 requires; it is read as `private`. An info.
+- **`nonunique-over-unique`.** A `nonunique` feature that subsets or redefines a
+  unique one, whose values admit no repetition (KerML
+  validateSubsettingUniquenessConformance). A warning.
 - **`message-non-occurrence`.** `message of V from a.x to b.y` where `x` is an
   attribute: a message's ends are events, and an event references an occurrence
   (§7.16.3). A message typed by a flow definition that has ends is
@@ -6023,7 +6037,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:667-684`, `1522-1552` (the two rules that ask),
+`src/validation/rules.ts:671-688`, `1526-1556` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

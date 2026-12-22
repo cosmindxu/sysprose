@@ -2258,19 +2258,19 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 
 ### Found by comparing with OpenSysML v0.14.0 (2026-12-22), confirmed against the spec text
 
-- [ ] **A fixed value overridden.** §7.6 (feature values): a value written `=` "cannot be overridden in a redefinition of
-      the usage"; only a `default` can. `part c2 :> c1 { part :>> engine = engine::e6; }` over c1's `= engine::e4` is
-      judged HOLDS, and fv-coverage-audit pins that answer.
-- [ ] **An import with no visibility.** §7.5.3 and the grammar (`Import = visibility = VisibilityIndicator 'import'`)
-      require the word; it is read as private without a finding.
-- [ ] **`nonunique` on a feature that subsets or redefines a unique one** draws no finding (KerML
-      validateSubsettingUniquenessConformance per OpenSysML; clause to be confirmed).
-- [ ] **A library name used without an import** (`attribute m : Real;`) is found by a last-resort index and nothing says
-      so; the index also answers unit symbols, so a part typed by a name that is not visible is typed by a unit
-      (`part a : A` by the ampere, `part t : T` by the tesla).
+- [x] **A fixed variant re-selected.** §7.13.1: a value written `=` "cannot be overridden in a redefinition of the usage".
+      `part c2 :> c1 { part :>> engine = engine::e6; }` over c1's `= engine::e4` is an invalid configuration now, not HOLDS
+      (plain values already were a `constraint-violation`).
+- [x] **An import with no visibility** (§7.5.3) is still read as private, and `import-visibility` (info) says so.
+- [x] **`nonunique` over a unique feature:** `nonunique-over-unique` (warning; KerML validateSubsettingUniquenessConformance,
+      cited from OpenSysML, the KerML text not at hand).
+- [x] **A library name used without an import:** `library-name-not-imported` (info) lists what each was read as. The index no
+      longer answers a part's type with a unit: `part a : A` was the ampere, and `part engine : B` the byte (a pinned leniency).
+- [x] **An attribute typed by nothing loaded** (`attribute r : Gone;`) was silent by a pinned decision; `value-type-not-found`
+      (info) says it. The file still loads clean of errors.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings
 agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
 typing for an entry/do/exit action (5), `p10` is a name the scope declares itself (Sysprose's reading, §7.6.2), and two
-are the open item above.
+were units taken for a part's type, closed above.

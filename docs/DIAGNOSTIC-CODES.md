@@ -477,6 +477,34 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.
 - **Hint given:** Nothing to fix if the setting is meant; the checks judge the model as if it were absent.
 
+### `validation/library-name-not-imported`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A bare library name (`attribute m : Real;`, `item x :> Item;`) is used where nothing the scope declares, inherits or imports has it, and the bundled library index answered it. KerML §8.2.3.5.4 gives the name no meaning there, so another tool may refuse the file. One finding per root, listing each name and the element taken.
+- **Hint given:** Import the library package (`private import ScalarValues::*;`), or write the qualified name (`ScalarValues::Real`).
+
+### `validation/value-type-not-found`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An attribute is typed by a name nothing loaded has (`attribute r : Gone;`). The type may live in a package the tool was not given, so the name is kept as text and the file loads, but no check reads the attribute's type. A part, port or item typed so is an error instead.
+- **Hint given:** Correct the name, import or declare the type, or load the package that has it.
+
+### `validation/import-visibility`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** An import is written with no `private`, `protected` or `public`. SysML v2 §7.5.3 and the grammar require the word; the import is read as `private`, the default of the abstract syntax.
+- **Hint given:** Write `private import P::*;`, or `public import P::*;` to re-export what it imports.
+
+### `validation/nonunique-over-unique`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A feature written `nonunique` subsets or redefines a feature that is unique, the default (KerML validateSubsettingUniquenessConformance): its values are among the other's, which admit no repetition.
+- **Hint given:** Drop `nonunique`, or declare the feature it subsets or redefines `nonunique` too.
+
 ### `validation/message-non-occurrence`
 
 - **Severity:** warning
@@ -1510,4 +1538,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*202 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*206 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

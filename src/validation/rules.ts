@@ -74,6 +74,10 @@ import {
   assignmentToConstant,
   modifierNotRead,
   settingNotRead,
+  libraryNameNotImported,
+  importVisibility,
+  nonuniqueOverUnique,
+  valueTypeNotFound,
   connectorEndMultiplicity,
   individualConformance,
   timesliceSnapshotPlacement,
@@ -442,8 +446,8 @@ const unresolvedTypeRef: ValidationRule = {
       // `attrs.typeRef` (an unresolved `:` FeatureTyping) plus the node-level
       // keys the parser fills when an inline `:>`/`:>>`/`::>` target cannot be
       // resolved. `attrs.type` — the SILENT fallback for an unresolved `:` on
-      // an Attribute* — is deliberately not judged (pinned by
-      // `L3-unresolved-attribute-type-is-silent`), though it does count as a
+      // an Attribute* — is deliberately no error (`value-type-not-found` says
+      // it as an info), though it does count as a
       // hole for the scope test below.
       for (const { key, ref } of textualRefsOf(el)) {
         if (referenceResolves(model, el, key, ref)) continue;
@@ -2410,6 +2414,10 @@ export const RULES: ValidationRule[] = [
   assignmentToConstant,
   modifierNotRead,
   settingNotRead,
+  libraryNameNotImported,
+  importVisibility,
+  nonuniqueOverUnique,
+  valueTypeNotFound,
   successionNonOccurrence,
   usageTypingKind,
   uniqueValueRepeated,
