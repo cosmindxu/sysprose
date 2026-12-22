@@ -4453,9 +4453,10 @@ over which the walk and the interpreter refuse the machine), `entry assign …;`
 `exhibit A::B :> C;`, `abstract exhibit state x;`, `entry X;`/`do X;`/`exit X;`
 as a reference to the action `X` where one is visible (`mapper/state-ref-unresolved`
 says so where none is), and `do assign …` / `do action X : T` / `do X` as a
-transition effect. Refused with a code and a reason: `do send new T() …` as a
-transition effect and a send written in place of an entry, do or exit body
-(`mapper/state-form-unread`, §7.17.7/§7.18.3); `accept at <time expression>` (an
+transition effect. A send is written `send new T() via p;` (§7.17.7), in an
+action's body or in place of an entry, do or exit body, and the interface
+protocol check reads it. Refused with a code and a reason: `do send new T() …`
+as a transition effect (`mapper/state-form-unread`, §7.18.3); `accept at <time expression>` (an
 absolute-time trigger) and `accept when <expression>` (a change trigger), two of
 the three trigger kinds §7.17.8 names — this tool reads only the relative
 `accept after <duration>`, because it has no clock and no change monitor

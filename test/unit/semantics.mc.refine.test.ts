@@ -11,8 +11,6 @@ import { checkConformance } from '../../src/semantics/mc/conformance';
 import { checkInterfacePair, interfacesLines, interfacesReport } from '../../src/semantics/mc/interfaces';
 import { isKnownCode } from '@text/langium/diagnostic-codes';
 
-/** These models send an item by its type (`send Req via p;`), the form the protocol walk reads; `send-payload-is-type` says so. */
-const notASend = (d: { code?: string }): boolean => d.code !== 'validation/send-payload-is-type';
 
 const BASE = `
   state def Base {
@@ -23,7 +21,7 @@ const BASE = `
 
 async function load(body: string) {
   const r = await loadModelText(`package P {${body}\n}\n`, { fileName: 'c.sysml', library: 'none' });
-  expect(r.report.diagnostics.filter(notASend)).toEqual([]);
+  expect(r.report.diagnostics).toEqual([]);
   const model = r.model!;
   const id = (qn: string) => model.all().find((e) => model.qualifiedName(e.id) === qn)!.id;
   return { model, id };
@@ -160,7 +158,7 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
     const { model, id } = await load(`
   item def Req; port def PD { out item rq : Req; }
   part def H { port c : PD;
-    state def Y { entry; then a; state a { entry action r { send Req via c; } } state b; transition t1 first a accept go then b; }
+    state def Y { entry; then a; state a { entry action r { send new Req() via c; } } state b; transition t1 first a accept go then b; }
     state def X :> Y { transition t1 :>> t1 first a accept go then b; } }`);
     expect(row(model, id('P::H::X'))!.claim).toBe('pass');
   });
@@ -168,7 +166,7 @@ describe('sm-conf-actions — a specialisation that changes an effect is not pre
   it('an effect naming an action whose body holds a send is not walked: no verdict, never a pass', async () => {
     const { model, id } = await load(`
   item def Req; port def PD { out item rq : Req; }
-  part def H { port c : PD; action ask { send Req via c; }
+  part def H { port c : PD; action ask { send new Req() via c; }
     state def Y { entry; then a; state a; state b; transition t1 first a accept go do ask then b; }
     state def X :> Y { transition t1 :>> t1 first a accept go do ask then b; } }`);
     expect(row(model, id('P::H::X'))!.claim).toBe('inconclusive');
@@ -214,7 +212,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   port def ServerP { in item rq : Req; out item rs : Resp; }`;
   const CLIENT = `
   part def Client { port c : ClientP;
-    action ask { send Req via c; }
+    action ask { send new Req() via c; }
     exhibit state m { entry; then idle; state idle; state wait;
       transition t1 first idle accept go do ask then wait;
       transition t2 first wait accept Resp via c then idle; } }`;
@@ -222,7 +220,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
 
   async function run(body: string) {
     const r = await loadModelText(`package P {${HEAD}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
-    expect(r.report.diagnostics.filter(notASend)).toEqual([]);
+    expect(r.report.diagnostics).toEqual([]);
     const out = interfacesReport(r.model!);
     expect(out.pairs).toHaveLength(1);
     return { out: out.pairs[0], text: interfacesLines(r.model!, out).join('\n'), model: r.model! };
@@ -231,7 +229,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('a compatible request/response pair is compatible, and the flag is off by default', async () => {
     const { out, text } = await run(`${CLIENT}
   part def Server { port s : ServerP;
-    action reply { send Resp via s; }
+    action reply { send new Resp() via s; }
     exhibit state m { entry; then idle; state idle; state busy;
       transition t1 first idle accept Req via s then busy;
       transition t2 first busy accept done do reply then idle; } }
@@ -261,7 +259,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('a send nothing triggers is forced: no environment choice avoids the unspecified reception', async () => {
     const { out } = await run(`
   part def Client { port c : ClientP;
-    action ask { send Req via c; }
+    action ask { send new Req() via c; }
     exhibit state m { entry; then idle; state idle; state wait;
       transition t1 first idle do ask then wait; } }
   part def Server { port s : ServerP;
@@ -292,14 +290,14 @@ describe('interface automata — check-behaviour --interfaces', () => {
     const r = await loadModelText(`package P {
       ${HEAD}
       part def Client { port c : ClientP;
-        exhibit state m { entry; then idle; do action r { send Req via c; }
+        exhibit state m { entry; then idle; do action r { send new Req() via c; }
           state idle; state wait; transition t first idle accept go then wait; } }
       part def Server { port s : ServerP;
         exhibit state m { entry; then idle; state idle; state busy;
           transition t first idle accept ping then busy; } }
       ${SYS}
     }`, { fileName: 'root-do.sysml', library: 'none' });
-    expect(r.report.diagnostics.filter(notASend)).toEqual([]);
+    expect(r.report.diagnostics).toEqual([]);
     const out = interfacesReport(r.model!);
     expect(out.pairs).toHaveLength(1);
     expect(out.pairs[0].kind).toBe('no-verdict');
@@ -340,7 +338,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('a send the walk cannot attribute to a port gives no verdict, with the reason', async () => {
     const { out } = await run(`
   part def Client { port c : ClientP;
-    action ask { send Req; }
+    action ask { send new Req(); }
     exhibit state m { entry; then idle; state idle; state wait;
       transition t1 first idle accept go do ask then wait; } }
   part def Server { port s : ServerP;
@@ -362,7 +360,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(guarded.out.kind).toBe('no-verdict');
     const r = await loadModelText(`package P {${HEAD}${CLIENT}
   part def Server { port s : ServerP;
-    action reply { send Resp via s; }
+    action reply { send new Resp() via s; }
     exhibit state m { entry; then idle; state idle; state busy;
       transition t1 first idle accept Req via s then busy;
       transition t2 first busy accept done do reply then idle; } }
@@ -381,7 +379,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('hierarchy: a transition of a composite state applies in every substate (compatible), and a substate without one is a forced reception', async () => {
     const eager = `
   part def Client { port c : ClientP;
-    action ask { send Req via c; }
+    action ask { send new Req() via c; }
     exhibit state m { entry; then s0; state s0; state s1; state s2;
       transition t1 first s0 do ask then s1; transition t2 first s1 do ask then s2; } }`;
     const ok = await run(`${eager}
@@ -418,14 +416,14 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('an entry action that sends: the receiver must be ready in the state the sender then is in (compatible / forced reception)', async () => {
     const server = `
   part def Server { port s : ServerP;
-    exhibit state m { entry; then idle; state idle; state busy { entry action r { send Resp via s; } }
+    exhibit state m { entry; then idle; state idle; state busy { entry action r { send new Resp() via s; } }
       transition t1 first idle accept Req via s then busy; transition t2 first busy accept done then idle; } }
   ${SYS}`;
     const ok = await run(`${CLIENT} ${server}`);
     expect(ok.out.kind).toBe('compatible');
     const eager = `
   part def Client { port c : ClientP;
-    action ask { send Req via c; }
+    action ask { send new Req() via c; }
     exhibit state m { entry; then idle; state idle; state wait;
       transition t1 first idle do ask then wait; transition t2 first wait accept other then idle; } }`;
     const bad = await run(`${eager} ${server}`);
@@ -439,12 +437,12 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('an exit action and an effect that send, in order: the first output meets a receiver that cannot take it', async () => {
     const server = (body: string) => `${TWO}
   part def Server { port s : SP2;
-    action reply { send Ack via s; send Resp via s; }
-    exhibit state m { entry; then idle; state idle { exit action bye { send Ack via s; } } state busy;
+    action reply { send new Ack() via s; send new Resp() via s; }
+    exhibit state m { entry; then idle; state idle { exit action bye { send new Ack() via s; } } state busy;
       transition t1 first idle accept Req via s do reply then busy; ${body} } }`;
     const client = (acc: string) => `
   part def Client { port c : CP2;
-    action ask { send Req via c; }
+    action ask { send new Req() via c; }
     exhibit state m { entry; then idle; state idle; state w1; state w2; state w3; state fin;
       transition t1 first idle do ask then w1; ${acc} } }`;
     const sys = `part sys { part cl : Client; part sv : Server; connect cl.c to sv.s; }`;
@@ -463,7 +461,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   it('a send in a do action stays no-verdict', async () => {
     const { out } = await run(`${CLIENT}
   part def Server { port s : ServerP;
-    exhibit state m { entry; then idle; state idle; state busy { do action r { send Resp via s; } }
+    exhibit state m { entry; then idle; state idle; state busy { do action r { send new Resp() via s; } }
       transition t1 first idle accept Req via s then busy; } }
   ${SYS}`);
     expect(out.kind).toBe('no-verdict');
@@ -476,10 +474,10 @@ describe('interface automata — check-behaviour --interfaces', () => {
   port def OutP { out item m : Msg; }
   port def InP { in item m : Msg; }`;
   const partA = (trig: string) => `
-  part def A { port o : OutP; action snd { send Msg via o; }
+  part def A { port o : OutP; action snd { send new Msg() via o; }
     exhibit state m { entry; then s0; state s0; state s1; transition t first s0 ${trig} do snd then s1; } }`;
   const partB = `
-  part def B { port i : InP; port o : OutP; action fwd { send Msg via o; }
+  part def B { port i : InP; port o : OutP; action fwd { send new Msg() via o; }
     exhibit state m { entry; then s0; state s0; state s1; transition t first s0 accept Msg via i do fwd then s1; } }`;
   const partC = (acc: string) => `
   part def C { port i : InP; exhibit state m { entry; then s0; state s0; state s1; transition t first s0 ${acc} then s1; } }`;
@@ -487,7 +485,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
   async function runSys(body: string, opts: { queue?: number; warn?: boolean } = {}) {
     const r = await loadModelText(`package P {${MSG}${body}\n}\n`, { fileName: 'i.sysml', library: 'none' });
     // a relay hop's own port conformance is connection-compatibility's warning, not this reading's
-    if (opts.warn !== true) expect(r.report.diagnostics.filter(notASend)).toEqual([]);
+    if (opts.warn !== true) expect(r.report.diagnostics).toEqual([]);
     const rep = interfacesReport(r.model!, opts);
     return { rep, text: interfacesLines(r.model!, rep).join('\n'), model: r.model! };
   }
@@ -538,7 +536,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
 
   // Sender emits two items in a row; the receiver needs an environment event between them.
   const PAIR2 = `
-  part def Snd { port o : OutP; action snd { send Msg via o; }
+  part def Snd { port o : OutP; action snd { send new Msg() via o; }
     exhibit state m { entry; then s0; state s0; state s1; state s2; transition t1 first s0 do snd then s1; transition t2 first s1 do snd then s2; } }
   part def Rcv { port i : InP;
     exhibit state m { entry; then s0; state s0; state s1; state s2; state s3;
@@ -639,7 +637,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
 
   it('a queued head the receiver can never accept is an unspecified reception (forced), whatever the bound', async () => {
     const { rep } = await runSys(`
-  part def Snd { port o : OutP; action snd { send Msg via o; }
+  part def Snd { port o : OutP; action snd { send new Msg() via o; }
     exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 do snd then s1; } }
   part def Rcv { port i : InP; exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 accept ping then s1; } }
   part sys { part x : Snd; part y : Rcv; connect x.o to y.i; }`, { queue: 2 });
@@ -650,7 +648,7 @@ describe('interface automata — check-behaviour --interfaces', () => {
 
   it('a head the receiver reaches an accepting state for on its own steps is not an unspecified reception', async () => {
     const { rep } = await runSys(`
-  part def Snd { port o : OutP; action snd { send Msg via o; }
+  part def Snd { port o : OutP; action snd { send new Msg() via o; }
     exhibit state m { entry; then s0; state s0; state s1; transition t1 first s0 do snd then s1; } }
   part def Rcv { port i : InP; exhibit state m { entry; then s0; state s0; state s1; state s2;
     transition t0 first s0 accept wake then s1; transition t1 first s1 accept Msg via i then s2; } }

@@ -315,10 +315,11 @@ BehaviorStmt infers BehaviorStmt:
       (name=Name (('::' | '.') chain+=RefName)*)?
       BehaviorStmtRest
       (body=Body | ';')?
+    // The payload of a send may be a chain (`send getReading.reading to destination`, §7.17.7).
     | kind=('send' | 'assign' | 'include' | 'terminate')
       ('action' | 'state' | 'use' 'case')?
       ('<' shortName=Name '>')?
-      (name=Name)?
+      (name=Name (('::' | '.') chain+=RefName)*)?
       (sendPayload=NewPayload)?
       BehaviorStmtRest
       (body=Body | ';')?

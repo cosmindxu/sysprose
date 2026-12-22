@@ -641,6 +641,36 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
   });
 });
 
+describe('the standard send forms (§7.17.7)', () => {
+  const load = async (src: string) => {
+    const { model, report } = await loadModelText(src);
+    return { m: model!, said: report.diagnostics.map((d) => `${d.severity} ${d.code}`), losses: await saveRoundTripLosses(model!) };
+  };
+  const sends = (m: Model) => m.all().filter((e) => e.eClass === 'SendActionUsage' && e.attrs.isLibrary !== true);
+
+  it('`send new T(…)`, plain, named, and in place of an entry body, is one send of a T, and Save keeps it', async () => {
+    const { m, said, losses } = await load(`package P { item def Go; part def C { port p; action a { send new Go() via p; action s1 send new Go() via p; }
+      state def M { entry; then x; state x { entry send new Go() via p; } } } }`);
+    expect(sends(m)).toHaveLength(3);
+    expect(sends(m).every((e) => e.attrs.payloadNew === true)).toBe(true);
+    expect(said.filter((c) => c !== 'info validation/port-direction')).toEqual([]);
+    expect(losses).toEqual([]);
+    expect(serializeModel(m)).toContain('action s1 send new Go() via p;');
+  });
+
+  it('a payload may be a path, what a constructor gives is said to be unread, and an unknown type is said', async () => {
+    const path = await load('package P { item def R; action g { out item reading : R; } action s { part d; send g.reading; } }');
+    expect(path.said).toEqual([]);
+    expect(path.losses).toEqual([]);
+    expect((await load('package P { item def R { attribute n : ScalarValues::Real; } action s { send new R(n = 1.0); } }')).said).toEqual(['info validation/setting-not-read']);
+    expect((await load('package P { action s { send new Nope(); } }')).said).toEqual(['info validation/trigger-not-declared']);
+  });
+
+  it('as the effect of a transition it stays refused, with the reason', async () => {
+    expect((await load('package P { item def Go; state def M { entry; then a; state a; state b; transition first a accept Go do send new Go() then b; } }')).said).toContain('error mapper/state-form-unread');
+  });
+});
+
 describe('found by comparing verdicts with OpenSysML (2026-12-22)', () => {
   const start = async (body: string): Promise<string | undefined> =>
     reachReport(await bound(`package P { item def Go; state def M { ${body} } }`)).machines[0]!.startNote;

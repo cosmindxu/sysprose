@@ -2786,10 +2786,15 @@ class Mapper {
       this.createTargetTransition(node, ownerId, src, then.target!, attrs);
       return;
     }
-    if (node.kind === 'send' && node.sendPayload !== undefined) {
-      this.refuseStateForm(node, `\`send ${exprText(node.sendPayload)}…\`, a send action with a payload expression`);
+    if (node.kind !== 'send' && node.kind !== 'perform' && node.kind !== 'exhibit' && node.chain.length > 0) {
+      this.refuseStateForm(node, `\`${node.kind} ${[node.name, ...node.chain].join('.')}\`, whose name is a path`);
       return;
     }
+    // `send new Req(…) via p;` (§7.17.7): the payload is a new value of the type named. The element is the one `send Req`
+    // makes, so every reading of what is sent finds the type where it looks; how it was written is kept beside it.
+    const made = node.kind === 'send' && node.sendPayload?.$type === 'ConstructorExpr' ? node.sendPayload : undefined;
+    const sentPath = node.kind === 'send' && node.name !== undefined && node.chain.length > 0
+      ? [node.name, ...node.chain].join((node.$cstNode?.text ?? '').includes('::') ? '::' : '.') : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
     const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? [node.name, ...node.chain].join('::') : undefined;
@@ -2800,6 +2805,7 @@ class Mapper {
       ? [node.name, ...node.chain].join('::') : undefined;
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
+    if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
     if (node.isAbstract) attrs.isAbstract = true;
     if (node.via) attrs.via = node.via;
     if (node.target) attrs.actionTarget = node.target;
@@ -2812,7 +2818,7 @@ class Mapper {
       attrs.statementNamed = true;
       if (declared.succession) attrs.succession = declared.succession;
       if (declared.visibility) attrs.visibility = declared.visibility;
-      const subject = unquoteName(node.name);
+      const subject = made !== undefined ? made.type : sentPath ?? unquoteName(node.name);
       if (subject !== undefined) attrs[node.kind === 'assign' ? 'referent' : 'payload'] = subject;
     }
     const el = this.create(eClass, declared !== undefined ? {
@@ -2822,7 +2828,7 @@ class Mapper {
       attrs,
     } : {
       ownerId: ownerId ?? undefined,
-      declaredName: shortParallel || exhibitedChain !== undefined || performedRef !== undefined ? undefined : unquoteName(node.name),
+      declaredName: shortParallel || exhibitedChain !== undefined || performedRef !== undefined ? undefined : made !== undefined ? made.type : sentPath ?? unquoteName(node.name),
       declaredShortName: unquoteName(node.shortName),
       attrs,
     });
@@ -3186,8 +3192,13 @@ class Mapper {
         i.succession === undefined && i.visibility === undefined && !i.isAbstract && i.shortName === undefined &&
         i.specializations.length === 0 && i.multiplicity.length === 0 && i.via === undefined && i.target === undefined &&
         i.body === undefined && i.chain.length === 0;
-      if (!plain) {
-        this.refuseStateForm(node, `\`${node.kind} ${i.kind} …\`, an action written in place of the ${node.kind} action's body (only \`${node.kind} assign x := e;\` is read)`);
+      const sends =
+        i.kind === 'send' && i.sendPayload !== undefined && !node.isAction && node.name === undefined && node.chain.length === 0 &&
+        node.specializations.length === 0 && node.multiplicity.length === 0 && node.value === undefined && node.body === undefined &&
+        i.succession === undefined && i.visibility === undefined && !i.isAbstract && i.shortName === undefined && i.name === undefined &&
+        i.specializations.length === 0 && i.multiplicity.length === 0 && i.value === undefined && i.body === undefined;
+      if (!plain && !sends) {
+        this.refuseStateForm(node, `\`${node.kind} ${i.kind} …\`, an action written in place of the ${node.kind} action's body (only \`${node.kind} assign x := e;\` and \`${node.kind} send new T() via p;\` are read)`);
         return;
       }
       const behaviour = this.create('ActionUsage', { ownerId: ownerId ?? undefined, attrs: { stateSubaction: node.kind } });

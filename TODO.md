@@ -2281,8 +2281,10 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       through a usage by `::` (`mapper/usage-path-spelling`), `send Go;` of a definition (`send-payload-is-type`). Infos.
 - [x] **A re-selected fixed variant** is said by `sysml-check` too (a `constraint-violation` info naming the binding).
 - [ ] **In requirements, still unsaid:** `derive`/`refine`/`trace` statements and `satisfy` of a requirement definition.
-- [ ] **The interface-protocol walk reads `send Req via p;` only**, the form `send-payload-is-type` reports; the standard
-      `send new Req() via p;` is refused (`mapper/state-form-unread`), so a standard model gets no protocol verdict.
+- [x] **`send new Req() via p;`**, the standard form (§7.17.7), is read in an action's body, named, and in place of an entry,
+      do or exit body, and `check-behaviour --interfaces` gives it a verdict (its tests are written in it); so is a payload
+      that is a path (`send getReading.reading`), a syntax error before. Still refused: a send as a transition's effect.
+- [x] **Every undecided case states its reason** (2026-12-22): 43 machines and 17 families over 314 files, none without one.
 - [x] **Verdicts compared with OpenSysML** (`scripts/referee-verdicts.ts`, 2026-12-22, 314 files): 22 of 22 families have the
       same valid configurations; 83 of 88 state machines enter the same states over every event sequence of length 3, and the
       5 others are choices it resolves by declaration order (each missing state is entered once the two transitions are

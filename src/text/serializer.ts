@@ -1025,6 +1025,13 @@ export function unitLexeme(unit: string): string {
   return unit.split('::').map((seg) => quoteName(seg)).join('::');
 }
 
+/** What a statement names, as written: `new Req(…)`, a path (`getReading.reading`), or a name. */
+function sentText(el: ElementRecord, subject: string): string {
+  const made = el.attrs.payloadNew;
+  if (made !== undefined) return `new ${subject}(${typeof made === 'string' ? made : ''})`;
+  return el.attrs.actionKind === 'send' && /[.:]/.test(subject) ? subject : quoteName(subject);
+}
+
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   const parts = [...successionPrefix(el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
@@ -1034,7 +1041,7 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
     const subject = statementSubject({ ...el, declaredName: undefined });
     parts.splice(parts.length - 1, 0, 'action', ...own);
     if (typeof el.attrs.visibility === 'string') parts.unshift(el.attrs.visibility);
-    if (subject !== undefined) parts.push(quoteName(subject));
+    if (subject !== undefined) parts.push(sentText(el, subject));
     parts.push(...specializationFragments(model, el), ...multFragment(el));
     if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
     if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
@@ -1049,7 +1056,7 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   // perform usage keeps `action` unless it is the unresolved `perform x;` reading (attrs.performByName).
   if (el.attrs.actionKind === 'perform' && el.declaredName !== undefined && el.attrs.performByName !== true) parts.push('action');
   if (el.declaredShortName !== undefined) parts.push(`<${quoteName(el.declaredShortName)}>`);
-  if (el.declaredName !== undefined) parts.push(stateDeclName(el, el.declaredShortName));
+  if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
   const frags = [...specializationFragments(model, el), ...multFragment(el)];
   // An unnamed `perform` whose only fragment is the reference subsetting reads back as `perform x;`.
   if (el.attrs.actionKind === 'perform' && el.declaredName === undefined && el.declaredShortName === undefined && frags.length === 1 && frags[0].startsWith('::> ') && !frags[0].includes(',')) {

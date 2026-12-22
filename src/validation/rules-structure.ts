@@ -1905,6 +1905,7 @@ export const settingNotRead: ValidationRule = {
       if (!isUserElement(el)) continue;
       if (typeof el.attrs.actionTarget === 'string') say(el, `the \`to ${el.attrs.actionTarget}\` target`);
       if (typeof el.attrs.sendTarget === 'string') say(el, `the \`to ${el.attrs.sendTarget}\` target`);
+      if (typeof el.attrs.payloadNew === 'string') say(el, `what \`new ${statementSubject(el) ?? ''}(${el.attrs.payloadNew})\` gives the item sent`);
       if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);
       if (el.attrs.succession === 'first') say(el, 'the `first` prefix');
       if (el.attrs.succession === 'then' && !thenTargets.has(el.id)) say(el, 'the `then` prefix (no action member before it to follow)');
@@ -2070,6 +2071,18 @@ export const triggerNotDeclared: ValidationRule = {
       else if (el.eClass === 'AcceptActionUsage' && el.attrs.actionKind === 'accept') {
         name = model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') || typeof el.attrs.typeRef === 'string' ? undefined : statementSubject(el);
       }
+      const sent = el.eClass === 'SendActionUsage' && el.attrs.actionKind === 'send' ? statementSubject(el) : undefined;
+      if (sent !== undefined) {
+        if (resolveFullName(model, sent, el.ownerId, { exclude: el.id }) !== undefined || findLibraryType(model, sent) !== undefined) continue;
+        out.push({
+          id: `trigger-not-declared#${out.length}`,
+          ruleId: 'trigger-not-declared',
+          severity: 'info',
+          message: `${qualifiedLabel(model, el)} sends \`${sent}\`, which names nothing loaded (SysML v2 §7.17.7): what is sent has no type a receiver could accept.`,
+          elementId: el.id,
+        });
+        continue;
+      }
       if (typeof name !== 'string' || !/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(name.trim())) continue;
       if (resolveFullName(model, name.trim(), el.id) !== undefined || findLibraryType(model, name.trim()) !== undefined) continue;
       out.push({
@@ -2224,7 +2237,7 @@ export const featureNotAccessible: ValidationRule = {
 /**
  * `send-payload-is-type` — SysML v2 §7.17.7: the payload of a send action is an EXPRESSION whose result is sent.
  * `send Go via p;` where `Go` is a definition names a type, not a value (`send new Go() via p;` makes one). The walks
- * and the interface checks read it as sending some `Go`, and it is said. Info.
+ * and the interface checks read both alike, as sending some `Go`, and the first is said. Info.
  */
 export const sendPayloadIsType: ValidationRule = {
   id: 'send-payload-is-type',
@@ -2233,7 +2246,7 @@ export const sendPayloadIsType: ValidationRule = {
   run(model) {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
-      if (!isUserElement(el) || el.eClass !== 'SendActionUsage' || el.attrs.actionKind !== 'send') continue;
+      if (!isUserElement(el) || el.eClass !== 'SendActionUsage' || el.attrs.actionKind !== 'send' || el.attrs.payloadNew !== undefined) continue;
       const name = statementSubject(el);
       const t = name === undefined ? undefined : resolveFullName(model, name, el.ownerId, { exclude: el.id });
       if (!t || !isKindOf(t.eClass, 'Definition')) continue;
