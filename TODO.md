@@ -2301,6 +2301,11 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       `contracts --compose` (it called the assumption the environment's).
 - [x] **`refine` and `fault-tree` checked against an independent oracle** (`scripts/gen-refinement-oracle.py`): 300 random
       systems, 300 of 300 the same verdict and the same number of cut sets of one and two; a selection is a test.
+- [x] **`check-behaviour` checked against an LTL model checker** (`scripts/gen-behaviour-oracle.py`): 22,500 properties decided
+      over 2,900 machines. It found a false PASS: `precedence` in `between` and `after … until` took an S before a later Q
+      as that Q's. Fixed; none wrong since. The abstentions each give a reason.
+- [x] **`--interfaces` checked against interface automata** (`scripts/gen-interface-oracle.py`): 2,089 of 2,100 pairs decided and
+      the same. It found a false INCOMPATIBLE: an accepted send that an event triggers counted as the components' own step.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
 verification models, the dashboard probes and the review's block-diagram and state-machine probes: 682 of 696 bindings

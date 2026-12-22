@@ -12,6 +12,7 @@ import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/f
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { RULES_BY_ID } from '@validation/index';
 import { reachReport } from '@semantics/mc/explore';
+import { interfacesReport } from '@semantics/mc/interfaces';
 import { behaviourReport } from '@semantics/mc/patterns';
 import { runActionFlow } from '../../src/semantics/execute';
 import { saveRoundTripLosses } from '../../src/text/save-roundtrip';
@@ -733,6 +734,53 @@ describe('refine and fault-tree against answers computed without them', () => {
       expect(sets, c.text).toEqual(c.cuts);
     }
   }, 300_000);
+});
+
+describe('check-behaviour against answers computed without it', () => {
+  const read = <T>(name: string): T => JSON.parse(readFileSync(`test/fixtures/verification/${name}.json`, 'utf8')) as T;
+
+  it('every pattern and scope it decides has the answer of an LTL model checker (scripts/gen-behaviour-oracle.py)', async () => {
+    type Prop = { spec: string; pattern: string; truth: boolean; opens: boolean };
+    const decided = new Map<string, number>();
+    for (const c of read<{ text: string; props: Prop[] }[]>('behaviour-oracle')) {
+      const m = await bound(c.text);
+      const machineId = m.all().find((e) => m.qualifiedName(e.id) === 'G::M')!.id;
+      for (const p of c.props) {
+        const claim = behaviourReport(m, { machineId, pattern: p.spec }).properties[0]!.claim;
+        if (claim === 'inconclusive') continue; // refused, with its reason
+        const word = p.pattern === 'cover' ? (p.truth ? 'covered' : 'not-covered') : p.truth ? 'pass' : 'fail';
+        // A property nothing puts to the test is true, and said to be vacuous.
+        const vacuous = claim === 'vacuous' && p.truth && (!p.opens || p.pattern === 'precedence' || p.pattern === 'response');
+        if (!vacuous) expect(claim, `${p.spec}\n${c.text}`).toBe(word);
+        decided.set(p.pattern, (decided.get(p.pattern) ?? 0) + 1);
+      }
+    }
+    expect([...decided.keys()].sort()).toEqual(['absence', 'bounded-existence', 'cover', 'existence', 'precedence', 'recovery', 'response', 'universality']);
+  }, 300_000);
+
+  it('precedence asks an S of every Q in `after Q until R`, one that stays active or comes again included', async () => {
+    // Q is composite `c`, S its first substate: from `y`, still in `c`, the run goes to `b` with no S since.
+    const m = await bound(`package G { item def E; state def M { entry; then a; state a; state b; state c { entry; then x; state x; state y; transition first x accept E then y; }
+      transition first a accept E then c; transition first c accept E then b; } }`);
+    const machineId = m.all().find((e) => m.qualifiedName(e.id) === 'G::M')!.id;
+    const claim = (s: string) => behaviourReport(m, { machineId, pattern: `pattern=precedence, scope=after-until, p=state b, s=state ${s}, q=state c, r=state a` }).properties[0]!.claim;
+    expect(claim('x')).toBe('fail');
+    expect(claim('y')).toBe('pass');
+  });
+
+  it('two connected machines have the compatibility and the unspecified receptions of interface automata (scripts/gen-interface-oracle.py)', async () => {
+    let decided = 0;
+    for (const c of read<{ text: string; compatible: boolean; found: string[]; dead: boolean }[]>('interface-oracle')) {
+      const { model } = await loadModelText(c.text, { library: 'none' });
+      const o = interfacesReport(model!).pairs[0]!;
+      if (o.kind !== 'compatible' && o.kind !== 'incompatible') continue; // no verdict, with its reason
+      decided++;
+      expect(o.kind, c.text).toBe(c.compatible ? 'compatible' : 'incompatible');
+      expect([...new Set(o.findings.filter((f) => f.kind === 'unspecified-reception').map((f) => f.item))].sort(), c.text).toEqual(c.found);
+      expect(o.findings.some((f) => f.kind === 'deadlock'), c.text).toBe(c.dead);
+    }
+    expect(decided).toBeGreaterThan(100);
+  }, 120_000);
 });
 
 describe('found by comparing verdicts with OpenSysML (2026-12-22)', () => {

@@ -1201,6 +1201,11 @@ function monitorStep(p: ResolvedProperty, m: Monitor, v: Valuation): Monitor {
   }
 
   // ── the pattern, inside an open segment ──
+  // `[]((Q & !R) -> (!P W (S | R)))` asks an S of EVERY observation where Q holds, not of the first alone: an S before a
+  // later Q does not answer for it. Where Q is a composite state that stays active, or is entered again before an R, the
+  // S has to come after the last of them. (`after Q` is Dwyer's `[]!Q | <>(Q & (!P W S))`: the first Q alone.) For the
+  // other safety patterns the earliest Q asks the most, so opening once is enough.
+  if (p.pattern.name === 'precedence' && v.q === true && (scope === 'between' || scope === 'after-until')) sSeen = false;
   if (v.s === true) sSeen = true;
   if (v.p === true) pSeen = true;
   let breach = false;

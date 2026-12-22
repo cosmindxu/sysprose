@@ -469,7 +469,9 @@ export function checkInterfacePair(model: Model, connectionId: ElementId, opts: 
           }
           for (const t of takers) {
             const [na, nb] = pair(m.to, t.to);
-            n.uncontrolled.push(add(na, nb, head, who === 'A' ? 'A!' : 'B!', `${who}: ${m.label}; ${peer}: ${t.label}`));
+            const k = add(na, nb, head, who === 'A' ? 'A!' : 'B!', `${who}: ${m.label}; ${peer}: ${t.label}`);
+            // An output an event triggers (`accept go do ask`) is the environment's to withhold, taken or not.
+            if (m.triggered !== true) n.uncontrolled.push(k);
             enabled++;
           }
           continue;

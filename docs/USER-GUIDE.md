@@ -4931,7 +4931,10 @@ over `Q & !R`, so an observation where the opening **and** closing atoms hold
 together opens no segment at all: there is nothing between a `Q` and an `R` that
 are the same observation. On a hierarchical machine that is not a corner case —
 a composite state and the substate its entry cascades into hold together at
-every observation.
+every observation. `precedence` asks an S of **every** observation where Q
+holds: an S before a later Q does not answer for it, so where Q is a composite
+state that stays active, or one entered again before an R, the S has to come
+after the last of them.
 
 **The five atoms**: `state X` (X is on the active stack), `node N` (N is the
 active leaf, which is how you name a `done` node), `trigger t` (the event
