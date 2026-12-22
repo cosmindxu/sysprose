@@ -2331,6 +2331,7 @@ class Mapper {
         // `succession s1 first a then b;` — the succession's own name (BNF SuccessionAsUsage).
         const sName = unquoteName(s.name);
         if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
+        for (const spec of s.specializations ?? []) this.applySpecialization(edge, spec);
         this.refuseEndDetail(node, 'succession', [
           ['`all`', s.isSufficient === true],
           ...[...(s.succMult ?? []), ...(s.srcMult ?? []), ...(s.tgtMult ?? []), ...(s.t2Mult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
@@ -2544,7 +2545,8 @@ class Mapper {
   private mapBind(node: Bind, ownerId: ElementId | null): void {
     const attrs: Record<string, AttrValue> = {};
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
-    const el = this.makeEdge('BindingConnectorAsUsage', ownerId, node.source, node.target, node, attrs);
+    const el = this.makeEdge('BindingConnectorAsUsage', ownerId, node.source, node.target, node, attrs, node.name);
+    for (const spec of node.specializations ?? []) this.applySpecialization(el, spec);
     this.refuseEndDetail(node, 'binding', [...(node.bindMult ?? []), ...(node.srcMult ?? []), ...(node.ofMult ?? []), ...(node.tgtMult ?? [])]
       .map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]));
     // F-follow-up: `bind a = b { … }` body members were silently dropped.
@@ -3023,9 +3025,11 @@ class Mapper {
     bRef: string | undefined,
     node: AstNode,
     attrs: Record<string, AttrValue> = {},
+    name?: string,
   ): ElementRecord {
     const el = this.create(eClass, {
       ownerId: ownerId ?? undefined,
+      ...(name === undefined ? {} : { declaredName: unquoteName(name) }),
       source: [],
       target: [],
       attrs: {

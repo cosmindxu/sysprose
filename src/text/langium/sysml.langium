@@ -41,6 +41,7 @@ Member:
     | Annotation
     | ConnectStmt
     | BindStmt
+    | NamedBindingStmt
     | BindingStmt
     | SatisfyStmt
     | VerifyStmt
@@ -155,6 +156,12 @@ BindingStmt infers Bind:
     ('=' (tgtMult+=Multiplicity)? target=QualifiedName)?
     (body=Body | ';')?;
 
+// `binding w : B bind [m]? a = [m]? b;` — the declaration before `bind` (SysML v2 §8.2.2.13.2 BindingConnectorAsUsage).
+NamedBindingStmt infers Bind:
+    (visibility=Visibility)? 'binding' name=PlainRefName (bindMult+=Multiplicity)? (specializations+=Specialization)*
+    'bind' (srcMult+=Multiplicity)? source=QualifiedName '=' (tgtMult+=Multiplicity)? target=QualifiedName
+    (body=Body | ';')?;
+
 SatisfyStmt infers Satisfy:
     (visibility=Visibility)? 'satisfy' ('requirement')? requirement=QualifiedName
     ('by' satisfier=QualifiedName)? (body=Body | ';')?;
@@ -188,7 +195,7 @@ AllocateStmt infers Allocate:
 SuccessionStmt infers Succession:
     (visibility=Visibility)? 'succession' (isSufficient?='all')?
     (succMult+=Multiplicity)?
-    ( name=Name (succMult+=Multiplicity)? 'first' (srcMult+=Multiplicity)?
+    ( name=Name (succMult+=Multiplicity)? (specializations+=Specialization)* 'first' (srcMult+=Multiplicity)?
     | 'first' (srcMult+=Multiplicity)? )?
     source=QualifiedName
     (tgtMult+=Multiplicity)? 'then' (t2Mult+=Multiplicity)? target=QualifiedName

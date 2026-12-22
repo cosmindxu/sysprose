@@ -1,0 +1,135 @@
+"""Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
+
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features] > test/fixtures/verification/rules-oracle.json
+
+Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
+redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
+whose multiplicity is [1..1] where it writes none (SysML v2 §7.6.3); a subset's type may be the more general one; bound ends conform one way or the other and share a cardinality (SysML v2 §7.13.3); a variation owns variants
+only, specialises no variation (§7.6.7); a transition joins no two regions, and a state has one action of a kind (§7.18.2).
+
+`ports` draws port definitions that inherit, conjugated usages, connections, typed interfaces and flows. Two ports conform
+where each directed feature of one meets, on the other, one of a conforming definition and the conjugate direction
+(§7.12.1); an interface's ends are ports (§7.14.2), and a port is classified by the end it stands at, conjugation included
+(KerML §7.4.6); a flow runs from an output to an input and carries what both ends may hold (§7.16); a connection
+definition has two ends unless it is abstract (§7.13.2).
+
+`features` draws inheritance over few names, values against multiplicities, enumerated values, guards and kinds: inherited
+names are distinct unless redefined (§7.6.2), a feature redefines only what its owner inherits, a value list fits its
+feature (§7.6.3), an enumerated value is one of its type's (§7.8.2), a guard is Boolean (§7.18.3), and a definition
+specialises one of its own line of kinds (§8.3).
+"""
+import json,random,sys
+random.seed(int(sys.argv[1]) if len(sys.argv)>1 else 3); N=int(sys.argv[2]) if len(sys.argv)>2 else 300; INF=10**9; out=[]
+def mult(p=0.7):
+    if random.random()>p: return None
+    a=random.randint(0,3); k=random.random()
+    return (a,a) if k<0.3 and a else (a,INF) if k<0.5 else (a,random.randint(max(a-1,0),4))
+def mt(m): return '' if m is None else f' [{m[0]}]' if m[0]==m[1] else f' [{m[0]}..{"*" if m[1]==INF else m[1]}]'
+eff=lambda m:(1,1) if m is None else m
+RULES=['redefinition-conformance','subset-type-conformance','multiplicity-conformance','binding-conformance','variation-variant-outside','variation-member-not-variant','variation-specializes-variation','transition-in-parallel-state','state-action-duplicate','port-typing','usage-typing-kind']
+def ports():
+    t=[]; want=set(); up={k:([random.randrange(k)] if k and random.random()<0.5 else []) for k in range(4)}; pup={k:([random.randrange(k)] if k and random.random()<0.4 else []) for k in range(4)}
+    reach=lambda g,a,b: a==b or any(reach(g,x,b) for x in g[a]); near=lambda a,b: reach(up,a,b) or reach(up,b,a); flip={'in':'out','out':'in','inout':'inout'}
+    own={k:[(f'f{k}{i}',random.choice(['in','out','in','out','inout']),random.randrange(4)) for i in range(random.randint(0 if pup[k] else 1,2))] for k in range(4)}
+    feats=lambda k:own[k]+[f for x in pup[k] for f in feats(x)]; seen=lambda p:[(n,flip[d] if p[1] else d,i) for n,d,i in feats(p[0])]
+    t+=[f'item def I{k}'+''.join(f' :> I{x}' for x in up[k])+';' for k in up]
+    t+=[f'port def P{k}'+''.join(f' :> P{x}' for x in pup[k])+' { '+' '.join(f'{d} item {n} : I{i};' for n,d,i in own[k])+' }' for k in pup]
+    port=lambda:(random.randrange(4),random.random()<0.5); say=lambda p:('~' if p[1] else '')+f'P{p[0]}'
+    def conform(a,b): return all(any(near(i,j) and e==flip[d] for _,e,j in seen(y)) for x,y in((a,b),(b,a)) for _,d,i in seen(x))
+    for j in range(3):
+        a=port(); b=(a[0],not a[1]) if random.random()<0.3 else port(); ends=[port() if random.random()<0.6 else x for x in(a,b)]; kind=random.choice(['connection','interface'])
+        t.append(f'interface def N{j} {{ end port s : {say(ends[0])}; end port r : {say(ends[1])}; }} part def A{j} {{ port p : {say(a)}; }} part def B{j} {{ port q : {say(b)}; }}')
+        fa,fb=random.choice(seen(a)),random.choice(seen(b)); pay=random.randrange(4)
+        t.append(f'part def S{j} {{ part x : A{j}; part y : B{j}; '+('connection c' if kind=='connection' else f'interface c : N{j}')+f' connect x.p to y.q; flow w of I{pay} from x.p.{fa[0]} to y.q.{fb[0]}; }}')
+        if not conform(a,b): want.add(f'connection-compatibility G::S{j}::c')
+        if kind=='interface' and any(not reach(pup,x[0],e[0]) or x[1]!=e[1] for x,e in zip((a,b),ends)): want.add(f'interface-end-conformance G::S{j}::c')
+        if fa[1]=='in' or fb[1]=='out' or not near(pay,fa[2]) or not near(pay,fb[2]): want.add(f'flow-end-compatibility G::S{j}::w')
+    t.append('part def K; part def H { part m : K; port n : P0; }')
+    e=random.choice(['part','port']); t.append(f'interface def E1 {{ end port s : P0; end {e} r : {"K" if e=="part" else "P1"}; }}')
+    if e=='part': want.add('interface-end-not-port G::E1::r')
+    if random.random()<0.5: t.append('part def Z { part x : H; part y : H; interface c connect x.m to y.n; }'); want.add('interface-end-not-port G::Z::c')
+    k,ab=random.randint(0,3),random.random()<0.3; base=random.randint(0,2) if random.random()<0.4 else None
+    if base is not None: t.append('abstract connection def C0 { '+' '.join(f'end part b{i} : K;' for i in range(base))+' }')
+    k=min(k,2-base) if base is not None else k
+    t.append(f'{"abstract " if ab else ""}connection def C1{" :> C0" if base is not None else ""} {{ '+' '.join(f'end part e{i} : K;' for i in range(k))+' }')
+    if not ab and k+(base or 0)<2: want.add('connection-definition-ends G::C1')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+def features():
+    t=['part def U { attribute z : ScalarValues::Integer; }']; want=set(); up={}; own={}; live={}
+    above=lambda k:set(up[k])|{y for x in up[k] for y in above(x)}
+    for k in range(5):                                    # live[k]: the features of T{k} no other of its features redefines, (owner, name)
+        up[k]=sorted(random.sample(range(k),min(k,random.choice([0,1,1,2])))); own[k]=[]; red=set(); body=[]
+        inh={f for x in up[k] for f in live[x]}
+        for x in above(k): inh-={r for _,_,r in own[x] if r}
+        for i,nm in enumerate(random.sample('abc',random.randint(0,2))):
+            same=[f for f in inh if f[1]==nm]
+            if len(same)==1 and random.random()<0.6: own[k].append((k,nm,same[0])); body.append(f'attribute :>> {nm};')
+            elif random.random()<0.1: own[k].append((k,f'u{k}{i}',None)); body.append(f'attribute u{k}{i} :>> U::z;'); want.add(f'redefinition-not-inherited G::T{k}::u{k}{i}')
+            else: own[k].append((k,nm,None)); body.append(f'attribute {nm} : ScalarValues::Integer;')
+        red={r for _,_,r in own[k] if r}; rest=inh-red; rel=lambda a,b:a==b or a in above(b) or b in above(a)
+        if any(f[1]==g[1] and not rel(f[0],g[0]) for f in rest for g in rest) or any(o[1]==f[1] for o in own[k] for f in rest): want.add(f'inherited-name-conflict G::T{k}')
+        live[k]=rest|{(k,nm) for _,nm,_ in own[k]}
+        t.append(f'part def T{k}'+(' :> '+', '.join(f'T{x}' for x in up[k]) if up[k] else '')+' { '+' '.join(body)+' }')
+    t.append('enum def E1 { enum r; enum g; } enum def E2 { enum g; enum b; } part def V { '); b=[]
+    for i in range(4):
+        m=mult(0.8); m=None if m and m[0]>m[1] else m; c=random.randint(1,4); lo,hi=eff(m); dflt=random.random()<0.3; v=str(1) if c==1 else '('+', '.join(str(x+1) for x in range(c))+')'
+        b.append(f'attribute v{i} : ScalarValues::Integer{mt(m)} {"default " if dflt else ""}= {v};')
+        if c>hi or (c<lo and not dflt): want.add(f'value-multiplicity-mismatch G::V::v{i}')
+    for i in range(2):
+        v,ok=random.choice([('E1::r',1),('E1::g',1),('E2::g',0),('E2::b',0),('E1::b',0),('3',0)]); b.append(f'attribute e{i} : E1 = {v};')
+        if not ok: want.add(f'enum-value-not-member G::V::e{i}')
+    t.append(' '.join(b)+' }'); g=[]
+    for i in range(3):
+        e,ok=random.choice([('n > 0',1),('b',1),('not b',1),('n > 0 and b',1),('true',1),('n',0),('n + 1',0),('3',0),('b and n > r',1),('r * 2.0',0),('s',0),('b or not (n == 2)',1)])
+        g.append(f'transition tr{i} first p{i} if {e} then p{i+1};')
+        if not ok: want.add(f'guard-not-boolean G::S::tr{i}')
+    t.append('state def S { attribute n : ScalarValues::Integer = 1; attribute b : ScalarValues::Boolean = true; attribute r : ScalarValues::Real = 1.0; attribute s : ScalarValues::String = "x"; entry; then p0; '+' '.join(f'state p{i};' for i in range(4))+' '+' '.join(g)+' }')
+    sup={'item':'occurrence','part':'item','port':'occurrence','action':'occurrence','state':'action','connection':'part','interface':'connection','attribute':None,'occurrence':None}
+    def line(a,b):
+        while a and a!=b: a=sup[a]
+        return a==b
+    ks=['item','part','port','action','state','attribute','occurrence']
+    for i in range(3):
+        x,y=random.choice(ks),random.choice(ks); t.append(f'{y} def W{i}; {x} def X{i} :> W{i};')
+        if not line(x,y) and not line(y,x): want.add(f'specialization-kind-incompatible G::X{i}')
+    if random.random()<0.5: t.append('part def Y { part u : U; } part def Y1 :> Y::u;'); want.add('specialization-target-kind G::Y1')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),
+      'features':(features,['inherited-name-conflict','redefinition-not-inherited','value-multiplicity-mismatch','enum-value-not-member','guard-not-boolean','specialization-kind-incompatible','specialization-target-kind'])}
+if len(sys.argv)>3:
+    draw,rules=SETS[sys.argv[3]]; json.dump({'rules':rules,'cases':[draw() for _ in range(N)]},sys.stdout); sys.exit()
+for _ in range(N):
+    n=5; up={k:sorted(random.sample(range(k),random.choice([0,1,1,2]) if k>1 else min(k,1))) for k in range(n)}; t=[]; want=set()
+    def reach(a,b): return a==b or any(reach(x,b) for x in up[a])
+    t+=[f'part def D{k}'+(' :> '+', '.join(f'D{x}' for x in up[k]) if up[k] else '')+';' for k in range(n)]
+    lt=lambda m:m is not None and m[0]>m[1]
+    for j in range(3):                                   # a feature, and one that redefines or subsets it below
+        T,U=random.randrange(n),random.randrange(n); a,b=mult(),mult(); how=random.choice([':>>',':>'])
+        t.append(f'part def H{j} {{ part f{j} : D{T}{mt(a)}; }} part def L{j} :> H{j} {{ part g{j} : D{U}{mt(b)} {how} f{j}; }}')
+        if not reach(U,T) and (how==':>>' or not reach(T,U)): want.add(('redefinition-conformance' if how==':>>' else 'subset-type-conformance')+f' G::L{j}::g{j}')
+        if lt(a): want.add(f'multiplicity-conformance G::H{j}::f{j}')
+        if lt(b): want.add(f'multiplicity-conformance G::L{j}::g{j}')
+        elif not lt(a) and b is not None and (b[1]>eff(a)[1] or (how==':>>' and b[0]<eff(a)[0])): want.add(f'multiplicity-conformance G::L{j}::g{j}')
+    for j in range(2):                                   # a binding between two parts
+        T,U=random.randrange(n),random.randrange(n); a,b=mult(0.5),mult(0.5)
+        a,b=(None if lt(a) else a),(None if lt(b) else b)
+        t.append(f'part def B{j} {{ part u : D{T}{mt(a)}; part v : D{U}{mt(b)}; binding w bind u = v; }}')
+        (p,q),(r,s)=eff(a),eff(b)
+        if not(reach(T,U) or reach(U,T)) or max(p,r)>min(q,s): want.add(f'binding-conformance G::B{j}::w')
+    v0=random.random()<0.5; vs=random.random()<0.5; body=[]
+    for j in range(3):
+        if random.random()<0.7: body.append(f'variant part a{j} : D0;')
+        else: body.append(f'part a{j} : D0;'); want.add(f'variation-member-not-variant G::V::a{j}')
+    t.append(f'{"variation " if v0 else ""}part def W; variation part def V{" :> W" if vs else ""} {{ '+' '.join(body)+' }')
+    if v0 and vs: want.add('variation-specializes-variation G::V')
+    if random.random()<0.5: t.append('part def O { variant part o : D0; }'); want.add('variation-variant-outside G::O::o')
+    par=random.random()<0.6; acts=[random.choice(['entry','do','exit']) for _ in range(random.randint(0,3))]
+    body=' '.join(f'{k} action z{i};' for i,k in enumerate(acts)); x,y=random.sample(['p','q','r'],2); cross=random.random()<0.6
+    t.append(f'state def S{" parallel" if par else ""} {{ {body} state p; state q; state r; '+(f'transition tr first {x} then {y};' if cross else '')+' }')
+    if par and cross: want.add('transition-in-parallel-state G::S::tr')
+    want|={f'state-action-duplicate G::S::z{i}' for i,k in enumerate(acts) if k in acts[:i]}
+    kind=random.choice(['part','port','attribute']); t.append(f'part def K; port def KP; attribute def KA; part def Q {{ port k : {dict(part="K",port="KP",attribute="KA")[kind]}; part m : {random.choice(["K"]) if (ok:=random.random()<0.5) else "KA"}; }}')
+    if kind!='port': want.add('port-typing G::Q::k')
+    if not ok: want.add('usage-typing-kind G::Q::m')
+    out.append({'text':'package G { '+' '.join(t)+' }','want':sorted(want)})
+json.dump({'rules':RULES,'cases':out},sys.stdout)

@@ -511,9 +511,11 @@ export interface Bind extends langium.AstNode {
     readonly $type: 'Bind';
     bindMult: Array<Multiplicity>;
     body?: Body;
+    name?: PlainRefName;
     ofMult: Array<Multiplicity>;
     ofPayload?: QualifiedName;
     source: QualifiedName;
+    specializations: Array<Specialization>;
     srcMult: Array<Multiplicity>;
     target?: QualifiedName;
     tgtMult: Array<Multiplicity>;
@@ -1121,7 +1123,7 @@ export function isSequenceExpr(item: unknown): item is SequenceExpr {
 }
 
 export interface Specialization extends langium.AstNode {
-    readonly $container: BehaviorStmt | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | StateBehavior | Transition;
+    readonly $container: BehaviorStmt | Bind | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | StateBehavior | Succession | Transition;
     readonly $type: 'Specialization';
     conjugated: boolean;
     op: SpecOp;
@@ -1174,6 +1176,7 @@ export interface Succession extends langium.AstNode {
     isSufficient: boolean;
     name?: Name;
     source: QualifiedName;
+    specializations: Array<Specialization>;
     srcMult: Array<Multiplicity>;
     succMult: Array<Multiplicity>;
     t2Mult: Array<Multiplicity>;
@@ -1510,9 +1513,11 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'bindMult', defaultValue: [] },
                         { name: 'body' },
+                        { name: 'name' },
                         { name: 'ofMult', defaultValue: [] },
                         { name: 'ofPayload' },
                         { name: 'source' },
+                        { name: 'specializations', defaultValue: [] },
                         { name: 'srcMult', defaultValue: [] },
                         { name: 'target' },
                         { name: 'tgtMult', defaultValue: [] },
@@ -1995,6 +2000,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'isSufficient', defaultValue: false },
                         { name: 'name' },
                         { name: 'source' },
+                        { name: 'specializations', defaultValue: [] },
                         { name: 'srcMult', defaultValue: [] },
                         { name: 'succMult', defaultValue: [] },
                         { name: 't2Mult', defaultValue: [] },

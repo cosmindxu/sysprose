@@ -1558,7 +1558,7 @@ function successionLine(model: Model, el: ElementRecord, pad: string): string {
     const e = model.get((el[side] ?? [])[0] ?? '');
     return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
   };
-  const named = el.declaredName !== undefined ? `${quoteName(el.declaredName)} ` : '';
+  const named = el.declaredName !== undefined ? `${[quoteName(el.declaredName), ...specializationFragments(model, el)].join(' ')} ` : '';
   return `${pad}succession ${named}first ${word('source')} then ${word('target')};`;
 }
 
@@ -1611,6 +1611,8 @@ function bindLine(model: Model, el: ElementRecord, indent: number): string {
   const src = endpoint(model, el, 'source');
   const tgt = endpoint(model, el, 'target');
   const payload = typeof el.attrs.ofPayload === 'string' ? el.attrs.ofPayload : '';
+  const declared = [...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : []), ...specializationFragments(model, el)];
+  if (el.declaredName !== undefined && src && tgt && !payload) return renderWithBody(model, el, indent, `binding ${declared.join(' ')} bind ${src} = ${tgt}`);
   // The plain `bind` form requires a source and cannot carry a payload.
   if (src && !payload) {
     const head = tgt ? `bind ${src} = ${tgt}` : `bind ${src}`;

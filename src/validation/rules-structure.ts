@@ -169,6 +169,30 @@ function effectiveRange(model: Model, el: ElementRecord, memo: EffectiveRangeMem
   return range === null ? undefined : range;
 }
 
+/** The owned usage kinds §7.6.3 gives the implicit `[1..1]` to (the same set `effectiveMultiplicityOf` reads). */
+const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'PartUsage', 'PortUsage', 'ItemUsage']);
+
+/** Has the usage the `[1..1]` that §7.6.3 declares for one that writes none, owned by a type, subsetting and redefining nothing? */
+function implicitlyOne(model: Model, el: ElementRecord): boolean {
+  if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
+  const owner = model.get(el.ownerId);
+  if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
+  if (el.attrs.specializes !== undefined || el.attrs.redefines !== undefined || el.attrs.references !== undefined) return false; // one that did not resolve
+  return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
+}
+
+/**
+ * The multiplicity a usage is held to: the one it states or redefines, else the `[1..1]` it, or the usage it redefines,
+ * is implicitly declared with. A `part f : D;` redefined as `[0]`, or bound to a `[3..4]`, went unremarked without it.
+ */
+function heldRange(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): { range: Range; implicit: boolean } | undefined {
+  const range = effectiveRangeOf(model, el, new Set(), memo);
+  if (range === null) return undefined;
+  if (range !== undefined) return { range, implicit: false };
+  const one = implicitlyOne(model, el) || redefinedClosure(model, el).some((g) => g.attrs.isLibrary !== true && implicitlyOne(model, g));
+  return one ? { range: { lo: 1, hi: 1 }, implicit: true } : undefined;
+}
+
 function show(r: Range): string {
   const hi = r.hi === Infinity ? '*' : String(r.hi);
   return r.lo === r.hi ? `[${hi}]` : `[${r.lo}..${hi}]`;
@@ -201,6 +225,7 @@ export const multiplicityConformance: ValidationRule = {
   severity: 'warning',
   run(model) {
     let n = 0;
+    const memo: EffectiveRangeMemo = new Map();
     const out: Diagnostic[] = [];
     const mk = (message: string, elementId: ElementId): void => {
       out.push({ id: `multiplicity-conformance#${n++}`, ruleId: 'multiplicity-conformance', severity: 'warning', message, elementId });
@@ -222,14 +247,17 @@ export const multiplicityConformance: ValidationRule = {
       const sup = model.get(superId);
       if (!sub || !sup || sub.attrs.implicit === true) continue;
       const a = statedRange(sub);
-      const b = statedRange(sup);
-      if (!a || !b || a.lo > a.hi || b.lo > b.hi) continue;
+      const held = a && heldRange(model, sup, memo);
+      if (!a || !held) continue;
+      const b = held.range;
+      const said = `${show(b)}${held.implicit ? ', which it has by default (§7.6.3),' : ''}`;
+      if (a.lo > a.hi || b.lo > b.hi) continue;
       if (rel.eClass === 'Subsetting') {
         if (a.hi > b.hi) {
-          mk(`${featureLabel(model, sub)} ${show(a)} subsets ${qualifiedLabel(model, sup)} ${show(b)}, but its upper bound is above the subsetted feature's: a subset of the values cannot have more of them (§7.6.1).`, sub.id);
+          mk(`${featureLabel(model, sub)} ${show(a)} subsets ${qualifiedLabel(model, sup)} ${said}, but its upper bound is above the subsetted feature's: a subset of the values cannot have more of them (§7.6.1).`, sub.id);
         }
       } else if (a.hi > b.hi || a.lo < b.lo) {
-        mk(`${featureLabel(model, sub)} ${show(a)} redefines ${qualifiedLabel(model, sup)} ${show(b)} and widens its bounds: a redefinition may only narrow the multiplicity of the feature it redefines (§7.6.3).`, sub.id);
+        mk(`${featureLabel(model, sub)} ${show(a)} redefines ${qualifiedLabel(model, sup)} ${said} and widens its bounds: a redefinition may only narrow the multiplicity of the feature it redefines (§7.6.3).`, sub.id);
       }
     }
     return out;
@@ -267,6 +295,7 @@ export const bindingConformance: ValidationRule = {
   severity: 'warning',
   run(model) {
     let n = 0;
+    const memo: EffectiveRangeMemo = new Map();
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (el.attrs.isLibrary === true || el.eClass !== 'BindingConnectorAsUsage' || el.attrs.staleEnd === true) continue;
@@ -292,8 +321,8 @@ export const bindingConformance: ValidationRule = {
           `Binding ${qualifiedLabel(model, el)} relates the conjugated port ${qualifiedLabel(model, c)} : ~${model.get(typeOf(model, c.id)!)?.declaredName ?? ''} to ${qualifiedLabel(model, plain)} : ${model.get(typeOf(model, plain.id)!)?.declaredName ?? ''}; a conjugated port definition does not specialise the original, so the two do not conform and the binding cannot make them equivalent (§7.12.3, §7.13.3). A delegating binding joins ports of the same conjugation.`,
         );
       }
-      const ra = rangeOf(model, a);
-      const rb = rangeOf(model, b);
+      const ra = rangeOf(model, a) ?? heldRange(model, a, memo)?.range;
+      const rb = rangeOf(model, b) ?? heldRange(model, b, memo)?.range;
       if (ra && rb && ra.lo <= ra.hi && rb.lo <= rb.hi && (ra.hi < rb.lo || rb.hi < ra.lo)) {
         mk(
           `Binding ${qualifiedLabel(model, el)} relates ${qualifiedLabel(model, a)} ${show(ra)} to ${qualifiedLabel(model, b)} ${show(rb)}: the two multiplicities have no cardinality in common, so the binding cannot hold (§7.13.3).`,
@@ -814,9 +843,6 @@ function valueCountPath(model: Model, scope: ElementRecord, node: Extract<ExprNo
   return path;
 }
 
-/** The owned usage kinds §7.6.3 gives the implicit `[1..1]` to (the same set `effectiveMultiplicityOf` reads). */
-const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'PartUsage', 'PortUsage', 'ItemUsage']);
-
 /**
  * Is this segment of a feature chain exactly ONE value per value of the feature before it? A chain that spans a
  * feature with several values (`part p : F [2]`, then `p.values`) would need every segment's count multiplied; this
@@ -826,10 +852,7 @@ const IMPLICIT_ONE_KINDS: ReadonlySet<string> = new Set(['AttributeUsage', 'Part
 function oneValueSegment(model: Model, el: ElementRecord, memo: EffectiveRangeMemo): boolean {
   const range = effectiveRange(model, el, memo);
   if (range) return range.lo === 1 && range.hi === 1;
-  if (el.attrs.multiplicity !== undefined || !IMPLICIT_ONE_KINDS.has(el.eClass) || el.ownerId === null) return false;
-  const owner = model.get(el.ownerId);
-  if (!owner || (!isKindOf(owner.eClass, 'Definition') && !isKindOf(owner.eClass, 'Usage'))) return false;
-  return !model.relationshipsFrom(el.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting' || r.eClass === 'Redefinition');
+  return implicitlyOne(model, el);
 }
 
 /**

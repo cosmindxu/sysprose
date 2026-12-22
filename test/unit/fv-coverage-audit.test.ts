@@ -4,6 +4,7 @@
  * false finding) and pins what the tool now says about it: a coded finding, a refused walk with its reason, or silence
  * on the legal model.
  */
+import { serializeUserModelSignals } from '../../src/text/health';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { parseModel, resolveConnectorFeatureChains, serializeModel } from '@text/index';
@@ -819,6 +820,37 @@ describe('refine over a part the system may do without (§7.6.3)', () => {
     for (const mult of ['', '[1]', '[2]', '[1..3]']) expect((await run(mult)).outcome, mult).toBe('refined');
     expect((await run('[0..1]', 'z.b.o >= 9.0')).outcome).toBe('not-refined');
   }, 60_000);
+});
+
+describe('well-formedness rules against findings worked out from the declarations (scripts/gen-rules-oracle.py)', () => {
+  it('each of the eleven rules finds what it should, where it should, and nothing else', async () => {
+    const { rules, cases } = JSON.parse(readFileSync('test/fixtures/verification/rules-oracle.json', 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
+    const met = new Set<string>();
+    for (const c of cases) {
+      const model = (await loadModelText(c.text)).model!;
+      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`));
+      expect([...new Set(found)].sort(), c.text).toEqual(c.want);
+      for (const w of c.want) met.add(w.split(' ')[0]!);
+    }
+    expect([...met].sort()).toEqual([...rules].sort());
+  }, 120_000);
+
+  it('a part that writes no multiplicity is one (§7.6.3), and is held to it', async () => {
+    const said = async (body: string, rule: string) => RULES_BY_ID.get(rule)!.run((await loadModelText(`package G { part def D; ${body} }`)).model!).map((d) => d.message);
+    expect((await said('part def H { part f : D; } part def L :> H { part g : D [0] :>> f; }', 'multiplicity-conformance'))[0]).toContain('by default (§7.6.3)');
+    expect(await said('part def H { part f : D [0..*]; } part def L :> H { part g : D [0] :>> f; }', 'multiplicity-conformance')).toEqual([]);
+    // Owned by a package, a usage has no such default.
+    expect(await said('part f : D; part g : D [2] :> f;', 'multiplicity-conformance')).toEqual([]);
+    expect(await said('part def H { part u : D; part v : D [3..4]; bind u = v; }', 'binding-conformance')).toHaveLength(1);
+  });
+
+  it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
+    const { model, report } = await loadModelText('package G { part def D; connection def B { end part a; end part b; } occurrence def S; part def H { part u : D; part v : D; binding w : B bind u = v; succession s : S first u then v; } }');
+    expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const text = serializeUserModelSignals(model!).text;
+    expect(text).toContain('binding w : B bind u = v;');
+    expect(text).toContain('succession s : S first u then v;');
+  });
 });
 
 describe('check-behaviour against answers computed without it', () => {
