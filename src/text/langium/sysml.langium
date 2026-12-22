@@ -49,6 +49,7 @@ Member:
     | TraceStmt
     | DeriveStmt
     | AllocateStmt
+    | NamedAllocateStmt
     | SuccessionStmt
     | RelationshipStmt
     | TransitionStmt
@@ -187,6 +188,10 @@ DeriveStmt infers Derive:
     (visibility=Visibility)? 'derive' ('requirement')? requirement=QualifiedName
     'from' from=QualifiedName ';';
 
+// `allocation a allocate b to c;` (SysML v2 §8.2.2.15 AllocationUsageDeclaration).
+NamedAllocateStmt infers Allocate:
+    (visibility=Visibility)? 'allocation' name=PlainRefName 'allocate' source=QualifiedName 'to' target=QualifiedName (body=Body | ';')?;
+
 AllocateStmt infers Allocate:
     (visibility=Visibility)? 'allocate' source=QualifiedName 'to' target=QualifiedName (body=Body | ';')?;
 
@@ -213,7 +218,7 @@ RelationshipStmt infers RelationshipStmt:
 
 // `first A then B;`  or  `then B;`
 FirstThenStmt infers FirstThen:
-      'first' source=QualifiedName 'then' target=QualifiedName ';'?
+      'first' source=QualifiedName 'then' target=QualifiedName (body=Body | ';')?
     | 'then' target=QualifiedName ';'?;
 
 // ─────────────────────────── transitions ─────────────────────────────

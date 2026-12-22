@@ -412,6 +412,7 @@ export interface Allocate extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Allocate';
     body?: Body;
+    name?: PlainRefName;
     source: QualifiedName;
     target: QualifiedName;
     visibility?: Visibility;
@@ -529,7 +530,7 @@ export function isBind(item: unknown): item is Bind {
 }
 
 export interface Body extends langium.AstNode {
-    readonly $container: Alias | Allocate | Annotation | BehaviorStmt | Bind | BodyExpr | CollectExpr | Connect | ControlNode | Definition | Dependency | IfStmt | LoopStmt | NavExpr | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | SelectExpr | StateBehavior | Succession | Transition;
+    readonly $container: Alias | Allocate | Annotation | BehaviorStmt | Bind | BodyExpr | CollectExpr | Connect | ControlNode | Definition | Dependency | FirstThen | IfStmt | LoopStmt | NavExpr | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | SelectExpr | StateBehavior | Succession | Transition;
     readonly $type: 'Body';
     expr?: Expression;
     members: Array<Member>;
@@ -799,6 +800,7 @@ export function isFeatureChainExpr(item: unknown): item is FeatureChainExpr {
 export interface FirstThen extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'FirstThen';
+    body?: Body;
     source?: QualifiedName;
     target: QualifiedName;
 }
@@ -1434,6 +1436,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     name: Allocate,
                     properties: [
                         { name: 'body' },
+                        { name: 'name' },
                         { name: 'source' },
                         { name: 'target' },
                         { name: 'visibility' }
@@ -1733,6 +1736,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                 return {
                     name: FirstThen,
                     properties: [
+                        { name: 'body' },
                         { name: 'source' },
                         { name: 'target' }
                     ]

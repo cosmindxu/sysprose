@@ -868,6 +868,19 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(serializeUserModelSignals(model!).text).toContain('alias Torque for');
   });
 
+  it('a flow without `from`, a named allocation, and the bodies of successions and control nodes are read and kept (§8.2.2.15-17)', async () => {
+    const said = async (body: string) => {
+      const { model, report } = await loadModelText(`package P { item def T; action def A { in i : T; out o : T; } action def M { action a : A; action b : A; ${body} } }`);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info'), body).toEqual([]);
+      expect(await saveRoundTripLosses(model!), body).toEqual([]);
+      return serializeUserModelSignals(model!).text.replace(/\s+/g, ' ');
+    };
+    expect(await said('flow a.o to b.i { doc /* n */ }')).toContain('flow from a.o to b.i { doc /* n */ }');
+    expect(await said('message a to b;')).toContain('message from a to b;');
+    expect(await said('allocation z allocate a to b { doc /* n */ }')).toContain('allocation z allocate a to b { doc /* n */ }');
+    expect(await said('first start then c { /* n */ } merge c { /* m */ } first c then a;')).toMatch(/first start then c \{ \/\* n \*\/ \} merge c \{ \/\* m \*\/ \}/);
+  });
+
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
     const { model, report } = await loadModelText('package G { part def D; connection def B { end part a; end part b; } occurrence def S; part def H { part u : D; part v : D; binding w : B bind u = v; succession s : S first u then v; } }');
     expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);

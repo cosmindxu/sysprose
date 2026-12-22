@@ -386,8 +386,8 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   if (el.eClass === 'Refine') return refineLine(model, el, pad);
   if (el.eClass === 'Trace') return traceLine(model, el, pad);
   if (el.eClass === 'Derive') return deriveLine(model, el, pad);
-  if (el.eClass === 'Allocation') return allocateLine(model, el, pad);
-  if (el.eClass === 'Succession' || el.eClass === 'SuccessionFlow') return successionLine(model, el, pad);
+  if (el.eClass === 'Allocation') return allocateLine(model, el, indent);
+  if (el.eClass === 'Succession' || el.eClass === 'SuccessionFlow') return successionLine(model, el, indent);
   if (el.eClass === 'TransitionUsage' || el.eClass === 'TransitionFeature')
     return transitionLine(model, el, pad);
   if (el.eClass === 'Dependency') return dependencyLine(model, el, pad);
@@ -403,7 +403,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   // root-level dangling `subset a subsets b;` serialized as the bare eClass
   // `Subsetting;`, which re-parsed as a ReferenceUsage NAMED "Subsetting".
   if (isSpecialization(el.eClass)) return relationshipStmtLine(model, el, pad);
-  if (isControlNode(el.eClass)) return controlNodeLine(el, pad);
+  if (isControlNode(el.eClass)) return controlNodeLine(model, el, indent);
 
   // Dedicated H17 statement forms (attribute- or eClass-dispatched). Each emits
   // the surface syntax the Langium grammar parses back into the same element;
@@ -1557,11 +1557,13 @@ function deriveLine(model: Model, el: ElementRecord, pad: string): string {
   return requirementRelLine(model, el, pad, 'derive', 'from');
 }
 
-function allocateLine(model: Model, el: ElementRecord, pad: string): string {
-  return `${pad}allocate ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')};`;
+function allocateLine(model: Model, el: ElementRecord, indent: number): string {
+  const named = el.declaredName !== undefined ? `allocation ${quoteName(el.declaredName)} ` : '';
+  return renderWithBody(model, el, indent, `${named}allocate ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
-function successionLine(model: Model, el: ElementRecord, pad: string): string {
+function successionLine(model: Model, el: ElementRecord, indent: number): string {
+  const pad = INDENT.repeat(indent);
   // The succession a `then` prefix stands for (`then action b;`) is written by that prefix on its target.
   if (el.attrs.thenPrefix === true) return '';
   // `entry; then off;` — the succession from a state's entry action to the state it opens in (SysML v2 §7.18.2) is
@@ -1577,7 +1579,7 @@ function successionLine(model: Model, el: ElementRecord, pad: string): string {
     return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
   };
   const named = el.declaredName !== undefined ? `${[quoteName(el.declaredName), ...specializationFragments(model, el)].join(' ')} ` : '';
-  return `${pad}succession ${named}first ${word('source')} then ${word('target')};`;
+  return renderWithBody(model, el, indent, `succession ${named}first ${word('source')} then ${word('target')}`);
 }
 
 /**
@@ -1731,7 +1733,7 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   return `${pad}${parts.join(' ')};`;
 }
 
-function controlNodeLine(el: ElementRecord, pad: string): string {
+function controlNodeLine(model: Model, el: ElementRecord, indent: number): string {
   // The node standing for an action's inherited `start` / `done` is not written: the succession names the feature.
   if (typeof el.attrs.actionEnd === 'string') return '';
   const kw: Record<string, string> = {
@@ -1743,9 +1745,7 @@ function controlNodeLine(el: ElementRecord, pad: string): string {
     DoneNode: 'done',
   };
   const word = kw[el.eClass] ?? el.eClass;
-  return `${pad}${word}${
-    el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : ''
-  };`;
+  return renderWithBody(model, el, indent, `${word}${el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : ''}`);
 }
 
 /* ─────────────────────────── reference paths ──────────────────────────── */

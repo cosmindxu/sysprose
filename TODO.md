@@ -2325,13 +2325,19 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
       shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
-- [ ] **`allocation a allocate b to c;`** is refused with an error; `allocate b to c;` is read.
+- [x] **`allocation a allocate b to c;`** was refused with an error.
 - [x] **`//` comments and flow notes were lost on a save** (144 and 33 in the drone model). A comment is kept with the
       declaration it stands by (`src/text/langium/line-comments.ts`); one inside a statement is said not to be.
 - [x] **An alias of a library type** (`alias Torque for ISQ::TorqueValue;`) was never bound, and what it typed was reported as
       typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
-- [ ] **Two notations of the same OMG model** are refused with an error: `flow a.x to b.y;` without `from`, and `merge
-      continue { … }` after a `first … then … { … }`.
+- [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
+      succession or a control node. It opens with no error and saves whole.
+- [ ] **159 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
+      The rest are refused aloud. State machines and actions: `first start then off;` in a state (6 files), `first start;`,
+      `then merge x;` / `then fork;`, `if c then x;` and `else x;` after a `decide`, `do send s to p`, a target path in
+      `assign`, `terminate` and `include`. Connections: `connect [0..1] a to [1] b`, `end #derive x : T;`, `#m connect …`,
+      `succession flow`, `interface i connect` over several lines. Variability: `variation port :>> p`, `all x`. Also `filter`,
+      `expose`, `individual def`, `event x :>> y;`, `locale` without `comment`, a multiplicity naming a feature.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the
