@@ -1438,8 +1438,21 @@ export function entryControlEdges(model: Model, ownerId: ElementId): ElementReco
 }
 
 /**
+ * `transition initial then off;` — a transition that states no trigger, guard or effect and holds nothing. Out of an
+ * entry action it says what the succession says; out of a state it is that state's completion transition, not asked here.
+ */
+function plainTransition(model: Model, edge: ElementRecord): boolean {
+  return (
+    edge.eClass === 'TransitionUsage' &&
+    ['trigger', 'timeTrigger', 'guard', 'effect', 'effectType', 'via', 'payloadName'].every((k) => edge.attrs[k] === undefined) &&
+    model.children(edge.id).every((c) => c.eClass === 'Documentation' || c.eClass === 'Comment')
+  );
+}
+
+/**
  * The succession that names where `ownerId` opens: SysML v2 §7.18.2 indicates the initial substate "by a succession
- * from the entry action to that state usage" — `entry; then off;`, or `entry action init; first init then off;`.
+ * from the entry action to that state usage" — `entry; then off;`, `entry action init; first init then off;`, or
+ * the {@link plainTransition} `transition init then off;`.
  *
  * Read only on the plain shape: `ownerId` has exactly ONE entry action, and exactly one edge leaves it, an unguarded
  * succession with no payload into one of `states` (edges outside {@link CONTROL_EDGE_KINDS}, such as the entry
@@ -1459,7 +1472,9 @@ export function entryOpening(
   const edges = model.edgesFrom(entries[0].id).filter((e) => CONTROL_EDGE_KINDS.has(e.eClass));
   if (edges.length !== 1) return undefined;
   const edge = edges[0];
-  if (!SUCCESSION_KINDS.has(edge.eClass) || payloadOf(edge) !== undefined) return undefined;
+  // From an entry that only refers to an action (`entry init;`), a transition leaves that action's name, not the entry's.
+  if (!SUCCESSION_KINDS.has(edge.eClass) && (entries[0].attrs.stateSubactionRef === true || !plainTransition(model, edge))) return undefined;
+  if (payloadOf(edge) !== undefined) return undefined;
   if (edge.attrs.guard !== undefined || (edge.target ?? []).length !== 1) return undefined;
   // A DIRECT state of the owner: `then b::b2;` names a state below one, which a start cannot enter here.
   const to = edge.target![0];

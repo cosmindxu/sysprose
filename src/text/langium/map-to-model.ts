@@ -74,7 +74,7 @@ import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
 import { trackReads } from './read-tracking';
-import { unreadNotations } from './unread-notations';
+import { notationsAt, unreadNotations } from './unread-notations';
 import { NOT_SAVED_MARK, placeLineComments } from './line-comments';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
@@ -4358,7 +4358,11 @@ export function astToModel(text: string): ParseResult {
   }
 
   // What this tool is known not to read is refused by its name, ahead of the parser's word on the token it met.
-  for (const n of unreadNotations(text)) {
+  const named = unreadNotations(text);
+  // Where the parser stopped FIRST: a later error is mostly an artefact of that one, and would name a sound statement.
+  const stopped = parserErrors.map((e) => e.token?.startOffset).filter((o): o is number => Number.isFinite(o));
+  const first = stopped.length > 0 ? [Math.min(...stopped)] : [];
+  for (const n of [...named, ...notationsAt(text, first).filter((x) => !named.some((y) => y.offset <= x.offset + x.length && x.offset <= y.offset + y.length))]) {
     const code = 'mapper/notation-not-read';
     const before = text.slice(0, n.offset);
     const line = before.split('\n').length;

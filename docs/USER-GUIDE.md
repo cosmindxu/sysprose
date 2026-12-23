@@ -4422,7 +4422,7 @@ reported dead.
 
 One thing the fix deliberately did not move: a state definition that owns **no**
 `TransitionUsage` at all is still not one of this tool's machines, and `reach`
-says so — *this file declares no element that owns a transition, so there is no
+says so — *this file declares no state machine (an element with states that owns a transition), so there is no
 configuration graph to walk*. That is an answer about what was looked for, not
 an absence claim about a graph: nothing is called unreachable and nothing is
 called exhaustive.

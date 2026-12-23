@@ -497,7 +497,7 @@ export function reachLines(
       ? [
           line(
             'empty',
-            '  this file declares no element that owns a transition, so there is no configuration graph to walk',
+            '  this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk',
           ),
         ]
       : []),

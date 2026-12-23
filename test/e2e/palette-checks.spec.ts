@@ -836,7 +836,7 @@ test('a model with no state machine starts no walk: its load is checked once, th
   const reach = checkRow(page, 'reach');
   await reach.getByTestId('palette-check-run').click();
   await expect(reach).toHaveAttribute('data-verdict', 'not-run', { timeout: 60_000 });
-  await expect(reach.locator('.palette-check-summary')).toHaveText('this file declares no element that owns a transition, so there is no configuration graph to walk');
+  await expect(reach.locator('.palette-check-summary')).toHaveText('this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk');
   await expect(reach).toHaveAttribute('data-ran-in', 'page');
   await expect(reach.getByTestId('palette-check-cancel')).toHaveCount(0);
   // The worker parsed the sample's text, which nothing had parsed, and was sent no walk.

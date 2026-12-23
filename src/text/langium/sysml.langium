@@ -227,7 +227,7 @@ RelationshipStmt infers RelationshipStmt:
 
 // `first A then B;`  or  `then B;`
 FirstThenStmt infers FirstThen:
-      'first' source=QualifiedName 'then' target=QualifiedName (body=Body | ';')?
+      'first' source=(QualifiedName | InitialRef) 'then' target=QualifiedName (body=Body | ';')?
     | 'then' target=QualifiedName ';'?;
 
 // ─────────────────────────── transitions ─────────────────────────────
@@ -236,7 +236,8 @@ TransitionStmt infers Transition:
     'transition'
     // `transition t2 :>> t1 first a …` (SysML v2): a Specialization-style tail (`:>>` / `redefines`) before `first`.
     (name=Name (specializations+=Specialization)? 'first' | specializations+=Specialization 'first' | ('first')?)
-    source=QualifiedName
+    // `entry action initial; transition initial then off;`: the entry action the word names (§7.18.2, §8.2.2.18.3).
+    source=(QualifiedName | InitialRef)
     (clauses+=TransitionClause)*
     ('then' | arrow?='->') target=QualifiedName
     (clauses+=TransitionClause)*

@@ -5334,7 +5334,7 @@ package P {
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('0 state machine(s), 0 walked to exhaustion');
     expect(r.stdout).toContain(
-      'this file declares no element that owns a transition, so there is no configuration graph to walk',
+      'this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk',
     );
     // `0 walked to exhaustion` is the header's own count; what must not appear
     // is a walk that called ITSELF exhaustive, and any absence under it.
@@ -5532,7 +5532,7 @@ package P {
     const r = await run(['reach', noMachine]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('0 state machine(s)');
-    expect(r.stdout).toContain('declares no element that owns a transition');
+    expect(r.stdout).toContain('declares no state machine (an element with states that owns a transition)');
 
     const j = await run(['reach', noMachine, '--json']);
     expect(j.code).toBe(0);
