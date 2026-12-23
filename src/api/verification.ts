@@ -49,6 +49,7 @@ import {
   type ContractSubject,
   type Refusal,
 } from '../semantics/contracts';
+import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
   isSysproseVocabulary,
@@ -887,7 +888,8 @@ export interface VerifyOptions {
   allowInconclusive?: boolean;
   /**
    * `allowInconclusive` does not forgive a requirement with no clause to check (prose only): nobody can decide it, whatever
-   * engine or time it is given, so a run over it is exit 2. Without `allowInconclusive` it is exit 2 already.
+   * engine or time it is given, so a run over it is exit 2. Without `allowInconclusive` it is exit 2 already. With or
+   * without it, a requirement whose own text stands over inherited clauses alone is exit 2 ({@link VerifyReport.ownTextOnly}).
    */
   requireClauses?: boolean;
   /** Restrict to obligations at or under this element. */
@@ -1041,6 +1043,12 @@ export interface VerifyReport {
   free: string[];
   /** The per-check budget the SMT engine ran under, or `null` when none did. */
   timeoutMs: number | null;
+  /**
+   * Requirements with a text of their own whose clauses are all inherited: `Tight :> Base` says "no more than 15 kg" and
+   * takes Base's 30. The clause is judged on the row of the one that states it; what this text says is judged nowhere.
+   * Present when there is one. Under `requireClauses` such a requirement is exit 2.
+   */
+  ownTextOnly?: { requirement: ContractRef; clausesFrom: ContractRef[] }[];
   /** Was the vacuity row raised to an error? It changes no exit code (§2). */
   strictVacuity: boolean;
   modelVersion: ModelVersion;
@@ -1497,6 +1505,14 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
         })();
 
   const discharged = results.filter((r) => r.discharged).length;
+  const ownTextOnly =
+    opts.caseId !== undefined
+      ? []
+      : contractsOf(model)
+          .filter((c) => c.clausesInheritedFrom.length > 0 && !rows.some((r) => r.requirement?.id === c.id && r.role === 'obligation'))
+          .filter((c) => opts.scopeId === undefined || c.id === opts.scopeId || model.ancestors(c.id).some((a) => a.id === opts.scopeId))
+          .filter((c) => requirementStatement(model, c.id).trim() !== '')
+          .map((c) => ({ requirement: { id: c.id, qualifiedName: c.qualifiedName, eClass: c.eClass }, clausesFrom: c.clausesInheritedFrom }));
   const violated = results.filter((r) => r.claim === 'refuted').length;
   const designAdmitted = results.filter((r) => r.claim === 'design-admitted').length;
   const vacuous = results.filter((r) => r.claim === 'vacuous').length;
@@ -1517,7 +1533,8 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     designAdmitted,
     forgiven,
     vacuous,
-    exitCode: worseOf(exitCodeOf(results, toolAbsent), cases.exitCode),
+    exitCode: worseOf(worseOf(exitCodeOf(results, toolAbsent), cases.exitCode), opts.requireClauses === true && ownTextOnly.length > 0 ? 2 : 0),
+    ...(ownTextOnly.length > 0 ? { ownTextOnly } : {}),
     allowInconclusive,
     free,
     timeoutMs: engine === 'smt' && !toolAbsent ? timeoutMs : null,

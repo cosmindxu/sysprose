@@ -2323,7 +2323,8 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       redefined as `[0]`, or bound to a `[3..4]`, went unremarked. `disjoint-sum-exceeds`
       skipped it too. `connector-end-multiplicity`
       let a use lower the minimum its definition sets. `individual-conformance` stopped at a type's own generals, and
-      warned of `individual x : I;`; ends past the second, and paths from a definition, went unread. Fifty-six rules are checked by `scripts/gen-rules-oracle.py`.
+      warned of `individual x : I;`; ends past the second, and paths from a definition, went unread. `connection c : L;` was an
+      error though its ends are inherited (§7.13.2), `[n]` went unremarked. Sixty-two rules are checked by `scripts/gen-rules-oracle.py`.
 - [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
       shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
@@ -2362,13 +2363,12 @@ where the sentence and the clause can part without the tool saying so. They come
 
 Wrong or misleading today, most important first:
 
-- [ ] **A sentence over an inherited clause is never reported** (*ran*). `Tight :> Base` says "no more than 15 kg" and inherits
-      `d.mass <= 30.0 [kg]`; at 19.5 kg `verify` prints one discharged row, for `Base`, and exits 0. A requirement or usage with
-      a text of its own and no clause of its own gets a row: "own text, inherited clause".
-- [ ] **`property-check` reads two clauses back as one sentence** (*ran*). `(a or b) and c` and `a or (b and c)` both print
-      "a, or b, and c"; so do `not (a and b)` and `(not a) and b`. `clause()` in `src/api/property.ts` brackets arithmetic and
-      never `and` / `or` / `not` / `implies`. The sentence is there for a person to check the meaning by. Done when no two
-      clauses that differ over some value read alike (random clauses, compared by the solver).
+- [x] **A sentence over an inherited clause is never reported** (*ran*). `Tight :> Base` said "no more than 15 kg" over an
+      inherited `<= 30.0 [kg]` and was in no row. Every run names it as not judged now, and `--require-clauses` fails on it.
+- [x] **`property-check` read two clauses back as one sentence** (*ran*): `(a or b) and c` and `a or (b and c)`. Compound
+      parts are bracketed; random clauses that differ over some value read differently.
+- [x] **A requirement with two `doc`s lost the first** on a save, and a named one its name; a `comment` beside the statement
+      was handed to an agent as what the requirement says.
 - [ ] **`property-draft` proposes the wrong direction and the design's own value** (*ran*). For "no more than 25 kg" on a 28 kg
       drone the example is `d.mass >= 28.0 [kg]`, which `verify` then proves. Examples carry no direction and no model value.
 - [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,

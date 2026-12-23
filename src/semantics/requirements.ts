@@ -245,23 +245,26 @@ export function setRequirementShortId(
 }
 
 /**
- * The requirement's statement — the body of its owned documentation child,
- * falling back to the legacy `attrs.text`, and `''` when it has neither.
+ * The requirement's statement: the body of its own documentation element where it was built with one, else `attrs.text`,
+ * where the first `doc` of a parsed one is read and the table writes it, else a `comment`; `''` when it has none.
+ * A further `doc` beside the statement is a note (`attrs.note`), and a comment beside it is a comment: either was handed
+ * out as what the requirement says.
  */
 export function requirementStatement(model: Model, id: ElementId): string {
+  const text = model.get(id)?.attrs.text;
   const doc = requirementDoc(model, id);
-  if (doc && typeof doc.attrs.body === 'string') return doc.attrs.body;
-  const legacy = model.get(id)?.attrs.text;
-  return typeof legacy === 'string' ? legacy : '';
+  if (doc?.eClass !== 'Documentation' && typeof text === 'string' && text !== '') return text;
+  if (typeof doc?.attrs.body === 'string') return doc.attrs.body;
+  return typeof text === 'string' ? text : '';
 }
 
 /**
- * The owned child that holds the statement, if there is one. A `Comment` counts
- * as well as a `Documentation`: both carry authored prose in `attrs.body`, and
- * a requirement written with either should read the same.
+ * The owned child that holds the statement, if there is one: a `Documentation` that is not a further note, else a
+ * `Comment`. Both carry authored prose in `attrs.body`, and a requirement written with either should read the same.
  */
 export function requirementDoc(model: Model, id: ElementId): ElementRecord | undefined {
-  return model.children(id).find((c) => c.eClass === 'Documentation' || c.eClass === 'Comment');
+  const kids = model.children(id);
+  return kids.find((c) => c.eClass === 'Documentation' && c.attrs.note !== true) ?? kids.find((c) => c.eClass === 'Comment');
 }
 
 /* ───────────────────────────── The facets ─────────────────────────────── */

@@ -2629,7 +2629,9 @@ class Mapper {
   private mapDoc(node: Doc, ownerId: ElementId | null): void {
     const body = stripBlockComment(node.body);
     const owner = ownerId != null ? this.model.get(ownerId) : undefined;
-    if (owner && (owner.eClass === 'RequirementUsage' || owner.eClass === 'RequirementDefinition')) {
+    // The first unnamed `doc` is the requirement's statement; a named one, or a second, is a note of its own beside it.
+    const ofRequirement = owner?.eClass === 'RequirementUsage' || owner?.eClass === 'RequirementDefinition';
+    if (owner && ofRequirement && node.name === undefined && owner.attrs.text === undefined) {
       this.model.setAttrs(owner.id, { text: body });
     } else {
       // F-follow-up: `doc name /* … */` carries an optional name — preserve it
@@ -2638,7 +2640,7 @@ class Mapper {
       this.create('Documentation', {
         ownerId: ownerId ?? undefined,
         declaredName: docName,
-        attrs: { body },
+        attrs: ofRequirement ? { body, note: true } : { body },
       });
     }
   }

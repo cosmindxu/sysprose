@@ -3020,8 +3020,11 @@ that renders these members carries it itself.
 
 **A requirement with nothing to check.** `--allow-inconclusive` forgives a requirement of prose alone, and the run says
 how many of the rows it forgave state no clause. To have the run fail on them, add `--require-clauses`: no engine and no
-time budget can decide a sentence. It changes nothing without `--allow-inconclusive`, where such a requirement is exit 2
-already.
+time budget can decide a sentence. Without `--allow-inconclusive` such a requirement is exit 2 already.
+
+**A text over an inherited clause.** `requirement def Tight :> Base { doc /* no more than 15 kg */ }` inherits Base's
+`d.mass <= 30.0 [kg]`. The clause is judged on Base's row; every run names `Tight` as *not judged*, because nothing checks
+that the clause says what its text says. `--require-clauses` makes such a run exit 2.
 
 **A vacuous requirement is reported as undecided, and that is a deliberate
 disagreement with the specification.** Part 1 §9.2.14.2.8 gives a requirement
@@ -6063,7 +6066,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:676-693`, `1542-1572` (the two rules that ask),
+`src/validation/rules.ts:696-713`, `1562-1592` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

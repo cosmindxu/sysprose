@@ -614,7 +614,7 @@ const SPLIT_CANDIDATE_KINDS = new Set([
 
 const malformedMultiplicity: ValidationRule = {
   id: 'malformed-multiplicity',
-  description: "Multiplicity must match /^\\d+(\\.\\.(\\d+|\\*))?$/ or '*'.",
+  description: 'A multiplicity this tool cannot read: malformed, or legal with a bound given by a name.',
   severity: 'error',
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
@@ -627,7 +627,16 @@ const malformedMultiplicity: ValidationRule = {
       // The parser stores a trailing unit (e.g. `= 1500 [kg]`) in attrs.multiplicity
       // as a bare identifier. A real multiplicity always contains a digit or `*`,
       // so a purely-alphabetic value is a unit, not a malformed multiplicity.
-      if (/^[A-Za-z]\w*$/.test(m)) continue;
+      if (/^[A-Za-z]\w*$/.test(m) && el.attrs.value !== undefined) continue;
+      // `[n]`, `[1..n]`: a bound may name a feature (SysML v2 §7.6.3, BNF MultiplicityExpressionMember). Legal, not read.
+      const bound = String.raw`(?:\d+|\*|[A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*)`;
+      if (new RegExp(`^${bound}(?:\\.\\.${bound})?$`).test(m) && !m.startsWith('*..')) {
+        out.push({
+          ...mk(`The multiplicity [${m}] of ${label(model, el)} is given by a name (legal, §7.6.3), and this tool reads numbers only: no check counts by it.`, el.id),
+          severity: 'warning',
+        });
+        continue;
+      }
       out.push(mk(`Malformed multiplicity "${m}" on ${label(model, el)}.`, el.id));
     }
     return out;
@@ -644,7 +653,7 @@ const connectorEndpoints: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
-      if (!CONNECTOR_KINDS.has(el.eClass)) continue;
+      if (!CONNECTOR_KINDS.has(el.eClass) && el.eClass !== 'MessageUsage') continue;
       // A `variation connection` is the point, not a link: its variants carry the ends, and a configuration
       // selects one of them (SysML v2 §7.6.7; each variant is checked here as a connector of its own).
       if (el.attrs.isVariation === true) continue;
@@ -654,6 +663,17 @@ const connectorEndpoints: ValidationRule = {
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
       const count = Math.max(endpointCount(el), relatedOwnedEnds(model, el.id));
       if (count < 2) {
+        // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
+        // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
+        const inherited = effectiveFeatures(model, el.id).filter((f) => f.attrs.isEnd === true).length;
+        const flow = count === 0 && ['Flow', 'FlowUsage', 'MessageUsage'].includes(el.eClass);
+        if (inherited >= 2 || flow) {
+          out.push({
+            ...mk(`"${label(model, el)}" ${flow ? 'names no source and no target' : `names ${count === 0 ? 'none' : count} of its ${inherited} ends`}: legal, and no check reads it as a link between two things.`, el.id),
+            severity: 'info',
+          });
+          continue;
+        }
         out.push(
           mk(`Connector "${label(model, el)}" has ${count} endpoint(s); at least 2 are required.`, el.id),
         );

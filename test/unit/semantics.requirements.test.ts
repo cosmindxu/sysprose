@@ -237,17 +237,18 @@ describe('requirement identity and statement', () => {
   });
 
   it('reads what a save-and-reopen actually produces — the legacy slot, again', () => {
-    // Not history: the mapper's requirement special case folds a `doc` body into
+    // Not history: the mapper's requirement special case folds the first `doc` body into
     // `attrs.text` and creates no Documentation element, so a natively built
-    // requirement comes back through the fallback. A second `doc` is dropped,
-    // and the statement reported is the survivor.
+    // requirement comes back through the fallback. A second `doc` is kept as a note
+    // beside it (it used to replace the first, which was lost).
     const { m, req } = nativeFixture();
     m.create('Documentation', { ownerId: req.id, attrs: { body: 'a second body' } });
     const reparsed = parseModel(serializeModel(m));
     const back = reparsed.model.ofKind('RequirementUsage')[0]!;
     expect(requirementDoc(reparsed.model, back.id)).toBeUndefined();
-    expect(reparsed.model.require(back.id).attrs.text).toBe('a second body');
-    expect(requirementStatement(reparsed.model, back.id)).toBe('a second body');
+    expect(reparsed.model.require(back.id).attrs.text).toBe('mass shall be < 2000 kg');
+    expect(requirementStatement(reparsed.model, back.id)).toBe('mass shall be < 2000 kg');
+    expect(reparsed.model.children(back.id).filter((c) => c.eClass === 'Documentation').map((c) => c.attrs.body)).toEqual(['a second body']);
   });
 
   it('accepts a Comment as the statement carrier when there is no Documentation', () => {

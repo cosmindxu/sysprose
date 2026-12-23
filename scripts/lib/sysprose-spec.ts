@@ -697,7 +697,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       {
         name: 'require-clauses',
         kind: 'boolean',
-        doc: 'With --allow-inconclusive: do not forgive a requirement that states no clause to check (prose only), which no engine and no time budget can decide. Without --allow-inconclusive such a requirement is exit 2 already, and this flag changes nothing',
+        doc: 'With --allow-inconclusive: do not forgive a requirement that states no clause to check (prose only), which no engine and no time budget can decide. Without --allow-inconclusive such a requirement is exit 2 already. Also exit 2, with or without it, over a requirement that has a text of its own and only inherited clauses, which every run names as not judged',
       },
       {
         name: 'timeout',
