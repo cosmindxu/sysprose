@@ -6744,6 +6744,19 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                         "cardinality": "*"
                       },
                       {
+                        "$type": "Assignment",
+                        "feature": "prefixMeta",
+                        "operator": "+=",
+                        "terminal": {
+                          "$type": "RuleCall",
+                          "rule": {
+                            "$ref": "#/rules@10"
+                          },
+                          "arguments": []
+                        },
+                        "cardinality": "*"
+                      },
+                      {
                         "$type": "Alternatives",
                         "elements": [
                           {
@@ -6832,6 +6845,19 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                                       "$type": "RuleCall",
                                       "rule": {
                                         "$ref": "#/rules@58"
+                                      },
+                                      "arguments": []
+                                    },
+                                    "cardinality": "*"
+                                  },
+                                  {
+                                    "$type": "Assignment",
+                                    "feature": "prefixMeta",
+                                    "operator": "+=",
+                                    "terminal": {
+                                      "$type": "RuleCall",
+                                      "rule": {
+                                        "$ref": "#/rules@10"
                                       },
                                       "arguments": []
                                     },

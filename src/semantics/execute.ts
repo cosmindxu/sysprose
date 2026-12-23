@@ -302,6 +302,20 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const successions = model
     .descendants(actionId)
     .filter(isStepEdge)
+    .map((e) => {
+      if (e.attrs.successionFlow !== true) return e;
+      // `succession flow a.o to b.i;` orders the steps its two pins belong to (§7.16.1).
+      const stepOf = (pin: ElementId | undefined): ElementId | undefined => {
+        for (let at = pin; at !== undefined && at !== actionId; at = model.get(at)?.ownerId ?? undefined) if (nodeIds.has(at)) return at;
+        return undefined;
+      };
+      const [s, t] = [stepOf(e.source?.[0]), stepOf(e.target?.[0])];
+      if (s === undefined || t === undefined || s === t) {
+        ctx.unread.push(`${e.declaredName ?? 'a succession flow'}: its two ends are not in two steps of this action, so the order it gives was not followed`);
+        return { ...e, source: [], target: [] };
+      }
+      return { ...e, source: [s], target: [t] };
+    })
     .filter((e) => {
       const s = e.source?.[0];
       const t = e.target?.[0];
@@ -696,7 +710,7 @@ function isActionNode(el: ElementRecord): boolean {
 
 /** Does this edge order two steps of an action? A guarded one (`if c then a;`, §7.17.5) is a transition usage. */
 function isStepEdge(e: ElementRecord): boolean {
-  return SUCCESSION_KINDS.has(e.eClass) || e.eClass === 'TransitionUsage';
+  return SUCCESSION_KINDS.has(e.eClass) || e.eClass === 'TransitionUsage' || e.attrs.successionFlow === true;
 }
 
 /**

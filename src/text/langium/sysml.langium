@@ -441,11 +441,13 @@ Definition infers Definition:
           // (`variant smallEngine;`) stays in the alternative below and the two never share a derivation.
           prefixes+='variant' name=VariantRefPath DeclSpecs DeclTailRest
         | prefixes+=Prefix (prefixes+=Prefix)*
+          // `end #cause x : T;`: a user-defined keyword stands after the prefixes (SysML v2 §7.27.4, BNF ExtendedUsage).
+          (prefixMeta+=PrefixMetadata)*
           ( keyword='state' (isDef?='def' | prefixes+=Direction)? ( StateDeclarationTail | NamelessStateDeclarationTail )
             // `end [0..2] part device` (SysML v2 §8.2.2.7 EndUsagePrefix, OwnedCrossFeatureMember): the end's cross
             // multiplicity stands between `end` and the keyword, `end [1..*] ordered part device` takes the modifiers
             // after it. Only before a kind keyword, so `end [0..2];` keeps reading its multiplicity in DeclSpecs.
-          | (endMult+=Multiplicity (prefixes+=Prefix)*)? keyword=BaseKeyword (isDef?='def' | prefixes+=Direction)? DeclarationTail
+          | (endMult+=Multiplicity (prefixes+=Prefix)* (prefixMeta+=PrefixMetadata)*)? keyword=BaseKeyword (isDef?='def' | prefixes+=Direction)? DeclarationTail
             // Keyword-less prefixed feature: its name must NOT be a word that
             // is also a BaseKeyword (see PlainRefName), so `ref occurrence :>> x`
             // deterministically parses as an anonymous occurrence usage — the

@@ -133,7 +133,7 @@ const CODES = [
     code: 'mapper/notation-not-read',
     source: 'mapper',
     severity: 'error',
-    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
+    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
     hint: 'Write {found} in the form the message gives. No check has read it.',
   },
   {

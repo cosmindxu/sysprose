@@ -533,7 +533,8 @@ function header(model: Model, el: ElementRecord): string {
 
   // Prefix metadata annotations (`#Safety`).
   const meta = el.attrs.metadata;
-  if (Array.isArray(meta)) for (const m of meta) parts.push(`#${String(m)}`);
+  // On an end the tag stands after `end` (`end #cause x : T;`, §7.27.4), below.
+  if (Array.isArray(meta) && el.attrs.isEnd !== true) for (const m of meta) parts.push(`#${String(m)}`);
 
   // Visibility keyword (`public` / `private` / `protected`).
   const vis = el.attrs.visibility;
@@ -565,6 +566,7 @@ function header(model: Model, el: ElementRecord): string {
     if (k === 'isEnd' && el.attrs.isEnd === true && typeof el.attrs.endCrossMult === 'string' && el.attrs.endCrossMult !== '') {
       parts.push(`[${el.attrs.endCrossMult}]`);
     }
+    if (k === 'isEnd' && el.attrs.isEnd === true && Array.isArray(meta)) for (const m of meta) parts.push(`#${String(m)}`);
   }
   for (const k of Object.keys(el.attrs).sort()) {
     // `isParallel` is not a leading modifier: SysML v2 §7.18.2 puts `parallel`
@@ -580,7 +582,9 @@ function header(model: Model, el: ElementRecord): string {
   // keyword-less so the reparse does not add a spurious isRef flag.
   // A variant reference (`variant smallEngine;`, SysML v2 §7.6.7) has no keyword: its name is the subsetting's target.
   const variantRef = el.attrs.variantRef === true && el.attrs.isVariant === true && el.declaredName === undefined;
-  if (!variantRef && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
+  // `end #cause x : T;` has no kind keyword, and `ref` there would be read back as one written.
+  const taggedEnd = el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true && Array.isArray(meta) && el.attrs.isRef !== true;
+  if (!variantRef && !taggedEnd && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
     parts.push(keywordOf(el));
   }
   // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
@@ -1643,7 +1647,7 @@ function flowLine(model: Model, el: ElementRecord, indent: number): string {
   const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
   const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
-  const word = el.attrs.isMessage === true ? 'message' : 'flow';
+  const word = el.attrs.isMessage === true ? 'message' : el.attrs.successionFlow === true ? 'succession flow' : 'flow';
   return renderWithBody(model, el, indent, `${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
