@@ -2347,7 +2347,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       leads to was left out, each in a run said to be complete; and nine constructs were read without a word.
 - [x] **Findings are sorted by what they are about** (`src/validation/concerns.ts`; user decision 2026-12-23: conformance to
       the language and properties of the design must be separate): `language`, `method`, `design`, or `tool`, what this tool
-      does not read. `npm run check -- FILE --only language` judges the first alone. Open: the Problems tab does not filter by it.
+      does not read. `npm run check -- FILE --only language` judges the first alone, and the Problems tab filters its list by them.
 - [x] **Equivalent forms of one model are given one answer** (`scripts/equivalent-forms.ts`, held by
       `test/unit/equivalent-forms.test.ts`): random machines, families, interfaces and values, each written in six to nine
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.

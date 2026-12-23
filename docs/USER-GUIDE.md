@@ -984,7 +984,7 @@ may legitimately differ, and the difference is spelled out under the table.
 | Question | In the app | From a terminal |
 |---|---|---|
 | Is this file sound? | **Validate** † | `npm run check -- model.sysml` |
-| Is it well-formed SysML, whatever the design does? | — | `npm run check -- model.sysml --only language` |
+| Is it well-formed SysML, whatever the design does? | **Validate**, then only **language** shown in the Problems tab † | `npm run check -- model.sysml --only language` |
 | How big is it, what shape? | API Console → Metrics | `npm run sysprose -- stats model.sysml` |
 | What is in it? | **Grid** view | `npm run sysprose -- elements model.sysml` |
 | Are the requirements covered? | **Requirements** view | `npm run sysprose -- requirements model.sysml` |
@@ -5839,6 +5839,12 @@ commas. With `--json` each finding carries its `concern`. The check of a file ev
 goes no further: sink and unreachable states, properties of behaviour, proofs and refinements are asked for by commands of
 their own (`reach`, `check-behaviour`, `verify`, `consistency`, `refine`), and all their findings are about the design.
 
+In the app, each row of the Problems tab names its kind, and the four buttons above the list, each with its count, show or
+hide one kind. All four start shown. While any finding is hidden, the bar says how many, names the errors among them, and
+offers **Show all**; the count on the tab is always of every finding. The filter changes the list only, not what is checked,
+exported or judged. It stays while you look at another tab, and a reload shows everything again. What Check, Solve and
+Simulate write there is about the design; a run that fails outright, or an FMI file that is refused, is about the tool.
+
 ## 7. Three kinds of statement
 
 A model holds three quite different sorts of statement, and until you say which
@@ -6650,7 +6656,7 @@ The **▾** at the end of the tab strip folds the panel down to its tabs
 
 | Tab | What it is | Test id |
 |---|---|---|
-| Problems | One shared list, overwritten by Validate / Check / Simulate / Solve / parse | `tab-problems` |
+| Problems | One shared list, overwritten by Validate / Check / Simulate / Solve / parse; each row names its kind, and the list can be filtered by it | `tab-problems`, `problems-filter-toggle`, `problems-hidden`, `problems-show-all` |
 | Checks | What each palette check last said: verdict, summary, and each finding with its code — click a finding to select the element it names. A check scoped to the selection says so in its summary (*scoped to* its name, or *covers the whole model:* and why). A check running in the background is listed at once — as `checking the load…` while its model's text is parsed, then as `running…` — in place of what it said before, which comes back if the run is cancelled. A result from before the last edit is marked stale rather than shown as current. A reach or check-behaviour result also carries the terminal's own report under `checks-report`, the same lines the command prints, each one a `checks-report-line` with `data-kind`, `data-code` and `data-withholds`; reach groups them per `checks-report-machine` (`data-machine`, `data-status`), and check-behaviour per `checks-report-property` (`data-claim`). Every witness the run found is steppable on the diagram: each step is a `checks-witness-step` button, with **Prev** / **Next** / **Close** (`checks-witness-prev`, `checks-witness-next`, `checks-witness-close`) | `tab-checks`, `checks-result`, `checks-row`, `checks-row-select`, `checks-clear`, `checks-report`, `checks-witness-step`, `checks-witness-prev`, `checks-witness-next`, `checks-witness-close` |
 | Text | The model as editable text, with **Apply text → model**; parse warnings fold to one line | `tab-text`, `text-editor`, `text-apply`, `text-editor-diags-toggle` |
 | API Console | A console over the live SDK: queries, metrics, requirement satisfaction, where-used, commit | `tab-api`, `api-query`, `api-run`, `api-metrics` |

@@ -189,6 +189,60 @@
   padding: 0 4px;
 }
 
+.problem-concern {
+  flex: 0 0 60px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* The filter by class stays in sight while the rows scroll under it. */
+.problems-filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 4px 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.problems-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.problems-filter-label,
+.problems-hidden {
+  color: var(--text-muted);
+}
+.problems-filter-toggle,
+.problems-show-all {
+  font-size: 11px;
+  padding: 1px 8px;
+}
+.problems-filter-toggle[aria-pressed='false'] {
+  color: var(--text-muted);
+  background: transparent;
+  border-style: dashed;
+}
+/* The mark keeps its room when off, so that a toggle does not move the others. */
+.problems-filter-mark {
+  display: inline-block;
+  width: 15px;
+  text-align: left;
+}
+.problems-filter-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.problems-hidden-errors {
+  color: var(--error);
+}
+
 /* ── API console ── */
 
 .api-console-hint {

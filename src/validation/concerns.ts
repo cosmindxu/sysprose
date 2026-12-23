@@ -36,6 +36,18 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'unwritable-note-body': 'tool',
 };
 
+/**
+ * Rows the app's own buttons write in the Problems tab, whose `ruleId` is no rule of `RULES`: Check, Solve and Simulate say
+ * what the design does at the model's values. An error of Solve or Simulate is the run itself failing, and an FMI file that
+ * is refused is not a model text: neither is about what the author wrote.
+ */
+const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => Concern>> = {
+  'constraint-check': () => 'design',
+  solve: (d) => (d.severity === 'error' ? 'tool' : 'design'),
+  simulate: (d) => (d.severity === 'error' ? 'tool' : 'design'),
+  'fmi-import': () => 'tool',
+};
+
 /** Codes of the load that say what this tool does not read, or how it reads it, of a text the language may well allow. */
 const TOOL_CODES: ReadonlySet<string> = new Set([
   'mapper/notation-not-read', 'mapper/unsupported-keyword', 'mapper/extended-definition', 'mapper/usage-path-spelling',
@@ -51,6 +63,7 @@ export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity'> & { code?: 
   if (TOOL_CODES.has(code)) return 'tool';
   if (code === 'mapper/then-itself') return 'method'; // valid, and most likely not what was meant
   if (/^(lexer|parse|ref|mapper)\//.test(code)) return 'language';
+  if (code === '' && Object.hasOwn(APP_CONCERN, d.ruleId)) return APP_CONCERN[d.ruleId]!(d);
   const rule = code.startsWith('validation/') ? code.slice('validation/'.length) : d.ruleId;
   // Rules about the language that also say, as an info, what is legal and not judged.
   if (d.severity === 'info' && (rule === 'constraint-violation' || rule === 'connector-endpoints' || rule === 'connection-compatibility')) return 'tool';
