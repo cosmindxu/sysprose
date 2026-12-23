@@ -1,0 +1,1157 @@
+{
+"from": "scripts/gen-action-run-oracle.py 3 120",
+"cases": [
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then fork f5; then b7; then b8; then b9; action b7; then j6; action b8; then fork f10; then b12; then b13; then b14; action b12; then action a15; then j11; action b13; then j11; action b14; then action a16; then j11; join j11; then j6; action b9; then fork f17; then b19; then b20; action b19; then j18; action b20; then action a21; then j18; join j18; then j6; join j6; then action a22; then done; } }",
+"stuck": false,
+"steps": [
+"a15",
+"a16",
+"a21",
+"a22",
+"b12",
+"b13",
+"b14",
+"b19",
+"b20",
+"b3",
+"b4",
+"b7",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then fork f6; then b8; then b9; action b8; then j7; action b9; then action a10; then j7; join j7; then j2; action b4; then action a11; then j2; action b5; then fork f12; then b14; then b15; then b16; action b14; then j13; action b15; then j13; action b16; then j13; join j13; then j2; join j2; then fork f17; then b19; then b20; action b19; then j18; action b20; then j18; join j18; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a11",
+"b14",
+"b15",
+"b16",
+"b19",
+"b20",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v2 then b4; action b3; then action a5; then m2; action b4; then fork f6; then b8; then b9; action b8; then action a10; then j7; action b9; then action a11; then j7; join j7; then m2; merge m2; then action a12; then action a13; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if not v1 then b4; action b3; then action a5; then m2; action b4; then m2; merge m2; then fork f6; then b8; then b9; then b10; action b8; then j7; action b9; then action a11; then j7; action b10; then j7; join j7; then decide d12; if v0 then b14; if v1 then b15; else b16; action b14; then m13; action b15; then m13; action b16; then m13; merge m13; then done; } }",
+"stuck": false,
+"steps": [
+"a11",
+"b10",
+"b14",
+"b4",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v2 then b4; if v1 then b5; else b6; action b4; then fork f7; then b9; then b10; then b11; action b9; then action a12; then j8; action b10; then j8; action b11; then j8; join j8; then m3; action b5; then decide d13; if v1 then b15; if v2 then b16; else b17; action b15; then action a18; then m14; action b16; then m14; action b17; then m14; merge m14; then m3; action b6; then m3; merge m3; then action a19; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a19",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v1 then b4; action b3; then fork f5; then b7; then b8; action b7; then j6; action b8; then action a9; then j6; join j6; then m2; action b4; then m2; merge m2; then action a10; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v2 then b3; if not v2 then b4; action b3; then decide d5; if v0 then b7; if not v0 then b8; else b9; action b7; then action a10; then m6; action b8; then m6; action b9; then action a11; then m6; merge m6; then m2; action b4; then m2; merge m2; then done; } }",
+"stuck": false,
+"steps": [
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v2 then b4; else b5; action b4; then fork f6; then b8; then b9; then b10; action b8; then j7; action b9; then j7; action b10; then j7; join j7; then m3; action b5; then action a11; then m3; merge m3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then decide d5; if v2 then b7; else b8; action b7; then action a9; then m6; action b8; then m6; merge m6; then j2; action b4; then action a10; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a9",
+"b3",
+"b4",
+"b7"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v1 then b4; action b3; then m2; action b4; then m2; merge m2; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then action a5; then action a6; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"a6",
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then action a6; then j2; action b4; then fork f7; then b9; then b10; then b11; action b9; then action a12; then j8; action b10; then action a13; then j8; action b11; then action a14; then j8; join j8; then j2; action b5; then action a15; then j2; join j2; then fork f16; then b18; then b19; action b18; then j17; action b19; then fork f20; then b22; then b23; then b24; action b22; then j21; action b23; then action a25; then j21; action b24; then j21; join j21; then j17; join j17; then action a26; then done; } }",
+"stuck": false,
+"steps": [
+"a12",
+"a13",
+"a14",
+"a15",
+"a25",
+"a26",
+"a6",
+"b10",
+"b11",
+"b18",
+"b19",
+"b22",
+"b23",
+"b24",
+"b3",
+"b4",
+"b5",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then action a6; then j2; action b4; then j2; action b5; then j2; join j2; then action a7; then done; } }",
+"stuck": false,
+"steps": [
+"a6",
+"a7",
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then fork f3; then b5; then b6; action b5; then fork f7; then b9; then b10; action b9; then j8; action b10; then j8; join j8; then j4; action b6; then j4; join j4; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2",
+"b10",
+"b5",
+"b6",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v0 then b4; action b3; then m2; action b4; then m2; merge m2; then action a5; then decide d6; if v0 then b8; if v0 then b9; action b8; then fork f10; then b12; then b13; then b14; action b12; then action a15; then j11; action b13; then action a16; then j11; action b14; then action a17; then j11; join j11; then m7; action b9; then m7; merge m7; then done; } }",
+"stuck": true,
+"steps": [
+"a5",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then fork f7; then b9; then b10; action b9; then action a11; then j8; action b10; then j8; join j8; then j3; action b5; then j3; action b6; then j3; join j3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"b10",
+"b4",
+"b5",
+"b6",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then decide d6; if v0 then b8; if v0 then b9; else b10; action b8; then action a11; then m7; action b9; then action a12; then m7; action b10; then m7; merge m7; then j2; action b5; then fork f13; then b15; then b16; action b15; then j14; action b16; then j14; join j14; then j2; join j2; then action a17; then fork f18; then b20; then b21; action b20; then j19; action b21; then j19; join j19; then done; } }",
+"stuck": false,
+"steps": [
+"a17",
+"b10",
+"b15",
+"b16",
+"b20",
+"b21",
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v2 then b3; if not v2 then b4; action b3; then m2; action b4; then action a5; then m2; merge m2; then done; } }",
+"stuck": false,
+"steps": [
+"b3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v2 then b4; if not v2 then b5; else b6; action b4; then decide d7; if v0 then b9; if v0 then b10; else b11; action b9; then m8; action b10; then m8; action b11; then action a12; then m8; merge m8; then m3; action b5; then m3; action b6; then decide d13; if v0 then b15; if v1 then b16; action b15; then m14; action b16; then action a17; then m14; merge m14; then m3; merge m3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v2 then b4; action b3; then m2; action b4; then fork f5; then b7; then b8; then b9; action b7; then action a10; then j6; action b8; then action a11; then j6; action b9; then j6; join j6; then m2; merge m2; then action a12; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then action a5; then j2; action b4; then j2; join j2; then fork f6; then b8; then b9; then b10; action b8; then j7; action b9; then j7; action b10; then action a11; then j7; join j7; then action a12; then done; } }",
+"stuck": false,
+"steps": [
+"a11",
+"a12",
+"a5",
+"b10",
+"b3",
+"b4",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v0 then b4; if v0 then b5; else b6; action b4; then m3; action b5; then decide d7; if v1 then b9; if not v1 then b10; else b11; action b9; then action a12; then m8; action b10; then m8; action b11; then action a13; then m8; merge m8; then m3; action b6; then action a14; then m3; merge m3; then done; } }",
+"stuck": true,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then j3; action b5; then j3; action b6; then j3; join j3; then action a7; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a7",
+"b4",
+"b5",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then decide d3; if v0 then b5; if v1 then b6; else b7; action b5; then m4; action b6; then decide d8; if v2 then b10; if v2 then b11; else b12; action b10; then m9; action b11; then m9; action b12; then action a13; then m9; merge m9; then m4; action b7; then action a14; then m4; merge m4; then done; } }",
+"stuck": true,
+"steps": [
+"a1",
+"a2",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then action a5; then j2; action b4; then fork f6; then b8; then b9; action b8; then j7; action b9; then j7; join j7; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"b3",
+"b4",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then j3; action b5; then decide d6; if v0 then b8; if not v0 then b9; action b8; then m7; action b9; then action a10; then m7; merge m7; then j3; join j3; then action a11; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"b4",
+"b5",
+"b8"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then action a7; then j3; action b5; then j3; action b6; then j3; join j3; then action a8; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a7",
+"a8",
+"b4",
+"b5",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then j3; action b5; then fork f6; then b8; then b9; then b10; action b8; then j7; action b9; then j7; action b10; then action a11; then j7; join j7; then j3; join j3; then action a12; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"a12",
+"b10",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v0 then b4; else b5; action b3; then m2; action b4; then fork f6; then b8; then b9; action b8; then action a10; then j7; action b9; then action a11; then j7; join j7; then m2; action b5; then m2; merge m2; then action a12; then done; } }",
+"stuck": false,
+"steps": [
+"a12",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then action a7; then j3; action b5; then j3; action b6; then action a8; then j3; join j3; then action a9; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a7",
+"a8",
+"a9",
+"b4",
+"b5",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then action a5; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then decide d5; if v0 then b7; if v2 then b8; else b9; action b7; then m6; action b8; then m6; action b9; then action a10; then m6; merge m6; then j2; join j2; then action a11; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a11",
+"b3",
+"b4",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then decide d6; if v1 then b8; else b9; action b8; then m7; action b9; then m7; merge m7; then j3; action b5; then decide d10; if v2 then b12; if v0 then b13; else b14; action b12; then action a15; then m11; action b13; then action a16; then m11; action b14; then action a17; then m11; merge m11; then j3; join j3; then fork f18; then b20; then b21; action b20; then j19; action b21; then j19; join j19; then done; } }",
+"stuck": true,
+"steps": [
+"a1",
+"b4",
+"b5",
+"b8"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then fork f6; then b8; then b9; then b10; action b8; then action a11; then j7; action b9; then action a12; then j7; action b10; then j7; join j7; then j2; action b4; then j2; action b5; then j2; join j2; then fork f13; then b15; then b16; then b17; action b15; then action a18; then j14; action b16; then j14; action b17; then fork f19; then b21; then b22; action b21; then j20; action b22; then j20; join j20; then j14; join j14; then done; } }",
+"stuck": false,
+"steps": [
+"a11",
+"a12",
+"a18",
+"b10",
+"b15",
+"b16",
+"b17",
+"b21",
+"b22",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then fork f3; then b5; then b6; then b7; action b5; then j4; action b6; then j4; action b7; then decide d8; if u then b10; else b11; action b10; then m9; action b11; then action a12; then m9; merge m9; then j4; join j4; then done; } }",
+"stuck": true,
+"steps": [
+"a1",
+"a2",
+"b5",
+"b6",
+"b7"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then action a3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2",
+"a3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then action a5; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then fork f5; then b7; then b8; then b9; action b7; then action a10; then j6; action b8; then j6; action b9; then j6; join j6; then j2; action b4; then j2; join j2; then action a11; then decide d12; if v0 then b14; if v2 then b15; else b16; action b14; then m13; action b15; then m13; action b16; then m13; merge m13; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a11",
+"b16",
+"b3",
+"b4",
+"b7",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if not v0 then b4; action b3; then action a5; then m2; action b4; then m2; merge m2; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"b3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then action a6; then j3; action b5; then fork f7; then b9; then b10; action b9; then action a11; then j8; action b10; then j8; join j8; then j3; join j3; then decide d12; if v2 then b14; else b15; action b14; then action a16; then m13; action b15; then m13; merge m13; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"a6",
+"b10",
+"b15",
+"b4",
+"b5",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then j3; action b5; then j3; action b6; then action a7; then j3; join j3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a7",
+"b4",
+"b5",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then action a3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2",
+"a3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if not v0 then b4; else b5; action b3; then decide d6; if v0 then b8; if v2 then b9; else b10; action b8; then m7; action b9; then m7; action b10; then action a11; then m7; merge m7; then m2; action b4; then m2; action b5; then m2; merge m2; then decide d12; if u then b14; if v0 then b15; else b16; action b14; then m13; action b15; then action a17; then m13; action b16; then m13; merge m13; then done; } }",
+"stuck": true,
+"steps": [
+"b3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then j3; action b5; then j3; action b6; then j3; join j3; then fork f7; then b9; then b10; then b11; action b9; then j8; action b10; then action a12; then j8; action b11; then action a13; then j8; join j8; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a12",
+"a13",
+"b10",
+"b11",
+"b4",
+"b5",
+"b6",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then action a6; then done; } }",
+"stuck": false,
+"steps": [
+"a6",
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then decide d5; if v2 then b7; if not v2 then b8; action b7; then m6; action b8; then decide d9; if v0 then b11; if not v0 then b12; action b11; then m10; action b12; then m10; merge m10; then m6; merge m6; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b7"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then decide d7; if v1 then b9; if v1 then b10; action b9; then action a11; then m8; action b10; then action a12; then m8; merge m8; then j3; action b5; then decide d13; if v0 then b15; if not v0 then b16; else b17; action b15; then m14; action b16; then m14; action b17; then m14; merge m14; then j3; action b6; then action a18; then j3; join j3; then done; } }",
+"stuck": true,
+"steps": [
+"a1",
+"a18",
+"b16",
+"b4",
+"b5",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v2 then b4; else b5; action b3; then action a6; then m2; action b4; then m2; action b5; then action a7; then m2; merge m2; then action a8; then done; } }",
+"stuck": false,
+"steps": [
+"a8",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then action a5; then j2; action b4; then action a6; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"a6",
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then j3; action b5; then action a6; then j3; join j3; then decide d7; if v1 then b9; if not v1 then b10; action b9; then action a11; then m8; action b10; then m8; merge m8; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a11",
+"a6",
+"b4",
+"b5",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v2 then b3; if v2 then b4; else b5; action b3; then m2; action b4; then m2; action b5; then m2; merge m2; then decide d6; if u then b8; if not u then b9; else b10; action b8; then m7; action b9; then action a11; then m7; action b10; then action a12; then m7; merge m7; then decide d13; if v0 then b15; if v0 then b16; else b17; action b15; then m14; action b16; then m14; action b17; then m14; merge m14; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then fork f6; then b8; then b9; then b10; action b8; then action a11; then j7; action b9; then j7; action b10; then action a12; then j7; join j7; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a11",
+"a12",
+"b10",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if not v1 then b4; else b5; action b3; then action a6; then m2; action b4; then m2; action b5; then action a7; then m2; merge m2; then decide d8; if v1 then b10; if v0 then b11; else b12; action b10; then action a13; then m9; action b11; then m9; action b12; then m9; merge m9; then fork f14; then b16; then b17; action b16; then fork f18; then b20; then b21; then b22; action b20; then action a23; then j19; action b21; then j19; action b22; then action a24; then j19; join j19; then j15; action b17; then j15; join j15; then done; } }",
+"stuck": false,
+"steps": [
+"a23",
+"a24",
+"b12",
+"b16",
+"b17",
+"b20",
+"b21",
+"b22",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then j2; join j2; then decide d5; if v2 then b7; else b8; action b7; then m6; action b8; then m6; merge m6; then action a9; then done; } }",
+"stuck": false,
+"steps": [
+"a9",
+"b3",
+"b4",
+"b7"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v2 then b3; if not v2 then b4; action b3; then m2; action b4; then m2; merge m2; then action a5; then fork f6; then b8; then b9; action b8; then j7; action b9; then action a10; then j7; join j7; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a5",
+"b4",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v1 then b4; if v1 then b5; else b6; action b4; then action a7; then m3; action b5; then m3; action b6; then m3; merge m3; then done; } }",
+"stuck": true,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v0 then b4; if not v0 then b5; else b6; action b4; then m3; action b5; then m3; action b6; then action a7; then m3; merge m3; then action a8; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a8",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then fork f6; then b8; then b9; action b8; then action a10; then j7; action b9; then action a11; then j7; join j7; then j2; action b4; then j2; action b5; then decide d12; if v2 then b14; if v2 then b15; else b16; action b14; then m13; action b15; then m13; action b16; then m13; merge m13; then j2; join j2; then decide d17; if v0 then b19; if not v0 then b20; action b19; then m18; action b20; then fork f21; then b23; then b24; action b23; then action a25; then j22; action b24; then j22; join j22; then m18; merge m18; then done; } }",
+"stuck": true,
+"steps": [
+"a10",
+"a11",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v1 then b4; if not v1 then b5; action b4; then m3; action b5; then action a6; then m3; merge m3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a6",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then fork f6; then b8; then b9; action b8; then action a10; then j7; action b9; then j7; join j7; then j2; action b4; then j2; action b5; then decide d11; if v0 then b13; else b14; action b13; then m12; action b14; then action a15; then m12; merge m12; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a10",
+"a15",
+"b14",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v2 then b3; if v2 then b4; action b3; then decide d5; if v2 then b7; if v2 then b8; else b9; action b7; then m6; action b8; then m6; action b9; then m6; merge m6; then m2; action b4; then m2; merge m2; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then decide d3; if v1 then b5; if not v1 then b6; action b5; then action a7; then m4; action b6; then fork f8; then b10; then b11; action b10; then j9; action b11; then j9; join j9; then m4; merge m4; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2",
+"b10",
+"b11",
+"b6"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; action b4; then action a6; then j3; action b5; then action a7; then j3; join j3; then fork f8; then b10; then b11; then b12; action b10; then action a13; then j9; action b11; then j9; action b12; then j9; join j9; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a13",
+"a6",
+"a7",
+"b10",
+"b11",
+"b12",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v1 then b4; else b5; action b3; then m2; action b4; then m2; action b5; then m2; merge m2; then done; } }",
+"stuck": false,
+"steps": [
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if not v1 then b4; action b3; then m2; action b4; then action a5; then m2; merge m2; then decide d6; if v2 then b8; else b9; action b8; then m7; action b9; then fork f10; then b12; then b13; then b14; action b12; then j11; action b13; then j11; action b14; then j11; join j11; then m7; merge m7; then fork f15; then b17; then b18; then b19; action b17; then decide d20; if v0 then b22; if v0 then b23; else b24; action b22; then m21; action b23; then action a25; then m21; action b24; then m21; merge m21; then j16; action b18; then j16; action b19; then j16; join j16; then done; } }",
+"stuck": true,
+"steps": [
+"a5",
+"b12",
+"b13",
+"b14",
+"b17",
+"b18",
+"b19",
+"b4",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if not v1 then b4; action b3; then m2; action b4; then m2; merge m2; then action a5; then action a6; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"a6",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then action a6; then j2; join j2; then decide d7; if v1 then b9; if not v1 then b10; action b9; then action a11; then m8; action b10; then m8; merge m8; then action a12; then done; } }",
+"stuck": false,
+"steps": [
+"a12",
+"a6",
+"b10",
+"b3",
+"b4",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v2 then b4; else b5; action b4; then m3; action b5; then m3; merge m3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v2 then b4; action b3; then action a5; then m2; action b4; then m2; merge m2; then action a6; then decide d7; if v2 then b9; if not v2 then b10; action b9; then action a11; then m8; action b10; then m8; merge m8; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"a6",
+"b10",
+"b3"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then decide d5; if v1 then b7; if v1 then b8; else b9; action b7; then m6; action b8; then action a10; then m6; action b9; then m6; merge m6; then j2; action b4; then j2; join j2; then action a11; then action a12; then done; } }",
+"stuck": true,
+"steps": [
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then j2; action b4; then decide d5; if v1 then b7; else b8; action b7; then m6; action b8; then m6; merge m6; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"b3",
+"b4",
+"b7"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v1 then b3; if v2 then b4; action b3; then fork f5; then b7; then b8; then b9; action b7; then action a10; then j6; action b8; then action a11; then j6; action b9; then action a12; then j6; join j6; then m2; action b4; then m2; merge m2; then fork f13; then b15; then b16; then b17; action b15; then j14; action b16; then j14; action b17; then j14; join j14; then done; } }",
+"stuck": true,
+"steps": []
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then action a5; then j2; action b4; then j2; join j2; then done; } }",
+"stuck": false,
+"steps": [
+"a5",
+"b3",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v1 then b4; else b5; action b3; then m2; action b4; then fork f6; then b8; then b9; then b10; action b8; then j7; action b9; then action a11; then j7; action b10; then j7; join j7; then m2; action b5; then m2; merge m2; then action a12; then done; } }",
+"stuck": false,
+"steps": [
+"a12",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; then b5; action b3; then j2; action b4; then j2; action b5; then j2; join j2; then fork f6; then b8; then b9; then b10; action b8; then action a11; then j7; action b9; then j7; action b10; then action a12; then j7; join j7; then done; } }",
+"stuck": false,
+"steps": [
+"a11",
+"a12",
+"b10",
+"b3",
+"b4",
+"b5",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then done; } }",
+"stuck": false,
+"steps": [
+"a1"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = true; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then fork f1; then b3; then b4; action b3; then fork f5; then b7; then b8; then b9; action b7; then action a10; then j6; action b8; then j6; action b9; then j6; join j6; then j2; action b4; then action a11; then j2; join j2; then decide d12; if v0 then b14; if v0 then b15; else b16; action b14; then action a17; then m13; action b15; then m13; action b16; then action a18; then m13; merge m13; then done; } }",
+"stuck": true,
+"steps": [
+"a10",
+"a11",
+"b3",
+"b4",
+"b7",
+"b8",
+"b9"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then decide d1; if v0 then b3; if v2 then b4; action b3; then decide d5; if v1 then b7; if not v1 then b8; action b7; then m6; action b8; then action a9; then m6; merge m6; then m2; action b4; then decide d10; if v2 then b12; if not v2 then b13; action b12; then m11; action b13; then action a14; then m11; merge m11; then m2; merge m2; then fork f15; then b17; then b18; then b19; action b17; then j16; action b18; then j16; action b19; then j16; join j16; then done; } }",
+"stuck": false,
+"steps": [
+"b12",
+"b17",
+"b18",
+"b19",
+"b4"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then action a2; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a2"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = false; attribute v2 : ScalarValues::Boolean = false; attribute u : ScalarValues::Boolean; first start; then action a1; then decide d2; if v0 then b4; if not v0 then b5; action b4; then m3; action b5; then action a6; then m3; merge m3; then action a7; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a6",
+"a7",
+"b5"
+]
+},
+{
+"text": "package G { action M { attribute v0 : ScalarValues::Boolean = false; attribute v1 : ScalarValues::Boolean = true; attribute v2 : ScalarValues::Boolean = true; attribute u : ScalarValues::Boolean; first start; then action a1; then fork f2; then b4; then b5; then b6; action b4; then j3; action b5; then fork f7; then b9; then b10; then b11; action b9; then j8; action b10; then action a12; then j8; action b11; then action a13; then j8; join j8; then j3; action b6; then j3; join j3; then done; } }",
+"stuck": false,
+"steps": [
+"a1",
+"a12",
+"a13",
+"b10",
+"b11",
+"b4",
+"b5",
+"b6",
+"b9"
+]
+}
+]
+}

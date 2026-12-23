@@ -19,7 +19,7 @@ import { runActionFlow } from '../../src/semantics/execute';
 import { saveRoundTripLosses } from '../../src/text/save-roundtrip';
 import { checkText } from '../../src/text/check';
 import { variabilityReport } from '@semantics/variability';
-import { connectivityReport } from '../../src/api/analytics';
+import { connectivityReport, executionReport } from '../../src/api/analytics';
 import { computeFaultTree } from '@semantics/fault-tree';
 import { checkCompose, checkRefinement } from '@semantics/refinement';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
@@ -905,6 +905,31 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(read).toBeGreaterThan(40);
   }, 60_000);
 
+  it('a run takes the guarded steps of an action, and one it cannot decide is not complete (scripts/gen-action-run-oracle.py)', async () => {
+    const { cases } = JSON.parse(readFileSync('test/fixtures/verification/action-run-oracle.json', 'utf8')) as { cases: { text: string; stuck: boolean; steps: string[] }[] };
+    for (const c of cases) {
+      const m = (await loadModelText(c.text, { library: 'none' })).model!;
+      const r = runActionFlow(m, m.all().find((e) => e.declaredName === 'M')!.id);
+      expect(r.complete, c.text).toBe(!c.stuck);
+      if (c.stuck) expect(r.unread?.length, c.text).toBeGreaterThan(0);
+      else expect(r.steps.filter((s) => s.kind === 'ActionUsage').map((s) => s.name).sort(), c.text).toEqual(c.steps);
+    }
+  }, 60_000);
+
+  it('the longer form of a guarded succession runs too, and the report of a run says why it stopped', async () => {
+    const run = async (c: string) => {
+      const m = (await loadModelText(`package P { action M { attribute c : ScalarValues::Boolean${c}; decide d; action a; action b; first start then d; transition first d if c then a; transition first d if not c then b; } }`)).model!;
+      const report = executionReport(m);
+      expect(report.stateMachines).toEqual([]); // an action, not a machine of no states
+      return report.actionFlows[0]!;
+    };
+    expect((await run(' = true')).steps.map((s) => s.name)).toContain('a');
+    expect((await run(' = false')).steps.map((s) => s.name)).toContain('b');
+    const unknown = await run('');
+    expect(unknown.complete).toBe(false);
+    expect(unknown.unread?.[0]).toContain('did not evaluate to true or false');
+  });
+
   it('the example of §7.17.4 reads as the standard says, and a changed order is named at each place', async () => {
     const load = async (body: string) => loadModelText(`package P { action def M { ${body} } }`, { library: 'none' });
     const spec = (await load("first start; then merge 'loop'; then action initialize; then action monitor; then action finalize; then 'loop';")).model!;
@@ -976,7 +1001,7 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await said('individual def x;')).toEqual(['§7.9.4']);
     expect(await said('filter @m;')).toEqual(['§8.2.2.5']);
     expect(await said('enum def E :> ScalarValues::Real { = 60.0; }')).toEqual(['§7.8.2']);
-    expect(await said('action M { action a; action b; decide d; if true then a; else b; }')).toEqual(['§7.17.5']);
+    expect(await said('action M { action a; action b; decide d; if true then a; else b; }')).toEqual([]); // read
     expect(await said('part p : B; state def S { state a; state b; transition T first a accept s : Sig do send s to p then b; }')).toEqual(['§7.18.3']);
     // The forms the messages recommend are read, and name nothing.
     for (const ok of ['individual part def x;', 'enum def E :> ScalarValues::Real { enum small = 60.0; }', 'comment locale "en_US" /* n */', 'action M { attribute c : ScalarValues::Boolean; decide d; action a; transition first d if c then a; }', 'part a; part b; allocate a to b;', 'private import ScalarValues::*;', 'action M { action a; action b; merge m; first a then m; }'])  {

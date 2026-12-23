@@ -289,7 +289,7 @@ export function isKeywordName(item: unknown): item is KeywordName {
     return item === 'type' || item === 'classifier' || item === 'behavior' || item === 'interaction' || item === 'function' || item === 'predicate' || item === 'metaclass' || item === 'feature' || item === 'step' || item === 'multiplicity' || item === 'connector' || item === 'association' || item === 'member' || item === 'part' || item === 'item' || item === 'port' || item === 'flow' || item === 'action' || item === 'state' || item === 'metadata' || item === 'occurrence' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'done' || item === 'parallel';
 }
 
-export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
+export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | ElseThen | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
 
 export const Member = 'Member';
 
@@ -783,6 +783,18 @@ export const EffectClause = 'EffectClause';
 
 export function isEffectClause(item: unknown): item is EffectClause {
     return reflection.isInstance(item, EffectClause);
+}
+
+export interface ElseThen extends langium.AstNode {
+    readonly $container: Body | Namespace | RequirementClause;
+    readonly $type: 'ElseThen';
+    target: QualifiedName;
+}
+
+export const ElseThen = 'ElseThen';
+
+export function isElseThen(item: unknown): item is ElseThen {
+    return reflection.isInstance(item, ElseThen);
 }
 
 export interface FeatureChainExpr extends langium.AstNode {
@@ -1291,6 +1303,7 @@ export type SysMLAstType = {
     Derive: Derive
     Doc: Doc
     EffectClause: EffectClause
+    ElseThen: ElseThen
     Expression: Expression
     FeatureChainExpr: FeatureChainExpr
     FirstThen: FirstThen
@@ -1332,7 +1345,7 @@ export type SysMLAstType = {
 export class SysMLAstReflection extends langium.AbstractAstReflection {
 
     getAllTypes(): string[] {
-        return [AcceptClause, Alias, Allocate, Annotation, Argument, BehaviorStmt, BinaryExpr, Bind, Body, BodyExpr, BoolLiteral, BracketExpr, CollectExpr, Comment, ConditionalExpr, Connect, ConstructorExpr, ControlNode, Definition, Dependency, Derive, Doc, EffectClause, Expression, FeatureChainExpr, FirstThen, GuardClause, IfStmt, Import, IndexExpr, InvocationExpr, LoopStmt, Member, MetadataAccessExpr, Multiplicity, Namespace, NaryEnd, NavExpr, NullLiteral, NumberLiteral, PrefixMetadata, RefExpr, Refine, RelationshipStmt, RequirementClause, ReturnStmt, Satisfy, SelectExpr, SequenceExpr, Specialization, StateBehavior, StringLiteral, Succession, TextualRep, Trace, Transition, TransitionClause, UnaryExpr, Verify];
+        return [AcceptClause, Alias, Allocate, Annotation, Argument, BehaviorStmt, BinaryExpr, Bind, Body, BodyExpr, BoolLiteral, BracketExpr, CollectExpr, Comment, ConditionalExpr, Connect, ConstructorExpr, ControlNode, Definition, Dependency, Derive, Doc, EffectClause, ElseThen, Expression, FeatureChainExpr, FirstThen, GuardClause, IfStmt, Import, IndexExpr, InvocationExpr, LoopStmt, Member, MetadataAccessExpr, Multiplicity, Namespace, NaryEnd, NavExpr, NullLiteral, NumberLiteral, PrefixMetadata, RefExpr, Refine, RelationshipStmt, RequirementClause, ReturnStmt, Satisfy, SelectExpr, SequenceExpr, Specialization, StateBehavior, StringLiteral, Succession, TextualRep, Trace, Transition, TransitionClause, UnaryExpr, Verify];
     }
 
     protected override computeIsSubtype(subtype: string, supertype: string): boolean {
@@ -1354,6 +1367,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
             case Dependency:
             case Derive:
             case Doc:
+            case ElseThen:
             case FirstThen:
             case IfStmt:
             case Import:
@@ -1722,6 +1736,14 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'sendPayload' },
                         { name: 'sendTo' },
                         { name: 'sendVia' }
+                    ]
+                };
+            }
+            case ElseThen: {
+                return {
+                    name: ElseThen,
+                    properties: [
+                        { name: 'target' }
                     ]
                 };
             }

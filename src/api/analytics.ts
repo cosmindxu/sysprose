@@ -2583,6 +2583,8 @@ export interface ActionFlowRun {
   steps: ExecutionStepSummary[];
   edgesFired: number;
   complete: boolean;
+  /** What the run met and did not run, with the reason; `complete` is false then. */
+  unread?: string[];
   /**
    * The value store after execution (feature name → evaluated value), as a plain
    * JSON-serialisable object. Populated from assignments, loop variables and
@@ -2716,13 +2718,16 @@ export function executionReport(model: Model): ExecutionReport {
     const children = model.children(el.id);
 
     // Action flow: directly owns ≥1 succession edge.
-    if (children.some((c) => SUCCESSION_KINDS.has(c.eClass))) {
+    // In an action, a guarded succession (`if c then a;`, §7.17.5) is a transition usage, and no state machine.
+    const isAction = el.eClass === 'ActionUsage' || el.eClass === 'ActionDefinition';
+    const isStep = (c: ElementRecord): boolean => SUCCESSION_KINDS.has(c.eClass) || (isAction && c.eClass === 'TransitionUsage');
+    if (children.some(isStep)) {
       const desc = model.descendants(el.id);
       const trace = runActionFlow(model, el.id);
       actionFlows.push({
         action: ref(model, el),
         nodeCount: desc.filter(isFlowNode).length,
-        successionCount: desc.filter((d) => SUCCESSION_KINDS.has(d.eClass)).length,
+        successionCount: desc.filter(isStep).length,
         steps: trace.steps.map((s) => {
           const step: ExecutionStepSummary = { id: s.id, name: s.name, kind: s.kind };
           if (s.guard !== undefined) step.guard = s.guard;
@@ -2735,6 +2740,7 @@ export function executionReport(model: Model): ExecutionReport {
         }),
         edgesFired: trace.edgesFired.length,
         complete: trace.complete,
+        ...(trace.unread !== undefined ? { unread: trace.unread } : {}),
         valueStore: Object.fromEntries(trace.valueStore),
         iterations: trace.iterations,
         depth: trace.depth,
@@ -2743,7 +2749,7 @@ export function executionReport(model: Model): ExecutionReport {
 
     // State machine: directly owns ≥1 transition.
     const transitions = children.filter((c) => c.eClass === 'TransitionUsage');
-    if (transitions.length > 0) {
+    if (transitions.length > 0 && !(isAction && !model.descendants(el.id).some((d) => d.eClass === 'StateUsage'))) {
       const triggers = discoverTriggers(transitions);
       const result = runStateMachine(model, el.id, triggers);
       stateMachines.push({

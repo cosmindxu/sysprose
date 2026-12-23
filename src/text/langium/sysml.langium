@@ -59,6 +59,7 @@ Member:
     | ReturnStmt
     | LoopStmt
     | IfStmt
+    | ElseThenStmt
     | BehaviorStmt
     | RequirementClause
     | Definition
@@ -401,6 +402,10 @@ IfStmt infers IfStmt:
     'if' cond=Expression ( 'then' thenTarget=QualifiedName ';'
       | (body=Body | target=QualifiedName ';'?)
         ('else' (elseBody=Body | elseTarget=QualifiedName ';'?))? );
+
+// `else x;` after `if c then a;` in an action (SysML v2 §7.17.5): the way on when none of those guards holds.
+ElseThenStmt infers ElseThen:
+    'else' target=QualifiedName ';';
 
 // ─────────────────────── requirement clauses ─────────────────────────
 

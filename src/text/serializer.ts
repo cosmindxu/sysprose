@@ -1728,6 +1728,10 @@ function effectClauseText(effect: string): string {
 }
 
 function transitionLine(model: Model, el: ElementRecord, pad: string): string {
+  const kids = el.attrs.isElse === true && el.ownerId !== null ? model.children(el.ownerId) : [];
+  const above = kids[kids.findIndex((c) => c.id === el.id) - 1];
+  // `else` follows the guarded successions it is the rest of; anywhere else its own guard says the same.
+  if (leadsFromNearest(model, el) && above?.eClass === 'TransitionUsage' && above.source?.[0] === el.source?.[0]) return `${pad}else ${endWord(model, el, 'target')};`;
   if (leadsFromNearest(model, el)) return `${pad}if ${String(el.attrs.guard)} then ${endWord(model, el, 'target')};`;
   const parts = ['transition'];
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));

@@ -1173,6 +1173,13 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
       elementId: s.id,
     };
   });
+  const unread: Diagnostic[] = (flow.unread ?? []).map((why, i) => ({
+    id: `simulate#unread#${i}`,
+    ruleId: 'simulate',
+    severity: 'warning',
+    message: `Not run to its end — ${why}.`,
+    elementId: flow.action.id,
+  }));
   // Value-store rows: the evolving feature name → value map after execution.
   const storeEntries = Object.entries(flow.valueStore ?? {});
   const store: Diagnostic[] = storeEntries.map(([k, v], i) => ({
@@ -1182,7 +1189,7 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
     message: `store: ${k} = ${fmtStoreValue(v)}`,
     elementId: flow.action.id,
   }));
-  return [header, ...steps, ...store];
+  return [header, ...unread, ...steps, ...store];
 }
 
 /** Build navigable info rows for a simulated state-machine run. */

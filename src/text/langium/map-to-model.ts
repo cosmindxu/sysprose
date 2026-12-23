@@ -104,6 +104,7 @@ import type {
   Doc,
   Expression,
   FirstThen,
+  ElseThen,
   IfStmt,
   Import,
   LoopStmt,
@@ -2422,7 +2423,7 @@ class Mapper {
             this.deferEnds(edge.id, near.ref, undefined, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
           }
           this.thenSource.set(ownerId, { id: step.id, beside: true });
-        } else if (!((node.$type === 'FirstThen' && (node as FirstThen).source === undefined) || (node.$type === 'IfStmt' && (node as IfStmt).thenTarget !== undefined))) {
+        } else if (!((node.$type === 'FirstThen' && (node as FirstThen).source === undefined) || (node.$type === 'IfStmt' && (node as IfStmt).thenTarget !== undefined) || node.$type === 'ElseThen')) {
           const near = this.thenSource.get(ownerId);
           if (near !== undefined) near.beside = false;
         }
@@ -2589,6 +2590,25 @@ class Mapper {
         const edge = this.makeEdge('Succession', ownerId, source, ft.target, node);
         if (ft.body) for (const m of ft.body.members) this.mapMember(m, edge.id);
         this.lastSuccessionTarget.set(ownerId, ft.target);
+        return;
+      }
+      case 'ElseThen': {
+        const et = node as ElseThen;
+        // "the guards evaluate to false on all of an immediately preceding set of conditional successions" (§7.17.5).
+        const guards: string[] = [];
+        const kids = ownerId === null ? [] : this.model.children(ownerId);
+        const src = this.thenSource.get(ownerId)?.id;
+        for (let i = kids.length - 1; i >= 0 && src !== undefined; i--) {
+          const k = kids[i]!;
+          if (k.eClass !== 'TransitionUsage' || k.source?.[0] !== src || typeof k.attrs.guard !== 'string' || k.attrs.isElse === true) break;
+          guards.unshift(k.attrs.guard);
+        }
+        if (guards.length > 0 && this.isActionOwner(ownerId)) {
+          const edge = this.edgeFromNearest('TransitionUsage', ownerId, et.target, node, { guard: guards.map((g) => `not (${g})`).join(' and '), isElse: true });
+          if (edge !== undefined) this.model.setAttrs(edge.id, { thenShort: true });
+          return;
+        }
+        this.refuseStateForm(node, `\`else ${et.target}\` with no \`if c then x;\` straight before it`);
         return;
       }
       case 'Transition':

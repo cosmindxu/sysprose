@@ -391,11 +391,12 @@ function buildAction(model: Model, scope: Set<ElementId>): DiagramGraph {
   const edges: DiagramEdge[] = [];
   for (const el of model.all()) {
     if (!scope.has(el.id)) continue;
-    if (el.eClass !== 'Succession' && el.eClass !== 'SuccessionFlow') continue;
+    // `if c then a;` in an action (§7.17.5) is a guarded one, a transition usage between two actions.
+    if (el.eClass !== 'Succession' && el.eClass !== 'SuccessionFlow' && el.eClass !== 'TransitionUsage') continue;
     const src = el.source?.[0];
     const tgt = el.target?.[0];
     if (!src || !tgt || !nodeIds.has(src) || !nodeIds.has(tgt)) continue;
-    edges.push({ id: `succ:${el.id}`, elementId: el.id, source: src, target: tgt, kind: 'succession' });
+    edges.push({ id: `succ:${el.id}`, elementId: el.id, source: src, target: tgt, kind: 'succession', ...(typeof el.attrs.guard === 'string' && el.attrs.guard ? { label: `[${el.attrs.isElse === true ? 'else' : el.attrs.guard}]` } : {}) });
   }
 
   // Object flows between actions (`flow of X from a.out to b.in`): drawn from
