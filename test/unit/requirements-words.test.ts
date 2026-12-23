@@ -6,12 +6,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { attachEvidence, evidenceStatus, verdictFor } from '@api/evidence';
 import { TAGGED_NOT_JUDGED_CODE, TAUTOLOGY_CODE, verifyModel } from '@api/verification';
 import type { Model } from '@core/index';
 import { requirementForms } from '@semantics/contracts';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
 import { loadModelText } from '@text/load';
-import { main as sysproseMain } from '../../scripts/sysprose';
+import { main as sysproseMain, modelText } from '../../scripts/sysprose';
 import { CHECKS, type CheckContext } from '../../src/ui/checks';
 
 const load = async (text: string): Promise<Model> => (await loadModelText(text, { library: 'none' })).model!;
@@ -173,5 +174,28 @@ describe('`requirements` counts links, and says that it decided nothing', () => 
     const spec = CHECKS.find((c) => c.id === 'requirements')!;
     const r = await spec.run!({ model: await load(LINKED) } as CheckContext);
     expect(r.summary).toContain('2 of 4 requirements have a satisfy link (50%); 1 text only, 2 with a clause, 1 with neither; none decided here');
+  });
+});
+
+describe('an attached record is reported as recorded, not as run again', () => {
+  const LIGHT = `package P { ${PART} requirement def Light { doc /* no more than 25 */ subject d : D; require constraint { d.m <= 25.0 } } }`;
+
+  it('says so on a record edited from `refuted` to `proved`, which nothing here detects', async () => {
+    const m = await load(LIGHT);
+    const { records } = await verifyModel(m, { engine: 'literal' });
+    expect(records.map((r) => r.claim)).toEqual(['refuted']);
+    attachEvidence(m, records.map((r) => ({ ...r, claim: 'proved' as const, verdict: verdictFor('proved') })));
+    const [row] = evidenceStatus(m).rows;
+    expect([row.status, row.claim]).toEqual(['current', 'proved']);
+    expect(row.detail).toMatch(/^current — recorded, not re-run; /);
+  });
+
+  it('says so at the head of `evidence-status`', async () => {
+    const m = await load(LIGHT);
+    attachEvidence(m, (await verifyModel(m, { engine: 'literal' })).records);
+    const r = await cli('evidence-status', modelText(m));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('1 current');
+    expect(r.out).toContain('recorded, not re-run: a record is shown with the claim it was made under, as written in the file');
   });
 });

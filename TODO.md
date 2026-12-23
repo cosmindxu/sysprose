@@ -2397,9 +2397,9 @@ Wrong or misleading today, most important first:
 - [x] **`requirements` said "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. It
       says "have a satisfy link" now, with how many are text only and how many have a clause, and that none is decided by it: the
       report runs no check. The Requirement coverage check in the app says the same.
-- [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
+- [x] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
       `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
-      "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.
+      "recorded, not re-run" now, and the guide says a pipeline trusts only its own `verify`.
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.

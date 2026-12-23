@@ -3746,6 +3746,13 @@ they still hold, and `evidence-detach` takes them back off. All three report;
 none of them judges. The judging was done once, by `verify`, and a verdict is not
 re-decided by being written down.
 
+**A record is recorded, not re-run, and is believed as written.** `current` says
+that the record names this model's digest. It does not say that the claim is
+true: a record whose `refuted` was edited to `proved` (its `verdict` with it)
+attaches, and reads `current`. Nothing here detects that, by design. So a
+pipeline trusts only its own run of `verify` over the file, and its exit code,
+and never an attached record or a `verdict` facet.
+
 ```console
 $ npm run sysprose -- verify examples/uav-isr.sysml --engine literal --record evidence.json
   …
@@ -3864,7 +3871,7 @@ carrier is written, so a refused run leaves your model exactly as it found it.
 ```console
 $ npm run sysprose -- evidence-status examples/uav-isr.sysml
 examples/uav-isr.sysml: 2 stale, 0 current, 0 unrecorded — model sha256:196f8a85…
-  a record is shown with the claim it was made under — `holds-at-values` is never shown as `proved`
+  recorded, not re-run: a record is shown with the claim it was made under, as written in the file — `holds-at-values` is never shown as `proved`
   UAVSurveillanceSystem::MassRequirement  stale
       stale — recorded at sha256:4b48f0ed…, the model is now sha256:196f8a85…; 3 element(s)
       in this requirement's slice must be re-read, and the digest is over the whole model so

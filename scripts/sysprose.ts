@@ -3407,7 +3407,7 @@ function reportEvidenceStatus(model: Model, name: string): Report {
       `${r.overstated > 0 ? `, ${r.overstated} overstated` : ''} — model ${r.graph}`,
     // The sentence that keeps this command honest. A record says what an engine
     // claimed; it never says more than that, and the display may not either.
-    '  a record is shown with the claim it was made under — `holds-at-values` is never shown as `proved`',
+    '  recorded, not re-run: a record is shown with the claim it was made under, as written in the file — `holds-at-values` is never shown as `proved`',
     ...(r.rows.length === 0
       ? ['  nothing in this file states a verdict or carries a record']
       : r.rows.map(
