@@ -55,6 +55,7 @@ import {
   enabledTransitions,
   evalStr,
   guardHoldsStore,
+  guardVerdictStore,
   hierarchyPath,
   type RegionShape,
   initialConfig,
@@ -300,7 +301,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   // 2. Succession edges connecting those (top-level) nodes.
   const successions = model
     .descendants(actionId)
-    .filter((e) => SUCCESSION_KINDS.has(e.eClass))
+    .filter(isStepEdge)
     .filter((e) => {
       const s = e.source?.[0];
       const t = e.target?.[0];
@@ -414,12 +415,23 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     // Determine which outgoing edges fire.
     const outs = outgoing.get(id) ?? [];
     let firing: ElementRecord[];
-    if (el.eClass === 'DecisionNode' || el.eClass === 'IfActionUsage') {
-      let chosen = outs.find((e) => hasGuard(e) && guardHoldsStore(e, valueStore, scope));
-      if (!chosen) chosen = outs.find((e) => !hasGuard(e)); // else / default branch
+    const here = `${el.declaredName ?? `the unnamed ${el.eClass}`}`;
+    const open = outs.filter((e) => hasGuard(e) && guardVerdictStore(e, valueStore, scope) === 'undetermined');
+    const waits = outs.find((e) => strAttr(e, 'trigger') !== undefined || strAttr(e, 'timeTrigger') !== undefined || strAttr(e, 'effect') !== undefined);
+    if (waits !== undefined) {
+      ctx.unread.push(`${here}: a step after it waits for a trigger or has an effect, which an action is not run with, so nothing after it was run`);
+      firing = [];
+    } else if (open.length > 0) {
+      ctx.unread.push(`${here}: the guard \`${String(open[0]!.attrs.guard)}\` did not evaluate to true or false, so nothing after it was run`);
+      firing = [];
+    } else if (el.eClass === 'DecisionNode' || el.eClass === 'IfActionUsage') {
+      const holds = outs.filter((e) => hasGuard(e) && guardHoldsStore(e, valueStore, scope));
+      const chosen = holds[0] ?? outs.find((e) => !hasGuard(e)); // else / default branch
       firing = chosen ? [chosen] : [];
+      if (holds.length > 1) ctx.unread.push(`${here}: ${holds.length} of its guards hold, and the text does not say which step is taken; the first was run`);
+      else if (!chosen && outs.length > 0) ctx.unread.push(`${here}: none of its guards holds and it has no other way on, so the run ends there`);
     } else {
-      firing = outs;
+      firing = outs.filter((e) => !hasGuard(e) || guardHoldsStore(e, valueStore, scope));
     }
 
     for (const e of firing) {
@@ -682,6 +694,11 @@ function isActionNode(el: ElementRecord): boolean {
   return el.eClass === 'ActionUsage' || el.eClass.endsWith('ActionUsage');
 }
 
+/** Does this edge order two steps of an action? A guarded one (`if c then a;`, §7.17.5) is a transition usage. */
+function isStepEdge(e: ElementRecord): boolean {
+  return SUCCESSION_KINDS.has(e.eClass) || e.eClass === 'TransitionUsage';
+}
+
 /**
  * Does `node` own its OWN control/object sub-flow (nested Succession /
  * SuccessionFlow, control node, or loop among its descendants)? Such a node is a
@@ -691,7 +708,7 @@ function ownsSubFlow(model: Model, node: ElementRecord): boolean {
   if (!isActionNode(node)) return false;
   return model
     .descendants(node.id)
-    .some((d) => SUCCESSION_KINDS.has(d.eClass) || isControlNode(d.eClass) || isLoopNode(d));
+    .some((d) => isStepEdge(d) || isControlNode(d.eClass) || isLoopNode(d));
 }
 
 /**
@@ -2414,7 +2431,7 @@ function isTopLevelBehavior(model: Model, el: ElementRecord): boolean {
 function hasFlow(model: Model, el: ElementRecord): boolean {
   return model
     .descendants(el.id)
-    .some((d) => SUCCESSION_KINDS.has(d.eClass) || isControlNode(d.eClass) || isLoopNode(d));
+    .some((d) => isStepEdge(d) || isControlNode(d.eClass) || isLoopNode(d));
 }
 
 /** Does this state contain any transition worth simulating? */
