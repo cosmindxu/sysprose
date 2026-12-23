@@ -227,7 +227,8 @@ RelationshipStmt infers RelationshipStmt:
 
 // `first A then B;`  or  `then B;`
 FirstThenStmt infers FirstThen:
-      'first' source=(QualifiedName | InitialRef) 'then' target=QualifiedName (body=Body | ';')?
+      // `first start;` alone names the source of the `then`s after it (SysML v2 §7.17.4).
+      'first' source=(QualifiedName | InitialRef) ('then' target=QualifiedName (body=Body | ';')? | ';')
     | 'then' target=QualifiedName ';'?;
 
 // ─────────────────────────── transitions ─────────────────────────────
@@ -303,7 +304,7 @@ StateBehavior infers StateBehavior:
     (body=Body | ';' | inline=BehaviorStmt)?;
 
 ControlNode infers ControlNode:
-    kind=('fork' | 'join' | 'merge' | 'decide' | 'initial' | 'done') (name=Name)?
+    (succession='then' kind=('fork' | 'join' | 'merge' | 'decide') | kind=('fork' | 'join' | 'merge' | 'decide' | 'initial' | 'done')) (name=Name)?
     (specializations+=Specialization)* (body=Body | ';')?;
 
 // ───────────────────── behavioural action statements ─────────────────

@@ -3153,42 +3153,56 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                 }
               },
               {
-                "$type": "Keyword",
-                "value": "then"
-              },
-              {
-                "$type": "Assignment",
-                "feature": "target",
-                "operator": "=",
-                "terminal": {
-                  "$type": "RuleCall",
-                  "rule": {
-                    "$ref": "#/rules@82"
-                  },
-                  "arguments": []
-                }
-              },
-              {
                 "$type": "Alternatives",
                 "elements": [
                   {
-                    "$type": "Assignment",
-                    "feature": "body",
-                    "operator": "=",
-                    "terminal": {
-                      "$type": "RuleCall",
-                      "rule": {
-                        "$ref": "#/rules@53"
+                    "$type": "Group",
+                    "elements": [
+                      {
+                        "$type": "Keyword",
+                        "value": "then"
                       },
-                      "arguments": []
-                    }
+                      {
+                        "$type": "Assignment",
+                        "feature": "target",
+                        "operator": "=",
+                        "terminal": {
+                          "$type": "RuleCall",
+                          "rule": {
+                            "$ref": "#/rules@82"
+                          },
+                          "arguments": []
+                        }
+                      },
+                      {
+                        "$type": "Alternatives",
+                        "elements": [
+                          {
+                            "$type": "Assignment",
+                            "feature": "body",
+                            "operator": "=",
+                            "terminal": {
+                              "$type": "RuleCall",
+                              "rule": {
+                                "$ref": "#/rules@53"
+                              },
+                              "arguments": []
+                            }
+                          },
+                          {
+                            "$type": "Keyword",
+                            "value": ";"
+                          }
+                        ],
+                        "cardinality": "?"
+                      }
+                    ]
                   },
                   {
                     "$type": "Keyword",
                     "value": ";"
                   }
-                ],
-                "cardinality": "?"
+                ]
               }
             ]
           },
@@ -4345,38 +4359,83 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
         "$type": "Group",
         "elements": [
           {
-            "$type": "Assignment",
-            "feature": "kind",
-            "operator": "=",
-            "terminal": {
-              "$type": "Alternatives",
-              "elements": [
-                {
-                  "$type": "Keyword",
-                  "value": "fork"
-                },
-                {
-                  "$type": "Keyword",
-                  "value": "join"
-                },
-                {
-                  "$type": "Keyword",
-                  "value": "merge"
-                },
-                {
-                  "$type": "Keyword",
-                  "value": "decide"
-                },
-                {
-                  "$type": "Keyword",
-                  "value": "initial"
-                },
-                {
-                  "$type": "Keyword",
-                  "value": "done"
+            "$type": "Alternatives",
+            "elements": [
+              {
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Assignment",
+                    "feature": "succession",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "Keyword",
+                      "value": "then"
+                    }
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "kind",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "Alternatives",
+                      "elements": [
+                        {
+                          "$type": "Keyword",
+                          "value": "fork"
+                        },
+                        {
+                          "$type": "Keyword",
+                          "value": "join"
+                        },
+                        {
+                          "$type": "Keyword",
+                          "value": "merge"
+                        },
+                        {
+                          "$type": "Keyword",
+                          "value": "decide"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "$type": "Assignment",
+                "feature": "kind",
+                "operator": "=",
+                "terminal": {
+                  "$type": "Alternatives",
+                  "elements": [
+                    {
+                      "$type": "Keyword",
+                      "value": "fork"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "join"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "merge"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "decide"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "initial"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "done"
+                    }
+                  ]
                 }
-              ]
-            }
+              }
+            ]
           },
           {
             "$type": "Assignment",

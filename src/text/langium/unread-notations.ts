@@ -16,14 +16,6 @@ const PATH = `${NAME}(?:\\s*(?:\\.|::)\\s*${NAME})*`;
 
 const NOTATIONS: readonly { pattern: RegExp; why: string }[] = [
   {
-    pattern: new RegExp(`\\bfirst\\s+${PATH}\\s*;`, 'g'),
-    why: 'a source written alone, for the `then`s after it (SysML v2 §7.17.4). Write both ends: `first a then b;`',
-  },
-  {
-    pattern: /\bthen\s+(?:merge|fork|join|decide)\b/g,
-    why: 'a control node declared where a succession leads (§7.17.4). Declare the node, and write the succession: `merge m; first a then m;`',
-  },
-  {
     pattern: /\bend\s+#\s*[\w':]+/g,
     why: 'a connection end with a user-defined keyword (SysML v2 §7.27.4). Write the end without it',
   },
@@ -42,7 +34,7 @@ const WHERE_STOPPED: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /\bexpose\b[^;{}]*;?/g, why: 'what a view exposes (§7.26). No check reads a view, so no verdict depends on it' },
   { pattern: /\bfilter\b[^;{}]*;?/g, why: 'a filter condition on the members of a package or a view (§8.2.2.5). No check applies one' },
   { pattern: /\bimport\b[^;{}]*(?:\{[^{}]*\}\s*\w*|[;{])?/g, why: 'an import with a filter condition or a body in this form (§8.2.2.5). Import the names without it' },
-  { pattern: /\bif\b[^;{}]*\bthen\b[^;{}]*;?/g, why: 'a conditional succession after a decision (§7.17.5). Write `transition first d if c then a;`' },
+  { pattern: /\bif\b[^;{}]*\bthen\b[^;{}]*;?/g, why: 'a conditional succession (§7.17.5) in this form. Write `transition first d if c then a;`' },
   { pattern: /\belse\b[^;{}]*[;{]?/g, why: 'the `else` of a decision or of an `if` action (§7.17.5). Write its condition out on a succession of its own' },
   { pattern: /\bdo\s+send\b[^;{}]*;?/g, why: 'a send action as the effect of a transition (§7.18.3), with a payload that is not `new T()`. No check follows what an effect sends' },
   { pattern: /\baccept\s+(?:[\w']+\s+)?(?:when|at)\b[^;{}]*;?/g, why: 'a change or absolute-time trigger over an expression (§7.17.8). The walk keeps no clock date and watches no expression' },
@@ -82,7 +74,7 @@ function code(text: string): string {
 
 /** Every such notation in `text`, in order. */
 export function unreadNotations(text: string): UnreadNotation[] {
-  if (!/\bfirst\b|\bthen\b|\bend\s+#|\ball\b/.test(text)) return [];
+  if (!/\bend\s+#|\ball\b/.test(text)) return [];
   const src = code(text);
   const out: UnreadNotation[] = [];
   for (const { pattern, why } of NOTATIONS) {
