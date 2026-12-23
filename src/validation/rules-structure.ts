@@ -1947,6 +1947,9 @@ export const settingNotRead: ValidationRule = {
       if (typeof el.attrs.payloadNew === 'string') say(el, `what \`new ${statementSubject(el) ?? ''}(${el.attrs.payloadNew})\` gives the item sent`);
       if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);
       if (el.attrs.succession === 'first') say(el, 'the `first` prefix');
+      // Between parts, a succession flow is checked as the flow it is; only a run of an action follows its order.
+      const at = el.attrs.successionFlow === true && el.ownerId !== null ? model.get(el.ownerId) : undefined;
+      if (el.attrs.successionFlow === true && at?.eClass !== 'ActionUsage' && at?.eClass !== 'ActionDefinition') say(el, 'the order `succession flow` gives its two ends');
       if (el.attrs.succession === 'then' && !thenTargets.has(el.id)) say(el, 'the `then` prefix (no action member before it to follow)');
     }
     return out;

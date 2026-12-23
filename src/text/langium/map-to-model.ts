@@ -3781,6 +3781,17 @@ class Mapper {
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
     // `connect [0..1] a to [1] b;` is a connection usage with its declaration left out.
     if (node.keyword === 'connect') (node as { keyword: string }).keyword = 'connection';
+    // `succession flow a.o to b.i;` (SysML v2 §7.16.1): a flow, and the source ends before the target starts. Without its
+    // two ends (`succession flow f : F;`) it is refused below, by its own keyword.
+    const successionFlow = node.keyword === 'successionflow' && !node.isDef && (node.flowFrom !== undefined || node.sendTarget !== undefined);
+    if (successionFlow) {
+      if (this.isStateOwner(ownerId)) {
+        this.refuseStateForm(node, '`succession flow` in a state, which orders what this walk does not order by a flow');
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
+        return;
+      }
+      (node as { keyword: string }).keyword = 'flow';
+    }
     const statement = this.namedStatement(node);
     if (statement !== undefined) {
       this.namedStatements.add(statement);
@@ -3967,6 +3978,7 @@ class Mapper {
       // `message of T from a to b` (§7.16.3) is kept a message: its ends are events, not flow ends, and Save writes
       // the keyword back instead of turning it into a streaming `flow`.
       if (node.keyword === 'message') flowAttrs.isMessage = true;
+      if (successionFlow) flowAttrs.successionFlow = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
       this.refuseEndDetail(node, node.keyword === 'message' ? 'message' : 'flow', [
         ...[...(node.ofMult ?? []), ...(node.fromMult ?? []), ...(node.toMult ?? [])].map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]),

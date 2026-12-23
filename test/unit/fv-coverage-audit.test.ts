@@ -232,7 +232,10 @@ describe('interfaces', () => {
     const bad = await loadModelText(`package P { part def A { port p; } part def S { part a : A; part b : A; connection a.p to b.p; } }`);
     expect(bad.report.diagnostics.map((d) => d.code)).toContain('mapper/dotted-declaration-name');
     const sf = await loadModelText(`package P { item def R; action def T { action p { out item r : R; } action c { in item g : R; } succession flow sf of R from p.r to c.g; } }`);
-    expect(sf.report.diagnostics.find((d) => d.code === 'mapper/unsupported-keyword')?.message).toBe("Unsupported keyword 'succession flow'");
+    expect(sf.report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(serializeModel(sf.model!)).toContain('succession flow sf of R from p.r to c.g;');
+    const noEnds = await loadModelText('package P { flow def F; action def T { succession flow sf : F; } }');
+    expect(noEnds.report.diagnostics.find((d) => d.code === 'mapper/unsupported-keyword')?.message).toBe("Unsupported keyword 'succession flow'");
   });
 
   it('a port with no direction anywhere is legal: an info, never a warning (§7.12.1)', async () => {
@@ -916,6 +919,34 @@ describe('well-formedness rules against findings worked out from the declaration
     }
   }, 60_000);
 
+  it('a `succession flow` is a flow and an order (§7.16.1): a run follows it, a state machine refuses it, and elsewhere the order is said unread', async () => {
+    const lib = 'item def I; action def A { in item i : I; out item o : I; }';
+    // Chains over every declaration order: the run is the chain's order, whatever stands first in the text.
+    for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const { model, report } = await loadModelText(`package P { ${lib} action M { ${order.map((i) => `action s${i} : A;`).join(' ')} succession flow s0.o to s1.i; succession flow f of I from s1.o to s2.i; } }`);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info')).toEqual([]);
+      expect(await saveRoundTripLosses(model!)).toEqual([]);
+      const r = executionReport(model!).actionFlows[0]!;
+      expect(r.steps.filter((s) => s.kind === 'ActionUsage').map((s) => s.name)).toEqual(['s0', 's1', 's2']);
+      expect(r.complete).toBe(true);
+    }
+    const codes = async (w: string) => (await loadModelText(`package P { ${lib} ${w} }`)).report.diagnostics.map((d) => d.code ?? d.ruleId);
+    expect(await codes('state M { state s; state t; first start then s; transition first s then t; succession flow s.o to t.i; }')).toContain('mapper/state-form-unread');
+    expect(await codes('part def Q { out item o : I; in item i : I; } part q1 : Q; part q2 : Q; succession flow q1.o to q2.i;')).toContain('validation/setting-not-read');
+    // It is checked as the flow it is.
+    expect(await codes('part def Q { out item o : I; } part q1 : Q; part q2 : Q; succession flow q1.o to q2.o;')).toContain('validation/flow-end-compatibility');
+  });
+
+  it('an end takes a user-defined keyword (§7.27.4) and is judged as any end', async () => {
+    for (const w of ['connection def C { end #cause x : B; end #cause y : B; }', 'connection c { end #cause ::> a; end ::> b; }', 'connection def C { end part x : B; end [0..1] #cause part y : B; }']) {
+      const { model, report } = await loadModelText(`package P { metadata def cause; part def B; part a : B; part b : B; ${w} }`);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info'), w).toEqual([]);
+      expect(await saveRoundTripLosses(model!), w).toEqual([]);
+    }
+    const bad = (await loadModelText('package P { metadata def cause; part def B; part a : B; connection c { end #cause ::> a; end #cause ::> B; } }')).model!;
+    expect(RULES_BY_ID.get('connector-end-not-feature')!.run(bad)).toHaveLength(1);
+  });
+
   it('the longer form of a guarded succession runs too, and the report of a run says why it stopped', async () => {
     const run = async (c: string) => {
       const m = (await loadModelText(`package P { action M { attribute c : ScalarValues::Boolean${c}; decide d; action a; action b; first start then d; transition first d if c then a; transition first d if not c then b; } }`)).model!;
@@ -968,7 +999,7 @@ describe('well-formedness rules against findings worked out from the declaration
     const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; ${body} }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => [d.severity, d.found]);
     expect(await said('action M { action a; first start; }')).toEqual([['error', 'first start;']]); // nothing follows it
     expect(await said('action M { action a; first start; then a; then merge x; then fork; }')).toEqual([]);
-    expect(await said('connection def C { end #m x : B; end y : B; }')).toEqual([['error', 'end #m']]); // read as two declarations, with a warning
+    expect(await said('connection def C { end #m x : B; end y : B; }')).toEqual([]); // read
     expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([['error', '= all c']]);
     // Not in a comment, a note or a string, and not a succession that names both ends.
     expect(await said('// first start; then merge x;\n doc /* end #m x */ action M { action a; action b; first a then b; attribute s = "then fork"; }')).toEqual([]);

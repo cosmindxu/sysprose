@@ -172,7 +172,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.
+- **Fires when:** The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.
 - **Hint given:** Write {found} in the form the message gives. No check has read it.
 
 ### `mapper/unsupported-keyword`

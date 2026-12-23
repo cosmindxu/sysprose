@@ -16,10 +16,6 @@ const PATH = `${NAME}(?:\\s*(?:\\.|::)\\s*${NAME})*`;
 
 const NOTATIONS: readonly { pattern: RegExp; why: string }[] = [
   {
-    pattern: /\bend\s+#\s*[\w':]+/g,
-    why: 'a connection end with a user-defined keyword (SysML v2 §7.27.4). Write the end without it',
-  },
-  {
     pattern: new RegExp(`=\\s*all\\s+${PATH}`, 'g'),
     why: 'every instance of a type as a value (a KerML extent expression). No check reads one',
   },
@@ -74,7 +70,7 @@ function code(text: string): string {
 
 /** Every such notation in `text`, in order. */
 export function unreadNotations(text: string): UnreadNotation[] {
-  if (!/\bend\s+#|\ball\b/.test(text)) return [];
+  if (!/\ball\b/.test(text)) return [];
   const src = code(text);
   const out: UnreadNotation[] = [];
   for (const { pattern, why } of NOTATIONS) {
