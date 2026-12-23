@@ -2324,6 +2324,12 @@ async function reportVerify(
             : []),
         ]
       : []),
+    ...(r.ownTextOnly ?? []).map(
+      (o) =>
+        `  not judged: the text of ${o.requirement.qualifiedName}, which states no clause of its own and inherits ` +
+        `${o.clausesFrom.map((c) => c.qualifiedName).join(', ')}'s — whether they say what its text says is not checked` +
+        (flagGiven(args, 'require-clauses') ? ' (--require-clauses: exit 2)' : ''),
+    ),
     ...(r.vacuous > 0
       ? [
           `  ${r.vacuous} obligation(s) vacuous — discharged by an antecedent that does not hold; ` +

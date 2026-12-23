@@ -1,6 +1,6 @@
 """Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
 
-  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links|basics|ends] > test/fixtures/verification/rules-oracle.json
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links|basics|ends|shape] > test/fixtures/verification/rules-oracle.json
 
 Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
 redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
@@ -24,6 +24,9 @@ disjoint subsets fit their superset together (§7.6.1), and a constant is not as
 
 `basics` draws names declared twice, specialisations that close a loop, values against their types, names nothing declares,
 and a connection's cross multiplicities against its definition's and its parts' (§7.13.2).
+
+`shape` draws connections with and without their ends, flows that name none, multiplicities given by numbers and names,
+ports with and without a direction, and what a send sends; its findings carry their severity.
 
 `ends` draws connections of two and three ends, bindings and flows that name a definition or a feature of one, and
 individuals, time slices, enumerated values and typings.
@@ -217,7 +220,35 @@ def ends():
     g=random.choice(['T','Pk']); t.append(f'part q : {g};')
     if g=='Pk': want.add('feature-typing-non-type G::q')
     return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
-SETS={'ends':(ends,['connector-end-not-feature','feature-not-accessible','individual-conformance','timeslice-snapshot-placement','enumeration-members','feature-typing-non-type']),
+def shape():
+    t=['item def I; port def PD { in item i : I; } part def A { port p : PD; } part def B; part a : A; part b : B; connection def L { end part x : A; end part y : B; } abstract connection def L0;']; want=set(); coin=lambda p=0.5:random.random()<p
+    for k in range(4):
+        typed=random.choice(['',' : L']); ends=random.choice([0,1,2]); ab=coin(0.2); body=' '.join(['end ::> a;','end ::> b;'][:ends])
+        t.append(('abstract ' if ab else '')+f'connection c{k}{typed} {{ {body} }}')
+        if ends<2 and not ab: want.add(f"connector-endpoints {'info' if typed else 'error'} G::c{k}")
+    for k in range(3):
+        kw=random.choice(['flow','message']); t.append(f'{kw} f{k};'); want.add(f'connector-endpoints info G::f{k}')
+    for k in range(4):
+        m=random.choice(['2','0..1','1..*','*','n','1..n','n..4','1.5','*..2']); t.append(f'part q{k} : B [{m}];')
+        if 'n' in m: want.add(f'malformed-multiplicity warning G::q{k}')
+        elif m in ('1.5','*..2'): want.add(f'malformed-multiplicity error G::q{k}')
+    t.append('attribute n : ScalarValues::Integer = 2; attribute w : ScalarValues::Real = 5.0;')
+    for k in range(4):
+        d=random.choice(['','in ']); body,said=random.choice([(';',False),(' : PD;',True),(' { out item o : I; }',True),(' { attribute z : ScalarValues::Real; }',False),(' { port inner : PD; }',True)])
+        t.append(f'{d}port r{k}{body}')
+        if not d and not said: want.add(f'port-direction info G::r{k}')
+    for k in range(3):
+        s=random.choice(['I','new I()','v']); t.append(f'action M{k} {{ item v : I; action s send {s} via a.p; }}')
+        if s=='I': want.add(f'send-payload-is-type info G::M{k}::s')
+    for k in range(3):
+        kind,cls=random.choice([('part','PartUsage'),('item','ItemUsage'),('ref','ReferenceUsage')]); tail=random.choice([';',' :> a;',' : B;',' { doc /* n */ }',' [2];']) if kind!='item' else ';'
+        t.append(f'part def S{k} {{ {kind}{tail} }}')
+        if tail in (';',' [2];'): want.add(f'split-declaration warning G::S{k}::«{cls}»')
+        u=random.choice(['send v to a','send v via a.p','accept v2 : I']); t.append(f'action N{k} {{ item v : I; action s {u}; }}')
+        if ' to ' in u: want.add(f'setting-not-read info G::N{k}::s')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'shape':(shape,['connector-endpoints','malformed-multiplicity','port-direction','send-payload-is-type','split-declaration','setting-not-read']),
+      'ends':(ends,['connector-end-not-feature','feature-not-accessible','individual-conformance','timeslice-snapshot-placement','enumeration-members','feature-typing-non-type']),
       'basics':(basics,['duplicate-name','specialization-cycle','value-type-mismatch','unresolved-type-ref','unresolved-value-chain','value-name-unresolved','modifier-not-read','variation-enum-keyword','connector-end-multiplicity']),
       'links':(links,['flow-definition-conformance','message-non-occurrence','accept-payload-unresolved','trigger-not-declared','redefinition-own-sibling']),
       'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),

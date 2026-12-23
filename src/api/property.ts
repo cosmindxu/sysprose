@@ -761,18 +761,28 @@ export function backTranslate(
   node: ExprNode,
   literals: ReadonlyMap<string, LoweredLiteral>,
 ): string {
+  /**
+   * A part of a compound sentence: in brackets when it is compound itself, unless it continues the same `and` or `or`.
+   * `(a or b) and c` and `a or (b and c)` read alike without them.
+   */
+  const LOGIC = new Set(['and', 'or', 'xor', 'implies']);
+  const part = (n: ExprNode, within?: string): string => {
+    const compound = n.kind === 'if' || (n.kind === 'binary' && LOGIC.has(n.op));
+    const continues = n.kind === 'binary' && n.op === within && (within === 'and' || within === 'or');
+    return compound && !continues ? `(${clause(n)})` : clause(n);
+  };
   const clause = (n: ExprNode): string => {
-    if (n.kind === 'unary' && n.op === 'not') return `it is not the case that ${clause(n.operand)}`;
+    if (n.kind === 'unary' && n.op === 'not') return `it is not the case that ${part(n.operand)}`;
     if (n.kind === 'binary') {
       const english = COMPARISON_ENGLISH[n.op];
       if (english !== undefined) return `${operand(n.left)} ${english} ${operand(n.right)}`;
-      if (n.op === 'and') return `${clause(n.left)}, and ${clause(n.right)}`;
-      if (n.op === 'or') return `${clause(n.left)}, or ${clause(n.right)}`;
-      if (n.op === 'xor') return `${clause(n.left)}, or ${clause(n.right)}, but not both`;
-      if (n.op === 'implies') return `if ${clause(n.left)}, then ${clause(n.right)}`;
+      if (n.op === 'and') return `${part(n.left, 'and')}, and ${part(n.right, 'and')}`;
+      if (n.op === 'or') return `${part(n.left, 'or')}, or ${part(n.right, 'or')}`;
+      if (n.op === 'xor') return `${part(n.left)}, or ${part(n.right)}, but not both`;
+      if (n.op === 'implies') return `if ${part(n.left)}, then ${part(n.right)}`;
     }
     if (n.kind === 'if') {
-      return `${clause(n.then)} if ${clause(n.cond)}, and otherwise ${clause(n.else)}`;
+      return `${part(n.then)} if ${part(n.cond)}, and otherwise ${part(n.else)}`;
     }
     return operand(n);
   };

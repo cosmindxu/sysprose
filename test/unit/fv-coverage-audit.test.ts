@@ -23,6 +23,9 @@ import { connectivityReport, executionReport } from '../../src/api/analytics';
 import { computeFaultTree } from '@semantics/fault-tree';
 import { checkCompose, checkRefinement } from '@semantics/refinement';
 import { verifyModel } from '../../src/api/verification';
+import { backTranslate } from '../../src/api/property';
+import { requirementStatement } from '../../src/semantics/requirements';
+import { parseExpr, type ExprNode } from '../../src/semantics/expr';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
 import type { Model } from '@core/index';
 
@@ -972,6 +975,63 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await run(prose, { allowInconclusive: true, requireClauses: true })).toBe(2);
     expect(await run(outside, { allowInconclusive: true, requireClauses: true })).toBe(await run(outside, { allowInconclusive: true }));
     expect(await run(broken, { allowInconclusive: true, requireClauses: true })).toBe(1);
+  });
+
+  it('connections, multiplicities, ports and sends are judged as worked out apart, each with its severity (scripts/gen-rules-oracle.py shape)', async () => {
+    const { rules, cases } = JSON.parse(readFileSync('test/fixtures/verification/rules-oracle-shape.json', 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
+    for (const c of cases) {
+      const m = (await loadModelText(c.text)).model!;
+      const got = new Set(rules.flatMap((r) => RULES_BY_ID.get(r)!.run(m).map((d) => `${r} ${d.severity} ${m.qualifiedName(d.elementId!)}`)));
+      expect([...got].sort(), c.text).toEqual(c.want);
+    }
+  }, 60_000);
+
+  it('a clause read back in words says one thing: no two that differ read alike', () => {
+    let seed = 11;
+    const rnd = (n: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; };
+    const draw = (d: number): string => {
+      const k = d === 0 ? 0 : rnd(6);
+      if (k === 0) return ['a', 'b', 'c', 'x < 1', 'x > 2'][rnd(5)]!;
+      return k === 1 ? `not (${draw(d - 1)})` : `(${draw(d - 1)}) ${['and', 'or', 'implies', 'xor'][k - 2]} (${draw(d - 1)})`;
+    };
+    type V = Record<string, boolean | number>;
+    const at = (n: ExprNode, v: V): boolean | number => {
+      if (n.kind === 'num') return n.value;
+      if (n.kind === 'ref') return v[n.path.join('.')]!;
+      if (n.kind === 'unary') return !at(n.operand, v);
+      if (n.kind !== 'binary') throw new Error(n.kind);
+      const [l, r] = [at(n.left, v), at(n.right, v)];
+      return { and: l && r, or: l || r, xor: l !== r, implies: !l || r, '<': l < r, '>': l > r }[n.op as 'and']!;
+    };
+    const points: V[] = [true, false].flatMap((a) => [true, false].flatMap((b) => [true, false].flatMap((c) => [0, 1.5, 3].map((x) => ({ a, b, c, x })))));
+    const said = new Map<string, string>();
+    for (let i = 0; i < 5000; i++) {
+      const node = parseExpr(draw(3));
+      const words = backTranslate(node, new Map());
+      const truth = points.map((v) => (at(node, v) ? 1 : 0)).join('');
+      expect(said.get(words) ?? truth, words).toBe(truth);
+      said.set(words, truth);
+    }
+    expect(said.size).toBeGreaterThan(1000);
+    expect(backTranslate(parseExpr('(a or b) and c'), new Map())).not.toBe(backTranslate(parseExpr('a or (b and c)'), new Map()));
+  });
+
+  it('a requirement keeps every `doc` it has, and its first is what it says', async () => {
+    const { model: m } = await loadModelText('package P { requirement r { doc /* one */ doc /* two */ doc n /* three */ comment /* four */ } }');
+    const out = serializeUserModelSignals(m!).text;
+    for (const t of ['one', 'two', 'n /* three', 'four']) expect(out).toContain(t);
+    expect(requirementStatement(m!, m!.all().find((e) => e.declaredName === 'r')!.id).trim()).toBe('one');
+    expect(await saveRoundTripLosses(m!)).toEqual([]);
+  });
+
+  it('a text over inherited clauses alone is named as not judged, and fails under `--require-clauses`', async () => {
+    const m = (await loadModelText(`package P { part def D { attribute m : ScalarValues::Real = 19.5; }
+      requirement def Base { doc /* no more than 30 */ subject d : D; require constraint { d.m <= 30.0 } }
+      requirement def Tight :> Base { doc /* no more than 15 */ } requirement plain : Base; }`)).model!;
+    const lax = await verifyModel(m, { engine: 'literal' });
+    expect(lax.exitCode).toBe(0);
+    expect(lax.ownTextOnly?.map((o) => [o.requirement.qualifiedName, o.clausesFrom.map((c) => c.qualifiedName)])).toEqual([['P::Tight', ['P::Base']]]);
+    expect((await verifyModel(m, { engine: 'literal', requireClauses: true })).exitCode).toBe(2);
   });
 
   it('an end takes a user-defined keyword (§7.27.4) and is judged as any end', async () => {

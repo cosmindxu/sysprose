@@ -152,7 +152,8 @@ describe('validation — variability spec fences (warnings)', () => {
     const src = 'package P { port def Q; part def A { port q : Q; } part def B { port q : ~Q; } interface def W { end a : Q; end b : ~Q; } ' +
       'part def S { part a : A; part b : B; variation interface link : W { variant interface d : W connect a.q to b.q; variant interface e : W; } } }';
     const d = run(src, 'connector-endpoints');
-    expect(d.map((x) => x.message)).toEqual(['Connector "P::S::link::e" has 0 endpoint(s); at least 2 are required.']);
+    // `e : W` has the two ends it inherits (§7.13.2) and names neither: legal, and said to link nothing.
+    expect(d.map((x) => [x.severity, x.message])).toEqual([['info', '"P::S::link::e" names none of its 2 ends: legal, and no check reads it as a link between two things.']]);
   });
 
   it('a variant that does not specialize its variation (p4) is flagged, definition and usage forms', () => {

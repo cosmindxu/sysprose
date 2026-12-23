@@ -99,6 +99,10 @@
           "minimum": 1,
           "description": "The per-check budget the SMT engine ran under, or `null` when no solver ran — the literal engine evaluates at the model's own values and has nothing to bound, and so does an `auto` run that found no backend. Every check in the solver lane IS bounded and there is no spelling for \"no timeout\", so a row reported `verification/timeout` was decided by nothing but this number."
         },
+        "ownTextOnly": {
+          "type": "array",
+          "description": "Requirements with a text of their own whose clauses are all inherited, each with the elements that state those clauses. Absent when there is none. Under `--require-clauses` one of them makes the run exit 2."
+        },
         "strictVacuity": {
           "type": "boolean",
           "description": "Was `--strict-vacuity` given? It promotes a vacuity row to `verification/vacuous-property`, an error, and changes NOTHING else — not the claim, not `discharged`, not the exit code."
