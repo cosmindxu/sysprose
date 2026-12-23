@@ -147,8 +147,8 @@ The tokens do not form a legal declaration. `expected` lists what would have bee
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** A bare `then X;` appears with no preceding succession in the same scope to chain from, and not straight after an entry action (`entry; then off;` is the succession from the entry action to the initial state, SysML v2 §7.18.2, and is not reported).
-- **Hint given:** A bare `then X;` continues the previous succession. Start the chain with `first A then B;`, or write this one in full.
+- **Fires when:** A bare `then X;` appears in an action with no action or `first x;` written above it (SysML v2 §7.17.4), or elsewhere with no preceding succession in the same scope to chain from, and not straight after an entry action (`entry; then off;` is the succession from the entry action to the initial state, SysML v2 §7.18.2, and is not reported).
+- **Hint given:** A bare `then X;` leads from the action written before it. Write both ends: `first A then B;`.
 
 ### `parse/parallel-not-on-state`
 
@@ -172,7 +172,7 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 
 - **Severity:** error
 - **Source:** mapper
-- **Fires when:** The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`), a control node declared after `then` (`then merge m;`), a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.
+- **Fires when:** The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.
 - **Hint given:** Write {found} in the form the message gives. No check has read it.
 
 ### `mapper/unsupported-keyword`
@@ -217,12 +217,19 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.
 - **Hint given:** Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.
 
+### `mapper/then-itself`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A bare `then x;` in an action is written straight after the declaration of `x`, with no other action between them: its source is the nearest action before it (SysML v2 §7.17.4), which is `x` itself.
+- **Hint given:** Name the step that comes first: `first a then b;`.
+
 ### `mapper/then-source`
 
 - **Severity:** info
 - **Source:** mapper
-- **Fires when:** A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It is read as leading from the end of that succession; SysML v2 §7.17.4 takes the nearest action before it in the text. Reported once a file.
-- **Hint given:** Write the source: `first a then b;` in place of `then b;`, which every tool reads the same way.
+- **Fires when:** A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It leads from the nearest action written before it (SysML v2 §7.17.4). Versions of this tool before 2026-12-23 read it from the end of that succession, so the order such a file gives has changed: said at each place.
+- **Hint given:** Write the source: `first a then b;` in place of `then b;`, which every tool, and every version of this one, reads the same way.
 
 ### `mapper/comment-not-kept`
 
@@ -1608,4 +1615,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*216 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*217 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

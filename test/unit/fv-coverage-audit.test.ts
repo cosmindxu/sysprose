@@ -881,11 +881,45 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await said('first start then c { /* n */ } merge c { /* m */ } first c then a;')).toMatch(/first start then c \{ \/\* n \*\/ \} merge c \{ \/\* m \*\/ \}/);
   });
 
-  it('a bare `then` read from another action than §7.17.4 names is said, and one read alike is not', async () => {
-    const said = async (body: string) => (await loadModelText(`package P { action def M { ${body} } }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/then-source').map((d) => d.message);
-    expect((await said('action a; action b; first a then b; action y; then z; action z;'))[0]).toContain('`y`');
-    expect(await said('action z; fork f; action a; action b; fork g; first z then g; then a; then b;')).toHaveLength(1);
-    expect(await said('action a; action b; first a then b; then z; action z;')).toEqual([]);
+  /** The successions of the action `M`: `source>target[guard]`, an unnamed step as `#n`. */
+  const successionsOf = (m: Model): string[] => {
+    const M = m.all().find((e) => e.declaredName === 'M' && e.attrs.isLibrary !== true)!;
+    const steps = m.children(M.id).filter((c) => typeof c.attrs.actionEnd !== 'string' && (c.eClass.endsWith('Node') || c.eClass.endsWith('ActionUsage')));
+    const nm = (id: string | undefined): string => { const e = m.get(id ?? ''); return String(e?.attrs.actionEnd ?? e?.declaredName ?? `#${steps.findIndex((x) => x.id === id)}`); };
+    return m.children(M.id).filter((c) => c.eClass === 'Succession' || c.eClass === 'TransitionUsage').map((e) => `${nm(e.source?.[0])}>${nm(e.target?.[0])}${e.attrs.guard ? `[${String(e.attrs.guard)}]` : ''}`).sort();
+  };
+
+  it('a `then` leads from the nearest action before it: random bodies against §7.17.4 worked out apart (scripts/gen-then-oracle.py)', async () => {
+    const { cases } = JSON.parse(readFileSync('test/fixtures/verification/then-oracle.json', 'utf8')) as { cases: { text: string; none: boolean; edges: string[] }[] };
+    let read = 0;
+    for (const c of cases) {
+      const { model, report } = await loadModelText(c.text, { library: 'none' });
+      const refused = report.diagnostics.some((d) => d.severity === 'error');
+      expect(refused, c.text).toBe(c.none);
+      if (refused) continue;
+      read++;
+      expect(successionsOf(model!), c.text).toEqual(c.edges);
+      const back = await loadModelText(serializeUserModelSignals(model!).text, { library: 'none' });
+      expect(successionsOf(back.model!), c.text).toEqual(c.edges);
+    }
+    expect(read).toBeGreaterThan(40);
+  }, 60_000);
+
+  it('the example of §7.17.4 reads as the standard says, and a changed order is named at each place', async () => {
+    const load = async (body: string) => loadModelText(`package P { action def M { ${body} } }`, { library: 'none' });
+    const spec = (await load("first start; then merge 'loop'; then action initialize; then action monitor; then action finalize; then 'loop';")).model!;
+    expect(successionsOf(spec)).toEqual(['finalize>loop', 'initialize>monitor', 'loop>initialize', 'monitor>finalize', 'start>loop'].sort());
+    expect(await saveRoundTripLosses(spec)).toEqual([]);
+    const forked = await load('action z; action a; action b; fork f; first z then f; then a; then b;');
+    expect(successionsOf(forked.model!)).toEqual(['f>a', 'f>b', 'z>f']);
+    expect(forked.report.diagnostics.filter((d) => d.code === 'mapper/then-source').map((d) => /Earlier versions of this tool read it from `(\w+)`/.exec(d.message)?.[1])).toEqual(['a']);
+    // Straight after its own declaration, the source is the step itself: valid, and said.
+    const itself = await load('action takeoff; action survey; then survey;');
+    expect(successionsOf(itself.model!)).toEqual(['survey>survey']);
+    expect(itself.report.diagnostics.filter((d) => d.severity === 'warning').map((d) => d.code)).toEqual(['mapper/then-itself']);
+    // Nothing written above: the source is not guessed.
+    const none = await load('first start then a; then b; action a; action b;');
+    expect(none.report.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)).toEqual(['parse/dangling-then']);
   });
 
   it('`connect` takes multiplicities, named ends, a prefix and a body, as `connection … connect` does (§8.2.2.13)', async () => {
@@ -907,8 +941,8 @@ describe('well-formedness rules against findings worked out from the declaration
 
   it('a notation this tool does not read is refused by its name and a reason, not by the token the parser met', async () => {
     const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; ${body} }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => [d.severity, d.found]);
-    expect(await said('action M { action a; first start; then a; }')).toEqual([['error', 'first start;']]);
-    expect(await said('action M { action a; first start then a; then merge x; then fork; }')).toEqual([['error', 'then merge'], ['error', 'then fork']]);
+    expect(await said('action M { action a; first start; }')).toEqual([['error', 'first start;']]); // nothing follows it
+    expect(await said('action M { action a; first start; then a; then merge x; then fork; }')).toEqual([]);
     expect(await said('connection def C { end #m x : B; end y : B; }')).toEqual([['error', 'end #m']]); // read as two declarations, with a warning
     expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([['error', '= all c']]);
     // Not in a comment, a note or a string, and not a succession that names both ends.

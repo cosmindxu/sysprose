@@ -220,10 +220,11 @@ part def FlightController { in port powerIn : PowerPort; }
 connection powerToComputer connect battery.powerOut to flightComputer.powerIn;
 ```
 
-**Behaviour: actions.** write both ends, `first a then b;`. A bare `then X;` is
-read here as continuing from where the succession before it ends, where SysML v2 §7.17.4
-takes the nearest action written before it; `mapper/then-source` says so where the two
-differ. `then X;` *references* a step, it
+**Behaviour: actions.** write both ends, `first a then b;`. A bare `then X;`
+leads from the nearest action or control node written above it (SysML v2 §7.17.4), so
+`fork f; then a; then b;` leads from `f` to both; `first start;` alone names the source of the
+`then`s after it. Versions before 2026-12-23 continued from where the succession before it ended:
+`mapper/then-source` names each place where that order differs. `then X;` *references* a step, it
 does not declare one — every name in the chain needs its own `action X;` line.
 
 ```sysml

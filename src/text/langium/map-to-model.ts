@@ -881,28 +881,49 @@ class Mapper {
    * chain into each other.
    */
   private readonly lastSuccessionTarget = new Map<ElementId | null, string>();
-  /** The action or control node written last in each body: the source §7.17.4 gives a bare `then` there. */
-  private readonly nearestAction = new Map<ElementId | null, ElementRecord>();
-  private saidThenSource = false;
-
   /**
-   * `first a then b; action y; then z;` is read `b` to `z`, each `then` after the one before. SysML v2 §7.17.4 takes "the
-   * nearest occurrence lexically previous to the then", `y`: said once a file, where the two differ.
+   * The source a `then` has in an action body (SysML v2 §7.17.4: "the nearest occurrence lexically previous to the
+   * then"): the action or control node written last before it, or what a `first x;` alone names. A succession is not an
+   * occurrence, so `fork f; then a; then b;` leads from `f` to both. `beside`: nothing but successions written so has
+   * come since, and Save may write the word back.
    */
-  private sayThenSource(node: FirstThen, ownerId: ElementId | null, source: string): void {
+  private readonly thenSource = new Map<ElementId | null, { id?: ElementId; ref?: string; node?: AstNode; used?: boolean; beside: boolean }>();
+  /** Every `first x;` read, to say of one that no `then` follows. */
+  private readonly firstsAlone: { ref?: string; node?: AstNode; used?: boolean }[] = [];
+
+  /** The edges {@link edgeFromNearest} made from a step, to say of one that leads back to it. */
+  private readonly fromNearest: { id: ElementId; node: AstNode; target: string }[] = [];
+
+  private isActionOwner(ownerId: ElementId | null): boolean {
     const o = ownerId === null ? undefined : this.model.get(ownerId);
-    const near = this.nearestAction.get(ownerId);
-    if (this.saidThenSource || near === undefined || o === undefined) return;
-    if (isKindOf(o.eClass, 'StateUsage') || isKindOf(o.eClass, 'StateDefinition') || !(isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition'))) return;
-    const name = near.declaredName ?? `the unnamed ${near.eClass}`;
-    if (near.declaredName === unquoteName(source)) return;
-    this.saidThenSource = true;
+    return o !== undefined && !this.isStateOwner(ownerId) && (isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition'));
+  }
+
+  /** An edge from what a `then` (or `if c then`) in an action leads from (§7.17.4, §7.17.5), or undefined when nothing does. */
+  private edgeFromNearest(eClass: 'Succession' | 'TransitionUsage', ownerId: ElementId | null, target: string, node: AstNode, attrs: Record<string, AttrValue> = {}): ElementRecord | undefined {
+    const near = this.thenSource.get(ownerId);
+    if (near === undefined) return undefined;
+    near.used = true;
+    if (near.id === undefined) return this.makeEdge(eClass, ownerId, near.ref, target, node, attrs);
+    const short = near.beside || this.model.get(near.id)?.declaredName === undefined;
+    const edge = this.create(eClass, { ownerId: ownerId ?? undefined, source: [near.id], target: [], attrs: { ...attrs, targetRef: target, ...(short ? { thenShort: true } : {}) } });
+    this.deferEnds(edge.id, undefined, target, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
+    this.fromNearest.push({ id: edge.id, node, target });
+    return edge;
+  }
+
+  /** `first a then b; action y; then z;` led from `b` here, and leads from `y`: said wherever the two differ. */
+  private sayThenSource(node: FirstThen, ownerId: ElementId | null, before: string): void {
+    const near = this.thenSource.get(ownerId);
+    const el = near?.id === undefined ? undefined : this.model.get(near.id);
+    const name = near?.ref ?? el?.declaredName ?? (el === undefined ? undefined : `the unnamed ${el.eClass} above it`);
+    if (name === undefined || name === unquoteName(before)) return;
     const code = 'mapper/then-source';
     const found = `then ${node.target}`;
     this.diagnostics.push({
       message:
-        `\`${found};\` is read as leading from \`${source}\`, where the succession before it ends. SysML v2 §7.17.4 takes the nearest action written before it, ` +
-        `\`${name}\`, so another tool reads this order differently.`,
+        `\`${found};\` leads from \`${name}\`, the nearest action written before it (SysML v2 §7.17.4). Earlier versions of this tool read it from \`${before}\`, ` +
+        `where the succession before it ends: if that was meant, write \`first ${before} then ${node.target};\`.`,
       ...posOf(node),
       severity: 'info',
       source: 'mapper',
@@ -1709,6 +1730,8 @@ class Mapper {
     this.bindDoneTargets();
     this.bindActionStartDone();
     this.bindThenPrefixes();
+    this.sayUnusedFirsts();
+    this.sayThenItself();
 
     // Whatever is still unbound falls back to its textual form.
     this.recordUnresolvedSpecs();
@@ -1748,6 +1771,7 @@ class Mapper {
    * body a `then` belongs to the entry action (read elsewhere).
    */
   private bindThenPrefixes(): void {
+    // (the prefixes after a `first x;` alone were bound as they were read)
     const isFlow = (e: ElementRecord): boolean =>
       (CONTROL_NODE_KINDS as readonly string[]).includes(e.eClass) || e.eClass === 'ActionUsage' || e.eClass.endsWith('ActionUsage');
     for (const owner of this.model.all()) {
@@ -1755,12 +1779,52 @@ class Mapper {
       if (!isKindOf(owner.eClass, 'ActionUsage') && !isKindOf(owner.eClass, 'ActionDefinition')) continue;
       let prev: ElementRecord | undefined;
       for (const c of this.model.children(owner.id)) {
-        if (!isFlow(c)) continue;
-        if (c.attrs.succession === 'then' && prev !== undefined) {
+        if (!isFlow(c) || typeof c.attrs.actionEnd === 'string') continue;
+        const led = this.model.edgesTo(c.id).some((e) => e.attrs.thenPrefix === true); // after a `first x;`
+        if (c.attrs.succession === 'then' && prev !== undefined && !led) {
           this.create('Succession', { ownerId: owner.id, source: [prev.id], target: [c.id], attrs: { thenPrefix: true } });
         }
         prev = c;
       }
+    }
+  }
+
+  /** `action a; action b; then b;` leads from `b` to itself, where `first a then b;` was most likely meant. */
+  private sayThenItself(): void {
+    for (const { id, node, target } of this.fromNearest) {
+      const e = this.model.get(id);
+      if (e?.source?.[0] === undefined || e.source[0] !== e.target?.[0]) continue;
+      const code = 'mapper/then-itself';
+      const found = `then ${target}`;
+      this.diagnostics.push({
+        message: `\`${found};\` leads from \`${target}\` to itself: \`${target}\` is the nearest action written before it, which is its source (SysML v2 §7.17.4). If another step comes first, name it: \`first a then ${target};\`.`,
+        ...posOf(node),
+        severity: 'warning',
+        source: 'mapper',
+        code,
+        found,
+        hint: renderHint(code, { found }),
+        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+      });
+    }
+  }
+
+  /** `first x;` that no `then` follows says nothing, and one outside an action is not the notation. */
+  private sayUnusedFirsts(): void {
+    for (const f of this.firstsAlone) {
+      if (f.used === true || f.node === undefined) continue;
+      const code = 'mapper/notation-not-read';
+      const found = `first ${f.ref};`;
+      this.diagnostics.push({
+        message: `\`${found}\` is not read: it names the source of a \`then\` after it in an action (SysML v2 §7.17.4), and none follows. Write both ends: \`first a then b;\`.`,
+        ...posOf(f.node),
+        severity: 'error',
+        source: 'mapper',
+        code,
+        found,
+        hint: renderHint(code, { found }),
+        ...(rangeOf(f.node) ? { range: rangeOf(f.node) } : {}),
+      });
     }
   }
 
@@ -1777,9 +1841,10 @@ class Mapper {
       return have ?? this.create(kind, { ownerId: owner, attrs: { actionEnd: word } });
     };
     for (const el of this.model.all()) {
-      if (el.eClass !== 'Succession' || el.ownerId === null) continue;
+      if ((el.eClass !== 'Succession' && el.eClass !== 'TransitionUsage') || el.ownerId === null) continue;
       const owner = el.ownerId;
       const inState = !isAction(owner);
+      if (inState && el.eClass === 'TransitionUsage') continue; // a state's transitions have their own reading
       if (inState && !['StateUsage', 'StateDefinition'].some((k) => isKindOf(this.model.get(owner)?.eClass ?? '', k))) continue;
       // `first start then off;` in a state too: a state is an action (§7.18.1), and it opens where its start leads.
       if (el.attrs.sourceRef === 'start' && (el.source?.length ?? 0) === 0 && this.resolveRef('start', owner, el.id) === undefined) {
@@ -2347,7 +2412,20 @@ class Mapper {
       for (let i = from; i < this.made.length; i++) {
         if (this.made[i].ownerId !== ownerId) continue;
         this.memberElement.set(node, this.made[i].id);
-        if ((CONTROL_NODE_KINDS as readonly string[]).includes(this.made[i].eClass) || (this.made[i].eClass.endsWith('ActionUsage') && this.made[i].attrs.stateSubaction === undefined)) this.nearestAction.set(ownerId, this.made[i]);
+        if ((CONTROL_NODE_KINDS as readonly string[]).includes(this.made[i].eClass) || (this.made[i].eClass.endsWith('ActionUsage') && this.made[i].attrs.stateSubaction === undefined)) {
+          const step = this.made[i];
+          const near = this.thenSource.get(ownerId);
+          if (near?.ref !== undefined && step.attrs.succession === 'then' && this.isActionOwner(ownerId)) {
+            // `first start; then action b;` — the source is the one `first` names, not a member before it.
+            near.used = true;
+            const edge = this.create('Succession', { ownerId: ownerId ?? undefined, source: [], target: [step.id], attrs: { sourceRef: near.ref, thenPrefix: true, afterFirst: true } });
+            this.deferEnds(edge.id, near.ref, undefined, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
+          }
+          this.thenSource.set(ownerId, { id: step.id, beside: true });
+        } else if (!((node.$type === 'FirstThen' && (node as FirstThen).source === undefined) || (node.$type === 'IfStmt' && (node as IfStmt).thenTarget !== undefined))) {
+          const near = this.thenSource.get(ownerId);
+          if (near !== undefined) near.beside = false;
+        }
         break;
       }
     }
@@ -2457,7 +2535,13 @@ class Mapper {
       }
       case 'FirstThen': {
         const ft = node as FirstThen;
-        if (!ft.target) return;
+        if (!ft.target) {
+          if (ft.source === undefined) return;
+          const alone = { ref: ft.source, node: ft as AstNode, used: false, beside: false };
+          this.firstsAlone.push(alone);
+          if (this.isActionOwner(ownerId)) this.thenSource.set(ownerId, alone);
+          return;
+        }
         if (this.consumedThen.has(node)) return; // read with the target-transition `accept … then X;` before it
         if (ft.source === undefined && this.refusedTargetThen.delete(ownerId)) return; // the refused `accept … then X;`
         const entry = ft.source === undefined ? this.pendingEntry.get(ownerId) : undefined;
@@ -2472,12 +2556,26 @@ class Mapper {
           this.deferEnds(edge.id, undefined, ft.target, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
           return;
         }
-        // A bare `then X` chains from the previous succession's target.
-        const source = ft.source ?? this.lastSuccessionTarget.get(ownerId);
+        const before = this.lastSuccessionTarget.get(ownerId);
+        const inAction = ft.source === undefined && this.isActionOwner(ownerId);
+        if (inAction) {
+          if (before !== undefined) this.sayThenSource(ft, ownerId, before);
+          const edge = this.edgeFromNearest('Succession', ownerId, ft.target, node);
+          if (edge !== undefined) {
+            if (ft.body) for (const m of ft.body.members) this.mapMember(m, edge.id);
+            this.lastSuccessionTarget.set(ownerId, ft.target);
+            return;
+          }
+        }
+        // Outside an action, a bare `then X` chains from the previous succession's target.
+        const source = ft.source ?? (inAction ? undefined : before);
         if (!source) {
           const code = 'parse/dangling-then';
           this.diagnostics.push({
-            message: `'then ${ft.target}' has nothing to follow — no preceding succession in this scope.`,
+            message: !inAction
+              ? `'then ${ft.target}' has nothing to follow — no preceding succession in this scope.`
+              : `'then ${ft.target}' has nothing to follow — no action is written above it in this body (SysML v2 §7.17.4).` +
+                (before === undefined ? '' : ` Earlier versions of this tool read it from \`${before}\`: if that was meant, write \`first ${before} then ${ft.target};\`.`),
             ...posOf(node),
             severity: 'error',
             source: 'mapper',
@@ -2488,7 +2586,6 @@ class Mapper {
           });
           return;
         }
-        if (ft.source === undefined) this.sayThenSource(ft, ownerId, source);
         const edge = this.makeEdge('Succession', ownerId, source, ft.target, node);
         if (ft.body) for (const m of ft.body.members) this.mapMember(m, edge.id);
         this.lastSuccessionTarget.set(ownerId, ft.target);
@@ -2788,6 +2885,8 @@ class Mapper {
         this.createTargetTransition(node, ownerId, ifSrc, node.thenTarget, { guard: exprText(node.cond) });
         return;
       }
+      // `decide; if c then x;` (§7.17.5): a conditional succession from the nearest action before it.
+      if (this.isActionOwner(ownerId) && node.succession === undefined && this.edgeFromNearest('TransitionUsage', ownerId, node.thenTarget, node, { guard: exprText(node.cond) }) !== undefined) return;
       this.refuseStateForm(
         node,
         this.isStateOwner(ownerId)
@@ -3378,6 +3477,7 @@ class Mapper {
     const el = this.create(eClass, {
       ownerId: ownerId ?? undefined,
       declaredName: unquoteName(node.name),
+      ...(node.succession === 'then' ? { attrs: { succession: 'then' } } : {}),
     });
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }

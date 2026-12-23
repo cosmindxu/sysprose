@@ -657,6 +657,7 @@ export interface ControlNode extends langium.AstNode {
     kind: 'decide' | 'done' | 'fork' | 'initial' | 'join' | 'merge';
     name?: Name;
     specializations: Array<Specialization>;
+    succession?: 'then';
 }
 
 export const ControlNode = 'ControlNode';
@@ -1620,7 +1621,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'body' },
                         { name: 'kind' },
                         { name: 'name' },
-                        { name: 'specializations', defaultValue: [] }
+                        { name: 'specializations', defaultValue: [] },
+                        { name: 'succession' }
                     ]
                 };
             }

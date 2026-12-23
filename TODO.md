@@ -2334,17 +2334,16 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
-- [ ] **165 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
-      The rest are refused aloud, the commonest by name and clause (`mapper/notation-not-read`). State machines and actions: `first start;`,
-      `then merge x;` / `then fork;`, `if c then x;` and `else x;` after a `decide`, `do send s to p`, a target path in
+- [ ] **175 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
+      The rest are refused aloud, the commonest by name and clause (`mapper/notation-not-read`). State machines and actions: `else x;` after a `decide`, `do send s to p`, a target path in
       `assign`, `terminate` and `include`. Connections: `end #derive x : T;`,
       `succession flow`, `interface i connect` over several lines. Variability: `all x`. Also `filter`,
       `expose`, `individual def`, `event x :>> y;`, `locale` without `comment`, a multiplicity naming a feature.
 - [x] **`first start then off;` in a state** opens the machine there, and a start written in a nested state is that state's own:
       it was taken for the machine's, which then opened at the first state declared.
-- [ ] **A bare `then x;` in an action** is read as leading from the end of the succession before it; §7.17.4 takes the nearest
-      action written before it (`fork f; then a; then b;` leads from `f` to both). Said by `mapper/then-source` where the two
-      differ. Changing it changes what existing files mean, `examples/uav-isr.sysml` and `vehicle.sysml` among them.
+- [x] **A bare `then x;` in an action** leads from the nearest action written before it (§7.17.4), since
+      2026-12-23; `first x;` alone, `then merge|fork|join|decide` and `if c then x;` follow from it. Each place whose order
+      changed is named (`mapper/then-source`). `scripts/gen-then-oracle.py` works the successions out apart.
 - [ ] **A contract stated of a part inside a part** (`satisfy C by Box::p0;` beside `s.box.p0`) is refused with the reason.
 
 `scripts/referee-opensysml.ts` makes the comparison (the binary is the caller's: `OPENSYSML_BIN`). On the examples, the

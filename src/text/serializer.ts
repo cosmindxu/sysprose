@@ -529,7 +529,7 @@ function header(model: Model, el: ElementRecord): string {
   // prefix metadata, visibility, then direction / modifier flags, then keyword.
 
   // Succession-chain marker (`first` / `then`).
-  parts.push(...successionPrefix(el));
+  parts.push(...successionPrefix(model, el));
 
   // Prefix metadata annotations (`#Safety`).
   const meta = el.attrs.metadata;
@@ -923,8 +923,11 @@ function renderWithBody(
 /* ─────────────────── dedicated H17 statement forms ─────────────────────── */
 
 /** Leading `first` / `then` succession marker. */
-function successionPrefix(el: ElementRecord): string[] {
+function successionPrefix(model: Model, el: ElementRecord): string[] {
   const s = el.attrs.succession;
+  // `first start; then action b;` (SysML v2 §7.17.4): the source named apart, so that `b` need not have a name.
+  const led = s === 'then' ? model.edgesTo(el.id).find((e) => e.attrs.thenPrefix === true && e.attrs.afterFirst === true) : undefined;
+  if (led !== undefined) return [`first ${endWord(model, led, 'source')};`, 'then'];
   return s === 'first' || s === 'then' ? [String(s)] : [];
 }
 
@@ -1052,7 +1055,7 @@ function sentText(el: ElementRecord, subject: string): string {
 
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
-  const parts = [...successionPrefix(el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
+  const parts = [...successionPrefix(model, el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
   // `action s1 assign n := 1;`: the declaration's name before the statement, whose own word is its referent or payload.
   if (el.attrs.statementNamed === true) {
     const own = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
@@ -1105,7 +1108,7 @@ function loopClause(el: ElementRecord): string[] {
 
 /** `while c`, `until c`, `for x : T in coll`, `loop` (standalone statement). */
 function loopLine(model: Model, el: ElementRecord, indent: number): string {
-  const line = renderWithBody(model, el, indent, [...successionPrefix(el), ...loopClause(el)].join(' '));
+  const line = renderWithBody(model, el, indent, [...successionPrefix(model, el), ...loopClause(el)].join(' '));
   // `loop { … } until c;` — the `until` after the body (the mapper keeps it on the loop as `attrs.until`).
   if (typeof el.attrs.until === 'string' && el.attrs.until !== '') return `${line.replace(/;$/, '')} until ${el.attrs.until};`;
   return line;
@@ -1115,7 +1118,7 @@ function loopLine(model: Model, el: ElementRecord, indent: number): string {
 function ifLine(model: Model, el: ElementRecord, indent: number): string {
   const pad = INDENT.repeat(indent);
   const cond = typeof el.attrs.condition === 'string' ? el.attrs.condition : '';
-  const head = [...successionPrefix(el), 'if', cond].join(' ');
+  const head = [...successionPrefix(model, el), 'if', cond].join(' ');
 
   const thenTarget = el.attrs.thenTarget;
   const elseTarget = el.attrs.elseTarget;
@@ -1562,6 +1565,24 @@ function allocateLine(model: Model, el: ElementRecord, indent: number): string {
   return renderWithBody(model, el, indent, `${named}allocate ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
+/** An end bound to the action's inherited `start` / `done` (`attrs.actionEnd`, §7.17.2) is written as that word. */
+function endWord(model: Model, el: ElementRecord, side: 'source' | 'target'): string {
+  const e = model.get((el[side] ?? [])[0] ?? '');
+  return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
+}
+
+/** Is the source of this `then x;` / `if c then x;` still the nearest action written before it (§7.17.4)? */
+function leadsFromNearest(model: Model, el: ElementRecord): boolean {
+  if (el.attrs.thenShort !== true || el.ownerId === null) return false;
+  const siblings = model.children(el.ownerId);
+  for (let i = siblings.findIndex((c) => c.id === el.id) - 1; i >= 0; i--) {
+    const c = siblings[i];
+    if (typeof c.attrs.actionEnd === 'string') continue;
+    if (c.eClass.endsWith('Node') || (c.eClass.endsWith('ActionUsage') && c.attrs.stateSubaction === undefined)) return c.id === el.source?.[0];
+  }
+  return false;
+}
+
 function successionLine(model: Model, el: ElementRecord, indent: number): string {
   const pad = INDENT.repeat(indent);
   // The succession a `then` prefix stands for (`then action b;`) is written by that prefix on its target.
@@ -1573,11 +1594,8 @@ function successionLine(model: Model, el: ElementRecord, indent: number): string
     const g = typeof el.attrs.guard === 'string' && el.attrs.guard ? el.attrs.guard : undefined;
     return `${pad}${g !== undefined ? `if ${g} ` : ''}then ${endpoint(model, el, 'target')};`;
   }
-  // An end bound to the action's inherited `start` / `done` (`attrs.actionEnd`, §7.17.2) is written as that word.
-  const word = (side: 'source' | 'target'): string => {
-    const e = model.get((el[side] ?? [])[0] ?? '');
-    return typeof e?.attrs.actionEnd === 'string' ? e.attrs.actionEnd : endpoint(model, el, side);
-  };
+  const word = (side: 'source' | 'target'): string => endWord(model, el, side);
+  if (leadsFromNearest(model, el)) return renderWithBody(model, el, indent, `then ${word('target')}`);
   const named = el.declaredName !== undefined ? `${[quoteName(el.declaredName), ...specializationFragments(model, el)].join(' ')} ` : '';
   return renderWithBody(model, el, indent, `succession ${named}first ${word('source')} then ${word('target')}`);
 }
@@ -1710,11 +1728,12 @@ function effectClauseText(effect: string): string {
 }
 
 function transitionLine(model: Model, el: ElementRecord, pad: string): string {
+  if (leadsFromNearest(model, el)) return `${pad}if ${String(el.attrs.guard)} then ${endWord(model, el, 'target')};`;
   const parts = ['transition'];
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
   // `transition t2 :>> t1 first …`: a transition that redefines an inherited one (the Redefinition child).
   parts.push(...specializationFragments(model, el));
-  parts.push('first', endpoint(model, el, 'source'));
+  parts.push('first', endWord(model, el, 'source'));
   if (typeof el.attrs.trigger === 'string' && el.attrs.trigger) {
     // `accept sig : Signal` (§7.17.8): the trigger is the payload type, `sig` the payload name.
     if (typeof el.attrs.payloadName === 'string' && el.attrs.payloadName) parts.push('accept', `${quoteName(el.attrs.payloadName)} : ${el.attrs.trigger}`);
@@ -1731,7 +1750,7 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   }
   // A nameless `done` control node is what `then done;` binds to (SysML v2 §7.18.3).
   const tgt = model.get((el.target ?? [])[0] ?? '');
-  parts.push('then', tgt?.eClass === 'DoneNode' && tgt.declaredName === undefined ? 'done' : endpoint(model, el, 'target'));
+  parts.push('then', tgt?.eClass === 'DoneNode' && tgt.declaredName === undefined ? 'done' : endWord(model, el, 'target'));
   return `${pad}${parts.join(' ')};`;
 }
 
@@ -1747,7 +1766,7 @@ function controlNodeLine(model: Model, el: ElementRecord, indent: number): strin
     DoneNode: 'done',
   };
   const word = kw[el.eClass] ?? el.eClass;
-  return renderWithBody(model, el, indent, `${word}${el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : ''}`);
+  return renderWithBody(model, el, indent, [...successionPrefix(model, el), word, ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])].join(' '));
 }
 
 /* ─────────────────────────── reference paths ──────────────────────────── */

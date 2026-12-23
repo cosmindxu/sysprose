@@ -133,7 +133,7 @@ const CODES = [
     code: 'mapper/notation-not-read',
     source: 'mapper',
     severity: 'error',
-    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`), a control node declared after `then` (`then merge m;`), a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
+    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, a connection end with a user-defined keyword (`end #m x : B;`), every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
     hint: 'Write {found} in the form the message gives. No check has read it.',
   },
   {
@@ -181,11 +181,18 @@ const CODES = [
     hint: 'Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.',
   },
   {
+    code: 'mapper/then-itself',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A bare `then x;` in an action is written straight after the declaration of `x`, with no other action between them: its source is the nearest action before it (SysML v2 §7.17.4), which is `x` itself.',
+    hint: 'Name the step that comes first: `first a then b;`.',
+  },
+  {
     code: 'mapper/then-source',
     source: 'mapper',
     severity: 'info',
-    when: 'A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It is read as leading from the end of that succession; SysML v2 §7.17.4 takes the nearest action before it in the text. Reported once a file.',
-    hint: 'Write the source: `first a then b;` in place of `then b;`, which every tool reads the same way.',
+    when: 'A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It leads from the nearest action written before it (SysML v2 §7.17.4). Versions of this tool before 2026-12-23 read it from the end of that succession, so the order such a file gives has changed: said at each place.',
+    hint: 'Write the source: `first a then b;` in place of `then b;`, which every tool, and every version of this one, reads the same way.',
   },
   {
     code: 'mapper/comment-not-kept',
@@ -281,8 +288,8 @@ const CODES = [
     code: 'parse/dangling-then',
     source: 'mapper',
     severity: 'error',
-    when: 'A bare `then X;` appears with no preceding succession in the same scope to chain from, and not straight after an entry action (`entry; then off;` is the succession from the entry action to the initial state, SysML v2 §7.18.2, and is not reported).',
-    hint: 'A bare `then X;` continues the previous succession. Start the chain with `first A then B;`, or write this one in full.',
+    when: 'A bare `then X;` appears in an action with no action or `first x;` written above it (SysML v2 §7.17.4), or elsewhere with no preceding succession in the same scope to chain from, and not straight after an entry action (`entry; then off;` is the succession from the entry action to the initial state, SysML v2 §7.18.2, and is not reported).',
+    hint: 'A bare `then X;` leads from the action written before it. Write both ends: `first A then B;`.',
   },
 
   {
