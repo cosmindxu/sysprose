@@ -210,6 +210,13 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** An end of an allocation, connection, binding or flow names a feature through a usage with `::` (`allocate fn::supply to s::t;`). It is read as the feature chain `fn.supply`, which is what SysML v2 §7.6.6 writes. Reported once a file.
 - **Hint given:** Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.
 
+### `mapper/then-source`
+
+- **Severity:** info
+- **Source:** mapper
+- **Fires when:** A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It is read as leading from the end of that succession; SysML v2 §7.17.4 takes the nearest action before it in the text. Reported once a file.
+- **Hint given:** Write the source: `first a then b;` in place of `then b;`, which every tool reads the same way.
+
 ### `mapper/comment-not-kept`
 
 - **Severity:** info
@@ -1594,4 +1601,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*214 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*215 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

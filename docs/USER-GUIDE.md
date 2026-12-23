@@ -220,8 +220,10 @@ part def FlightController { in port powerIn : PowerPort; }
 connection powerToComputer connect battery.powerOut to flightComputer.powerIn;
 ```
 
-**Behaviour: actions.** `first … then …` chains successions; a bare `then X;`
-continues the chain from the previous step. `then X;` *references* a step, it
+**Behaviour: actions.** write both ends, `first a then b;`. A bare `then X;` is
+read here as continuing from where the succession before it ends, where SysML v2 §7.17.4
+takes the nearest action written before it; `mapper/then-source` says so where the two
+differ. `then X;` *references* a step, it
 does not declare one — every name in the chain needs its own `action X;` line.
 
 ```sysml
@@ -230,7 +232,7 @@ action def FlyMission {
     action transitToArea;
     action surveilTarget;
     first takeoff then transitToArea;
-    then surveilTarget;
+    first transitToArea then surveilTarget;
 }
 ```
 

@@ -989,8 +989,8 @@ describe('the checks that run in a worker', () => {
       text: string;
       move: (m: Model, by: (n: string) => ElementId) => void;
       /** The verdict before the move, and after it: on the page, from the worker and from a terminal over the saved text. */
-      was: 'holds' | 'issues';
-      is: { verdict: 'holds' | 'issues'; tally: string; exit: number };
+      was: 'holds' | 'issues' | 'undecided';
+      is: { verdict: 'holds' | 'issues' | 'undecided'; tally: string; exit: number };
     }> = [
       {
         // d7: the machine opens in Idle; Work, which has no `initial`, enters its first state.
@@ -1023,15 +1023,16 @@ describe('the checks that run in a worker', () => {
         is: { verdict: 'holds', tally: '1 pass, 0 fail', exit: 0 },
       },
       {
-        // The S2 review: toA, dragged out and back, is now the second transition out of `start`.
+        // The S2 review: toA, dragged out and back, is now the second transition out of `start`. Two starts are named, so
+        // neither is guessed: by the first of them the verdict was `holds` before the move and a failure after it.
         what: 'the first of two transitions out of initial dragged out and back in',
         text: machine('B', ['initial start;', 'transition toA first start then A;', 'transition toB first start then B;', 'state A;', 'state B;']),
         move: (m, by) => {
           m.reparent(by('toA'), by('Machine'));
           m.reparent(by('toA'), by('M'));
         },
-        was: 'holds',
-        is: { verdict: 'issues', tally: '0 pass, 1 fail', exit: 1 },
+        was: 'undecided',
+        is: { verdict: 'undecided', tally: '0 pass, 0 fail', exit: 2 },
       },
     ];
     const host = new CheckHost(mergeLibrary);

@@ -103,9 +103,9 @@ package UAVSurveillanceSystem {
         action returnToBase;
         action land;
         first takeoff then transitToArea;
-        then surveilTarget;
-        then returnToBase;
-        then land;
+        first transitToArea then surveilTarget;
+        first surveilTarget then returnToBase;
+        first returnToBase then land;
     }
 
     state def FlightModes {

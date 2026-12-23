@@ -174,6 +174,13 @@ const CODES = [
     hint: 'Write `.` after a usage: `fn.supply`. `::` stays for packages and definitions.',
   },
   {
+    code: 'mapper/then-source',
+    source: 'mapper',
+    severity: 'info',
+    when: 'A bare `then x;` in an action follows a succession that ends somewhere other than the action written last before it (`first a then b; action y; then x;`, or `first z then f; then a; then b;` over a `fork f;`). It is read as leading from the end of that succession; SysML v2 §7.17.4 takes the nearest action before it in the text. Reported once a file.',
+    hint: 'Write the source: `first a then b;` in place of `then b;`, which every tool reads the same way.',
+  },
+  {
     code: 'mapper/comment-not-kept',
     source: 'mapper',
     severity: 'info',

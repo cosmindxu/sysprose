@@ -214,9 +214,13 @@ def regions():
     text='package G { item def E1; item def F1; state def M parallel { '+reg('ra',0)+' '+reg('rb',1)+' } }'
     pool=R[0][0]+R[1][0]; holds=lambda s,v:v in(s[0],s[2]); st=random.getstate(); A=props_for(*graph(True),None,pool,holds,extra=('recovery',)); random.setstate(st); B=props_for(*graph(False),None,pool,holds,extra=('recovery',))
     return {'text':text,'props':[x for x,y in zip(A,B) if x==y]}
+def spelled(cases):
+    """A start is written `entry; then a;` or `first start then a;` (SysML v2 §7.18.2), a composite's too."""
+    for c in cases: c['text']=''.join(p if i==0 else random.choice(['entry; then','first start then'])+p for i,p in enumerate(c['text'].split('entry; then')))
+    return cases
 KIND=sys.argv[3] if len(sys.argv)>3 else ''; ATOMS=KIND=='atoms'
 if KIND in('guarded','atoms','parallel','timed','regions'):
-    json.dump([{'parallel':parallel,'timed':timed,'regions':regions}.get(KIND,guarded)() for _ in range(N)],sys.stdout); sys.exit()
+    json.dump(spelled([{'parallel':parallel,'timed':timed,'regions':regions}.get(KIND,guarded)() for _ in range(N)]),sys.stdout); sys.exit()
 out=[]
 for k in range(N):
     n=random.randint(3,5); names=['a','b','c','d','e'][:n]; comp=random.choice([None,None]+names[1:]); subs=['x','y'] if comp else []
@@ -273,4 +277,4 @@ for k in range(N):
         spec=f'pattern={pat}, scope={scope}, p=state {at["P"]}'+(f', s=state {at["S"]}' if pat in('response','precedence') else '')+(f', q=state {at["Q"]}' if scope in('after','between','after-until') else '')+(f', r=state {at["R"]}' if scope in('before','between','after-until') else '')+(f', n={bn}' if pat=='bounded-existence' else '')
         props.append({'spec':spec,'pattern':pat,'scope':scope,'truth':truth,'opens':exists('a',succ,lab,opened),'pEver':any('P' in lab[s] for s in reach)})
     out.append({'text':text,'props':props})
-json.dump(out,sys.stdout)
+json.dump(spelled(out),sys.stdout)

@@ -130,6 +130,7 @@ import {
   type UndeterminedGuard,
   entryControlEdges,
   initialSubstate,
+  startEdges,
 } from './config';
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, firesApplied, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
@@ -1145,6 +1146,12 @@ export function edgeCensus(model: Model, machineId: ElementId): EdgeCensus {
         `it leads ${outsideStatesSentence(model, machineId, el)}, so no chain of this machine’s ` +
           'states holds its target, the step has no least common ancestor to exit to, and the walk ' +
           'refuses this machine by name rather than walking a step whose meaning is not defined here',
+      );
+    } else if (relation.has(el.id) && sourceKind === 'InitialNode' && (startEdges(model, model.get(from!)!).length > 1 || el.attrs.guard !== undefined)) {
+      row(
+        'unaccounted',
+        `it leaves the start of ${nameOf(model.get(from!)?.ownerId ?? undefined)} for ${nameOf(to)}, and it is guarded or one of several, so the text does not say ` +
+          'where that state opens (SysML v2 §7.18.2); the walk does not guess a start, so the machine is not walked',
       );
     } else if (relation.has(el.id) && sourceKind === 'InitialNode') {
       row(
@@ -3968,7 +3975,7 @@ function unstatedStart(model: Model, machine: ElementRecord, region: ReturnType<
   if (direct.length < 2) return undefined;
   const owners = [region.root, ...(region.bases ?? [])];
   if (owners.some((o) => entryControlEdges(model, o).length > 0)) return undefined;
-  if (region.descendants.some((e) => e.eClass === 'InitialNode')) return undefined;
+  if (region.descendants.some((e) => e.eClass === 'InitialNode' && (e.ownerId === region.root || (e.ownerId !== null && region.bases.includes(e.ownerId))))) return undefined;
   const ids = new Set(direct.map((d) => d.id));
   if (!region.descendants.some((e) => e.eClass === 'TransitionUsage' && e.source?.[0] !== undefined && ids.has(e.source[0]))) {
     return undefined;
