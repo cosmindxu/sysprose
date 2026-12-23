@@ -3229,7 +3229,7 @@ export function livelockWithheldFinding(
 
 /** The event-completeness reading of one machine ({@link eventCompletenessOf}). */
 export interface EventCompleteness {
-  /** The events of the machine's alphabet. */
+  /** The events of the machine's alphabet, but for the signals of its change triggers (`accept when c`). */
   readonly alphabet: readonly string[];
   /** Reachable states read: not inside a region of a parallel state (an event a sibling region takes is not this state's). */
   readonly statesRead: number;
@@ -3267,7 +3267,9 @@ function eventCompletenessOf(
   transitions: readonly ElementRecord[],
   states: readonly ElementRecord[],
 ): EventCompleteness | null {
-  const alphabet = walk.bounds.alphabet;
+  // The signal of a change trigger is sent to the state that waits for it, and to no other: no state ignores it.
+  const changes = new Set(transitions.filter((t) => t.attrs.changeTrigger === true).map(triggerLabelOf));
+  const alphabet = walk.bounds.alphabet.filter((e) => !changes.has(e));
   if (alphabet.length === 0) return null;
   const accepted = new Map<ElementId, Set<string>>();
   for (const t of transitions) {

@@ -1044,6 +1044,8 @@ export function isCompletion(tr: ElementRecord): boolean {
 /**
  * The label a SysML v2 §7.18.3 time trigger (`accept after 5`, `accept after 5[min]`) is offered under:
  * `after 5`, `after 5[min]` — the text as written, so two different delays or units are two different events.
+ * `accept at t` is offered as `at t` the same way; the clock reaches `t` once, or has passed it already and the transition is
+ * never taken, so nothing that needs it to fire is claimed ({@link dwellTicks} is `undefined` for it).
  * `undefined` for a transition that carries none. The walk has no clock, so it offers this label as a named
  * event at any time (a clock-free over-approximation, see the `time` field of the semantic profile); the
  * interpreter runs such a machine on an abstract discrete clock where the duration is a literal positive integer
@@ -1051,7 +1053,7 @@ export function isCompletion(tr: ElementRecord): boolean {
  */
 export function timeTriggerLabel(tr: ElementRecord): string | undefined {
   const t = tr.attrs.timeTrigger;
-  return typeof t === 'string' && t.trim() !== '' ? `after ${t.trim()}` : undefined;
+  return typeof t === 'string' && t.trim() !== '' ? `${tr.attrs.timeTriggerAt === true ? 'at' : 'after'} ${t.trim()}` : undefined;
 }
 
 /**
@@ -1060,8 +1062,8 @@ export function timeTriggerLabel(tr: ElementRecord): string | undefined {
  * readers of a dwell can never disagree on what one looks like.
  */
 const AFTER_LABEL = /^after\s*\(\s*([0-9]+(?:\.[0-9]+)?)\s*\)$/;
-/** A time-trigger label, `after 5` or `after 5[min]` ({@link timeTriggerLabel}). */
-const TIME_TRIGGER_LABEL = /^after\s+[^\s(].*$/;
+/** A time-trigger label, `after 5`, `after 5[min]` or `at t` ({@link timeTriggerLabel}). */
+const TIME_TRIGGER_LABEL = /^(?:after\s+[^\s(]|at\s+\S)/;
 
 /** The dwell time of an `after(n)` timed transition, or `undefined`. */
 export function afterDuration(tr: ElementRecord): number | undefined {
@@ -1112,6 +1114,7 @@ function machineRootOf(model: Model, el: ElementRecord): ElementId {
 function dwellText(model: Model, tr: ElementRecord): { text?: string; why?: string } {
   const raw = tr.attrs.timeTrigger;
   if (typeof raw !== 'string' || raw.trim() === '') return {};
+  if (tr.attrs.timeTriggerAt === true) return { why: '`accept at` names an instant of a clock, and this reading counts only from the entry of a state' };
   const t = raw.trim();
   const named = /^([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\]]*\])?$/.exec(t);
   if (named === null) return { text: t };
@@ -1702,6 +1705,28 @@ const ACTION_KINDS = new Set([
 ]);
 
 /**
+ * Why a change trigger of the machine (`accept when c`, SysML v2 §7.17.8) is not run, or `undefined`. It is read as an event that
+ * arrives only where `c` holds, which is right while nothing can change `c` during the wait: the signal is sent once, when `c`
+ * becomes true, and stays sent if `c` turns false again. In a state with states of its own, or beside another region, something
+ * can.
+ */
+function changeTriggerUnread(model: Model, machine: ElementRecord, descendants: readonly ElementRecord[]): string | undefined {
+  for (const t of descendants) {
+    if (t.eClass !== 'TransitionUsage' || t.attrs.changeTrigger !== true) continue;
+    const from = t.source?.[0];
+    if (from === undefined) continue;
+    const at = `\`${model.qualifiedName(t.id) || t.id}\` waits for a change (\`accept ${String(t.attrs.trigger)}\`)`;
+    const why = 'the condition may turn true and false again during the wait, and the signal is sent all the same (SysML v2 §7.17.8), which this reading would miss';
+    if (directStates(model, from).length > 0) return `${at} in a state with states of its own: ${why}`;
+    for (let up: ElementId | null | undefined = from; up != null; up = model.get(up)?.ownerId) {
+      if (isParallelState(model, up)) return `${at} beside another region: ${why}`;
+      if (up === machine.id) break;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Three shapes the interpreter and the explorer would read as a different machine, refused before either starts:
  *
  * - a nested state usage typed by, or subsetting, a state that owns transitions, effectful actions or states: it inherits them (§7.6: a usage
@@ -1775,6 +1800,8 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
       return `the ${sub} action ${name(el)} orders its members with successions, and this reading applies them in declaration order (SysML v2 §7.17.2)`;
     }
   }
+  const change = changeTriggerUnread(model, machine, descendants);
+  if (change !== undefined) return change;
   // Triggers: one event per item type and per receiving port. Two accepts of one item through different ports are two
   // events (§7.17.8: an accept receives through its receiver), and an item of a subtype is also accepted by a trigger
   // on its supertype (§7.17.8: the payload declaration "identifies the type of values accepted"); this reading keys

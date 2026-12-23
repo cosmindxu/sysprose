@@ -3661,34 +3661,84 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
         "name": "AcceptClause"
       },
       "definition": {
-        "$type": "Group",
+        "$type": "Alternatives",
         "elements": [
           {
-            "$type": "Keyword",
-            "value": "accept"
-          },
-          {
-            "$type": "Assignment",
-            "feature": "payload",
-            "operator": "=",
-            "terminal": {
-              "$type": "RuleCall",
-              "rule": {
-                "$ref": "#/rules@84"
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Keyword",
+                "value": "accept"
               },
-              "arguments": []
-            }
+              {
+                "$type": "Alternatives",
+                "elements": [
+                  {
+                    "$type": "Assignment",
+                    "feature": "isChange",
+                    "operator": "?=",
+                    "terminal": {
+                      "$type": "Keyword",
+                      "value": "when"
+                    }
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "isInstant",
+                    "operator": "?=",
+                    "terminal": {
+                      "$type": "Keyword",
+                      "value": "at"
+                    }
+                  }
+                ]
+              },
+              {
+                "$type": "Assignment",
+                "feature": "change",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@65"
+                  },
+                  "arguments": []
+                }
+              },
+              {
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Keyword",
+                    "value": "via"
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "via",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "RuleCall",
+                      "rule": {
+                        "$ref": "#/rules@84"
+                      },
+                      "arguments": []
+                    }
+                  }
+                ],
+                "cardinality": "?"
+              }
+            ]
           },
           {
             "$type": "Group",
             "elements": [
               {
                 "$type": "Keyword",
-                "value": ":"
+                "value": "accept"
               },
               {
                 "$type": "Assignment",
-                "feature": "payloadType",
+                "feature": "payload",
                 "operator": "=",
                 "terminal": {
                   "$type": "RuleCall",
@@ -3697,44 +3747,65 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                   },
                   "arguments": []
                 }
-              }
-            ],
-            "cardinality": "?"
-          },
-          {
-            "$type": "Group",
-            "elements": [
+              },
               {
-                "$type": "Keyword",
-                "value": "via"
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Keyword",
+                    "value": ":"
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "payloadType",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "RuleCall",
+                      "rule": {
+                        "$ref": "#/rules@84"
+                      },
+                      "arguments": []
+                    }
+                  }
+                ],
+                "cardinality": "?"
+              },
+              {
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Keyword",
+                    "value": "via"
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "via",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "RuleCall",
+                      "rule": {
+                        "$ref": "#/rules@84"
+                      },
+                      "arguments": []
+                    }
+                  }
+                ],
+                "cardinality": "?"
               },
               {
                 "$type": "Assignment",
-                "feature": "via",
+                "feature": "delay",
                 "operator": "=",
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@84"
+                    "$ref": "#/rules@30"
                   },
                   "arguments": []
-                }
+                },
+                "cardinality": "?"
               }
-            ],
-            "cardinality": "?"
-          },
-          {
-            "$type": "Assignment",
-            "feature": "delay",
-            "operator": "=",
-            "terminal": {
-              "$type": "RuleCall",
-              "rule": {
-                "$ref": "#/rules@30"
-              },
-              "arguments": []
-            },
-            "cardinality": "?"
+            ]
           }
         ]
       },
@@ -4768,87 +4839,159 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
                     "$type": "Alternatives",
                     "elements": [
                       {
-                        "$type": "Keyword",
-                        "value": "action"
-                      },
-                      {
-                        "$type": "Keyword",
-                        "value": "state"
+                        "$type": "Group",
+                        "elements": [
+                          {
+                            "$type": "Alternatives",
+                            "elements": [
+                              {
+                                "$type": "Assignment",
+                                "feature": "isChange",
+                                "operator": "?=",
+                                "terminal": {
+                                  "$type": "Keyword",
+                                  "value": "when"
+                                }
+                              },
+                              {
+                                "$type": "Assignment",
+                                "feature": "isInstant",
+                                "operator": "?=",
+                                "terminal": {
+                                  "$type": "Keyword",
+                                  "value": "at"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "$type": "Assignment",
+                            "feature": "change",
+                            "operator": "=",
+                            "terminal": {
+                              "$type": "RuleCall",
+                              "rule": {
+                                "$ref": "#/rules@65"
+                              },
+                              "arguments": []
+                            }
+                          },
+                          {
+                            "$type": "Group",
+                            "elements": [
+                              {
+                                "$type": "Keyword",
+                                "value": "via"
+                              },
+                              {
+                                "$type": "Assignment",
+                                "feature": "via",
+                                "operator": "=",
+                                "terminal": {
+                                  "$type": "RuleCall",
+                                  "rule": {
+                                    "$ref": "#/rules@84"
+                                  },
+                                  "arguments": []
+                                }
+                              }
+                            ],
+                            "cardinality": "?"
+                          }
+                        ]
                       },
                       {
                         "$type": "Group",
                         "elements": [
                           {
-                            "$type": "Keyword",
-                            "value": "use"
+                            "$type": "Alternatives",
+                            "elements": [
+                              {
+                                "$type": "Keyword",
+                                "value": "action"
+                              },
+                              {
+                                "$type": "Keyword",
+                                "value": "state"
+                              },
+                              {
+                                "$type": "Group",
+                                "elements": [
+                                  {
+                                    "$type": "Keyword",
+                                    "value": "use"
+                                  },
+                                  {
+                                    "$type": "Keyword",
+                                    "value": "case"
+                                  }
+                                ]
+                              }
+                            ],
+                            "cardinality": "?"
                           },
                           {
-                            "$type": "Keyword",
-                            "value": "case"
+                            "$type": "Group",
+                            "elements": [
+                              {
+                                "$type": "Keyword",
+                                "value": "<"
+                              },
+                              {
+                                "$type": "Assignment",
+                                "feature": "shortName",
+                                "operator": "=",
+                                "terminal": {
+                                  "$type": "RuleCall",
+                                  "rule": {
+                                    "$ref": "#/rules@90"
+                                  },
+                                  "arguments": []
+                                }
+                              },
+                              {
+                                "$type": "Keyword",
+                                "value": ">"
+                              }
+                            ],
+                            "cardinality": "?"
+                          },
+                          {
+                            "$type": "Assignment",
+                            "feature": "name",
+                            "operator": "=",
+                            "terminal": {
+                              "$type": "RuleCall",
+                              "rule": {
+                                "$ref": "#/rules@90"
+                              },
+                              "arguments": []
+                            },
+                            "cardinality": "?"
+                          },
+                          {
+                            "$type": "RuleCall",
+                            "rule": {
+                              "$ref": "#/rules@38"
+                            },
+                            "arguments": []
+                          },
+                          {
+                            "$type": "Assignment",
+                            "feature": "delay",
+                            "operator": "=",
+                            "terminal": {
+                              "$type": "RuleCall",
+                              "rule": {
+                                "$ref": "#/rules@30"
+                              },
+                              "arguments": []
+                            },
+                            "cardinality": "?"
                           }
                         ]
                       }
-                    ],
-                    "cardinality": "?"
-                  },
-                  {
-                    "$type": "Group",
-                    "elements": [
-                      {
-                        "$type": "Keyword",
-                        "value": "<"
-                      },
-                      {
-                        "$type": "Assignment",
-                        "feature": "shortName",
-                        "operator": "=",
-                        "terminal": {
-                          "$type": "RuleCall",
-                          "rule": {
-                            "$ref": "#/rules@90"
-                          },
-                          "arguments": []
-                        }
-                      },
-                      {
-                        "$type": "Keyword",
-                        "value": ">"
-                      }
-                    ],
-                    "cardinality": "?"
-                  },
-                  {
-                    "$type": "Assignment",
-                    "feature": "name",
-                    "operator": "=",
-                    "terminal": {
-                      "$type": "RuleCall",
-                      "rule": {
-                        "$ref": "#/rules@90"
-                      },
-                      "arguments": []
-                    },
-                    "cardinality": "?"
-                  },
-                  {
-                    "$type": "RuleCall",
-                    "rule": {
-                      "$ref": "#/rules@38"
-                    },
-                    "arguments": []
-                  },
-                  {
-                    "$type": "Assignment",
-                    "feature": "delay",
-                    "operator": "=",
-                    "terminal": {
-                      "$type": "RuleCall",
-                      "rule": {
-                        "$ref": "#/rules@30"
-                      },
-                      "arguments": []
-                    },
-                    "cardinality": "?"
+                    ]
                   },
                   {
                     "$type": "Group",
@@ -11937,6 +12080,14 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
           {
             "$type": "Keyword",
             "value": "parallel"
+          },
+          {
+            "$type": "Keyword",
+            "value": "when"
+          },
+          {
+            "$type": "Keyword",
+            "value": "at"
           }
         ]
       },
@@ -12093,6 +12244,14 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
           {
             "$type": "Keyword",
             "value": "parallel"
+          },
+          {
+            "$type": "Keyword",
+            "value": "when"
+          },
+          {
+            "$type": "Keyword",
+            "value": "at"
           }
         ]
       },
@@ -12178,6 +12337,14 @@ export const SysMLGrammar = (): Grammar => loadedSysMLGrammar ?? (loadedSysMLGra
           {
             "$type": "Keyword",
             "value": "parallel"
+          },
+          {
+            "$type": "Keyword",
+            "value": "when"
+          },
+          {
+            "$type": "Keyword",
+            "value": "at"
           }
         ]
       },

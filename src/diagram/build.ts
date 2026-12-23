@@ -426,7 +426,8 @@ function transitionLabel(el: ElementRecord): string | undefined {
   const effect = el.attrs.effect;
   const parts: string[] = [];
   if (typeof trigger === 'string' && trigger) parts.push(trigger);
-  if (typeof guard === 'string' && guard) parts.push(`[${guard}]`);
+  else if (typeof el.attrs.timeTrigger === 'string' && el.attrs.timeTrigger) parts.push(`${el.attrs.timeTriggerAt === true ? 'at' : 'after'} ${el.attrs.timeTrigger}`);
+  if (typeof guard === 'string' && guard && el.attrs.changeTrigger !== true) parts.push(`[${guard}]`);
   let label = parts.join(' ');
   if (typeof effect === 'string' && effect) label = label ? `${label} / ${effect}` : `/ ${effect}`;
   return label || undefined;

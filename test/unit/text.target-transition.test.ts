@@ -107,11 +107,11 @@ describe('target transition refusals', () => {
   it('a delay after a payload name, or a guard/delay outside a state, is refused', async () => {
     const a = await load(wrap('    state off;\n    accept TurnOn 5[min] then on;\n    state on;'));
     expect(codes(a.report)).toContain('mapper/state-form-unread');
-    // `accept at …` / `accept when …`: the unread trigger kind (not the generic "part this tool does not read"), with
+    // A change trigger with a guard or a port beside it is not read (text.change-trigger.test.ts), with
     // the shorthand transition and its `then on;` refused with it — no succession invented, and no parse error.
-    for (const acc of ['accept at 10[s]', 'accept when flag']) {
+    for (const acc of ['accept when flag if flag', 'accept at 10[s] via p']) {
       const l = await load(wrap(`    state off;\n    ${acc} then on;\n    state on;`));
-      expect(codes(l.report)).toContain('mapper/accept-trigger-kind-unread');
+      expect(codes(l.report)).toContain('mapper/state-form-unread');
       expect(codes(l.report).filter((c: string) => c.startsWith('parse/'))).toEqual([]);
       expect(transitions(l.model)).toEqual([]);
       expect(l.model.all().filter((e: any) => e.attrs.targetRef === 'on')).toEqual([]);

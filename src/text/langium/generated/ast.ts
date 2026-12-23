@@ -78,6 +78,7 @@ export type SysMLKeywordNames =
     | "assoc"
     | "association"
     | "assume"
+    | "at"
     | "attribute"
     | "behavior"
     | "bind"
@@ -229,6 +230,7 @@ export type SysMLKeywordNames =
     | "via"
     | "view"
     | "viewpoint"
+    | "when"
     | "while"
     | "xor"
     | "{"
@@ -289,10 +291,10 @@ export function isInitialRef(item: unknown): item is InitialRef {
     return item === 'initial';
 }
 
-export type KeywordName = 'accept' | 'action' | 'association' | 'behavior' | 'classifier' | 'connector' | 'do' | 'done' | 'end' | 'entry' | 'event' | 'exit' | 'feature' | 'flow' | 'frame' | 'function' | 'individual' | 'interaction' | 'item' | 'member' | 'metaclass' | 'metadata' | 'multiplicity' | 'occurrence' | 'parallel' | 'part' | 'port' | 'predicate' | 'send' | 'snapshot' | 'state' | 'step' | 'succession' | 'transition' | 'type';
+export type KeywordName = 'accept' | 'action' | 'association' | 'at' | 'behavior' | 'classifier' | 'connector' | 'do' | 'done' | 'end' | 'entry' | 'event' | 'exit' | 'feature' | 'flow' | 'frame' | 'function' | 'individual' | 'interaction' | 'item' | 'member' | 'metaclass' | 'metadata' | 'multiplicity' | 'occurrence' | 'parallel' | 'part' | 'port' | 'predicate' | 'send' | 'snapshot' | 'state' | 'step' | 'succession' | 'transition' | 'type' | 'when';
 
 export function isKeywordName(item: unknown): item is KeywordName {
-    return item === 'type' || item === 'classifier' || item === 'behavior' || item === 'interaction' || item === 'function' || item === 'predicate' || item === 'metaclass' || item === 'feature' || item === 'step' || item === 'multiplicity' || item === 'connector' || item === 'association' || item === 'member' || item === 'part' || item === 'item' || item === 'port' || item === 'flow' || item === 'action' || item === 'state' || item === 'metadata' || item === 'occurrence' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'done' || item === 'parallel';
+    return item === 'type' || item === 'classifier' || item === 'behavior' || item === 'interaction' || item === 'function' || item === 'predicate' || item === 'metaclass' || item === 'feature' || item === 'step' || item === 'multiplicity' || item === 'connector' || item === 'association' || item === 'member' || item === 'part' || item === 'item' || item === 'port' || item === 'flow' || item === 'action' || item === 'state' || item === 'metadata' || item === 'occurrence' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'done' || item === 'parallel' || item === 'when' || item === 'at';
 }
 
 export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | ElseThen | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
@@ -315,10 +317,10 @@ export function isName(item: unknown): item is Name {
     return isSoftKeyword(item) || (typeof item === 'string' && (/[_a-zA-Z][\w]*/.test(item) || /'(\\.|[^'\\])*'/.test(item)));
 }
 
-export type NonKeywordName = 'accept' | 'do' | 'end' | 'entry' | 'event' | 'exit' | 'frame' | 'individual' | 'member' | 'parallel' | 'send' | 'snapshot' | 'succession' | 'transition';
+export type NonKeywordName = 'accept' | 'at' | 'do' | 'end' | 'entry' | 'event' | 'exit' | 'frame' | 'individual' | 'member' | 'parallel' | 'send' | 'snapshot' | 'succession' | 'transition' | 'when';
 
 export function isNonKeywordName(item: unknown): item is NonKeywordName {
-    return item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'member' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'parallel';
+    return item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'member' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'parallel' || item === 'when' || item === 'at';
 }
 
 export type PlainRefName = NonKeywordName | string;
@@ -345,10 +347,10 @@ export function isRefName(item: unknown): item is RefName {
     return isKeywordName(item) || (typeof item === 'string' && (/[_a-zA-Z][\w]*/.test(item) || /'(\\.|[^'\\])*'/.test(item)));
 }
 
-export type SoftKeyword = 'about' | 'derive' | 'done' | 'filter' | 'locale' | 'multiplicity' | 'parallel' | 'var';
+export type SoftKeyword = 'about' | 'at' | 'derive' | 'done' | 'filter' | 'locale' | 'multiplicity' | 'parallel' | 'var' | 'when';
 
 export function isSoftKeyword(item: unknown): item is SoftKeyword {
-    return item === 'var' || item === 'multiplicity' || item === 'about' || item === 'locale' || item === 'filter' || item === 'done' || item === 'derive' || item === 'parallel';
+    return item === 'var' || item === 'multiplicity' || item === 'about' || item === 'locale' || item === 'filter' || item === 'done' || item === 'derive' || item === 'parallel' || item === 'when' || item === 'at';
 }
 
 export type SpecOp = string;
@@ -386,8 +388,11 @@ export function isVisibility(item: unknown): item is Visibility {
 export interface AcceptClause extends langium.AstNode {
     readonly $container: Transition;
     readonly $type: 'AcceptClause';
+    change?: Expression;
     delay?: Expression;
-    payload: QualifiedName;
+    isChange: boolean;
+    isInstant: boolean;
+    payload?: QualifiedName;
     payloadType?: QualifiedName;
     via?: QualifiedName;
 }
@@ -467,6 +472,7 @@ export interface BehaviorStmt extends langium.AstNode {
     assignValue?: Expression;
     body?: Body;
     chain: Array<RefName>;
+    change?: Expression;
     delay?: Expression;
     effect?: QualifiedName;
     effectType?: QualifiedName;
@@ -474,7 +480,9 @@ export interface BehaviorStmt extends langium.AstNode {
     guard?: Expression;
     isAbstract: boolean;
     isAction: boolean;
+    isChange: boolean;
     isEffectAction: boolean;
+    isInstant: boolean;
     isParallel: boolean;
     isSend: boolean;
     kind: 'accept' | 'assign' | 'exhibit' | 'include' | 'perform' | 'send' | 'terminate';
@@ -1435,7 +1443,10 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                 return {
                     name: AcceptClause,
                     properties: [
+                        { name: 'change' },
                         { name: 'delay' },
+                        { name: 'isChange', defaultValue: false },
+                        { name: 'isInstant', defaultValue: false },
                         { name: 'payload' },
                         { name: 'payloadType' },
                         { name: 'via' }
@@ -1496,6 +1507,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'assignValue' },
                         { name: 'body' },
                         { name: 'chain', defaultValue: [] },
+                        { name: 'change' },
                         { name: 'delay' },
                         { name: 'effect' },
                         { name: 'effectType' },
@@ -1503,7 +1515,9 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'guard' },
                         { name: 'isAbstract', defaultValue: false },
                         { name: 'isAction', defaultValue: false },
+                        { name: 'isChange', defaultValue: false },
                         { name: 'isEffectAction', defaultValue: false },
+                        { name: 'isInstant', defaultValue: false },
                         { name: 'isParallel', defaultValue: false },
                         { name: 'isSend', defaultValue: false },
                         { name: 'kind' },

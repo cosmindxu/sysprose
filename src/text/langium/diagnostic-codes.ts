@@ -33,17 +33,13 @@ export interface DiagnosticCode {
 
 /**
  * WHY AN `accept at …` / `accept when …` ACCEPTER IS REFUSED. SysML v2 §7.17.8
- * names three trigger kinds and this tool reads one of them — the relative
- * dwell `accept after <duration>`. `at` triggers on a TimeInstantValue (a clock)
- * and `when` on an expression going false→true (a change monitor); neither is
- * run, so a transition carrying one is refused whole rather than read as an
- * untriggered completion edge. Written once because the catalogue entry's
- * `when` clause and {@link acceptTriggerKindFence} must say the same thing.
+ * names three trigger kinds: `after`, `at` and `when`. All three are read on a
+ * transition; an action that waits for one is refused. Written once because the
+ * catalogue entry's `when` clause and {@link acceptTriggerKindFence} must say
+ * the same thing.
  */
-const AT_TRIGGER_REASON =
-  'it is the absolute-time trigger of SysML v2 §7.17.8 and needs a clock for a TimeInstantValue, which this tool has none of';
-const WHEN_TRIGGER_REASON =
-  'it is the change trigger of SysML v2 §7.17.8 and needs a monitor for a ChangeSignal (sent when an expression goes from false to true), which this tool has none of';
+const TRIGGER_KIND_REASON =
+  'this tool reads the time trigger `at` and the change trigger `when` of SysML v2 §7.17.8 on a transition only: an action that waits for either is not run';
 
 const CODES = [
   /* ── lexer ── */
@@ -256,8 +252,8 @@ const CODES = [
     code: 'mapper/accept-trigger-kind-unread',
     source: 'mapper',
     severity: 'error',
-    when: `An accepter names a trigger kind this tool does not read: for \`at\`, ${AT_TRIGGER_REASON}; for \`when\`, ${WHEN_TRIGGER_REASON}. §7.18.3 applies both forms to a transition through the §7.17.8 payload/receiver notation. Read as nothing the transition would be an untriggered completion edge, so it is refused whole and not mapped. The compound spellings \`accept at <time expression>\` and \`accept when <Boolean expression>\` additionally fail at parse, because the delay slot after an accepter admits only a number or a name.`,
-    hint: 'The accepter {found} names a trigger kind this tool does not read, and there is no readable equivalent trigger: `accept after <duration>` is a different kind (a relative dwell). Restate the transition as an event acceptance (`accept <Payload> via <port>`, a model change) or remove it; the load stays degraded and the checks abstain until you do.',
+    when: `An accept action waits for a time or for a change, \`accept at <instant>;\` or \`accept when <condition>;\` in the body of an action: ${TRIGGER_KIND_REASON}. The accept is not mapped. On a transition both are read (\`transition first a accept when n > 5 then b;\`, §7.18.3).`,
+    hint: 'The accepter {found} is not read in an action. Write the wait as a state, and the time or the condition as the trigger of the transition out of it. The load stays degraded and the checks abstain until you do.',
   },
 
   {
@@ -272,7 +268,7 @@ const CODES = [
     code: 'mapper/state-form-unread',
     source: 'mapper',
     severity: 'error',
-    when: 'A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment or a `send new T()` written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` and `entry send new T() via p;` are read, as the long form `entry action { … }`), a send action as the effect of a transition (`do send new T() via p`, OnOff4/5) or any `send new T()…` with a payload expression, or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send action is refused, not read as one with no effect: where its payload goes is not walked, and a send to a port of this very machine can trigger one of its own `accept … via p` transitions, so reading it as nothing would be a wrong answer. (A `send … ;` written INSIDE an entry, do or exit action body is mapped as an action; the single-machine run and walk do not model its event, and TODO.md records it.) The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)',
+    when: 'A state body holds a SysML v2 §7.18 form that parses but that neither the walk nor the interpreter runs, so it is refused rather than read as a different statement: a target-transition shorthand with no state before it to leave, no `then X;`, or a part not read (`accept TurnOn then on;` first in the body, `accept E : T then on;`; with a state before it, `state off; accept TurnOn via commPort then on;` and `state off; if c then on;` are read as transitions out of that state, OnOff5/6), an action other than an assignment or a `send new T()` written in place of an entry, do or exit body (`do send X to Y;`; `entry assign x := 1;` and `entry send new T() via p;` are read, as the long form `entry action { … }`), a change trigger with a guard beside it or through a port (`accept when c if g`, `accept when c via p`), or a guarded `if c then X;` outside an entry succession. (`exhibit A::B :> C;` is read, as a nameless exhibit state usage whose exhibited state A::B is its reference subsetting, with the written `:> C`; `state off; accept E [g] then on;` is read with the guard g, as the long form `transition t first off accept E [g] then on;` reads it; a bracket that is a number, `*` or a range stays a multiplicity and is refused.) A send (`do send new T() via p` as a transition’s effect, or in an entry, do or exit action) is read and kept, and the interface checks follow it; the walk of a single machine does not model its event, and TODO.md records it. The statement (with the `then X;` that completes a shorthand) is not mapped; nothing is guessed from it. (`entry; if c then off;` is read, as a guarded succession from the entry action, and the machine is refused by the walk and the interpreter over the guard.)',
     hint: 'The statement is not read. Write a target transition after the state it leaves (`state off; accept TurnOn then on;`) or in the long form, `transition first off accept TurnOn then on;`, an action in an entry/do/exit body (`entry assign x := 1;` or `entry action a { assign x := 1; }`); the load stays degraded and the checks abstain until you do.',
   },
 
@@ -1782,8 +1778,7 @@ export function isKnownCode(code: string): boolean {
  * things; the hint is the entry's, with `{found}` the kind.
  */
 export function acceptTriggerKindFence(kind: 'at' | 'when'): string {
-  const reason = kind === 'at' ? AT_TRIGGER_REASON : WHEN_TRIGGER_REASON;
-  return `The accepter \`accept ${kind} …\` is refused: ${reason}. Read as nothing it would be an untriggered completion edge, so the transition is refused whole and not mapped.`;
+  return `The accepter \`accept ${kind} …\` is refused: ${TRIGGER_KIND_REASON}. The accept is not mapped.`;
 }
 
 /**

@@ -46,6 +46,7 @@ import {
   afterDuration,
   dwellTicks,
   dwellWhyNot,
+  timeTriggerLabel,
   regionDwellRefusal,
   applyAssignment,
   applyTransitionEffect,
@@ -1226,7 +1227,7 @@ function runStateMachineChecked(
   if (timeTriggered) {
     const unopened =
       `${model.qualifiedName(container.id) || container.id} is not run: \`${model.qualifiedName(timeTriggered.id) || timeTriggered.id}\` ` +
-      `is triggered by \`accept after ${timeTriggered.attrs.timeTrigger}\` (SysML v2 §7.18.3), whose duration is not a literal positive ` +
+      `is triggered by \`accept ${timeTriggerLabel(timeTriggered)}\` (SysML v2 §7.18.3), whose ${timeTriggered.attrs.timeTriggerAt === true ? 'wait' : 'duration'} is not a literal positive ` +
       `integer${dwellWhyNot(timeTriggered, model) ? ` (${dwellWhyNot(timeTriggered, model)})` : ''} — the interpreter\u2019s abstract clock counts whole ticks only, so no run is started and no step is guessed.`;
     return { visited: [], fired: [], performed: [], valueStore, activeStates: [], finalState: null, complete: false, unopened };
   }

@@ -2155,7 +2155,7 @@ export const triggerNotDeclared: ValidationRule = {
     for (const el of model.all()) {
       if (!isUserElement(el)) continue;
       let name: unknown;
-      if (el.eClass === 'TransitionUsage') name = typeof el.attrs.payloadName === 'string' ? undefined : el.attrs.trigger;
+      if (el.eClass === 'TransitionUsage') name = typeof el.attrs.payloadName === 'string' || el.attrs.changeTrigger === true ? undefined : el.attrs.trigger;
       else if (el.eClass === 'AcceptActionUsage' && el.attrs.actionKind === 'accept') {
         name = model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') || typeof el.attrs.typeRef === 'string' ? undefined : statementSubject(el);
       }
