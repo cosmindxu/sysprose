@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TAGGED_NOT_JUDGED_CODE, TAUTOLOGY_CODE, verifyModel } from '@api/verification';
 import type { Model } from '@core/index';
+import { requirementForms } from '@semantics/contracts';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
 import { loadModelText } from '@text/load';
 import { main as sysproseMain } from '../../scripts/sysprose';
+import { CHECKS, type CheckContext } from '../../src/ui/checks';
 
 const load = async (text: string): Promise<Model> => (await loadModelText(text, { library: 'none' })).model!;
 
@@ -136,4 +138,40 @@ describe('a clause true of every model is proved, and is not a discharge', () =>
     const r = await verifyModel(await load(`package P { ${PART} ${HEAVY} }`), { engine: 'smt' });
     expect([r.discharged, r.tautologies, r.exitCode, r.diagnostics.length]).toEqual([1, 0, 0, 0]);
   }, 60_000);
+});
+
+describe('`requirements` counts links, and says that it decided nothing', () => {
+  // Light is linked and false at the model's value; Pretty is linked and has no clause.
+  const LINKED = `package P { ${PART}
+    requirement def Light { doc /* no more than 25 */ subject d : D; require constraint { d.m <= 25.0 } }
+    requirement def Pretty { doc /* it looks good */ subject d : D; }
+    requirement def Tight :> Light { doc /* no more than 15 */ }
+    requirement def Blank;
+    #prose requirement def Note { doc /* not counted */ }
+    satisfy Light by d; satisfy Pretty by d; }`;
+
+  it('counts text alone, clauses (inherited included) and neither, over the requirements coverage counts', async () => {
+    expect(requirementForms(await load(LINKED))).toEqual({ withClause: 2, textOnly: 1, empty: 1 });
+  });
+
+  it('never calls a requirement satisfied for having a link', async () => {
+    const r = await cli('requirements', LINKED);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('2 of 4 requirement(s) have a satisfy link (50%)');
+    expect(r.out).toContain('1 text only, 2 with a clause, 1 with neither; none decided here');
+    expect(r.out).toContain('Light — satisfy link from d');
+    expect(r.out).toContain('Tight — no satisfy link');
+    expect(r.out).not.toMatch(/satisfied/);
+  });
+
+  it('publishes the same figures, with `decided` null', async () => {
+    const r = await cli('requirements', LINKED, '--json');
+    expect(JSON.parse(r.out).requirements).toMatchObject({ total: 4, satisfied: 2, withClause: 2, textOnly: 1, empty: 1, decided: null });
+  });
+
+  it('the Requirement coverage check in the app says the same', async () => {
+    const spec = CHECKS.find((c) => c.id === 'requirements')!;
+    const r = await spec.run!({ model: await load(LINKED) } as CheckContext);
+    expect(r.summary).toContain('2 of 4 requirements have a satisfy link (50%); 1 text only, 2 with a clause, 1 with neither; none decided here');
+  });
 });

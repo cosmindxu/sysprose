@@ -1027,9 +1027,10 @@ Three real answers on the shipped example:
 
 ```console
 $ npm run sysprose -- requirements examples/uav-isr.sysml
-examples/uav-isr.sysml: 2 of 2 requirement(s) satisfied (100%)
-  [x] 1  EnduranceRequirement — satisfied by uav
-  [x] 2  MassRequirement — satisfied by uav
+examples/uav-isr.sysml: 2 of 2 requirement(s) have a satisfy link (100%)
+  0 text only, 2 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  EnduranceRequirement — satisfy link from uav
+  [x] 2  MassRequirement — satisfy link from uav
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted
 
 $ npm run sysprose -- connectivity examples/uav-isr.sysml
@@ -6003,8 +6004,9 @@ and what the report makes of it:
 
 ```console
 $ npm run sysprose -- requirements brakes.sysml
-brakes.sysml: 1 of 1 requirement(s) satisfied (100%)
-  [x] 1  stoppingDistance (R1) — satisfied by vehicle
+brakes.sysml: 1 of 1 requirement(s) have a satisfy link (100%)
+  1 text only, 0 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  stoppingDistance (R1) — satisfy link from vehicle
   [-] 2  whyFortyMetres (N1) — prose: an explanation for the reader, not counted
   [-] 3  beforeChangingTheFigure (P1) — prompt: guidance for an agent, not counted
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted

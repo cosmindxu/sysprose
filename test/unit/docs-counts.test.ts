@@ -1007,7 +1007,7 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
 /**
  * The figures the user guide quotes from a run over the shipped example.
  *
- * docs/USER-GUIDE.md shows real transcripts — `2 of 2 requirement(s) satisfied`,
+ * docs/USER-GUIDE.md shows real transcripts — `2 of 2 requirement(s) have a satisfy link`,
  * `15 port(s), 9 connection(s), 14 connected` — because a guide that describes
  * output in the abstract teaches nobody to read it. A transcript is a claim
  * about a file in this repository, so it is checked against that file: the same
@@ -1088,12 +1088,12 @@ describe("the user guide's transcripts of examples/uav-isr.sysml", () => {
     },
     {
       what: 'requirements satisfied',
-      pattern: /(\d+) of \d+ requirement\(s\) satisfied/,
+      pattern: /(\d+) of \d+ requirement\(s\) have a satisfy link/,
       actual: () => requirementSatisfaction(model).satisfied,
     },
     {
       what: 'requirements in total',
-      pattern: /\d+ of (\d+) requirement\(s\) satisfied/,
+      pattern: /\d+ of (\d+) requirement\(s\) have a satisfy link/,
       actual: () => requirementSatisfaction(model).total,
     },
     {

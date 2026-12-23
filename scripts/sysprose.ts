@@ -185,6 +185,7 @@ import {
   type WriteVerdictReport,
   generalizationsOf,
 } from '../src/semantics/index';
+import { requirementForms } from '../src/semantics/contracts';
 import { isAsserted } from '../src/semantics/defining-equation';
 import {
   variabilityLines,
@@ -828,12 +829,17 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
       derivedFrom: [],
     });
   }
+  const forms = requirementForms(model);
   const shown = kindFilter === undefined ? rows : rows.filter((r) => r.kind === kindFilter);
 
   const payload = {
     total: sat.total,
     satisfied: sat.satisfied,
     coverage: sat.coverage,
+    // `satisfied` and `coverage` count `satisfy` links. Beside them, what could be decided; `decided` is null because
+    // this command runs no check, which is not the same as 0 of them holding.
+    ...forms,
+    decided: null,
     libraryExcluded: sat.libraryExcluded,
     implicitExcluded: sat.implicitExcluded,
     nonNormativeExcluded: sat.nonNormativeExcluded,
@@ -846,7 +852,10 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
   const text = [
     // The ratio is a fact about the MODEL, so it is the same headline under
     // every filter. Only the listing narrows.
-    `${name}: ${sat.satisfied} of ${sat.total} requirement(s) satisfied (${pct}%)`,
+    `${name}: ${sat.satisfied} of ${sat.total} requirement(s) have a satisfy link (${pct}%)`,
+    `  ${forms.textOnly} text only, ${forms.withClause} with a clause` +
+      `${forms.empty > 0 ? `, ${forms.empty} with neither` : ''}; none decided here: a link is what the model states, ` +
+      'and this report runs no check (`verify` does)',
     ...(kindFilter !== undefined
       ? [`  showing ${shown.length} of ${rows.length} statement(s) — kind ${kindFilter}`]
       : []),
@@ -867,7 +876,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
       if (r.kind === 'prose' || r.kind === 'prompt') {
         return `  [-] ${number}${r.name}${id} — ${NON_NORMATIVE_NOTE[r.kind]}`;
       }
-      const by = r.satisfied ? `satisfied by ${r.satisfiedBy.join(', ')}` : 'nothing satisfies it';
+      const by = r.satisfied ? `satisfy link from ${r.satisfiedBy.join(', ')}` : 'no satisfy link';
       return `  ${r.satisfied ? '[x]' : '[ ]'} ${number}${r.name}${id} — ${by}`;
     }),
     `  ${sat.libraryExcluded} bundled library requirement(s) and ${sat.implicitExcluded} re-derived copy/copies are not counted`,

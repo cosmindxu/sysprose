@@ -2394,8 +2394,9 @@ Wrong or misleading today, most important first:
 - [x] **A clause true of every model counted as discharged** (*ran*). `d.mass <= d.mass` printed TAUTOLOGY and exited 0. The
       run counts it apart now, not as a discharge, warns of it (`verification/tautology`), and is exit 2 with and without
       `--allow-inconclusive`. `--engine literal` does not find one, and its record still attaches as `pass`.
-- [ ] **`requirements` says "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. Say
-      "have a satisfy link", and show beside it how many are text only, have a clause, and were decided.
+- [x] **`requirements` said "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. It
+      says "have a satisfy link" now, with how many are text only and how many have a clause, and that none is decided by it: the
+      report runs no check. The Requirement coverage check in the app says the same.
 - [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
       `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
       "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.

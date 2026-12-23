@@ -60,6 +60,7 @@ import {
   obligationsReport,
   traceabilityMatrix,
 } from '@api/index';
+import { requirementForms } from '@semantics/contracts';
 import type { ReportLine } from '@semantics/mc/report-lines';
 import { reachCheck, behaviourCheck, degradedRow } from './behaviour-checks';
 import type { MarkSummary, ReachMark, EdgeMark, WitnessView } from './behaviour-checks';
@@ -372,9 +373,11 @@ export const CHECKS: readonly CheckSpec[] = [
     run: (ctx) => {
       const r = requirementSatisfaction(ctx.model);
       const open = r.requirements.filter((q) => !q.satisfied);
+      const forms = requirementForms(ctx.model);
       return issues(
-        `${r.satisfied} of ${r.total} requirements satisfied (${Math.round(r.coverage * 100)}%)`,
-        open.map((q) => ({ code: 'requirements/unsatisfied', message: `${q.requirement.declaredName ?? q.requirement.qualifiedName} is satisfied by nothing`, elementId: q.requirement.id, severity: 'warning' })),
+        `${r.satisfied} of ${r.total} requirements have a satisfy link (${Math.round(r.coverage * 100)}%); ${forms.textOnly} text only, ${forms.withClause} with a clause` +
+          `${forms.empty > 0 ? `, ${forms.empty} with neither` : ''}; none decided here`,
+        open.map((q) => ({ code: 'requirements/unsatisfied', message: `${q.requirement.declaredName ?? q.requirement.qualifiedName} has no satisfy link`, elementId: q.requirement.id, severity: 'warning' })),
       );
     },
   },
