@@ -1181,6 +1181,13 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 - **Fires when:** A requirement states `verdict = "pass"` over an evidence record whose claim is not `proved` — `holds-at-values`, `holds-within-bound`, `vacuous`, `inconclusive` or anything else the engines can reach.
 - **Hint given:** `pass` is written for one claim only, and a point evaluation is not a proof. Run `evidence-attach --from` again with the same records: it rewrites the facet from the claim even when every record is already present, which puts the file back where this tool would have left it. `evidence-detach` is the other repair, and takes the record off with the facet. `evidence-attach` cannot produce this state — every verdict it writes is derived from the claim, and a record file that says otherwise is refused — so a file in it was written by hand or by something that did not go through this tool.
 
+### `verification/tagged-statement-not-judged`
+
+- **Severity:** warning
+- **Source:** verification
+- **Fires when:** `verify` left out a statement tagged `#prose` or `#prompt` that has a clause, or that a `satisfy` link names. The tag says the statement binds nothing, so its clause raised no obligation and no engine read it. The run lists every tagged statement it left out; one of text alone is listed and is not a warning.
+- **Hint given:** Remove the tag if the statement is a requirement: its clauses are then judged. If it is an explanation, remove the clause and the `satisfy` link. The warning changes no exit code, so a run that is exit 0 beside it says nothing about the statement.
+
 ### `verification/method-not-performed`
 
 - **Severity:** info
@@ -1615,4 +1622,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*217 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*218 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

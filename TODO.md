@@ -2387,9 +2387,10 @@ Wrong or misleading today, most important first:
       was handed to an agent as what the requirement says.
 - [x] **`property-draft` proposed the wrong direction and the design's own value** (*ran*): `d.mass >= 28.0 [kg]` for "no more
       than 25 kg", which was proved. Both directions are given now, each with a bound the design fails.
-- [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,
-      beside one that passes, gives exit 0. `verify` lists and counts what it left out, and a tagged statement with a `require`
-      clause or a `satisfy` link is warned of.
+- [x] **A requirement tagged `#prose` or `#prompt` left `verify` without a word** (*ran*). A refuted requirement so tagged,
+      beside one that passes, gave exit 0 and nothing said. `verify` lists and counts what it left out now, and a tagged
+      statement with a clause or a `satisfy` link is a warning (`verification/tagged-statement-not-judged`). The exit code is
+      still 0.
 - [ ] **A clause true of every model counts as discharged** (*ran*). `d.mass <= d.mass` prints TAUTOLOGY and exits 0. It is
       counted apart, and is not a discharge.
 - [ ] **`requirements` says "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. Say

@@ -3027,6 +3027,12 @@ time budget can decide a sentence. Without `--allow-inconclusive` such a require
 `d.mass <= 30.0 [kg]`. The clause is judged on Base's row; every run names `Tight` as *not judged*, because nothing checks
 that the clause says what its text says. `--require-clauses` makes such a run exit 2.
 
+**A statement tagged `#prose` or `#prompt`.** The tag says it binds nothing, so `verify` judges nothing of it. Every run
+counts and names what it left out for that reason: each tagged requirement, and anything else so tagged that has a clause
+under it. One that has a clause or a `satisfy` link is also a warning, `verification/tagged-statement-not-judged`, because
+the tag and the rest of the statement disagree. The exit code does not change: exit 0 speaks of the obligations judged, and
+not of the statements listed as left out.
+
 **A vacuous requirement is reported as undecided, and that is a deliberate
 disagreement with the specification.** Part 1 §9.2.14.2.8 gives a requirement
 check as `allTrue(assumptions) implies allTrue(constraints)`, which makes a

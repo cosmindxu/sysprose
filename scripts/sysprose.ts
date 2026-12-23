@@ -2330,6 +2330,16 @@ async function reportVerify(
         `${o.clausesFrom.map((c) => c.qualifiedName).join(', ')}'s — whether they say what its text says is not checked` +
         (flagGiven(args, 'require-clauses') ? ' (--require-clauses: exit 2)' : ''),
     ),
+    ...((r.leftOut ?? []).length > 0
+      ? [
+          `  left out: ${r.leftOut!.length} statement(s) tagged \`#prose\` or \`#prompt\`, of which nothing was judged`,
+          ...r.leftOut!.map(
+            (t) =>
+              `    #${t.kind} ${t.statement.qualifiedName} — ${t.clauses.length} clause(s), ` +
+              `${t.satisfiedBy.length} satisfy link(s)`,
+          ),
+        ]
+      : []),
     ...(r.vacuous > 0
       ? [
           `  ${r.vacuous} obligation(s) vacuous — discharged by an antecedent that does not hold; ` +

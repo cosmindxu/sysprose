@@ -103,6 +103,10 @@
           "type": "array",
           "description": "Requirements with a text of their own whose clauses are all inherited, each with the elements that state those clauses. Absent when there is none. Under `--require-clauses` one of them makes the run exit 2."
         },
+        "leftOut": {
+          "type": "array",
+          "description": "Statements tagged `#prose` or `#prompt`, of which nothing was judged, each with its `kind`, its `clauses` and what it is `satisfiedBy`. Absent when there is none. Under `--case`, the ones that case verifies. They change no exit code; one with a clause or a `satisfy` link is also a `verification/tagged-statement-not-judged` warning in `diagnostics`."
+        },
         "strictVacuity": {
           "type": "boolean",
           "description": "Was `--strict-vacuity` given? It promotes a vacuity row to `verification/vacuous-property`, an error, and changes NOTHING else — not the claim, not `discharged`, not the exit code."

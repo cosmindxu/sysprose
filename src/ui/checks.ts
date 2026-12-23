@@ -652,7 +652,10 @@ export async function runSolverCheck(spec: CheckSpec, ctx: CheckContext): Promis
       case 'verify': {
         const r = await verifyModel(model, { engine: 'smt' });
         report = r;
-        summary = `${r.inconclusive} inconclusive, ${r.discharged} discharged, ${r.violated} refuted`;
+        const leftOut = r.leftOut?.length ?? 0;
+        summary =
+          `${r.inconclusive} inconclusive, ${r.discharged} discharged, ${r.violated} refuted` +
+          (leftOut > 0 ? `, ${leftOut} tagged \`#prose\` or \`#prompt\` left out` : '');
         break;
       }
       case 'consistency': {
