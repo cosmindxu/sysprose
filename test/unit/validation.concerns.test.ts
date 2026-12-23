@@ -35,6 +35,15 @@ describe('what a finding is about', () => {
     expect(await of('package G { part def A; part a : A [1.5]; }')).toEqual(['language validation/malformed-multiplicity']);
   });
 
+  it('what Check, Solve and Simulate write in the Problems tab is about the design, and a run that fails is about the tool', () => {
+    expect(concernOf({ ruleId: 'constraint-check', severity: 'warning' })).toBe('design');
+    for (const ruleId of ['solve', 'simulate']) {
+      expect(concernOf({ ruleId, severity: 'info' })).toBe('design');
+      expect(concernOf({ ruleId, severity: 'error' })).toBe('tool');
+    }
+    expect(concernOf({ ruleId: 'fmi-import', severity: 'error' })).toBe('tool');
+  });
+
   it('a syntax error and an unknown name are about the language', async () => {
     expect((await of('package G { part def ; ; }')).every((f) => f.startsWith('language') || f.startsWith('method'))).toBe(true);
     expect(await of('package G { part a : Missing; }')).toEqual(expect.arrayContaining([expect.stringMatching(/^language validation\/unresolved-type-ref/)]));

@@ -8,7 +8,8 @@
  *      the load or as running: the tab comes forward at the click, so it is
  *      where the answer will be.
  *  (2) Problems — lists {@link useAppStore.diagnostics}; click a row to select
- *      the offending element.
+ *      the offending element. Each row says which class it is of (language,
+ *      method, design, tool), and a filter by class narrows the list.
  *  (2) Text     — embeds the {@link TextEditor}.
  *  (3) API      — a console over the data-analysis / automation SDK: run a JSON
  *      {@link Query} (`store.runQuery`) and render the result as a table, plus
@@ -16,7 +17,7 @@
  *      on the current selection). `window.sysml` is the same live SDK.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { mergeLoads, useAppStore } from '../store';
 import type { ElementRecord } from '../../core/index';
 import type { ProjectedRow } from '../../api/query';
@@ -38,7 +39,7 @@ import {
   type MergeStrategy,
   type Query,
 } from '@api/index';
-import { SEVERITY_ORDER, type Diagnostic } from '@validation/index';
+import { concernsOf, CONCERNS, SEVERITY_ORDER, type Concern, type Diagnostic } from '@validation/index';
 import './panels.css';
 
 type Tab = 'checks' | 'problems' | 'text' | 'api' | 'versions' | 'simulation';
@@ -183,29 +184,122 @@ function ChecksTab(): JSX.Element {
 
 /* ─────────────────────────────── Problems ───────────────────────────────── */
 
-function ProblemsTab(): JSX.Element {
+/** What each class asks, as the user guide words it ("Well written, or well designed"). */
+const CONCERN_QUESTION: Record<Concern, string> = {
+  language: 'Is it well-formed SysML v2 / KerML?',
+  method: 'Does it follow a way of modelling the language does not ask for?',
+  design: 'Is what it describes as it should be?',
+  tool: 'What does this tool not read, or not count?',
+};
+
+const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/**
+ * The findings, most severe first, each with its class (`src/validation/concerns.ts`).
+ * The filter narrows what is LISTED and nothing else, and what it leaves out is
+ * always said, errors by name: a filtered list must never read as a clean model.
+ */
+function ProblemsTab(props: {
+  shown: ReadonlySet<Concern>;
+  onShownChange: (shown: ReadonlySet<Concern>) => void;
+}): JSX.Element {
+  const { shown, onShownChange } = props;
   const diagnostics = useAppStore((s) => s.diagnostics);
   const select = useAppStore((s) => s.select);
+  const firstToggle = useRef<HTMLButtonElement>(null);
 
-  const sorted = useMemo(
-    () => [...diagnostics].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]),
-    [diagnostics],
-  );
+  const rows = useMemo(() => {
+    // Sorted out over the whole list, in its order: what the parser says after a
+    // notation this tool does not read is about the tool too.
+    const concerns = concernsOf(diagnostics);
+    return diagnostics
+      .map((d, i) => ({ d, concern: concerns[i] }))
+      .sort((a, b) => SEVERITY_ORDER[a.d.severity] - SEVERITY_ORDER[b.d.severity]);
+  }, [diagnostics]);
 
-  if (sorted.length === 0) {
-    return <div className="panel-empty">No problems detected.</div>;
-  }
+  const listed = rows.filter((r) => shown.has(r.concern));
+  const hidden = rows.length - listed.length;
+  const hiddenErrors = rows.filter((r) => !shown.has(r.concern) && r.d.severity === 'error');
+  const hiddenErrorClasses = CONCERNS.filter((c) => hiddenErrors.some((r) => r.concern === c));
+
+  const toggle = (c: Concern): void => {
+    const next = new Set(shown);
+    if (!next.delete(c)) next.add(c);
+    onShownChange(next);
+  };
 
   const icon = (sev: Diagnostic['severity']) => (sev === 'error' ? '✕' : sev === 'warning' ? '▲' : 'ⓘ');
 
   return (
     <div className="problems-list">
-      {sorted.map((d) => (
+      <div className="problems-filter">
+        <div className="problems-filter-group" role="group" aria-label="Show findings about">
+          <span className="problems-filter-label" aria-hidden>
+            About
+          </span>
+          {CONCERNS.map((c, i) => {
+            const on = shown.has(c);
+            const count = rows.filter((r) => r.concern === c).length;
+            return (
+              <button
+                key={c}
+                ref={i === 0 ? firstToggle : undefined}
+                type="button"
+                className="problems-filter-toggle"
+                data-testid="problems-filter-toggle"
+                data-concern={c}
+                aria-pressed={on}
+                aria-label={`${c} ${plural(count, 'finding')}`}
+                title={`${CONCERN_QUESTION[c]} ${on ? 'Listed; click to hide.' : 'Hidden; click to list.'}`}
+                onClick={() => toggle(c)}
+              >
+                <span className="problems-filter-mark" aria-hidden>
+                  {on ? '✓' : ''}
+                </span>
+                {c} <span className="problems-filter-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+        {/* Always on the page, so that a screen reader hears it change. */}
+        <span className="problems-hidden" role="status" data-testid="problems-hidden">
+          {hidden > 0 && `${hidden} of ${plural(rows.length, 'finding')} hidden by the filter`}
+          {hiddenErrors.length > 0 && ', '}
+          {hiddenErrors.length > 0 && (
+            <strong className="problems-hidden-errors" data-testid="problems-hidden-errors">
+              including {plural(hiddenErrors.length, 'error')} ({hiddenErrorClasses.join(', ')})
+            </strong>
+          )}
+        </span>
+        {hidden > 0 && (
+          <button
+            type="button"
+            className="problems-show-all"
+            data-testid="problems-show-all"
+            onClick={() => {
+              onShownChange(new Set(CONCERNS));
+              // This button leaves the page; focus left on <body> would let a
+              // reflex Backspace delete the selected element.
+              firstToggle.current?.focus();
+            }}
+          >
+            Show all
+          </button>
+        )}
+      </div>
+      {rows.length === 0 && <div className="panel-empty">No problems detected.</div>}
+      {rows.length > 0 && listed.length === 0 && (
+        <div className="panel-empty" data-testid="problems-all-hidden">
+          Nothing to list for this filter. The model has {plural(rows.length, 'finding')}, all hidden.
+        </div>
+      )}
+      {listed.map(({ d, concern }) => (
         <div
           key={d.id}
           className="problem-row"
           data-testid="problem-row"
           data-elementid={d.elementId ?? ''}
+          data-concern={concern}
           onClick={() => d.elementId && select(d.elementId)}
           title={d.elementId ? 'Select the related element' : undefined}
         >
@@ -219,6 +313,9 @@ function ProblemsTab(): JSX.Element {
           )}
           <span className="problem-msg">{d.message}</span>
           <span className="problem-rule">{d.ruleId}</span>
+          <span className="problem-concern" data-testid="problem-concern" title={CONCERN_QUESTION[concern]}>
+            {concern}
+          </span>
         </div>
       ))}
     </div>
@@ -626,6 +723,9 @@ function VersionsTab(): JSX.Element {
 export function BottomPanel(props: { collapsed?: boolean; onToggleCollapsed?: () => void } = {}): JSX.Element {
   const { collapsed = false, onToggleCollapsed } = props;
   const [tab, setTab] = useState<Tab>('problems');
+  // Kept here, so that it outlives a look at another tab. Like the open tab and
+  // the fold, it does not outlive a reload: every finding is listed again.
+  const [shownConcerns, setShownConcerns] = useState<ReadonlySet<Concern>>(() => new Set(CONCERNS));
   const diagnostics = useAppStore((s) => s.diagnostics);
   const problemCount = diagnostics.length;
   // Check and Solve each replace the list wholesale, so the tab never holds
@@ -680,7 +780,7 @@ export function BottomPanel(props: { collapsed?: boolean; onToggleCollapsed?: ()
         )}
       </div>
       <div className="bottom-content">
-        {tab === 'problems' && <ProblemsTab />}
+        {tab === 'problems' && <ProblemsTab shown={shownConcerns} onShownChange={setShownConcerns} />}
         {tab === 'checks' && <ChecksTab />}
         {tab === 'text' && <TextEditor />}
         {tab === 'api' && <ApiTab />}
