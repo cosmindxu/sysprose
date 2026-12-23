@@ -130,6 +130,13 @@ const CODES = [
 
   /* ── mapper: declarations the grammar accepts but the metamodel does not ── */
   {
+    code: 'mapper/notation-not-read',
+    source: 'mapper',
+    severity: 'error',
+    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`), a control node declared after `then` (`then merge m;`), a connection end with a user-defined keyword (`end #m x : B;`), or every instance of a type as a value (`= all x`). The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
+    hint: 'Write {found} in the form the message gives. No check has read it.',
+  },
+  {
     code: 'mapper/unsupported-keyword',
     source: 'mapper',
     severity: 'error',

@@ -74,6 +74,7 @@ import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
 import { trackReads } from './read-tracking';
+import { unreadNotations } from './unread-notations';
 import { NOT_SAVED_MARK, placeLineComments } from './line-comments';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
@@ -4353,6 +4354,25 @@ export function astToModel(text: string): ParseResult {
         start: { line, column, offset },
         end: { line, column: column + length, offset: offset + length },
       },
+    });
+  }
+
+  // What this tool is known not to read is refused by its name, ahead of the parser's word on the token it met.
+  for (const n of unreadNotations(text)) {
+    const code = 'mapper/notation-not-read';
+    const before = text.slice(0, n.offset);
+    const line = before.split('\n').length;
+    const column = n.offset - (before.lastIndexOf('\n') + 1) + 1;
+    mapper.diagnostics.push({
+      message: `\`${n.found}\` is not read: ${n.why}.`,
+      line,
+      column,
+      severity: 'error',
+      source: 'mapper',
+      code,
+      found: n.found,
+      hint: renderHint(code, { found: n.found }),
+      range: { start: { line, column, offset: n.offset }, end: { line, column: column + n.length, offset: n.offset + n.length } },
     });
   }
 

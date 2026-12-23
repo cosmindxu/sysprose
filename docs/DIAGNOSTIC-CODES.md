@@ -168,6 +168,13 @@ The tokens do not form a legal declaration. `expected` lists what would have bee
 
 The tokens form a legal declaration, but the model this tool builds has nowhere to put it. The source text is preserved verbatim and re-emitted on save, so nothing is silently lost.
 
+### `mapper/notation-not-read`
+
+- **Severity:** error
+- **Source:** mapper
+- **Fires when:** The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`), a control node declared after `then` (`then merge m;`), a connection end with a user-defined keyword (`end #m x : B;`), or every instance of a type as a value (`= all x`). The message names the clause and the form to write instead; a parse error at the same place is this notation too.
+- **Hint given:** Write {found} in the form the message gives. No check has read it.
+
 ### `mapper/unsupported-keyword`
 
 - **Severity:** error
@@ -1601,4 +1608,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*215 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*216 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

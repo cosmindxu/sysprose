@@ -905,6 +905,16 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(of(await said('nosuch'))).toEqual(['unresolved-type-ref']);
   });
 
+  it('a notation this tool does not read is refused by its name and a reason, not by the token the parser met', async () => {
+    const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; ${body} }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => [d.severity, d.found]);
+    expect(await said('action M { action a; first start; then a; }')).toEqual([['error', 'first start;']]);
+    expect(await said('action M { action a; first start then a; then merge x; then fork; }')).toEqual([['error', 'then merge'], ['error', 'then fork']]);
+    expect(await said('connection def C { end #m x : B; end y : B; }')).toEqual([['error', 'end #m']]); // read as two declarations, with a warning
+    expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([['error', '= all c']]);
+    // Not in a comment, a note or a string, and not a succession that names both ends.
+    expect(await said('// first start; then merge x;\n doc /* end #m x */ action M { action a; action b; first a then b; attribute s = "then fork"; }')).toEqual([]);
+  });
+
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
     const { model, report } = await loadModelText('package G { part def D; connection def B { end part a; end part b; } occurrence def S; part def H { part u : D; part v : D; binding w : B bind u = v; succession s : S first u then v; } }');
     expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
