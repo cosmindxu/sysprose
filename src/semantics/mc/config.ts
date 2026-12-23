@@ -838,7 +838,8 @@ function inheritedRegion(model: Model, id: ElementId, chain: readonly ElementId[
   const clash = ownKept.find((e) => isUsage(e.eClass) && e.declaredName !== undefined && taken.has(e.declaredName));
   if (clash) return refuse('redefined', clash.id, `${name(clash.id)} takes a name its general machine already holds`);
   const descendants = [...baseOut, ...ownOut];
-  if (descendants.filter((e) => e.eClass === 'InitialNode').length > 1) {
+  const opened = new Set<ElementId | null>([id, ...parts.flatMap((p) => [p.g, ...p.b.bases])]); // a nested state's start is its own
+  if (descendants.filter((e) => e.eClass === 'InitialNode' && opened.has(e.ownerId)).length > 1) {
     return refuse('two-starts', id, `${name(id)} and its general machine each open at a start node of their own`);
   }
   const bases = parts.flatMap((p) => [p.g, ...p.b.bases]);
@@ -1382,6 +1383,11 @@ export function initialState(
   return regionStart(model, states, desc, declIndex, owners).state;
 }
 
+/** The edges an `initial` node, or the `start` of `first start then s;`, opens a region by. */
+export function startEdges(model: Model, initialNode: ElementRecord): ElementRecord[] {
+  return model.edgesFrom(initialNode.id).filter((e) => SUCCESSION_KINDS.has(e.eClass) || e.eClass === 'TransitionUsage');
+}
+
 /** The start of a region and, when an entry succession named it, that succession. */
 function regionStart(
   model: Model,
@@ -1390,7 +1396,8 @@ function regionStart(
   declIndex: Map<ElementId, number>,
   owners: readonly ElementId[],
 ): RegionStart {
-  const initialNode = desc.find((e) => e.eClass === 'InitialNode');
+  // The region's own: one inside a composite state says where that state opens, and was taken for this region's.
+  const initialNode = desc.find((e) => e.eClass === 'InitialNode' && e.ownerId !== null && owners.includes(e.ownerId));
   // An entry action with an edge leaving it says where the region opens (SysML v2 §7.18.2). When that is not the one
   // plain succession {@link entryOpening} reads — a second or a guarded successor, a target that is not a direct state,
   // an `initial` node beside it, entry successions on two owners — the start is NOT read at all: falling back to the
@@ -1401,10 +1408,10 @@ function regionStart(
     return entryEdge ? { state: entryEdge.target![0], entryEdge } : { state: null, unread: true };
   }
   if (initialNode) {
-    const edge = model
-      .edgesFrom(initialNode.id)
-      .find((e) => SUCCESSION_KINDS.has(e.eClass) || e.eClass === 'TransitionUsage');
-    const to = edge?.target?.[0];
+    const edges = startEdges(model, initialNode);
+    // `first start then a; first start then b;` names two starts, and a guarded one may not be taken: neither is read.
+    if (edges.length > 1 || edges[0]?.attrs.guard !== undefined) return { state: null, unread: true };
+    const to = edges[0]?.target?.[0];
     if (to && states.some((s) => s.id === to)) return { state: to };
   }
   if (states.length) {

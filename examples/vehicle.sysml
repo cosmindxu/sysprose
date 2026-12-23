@@ -38,8 +38,8 @@ package VehicleModel {
         action cruise;
         action stop;
         first start then accelerate;
-        then cruise;
-        then stop;
+        first accelerate then cruise;
+        first cruise then stop;
     }
 
     state def VehicleStates {

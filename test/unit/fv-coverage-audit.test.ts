@@ -868,6 +868,26 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(serializeUserModelSignals(model!).text).toContain('alias Torque for');
   });
 
+  it('a flow without `from`, a named allocation, and the bodies of successions and control nodes are read and kept (§8.2.2.15-17)', async () => {
+    const said = async (body: string) => {
+      const { model, report } = await loadModelText(`package P { item def T; action def A { in i : T; out o : T; } action def M { action a : A; action b : A; ${body} } }`);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info'), body).toEqual([]);
+      expect(await saveRoundTripLosses(model!), body).toEqual([]);
+      return serializeUserModelSignals(model!).text.replace(/\s+/g, ' ');
+    };
+    expect(await said('flow a.o to b.i { doc /* n */ }')).toContain('flow from a.o to b.i { doc /* n */ }');
+    expect(await said('message a to b;')).toContain('message from a to b;');
+    expect(await said('allocation z allocate a to b { doc /* n */ }')).toContain('allocation z allocate a to b { doc /* n */ }');
+    expect(await said('first start then c { /* n */ } merge c { /* m */ } first c then a;')).toMatch(/first start then c \{ \/\* n \*\/ \} merge c \{ \/\* m \*\/ \}/);
+  });
+
+  it('a bare `then` read from another action than §7.17.4 names is said, and one read alike is not', async () => {
+    const said = async (body: string) => (await loadModelText(`package P { action def M { ${body} } }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/then-source').map((d) => d.message);
+    expect((await said('action a; action b; first a then b; action y; then z; action z;'))[0]).toContain('`y`');
+    expect(await said('action z; fork f; action a; action b; fork g; first z then g; then a; then b;')).toHaveLength(1);
+    expect(await said('action a; action b; first a then b; then z; action z;')).toEqual([]);
+  });
+
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
     const { model, report } = await loadModelText('package G { part def D; connection def B { end part a; end part b; } occurrence def S; part def H { part u : D; part v : D; binding w : B bind u = v; succession s : S first u then v; } }');
     expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
@@ -898,6 +918,20 @@ describe('check-behaviour against answers computed without it', () => {
     }
     expect([...decided.keys()].sort()).toEqual(['absence', 'bounded-existence', 'cover', 'existence', 'precedence', 'recovery', 'response', 'universality']);
   }, 300_000);
+
+  it('a state opens where `first start then` leads, and a nested start is its own state\'s (§7.18.2)', async () => {
+    // The start written inside `c` was taken for the machine's own, which then opened at the first state declared.
+    const run = async (start: string) => {
+      const m = await bound(`package G { item def E; state def M { ${start} state a; state b; state c { first start then y; state x; state y; } transition first b accept E then c; } }`);
+      const machineId = m.all().find((e) => m.qualifiedName(e.id) === 'G::M')!.id;
+      const claim = (p: string) => behaviourReport(m, { machineId, pattern: `pattern=cover, scope=globally, p=state ${p}` }).properties[0]!.claim;
+      return [claim('a'), claim('b'), claim('x'), claim('y')];
+    };
+    const opensAtB = ['not-covered', 'covered', 'not-covered', 'covered'];
+    expect(await run('first start then b;')).toEqual(opensAtB);
+    expect(await run('entry; then b;')).toEqual(opensAtB);
+    expect(new Set(await run('first start then b; first start then a;'))).toEqual(new Set(['inconclusive'])); // two starts: none is guessed
+  });
 
   it('two dwells of one length in a composite and its substate are two dwells (§7.18.3)', async () => {
     // `c`'s own 3 comes due while `y` waits out its 3: read as one event, the substate always took it, and `d` was

@@ -853,6 +853,37 @@ class Mapper {
    * chain into each other.
    */
   private readonly lastSuccessionTarget = new Map<ElementId | null, string>();
+  /** The action or control node written last in each body: the source §7.17.4 gives a bare `then` there. */
+  private readonly nearestAction = new Map<ElementId | null, ElementRecord>();
+  private saidThenSource = false;
+
+  /**
+   * `first a then b; action y; then z;` is read `b` to `z`, each `then` after the one before. SysML v2 §7.17.4 takes "the
+   * nearest occurrence lexically previous to the then", `y`: said once a file, where the two differ.
+   */
+  private sayThenSource(node: FirstThen, ownerId: ElementId | null, source: string): void {
+    const o = ownerId === null ? undefined : this.model.get(ownerId);
+    const near = this.nearestAction.get(ownerId);
+    if (this.saidThenSource || near === undefined || o === undefined) return;
+    if (isKindOf(o.eClass, 'StateUsage') || isKindOf(o.eClass, 'StateDefinition') || !(isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition'))) return;
+    const name = near.declaredName ?? `the unnamed ${near.eClass}`;
+    if (near.declaredName === unquoteName(source)) return;
+    this.saidThenSource = true;
+    const code = 'mapper/then-source';
+    const found = `then ${node.target}`;
+    this.diagnostics.push({
+      message:
+        `\`${found};\` is read as leading from \`${source}\`, where the succession before it ends. SysML v2 §7.17.4 takes the nearest action written before it, ` +
+        `\`${name}\`, so another tool reads this order differently.`,
+      ...posOf(node),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found,
+      hint: renderHint(code, { found }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
 
   /**
    * The entry action just mapped in each owner scope, while the members after it are still `then X;`.
@@ -1680,7 +1711,7 @@ class Mapper {
    * features start and done from … Actions::Action"). When no element of either name is visible, the end binds to a
    * nameless control node of the action standing for the inherited feature (`attrs.actionEnd`): an `InitialNode` for
    * `start`, a `DoneNode` for `done`, which the interpreter reads as the action's start and end. Save writes the word
-   * back and does not emit the node. States are left to their own reading (`entry; then s;`, `then done;`).
+   * back and does not emit the node. A state's `then done;` is left to its own reading.
    */
   /**
    * `action a; then action b;` / `then if c { … }` / `then while c { … }` in an action (SysML v2 §7.17.2: a `then`
@@ -1718,13 +1749,16 @@ class Mapper {
       return have ?? this.create(kind, { ownerId: owner, attrs: { actionEnd: word } });
     };
     for (const el of this.model.all()) {
-      if (el.eClass !== 'Succession' || !isAction(el.ownerId)) continue;
-      const owner = el.ownerId!;
+      if (el.eClass !== 'Succession' || el.ownerId === null) continue;
+      const owner = el.ownerId;
+      const inState = !isAction(owner);
+      if (inState && !['StateUsage', 'StateDefinition'].some((k) => isKindOf(this.model.get(owner)?.eClass ?? '', k))) continue;
+      // `first start then off;` in a state too: a state is an action (§7.18.1), and it opens where its start leads.
       if (el.attrs.sourceRef === 'start' && (el.source?.length ?? 0) === 0 && this.resolveRef('start', owner, el.id) === undefined) {
         this.model.update(el.id, { source: [nodeFor(owner, 'start').id] });
         this.model.setAttrs(el.id, { sourceRef: undefined });
       }
-      if (el.attrs.targetRef === 'done' && (el.target?.length ?? 0) === 0 && this.resolveRef('done', owner, el.id) === undefined) {
+      if (!inState && el.attrs.targetRef === 'done' && (el.target?.length ?? 0) === 0 && this.resolveRef('done', owner, el.id) === undefined) {
         this.model.update(el.id, { target: [nodeFor(owner, 'done').id] });
         this.model.setAttrs(el.id, { targetRef: undefined });
       }
@@ -2285,6 +2319,7 @@ class Mapper {
       for (let i = from; i < this.made.length; i++) {
         if (this.made[i].ownerId !== ownerId) continue;
         this.memberElement.set(node, this.made[i].id);
+        if ((CONTROL_NODE_KINDS as readonly string[]).includes(this.made[i].eClass) || (this.made[i].eClass.endsWith('ActionUsage') && this.made[i].attrs.stateSubaction === undefined)) this.nearestAction.set(ownerId, this.made[i]);
         break;
       }
     }
@@ -2385,6 +2420,7 @@ class Mapper {
         const sName = unquoteName(s.name);
         if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
         for (const spec of s.specializations ?? []) this.applySpecialization(edge, spec);
+        if (s.body) for (const m of s.body.members) this.mapMember(m, edge.id);
         this.refuseEndDetail(node, 'succession', [
           ['`all`', s.isSufficient === true],
           ...[...(s.succMult ?? []), ...(s.srcMult ?? []), ...(s.tgtMult ?? []), ...(s.t2Mult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
@@ -2424,7 +2460,9 @@ class Mapper {
           });
           return;
         }
-        this.makeEdge('Succession', ownerId, source, ft.target, node);
+        if (ft.source === undefined) this.sayThenSource(ft, ownerId, source);
+        const edge = this.makeEdge('Succession', ownerId, source, ft.target, node);
+        if (ft.body) for (const m of ft.body.members) this.mapMember(m, edge.id);
         this.lastSuccessionTarget.set(ownerId, ft.target);
         return;
       }
@@ -3052,6 +3090,7 @@ class Mapper {
     // a half statement; the serializer's endpoint fallback reads it now.
     const el = this.create('Allocation', {
       ownerId: ownerId ?? undefined,
+      ...(node.name === undefined ? {} : { declaredName: unquoteName(node.name) }),
       source: [],
       target: [],
       attrs: {
@@ -3068,6 +3107,7 @@ class Mapper {
       (r) => `Unresolved allocation target '${r}'`,
       (r) => `Unresolved allocation source '${r}'`,
     );
+    if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
 
   /** Resolve a source/target pair and build an endpoint-bearing edge element. */
@@ -3307,10 +3347,11 @@ class Mapper {
       this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
         `\`${own};\` declares a node of this tool's own; SysML v2 names ${node.kind === 'done' ? 'the end of an action in a succession (`then done;`' : 'the start of an action in a succession (`first start;`'}, §7.17.4), and another tool may refuse it.`);
     }
-    this.create(eClass, {
+    const el = this.create(eClass, {
       ownerId: ownerId ?? undefined,
       declaredName: unquoteName(node.name),
     });
+    if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
 
   /**
@@ -3616,6 +3657,20 @@ class Mapper {
       n.connectSource = [node.name, ...chain].join('.');
       n.connectTarget = node.sendTarget;
       n.connTgtMult = node.sendMult;
+      n.sendMult = [];
+      n.name = undefined;
+      n.sendTarget = undefined;
+      n.nameChain = [];
+    } else if (
+      (node.keyword === 'flow' || node.keyword === 'message') && !node.isDef && node.name !== undefined && node.sendTarget !== undefined &&
+      node.flowFrom === undefined && (node.specializations ?? []).length === 0 && (node.multiplicity ?? []).length === 0 &&
+      node.valueOp === undefined && node.ofPayload === undefined
+    ) {
+      // `flow a.o to b.i;` (SysML v2 §8.2.2.16 FlowDeclaration): with no `from`, what stands before `to` is the first end.
+      const n = node as { -readonly [K in keyof Definition]: Definition[K] };
+      n.flowFrom = [node.name, ...chain].join('.');
+      n.flowTo = node.sendTarget;
+      n.toMult = node.sendMult;
       n.sendMult = [];
       n.name = undefined;
       n.sendTarget = undefined;
