@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 198
-- **Tests:** 6748 total — 6748 passed, 0 failed, 0 skipped
+- **Tests:** 6751 total — 6751 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -67,7 +67,7 @@
 | test/unit/cli-reference.test.ts | 31 | 0 | 0 |
 | test/unit/collab.binding.test.ts | 36 | 0 | 0 |
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
-| test/unit/construct-audit.test.ts | 4 | 0 | 0 |
+| test/unit/construct-audit.test.ts | 5 | 0 | 0 |
 | test/unit/contracts-table.test.ts | 10 | 0 | 0 |
 | test/unit/core.model.test.ts | 33 | 0 | 0 |
 | test/unit/diagnostic-codes.test.ts | 21 | 0 | 0 |
@@ -92,7 +92,7 @@
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
 | test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
-| test/unit/fv-coverage-audit.test.ts | 125 | 0 | 0 |
+| test/unit/fv-coverage-audit.test.ts | 127 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
 | test/unit/langium.direction.test.ts | 5 | 0 | 0 |

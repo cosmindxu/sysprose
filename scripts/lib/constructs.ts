@@ -162,9 +162,94 @@ const VARIABILITY: readonly Row[] = [
   ['specialised variation', FAM + 'part def Sport :> Car { variation part :>> eng { variant part eight : E6; } }', FAM + 'part def Sport :> Car;'],
 ];
 
+
+/** An action `M` over steps a and b, run by the action runner. */
+const action = (body: string): string =>
+  `item def I; port def P { in item i : I; } action def F; part def Host { port p : P; action M { attribute n : ScalarValues::Integer = 0; attribute on : ScalarValues::Boolean = true; ${body} } }`;
+const AB = 'action a; action b; first start then a; first a then b;';
+const ACTIONS: readonly Row[] = [
+  ['succession `first then`', 'action a; action b; first b then a;', 'action a; action b; first a then b;'],
+  ['`succession` with its word and a name', 'action a; action b; succession s first b then a;', 'action a; action b; succession s first a then b;'],
+  ['`first` alone', 'action a; action b; first b; then a;', 'action a; action b; first a then b;'],
+  ['`then` before an action', 'action a; then action b;', 'action a; action b;'],
+  ['`merge`', 'action a; merge m; action b; first a then m; first m then b;', 'action a; action b; first a then b;'],
+  ['`fork` and `join`', 'action a; fork f; action b; action c; join j; first a then f; first f then b; first f then c; first b then j; first c then j;', 'action a; action b; action c; first a then b; first b then c;'],
+  ['`decide` with `if` and `else`', 'action a; decide d; if n > 3 then b; else c; action b; action c; first a then d;', 'action a; decide d; if n > 3 then c; else b; action b; action c; first a then d;'],
+  ['`if` action', 'if on { assign n := 5; }', 'if not on { assign n := 5; }'],
+  ['`if` action with `else`', 'if not on { assign n := 5; } else { assign n := 7; }', 'if not on { assign n := 5; }'],
+  ['`while` and `until`', 'while n < 3 { assign n := n + 1; } until n > 1;', 'while n < 3 { assign n := n + 1; }'],
+  ['`loop`', 'loop { assign n := n + 1; } until n > 4;', 'action a;'],
+  ['`for`', 'for i : ScalarValues::Integer in (1, 2, 3) { assign n := n + i; }', 'for i : ScalarValues::Integer in (1, 2) { assign n := n + i; }'],
+  ['`assign`', 'assign n := 5;', 'assign n := 6;'],
+  ['`send` with `via` and `to`', 'item v : I; send v via p to b; action b;', 'item v : I; action b;'],
+  ['`accept` with `via`', 'accept v : I via p; action b;', 'action b;'],
+  ['`decide`', 'action a; decide d; action b; action c; first a then d; first d then b; first d then c;', 'action a; fork d; action b; action c; first a then d; first d then b; first d then c;'],
+  ['`while`', 'while n < 3 { assign n := n + 1; }', 'assign n := 1;'],
+  ['`for` alone', 'for i : ScalarValues::Integer in (1, 2, 3) { assign n := n + i; }', 'assign n := 1;'],
+  ['`accept after`', 'accept after 5 [SI::s]; action b;', 'action b;'],
+  ['`accept when`', 'accept when on; action b;', 'action b;'],
+  ['`terminate`', AB + ' terminate a;', AB],
+  ['`perform`', 'action a; perform Host2::go; first a then b; action b;', 'action a; first a then b; action b;'],
+  ['`perform action` declared', 'perform action q : F; action b; first b then q;', 'action b; action q; first b then q;'],
+  ['`in` and `out` parameters', 'action a { out item x : I; } action b { in item y : I; } flow a.x to b.y;', 'action a { out item x : I; } action b { out item y : I; } flow a.x to b.y;'],
+  ['`inout` parameter', 'action a { inout item x : I; } action b { in item y : I; } flow a.x to b.y;', 'action a { in item x : I; } action b { in item y : I; } flow a.x to b.y;'],
+  ['`succession flow`', 'action b { in item y : I; } action a { out item x : I; } succession flow a.x to b.y;', 'action b { in item y : I; } action a { out item x : I; } flow a.x to b.y;'],
+  ['action definition by its body', 'action a : G2; first start then a; action def G2 { action x; action y; first x then y; }', 'action a; first start then a; action def G2 { action x; action y; first x then y; }'],
+];
+
+/** The words the standard gives beside a sign, and the forms of occurrences, allocations and references. */
+const WORDS: readonly Row[] = [
+  ['`specializes`', 'part def S { port p; } part def A specializes S { port :>> p [0..1]; } part a : A;', 'part def S { port p; } part def A { port p [0..1]; } part a : A;'],
+  ['`defined by`', 'part def A; part a defined by A; part b : A; part v { part x : A [1]; part y [3] :> x; }', 'part def A; part a defined by A; part b : A; part v { part x : A [1]; part y [1] :> x; }'],
+  ['`subsets`', 'part def A; part v { part xs : A [2]; part y : A [5] subsets xs; }', 'part def A; part v { part xs : A [2]; part y : A [5]; }'],
+  ['`redefines`', 'part def A; part def B { part a : A [0..1]; } part b : B { part redefines a [3]; }', 'part def A; part def B { part a : A [0..1]; } part b : B;'],
+  ['`references`', 'part def A; part a : A [1]; part v { part y : A [3] references a; }', 'part def A; part a : A [1]; part v { part y : A [3]; }'],
+  ['`crosses` by its sign', 'part def H { part d : D; } part def D { part h : H; } connection def L { end part x : H => x.d; end part y : D => x.d; }', 'part def H { part d : D; } part def D { part h : H; } connection def L { end part x : H => y.h; end part y : D => x.d; }'],
+  ['a feature with no kind', 'part def A; part def P { a : A [0..1]; } part p : P { :>> a [3]; }', 'part def A; part def P { a : A [0..5]; } part p : P { :>> a [3]; }'],
+  ['`ref`', 'part def A; attribute def D { part a : A; }', 'part def A; attribute def D { ref a : A; }'],
+  ['occurrence definition and usage', 'occurrence def O; part def A; occurrence o : A [2..1];', 'occurrence def O; part def A; occurrence o : A;'],
+  ['individual usage', 'individual part def I; part def A; individual x : A;', 'individual part def I; part def A; individual x : I;'],
+  ['`event`', 'part def A; part a : A { event occurrence e; }', 'part def A; part a : A { occurrence e; }'],
+  ['`occurrence`', 'part def A; attribute def D { occurrence o; }', 'part def A; attribute def D { ref o; }'],
+  ['`connection`', 'part def A; part a : A; part b : A; part c : A; connection k connect a to b;', 'part def A; part a : A; part b : A; part c : A;'],
+  ['`end`', 'part def A; connection def L { end part x : A; end part y : A; }', 'part def A; connection def L { end part x : A; part y : A; }'],
+  ['`enum`', 'enum def E { enum a; enum b; }', 'enum def E { enum a; attribute b; }'],
+  ['`event` of an occurrence', 'part def A; part a : A { occurrence o; event o; }', 'part def A; part a : A { occurrence o; }'],
+  ['item definition', 'item def I; item def J; part def A { out item x : I; } part def B { in item y : J; } part a : A; part b : B; flow of J from a.x to b.y;', 'item def I; item def J; part def A { out item x : J; } part def B { in item y : J; } part a : A; part b : B; flow of J from a.x to b.y;'],
+  ['`binding` with its word', 'part def A { attribute m : ScalarValues::Real = 5.0; attribute k : ScalarValues::Real; binding k = m; } requirement r { subject a : A; require constraint { a.k > 3.0 } }', 'part def A { attribute m : ScalarValues::Real = 5.0; attribute k : ScalarValues::Real; } requirement r { subject a : A; require constraint { a.k > 3.0 } }'],
+  ['allocation definition', 'allocation def L; part def A; part a : A; part b : A;', 'part def A; part a : A; part b : A;'],
+  ['`allocation … allocate`', 'part def A; part a : A; part b : A; allocation l allocate a to b;', 'part def A; part a : A; part b : A;'],
+  ['`default =`', 'part def A { attribute m : ScalarValues::Real default = 1.0; } part a : A { attribute :>> m = 5.0; }', 'part def A { attribute m : ScalarValues::Real = 1.0; } part a : A { attribute :>> m = 5.0; }'],
+  ['`enum` value with a value', 'attribute def L :> ScalarValues::Real; enum def E :> L { enum a = 1.0; enum b = "x"; }', 'attribute def L :> ScalarValues::Real; enum def E :> L { enum a = 1.0; enum b = 2.0; }'],
+  ['interface end with no kind', 'port def P { out item i; } interface def L { end x : P; end y : P; } part def A { port p : P; } part a : A; part b : A; interface : L connect a.p to b.p;', 'port def P { out item i; } interface def L { end x : P; end y : ~P; } part def A { port p : P; } part a : A; part b : A; interface : L connect a.p to b.p;'],
+  ['interface of three ends', 'port def P; part def A { port p : P; } part a : A; part b : A; part c : A; interface connect (a.p, b.p, c);', 'port def P; part def A { port p : P; } part a : A; part b : A; part c : A; interface connect (a.p, b.p, c.p);'],
+  ['message between events', 'item def I; part a { event occurrence s; } part b { event occurrence t; } message of I from a.s to b.t;', 'item def I; part a { event occurrence s; } part b { event occurrence t; }'],
+];
+
+const STATE_FORMS: readonly Row[] = [
+  ['effect with a body', PLAIN.replace('accept E', 'accept E do action { assign n := 5; }') + ' transition u first b if n > 3 then c;', PLAIN + ' transition u first b if n > 3 then c;'],
+  ['effect that accepts', PLAIN.replace('accept E', 'accept E do accept F'), PLAIN],
+  ['entry that sends', PLAIN.replace('state b;', 'state b { entry send new F() via p; }'), PLAIN],
+  ['entry that accepts', PLAIN.replace('state b;', 'state b { entry accept F; }'), PLAIN],
+  ['entry that assigns', PLAIN.replace('state b;', 'state b { entry assign n := 5; }') + ' transition u first b if n > 3 then c;', PLAIN + ' transition u first b if n > 3 then c;'],
+  ['do by reference', PLAIN.replace('state b;', 'state b { do act; }') + ' transition u first b if n > 3 then c;', PLAIN + ' transition u first b if n > 3 then c;'],
+  ['`transition` with no source', 'first start then a; state a; transition accept E then b; state b; state c;', 'first start then a; state a; state b; state c;'],
+  ['transition without its word `first`', PLAIN.replace('transition t first a', 'transition a'), PLAIN.replace('transition t first a', 'transition b')],
+  ['guarded target transition', 'first start then a; state a; if n < 3 then b; state b; state c;', 'first start then a; state a; state b; state c;'],
+  ['parallel state definition', PLAIN + ' } state def PD parallel { state x { first start then x1; state x1; state x2; transition first x1 accept E then x2; } state y; } part z {', PLAIN + ' } state def PD { state x { first start then x1; state x1; state x2; transition first x1 accept E then x2; } state y; } part z {'],
+  ['state of a definition with transitions', PLAIN.replace('state b;', 'state b : TD;') + ' state def TD { first start then x; state x; state y; transition first x accept E then y; }', PLAIN + ' state def TD { first start then x; state x; state y; transition first x accept E then y; }'],
+  ['state of a definition with an entry action', PLAIN.replace('state b;', 'state b : ED;') + ' state def ED { entry assign n := 5; }', PLAIN + ' state def ED { entry assign n := 5; }'],
+  ['state of a definition with states alone', PLAIN.replace('state b;', 'state b : SD;') + ' state def SD { state x; state y; }', PLAIN + ' state def SD { state x; state y; }'],
+  ['exhibited state', PLAIN + ' } state def XD { state x; } part q { exhibit state xs : XD;', PLAIN + ' } state def XD { state x; } part q {', 'it says which part performs a machine; the machine is walked as itself, and the interface checks read the part'],
+  ['exhibited state by reference', PLAIN + ' } state def XD { state x; } state xs : XD; part q { exhibit xs;', PLAIN + ' } state def XD { state x; } state xs : XD; part q {', 'as an exhibited state by its definition'],
+];
+
 export const CONSTRUCTS: readonly Construct[] = [
   ...rows('states', machine, STATES),
+  ...rows('states', machine, STATE_FORMS),
   ...rows('interfaces', ports, INTERFACES),
   ...rows('blocks', (b) => b, BLOCKS),
+  ...rows('blocks', (b) => b, WORDS),
+  ...rows('blocks', action, ACTIONS),
   ...rows('variability', (b) => b, VARIABILITY),
 ];

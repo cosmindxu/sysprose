@@ -2337,10 +2337,12 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
 - [x] **Every construct of the four areas is decided, said or refused** (`scripts/construct-audit.ts`, held by
-      `test/unit/construct-audit.test.ts`): 125 minimal pairs, the model with a construct and without it, compared over the
-      load, the walk, the variability, interface and connection reports, the runs and the verdicts. 27 were silent on
-      2026-12-23, nine of them wrongly: two disjoint generals, `::>` above a multiplicity, an end's inherited minimum, the
-      numbers of joined port features, `:=`, `constant`, `ordered`, `abstract` and `ref` usages, a state's multiplicity.
+      `test/unit/construct-audit.test.ts`): 192 minimal pairs, the model with a construct and without it, compared over the
+      load, the walk, the variability, interface and connection reports, the runs and the verdicts. The list is measured
+      against the grammar: every word of every production of §8.2.2.6 to §8.2.2.18 is what some pair turns on.
+      Found so on 2026-12-23: `state b : BD;` was walked as an empty state, and a property that BD's transitions break
+      passed; a step of an action definition ran nothing of it, a body's assignment ran beside its step, and a step nothing
+      leads to was left out, each in a run said to be complete; and nine constructs were read without a word.
 - [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-23).
       Every other statement the parser stops at is refused by name with a reason, the ones behind a first error too: 176
       refusals, none without (`scripts/omg-refusals.ts`). In the four areas those are `do send s to p`, `all x`,
