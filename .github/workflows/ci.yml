@@ -10,12 +10,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Four jobs side by side. In one job, one after another, they took 85 minutes (run 51426118553): 58 of unit tests, 17 of
+# browser tests, 7 of the recount. The unit suite is run once, in three shards.
 jobs:
-  test:
-    name: typecheck · unit/integration · build · e2e
+  unit:
+    name: unit/integration (${{ matrix.shard }} of 3)
     runs-on: ubuntu-latest
-    # A green run takes 52-70 minutes. Without a limit a hung Vitest step holds the runner for GitHub's six hours.
-    timeout-minutes: 120
+    # Without a limit a hung Vitest step holds the runner for GitHub's six hours.
+    timeout-minutes: 75
+    strategy:
+      # A red shard leaves the others running: every failure of a push is seen at once.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -46,15 +53,35 @@ jobs:
           git -C "$dir" fetch -q --depth 1 --filter=blob:none origin ee25530ed24b8c93a0e3e4b8d5fbfaa5a8d8ffb4
           git -C "$dir" checkout -q FETCH_HEAD
 
+      # Each shard writes its own results; the `summary` job reads the three, rather than running the suite again.
+      - name: Unit + integration + conformance + server + interop (Vitest)
+        run: npm test -- --shard=${{ matrix.shard }}/3 --reporter=json --outputFile.json=test-results/unit-results-${{ matrix.shard }}.json
+
+      - name: Keep the shard's results for the summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-results-${{ matrix.shard }}
+          path: test-results/unit-results-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  checks:
+    name: typecheck · build · constraint classes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Typecheck
         run: npm run typecheck
-
-      # The suite runs ONCE. The JSON reporter rides beside the default one, so
-      # the summary check at the end reads this run rather than starting a
-      # second: this is the job's longest step (9 of its 16 minutes on 8cd1bfa).
-      - name: Unit + integration + conformance + server + interop (Vitest)
-        id: vitest
-        run: npm test -- --reporter=json --outputFile.json=test-results/unit-results.json
 
       - name: Production build
         run: npm run build
@@ -67,13 +94,28 @@ jobs:
       - name: Constraint-class facts hold (recount, no solver)
         run: npm run census:classes -- --check --strict
 
-      # The recount above may fail on a hand-raised fact; the E2E result is still wanted beside it.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production build
+        run: npm run build
+
       - name: Install Playwright Chromium
-        if: ${{ !cancelled() }}
         run: npx playwright install --with-deps chromium
 
       - name: End-to-end (Playwright)
-        if: ${{ !cancelled() }}
         run: npx playwright test
 
       - name: Upload E2E report on failure
@@ -86,19 +128,43 @@ jobs:
             test-results/
           retention-days: 7
 
-      # `docs/TEST-SUMMARY.md` is regenerated from the Vitest step's JSON and
-      # must come out byte-identical to the committed file, so a push that adds
-      # or removes a test, or adds, removes or renames a test file, without
-      # refreshing the summary fails here, with the rows that moved in the diff.
-      # It runs whenever the Vitest step was green, whatever the build and E2E
-      # did. A run with a skip is refused rather than summarised (the generator
-      # exits 1 and writes nothing): the summary records green runs only, and a
-      # skip here means a case the committed summary counts as passed did not run.
+  # `docs/TEST-SUMMARY.md` is regenerated from the three shards' JSON and must
+  # come out byte-identical to the committed file, so a push that adds or
+  # removes a test, or adds, removes or renames a test file, without refreshing
+  # the summary fails here, with the rows that moved in the diff. It runs
+  # whenever every shard was green, whatever the build and E2E did. A run with a
+  # skip is refused rather than summarised (the generator exits 1 and writes
+  # nothing): the summary records green runs only, and a skip here means a case
+  # the committed summary counts as passed did not run. So is a run with a
+  # shard's file missing, or a test file in two of them.
+  summary:
+    name: docs/TEST-SUMMARY.md is this run's
+    needs: unit
+    if: ${{ !cancelled() && needs.unit.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Read the shards' results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unit-results-*
+          path: test-results
+          merge-multiple: true
+
       - name: docs/TEST-SUMMARY.md is this run's
-        if: ${{ !cancelled() && steps.vitest.outcome == 'success' }}
         run: |
           set -euo pipefail
-          npx tsx scripts/gen-test-report.ts --from test-results/unit-results.json
+          npx tsx scripts/gen-test-report.ts --from test-results/unit-results-1.json --from test-results/unit-results-2.json --from test-results/unit-results-3.json
           if ! git diff --exit-code docs/TEST-SUMMARY.md; then
             echo "::error file=docs/TEST-SUMMARY.md::not this run's summary (diff above): refresh it from a green gate run, as CLAUDE.md's Validation gate says"
             exit 1
