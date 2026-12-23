@@ -477,6 +477,24 @@ function implicitId(prefix: string, ...parts: string[]): string {
   return `${prefix}-${hex}`;
 }
 
+/** The names leading from `cur` to what its alias `name` stands for, when that is inside the alias's own owner. */
+function aliasPath(model: Model, cur: ElementRecord, name: string): string[] | undefined {
+  for (const o of [cur, ...generalizationsWithImplicit(model, cur.id)]) {
+    const alias = model.children(o.id).find((c) => c.eClass === 'Membership' && nameMatches(c, name));
+    if (alias === undefined) continue;
+    const path: string[] = [];
+    let at = model.get(alias.target?.[0] ?? '');
+    while (at && at.id !== o.id) {
+      const n = at.declaredName ?? at.declaredShortName;
+      if (n === undefined || n === name) return undefined;
+      path.unshift(n);
+      at = at.ownerId === null ? undefined : model.get(at.ownerId);
+    }
+    return at && path.length > 0 ? path : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Walk a chain `segs` starting from `anchor`. Each segment prefers a direct
  * containment child; failing that, a feature inherited through the type
@@ -492,14 +510,23 @@ function walkChain(
   commit: boolean,
 ): ElementRecord | undefined {
   let cur = anchor;
-  for (const seg of segs) {
+  const left = [...segs];
+  let hops = 0;
+  while (left.length > 0) {
+    const seg = left.shift()!;
     const direct = childNamed(model, cur.id, seg);
-    if (direct) {
+    if (direct && direct.eClass !== 'Membership') {
       cur = direct;
       continue;
     }
-    const proto = findTypeFeature(model, cur, seg);
-    if (!proto) return undefined;
+    const proto = direct ? undefined : findTypeFeature(model, cur, seg);
+    if (!proto || proto.eClass === 'Membership') {
+      // `p.pq` under `alias pq for q;`, written in `p` or in what types it: the path of what the alias stands for.
+      const path = aliasPath(model, cur, seg);
+      if (path === undefined || ++hops > 8) return undefined;
+      left.unshift(...path);
+      continue;
+    }
     cur = commit ? ensureImplicitFeature(model, cur, proto, seg) : proto;
   }
   return cur;
