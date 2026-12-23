@@ -27,6 +27,11 @@
           "minimum": 0,
           "description": "Obligations discharged non-vacuously BY THE ENGINE THAT WAS ASKED FOR. Under `--engine literal` a `holds-at-values` row counts; under `smt` and `auto` it does not."
         },
+        "tautologies": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Obligations proved because their clause is true of every model: not in `discharged`, and a run with one is never exit 0. Absent when there is none."
+        },
         "violated": {
           "type": "integer",
           "minimum": 0,
@@ -57,6 +62,7 @@
         "toolAbsent",
         "results",
         "discharged",
+        "tautologies",
         "violated",
         "inconclusive",
         "designAdmitted",
@@ -79,6 +85,11 @@
         "toolAbsent": { "type": "boolean" },
         "results": { "type": "array", "items": { "$ref": "#/definitions/obligationVerdict" } },
         "discharged": { "type": "integer", "minimum": 0 },
+        "tautologies": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Rows whose `tautology` is true. They are counted here, and in neither `discharged` nor `inconclusive`."
+        },
         "violated": { "type": "integer", "minimum": 0 },
         "inconclusive": { "type": "integer", "minimum": 0 },
         "designAdmitted": { "type": "integer", "minimum": 0 },
@@ -283,7 +294,7 @@
         },
         "tautology": {
           "type": "boolean",
-          "description": "`check(¬G)` alone was unsat: the goal is true of every model, so it is honestly proved and says nothing about THIS design. Always false from the literal engine, which never proves anything."
+          "description": "`check(¬G)` alone was unsat: the goal is true of every model, so it is honestly proved and says nothing about THIS design. The row keeps `claim: proved` and `discharged: true`; the run does not count it as discharged and exits 2. Always false from the literal engine, which never proves anything."
         },
         "core": {
           "type": "array",

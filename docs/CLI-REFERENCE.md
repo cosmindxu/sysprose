@@ -340,7 +340,7 @@ npm run sysprose -- verify <file.sysml|-> [options]
 
 Computed by `verifyModel (src/api/verification.ts)`. With `--json` the answer is published under `verify`, beside `ok` and `file`.
 
-**Exit codes.** 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it.
+**Exit codes.** 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, a clause true of every model, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it.
 
 ### `consistency`
 
@@ -360,7 +360,7 @@ npm run sysprose -- consistency <file.sysml|-> [options]
 
 Computed by `consistencyReport (src/api/verification.ts)`. With `--json` the answer is published under `consistency`, beside `ok` and `file`.
 
-**Exit codes.** 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it.
+**Exit codes.** 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, a clause true of every model, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it.
 
 ### `refine`
 

@@ -2877,6 +2877,13 @@ $ echo $?
   discharged for free: `verification/vacuous`, exit 2, never a pass.
 - **Is the goal true of *every* model?** `panel.area == panel.area` is honestly
   proved and honestly useless, so it is proved **and flagged as a tautology**.
+  The run counts it apart (`1 true of every model`), not as discharged, warns of
+  it (`verification/tautology`), and is never exit 0: exit 2, or 1 if something
+  else is refuted. `--allow-inconclusive` does not forgive it, and a verification
+  case that stands on one is inconclusive. Two limits: `--engine literal` reads
+  the clause at one point, does not find these, and counts it as holding there;
+  and `evidence-attach` writes the claim, so a tautology's record still writes
+  `verdict = "pass"`.
 
 **A counterexample is re-checked before you see it.** Every witness the solver
 returns is substituted back through this tool's own evaluator — over the exact

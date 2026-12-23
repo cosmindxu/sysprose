@@ -415,6 +415,7 @@ interface BoundsVerdict {
 function judge(report: VerifyReport, degraded: boolean): Verdict {
   return {
     discharged: report.discharged,
+    ...(report.tautologies > 0 ? { tautologies: report.tautologies } : {}),
     violated: report.violated,
     inconclusive: report.inconclusive,
     designAdmitted: report.designAdmitted,
@@ -2144,7 +2145,7 @@ function verdictLines(v: ObligationVerdict, why: boolean): string[] {
     // A tautology is still proved and is still worth saying out loud: `x == x`
     // holds of every model, so it is evidence about arithmetic rather than
     // about this design.
-    ...(v.tautology ? ['    tautology: true of every model, so it says nothing about this one'] : []),
+    ...(v.tautology ? ['    tautology: true of every model, so it says nothing about this one and is not counted as discharged'] : []),
     // ASKED FOR BY NAME, and printed under the claim it is about. It is a
     // display and nothing else: the same run prints the same claim, the same
     // code and the same exit status with the flag and without it.
@@ -2292,6 +2293,7 @@ async function reportVerify(
     // part that decides the exit code.
     `${name}: ${r.inconclusive} inconclusive, ${r.discharged} discharged, ${r.violated} refuted` +
       `${r.designAdmitted > 0 ? `, ${r.designAdmitted} design-admitted` : ''}` +
+      `${r.tautologies > 0 ? `, ${r.tautologies} true of every model` : ''}` +
       ` — engine ${r.engine}${r.engineAsked !== r.engine ? ` (asked for ${r.engineAsked})` : ''}`,
     // The sentence that keeps the whole command honest, and it is engine-shaped:
     // a point evaluation may never be read as a proof, and a run with no engine
@@ -2330,6 +2332,12 @@ async function reportVerify(
         `${o.clausesFrom.map((c) => c.qualifiedName).join(', ')}'s — whether they say what its text says is not checked` +
         (flagGiven(args, 'require-clauses') ? ' (--require-clauses: exit 2)' : ''),
     ),
+    ...(r.tautologies > 0
+      ? [
+          `  ${r.tautologies} obligation(s) true of every model: proved, and not counted as discharged, because nothing ` +
+            'about this design was shown. A run with one is never exit 0, with or without `--allow-inconclusive`',
+        ]
+      : []),
     ...((r.leftOut ?? []).length > 0
       ? [
           `  left out: ${r.leftOut!.length} statement(s) tagged \`#prose\` or \`#prompt\`, of which nothing was judged`,

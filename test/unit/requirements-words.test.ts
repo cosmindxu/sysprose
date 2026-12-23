@@ -6,8 +6,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { TAGGED_NOT_JUDGED_CODE, verifyModel } from '@api/verification';
+import { TAGGED_NOT_JUDGED_CODE, TAUTOLOGY_CODE, verifyModel } from '@api/verification';
 import type { Model } from '@core/index';
+import { loadZ3 } from '@semantics/smt/z3-bridge';
 import { loadModelText } from '@text/load';
 import { main as sysproseMain } from '../../scripts/sysprose';
 
@@ -91,4 +92,48 @@ describe('a statement tagged `#prose` or `#prompt` is named by `verify`, not dro
     expect(r.leftOut).toBeUndefined();
     expect(r.diagnostics).toEqual([]);
   });
+});
+
+describe('a clause true of every model is proved, and is not a discharge', () => {
+  const SAME = 'requirement def Same { subject d : D; require constraint { d.m <= d.m } }';
+
+  beforeAll(async () => {
+    if ((await loadZ3()).absent) throw new Error('z3 is not installed');
+  });
+
+  it('counts it apart, exits 2, and warns of it', async () => {
+    const r = await verifyModel(await load(`package P { ${PART} ${HEAVY} ${SAME} }`), { engine: 'smt' });
+    expect([r.discharged, r.tautologies, r.inconclusive, r.violated, r.exitCode]).toEqual([1, 1, 0, 0, 2]);
+    expect(r.results.map((v) => [v.requirement?.qualifiedName, v.claim, v.tautology])).toEqual([
+      ['P::Heavy', 'proved', false],
+      ['P::Same', 'proved', true],
+    ]);
+    expect(r.diagnostics.map((d) => [d.code, d.severity, d.message.split(':')[2]])).toEqual([[TAUTOLOGY_CODE, 'warning', 'Same']]);
+  }, 60_000);
+
+  it('is not forgiven by `--allow-inconclusive`, and a refutation beside it is still exit 1', async () => {
+    const forgiving = await verifyModel(await load(`package P { ${PART} ${SAME} }`), { engine: 'smt', allowInconclusive: true });
+    expect([forgiving.discharged, forgiving.forgiven, forgiving.exitCode]).toEqual([0, 0, 2]);
+    const refuted = await verifyModel(
+      await load(`package P { ${PART} ${SAME} requirement def Light { subject d : D; require constraint { d.m <= 25.0 } } }`),
+      { engine: 'smt' },
+    );
+    expect([refuted.tautologies, refuted.violated, refuted.exitCode]).toEqual([1, 1, 1]);
+  }, 60_000);
+
+  it('a verification case that stands on one alone has not passed', async () => {
+    const r = await verifyModel(
+      await load(`package P { ${PART} ${SAME} ${HEAVY} verification def V { objective { verify Same; } } verification def W { objective { verify Heavy; } } }`),
+      { engine: 'smt' },
+    );
+    expect(r.cases.cases.map((c) => [c.case.qualifiedName, c.verdict, c.facet])).toEqual([
+      ['P::V', 'inconclusive', 'inconclusive'],
+      ['P::W', 'pass', 'pass'],
+    ]);
+  }, 60_000);
+
+  it('leaves a run with none of them as it was', async () => {
+    const r = await verifyModel(await load(`package P { ${PART} ${HEAVY} }`), { engine: 'smt' });
+    expect([r.discharged, r.tautologies, r.exitCode, r.diagnostics.length]).toEqual([1, 0, 0, 0]);
+  }, 60_000);
 });

@@ -1306,6 +1306,13 @@ const CODES = [
   },
 
   {
+    code: 'verification/tautology',
+    source: 'verification',
+    severity: 'warning',
+    when: 'A clause is true of every model (`d.mass <= d.mass`), shown under z3 with no axiom of the model asserted. The row is `proved` and its own `code` is null; the run counts it apart from `discharged` and is exit 2, because nothing about this design was shown. `--engine literal` reads the clause at one point and does not find these.',
+    hint: 'State a bound the design has to meet: compare the feature with a value or with another feature, and not with itself. `--allow-inconclusive` does not lower this one.',
+  },
+  {
     code: 'verification/tagged-statement-not-judged',
     source: 'verification',
     severity: 'warning',

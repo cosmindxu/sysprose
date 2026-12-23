@@ -655,6 +655,7 @@ export async function runSolverCheck(spec: CheckSpec, ctx: CheckContext): Promis
         const leftOut = r.leftOut?.length ?? 0;
         summary =
           `${r.inconclusive} inconclusive, ${r.discharged} discharged, ${r.violated} refuted` +
+          (r.tautologies > 0 ? `, ${r.tautologies} true of every model` : '') +
           (leftOut > 0 ? `, ${leftOut} tagged \`#prose\` or \`#prompt\` left out` : '');
         break;
       }
