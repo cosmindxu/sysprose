@@ -1958,7 +1958,7 @@ class Mapper {
           const endOwner = req.op === '::>' && el.attrs.isEnd === true && el.ownerId != null ? this.model.get(el.ownerId) : undefined;
           const naryEnd = endOwner !== undefined && (endOwner.attrs.naryList === true || CHAIN_CONNECTOR_CLASSES.has(endOwner.eClass));
           const cross: Record<string, string> = req.op === '=>' ? { crossForm: (req.node as Specialization).op === '=>' ? '=>' : 'crosses' } : {};
-          const chain = (req.op === ':>' || req.op === '=>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: req.ref.trim() } : undefined;
+          const chain = (req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: req.ref.trim() } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
             { ownerId: el.id, source: [el.id], target: [targetId], ...(chain || req.op === '=>' ? { attrs: { ...chain, ...cross } } : {}) },

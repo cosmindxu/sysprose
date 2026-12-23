@@ -2334,10 +2334,10 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
-- [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
-      The rest are refused aloud, the commonest by name and clause (`mapper/notation-not-read`). State machines and actions: `do send s to p`, a target path in
-      `assign`, `terminate` and `include`. Connections: `succession flow f : F;` with no ends, `interface i connect` over several lines. Variability: `all x`. Also `filter`,
-      `expose`, `individual def`, `event x :>> y;`, `locale` without `comment`, a multiplicity naming a feature.
+- [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-23).
+      Every other statement the parser stops at is refused by name with a reason, the ones behind a first error too: 176
+      refusals, none without (`scripts/omg-refusals.ts`). In the four areas those are `do send s to p`, `all x`,
+      `succession flow f : F;` with no ends, a visibility on a succession, and `accept x after …` with a payload.
 - [x] **`first start then off;` in a state** opens the machine there, and a start written in a nested state is that state's own:
       it was taken for the machine's, which then opened at the first state declared.
 - [x] **A bare `then x;` in an action** leads from the nearest action written before it (§7.17.4), since
@@ -2381,9 +2381,9 @@ Wrong or misleading today, most important first:
 - [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
       `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
       "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.
-- [ ] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). It is the documented and tested
-      contract (`prose-only-allow-inconclusive`), so changing it is the owner's decision: it may turn a user's pipeline red.
-      Without a decision: say how many of the forgiven rows have no clause, and add a stricter flag to opt into.
+- [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
+      (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
+      forgive them.
 
 Small additions that rest on what exists:
 

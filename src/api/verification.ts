@@ -885,6 +885,11 @@ export interface VerifyOptions {
   free?: readonly string[];
   /** Lower 2 → 0 for the undecided codes only. Never for a violation. */
   allowInconclusive?: boolean;
+  /**
+   * `allowInconclusive` does not forgive a requirement with no clause to check (prose only): nobody can decide it, whatever
+   * engine or time it is given, so a run over it is exit 2. Without `allowInconclusive` it is exit 2 already.
+   */
+  requireClauses?: boolean;
   /** Restrict to obligations at or under this element. */
   scopeId?: ElementId;
   /**
@@ -1444,6 +1449,7 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     timeoutMs,
     strictVacuity,
     allowInconclusive,
+    requireClauses: opts.requireClauses === true,
   });
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
@@ -1668,8 +1674,11 @@ async function judge(input: {
   timeoutMs: number;
   strictVacuity: boolean;
   allowInconclusive: boolean;
+  requireClauses: boolean;
 }): Promise<ObligationVerdict[]> {
   const { model, rows, engine, load, strictVacuity, allowInconclusive } = input;
+  // `--require-clauses`: prose with nothing to check is not one of the undecided rows the flag may lower.
+  const forgives = (row: Obligation): boolean => allowInconclusive && !(input.requireClauses && row.status === 'no-formal-clause');
 
   if (engine === 'smt' && load !== null && load.absent) {
     return rows
@@ -1683,7 +1692,7 @@ async function judge(input: {
           bindings: [],
           bound: { kind: 'none', detail: 'nothing was run, so nothing is claimed' },
           engine,
-          allowInconclusive,
+          allowInconclusive: forgives(row),
           strictVacuity,
         }),
       );
@@ -1713,7 +1722,7 @@ async function judge(input: {
           bindings: [],
           bound: { kind: 'none', detail: 'nothing was claimed' },
           engine,
-          allowInconclusive,
+          allowInconclusive: forgives(row),
           strictVacuity,
         });
       }
@@ -1737,7 +1746,7 @@ async function judge(input: {
             : {}),
         },
         engine,
-        allowInconclusive,
+        allowInconclusive: forgives(row),
         strictVacuity,
         witness: judgement.witness,
         tautology: judgement.tautology,
@@ -1757,7 +1766,7 @@ async function judge(input: {
       bindings: judgement.bindings,
       bound: boundOf(judgement),
       engine,
-      allowInconclusive,
+      allowInconclusive: forgives(row),
       strictVacuity,
     });
   });

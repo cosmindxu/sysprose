@@ -2244,6 +2244,7 @@ async function reportVerify(
       engine,
       free,
       allowInconclusive: flagGiven(args, 'allow-inconclusive'),
+      ...(flagGiven(args, 'require-clauses') ? { requireClauses: true } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(strictVacuity ? { strictVacuity: true } : {}),
       ...(only !== undefined ? { caseId: only.id } : {}),
@@ -2280,6 +2281,10 @@ async function reportVerify(
     }
   }
 
+  // A requirement of prose alone: a row with no expression, which no engine was asked about.
+  const proseRows = r.results.filter((v) => v.code === 'verification/unsupported-construct' && v.expression === '');
+  const noClause = proseRows.length;
+  const forgivenNoClause = proseRows.filter((v) => v.forgiven).length;
   const rendered = [
     // The INCONCLUSIVE count leads (§2). A reader scanning one line must see
     // the undecided figure before the green one: `2 discharged, 0 refuted, 1
@@ -2310,6 +2315,13 @@ async function reportVerify(
       ? [
           `  --allow-inconclusive forgave ${r.forgiven} of ${r.inconclusive} inconclusive row(s) — ` +
             'it lowers the undecided codes only, never an absent solver, a vacuous obligation or a violation',
+          ...(noClause > 0
+            ? [
+                forgivenNoClause > 0
+                  ? `  ${forgivenNoClause} of those forgiven state no clause to check, so no engine can decide them; \`--require-clauses\` does not forgive them`
+                  : `  ${noClause} requirement(s) state no clause to check and are not forgiven (\`--require-clauses\`)`,
+              ]
+            : []),
         ]
       : []),
     ...(r.vacuous > 0
