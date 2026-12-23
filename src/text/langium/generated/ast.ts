@@ -669,8 +669,8 @@ export interface Definition extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Definition';
     body?: Body;
-    connectSource?: QualifiedName;
-    connectTarget?: QualifiedName;
+    connectSource: QualifiedName;
+    connectTarget: QualifiedName;
     connMore: Array<NaryEnd>;
     connSrcEnd?: Name;
     connSrcMult: Array<Multiplicity>;
@@ -689,7 +689,7 @@ export interface Definition extends langium.AstNode {
     isDef: boolean;
     isParallel: boolean;
     isSufficient: boolean;
-    keyword?: 'state' | BaseKeyword;
+    keyword: 'connect' | 'state' | BaseKeyword;
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: Name | PlainRefName | RefName | VariantRefPath;
