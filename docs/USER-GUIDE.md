@@ -3018,6 +3018,11 @@ that renders these members carries it itself.
 | `verification/refuted` | False with every feature at its model value | No — exit **1** beats the flag |
 | `verification/inconsistent-requirements` | No design point satisfies every requirement on one subject — `consistency` names the conflicting subset | No — exit **1** beats the flag |
 
+**A requirement with nothing to check.** `--allow-inconclusive` forgives a requirement of prose alone, and the run says
+how many of the rows it forgave state no clause. To have the run fail on them, add `--require-clauses`: no engine and no
+time budget can decide a sentence. It changes nothing without `--allow-inconclusive`, where such a requirement is exit 2
+already.
+
 **A vacuous requirement is reported as undecided, and that is a deliberate
 disagreement with the specification.** Part 1 §9.2.14.2.8 gives a requirement
 check as `allTrue(assumptions) implies allTrue(constraints)`, which makes a

@@ -251,6 +251,12 @@ export function isDelayName(item: unknown): item is DelayName {
     return typeof item === 'string';
 }
 
+export type DeriveRef = 'derive';
+
+export function isDeriveRef(item: unknown): item is DeriveRef {
+    return item === 'derive';
+}
+
 export type Direction = 'in' | 'inout' | 'out';
 
 export function isDirection(item: unknown): item is Direction {
@@ -1005,7 +1011,7 @@ export function isNumberLiteral(item: unknown): item is NumberLiteral {
 export interface PrefixMetadata extends langium.AstNode {
     readonly $container: Definition | Dependency;
     readonly $type: 'PrefixMetadata';
-    type: QualifiedName;
+    type: DeriveRef | QualifiedName;
 }
 
 export const PrefixMetadata = 'PrefixMetadata';

@@ -659,35 +659,25 @@ package P {
   });
 
   /**
-   * A keyword that collides with a hard keyword of the notation must be QUOTED,
-   * and the standard's own `#derive` is one of them — `#derive part def A;`
-   * does not parse, exactly as a bare `#requirement` does not. The escape is
-   * the notation's own unrestricted name, and the token is stored with its
-   * quotes, so every reading here unquotes the last segment before comparing.
-   *
-   * Recorded as a case because it is the one shape of somebody else's
-   * vocabulary this tool cannot read as written, and a limitation nobody has
-   * measured is a limitation nobody can work around.
+   * A keyword that collides with a hard keyword of the notation must be QUOTED: a bare `#requirement` does not parse. The
+   * escape is the notation's own unrestricted name, and the token is stored with its quotes, so every reading here unquotes
+   * the last segment before comparing. The standard's own `#derive` was one of them until 2026-12-23; it is read bare and
+   * quoted alike, since the OMG's own models write it bare.
    */
-  it('reads a quoted keyword that collides with a hard keyword of the notation', async () => {
-    expect(
-      parseModel('package P {\n    #derive part def A;\n}').diagnostics.some(
-        (d) => d.severity === 'error',
-      ),
-      'a bare #derive is expected NOT to parse — if it now does, drop the quotes here',
-    ).toBe(true);
+  it('reads a quoted keyword that collides with a hard keyword of the notation, and `#derive` either way', async () => {
+    const errors = (text: string): boolean => parseModel(text).diagnostics.some((d) => d.severity === 'error');
+    expect(errors('package P {\n    #requirement part def A;\n}')).toBe(true);
+    expect(errors("package P {\n    #'requirement' part def A;\n}")).toBe(false);
 
-    const { model } = await loadModelText("package P {\n    #'derive' part def Derived1;\n}", {
-      fileName: 'quoted.sysml',
-    });
-    const el = model!.all().find((e) => e.declaredName === 'Derived1');
-    expect(el).toBeDefined();
-    const [keyword] = keywordsOf(model!, el!.id);
-    expect(keyword.written).toBe("'derive'");
-    expect(keyword.name).toBe('derive');
-    expect(model!.qualifiedName(resolveKeyword(model!, keyword)!.id)).toBe(
-      'RequirementDerivation::DerivedRequirementMetadata',
-    );
+    for (const written of ['derive', "'derive'"]) {
+      const { model } = await loadModelText(`package P {\n    #${written} part def Derived1;\n}`, { fileName: 'derive.sysml' });
+      const el = model!.all().find((e) => e.declaredName === 'Derived1');
+      expect(el).toBeDefined();
+      const [keyword] = keywordsOf(model!, el!.id);
+      expect(keyword.written).toBe(written);
+      expect(keyword.name).toBe('derive');
+      expect(model!.qualifiedName(resolveKeyword(model!, keyword)!.id)).toBe('RequirementDerivation::DerivedRequirementMetadata');
+    }
   }, 60_000);
 
   /**

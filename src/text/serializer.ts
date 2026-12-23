@@ -795,7 +795,13 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     }
     // A subsetting the author wrote as a path (`:> q.p1`) is written as the path while it still reads the same target.
     const chain = (rel.eClass === 'Subsetting' || rel.eClass === 'ReferenceSubsetting' || rel.eClass === 'CrossSubsetting') && typeof rel.attrs.chain === 'string' ? rel.attrs.chain : undefined;
-    if (chain !== undefined && !unprintableRef(chain) && specResolver(model, rel.eClass, el.id)(chain, el.ownerId)?.id === targetId) ref = chain;
+    if (chain !== undefined && !unprintableRef(chain)) {
+      // `connect b.f to …` leaves a copy of `f` on `b`, which the path now meets first; the load reads it before the
+      // copy is made, so a copy that redefines the target is the same target.
+      const met = specResolver(model, rel.eClass, el.id)(chain, el.ownerId);
+      const same = met?.id === targetId || (met?.attrs.implicit === true && model.relationshipsFrom(met.id).some((r) => r.eClass === 'Redefinition' && r.target?.[0] === targetId));
+      if (same) ref = chain;
+    }
     // An unnamed redefinition (`part :>> wheels [4];`) goes by its effective name, which the binder reads back as it.
     if (rel.eClass !== 'Redefinition' && unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
     const op = rel.eClass === 'CrossSubsetting' ? crossFormOf(rel.attrs.crossForm) : operatorFor(rel.eClass);
@@ -1396,7 +1402,7 @@ function connectionLine(model: Model, el: ElementRecord, indent: number): string
   const nary = naryListEnds(model, el);
   if (nary !== undefined) {
     const connectN = `connect (${nary.join(', ')})`;
-    const bareN = el.declaredName === undefined && el.eClass !== 'InterfaceUsage' && nary.every((t) => !t.includes('[') && !t.includes('::>')) && specializationFragments(model, el).length === 0;
+    const bareN = el.declaredName === undefined && !(Array.isArray(el.attrs.metadata) && el.attrs.metadata.length > 0) && el.eClass !== 'InterfaceUsage' && nary.every((t) => !t.includes('[') && !t.includes('::>')) && specializationFragments(model, el).length === 0;
     return renderWithBody(model, el, indent, bareN ? connectN : `${header(model, el)} ${connectN}`);
   }
   const named = (which: 'source' | 'target'): string => {

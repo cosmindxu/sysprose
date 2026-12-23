@@ -135,19 +135,24 @@ Annotation infers Annotation:
 
 // Prefix metadata `#Meta` (used both as a member and as a Definition prefix).
 PrefixMetadata infers PrefixMetadata:
-    '#' type=QualifiedName;
+    '#' type=(QualifiedName | DeriveRef); // `#derive` (RequirementDerivation, §9.6.3): `derive` is a word of this tool's own elsewhere
+
+DeriveRef returns string: 'derive';
 
 // ─────────────────────── endpoint-bearing statements ─────────────────
 
 ConnectStmt infers Connect:
-    (visibility=Visibility)? 'connect' '(' source=QualifiedName ('to' | ',') target=QualifiedName (',' moreEnds+=QualifiedName)* ')' (body=Body | ';')?;
+    (visibility=Visibility)? 'connect' '(' source=QualifiedName 'to' target=QualifiedName (',' moreEnds+=QualifiedName)* ')' (body=Body | ';')?;
 
 // `connect [0..1] a to [1] b;`, `connect x ::> a to y ::> b;`, `#cause connect a to b;` — `connection` with its declaration
 // left out (§8.2.2.13 ConnectionUsage), so its ends say all that they do there.
 ConnectEndsStmt infers Definition:
     (prefixMeta+=PrefixMetadata)* (visibility=Visibility)? keyword='connect'
-    (connSrcMult+=Multiplicity)? (connSrcEnd=Name ('::>' | 'references'))? connectSource=QualifiedName
-    'to' (connTgtMult+=Multiplicity)? (connTgtEnd=Name ('::>' | 'references'))? connectTarget=QualifiedName
+    ( '(' (connSrcMult+=Multiplicity)? (connSrcEnd=Name ('::>' | 'references'))? connectSource=QualifiedName
+      ',' (connTgtMult+=Multiplicity)? (connTgtEnd=Name ('::>' | 'references'))? connectTarget=QualifiedName
+      (',' connMore+=NaryEnd)* ')'
+    | (connSrcMult+=Multiplicity)? (connSrcEnd=Name ('::>' | 'references'))? connectSource=QualifiedName
+      'to' (connTgtMult+=Multiplicity)? (connTgtEnd=Name ('::>' | 'references'))? connectTarget=QualifiedName )
     (body=Body | ';')?;
 
 // `bind a = b;`  /  `bind a = b { … }`  (BindingConnector shorthand).

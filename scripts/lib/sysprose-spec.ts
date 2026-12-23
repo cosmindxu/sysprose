@@ -695,6 +695,11 @@ export const COMMANDS: readonly CommandSpec[] = [
         doc: 'Lower exit 2 to 0 for the UNDECIDED codes only — verification/timeout and verification/unsupported-construct. Never for an absent solver, a vacuous obligation or a design-admitted one, and never over a refutation',
       },
       {
+        name: 'require-clauses',
+        kind: 'boolean',
+        doc: 'With --allow-inconclusive: do not forgive a requirement that states no clause to check (prose only), which no engine and no time budget can decide. Without --allow-inconclusive such a requirement is exit 2 already, and this flag changes nothing',
+      },
+      {
         name: 'timeout',
         kind: 'value',
         metavar: 'MS',

@@ -22,6 +22,7 @@ import { variabilityReport } from '@semantics/variability';
 import { connectivityReport, executionReport } from '../../src/api/analytics';
 import { computeFaultTree } from '@semantics/fault-tree';
 import { checkCompose, checkRefinement } from '@semantics/refinement';
+import { verifyModel } from '../../src/api/verification';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
 import type { Model } from '@core/index';
 
@@ -935,6 +936,42 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await codes('part def Q { out item o : I; in item i : I; } part q1 : Q; part q2 : Q; succession flow q1.o to q2.i;')).toContain('validation/setting-not-read');
     // It is checked as the flow it is.
     expect(await codes('part def Q { out item o : I; } part q1 : Q; part q2 : Q; succession flow q1.o to q2.o;')).toContain('validation/flow-end-compatibility');
+  });
+
+  it('a feature written by a path keeps the path: which `b` its `f` is taken from (§7.13.2)', async () => {
+    const saved = async (w: string) => {
+      const { model } = await loadModelText(`package P { part def F { port q; } part def B { part f : F; port r; } part def C { part b : B; part b2 : B; ${w} } }`);
+      expect(await saveRoundTripLosses(model!), w).toEqual([]);
+      return serializeUserModelSignals(model!).text;
+    };
+    expect(await saved('part c ::> b2.f;')).toContain('part c ::> b2.f;');
+    // A connection leaves a copy of `f` on `b`; the path still says the same.
+    expect(await saved('connect b.f.q to b2.r; part c :> b.f;')).toContain('part c :> b.f;');
+  });
+
+  it('the list form of `connect` takes tags, named ends and multiplicities (§8.2.2.13)', async () => {
+    for (const w of ['#m connect (a, b, c);', '#m connect (x ::> a, y ::> b, z ::> c);', 'connect ([1] a, [0..1] b, c);', 'connect (a, b);', 'connection def D { end #derive x : B; end y : B; }']) {
+      const { model, report } = await loadModelText(`package P { metadata def m; metadata def derive; part def B; part a : B; part b : B; part c : B; ${w} }`);
+      expect(report.diagnostics.filter((d) => d.severity === 'error'), w).toEqual([]);
+      expect(await saveRoundTripLosses(model!), w).toEqual([]);
+      if (w.startsWith('#m')) expect(serializeUserModelSignals(model!).text, w).toMatch(/#m .*connect \(/);
+    }
+  });
+
+  it('`--require-clauses` keeps a requirement of prose alone from being forgiven, and forgives what the flag forgave otherwise', async () => {
+    const run = async (req: string, o: object) => {
+      const m = (await loadModelText(`package P { part def D { attribute m : ScalarValues::Real = 1.0; } ${req} }`)).model!;
+      return (await verifyModel(m, { engine: 'literal', ...o })).exitCode;
+    };
+    const prose = 'requirement r { doc /* The drone shall be light. */ subject d : D; }';
+    const outside = 'requirement r { subject d : D; require constraint { d.m % 2.0 == 1.0 } }';
+    const broken = 'requirement r { subject d : D; require constraint { d.m > 2.0 } }';
+    expect(await run(prose, {})).toBe(2);
+    expect(await run(prose, { requireClauses: true })).toBe(2);
+    expect(await run(prose, { allowInconclusive: true })).toBe(0); // the documented contract, unchanged
+    expect(await run(prose, { allowInconclusive: true, requireClauses: true })).toBe(2);
+    expect(await run(outside, { allowInconclusive: true, requireClauses: true })).toBe(await run(outside, { allowInconclusive: true }));
+    expect(await run(broken, { allowInconclusive: true, requireClauses: true })).toBe(1);
   });
 
   it('an end takes a user-defined keyword (§7.27.4) and is judged as any end', async () => {
