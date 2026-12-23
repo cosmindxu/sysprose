@@ -270,7 +270,8 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
         'detail',
         `    timing       over-approximated: ${dwells.map((d) => `\`${d}\``).join(', ')} ` +
           `${dwells.length === 1 ? 'is' : 'are'} offered as ${dwells.length === 1 ? 'an event' : 'events'} at any time, ` +
-          'with no clock; a pass over it is a claim about every timing, a result that needs a dwell to elapse is not made — except `recovery`, where a literal dwell that is the only enabled one at its configuration is replayed by waiting its ticks',
+          'with no clock; a pass over it is a claim about every timing, a result that needs a dwell to elapse is not made — except `recovery`, where a literal dwell that is the only enabled one at its configuration is replayed by waiting its ticks' +
+          (dwells.some((d) => /^at\s/.test(d)) ? '; an instant (`at`) may also have passed before the state is entered, and then its transition is never taken' : ''),
         { elementId: id },
       ),
     );

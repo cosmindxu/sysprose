@@ -105,7 +105,7 @@ describe('reading', () => {
     const mixed = await load(
       'package P { item def Go; item def Sig; port def Pt { out item s : Sig; } part def Dev { port p : Pt; ' +
         'state m { entry; then a; state a; state b; state c; transition t1 first a accept Go then b; ' +
-        'transition t2 first b accept at 5 [SI::s] then c; } } }',
+        'transition t2 first b accept when a.x > 5 via p then c; } } }',
     );
     const walked = reachReport(mixed.model);
     expect(walked.machines.length).toBe(1);

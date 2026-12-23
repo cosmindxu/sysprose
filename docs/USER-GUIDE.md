@@ -4469,11 +4469,10 @@ transition effect. A send is written `send new T() via p;` (§7.17.7), in an
 action's body, in place of an entry, do or exit body, or as a transition's
 effect (`do send new T() via p`, §7.18.3), and the interface protocol check reads
 it; it changes no value of the machine that sends. Refused with a code and a
-reason: `accept at <time expression>` (an
-absolute-time trigger) and `accept when <expression>` (a change trigger), two of
-the three trigger kinds §7.17.8 names — this tool reads only the relative
-`accept after <duration>`, because it has no clock and no change monitor
-(`mapper/accept-trigger-kind-unread`, and the refused transition is not mapped);
+reason: `accept at …` and `accept when …` in the
+body of an action (`mapper/accept-trigger-kind-unread`). On a transition both are
+read, `accept at due` as a time trigger and `accept when n > 5` as a change
+trigger, except with a `via` beside them, or a guard beside `when`;
 a payload name followed by a duration (`accept TurnOn 5[min]`) selects neither
 trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
 when` with no expression is read as an event acceptance named `at`/`when` — it
@@ -4483,8 +4482,7 @@ unreachable/dead list over a graph missing that edge. Save does not write a
 refused statement (it is not in the model); it writes `// Not saved: a statement
 refused at load, not in the model: <the statement> (<code>)` in the body that
 held it. Two shapes still do not
-parse: the expression spellings
-`accept when <Boolean expression>` and `accept at <time expression>`, and the
+parse: the
 effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
 state action typed by an action definition with a body is not run and not walked,
 with the reason stated; a bare `send X via p;` written inside an entry, do or
@@ -5161,10 +5159,19 @@ counterexample or cover through it is published only when it replays, otherwise
 literal whole number stays refused with the reason. Nothing is claimed about real
 time: the tick is abstract, and the dwells of one machine are scaled to their finest
 unit first (`1[s]` against `500[ms]` is two ticks against one). `accept at
-<time>` (an absolute-time trigger) and `accept when <expression>` (a change
-trigger) are not read at all: this tool has no clock for a TimeInstantValue and
-no change monitor, so they are refused with `mapper/accept-trigger-kind-unread`
-rather than read as events (§7.17.8).
+<time>` (an absolute-time trigger) names an instant of a clock this tool does not
+have, and one that may have passed before the state is entered. The walk offers it
+as an event `at <time>` at any time: what no run reaches is still decided, and
+whatever needs the instant to come is `inconclusive`. The interpreter does not run
+such a machine.
+
+A change trigger, `accept when hot`, fires when its condition becomes true, and at
+once if it is true already when the state is entered (§7.17.8). The walk offers it
+as an event `when hot` wherever the condition holds, and lets any other event of the
+state come first: `check-behaviour` can name it, as `trigger when hot`. Nothing else
+of the machine runs while a simple state waits, so the condition cannot change
+during the wait. Where it can, in a state with states of its own or beside another
+region of a parallel state, the machine is not walked and the reason is given.
 
 **Source of truth:** `src/semantics/mc/patterns.ts` (the catalogue, the monitor
 and the bad-prefix search), `src/semantics/mc/atoms.ts` (the five atom

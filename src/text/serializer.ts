@@ -1746,6 +1746,11 @@ function effectClauseText(effect: string): string {
   return m === null ? effect : `assign ${m[1]} := ${m[2]}`;
 }
 
+/** Is this transition triggered by a change (`accept when c`, §7.17.8)? Not once its event was renamed or its condition cleared. */
+function isChangeTrigger(el: ElementRecord): boolean {
+  return el.attrs.changeTrigger === true && String(el.attrs.trigger ?? '').startsWith('when ') && typeof el.attrs.guard === 'string' && el.attrs.guard !== '';
+}
+
 function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   const kids = el.attrs.isElse === true && el.ownerId !== null ? model.children(el.ownerId) : [];
   const above = kids[kids.findIndex((c) => c.id === el.id) - 1];
@@ -1757,14 +1762,17 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   // `transition t2 :>> t1 first …`: a transition that redefines an inherited one (the Redefinition child).
   parts.push(...specializationFragments(model, el));
   parts.push('first', endWord(model, el, 'source'));
-  if (typeof el.attrs.trigger === 'string' && el.attrs.trigger) {
+  // A change trigger is its condition: the event's name and the guard are two readings of it.
+  const change = isChangeTrigger(el);
+  if (change) parts.push('accept when', String(el.attrs.guard));
+  else if (typeof el.attrs.trigger === 'string' && el.attrs.trigger) {
     // `accept sig : Signal` (§7.17.8): the trigger is the payload type, `sig` the payload name.
     if (typeof el.attrs.payloadName === 'string' && el.attrs.payloadName) parts.push('accept', `${quoteName(el.attrs.payloadName)} : ${el.attrs.trigger}`);
     else parts.push('accept', el.attrs.trigger);
     if (typeof el.attrs.via === 'string' && el.attrs.via) parts.push('via', el.attrs.via);
   }
-  if (typeof el.attrs.timeTrigger === 'string' && el.attrs.timeTrigger) parts.push('accept after', el.attrs.timeTrigger);
-  if (typeof el.attrs.guard === 'string' && el.attrs.guard) parts.push(`if ${el.attrs.guard}`);
+  if (typeof el.attrs.timeTrigger === 'string' && el.attrs.timeTrigger) parts.push(el.attrs.timeTriggerAt === true ? 'accept at' : 'accept after', el.attrs.timeTrigger);
+  if (!change && typeof el.attrs.guard === 'string' && el.attrs.guard) parts.push(`if ${el.attrs.guard}`);
   if (typeof el.attrs.effect === 'string' && el.attrs.effect) {
     const typed = typeof el.attrs.effectType === 'string' && el.attrs.effectType ? ` : ${el.attrs.effectType}` : '';
     // `do X` refers to an existing action; `do action X` declares a new one (SysML v2 §7.18.3).

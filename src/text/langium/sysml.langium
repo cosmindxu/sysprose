@@ -258,7 +258,11 @@ TransitionClause:
     AcceptClause | GuardClause | EffectClause;
 
 AcceptClause infers AcceptClause:
-    'accept' payload=QualifiedName (':' payloadType=QualifiedName)? ('via' via=QualifiedName)?
+    // `accept when n > 5` (SysML v2 §7.17.8): a change trigger, its condition an expression. Written first: `accept when;`,
+    // with nothing after the word, is still an event named `when`.
+    // `accept at maintenanceTime`: a time trigger, its instant an expression.
+    'accept' (isChange?='when' | isInstant?='at') change=Expression ('via' via=QualifiedName)?
+  | 'accept' payload=QualifiedName (':' payloadType=QualifiedName)? ('via' via=QualifiedName)?
     // `accept after 5[min]` (SysML v2 §7.18.3): a time trigger. `after` is NOT a keyword here, so it stays a valid
     // name; it is read as the payload name and the mapper recognises the exact shape `after` + a delay expression.
     (delay=DelayExpr)?;
@@ -326,11 +330,12 @@ BehaviorStmt infers BehaviorStmt:
     // an accept written in a state body. The delay is a DelayExpr (never a general Expression, which would swallow the
     // `if` guard), the guard is the `if` form only (a `[…]` is a multiplicity here) and the effect names an action.
     ( kind='accept'
-      ('action' | 'state' | 'use' 'case')?
-      ('<' shortName=Name '>')?
-      (name=Name)?
-      BehaviorStmtRest
-      (delay=DelayExpr)?
+      ( (isChange?='when' | isInstant?='at') change=Expression ('via' via=QualifiedName)?
+      | ('action' | 'state' | 'use' 'case')?
+        ('<' shortName=Name '>')?
+        (name=Name)?
+        BehaviorStmtRest
+        (delay=DelayExpr)? )
       ('if' guard=Expression)?
       ('do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
             | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
@@ -818,7 +823,7 @@ PlainRefName returns string:
 NonKeywordName returns string:
       'succession' | 'transition' | 'accept' | 'send' | 'do' | 'entry' | 'exit'
     | 'end' | 'frame' | 'member' | 'event' | 'snapshot' | 'individual'
-    | 'parallel';
+    | 'parallel' | 'when' | 'at';
 
 // Reserved words that may also appear as feature names in a reference. Only
 // noun/modifier keywords are included; structural/operator words (`to`, `then`,
@@ -838,7 +843,8 @@ KeywordName returns string:
     | 'accept' | 'send' | 'do' | 'entry' | 'exit' | 'end' | 'frame' | 'done'
     // `parallel` is a state-modifier keyword (7.18.2) and also an ordinary
     // feature name; a reference must keep resolving the word either way.
-    | 'parallel';
+    // So are `when` and `at`, the words of a change and of a time trigger (§7.17.8).
+    | 'parallel' | 'when' | 'at';
 
 // A DECLARATION name: an identifier, a single-quoted 'unrestricted name', or a
 // small set of soft reserved words the library also uses as declared names.
@@ -854,7 +860,7 @@ Name returns string:
 // pinned in langium.grammar.test.ts rather than widened here.
 SoftKeyword returns string:
       'var' | 'multiplicity' | 'about' | 'locale' | 'filter' | 'done' | 'derive'
-    | 'parallel';
+    | 'parallel' | 'when' | 'at';
 
 terminal ID: /[_a-zA-Z][\w]*/;
 // Single-quoted unrestricted name (value keeps its quotes; the mapper strips).

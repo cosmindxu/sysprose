@@ -2089,8 +2089,17 @@ nothing about the fault). No code was changed in that branch; each is open.
       through the redefinition chain; an item naming a feature whose value the model states is read as that value, and
       everything else stays unread.
 
-Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-trigger-kind-unread`:
-the refused transition is not mapped, and a machine holding one refused step is refused whole),
+- [x] **`accept when` and `accept at` on a transition are read** (triggers, 2026-12-24). `when c` is an event that arrives only
+      where `c` holds, any other event may come first; `at t` is an event at any time, like a dwell with no tick count, so
+      safety is decided and nothing that needs the instant is claimed. Of 76 machines in 32 files, 67 are walked (65 before).
+- [ ] **A change trigger whose condition can change during the wait** (in a composite state, or beside another region) refuses
+      the machine. Sound and wider: offer it at any time with no guard, as `at` is, so that safety is decided there too. The
+      timers of a region that have no tick count can be offered the same way (`regionDwellRefusal`, `parallelRefusal`); the
+      interpreter keeps refusing them. The OMG vehicle machines need both.
+
+Refused shapes the matrix records (not silent): `accept at` and `accept when` in an action
+(`mapper/accept-trigger-kind-unread`), either through a port, `accept when` with a guard (`mapper/state-form-unread`: the
+refused transition is not mapped, and a machine holding one refused step is refused whole),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point whose
 effective multiplicity admits none or several — its own written one, else the intersection of the declared
 ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
