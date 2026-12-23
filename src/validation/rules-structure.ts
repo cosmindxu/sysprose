@@ -1487,7 +1487,9 @@ export const individualConformance: ValidationRule = {
       reported.add(key);
       out.push({ id: `individual-conformance#${out.length}`, ruleId: 'individual-conformance', severity: 'warning', message: text, elementId: el.id });
     };
-    const isOccurrence = (el: ElementRecord) => isKindOf(el.eClass, 'OccurrenceDefinition') || isKindOf(el.eClass, 'OccurrenceUsage');
+    // `individual x : I;`, with no kind keyword, is an individual occurrence (§7.9.4); it is kept as a plain reference.
+    const isOccurrence = (el: ElementRecord) => isKindOf(el.eClass, 'OccurrenceDefinition') || isKindOf(el.eClass, 'OccurrenceUsage') ||
+      (el.eClass === 'ReferenceUsage' && el.attrs.isIndividual === true && el.attrs.isRef !== true);
     const isUsage = (el: ElementRecord) => el.eClass.endsWith('Usage');
     const directTypes = (el: ElementRecord): ElementRecord[] => model.relationshipsFrom(el.id)
       .filter((r) => r.eClass === 'FeatureTyping')
@@ -1532,7 +1534,7 @@ export const individualConformance: ValidationRule = {
         const t = model.get(id);
         if (!t) { unresolved = true; break; }
         if (t.attrs.isIndividual === true) carriesIndividual = true;
-        for (const r of model.relationshipsFrom(id).filter((x) => ['Subsetting', 'Redefinition', 'Specialization'].includes(x.eClass))) {
+        for (const r of model.relationshipsFrom(id).filter((x) => ['Subclassification', 'Subsetting', 'Redefinition', 'Specialization'].includes(x.eClass))) {
           const target = r.target?.[0];
           if (!target || !model.has(target)) { unresolved = true; break; }
           frontier.push(target);
@@ -2256,10 +2258,22 @@ export const featureNotAccessible: ValidationRule = {
     };
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.implicit === true) continue;
-      if (['ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage'].includes(el.eClass)) {
-        for (const [id, chain] of [[el.source?.[0], el.attrs.sourceChain], [el.target?.[0], el.attrs.targetChain]] as const) {
-          const f = chain === undefined ? withheld(id, el.ownerId) : undefined;
-          if (f) say(el, `${qualifiedLabel(model, el)} connects`, f);
+      if (['ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage', 'Flow', 'SuccessionFlow', 'Succession'].includes(el.eClass)) {
+        const said = new Set<ElementId>();
+        const read = (id: ElementId | undefined, chain: unknown): void => {
+          // `V::a.o`: the chain starts at `V::a`, and that is the feature the context has to have.
+          const first = typeof chain === 'string' ? /^(?:'(?:\\.|[^'\\])*'|[^.'])+/.exec(chain)?.[0] : undefined;
+          const at = first !== undefined ? resolveFullName(model, first, el.ownerId, { exclude: el.id })?.id : id;
+          const f = chain === undefined || first !== undefined ? withheld(at, el.ownerId) : undefined;
+          if (!f || said.has(f.id)) return;
+          said.add(f.id);
+          say(el, `${qualifiedLabel(model, el)} connects`, f);
+        };
+        read(el.source?.[0], el.attrs.sourceChain);
+        read(el.target?.[0], el.attrs.targetChain);
+        if (!el.source?.length && !el.target?.length) {
+          for (const e of model.children(el.id).filter((c) => c.attrs.isEnd === true))
+            for (const r of model.relationshipsFrom(e.id).filter((x) => x.eClass === 'ReferenceSubsetting')) read(r.target?.[0], r.attrs.chain);
         }
       } else if (el.eClass === 'Subsetting' && el.attrs.chain === undefined) {
         const src = model.get(el.source?.[0] ?? '');

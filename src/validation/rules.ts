@@ -1328,6 +1328,14 @@ const uniqueValueRepeated: ValidationRule = {
   },
 };
 
+/** What the ends a connection owns name (`connect (x, y, z)`, or its `end` declarations), in order. */
+export function listedEnds(model: Model, connectorId: ElementId): ElementId[] {
+  return model
+    .children(connectorId)
+    .filter((c) => c.attrs.isEnd === true)
+    .flatMap((c) => model.relationshipsFrom(c.id).filter((r) => r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? []));
+}
+
 /**
  * (12b) A connector / binding-connector endpoint that is not a `Feature`.
  *
@@ -1348,7 +1356,10 @@ const connectorEndNotFeature: ValidationRule = {
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
       if (!CONNECTOR_KINDS.has(el.eClass)) continue;
-      for (const end of [...(el.source ?? []), ...(el.target ?? [])]) {
+      const ends = [...(el.source ?? []), ...(el.target ?? [])];
+      // `connect (x, y, T)`: each end of a list is a feature of the connection's own, naming what it relates.
+      if (ends.length === 0) ends.push(...listedEnds(model, el.id));
+      for (const end of ends) {
         const target = model.get(end);
         if (target && !isLibraryElement(target) && !isKindOf(target.eClass, 'Feature')) {
           out.push(

@@ -1,6 +1,6 @@
 """Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
 
-  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links|basics] > test/fixtures/verification/rules-oracle.json
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links|basics|ends] > test/fixtures/verification/rules-oracle.json
 
 Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
 redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
@@ -24,6 +24,9 @@ disjoint subsets fit their superset together (§7.6.1), and a constant is not as
 
 `basics` draws names declared twice, specialisations that close a loop, values against their types, names nothing declares,
 and a connection's cross multiplicities against its definition's and its parts' (§7.13.2).
+
+`ends` draws connections of two and three ends, bindings and flows that name a definition or a feature of one, and
+individuals, time slices, enumerated values and typings.
 
 `links` draws flow definitions and the flows they type (§7.16.2), message ends (§7.16.3) and accepted payloads (§7.17.8).
 """
@@ -186,7 +189,36 @@ def basics():
     t.append(f'part def N1; part def N2; connection def L {{ end [{lo}..{hi}] part x : N1; end [1] part y : N2; }} part def Z {{ part i : N1; part j : N2; connection l : L connect [{a}..{b}] i to j; }}')
     if a<lo or b>hi or a>1: want.add('connector-end-multiplicity G::Z::l')
     return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
-SETS={'basics':(basics,['duplicate-name','specialization-cycle','value-type-mismatch','unresolved-type-ref','unresolved-value-chain','value-name-unresolved','modifier-not-read','variation-enum-keyword','connector-end-multiplicity']),
+def ends():
+    t=['item def It; part def T { out item o : It; in item i : It; } part def V { part a : T; part b : T; } part x : T; part y : T; part v : V; package Pk { } individual part def I1; individual part def I2; part def J :> I1; enum def E2 { enum z; }']; want=set(); coin=lambda p=0.5:random.random()<p
+    for k in range(5):
+        where=random.choice(['package','def','usage']); own={'package':'','def':f'part def W{k} :> V ','usage':f'part w{k} : V '}[where]
+        path={'package':'G::','def':f'G::W{k}::','usage':f'G::w{k}::'}[where]
+        form=random.choice(['connect','list','body','bind','flow']); n=3 if form=='list' else 2; e=[]
+        for _ in range(n): e.append(random.choice(['x','y','v.a','V::a','V::b']+(['T'] if form in ('connect','list','body') else [])))
+        body={'connect':f'connection c{k} connect {e[0]} to {e[1]};','list':f'connection c{k} connect ({", ".join(e)});','body':f'connection c{k} {{ end ::> {e[0]}; end ::> {e[-1]}; }}','bind':f'binding c{k} bind {e[0]} = {e[1]};','flow':f'flow c{k} from {e[0]}.o to {e[1]}.i;'}[form]
+        t.append(body if where=='package' else own+'{ '+body+' }')
+        if 'T' in e: want.add(f'connector-end-not-feature {path}c{k}')
+        if where=='package' and any(q.startswith('V::') for q in e): want.add(f'feature-not-accessible {path}c{k}')
+    for k in range(4):
+        ind=coin(); types=random.sample(['T','I1','I2','J'],random.randint(0,2)); lo=random.choice([None,None,0,1,2]); hi=random.randint(max(lo or 1,1),3)
+        t.append(('individual ' if ind else '')+f'part p{k}'+(f' [{lo}..{hi}]' if lo is not None else '')+(' : '+', '.join(types) if types else '')+';')
+        I=[q for q in types if q in ('I1','I2')]
+        if len(I)>1 or (ind and not I) or ((lo or 0)>1 and any(q!='T' for q in types)): want.add(f'individual-conformance G::p{k}')
+    for k in range(3):
+        kw=random.choice(['timeslice','snapshot']); o=random.choice(['part def','item def','action def','attribute def','']); t.append(f'{kw} part s{k} : T;' if not o else f'{o} O{k} {{ {kw} part s{k} : T; }}')
+        if o in ('','attribute def'): want.add('timeslice-snapshot-placement '+(f'G::O{k}::' if o else 'G::')+f's{k}')
+    m=[]
+    for k in range(3):
+        q=random.choice(['enum e%d;','abstract enum e%d;','enum e%d : E2;','attribute e%d : ScalarValues::Real;','derived enum e%d;','e%d;'])
+        m.append(q%k)
+        if q not in ('enum e%d;','e%d;'): want.add(f'enumeration-members G::E::e{k}')
+    t.append('enum def E { '+' '.join(m)+' }')
+    g=random.choice(['T','Pk']); t.append(f'part q : {g};')
+    if g=='Pk': want.add('feature-typing-non-type G::q')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'ends':(ends,['connector-end-not-feature','feature-not-accessible','individual-conformance','timeslice-snapshot-placement','enumeration-members','feature-typing-non-type']),
+      'basics':(basics,['duplicate-name','specialization-cycle','value-type-mismatch','unresolved-type-ref','unresolved-value-chain','value-name-unresolved','modifier-not-read','variation-enum-keyword','connector-end-multiplicity']),
       'links':(links,['flow-definition-conformance','message-non-occurrence','accept-payload-unresolved','trigger-not-declared','redefinition-own-sibling']),
       'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),
       'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),

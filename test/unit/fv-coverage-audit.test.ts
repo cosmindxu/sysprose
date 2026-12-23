@@ -823,12 +823,12 @@ describe('refine over a part the system may do without (§7.6.3)', () => {
 });
 
 describe('well-formedness rules against findings worked out from the declarations (scripts/gen-rules-oracle.py)', () => {
-  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds', 'rules-oracle-links', 'rules-oracle-basics'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
+  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds', 'rules-oracle-links', 'rules-oracle-basics', 'rules-oracle-ends'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
     const { rules, cases } = JSON.parse(readFileSync(`test/fixtures/verification/${set}.json`, 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
     const met = new Set<string>();
     for (const c of cases) {
       const model = (await loadModelText(c.text)).model!;
-      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info' || r === 'trigger-not-declared' || r === 'modifier-not-read').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z|specialization-cycle G)::.*/, '$1')));
+      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info' || r === 'trigger-not-declared' || r === 'modifier-not-read' || r === 'feature-not-accessible').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z|specialization-cycle G)::.*/, '$1')));
       expect([...new Set(found)].sort(), c.text).toEqual(c.want);
       for (const w of c.want) met.add(w.split(' ')[0]!);
     }
@@ -949,6 +949,37 @@ describe('well-formedness rules against findings worked out from the declaration
       expect(await said(ok), ok).toEqual([]);
       expect((await loadModelText(`package P { ${ok} }`)).report.diagnostics.filter((d) => d.severity === 'error'), ok).toEqual([]);
     }
+  });
+
+  it('every end of a connection is judged, not the first two, and so is a path that starts at a definition', async () => {
+    const said = async (w: string) => { const m = (await loadModelText(`package G { item def It; part def T { out item o : It; in item i : It; } part def V { part a : T; } part x : T; part y : T; part v : V; ${w} }`)).model!; return ['connector-end-not-feature', 'feature-not-accessible'].flatMap((r) => RULES_BY_ID.get(r)!.run(m).map((d) => d.ruleId)); };
+    expect(await said('connect (x, y, T);')).toEqual(['connector-end-not-feature']);
+    expect(await said('connect (x, y, V::a);')).toEqual(['feature-not-accessible']);
+    expect(await said('flow from V::a.o to y.i;')).toEqual(['feature-not-accessible']);
+    expect(await said('connect (x, y, v.a); flow from v.a.o to y.i;')).toEqual([]);
+    expect(await said('part w : V { connect (V::a, x, y); }')).toEqual([]);
+  });
+
+  it('a path that ends in an alias reaches what it stands for, in each usage of its own', async () => {
+    const ends = async (w: string) => {
+      const { model: m, report } = await loadModelText(`package G { port def PD { out attribute z : ScalarValues::Real; } part def P1 { port q : ~PD; part n { port d : PD; } alias pq for q; alias nd for n::d; } part p1 : P1; part p2 : P1; ${w} }`);
+      expect(report.diagnostics.filter((d) => d.severity === 'error'), w).toEqual([]);
+      expect(await saveRoundTripLosses(m!), w).toEqual([]);
+      const c = m!.all().find((e) => e.eClass === 'ConnectionUsage' && e.attrs.isLibrary !== true)!;
+      return [...(c.source ?? []), ...(c.target ?? [])].map((id) => m!.qualifiedName(id));
+    };
+    expect(await ends('connect p1.pq to p2.nd;')).toEqual(['G::p1::q', 'G::p2::n::d']);
+    expect(await ends('connect p2.pq to p1.nd;')).toEqual(['G::p2::q', 'G::p1::n::d']);
+    // Aliases of each other stand for nothing.
+    expect((await loadModelText('package G { part p { alias a for b; alias b for a; } part r; connect p.a to r; }')).report.diagnostics.some((d) => d.severity === 'error')).toBe(true);
+  });
+
+  it('`individual x : I;` is an individual occurrence (§7.9.4), and a type under an individual is one instance too', async () => {
+    const said = async (w: string) => RULES_BY_ID.get('individual-conformance')!.run((await loadModelText(`package G { part def T; individual part def I; part def J :> I; ${w} }`)).model!).length;
+    expect(await said('individual x : I;')).toBe(0);
+    expect(await said('individual x : T;')).toBe(1);
+    expect(await said('part x [2] : J;')).toBe(1);
+    expect(await said('part x [0..1] : J;')).toBe(0);
   });
 
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
