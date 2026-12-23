@@ -38,6 +38,7 @@
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { payloadOf } from '../semantics/connectors';
+import { resolveFullName } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import { declaredDefinitions, declaredDirection, directedFeaturesOf, payloadDefinition } from '../semantics/port-conformance';
 import type { Diagnostic, ValidationRule } from './types';
@@ -445,6 +446,8 @@ export const exchangeUnallocated: ValidationRule = {
       const a = f.source?.[0];
       const b = f.target?.[0];
       if (a === undefined || b === undefined) continue;
+      // "between functions": a flow from a part to a part is the components' own, and nothing carries it.
+      if (![a, b].every((e) => /Action|State|Calculation|Case/.test(endOwner(model, e)?.eClass ?? ''))) continue;
       const ha = hostsOf(model, idx, endOwner(model, a));
       const hb = hostsOf(model, idx, endOwner(model, b));
       if (ha.length === 0 || hb.length === 0) continue;
@@ -499,17 +502,23 @@ export const functionPortAllocation: ValidationRule = {
       const p = al.source?.[0] ? model.get(al.source[0]) : undefined;
       const q = al.target?.[0] ? model.get(al.target[0]) : undefined;
       if (!p || !q || q.eClass !== 'PortUsage' || isExchange(p)) continue;
-      // A parameter is a directed feature of the function (mapped as a PortUsage today) or a reference.
-      if (p.eClass !== 'ReferenceUsage' && p.eClass !== 'PortUsage') continue;
+      // A parameter is a directed feature of the function, whatever kind it is written with (`out x : I`, `out item x : I`).
+      if (p.eClass !== 'ReferenceUsage' && p.eClass !== 'PortUsage' && !(END_FEATURE_KINDS.has(p.eClass) || p.eClass === 'PartUsage' ? declaredDirection(model, p.id) !== undefined : false)) continue;
       const fn = p.ownerId ? model.get(p.ownerId) : undefined;
       if (!fn || !/Action|Calculation/.test(fn.eClass)) continue;
       const what = `"${label(model, p.id)}" allocated to port "${label(model, q.id)}"`;
       idx ??= buildIndex(model);
       // `allocate ex.cmd to d.cmdIn` resolves to the features of the DEFINITIONS the
       // usages are typed by, so a definition stands for the usages typed by it.
-      const isDef = fn.eClass.endsWith('Definition');
-      const hosts = isDef ? (usagesOf(fn) ?? []).flatMap((u) => hostsOf(model, idx!, u)) : hostsOf(model, idx, fn);
-      const owner = q.ownerId ? model.get(q.ownerId) : undefined;
+      // The path as written says which usage: `f0.p` is f0's, though the feature is its definition's.
+      const usageOf = (chain: unknown): ElementRecord | undefined => {
+        const head = typeof chain === 'string' ? /^(.+)\.(?:'(?:\\.|[^'\\])*'|[^.'\s]+)$/.exec(chain.trim())?.[1] : undefined;
+        return head === undefined ? undefined : resolveFullName(model, head, al.ownerId, { exclude: al.id });
+      };
+      const fnUsage = usageOf(al.attrs.sourceChain);
+      const isDef = fnUsage === undefined && fn.eClass.endsWith('Definition');
+      const hosts = isDef ? (usagesOf(fn) ?? []).flatMap((u) => hostsOf(model, idx!, u)) : hostsOf(model, idx, fnUsage ?? fn);
+      const owner = usageOf(al.attrs.targetChain) ?? (q.ownerId ? model.get(q.ownerId) : undefined);
       const onOwner = (h: ElementId) =>
         owner !== undefined &&
         (related(model, h, owner.id) ||

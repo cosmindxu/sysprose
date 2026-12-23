@@ -2324,7 +2324,8 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       skipped it too. `connector-end-multiplicity`
       let a use lower the minimum its definition sets. `individual-conformance` stopped at a type's own generals, and
       warned of `individual x : I;`; ends past the second, and paths from a definition, went unread. `connection c : L;` was an
-      error though its ends are inherited (§7.13.2), `[n]` went unremarked. Sixty-two rules are checked by `scripts/gen-rules-oracle.py`.
+      error though its ends are inherited (§7.13.2), `[n]` went unremarked. `function-port-allocation`
+      found nothing where two functions share a definition. Sixty-seven rules are checked by `scripts/gen-rules-oracle.py`.
 - [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
       shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
@@ -2384,6 +2385,8 @@ Wrong or misleading today, most important first:
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.
+- [ ] **`assert satisfy r by p;`** is saved as two statements, `assert constraint;` and `satisfy r by p;`. The save check says so;
+      the load does not.
 
 Small additions that rest on what exists:
 

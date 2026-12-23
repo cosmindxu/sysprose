@@ -1,0 +1,814 @@
+{
+"from": "scripts/gen-exchange-oracle.py 5 50",
+"cases": [
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c1.oi to c0.ii; connection l1 connect c0.oj to c2.ij; flow w0 of I from f1.oi to f3.ii; allocation z0_0 allocate w0 to l0; allocation z0_1 allocate w0 to l1; flow w1 of J from f1.oj to f3.ij; allocation z1_1 allocate w1 to l1; flow w2 of I from f1.oi to f0.ii; allocation z2_1 allocate w2 to l1; allocation z2_0 allocate w2 to l0; flow w3 of I from f1.oi to f0.ii; allocation z3_0 allocate w3 to l0; allocation y0 allocate f1.ij to c1.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c0.oj to c1.ij; connection l1 connect c1.oj to c2.ij; connection l2 connect c0.oj to c1.ij; connection l3 connect c2.oi to c0.ii; flow w0 of J from f0.oj to f2.ij; allocation z0_0 allocate w0 to l0; flow w1 of J from f3.oj to f1.ij; allocation z1_0 allocate w1 to l0; allocation z1_1 allocate w1 to l1; flow w2 of I from f0.oi to f2.ii; allocation z2_1 allocate w2 to l1; allocation z2_0 allocate w2 to l0; allocation y0 allocate f3.ij to c0.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w2",
+"function-port-allocation y0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c1; connection l0 connect c2.oj to c0.ij; connection l1 connect c2.oj to c1.ij; connection l2 connect c0.oi to c2.ii; connection l3 connect c2.oj to c1.ij; flow w0 of J from f0.oj to f3.ij; flow w1 of J from f1.oj to f2.ij; allocation z1_3 allocate w1 to l3; allocation y0 allocate f1.oi to c1.oi; allocation y1 allocate f1.oj to c1.oj; allocation y2 allocate f0.ij to c2.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w1",
+"exchange-unallocated w0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oj to c2.ij; connection l1 connect c1.oi to c2.ii; connection l2 connect c1.oj to c0.ij; connection l3 connect c1.oj to c2.ij; flow w0 of I from f2.oi to f1.ii; allocation z0_0 allocate w0 to l0; allocation z0_1 allocate w0 to l1; flow w1 of J from f2.oj to f1.ij; allocation z1_2 allocate w1 to l2; flow w2 of J from f2.oj to f1.ij; allocation z2_3 allocate w2 to l3; allocation y0 allocate f1.ij to c0.ij; allocation y1 allocate f1.ij to c0.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c2.oi to c0.ii; connection l1 connect c2.oi to c0.ii; connection l2 connect c1.oi to c0.ii; connection l3 connect c0.oi to c2.ii; connection l4 connect c1.oj to c0.ij; flow w0 of J from f0.oj to f1.ij; allocation z0_3 allocate w0 to l3; flow w1 of I from f0.oi to f2.ii; allocation z1_2 allocate w1 to l2; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c2; connection l0 connect c2.oj to c1.ij; connection l1 connect c0.oj to c1.ij; connection l2 connect c2.oj to c1.ij; connection l3 connect c0.oj to c2.ij; flow w0 of I from f1.oi to f0.ii; allocation z0_0 allocate w0 to l0; flow w1 of J from f3.oj to f0.ij; allocation z1_1 allocate w1 to l1; allocation z1_3 allocate w1 to l3; flow w2 of J from f3.oj to f1.ij; allocation z2_3 allocate w2 to l3; flow w3 of J from f2.oj to f1.ij; allocation z3_1 allocate w3 to l1; allocation y0 allocate f2.ij to c1.oj; allocation y1 allocate f2.oj to c2.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c1; connection l0 connect c2.oj to c1.ij; connection l1 connect c1.oi to c2.ii; connection l2 connect c0.oj to c2.ij; flow w0 of J from f2.oj to f3.ij; allocation z0_0 allocate w0 to l0; allocation z0_1 allocate w0 to l1; flow w1 of I from f2.oi to f1.ii; flow w2 of J from f0.oj to f1.ij; allocation y0 allocate f0.ij to c0.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-unallocated w1"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c1.oi to c0.ii; connection l1 connect c1.oj to c2.ij; connection l2 connect c2.oj to c0.ij; connection l3 connect c2.oi to c0.ii; connection l4 connect c2.oj to c0.ij; flow w0 of I from f0.oi to f2.ii; allocation z0_3 allocate w0 to l3; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oj to c2.ij; connection l1 connect c0.oi to c2.ii; connection l2 connect c0.oj to c2.ij; flow w0 of I from f2.oi to f0.ii; allocation z0_2 allocate w0 to l2; allocation y0 allocate f0.ii to c2.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c1.oi to c0.ii; connection l1 connect c1.oi to c2.ii; connection l2 connect c0.oj to c1.ij; flow w0 of I from f1.oi to f0.ii; allocation z0_0 allocate w0 to l0; flow w1 of I from f0.oi to f3.ii; allocation z1_2 allocate w1 to l2; allocation z1_1 allocate w1 to l1; flow w2 of J from f1.oj to f3.ij; allocation z2_1 allocate w2 to l1; flow w3 of I from f0.oi to f2.ii; allocation z3_2 allocate w3 to l2; allocation z3_1 allocate w3 to l1; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Other; part b : Pump; flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oj to c1.ij; connection l1 connect c2.oj to c1.ij; connection l2 connect c1.oj to c0.ij; connection l3 connect c2.oj to c1.ij; flow w0 of I from f0.oi to f2.ii; allocation z0_3 allocate w0 to l3; flow w1 of I from f0.oi to f3.ii; flow w2 of I from f1.oi to f0.ii; allocation y0 allocate f3.ii to c1.ii; allocation y1 allocate f3.ii to c2.ii; allocation y2 allocate f2.ij to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-unallocated w1",
+"exchange-unallocated w2",
+"function-port-allocation y1",
+"function-port-allocation y2"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c1.oi to c0.ii; connection l1 connect c2.oj to c1.ij; connection l2 connect c1.oi to c0.ii; connection l3 connect c0.oi to c2.ii; connection l4 connect c2.oi to c0.ii; flow w0 of J from f2.oj to f3.ij; allocation z0_3 allocate w0 to l3; flow w1 of I from f2.oi to f1.ii; allocation z1_1 allocate w1 to l1; flow w2 of I from f1.oi to f0.ii; flow w3 of J from f3.oj to f2.ij; allocation y0 allocate f0.ij to c0.oj; allocation y1 allocate f0.oj to c1.oj; allocation y2 allocate f0.ij to c0.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-unallocated w2",
+"exchange-unallocated w3",
+"function-port-allocation y0",
+"function-port-allocation y1",
+"function-port-allocation y2"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c0.oi to c1.ii; connection l1 connect c0.oi to c2.ii; connection l2 connect c2.oi to c0.ii; flow w0 of J from f2.oj to f1.ij; allocation z0_1 allocate w0 to l1; allocation z0_0 allocate w0 to l0; flow w1 of J from f0.oj to f1.ij; allocation z1_2 allocate w1 to l2; flow w2 of J from f0.oj to f3.ij; allocation z2_0 allocate w2 to l0; flow w3 of J from f2.oj to f1.ij; allocation z3_0 allocate w3 to l0; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c1.oi to c0.ii; connection l1 connect c1.oj to c2.ij; connection l2 connect c2.oj to c0.ij; connection l3 connect c2.oi to c0.ii; flow w0 of I from f1.oi to f2.ii; flow w1 of I from f3.oi to f1.ii; allocation z1_1 allocate w1 to l1; flow w2 of J from f2.oj to f0.ij; allocation z2_1 allocate w2 to l1; flow w3 of J from f2.oj to f1.ij; allocation z3_0 allocate w3 to l0; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"exchange-unallocated w0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c0; connection l0 connect c0.oi to c1.ii; connection l1 connect c1.oi to c2.ii; connection l2 connect c0.oi to c2.ii; connection l3 connect c1.oi to c0.ii; connection l4 connect c1.oj to c2.ij; flow w0 of J from f2.oj to f1.ij; allocation z0_3 allocate w0 to l3; allocation y0 allocate f1.ii to c2.ij; allocation y1 allocate f3.oi to c1.oi; allocation y2 allocate f0.oi to c1.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y1",
+"function-port-allocation y2"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c1.oi to c2.ii; connection l1 connect c0.oj to c2.ij; connection l2 connect c1.oi to c0.ii; connection l3 connect c0.oi to c1.ii; connection l4 connect c2.oi to c1.ii; flow w0 of J from f3.oj to f2.ij; allocation z0_4 allocate w0 to l4; allocation z0_0 allocate w0 to l0; flow w1 of I from f1.oi to f3.ii; flow w2 of I from f1.oi to f3.ii; allocation z2_0 allocate w2 to l0; allocation y0 allocate f3.ij to c2.ij; allocation y1 allocate f3.ii to c2.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"exchange-allocation w0",
+"exchange-allocation w2"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c0.oj to c2.ij; connection l1 connect c1.oj to c0.ij; flow w0 of J from f0.oj to f3.ij; allocation z0_1 allocate w0 to l1; allocation z0_0 allocate w0 to l0; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c0.oi to c2.ii; connection l1 connect c1.oj to c2.ij; connection l2 connect c2.oi to c0.ii; connection l3 connect c0.oi to c1.ii; flow w0 of J from f0.oj to f2.ij; allocation z0_1 allocate w0 to l1; flow w1 of I from f3.oi to f1.ii; allocation z1_3 allocate w1 to l3; allocation y0 allocate f0.ii to c0.ii; allocation y1 allocate f1.ii to c0.oi; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w1",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oi to c2.ii; connection l1 connect c0.oj to c2.ij; flow w0 of I from f2.oi to f3.ii; allocation z0_1 allocate w0 to l1; allocation z0_0 allocate w0 to l0; flow w1 of I from f1.oi to f2.ii; allocation z1_0 allocate w1 to l0; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c0; connection l0 connect c2.oi to c1.ii; connection l1 connect c2.oj to c0.ij; flow w0 of I from f2.oi to f3.ii; allocation z0_1 allocate w0 to l1; flow w1 of J from f0.oj to f3.ij; allocation z1_0 allocate w1 to l0; flow w2 of I from f2.oi to f1.ii; allocation z2_1 allocate w2 to l1; flow w3 of I from f0.oi to f2.ii; allocation z3_1 allocate w3 to l1; allocation y0 allocate f0.ii to c0.oi; allocation y1 allocate f1.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"function-port-allocation y0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c0; connection l0 connect c2.oj to c1.ij; connection l1 connect c2.oi to c0.ii; connection l2 connect c0.oj to c2.ij; connection l3 connect c0.oi to c1.ii; flow w0 of I from f3.oi to f2.ii; flow w1 of J from f1.oj to f3.ij; allocation z1_0 allocate w1 to l0; allocation z1_3 allocate w1 to l3; flow w2 of J from f0.oj to f1.ij; allocation z2_3 allocate w2 to l3; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w1",
+"exchange-allocation w2"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c0; connection l0 connect c1.oi to c2.ii; connection l1 connect c2.oi to c0.ii; connection l2 connect c1.oi to c0.ii; connection l3 connect c2.oi to c1.ii; connection l4 connect c1.oi to c0.ii; flow w0 of J from f3.oj to f1.ij; allocation z0_3 allocate w0 to l3; allocation y0 allocate f0.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c1.oj to c2.ij; connection l1 connect c2.oi to c1.ii; connection l2 connect c2.oj to c0.ij; connection l3 connect c0.oj to c2.ij; flow w0 of I from f1.oi to f3.ii; flow w1 of J from f0.oj to f3.ij; allocation z1_1 allocate w1 to l1; allocation y0 allocate f0.oi to c0.oi; allocation y1 allocate f2.ij to c0.oi; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w1",
+"exchange-unallocated w0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c0.oj to c1.ij; connection l1 connect c1.oj to c0.ij; connection l2 connect c1.oj to c0.ij; connection l3 connect c0.oj to c2.ij; connection l4 connect c0.oi to c2.ii; flow w0 of J from f2.oj to f0.ij; allocation z0_2 allocate w0 to l2; allocation y0 allocate f3.oi to c0.oj; allocation y1 allocate f1.oj to c0.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c0.oi to c1.ii; connection l1 connect c1.oi to c2.ii; flow w0 of I from f0.oi to f2.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c1; connection l0 connect c1.oj to c2.ij; connection l1 connect c0.oj to c1.ij; connection l2 connect c1.oi to c2.ii; connection l3 connect c2.oj to c0.ij; flow w0 of I from f1.oi to f3.ii; allocation z0_2 allocate w0 to l2; flow w1 of J from f0.oj to f2.ij; allocation z1_3 allocate w1 to l3; flow w2 of I from f1.oi to f0.ii; allocation z2_1 allocate w2 to l1; allocation y0 allocate f2.oi to c2.ii; allocation y1 allocate f1.oj to c0.oi; allocation y2 allocate f2.oi to c1.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"function-port-allocation y0",
+"function-port-allocation y1",
+"function-port-allocation y2"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c2.oi to c1.ii; connection l1 connect c2.oj to c1.ij; flow w0 of I from f3.oi to f1.ii; allocation z0_0 allocate w0 to l0; allocation y0 allocate f2.ij to c1.ij; allocation y1 allocate f0.oj to c1.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c0; connection l0 connect c0.oi to c2.ii; connection l1 connect c0.oj to c1.ij; connection l2 connect c0.oj to c1.ij; flow w0 of I from f3.oi to f0.ii; allocation z0_0 allocate w0 to l0; allocation z0_1 allocate w0 to l1; flow w1 of J from f1.oj to f0.ij; allocation z1_0 allocate w1 to l0; allocation z1_2 allocate w1 to l2; flow w2 of J from f2.oj to f0.ij; allocation z2_1 allocate w2 to l1; flow w3 of I from f2.oi to f1.ii; allocation z3_1 allocate w3 to l1; allocation y0 allocate f3.oi to c0.ii; allocation y1 allocate f3.oi to c2.oj; allocation y2 allocate f2.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c2.oj to c1.ij; connection l1 connect c2.oi to c1.ii; connection l2 connect c1.oj to c0.ij; connection l3 connect c1.oj to c2.ij; connection l4 connect c0.oi to c1.ii; flow w0 of I from f0.oi to f1.ii; allocation z0_3 allocate w0 to l3; allocation y0 allocate f3.ij to c2.oj; allocation y1 allocate f1.ii to c1.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c2.oj to c0.ij; connection l1 connect c1.oj to c0.ij; connection l2 connect c0.oi to c2.ii; connection l3 connect c2.oj to c0.ij; connection l4 connect c1.oi to c2.ii; flow w0 of J from f2.oj to f3.ij; allocation y0 allocate f0.oj to c0.oj; allocation y1 allocate f0.oj to c0.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Other; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c2.oi to c0.ii; connection l1 connect c2.oi to c1.ii; connection l2 connect c0.oi to c1.ii; connection l3 connect c0.oj to c2.ij; connection l4 connect c0.oj to c2.ij; flow w0 of J from f2.oj to f0.ij; allocation z0_1 allocate w0 to l1; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"exchange-allocation w0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c0.oj to c2.ij; connection l1 connect c1.oi to c2.ii; connection l2 connect c0.oj to c1.ij; connection l3 connect c2.oi to c0.ii; flow w0 of I from f2.oi to f3.ii; allocation z0_3 allocate w0 to l3; allocation z0_1 allocate w0 to l1; flow w1 of J from f1.oj to f2.ij; allocation z1_0 allocate w1 to l0; allocation y0 allocate f3.oi to c0.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"function-port-allocation y0"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c2.oi to c1.ii; connection l1 connect c1.oj to c2.ij; connection l2 connect c0.oj to c2.ij; connection l3 connect c1.oi to c0.ii; flow w0 of J from f1.oj to f0.ij; flow w1 of J from f0.oj to f2.ij; allocation z1_1 allocate w1 to l1; flow w2 of I from f2.oi to f1.ii; allocation z2_0 allocate w2 to l0; flow w3 of I from f0.oi to f2.ii; allocation y0 allocate f3.oj to c1.oj; allocation y1 allocate f0.oj to c1.oj; allocation y2 allocate f3.ij to c1.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-unallocated w3"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c1.oj to c2.ij; connection l1 connect c1.oi to c2.ii; connection l2 connect c2.oj to c1.ij; flow w0 of I from f3.oi to f1.ii; allocation z0_0 allocate w0 to l0; flow w1 of I from f3.oi to f1.ii; allocation z1_1 allocate w1 to l1; allocation y0 allocate f0.oi to c2.oi; allocation y1 allocate f0.oi to c1.oi; allocation y2 allocate f2.ii to c1.oi; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"function-port-allocation y0",
+"function-port-allocation y2"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c1; connection l0 connect c2.oi to c0.ii; connection l1 connect c1.oj to c2.ij; connection l2 connect c1.oj to c0.ij; connection l3 connect c1.oj to c2.ij; flow w0 of J from f1.oj to f2.ij; allocation z0_2 allocate w0 to l2; flow w1 of J from f1.oj to f0.ij; allocation y0 allocate f2.ii to c1.ij; allocation y1 allocate f0.ij to c0.ij; allocation y2 allocate f3.oi to c1.oi; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c0; connection l0 connect c1.oj to c0.ij; connection l1 connect c1.oi to c0.ii; connection l2 connect c2.oi to c0.ii; connection l3 connect c0.oi to c1.ii; flow w0 of I from f0.oi to f2.ii; allocation z0_2 allocate w0 to l2; allocation z0_1 allocate w0 to l1; flow w1 of I from f2.oi to f1.ii; allocation z1_2 allocate w1 to l2; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"exchange-allocation w1"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c1.oj to c0.ij; connection l1 connect c1.oj to c0.ij; connection l2 connect c0.oi to c1.ii; flow w0 of J from f0.oj to f3.ij; allocation z0_0 allocate w0 to l0; allocation y0 allocate f0.oj to c2.oi; allocation y1 allocate f2.oj to c2.oj; allocation y2 allocate f1.oj to c0.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y2"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c0.oj to c1.ij; connection l1 connect c2.oi to c1.ii; connection l2 connect c2.oj to c0.ij; connection l3 connect c2.oj to c0.ij; connection l4 connect c2.oi to c1.ii; flow w0 of I from f0.oi to f2.ii; allocation z0_1 allocate w0 to l1; allocation z0_2 allocate w0 to l2; flow w1 of J from f3.oj to f1.ij; allocation z1_4 allocate w1 to l4; allocation z1_2 allocate w1 to l2; flow w2 of J from f1.oj to f0.ij; allocation z2_4 allocate w2 to l4; allocation z2_1 allocate w2 to l1; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c1.oi to c0.ii; connection l1 connect c0.oj to c2.ij; connection l2 connect c1.oj to c2.ij; connection l3 connect c0.oj to c1.ij; flow w0 of J from f1.oj to f3.ij; allocation z0_0 allocate w0 to l0; allocation z0_1 allocate w0 to l1; flow w1 of J from f0.oj to f3.ij; allocation z1_1 allocate w1 to l1; flow w2 of I from f2.oi to f1.ii; allocation z2_1 allocate w2 to l1; flow w3 of I from f0.oi to f1.ii; allocation z3_3 allocate w3 to l3; allocation y0 allocate f1.ij to c1.ij; allocation y1 allocate f1.ii to c1.ii; allocation y2 allocate f3.ii to c2.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Pump; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c0; connection l0 connect c1.oi to c2.ii; connection l1 connect c0.oj to c1.ij; connection l2 connect c2.oi to c1.ii; connection l3 connect c2.oi to c1.ii; flow w0 of I from f0.oi to f3.ii; allocation z0_2 allocate w0 to l2; allocation z0_1 allocate w0 to l1; flow w1 of I from f2.oi to f0.ii; allocation z1_0 allocate w1 to l0; flow w2 of I from f3.oi to f1.ii; allocation z2_3 allocate w2 to l3; flow w3 of J from f2.oj to f0.ij; allocation z3_0 allocate w3 to l0; allocation y0 allocate f0.oi to c0.oi; allocation y1 allocate f2.oj to c2.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c2; connection l0 connect c1.oi to c0.ii; connection l1 connect c1.oi to c2.ii; connection l2 connect c0.oj to c2.ij; connection l3 connect c1.oi to c2.ii; connection l4 connect c2.oj to c0.ij; flow w0 of J from f2.oj to f0.ij; allocation z0_4 allocate w0 to l4; flow w1 of J from f0.oj to f1.ij; allocation z1_3 allocate w1 to l3; flow w2 of I from f0.oi to f1.ii; allocation z2_3 allocate w2 to l3; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Other; part b : Sink; flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c1; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oi to c2.ii; connection l1 connect c0.oj to c1.ij; connection l2 connect c0.oj to c1.ij; flow w0 of J from f2.oj to f1.ij; allocation z0_0 allocate w0 to l0; flow w1 of J from f3.oj to f1.ij; allocation y0 allocate f0.ij to c1.ij; allocation y1 allocate f0.oj to c1.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Other; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-unallocated w1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c1; connection l0 connect c0.oj to c1.ij; connection l1 connect c0.oj to c1.ij; connection l2 connect c2.oi to c1.ii; connection l3 connect c0.oj to c1.ij; connection l4 connect c1.oj to c0.ij; flow w0 of I from f2.oi to f0.ii; allocation z0_4 allocate w0 to l4; flow w1 of J from f3.oj to f1.ij; allocation z1_3 allocate w1 to l3; flow w2 of I from f1.oi to f2.ii; allocation y0 allocate f0.oi to c0.ij; allocation y1 allocate f0.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Pump; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-unallocated w2",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c1; action f3 : F; allocate f3 to c1; connection l0 connect c0.oj to c1.ij; connection l1 connect c1.oj to c0.ij; connection l2 connect c0.oj to c1.ij; flow w0 of J from f3.oj to f0.ij; allocation z0_1 allocate w0 to l1; flow w1 of I from f0.oi to f2.ii; allocation y0 allocate f1.oj to c0.oj; allocation y1 allocate f2.ii to c1.ii; allocation y2 allocate f2.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def S1 { part a : Other; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-unallocated w1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c2.oj to c0.ij; connection l1 connect c0.oi to c2.ii; connection l2 connect c2.oj to c0.ij; connection l3 connect c2.oj to c0.ij; connection l4 connect c0.oj to c1.ij; flow w0 of J from f3.oj to f2.ij; allocation z0_4 allocate w0 to l4; allocation y0 allocate f0.oi to c2.oi; allocation y1 allocate f2.oi to c2.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Sink; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"exchange-allocation w0",
+"function-port-allocation y0",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c2; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c2; connection l0 connect c2.oj to c1.ij; connection l1 connect c1.oi to c0.ii; connection l2 connect c0.oj to c1.ij; flow w0 of I from f0.oi to f2.ii; allocation z0_2 allocate w0 to l2; flow w1 of I from f2.oi to f0.ii; allocation z1_0 allocate w1 to l0; flow w2 of J from f3.oj to f0.ij; allocation z2_2 allocate w2 to l2; allocation z2_1 allocate w2 to l1; flow w3 of J from f3.oj to f1.ij; allocation z3_1 allocate w3 to l1; allocation y0 allocate f3.ii to c2.ii; allocation y1 allocate f1.ii to c2.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses hub.toD; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3"
+],
+"wrong": [
+"S1::g1"
+],
+"right": [
+"S0::g0"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c0; action f3 : F; allocate f3 to c1; connection l0 connect c1.oi to c2.ii; connection l1 connect c2.oi to c1.ii; connection l2 connect c0.oj to c2.ij; connection l3 connect c1.oj to c0.ij; connection l4 connect c2.oi to c1.ii; flow w0 of I from f1.oi to f2.ii; flow w1 of I from f1.oi to f3.ii; flow w2 of J from f0.oj to f2.ij; allocation z2_3 allocate w2 to l3; allocation y0 allocate f3.oj to c1.oj; allocation y1 allocate f0.oi to c0.oi; allocation y2 allocate f3.oi to c1.oi; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses hub.toD; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses hub.toD; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"exchange-allocation w2",
+"exchange-unallocated w1"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c2; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c0; connection l0 connect c0.oi to c2.ii; connection l1 connect c0.oj to c1.ij; connection l2 connect c0.oj to c1.ij; flow w0 of I from f0.oi to f3.ii; allocation z0_2 allocate w0 to l2; allocation z0_1 allocate w0 to l1; flow w1 of J from f1.oj to f0.ij; allocation z1_0 allocate w1 to l0; allocation y0 allocate f0.ij to c2.oi; allocation y1 allocate f1.ii to c1.ii; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Tank; part b : Pump; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K0::hub",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"function-port-allocation y0"
+],
+"wrong": [],
+"right": [
+"S0::g0",
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c1; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c1; connection l0 connect c0.oi to c1.ii; connection l1 connect c2.oi to c1.ii; connection l2 connect c1.oi to c0.ii; connection l3 connect c1.oi to c2.ii; flow w0 of J from f0.oj to f3.ij; allocation z0_3 allocate w0 to l3; flow w1 of I from f1.oi to f3.ii; allocation z1_0 allocate w1 to l0; allocation z1_2 allocate w1 to l2; flow w2 of J from f3.oj to f2.ij; allocation z2_0 allocate w2 to l0; allocation z2_1 allocate w2 to l1; flow w3 of J from f3.oj to f2.ij; allocation z3_0 allocate w3 to l0; allocation y0 allocate f3.oj to c1.oj; allocation y1 allocate f2.ij to c2.oj; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } connection def K1 { end part hub : H crosses dv.toH; end part dv : Dv crosses dv.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def S0 { part a : Tank; part b : Sink; flow g0 : WF from a.w to b.w; } part def S1 { part a : Tank; part b : Pump; flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"exchange-allocation w2",
+"exchange-allocation w3",
+"function-port-allocation y1"
+],
+"wrong": [
+"S0::g0"
+],
+"right": [
+"S1::g1"
+]
+},
+{
+"text": "package G { item def I; item def J; port def PI { out item i : I; } port def PJ { out item j : J; } part def C { port oi : PI; port ii : ~PI; port oj : PJ; port ij : ~PJ; } part c0 : C; part c1 : C; part c2 : C; action def F { out item oi : I; in item ii : I; out item oj : J; in item ij : J; } action f0 : F; allocate f0 to c0; action f1 : F; allocate f1 to c0; action f2 : F; allocate f2 to c2; action f3 : F; allocate f3 to c2; connection l0 connect c2.oj to c1.ij; connection l1 connect c0.oj to c1.ij; connection l2 connect c1.oj to c2.ij; connection l3 connect c0.oi to c2.ii; flow w0 of I from f2.oi to f0.ii; allocation z0_3 allocate w0 to l3; flow w1 of J from f1.oj to f3.ij; allocation z1_3 allocate w1 to l3; allocation y0 allocate f2.ii to c2.ij; part def H { part toD : Dv; } part def Dv { part toH : H; } connection def K0 { end part hub : H crosses dv.toH; end part dv : Dv crosses z.toH; part z : Dv; } connection def K1 { end part hub : H crosses z.toH; end part dv : Dv crosses z.toH; part z : Dv; } part def Tank { out item w : I; } part def Pump { in item w : I; } flow def WF { end src : Tank; end dst : Pump; } part def B0 { part a : Other; part b : Sink; } part def S0 :> B0 { flow g0 : WF from a.w to b.w; } part def B1 { part a : Tank; part b : Sink; } part def S1 :> B1 { flow g1 : WF from a.w to b.w; } part def Other { out item w : I; } part def Sink { in item w : I; } }",
+"want": [
+"cross-subsetting-crossed-feature K0::dv",
+"cross-subsetting-crossed-feature K1::dv",
+"cross-subsetting-crossed-feature K1::hub",
+"exchange-allocation w0",
+"exchange-allocation w1",
+"function-port-allocation y0"
+],
+"wrong": [
+"S0::g0",
+"S1::g1"
+],
+"right": []
+}
+]
+}

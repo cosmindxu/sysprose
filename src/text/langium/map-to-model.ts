@@ -333,6 +333,20 @@ function readableMultiplicities(mults: Multiplicity[] | undefined): string[] {
   return (mults ?? []).map(formatMultiplicity).filter((m): m is string => m !== undefined);
 }
 
+/** The segments of a path the grammar gives apart, joined as written: `perform b2.act;` is b2's, `perform B::act;` B's. */
+function writtenPath(node: AstNode, segments: readonly string[]): string {
+  const text = node.$cstNode?.text ?? '';
+  let at = 0;
+  let out = '';
+  for (const [i, seg] of segments.entries()) {
+    const from = text.indexOf(seg, at);
+    if (i > 0) out += from >= 0 && text.slice(at, from).trim() === '.' ? '.' : '::';
+    out += seg;
+    at = (from >= 0 ? from : at) + seg.length;
+  }
+  return out;
+}
+
 /** A satisfier written as a feature chain: two or more segments, each a plain name or a single-quoted unrestricted name. */
 const SATISFIER_CHAIN = /^(?:[A-Za-z_]\w*::)*(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*')(?:\.(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*'))+$/;
 
@@ -2092,7 +2106,8 @@ class Mapper {
       const r = this.resolveRef(ref, el.ownerId, el.id);
       if (!r || r.id === el.id) continue;
       this.model.update(el.id, { target: [r.id] });
-      this.model.setAttrs(el.id, { aliasFor: undefined });
+      const chain = SATISFIER_CHAIN.test(ref.trim()) && chainBeyondOwnership(this.model, r, ref.trim(), el.ownerId);
+      this.model.setAttrs(el.id, { aliasFor: undefined, ...(chain ? { targetChain: ref.trim() } : {}) });
       bound++;
     }
     return bound;
@@ -2137,7 +2152,7 @@ class Mapper {
       if (!el) continue;
       // An unresolved `perform x;` keeps the reading it had before the performed action was a relationship: a usage named x.
       const performName = this.performByName.get(el.id);
-      if (performName !== undefined && req.op === '::>' && !req.ref.includes('::')) {
+      if (performName !== undefined && req.op === '::>' && !/::|\./.test(req.ref.replace(/'(?:\\.|[^'\\])*'/g, ''))) {
         this.model.update(el.id, { declaredName: performName });
         this.model.setAttrs(el.id, { performByName: true });
         continue;
@@ -2267,7 +2282,9 @@ class Mapper {
           // A satisfier named by a feature CHAIN (`satisfy R by q1.p`) is q1's
           // p, which the resolved feature (Q's p) no longer says: the chain is
           // kept for the verification lane, which reads R at that instance.
-          const chain = el.eClass === 'Satisfy' && SATISFIER_CHAIN.test(sref.trim());
+          // So is an end of any other relation (`allocate f0.o to c1.p`, `first x.k then y.k`, `dependency from b1.f to b2.f`):
+          // the feature is the type's, which every usage shares, and the save wrote that.
+          const chain = SATISFIER_CHAIN.test(sref.trim()) && (el.eClass === 'Satisfy' || chainBeyondOwnership(this.model, r, sref.trim(), scope));
           this.model.setAttrs(el.id, { sourceRef: undefined, ...(chain ? { sourceChain: sref.trim() } : {}) });
           sourceResolved = true;
           // A `:>`-family relationship built while its source name was still
@@ -2303,7 +2320,8 @@ class Mapper {
             : this.resolveRef(tref, scope, el.id);
         if (r && r.id !== el.id && this.mayBindVerifyTarget(el, r)) {
           this.model.update(el.id, { target: [r.id] });
-          this.model.setAttrs(el.id, { targetRef: undefined });
+          const chain = SATISFIER_CHAIN.test(tref.trim()) && chainBeyondOwnership(this.model, r, tref.trim(), scope);
+          this.model.setAttrs(el.id, { targetRef: undefined, ...(chain ? { targetChain: tref.trim() } : {}) });
         }
       }
 
@@ -2316,7 +2334,9 @@ class Mapper {
         const r = this.resolveRef(el.attrs.aliasFor, scope, el.id);
         if (r && r.id !== el.id) {
           this.model.update(el.id, { target: [r.id] });
-          this.model.setAttrs(el.id, { aliasFor: undefined });
+          const written = el.attrs.aliasFor.trim();
+          const chain = SATISFIER_CHAIN.test(written) && chainBeyondOwnership(this.model, r, written, scope);
+          this.model.setAttrs(el.id, { aliasFor: undefined, ...(chain ? { targetChain: written } : {}) });
         }
       }
     }
@@ -2380,6 +2400,7 @@ class Mapper {
       if (r) {
         endpoints.source = [r.id];
         clears.sourceRef = undefined;
+        if (SATISFIER_CHAIN.test(el.attrs.sourceRef.trim()) && chainBeyondOwnership(this.model, r, el.attrs.sourceRef.trim(), scope)) clears.sourceChain = el.attrs.sourceRef.trim();
       }
     }
 
@@ -2392,6 +2413,7 @@ class Mapper {
       if (r) {
         endpoints.target = [r.id];
         clears.targetRef = undefined;
+        if (SATISFIER_CHAIN.test(el.attrs.targetRef.trim()) && chainBeyondOwnership(this.model, r, el.attrs.targetRef.trim(), scope)) clears.targetChain = el.attrs.targetRef.trim();
       }
     }
 
@@ -3039,12 +3061,12 @@ class Mapper {
       ? [node.name, ...node.chain].join((node.$cstNode?.text ?? '').includes('::') ? '::' : '.') : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
-    const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? [node.name, ...node.chain].join('::') : undefined;
+    const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : undefined;
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword and no short name, so the written name is the
     // PERFORMED action, related to the usage by a reference subsetting (§7.17.6: "the performed action is related to the perform
     // action usage by a reference subsetting"); the usage itself carries no name, as `exhibit A::B;` above.
     const performedRef = node.kind === 'perform' && !node.isAction && node.shortName === undefined && node.name !== undefined
-      ? [node.name, ...node.chain].join('::') : undefined;
+      ? writtenPath(node, [node.name, ...node.chain]) : undefined;
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
     if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
