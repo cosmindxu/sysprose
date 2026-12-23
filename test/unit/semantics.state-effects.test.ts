@@ -87,15 +87,16 @@ describe('reading', () => {
     expect(errors(l.report)).toEqual([]);
     expect(l.model.all().find((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary).attrs.effect).toBe('n = 2');
   });
-  it('`send` stays refused', async () => {
+  it('`entry send E to p` stays refused; a send as a transition effect is read (user decision 2026-12-23)', async () => {
     const l = await load('package P { state def M { entry send E to p; state s; } }');
     expect(l.report.diagnostics.map((d: any) => d.code)).toContain('mapper/state-form-unread');
-    // The committed probe: a send as a transition effect is refused whole — one coded error, no parse error, no
-    // TransitionUsage mapped from it, and no machine at all (`0 state machine(s)`), never walked.
+    // The committed probe: the transition is there, owns its send, and the machine is walked whole.
     const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-send-effect.sysml'), 'utf8'));
-    expect(probe.report.diagnostics.map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
-    expect(probe.model.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary)).toEqual([]);
-    expect(reachReport(probe.model).machines).toEqual([]);
+    expect(probe.report.diagnostics.map((d: any) => d.code)).toEqual([]);
+    const [t] = probe.model.all().filter((e: any) => e.eClass === 'TransitionUsage' && !e.attrs.isLibrary);
+    expect(probe.model.children(t.id).map((c: any) => [c.eClass, c.declaredName, c.attrs.via])).toEqual([['SendActionUsage', 'Sig', 'p']]);
+    const { machines } = reachReport(probe.model);
+    expect(machines.map((x: any) => x.unsupported)).toEqual([[]]);
 
     // A MIXED machine — one readable edge and one transition the mapper refused — is refused WHOLE by the marker the
     // mapper sets on the element that owned the refused statement: the graph is missing that edge, so an absence claim
@@ -104,7 +105,7 @@ describe('reading', () => {
     const mixed = await load(
       'package P { item def Go; item def Sig; port def Pt { out item s : Sig; } part def Dev { port p : Pt; ' +
         'state m { entry; then a; state a; state b; state c; transition t1 first a accept Go then b; ' +
-        'transition t2 first b accept Go do send new Sig() via p then c; } } }',
+        'transition t2 first b accept at 5 [SI::s] then c; } } }',
     );
     const walked = reachReport(mixed.model);
     expect(walked.machines.length).toBe(1);

@@ -383,17 +383,18 @@ describe('§7.18.3 transition usages', () => {
     expect(constructs(r.walk)).toContain('edge-not-walked');
   });
 
-  it('OnOff4: the guard written BEFORE the accepter is read the same; the typed effect is kept; the `do send` transition is refused', async () => {
+  it('OnOff4: the guard written BEFORE the accepter is read the same; the typed effect is kept; the `do send` transition performs its send', async () => {
     const r = await run(EX.OnOff4, 'Spec::OnOff4');
-    expect(stray(r.l.report).map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
-    expect(stray(r.l.report)[0].message).toMatch(/`do send …`/);
+    expect(stray(r.l.report)).toEqual([]);
     const m = r.l.model;
     const a = tr(m, 'Spec::OnOff4::off_on');
     expect([a.attrs.trigger, a.attrs.via, a.attrs.guard, a.attrs.effect, a.attrs.effectType]).toEqual(['TurnOn', 'commPort', 'isEnabled', 'powerUp', 'PowerUp']);
     expect(ends(m, a)).toEqual([['Spec::OnOff4::off'], ['Spec::OnOff4::on']]);
-    // the refused transition is not in the model at all: nothing half-read is left for a check to trust
-    expect(tr(m, 'Spec::OnOff4::on_off')).toBeUndefined();
-    expect(trans(m, 'Spec::OnOff4')).toHaveLength(3);
+    const b = tr(m, 'Spec::OnOff4::on_off');
+    expect([b.attrs.timeTrigger, b.attrs.guard, ends(m, b)]).toEqual(['5[min]', 'isEnabled', [['Spec::OnOff4::on'], ['Spec::OnOff4::off']]]);
+    const sent = m.children(b.id).filter((c: any) => c.eClass === 'SendActionUsage');
+    expect(sent.map((c: any) => [c.declaredName, c.attrs.payloadNew, c.attrs.via])).toEqual([['TimeoutSignal', true, 'commPort']]);
+    expect(trans(m, 'Spec::OnOff4')).toHaveLength(4);
     expect(r.run.unopened).toMatch(/does not start/);
     expect(r.walk.exhaustive).toBe(false);
   });
@@ -438,17 +439,19 @@ describe('§7.18.3 transition usages', () => {
     }
   });
 
-  it('OnOff5: the transition out of off keeps accepter, via, guard, typed effect and its `then on;` target; the one out of on (do send) is refused whole', async () => {
+  it('OnOff5: the transition out of off keeps accepter, via, guard, typed effect and its `then on;` target; the one out of on performs its send', async () => {
     const r = await run(EX.OnOff5, 'Spec::OnOff5');
-    expect(stray(r.l.report).map((d: any) => d.code)).toEqual(['mapper/state-form-unread']);
-    expect(stray(r.l.report)[0].message).toMatch(/accept after.*`do send …`/);
+    expect(stray(r.l.report)).toEqual([]);
     const m = r.l.model;
     const all = trans(m, 'Spec::OnOff5');
-    expect(all).toHaveLength(1);
+    expect(all).toHaveLength(2);
+    expect([all[1].attrs.timeTrigger, all[1].attrs.guard, ends(m, all[1])]).toEqual(['5[min]', 'isEnabled', [['Spec::OnOff5::on'], ['Spec::OnOff5::off']]]);
+    const sent = m.children(all[1].id).filter((c: any) => c.eClass === 'SendActionUsage');
+    expect(sent.map((c: any) => [c.declaredName, c.attrs.payloadNew, c.attrs.via])).toEqual([['TimeoutSignal', true, 'commPort']]);
     const t = all[0];
     expect([t.attrs.trigger, t.attrs.via, t.attrs.guard, t.attrs.effect, t.attrs.effectType]).toEqual(['TurnOn', 'commPort', 'isEnabled', 'powerUp', 'PowerUp']);
     expect(ends(m, t)).toEqual([['Spec::OnOff5::off'], ['Spec::OnOff5::on']]);
-    // nothing is left of the refused one: no stray accept action, no dangling `then off;` succession
+    // each shorthand is one transition: no stray accept action, no dangling `then off;` succession
     expect(m.all().filter((e: any) => (e.eClass === 'AcceptActionUsage' || e.eClass === 'Succession') && !e.attrs.isLibrary && !e.attrs.entryTransition)).toEqual([]);
     // the entry shorthand `entry; if isInitOff then off; if not isInitOff then on;` keeps both guards
     const starts = m.all().filter((e: any) => e.eClass === 'Succession' && e.attrs.entryTransition);

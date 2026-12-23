@@ -1771,6 +1771,13 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
     const declared = el.attrs.effectRef !== true && /^(?:[A-Za-z_][A-Za-z0-9_]*|'[^']*')(?:::(?:[A-Za-z_][A-Za-z0-9_]*|'[^']*'))*$/.test(String(el.attrs.effect).trim());
     parts.push('do', typed ? `action ${el.attrs.effect}${typed}` : declared ? `action ${el.attrs.effect}` : effectClauseText(el.attrs.effect));
   }
+  // `do send new T() via p`: the send action the transition owns (§7.18.3).
+  for (const c of model.children(el.id)) {
+    if (c.attrs.effectSend !== true) continue;
+    parts.push('do send', sentText(c, c.declaredName ?? ''));
+    if (typeof c.attrs.via === 'string') parts.push('via', c.attrs.via);
+    if (typeof c.attrs.actionTarget === 'string') parts.push('to', c.attrs.actionTarget);
+  }
   // A nameless `done` control node is what `then done;` binds to (SysML v2 §7.18.3).
   const tgt = model.get((el.target ?? [])[0] ?? '');
   parts.push('then', tgt?.eClass === 'DoneNode' && tgt.declaredName === undefined ? 'done' : endWord(model, el, 'target'));

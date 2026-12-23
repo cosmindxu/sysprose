@@ -198,7 +198,7 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
   // actions. Refuse any send in those actions explicitly rather than allowing
   // a compatible verdict that silently omits its alphabet.
   for (const d of model.descendants(machine)) {
-    if (d.eClass !== 'SendActionUsage') continue;
+    if (d.eClass !== 'SendActionUsage' || d.attrs.effectSend === true) continue; // an effect's is read with its transition
     let cur = d.ownerId ?? null;
     let belongsToStateAction = false;
     while (cur !== null && cur !== machine) {
@@ -285,7 +285,8 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
     }
   }
   for (const d of view.descendants) {
-    if (d.eClass === 'SendActionUsage' && !seen.has(d.id)) return refuse(`${label} has a send outside a state's entry/exit action, which this reading does not attribute`);
+    // A send that is a transition's effect is read with its transition, below.
+    if (d.eClass === 'SendActionUsage' && d.attrs.effectSend !== true && !seen.has(d.id)) return refuse(`${label} has a send outside a state's entry/exit action, which this reading does not attribute`);
   }
   const startChain = descend(start0);
   if (startChain.some((id) => (phase.get(`entry|${id}`) ?? []).length > 0)) return refuse(`${label} sends from an entry action while opening, which this reading does not order`);
@@ -375,6 +376,9 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
 
 /** The sends of the action a transition's effect performs; refuses an effect whose sends it cannot read. */
 function sendsOf(model: Model, tr: ElementRecord, name: string): ElementRecord[] {
+  // `do send new T() via p`: the send is the transition's own.
+  const own = model.children(tr.id).filter((c) => c.attrs.effectSend === true);
+  if (own.length > 0) return own;
   const effect = typeof tr.attrs.effect === 'string' ? tr.attrs.effect.trim() : undefined;
   if (effect === undefined) return [];
   if (typeof tr.attrs.effectType === 'string') {

@@ -50,8 +50,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ElementId, ElementRecord, Model } from '@core/index';
-import { fmiVariablesOf } from '@interop/index';
+import type { ElementId, Model } from '@core/index';
 import {
   ALLOW_INCONCLUSIVE_CODES,
   analysisReport,
@@ -64,17 +63,13 @@ import {
   type ObligationVerdict,
 } from '@api/index';
 import {
-  anchorFor,
   checkConstraints,
   checksByRow,
-  withEveryInstanceJudged,
   type ConstraintCheck,
-  type SpecialisationInstance,
 } from '@semantics/evaluate-model';
-import { contradictedDefinitions, headFixersDifferAt, headStandsAgainstAt, headTwoValuesAt, readsContradictedDefinition, relationNamesOf, unfixedDefaultsDifferAt } from '@semantics/defining-equation';
-import { effectiveQualifiedName } from '@semantics/inheritance';
+import { headFixersDifferAt, headStandsAgainstAt, headTwoValuesAt, relationNamesOf, unfixedDefaultsDifferAt } from '@semantics/defining-equation';
 import { conjunctAxiomOf, obligationsOf, type Obligation } from '@semantics/obligations';
-import { checkConstraintsNumeric, evaluateMoEs, solveFeasible } from '@semantics/solver';
+import { checkConstraintsNumeric, solveFeasible } from '@semantics/solver';
 import { resolveFreeFeatures } from '@semantics/engines/smt';
 import {
   DEAD_MODULE_MARGIN_MS,
@@ -85,6 +80,7 @@ import {
 } from '@semantics/smt/z3-bridge';
 import { BINARY_PREFIXES, SI_PREFIXES, UNIT_REGISTRY, resolveUnit } from '@semantics/units';
 import { loadModelText } from '@text/load';
+import { decided, surfacesOfAll, SURFACES, type Ref, type SurfaceRow } from '../support/four-surfaces';
 import { solverTimeoutFloor } from '../support/z3-timeout-floor';
 import { validate } from '@validation/index';
 
@@ -3521,329 +3517,15 @@ describe('a redefinition is the feature in its context, and a value written with
  * 4,100 instances, perf9 and perf9b) with the rest of the probe corpus.
  */
 describe('per-instance readings: four surfaces, one verdict', () => {
-  type Letter = 'T' | 'F' | '?' | 'X' | 'V' | 'U' | 't' | '-';
-  type Ref = 'T' | 'F' | '?' | '-' | null;
-  /** One row as the four surfaces filed it. */
-  interface SurfaceRow {
-    /** check / literal / numeric / SMT. */
-    verdicts: [Letter, Letter, Letter, Letter];
-    /** Every element id a surface filed the row under. */
-    ids: Set<string>;
-    /** Why each abstaining surface abstained, by surface. */
-    why: [string, string, string, string];
-    /** I6: each printed witness that is not the value compared. */
-    witness: string[];
-    /** I6: each witness printed with no value (recorded, not compared). */
-    unprinted: string[];
-  }
-  const SURFACES = ['check', 'literal', 'numeric', 'smt'] as const;
-  const POINT: Record<string, Letter> = { satisfied: 'T', violated: 'F', unknown: '?' };
-  const engineLetter = (r: ObligationVerdict): Letter =>
-    r.claim === 'proved' || r.claim === 'holds-at-values'
-      ? 'T'
-      : r.claim === 'refuted'
-        ? 'F'
-        : r.claim === 'vacuous'
-          ? 'V'
-          : r.code === 'verification/inconsistent-axioms'
-            ? 'X'
-            : r.code === 'verification/unsupported-construct'
-              ? 'U'
-              : '?';
-  const decided = (l: Letter) => l === 'T' || l === 'F';
-  /** I8: per probe, each verify name an engine filed both proved and refuted (`literal: R in I`). */
-  const bothWays = new Map<string, string[]>();
-  /** I9: per probe, each verify name an engine filed more than once, with its letters. */
-  const twice = new Map<string, string[]>();
-  /** I10: per probe, each row literal or SMT refutes that `sysml-check --strict` names in no warning. */
-  const unreported = new Map<string, string[]>();
-  /** I11: per probe, each check row the shared reading gives otherwise than the instance's own reading. */
-  const unshared = new Map<string, string[]>();
-  /** I12: per probe, each row of a relation's verbatim copy that differs from the relation's own. */
-  const copied = new Map<string, string[]>();
-  /** I12: the relations each probe's copy run compared, so the invariant is not vacuous. */
+  // The models are read by `surfacesOfAll` (`test/support/four-surfaces.ts`); what each invariant noted, by model.
+  let bothWays = new Map<string, string[]>();
+  let twice = new Map<string, string[]>();
+  let unreported = new Map<string, string[]>();
+  let unshared = new Map<string, string[]>();
+  let copied = new Map<string, string[]>();
+  let exported = new Map<string, string[]>();
   let copiedRelations = 0;
-  /** I15: per probe, each exported value of a feature two asserted equations give two values. */
-  const exported = new Map<string, string[]>();
-  /** I15: the features whose exported values were read, so the invariant is not vacuous. */
   let exportedFeatures = 0;
-
-  /**
-   * I15 (text-order S2): the FMI `start` of a feature two asserted equations give two values, or one tied to such a
-   * feature (`readsContradictedDefinition`), is the type's default for a parameter or input and none for a local, and
-   * its value as a measure of effectiveness (the feature flagged one, in a copy of the model) is none: the first
-   * equation written is no value the model states, and it turned on the order of the text. A value written as a
-   * number or a Boolean reads no equation and is not read here.
-   */
-  function exportedValues(m: Model, pkg: string): void {
-    if (contradictedDefinitions(m).sets.length === 0) return;
-    const written = (f: ElementRecord) => typeof f.attrs.value === 'number' || typeof f.attrs.value === 'boolean';
-    const features = m
-      .all()
-      .filter(
-        (f) =>
-          f.eClass === 'AttributeUsage' && f.attrs.isLibrary !== true && f.ownerId != null && !written(f) && readsContradictedDefinition(m, f.id),
-      );
-    const out: string[] = [];
-    for (const owner of new Set(features.map((f) => f.ownerId!))) {
-      const kind = m.get(owner)?.eClass;
-      if (kind !== 'PartDefinition' && kind !== 'PartUsage') continue;
-      for (const v of fmiVariablesOf(m, owner)) {
-        if (!features.some((f) => f.id === v.featureId)) continue;
-        exportedFeatures++;
-        const none = v.causality === 'parameter' || v.causality === 'input' ? (v.type === 'Boolean' ? 'false' : v.type === 'String' ? '' : '0') : undefined;
-        if (v.start !== none) out.push(`${m.qualifiedName(v.featureId)}: FMI start ${v.start ?? 'none'}, want ${none ?? 'none'}`);
-      }
-    }
-    const flagged = m.clone();
-    for (const f of features) flagged.setAttrs(f.id, { isMoe: true });
-    for (const r of evaluateMoEs(flagged)) {
-      if (r.value !== null && features.some((f) => f.id === r.id)) out.push(`${m.qualifiedName(r.id)}: measure value ${r.value}, want none`);
-    }
-    if (out.length > 0) exported.set(pkg, out);
-  }
-
-  /**
-   * I12: `text` with every one-line relation `constraint c { … }` (not an `assert`, `assume` or `require`)
-   * followed by its verbatim copy `constraint c__dup { … }`, checked: each copy's rows must be its
-   * relation's — the verdict, the abstention and the values read, per context and instance.
-   */
-  async function copiedRows(text: string, pkg: string): Promise<void> {
-    let any = false;
-    const copy = text.replace(
-      /(^|[^\w])(constraint\s+)([A-Za-z_]\w*)(\s*\{)([^{}\n]*)(\})/g,
-      (all, before: string, kw: string, name: string, open: string, body: string, close: string, at: number, whole: string) => {
-        if (/\b(?:assert|assume|require)\s+(?:not\s+)?$/.test(whole.slice(Math.max(0, at - 16), at + before.length))) return all;
-        // One the model names elsewhere (a redefinition `constraint :>> c2 { … }` in q2) is read otherwise there.
-        if ((whole.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length > 1) return all;
-        any = true;
-        return `${all} ${kw}${name}__dup${open}${body}${close}`;
-      },
-    );
-    if (!any) return;
-    const { model: m } = await loadModelText(copy, { fileName: `${pkg}-copy.sysml` });
-    if (!m) throw new Error(`${pkg}'s copy produced no model`);
-    const qn = (id: string) => m.qualifiedName(id as ElementId) || id;
-    const checks = checkConstraints(m);
-    const byName = new Map(checks.map((c) => [qn(c.id), c]));
-    const where = (i: SpecialisationInstance) => `${i.generic ? 'own ' : ''}${(i as { instance?: string }).instance ?? qn(i.contextId)}`;
-    const sig = (i: SpecialisationInstance) =>
-      `${i.result} ${i.abstention ?? ''} ${JSON.stringify((i.reads ?? []).map((r) => [r.path, r.value]))}`;
-    const out: string[] = [];
-    for (const [name, c] of byName) {
-      const d = byName.get(`${name}__dup`);
-      if (name.endsWith('__dup') || d === undefined) continue;
-      copiedRelations++;
-      if (c.result !== d.result) out.push(`${name}: ${c.result}, its copy ${d.result}`);
-      const theirs = new Map((d.instances ?? []).map((i) => [where(i), i]));
-      for (const i of c.instances ?? []) {
-        const j = theirs.get(where(i));
-        if (j === undefined) out.push(`${name} in ${where(i)}: no row of the copy`);
-        else if (sig(i) !== sig(j)) out.push(`${name} in ${where(i)}: ${sig(i)}, its copy ${sig(j)}`);
-      }
-    }
-    if (out.length > 0) copied.set(pkg, out);
-  }
-
-  /** Every row of a model on the four surfaces, by qualified name (`R in C` for a context's reading). */
-  async function fourSurfaces(text: string, pkg: string): Promise<Map<string, SurfaceRow>> {
-    // The model, and the report `sysml-check --strict` prints for the same text (I10).
-    const { model: m, report } = await loadModelText(text, { fileName: `${pkg}.sysml`, strict: true });
-    if (!m) throw new Error(`${pkg} produced no model`);
-    const qn = (id: string) => m.qualifiedName(id as ElementId) || id;
-    const key = (id: string) => {
-      const [base, ctx] = id.split('@');
-      return ctx === undefined ? qn(base!) : `${qn(base!)} in ${qn(ctx)}`;
-    };
-    // A group's generic row is named `{Rel} in {U} ({D}'s own)` on the verify
-    // surface; the other surfaces file it `{Rel} in {U}` (its id is `${id}@${U}`).
-    // Strip the suffix so one row is one row across all four surfaces.
-    const norm = (q: string) => q.replace(/ \([^()]*'s own\)$/, '');
-    const rows = new Map<string, SurfaceRow>();
-    const put = (k: string, s: number, letter: Letter, id: string, why: string) => {
-      let row = rows.get(k);
-      if (!row) {
-        row = { verdicts: ['-', '-', '-', '-'], ids: new Set(), why: ['', '', '', ''], witness: [], unprinted: [] };
-        rows.set(k, row);
-      }
-      if (row.verdicts[s] !== '-') throw new Error(`${pkg}: two ${SURFACES[s]} rows are both ${k}`);
-      row.verdicts[s] = letter;
-      row.ids.add(id);
-      if (!decided(letter)) row.why[s] = why;
-    };
-    // I10: each per-instance row the check files, by its id, with the check it belongs to.
-    const filedBy = new Map<string, { check: ConstraintCheck; inst: SpecialisationInstance }>();
-    const checks = checkConstraints(m);
-    // I11: every row as each instance's own reading gives it, none taken from another read alike.
-    const rowsOf = (list: ConstraintCheck[]) =>
-      list.flatMap((c) => [
-        `${key(c.id)}: ${c.result} | ${c.message}`,
-        ...(c.instances ?? []).map(
-          (i) =>
-            `${key(c.id)} in ${(i as { instance?: string }).instance ?? qn(i.contextId)}: ${i.result} ${i.abstention ?? ''} ${i.cause ?? ''} | ` +
-            `${i.message} | ${JSON.stringify(i.reads ?? null)}`,
-        ),
-      ]);
-    const shared = rowsOf(checks);
-    const full = rowsOf(withEveryInstanceJudged(() => checkConstraints(m)));
-    const differ = shared.flatMap((row, k) => (row === full[k] ? [] : [`shared ${row} ≠ own ${full[k] ?? 'no row'}`]));
-    if (differ.length > 0 || shared.length !== full.length) unshared.set(pkg, differ.length > 0 ? differ : ['a different number of rows']);
-    // I12: the same model with each relation's body copied beside it under another name.
-    await copiedRows(text, pkg);
-    // I15: what an FMI export and the measures of effectiveness read of a feature its equations contradict.
-    exportedValues(m, pkg);
-    for (const c of checks) {
-      put(c.conflict ? `${key(c.id)}#${c.conflict}` : key(c.id), 0, POINT[c.result]!, c.id, c.message);
-      for (const i of c.instances ?? []) {
-        // An instance row (plan F7: `instance`, its path as the solver spells it) is keyed and filed by
-        // that path, as the other surfaces file it (`${id}@${path}`); a context's reading by the context.
-        const at = (i as { instance?: string }).instance;
-        put(`${key(c.id)} in ${at ?? qn(i.contextId)}`, 0, POINT[i.result]!, `${c.id}@${at ?? i.contextId}`, i.message);
-        filedBy.set(`${c.id}@${at ?? i.contextId}`, { check: c, inst: i });
-      }
-    }
-    for (const r of checkConstraintsNumeric(m)) {
-      const k = r.conflict ? `${key(r.id)}#${r.conflict}` : key(r.id);
-      put(k, 2, r.imposed ? 't' : POINT[r.result]!, r.id, r.reason ?? '');
-    }
-    for (const [s, engine] of [
-      [1, 'literal'],
-      [3, 'smt'],
-    ] as const) {
-      const report = await verifyModel(m, { engine, sourceText: text });
-      // I8: a name filed twice is two rows (a group's instance row and the row of the element that
-      // instance is), keyed by element id as the other surfaces key them; read here as printed.
-      const printed = new Map<string, Letter[]>();
-      for (const r of report.results) {
-        const n = norm(r.clause.qualifiedName);
-        printed.set(n, [...(printed.get(n) ?? []), engineLetter(r)]);
-      }
-      for (const [n, letters] of printed) {
-        if (letters.includes('T') && letters.includes('F')) bothWays.set(pkg, [...(bothWays.get(pkg) ?? []), `${engine}: ${n}`]);
-        if (letters.length > 1) twice.set(pkg, [...(twice.get(pkg) ?? []), `${engine}: ${n} ${letters.join('/')}`]);
-      }
-      // A generic row is keyed by its id too (`${id}@${U}`), as the other surfaces key it: for a usage with
-      // no name of its own (Q2's `part :>> p : P2`) the verify name spells U's effective name, they its own.
-      const rowKey = (r: ObligationVerdict) => {
-        const n = norm(r.clause.qualifiedName);
-        return printed.get(n)!.length > 1 || n !== r.clause.qualifiedName ? key(r.clause.id) : n;
-      };
-      for (const r of report.results) {
-        put(rowKey(r), s, engineLetter(r), r.clause.id, r.detail);
-        // I6: each side of the relation, where it is one bare path the row prints a value for — in the
-        // row's bindings and in its evidence record. A value printed with a unit is compared as a quantity
-        // (its SI value, as `bound.si` holds the compared sides); one printed with NO value is recorded,
-        // not compared. A side that is a literal or an expression has no path of its own and is skipped.
-        const si2 = r.bound.si;
-        const split = /^(.*?)(?:<=|>=|==|!=|<|>)(.*)$/s.exec(r.expression);
-        if (si2 === undefined || split === null) continue;
-        const bare = (side: string) => /^\s*([A-Za-z_][\w.]*)\s*$/.exec(side)?.[1];
-        const row = rows.get(rowKey(r))!;
-        const record = report.records.find(
-          (x) => x.obligation.clause === r.clause.qualifiedName && x.obligation.expression === r.expression,
-        );
-        for (const [path, compared, side] of [
-          [bare(split[1]!), si2.lhs, 'lhs'],
-          [bare(split[2]!), si2.rhs, 'rhs'],
-        ] as const) {
-          if (path === undefined) continue;
-          for (const [where, b] of [
-            ['bindings', r.bindings.find((x) => x.path === path)],
-            ['record', record?.witness?.values.find((x) => x.path === path)],
-          ] as const) {
-            if (!b) continue;
-            if (b.value === null || b.value === undefined) {
-              row.unprinted.push(`${engine}: ${where}`);
-              continue;
-            }
-            const unit = b.unit == null ? undefined : resolveUnit(b.unit);
-            const si =
-              typeof b.value !== 'number' || (b.unit != null && !unit)
-                ? undefined
-                : unit
-                  ? b.value * unit.factorToSI + (unit.offsetSI ?? 0)
-                  : b.value;
-            const same =
-              si !== undefined && (unit ? Math.abs(si - compared) <= 1e-12 * Math.max(1, Math.abs(compared)) : si === compared);
-            if (!same)
-              row.witness.push(
-                `${engine}: ${where} ${side === 'rhs' ? '(rhs) ' : ''}${b.value}${b.unit == null ? '' : ` [${b.unit}]`} vs compared ${compared}`,
-              );
-          }
-        }
-      }
-    }
-    // I10 (check ≡ verify, PI-1): a row literal or SMT refutes fails `sysml-check --strict`, under a
-    // warning that names it:
-    //  - the relation's own row: a `constraint-violation` anchored at the relation;
-    //  - any row read in an instance or a context: a constraint-by-instance finding naming that relation and
-    //    that instance or context;
-    //  - a group's row (an instance's, or the usage's own generic one) also: the group's roll-up listing
-    //    it, or counting it among the violations it lists no path of — one row per such violation;
-    //  - a context's row that met no binding also: a target-by-specialisation miss of the relation at the
-    //    element that rule anchors that row's finding at — one row per such miss.
-    // A fold of more than 20 contexts names none, and is matched by nobody: such a probe fails here until
-    // it is read.
-    const warned = report.diagnostics.filter((d) => d.severity === 'warning' || d.severity === 'error');
-    const targetOf = (id: string) => {
-      const el = m.get(id as ElementId);
-      const owner = el?.ownerId != null ? m.get(el.ownerId) : undefined;
-      const ownerName = owner?.declaredName ?? owner?.declaredShortName ?? `«${owner?.eClass}»`;
-      const own = el?.declaredName ?? el?.declaredShortName;
-      return own ? `${ownerName}::${own}` : `a constraint in ${ownerName}`;
-    };
-    // Per relation, the violations its roll-ups count and list no path of, not yet taken by a row; per
-    // anchor and relation, the misses not yet taken.
-    const unlisted = new Map<string, number>();
-    for (const d of warned) {
-      if (d.code !== 'validation/constraint-by-instance' || d.instances === undefined || d.relation === undefined) continue;
-      unlisted.set(d.relation, (unlisted.get(d.relation) ?? 0) + d.instances.violated - d.instances.listed.length);
-    }
-    const missesTaken = new Map<string, number>();
-    const silent: string[] = [];
-    for (const [k, row] of rows) {
-      if (row.verdicts[1] !== 'F' && row.verdicts[3] !== 'F') continue;
-      const [base, at] = [...row.ids][0]!.split('@') as [string, string | undefined];
-      if (at === undefined) {
-        const own = warned.some(
-          (d) => d.code === 'validation/constraint-violation' && d.elementId === base && d.instance === undefined && d.instances === undefined,
-        );
-        if (!own) silent.push(k);
-        continue;
-      }
-      // Named as the findings name them: an unnamed element by what it redefines (Q2's `part :>> p` is
-      // `Q2::p`, its row `… in Q2::«PartUsage»`).
-      const rel = effectiveQualifiedName(m, base as ElementId);
-      const where = m.get(at as ElementId) ? effectiveQualifiedName(m, at as ElementId) : at;
-      const byCode = (code: string) => warned.filter((d) => d.code === code);
-      if (byCode('validation/constraint-by-instance').some((d) => d.relation === rel && d.instance === where)) continue;
-      const filed = [...row.ids].map((id) => filedBy.get(id)).find((x) => x !== undefined);
-      if (filed !== undefined && (filed.inst.instance !== undefined || filed.inst.generic === true)) {
-        const rollups = byCode('validation/constraint-by-instance').filter((d) => d.relation === rel && d.instances !== undefined);
-        if (rollups.some((d) => d.instances!.listed.includes(where))) continue;
-        const left = unlisted.get(rel) ?? 0;
-        if (left > 0) {
-          unlisted.set(rel, left - 1);
-          continue;
-        }
-      } else if (filed !== undefined && filed.inst.via !== true) {
-        const anchor = anchorFor(m, filed.check, filed.inst);
-        const misses = byCode('validation/target-by-specialisation').filter(
-          (d) => d.elementId === anchor && d.message.includes(` misses ${targetOf(base)} (`),
-        ).length;
-        const taken = missesTaken.get(`${anchor} ${base}`) ?? 0;
-        if (taken < misses) {
-          missesTaken.set(`${anchor} ${base}`, taken + 1);
-          continue;
-        }
-      }
-      silent.push(k);
-    }
-    const refuted = [...rows.values()].some((r) => r.verdicts[1] === 'F' || r.verdicts[3] === 'F');
-    if (refuted && report.ok) silent.push('sysml-check --strict passes (exit 0)');
-    if (silent.length > 0) unreported.set(pkg, silent);
-    return rows;
-  }
 
   const probe = (text: string, rows: Record<string, [string, Ref]>) => ({ text, rows });
   /**
@@ -21519,11 +21201,14 @@ assert constraint t0 { x - x == 0.0 }
   ]);
 
   const seen = new Map<string, Map<string, SurfaceRow>>();
-  // Every probe through four surfaces, in one hook: about 15 minutes on a loaded machine (O9 S1's table timed
+  // Every probe through four surfaces, in one hook, shared among processes: about 15 minutes in one (O9 S1's table timed
   // out at 10 under three branches' gates, and skipped every test below), so the hook may take 60.
   beforeAll(async () => {
     if (!backendPresent) return;
-    for (const [name, p] of Object.entries(PROBES)) seen.set(name, await fourSurfaces(p.text, name));
+    const all = await surfacesOfAll(PROBES);
+    for (const [name, rows] of all.rows) seen.set(name, rows);
+    ({ bothWays, twice, unreported, unshared, copied, exported } = all.notes);
+    ({ copiedRelations, exportedFeatures } = all);
   }, 3_600_000);
   /** Every row a probe pins or a surface filed, with its `ref` (null for a row no pin names: I3 reports it). */
   const each = () =>

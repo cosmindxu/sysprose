@@ -580,6 +580,7 @@ cat model.sysml | npm run check -- -
 |---|---|
 | `--json` | Machine-readable report on stdout: `{ok, files: [...]}` — `files`, plural, because `check` takes several |
 | `--strict` | Treat warnings as failures (affects `ok` and the exit code) |
+| `--only` LIST | Report and judge these findings alone, comma-separated: `language` (is it well-formed SysML v2 / KerML?), `method` (a way of modelling the language does not ask for), `design` (what it describes, at the model's own values), `tool` (what this tool does not read). Without it every finding is reported and the summary counts each kind |
 | `--no-library` | Skip standard-library binding (faster; library types such as `Real` then report as unresolved) |
 | `--ranges` | Include the element→source-range table |
 | `-h`, `--help` | This text |

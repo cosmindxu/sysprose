@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
@@ -24,6 +25,9 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./test/setup.ts'],
+    // A file that drives z3 holds up to 4 GB, so the number run at once is bounded on a machine with many cores.
+    minWorkers: 1,
+    maxWorkers: Math.max(1, Math.min(12, availableParallelism() - 1)),
     // A `*.soak.ts` is collected only when asked for (`npm run soak:z3`): a
     // default run neither runs nor skips it, so the published suite stays a
     // green run with nothing skipped, as `docs/TEST-SUMMARY.md` requires.
