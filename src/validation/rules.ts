@@ -64,6 +64,7 @@ import {
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
+import { referencedVariant } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
@@ -1498,7 +1499,7 @@ const redefinitionNotInherited: ValidationRule = {
       if (ownerId === null || ownerId === target.ownerId) continue; // own sibling: rule 14b
       const owner = model.get(ownerId);
       if (owner === undefined || !(isUsage(owner.eClass) || owner.eClass.endsWith('Definition'))) continue;
-      if (generalizationsOf(model, ownerId).some((g) => g.id === target.ownerId)) continue;
+      if ([...generalizationsOf(model, ownerId), ...referencedVariant(model, ownerId)].some((g) => g.id === target.ownerId)) continue;
       const ownerName = owner.declaredName ?? owner.declaredShortName ?? label(model, owner);
       const targetOwner = model.get(target.ownerId);
       out.push(

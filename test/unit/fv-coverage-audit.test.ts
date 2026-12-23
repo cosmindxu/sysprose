@@ -888,6 +888,23 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await said('action a; action b; first a then b; then z; action z;')).toEqual([]);
   });
 
+  it('`connect` takes multiplicities, named ends, a prefix and a body, as `connection … connect` does (§8.2.2.13)', async () => {
+    for (const w of ['connect [0..1] a to [1] b;', 'connect x ::> a to y ::> b;', '#m connect a to b;', 'connect a to b { doc /* n */ }', 'connect a to b;']) {
+      const { model, report } = await loadModelText(`package P { part def A; metadata def m; part def M { part a : A; part b : A; ${w} } }`);
+      expect(report.diagnostics.filter((d) => d.severity !== 'info'), w).toEqual([]);
+      const c = model!.all().find((e) => e.eClass === 'ConnectionUsage' && e.attrs.isLibrary !== true)!;
+      expect([...(c.source ?? []), ...(c.target ?? [])].map((id) => model!.get(id)!.declaredName), w).toEqual(['a', 'b']);
+      expect(await saveRoundTripLosses(model!), w).toEqual([]);
+    }
+  });
+
+  it('a variant that names a part declared elsewhere redefines that part\'s features (§7.6.7)', async () => {
+    const said = async (q: string) => (await loadModelText(`package P { part def V; part engine : V { port q; } part six :> engine; variation part def W :> V { variant six { port :>> ${q}; } } }`)).model!;
+    const of = (m: Awaited<ReturnType<typeof said>>) => [...RULES_BY_ID.get('redefinition-not-inherited')!.run(m), ...RULES_BY_ID.get('unresolved-type-ref')!.run(m)].map((d) => d.ruleId);
+    expect(of(await said('q'))).toEqual([]);
+    expect(of(await said('nosuch'))).toEqual(['unresolved-type-ref']);
+  });
+
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {
     const { model, report } = await loadModelText('package G { part def D; connection def B { end part a; end part b; } occurrence def S; part def H { part u : D; part v : D; binding w : B bind u = v; succession s : S first u then v; } }');
     expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);

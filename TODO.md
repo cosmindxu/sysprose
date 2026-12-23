@@ -2332,11 +2332,11 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
-- [ ] **164 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
+- [ ] **165 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
       The rest are refused aloud. State machines and actions: `first start;`,
       `then merge x;` / `then fork;`, `if c then x;` and `else x;` after a `decide`, `do send s to p`, a target path in
-      `assign`, `terminate` and `include`. Connections: `connect [0..1] a to [1] b`, `end #derive x : T;`, `#m connect …`,
-      `succession flow`, `interface i connect` over several lines. Variability: `variation port :>> p`, `all x`. Also `filter`,
+      `assign`, `terminate` and `include`. Connections: `end #derive x : T;`,
+      `succession flow`, `interface i connect` over several lines. Variability: `all x`. Also `filter`,
       `expose`, `individual def`, `event x :>> y;`, `locale` without `comment`, a multiplicity naming a feature.
 - [x] **`first start then off;` in a state** opens the machine there, and a start written in a nested state is that state's own:
       it was taken for the machine's, which then opened at the first state declared.

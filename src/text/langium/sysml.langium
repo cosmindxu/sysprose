@@ -40,6 +40,7 @@ Member:
     | Dependency
     | Annotation
     | ConnectStmt
+    | ConnectEndsStmt
     | BindStmt
     | NamedBindingStmt
     | BindingStmt
@@ -138,7 +139,15 @@ PrefixMetadata infers PrefixMetadata:
 // ─────────────────────── endpoint-bearing statements ─────────────────
 
 ConnectStmt infers Connect:
-    (visibility=Visibility)? 'connect' ('(')? source=QualifiedName ('to' | ',') target=QualifiedName (',' moreEnds+=QualifiedName)* (')')? (body=Body | ';')?;
+    (visibility=Visibility)? 'connect' '(' source=QualifiedName ('to' | ',') target=QualifiedName (',' moreEnds+=QualifiedName)* ')' (body=Body | ';')?;
+
+// `connect [0..1] a to [1] b;`, `connect x ::> a to y ::> b;`, `#cause connect a to b;` — `connection` with its declaration
+// left out (§8.2.2.13 ConnectionUsage), so its ends say all that they do there.
+ConnectEndsStmt infers Definition:
+    (prefixMeta+=PrefixMetadata)* (visibility=Visibility)? keyword='connect'
+    (connSrcMult+=Multiplicity)? (connSrcEnd=Name ('::>' | 'references'))? connectSource=QualifiedName
+    'to' (connTgtMult+=Multiplicity)? (connTgtEnd=Name ('::>' | 'references'))? connectTarget=QualifiedName
+    (body=Body | ';')?;
 
 // `bind a = b;`  /  `bind a = b { … }`  (BindingConnector shorthand).
 BindStmt infers Bind:

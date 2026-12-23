@@ -622,7 +622,22 @@ function resolveWithoutCopies(model: Model, general: ElementId, head: string): E
 
 /** The types whose features `:>>` is read against in `owningType`: its explicit generals, then the full closure. */
 function redefinitionGenerals(model: Model, owningType: ElementId): ElementRecord[] {
-  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType)];
+  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType), ...referencedVariant(model, owningType)];
+}
+
+/**
+ * What `variant six { port :>> q; }` stands for (SysML v2 §7.6.7, VariantReference): the usage declared elsewhere that it
+ * names by a reference subsetting, with what that specialises. Its body redefines their features.
+ */
+export function referencedVariant(model: Model, ownerId: ElementId): ElementRecord[] {
+  if (model.get(ownerId)?.attrs.variantRef !== true) return [];
+  return model
+    .relationshipsFrom(ownerId)
+    .filter((r) => r.eClass === 'ReferenceSubsetting')
+    .flatMap((r) => r.target ?? [])
+    .map((t) => model.get(t))
+    .filter((t): t is ElementRecord => t !== undefined)
+    .flatMap((t) => [t, ...generalizationsWithImplicit(model, t.id)]);
 }
 
 /**

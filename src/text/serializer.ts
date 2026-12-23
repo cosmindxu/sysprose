@@ -1400,7 +1400,7 @@ function connectionLine(model: Model, el: ElementRecord, indent: number): string
   };
   const connect = `connect ${named('source')} to ${named('target')}`;
   const bare =
-    el.declaredName === undefined && el.eClass !== 'InterfaceUsage' && specializationFragments(model, el).length === 0;
+    el.declaredName === undefined && el.eClass !== 'InterfaceUsage' && specializationFragments(model, el).length === 0 && !(Array.isArray(el.attrs.metadata) && el.attrs.metadata.length > 0);
   return renderWithBody(model, el, indent, bare ? connect : `${header(model, el)} ${connect}`);
 }
 

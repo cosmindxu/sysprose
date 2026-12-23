@@ -3631,6 +3631,8 @@ class Mapper {
   }
 
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
+    // `connect [0..1] a to [1] b;` is a connection usage with its declaration left out.
+    if (node.keyword === 'connect') (node as { keyword: string }).keyword = 'connection';
     const statement = this.namedStatement(node);
     if (statement !== undefined) {
       this.namedStatements.add(statement);
