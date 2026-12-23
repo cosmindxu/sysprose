@@ -293,6 +293,8 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   // An `if c { … } else { … }` runs its own branches (executeNode), so its members are not top-level nodes either.
   for (const n of allFlow) if (n.eClass === 'IfActionUsage' && strAttr(n, 'condition') !== undefined) for (const d of model.descendants(n.id)) inside.add(d.id);
   for (const comp of compositeNodes) for (const d of model.descendants(comp.id)) inside.add(d.id);
+  // A definition written in the action is no step of it: it runs where a step is of it.
+  for (const d of model.descendants(actionId)) if (d.eClass.endsWith('Definition')) for (const x of model.descendants(d.id)) inside.add(x.id);
   const nodeList = allFlow.filter((n) => !inside.has(n.id));
   const nodeIds = new Set(nodeList.map((n) => n.id));
   const declIndex = new Map<ElementId, number>();
@@ -370,7 +372,13 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const active: ElementId[] = [];
   const initials = nodeList.filter((n) => n.eClass === 'InitialNode');
   if (initials.length) for (const n of initials) active.push(n.id);
-  else for (const id of nodeIds) if ((indeg.get(id) ?? 0) === 0) active.push(id);
+  else {
+    for (const id of nodeIds) if ((indeg.get(id) ?? 0) === 0) active.push(id);
+    // Steps that change something, with no order stated between them (SysML v2 §7.17.2: they may overlap): run in the order
+    // written, which the text does not give.
+    const loose = active.filter((id) => /^(Assignment|If|WhileLoop|ForLoop|Send|Accept)ActionUsage$/.test(model.get(id)!.eClass));
+    if (loose.length > 1) ctx.unread.push(`${loose.length} steps that change or exchange something have no order stated between them, so they were run in the order written, which is one of several`);
+  }
 
   while (active.length && ctx.stepCount < ctx.budget) {
     active.sort(byDecl);
@@ -407,6 +415,12 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       };
       steps.push(enter);
       ctx.visited.add(subId);
+      // Values are kept by name: a called behaviour's own `k` would be the caller's.
+      if (subId !== id) {
+        const own = new Set(model.children(subId).filter((c) => c.eClass === 'AttributeUsage').map((c) => c.declaredName));
+        const clash = model.children(actionId).find((c) => c.eClass === 'AttributeUsage' && c.declaredName !== undefined && own.has(c.declaredName));
+        if (clash) ctx.unread.push(`${el.declaredName ?? 'a step'}: it and this action each have an attribute named ${clash.declaredName}, and a run keeps one value per name`);
+      }
       seedStoreById(model, subEl, valueStore, valueById);
       const sub = walkActionFlow(ctx, subId, depth + 1);
       ctx.visited.delete(subId);
@@ -468,6 +482,14 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
         active.push(t);
       }
     }
+  }
+
+  // Steps that nothing leads to, beside a start: they are performed too (§7.17.2, a composite step is part of its action),
+  // at a time the text does not give. They were left out, and the run said it was complete.
+  if (initials.length > 0) {
+    const ran = new Set(steps.map((s) => s.id));
+    const apart = nodeList.filter((n) => (indeg.get(n.id) ?? 0) === 0 && n.eClass !== 'InitialNode' && n.eClass !== 'DoneNode' && !ran.has(n.id));
+    if (apart.length > 0) ctx.unread.push(`${apart.map((n) => n.declaredName ?? `the unnamed ${n.eClass}`).slice(0, 3).join(', ')}${apart.length > 3 ? ` and ${apart.length - 3} more` : ''}: nothing in the text leads to ${apart.length === 1 ? 'it' : 'them'} from the start, so ${apart.length === 1 ? 'it was' : 'they were'} not run`);
   }
 
   const complete = doneReached || active.length === 0;
@@ -726,11 +748,16 @@ function isStepEdge(e: ElementRecord): boolean {
  * COMPOSITE action whose sub-flow is executed recursively rather than flattened.
  */
 function ownsSubFlow(model: Model, node: ElementRecord): boolean {
-  if (!isActionNode(node)) return false;
+  // An `if` and a loop run their own bodies ({@link executeNode}).
+  if (isLoopNode(node) || node.eClass === 'IfActionUsage') return false;
+  if (!isActionNode(node) && node.eClass !== 'ActionDefinition') return false;
   return model
     .descendants(node.id)
-    .some((d) => isStepEdge(d) || isControlNode(d.eClass) || isLoopNode(d));
+    .some((d) => isStepEdge(d) || isControlNode(d.eClass) || isLoopNode(d) || CHANGES.has(d.eClass));
 }
+
+/** Statements that change a value or exchange an item: a body that holds one is run where its step stands, not beside it. */
+const CHANGES = new Set(['AssignmentActionUsage', 'IfActionUsage', 'SendActionUsage', 'AcceptActionUsage']);
 
 /**
  * The behavior a node executes as a sub-behavior, or `undefined` when it is a

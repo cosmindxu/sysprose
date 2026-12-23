@@ -10,7 +10,7 @@
  *    family (via `attrs.type` or a FeatureTyping relationship).
  */
 
-import { type ElementId, type Model } from '@core/index';
+import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 
 /**
@@ -52,7 +52,7 @@ export function valueConformsToType(model: Model, featureId: ElementId): 'ok' | 
   const typeName =
     (ownWritten ? undefined : redefinedClosure(model, el).map((g) => declaredTypeName(model, g.id)).find((t) => !!t)) ??
     declaredTypeName(model, featureId);
-  if (!typeName) return 'unknown';
+  if (!typeName) return enumeratedValueConforms(model, el);
 
   const raw = el.attrs.value;
   if (raw === undefined || raw === null) return 'unknown';
@@ -71,6 +71,17 @@ export function valueConformsToType(model: Model, featureId: ElementId): 'ok' | 
     return lit.kind === 'string' ? 'ok' : 'mismatch';
   }
   return 'unknown';
+}
+
+/** `enum def E :> Level { enum b = "x"; }`: a value of E is a Level, and Level is a Real (§7.8.2). */
+function enumeratedValueConforms(model: Model, el: ElementRecord): 'ok' | 'mismatch' | 'unknown' {
+  const def = el.eClass === 'EnumerationUsage' && el.ownerId !== null ? model.get(el.ownerId) : undefined;
+  if (def?.eClass !== 'EnumerationDefinition' || el.attrs.value === undefined) return 'unknown';
+  const lit = interpretLiteral(el.attrs.value);
+  const family = generalizationsOf(model, def.id).map((g) => g.declaredName ?? '').find((n) => NUMERIC_FAMILIES.has(n) || n === 'Boolean' || n === 'String');
+  if (lit.kind === 'unknown' || family === undefined) return 'unknown';
+  if (NUMERIC_FAMILIES.has(family)) return lit.kind === 'number' && numericFamilyOk(family as NumericFamily, lit.value) ? 'ok' : 'mismatch';
+  return lit.kind === family.toLowerCase() ? 'ok' : 'mismatch';
 }
 
 /** Resolve the declared type name of a feature: `attrs.type` or a typing target. */

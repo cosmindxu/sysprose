@@ -1410,7 +1410,7 @@ const valueTypeMismatch: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const el of model.ofKind('AttributeUsage', 'AttributeDefinition')) {
+    for (const el of model.ofKind('AttributeUsage', 'AttributeDefinition', 'EnumerationUsage')) {
       if (isLibraryElement(el)) continue;
       if (valueConformsToType(model, el.id) !== 'mismatch') continue;
       out.push(

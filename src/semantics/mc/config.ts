@@ -34,6 +34,7 @@
  * (the two type imports below are erased), so there is no module cycle.
  */
 
+import { generalizationsOf } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
 import { parseExpr, evaluate, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
@@ -1691,6 +1692,9 @@ function typedStateActionRefusal(model: Model, a: ElementRecord): string | undef
  */
 const STATE_HOLDERS = new Set(['StateUsage', 'StateDefinition', 'ExhibitStateUsage']);
 
+/** Actions that change a value, or that another machine or the environment sees. */
+const EFFECTFUL = new Set(['AssignmentActionUsage', 'SendActionUsage', 'AcceptActionUsage', 'PerformActionUsage']);
+
 const ACTION_KINDS = new Set([
   'ActionUsage', 'StateUsage', 'ExhibitStateUsage', 'PerformActionUsage', 'AcceptActionUsage', 'SendActionUsage',
   'AssignmentActionUsage', 'IfActionUsage', 'WhileLoopActionUsage', 'ForLoopActionUsage', 'TransitionUsage',
@@ -1700,7 +1704,7 @@ const ACTION_KINDS = new Set([
 /**
  * Three shapes the interpreter and the explorer would read as a different machine, refused before either starts:
  *
- * - a nested state usage typed by a state definition that owns states or transitions: it inherits them (§7.6: a usage
+ * - a nested state usage typed by, or subsetting, a state that owns transitions, effectful actions or states: it inherits them (§7.6: a usage
  *   inherits the features of its definition; §7.18.1: a non-parallel state with substates has exactly one active), but
  *   the machine's region holds only the usage's own body, so the state would complete as if it had none;
  * - two attributes of one name in the machine (one shadowing another in a nested state): the store is keyed by name,
@@ -1712,17 +1716,31 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
   const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
   for (const el of descendants) {
     if (el.id === machine.id || (el.eClass !== 'StateUsage' && el.eClass !== 'ExhibitStateUsage')) continue;
-    for (const r of model.relationshipsFrom(el.id)) {
-      if (r.eClass !== 'FeatureTyping') continue;
-      for (const t of r.target ?? []) {
-        const def = model.get(t);
-        if (def?.eClass !== 'StateDefinition' || def.attrs.isLibrary === true) continue;
-        // Only where it moves a verdict: a completion transition out of the state fires when the state completes, which
-        // with inherited substates waits on them; the walk would fire it at once. A triggered exit is read soundly.
-        const completesOut = descendants.some((t) => t.eClass === 'TransitionUsage' && t.source?.[0] === el.id && isCompletion(t));
-        if (completesOut && model.children(def.id).some((c) => c.eClass === 'StateUsage')) {
-          return `${name(el)} is typed by ${name(def)}, whose states it inherits (SysML v2 §7.6, §7.18.1), and a completion transition leaves it; this reading walks only the state's own body, so it would complete the state at once`;
-        }
+    // What it is typed by or subsets, and their generals; a redefined state is the machine's own, read by `inheritedRegion`.
+    const direct = model.relationshipsFrom(el.id).filter((r) => r.eClass === 'FeatureTyping' || r.eClass === 'Subsetting').flatMap((r) => r.target ?? []);
+    for (const t of [...new Set(direct.flatMap((d) => [d, ...generalizationsOf(model, d).map((g) => g.id)]))]) {
+      const def = model.get(t);
+      if (def === undefined || !STATE_HOLDERS.has(def.eClass) || def.attrs.isLibrary === true || def.id === machine.id) continue;
+      const kids = model.children(def.id);
+      const from = `${name(el)} is ${def.eClass === 'StateDefinition' ? 'typed by' : 'a subset of'} ${name(def)}`;
+      // Its transitions take events before the ones out of the state do (innermost first), and what its entry, do and exit
+      // actions change is read by the guards after them: `state b : BD;` was walked as an empty state, and both were lost.
+      // Where nothing leaves the state, nor one around it, and nothing it inherits has an effect, they stay inside it.
+      const around = new Set<ElementId>([el.id]);
+      for (let up = el.ownerId; up !== null && up !== machine.id; up = model.get(up)?.ownerId ?? null) around.add(up);
+      const left = descendants.some((x) => x.eClass === 'TransitionUsage' && around.has(x.source?.[0] ?? ''));
+      const acting = model.descendants(def.id).some((d) => EFFECTFUL.has(d.eClass) || (d.eClass === 'TransitionUsage' && d.attrs.effect !== undefined) || d.attrs.stateSubactionRef === true);
+      if (kids.some((c) => c.eClass === 'TransitionUsage') && (left || acting)) {
+        return `${from}, whose transitions it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
+      }
+      const acts = kids.filter((c) => c.attrs.stateSubaction !== undefined);
+      if (acts.some((c) => c.attrs.stateSubactionRef === true || model.descendants(c.id).some((d) => EFFECTFUL.has(d.eClass)))) {
+        return `${from}, whose entry, do or exit action it inherits (SysML v2 §7.6, §7.18.2), and this reading performs only the state's own; write it in the state to have it performed`;
+      }
+      // Its states alone move a verdict only through a completion transition, which waits on them.
+      const completesOut = descendants.some((x) => x.eClass === 'TransitionUsage' && x.source?.[0] === el.id && isCompletion(x));
+      if (completesOut && kids.some((c) => c.eClass === 'StateUsage')) {
+        return `${from}, whose states it inherits (SysML v2 §7.6, §7.18.1), and a completion transition leaves it; this reading walks only the state's own body, so it would complete at once`;
       }
     }
   }

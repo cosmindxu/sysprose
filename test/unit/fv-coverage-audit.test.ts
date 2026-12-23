@@ -54,7 +54,7 @@ describe('state machines: a walk that would read a different machine is refused,
     const why = await refusal(`package P { item def Go;
       state def Sub { entry; then i1; state i1; state i2; transition first i1 accept Go then i2; }
       state def M { entry; then outer; state outer : Sub; state fin; transition first outer then fin; } }`);
-    expect(why).toMatch(/is typed by `P::Sub`, whose states it inherits/);
+    expect(why).toMatch(/is typed by `P::Sub`, whose transitions it inherits/);
   });
 
   it('two attributes of one name in one machine (the store keeps one value per name)', async () => {
@@ -1062,6 +1062,40 @@ describe('well-formedness rules against findings worked out from the declaration
       for (const path of w.match(/\b(?:b\d\.\w+|s\.q|[xypq]\.k)\b/g)!) expect(out, w).toContain(path);
       expect(await saveRoundTripLosses(model!), w).toEqual([]);
     }
+  });
+
+  it('a state typed by, or subsetting, one with transitions or effects is not walked as an empty one (§7.18.1)', async () => {
+    const claim = async (b: string, beside: string) => {
+      const m = (await loadModelText(`package G { item def E; item def F; part def H { attribute n : ScalarValues::Integer = 0; state M { first start then a; state a; ${b} state c; transition first a accept E then b; transition first b accept F if n > 3 then c; } ${beside} } }`)).model!;
+      const p = behaviourReport(m, { machineId: m.all().find((e) => e.declaredName === 'M')!.id, pattern: 'pattern=absence, scope=globally, p=state c' }).properties[0]!;
+      return p.claim;
+    };
+    const inner = 'first start then x; state x; state y; transition first x accept E do assign n := 5 then y;';
+    expect(await claim(`state b { ${inner} }`, '')).toBe('fail'); // written in place: c is reached
+    expect(await claim('state b : BD;', `state def BD { ${inner} }`)).toBe('inconclusive'); // was `pass`, "exhaustive"
+    expect(await claim('state b : BD;', `state def BB { ${inner} } state def BD :> BB;`)).toBe('inconclusive');
+    expect(await claim('state b : BD;', 'state def BD { entry assign n := 5; }')).toBe('inconclusive');
+    expect(await claim('state b :> bb;', 'state bb { entry assign n := 5; }')).toBe('inconclusive');
+    expect(await claim('state b : BD;', 'state def BD { state x; state y; }')).toBe('pass'); // nothing inherited moves it
+    // Nothing leaves `c`, and what it inherits has no effect: it stays inside.
+    expect(await claim('state b; state k : BD;', 'state def BD { state x; state y; transition first x accept E then y; }')).toBe('pass');
+  });
+
+  it('a run performs what a step is of, a body where its step stands, and names what nothing leads to', async () => {
+    const run = async (w: string) => {
+      const f = executionReport((await loadModelText(`package G { ${w} }`)).model!).actionFlows.find((x) => x.action.declaredName === 'M')!;
+      return { steps: f.steps.filter((s) => s.event === undefined).map((s) => s.name || s.kind), complete: f.complete, unread: f.unread ?? [], store: f.valueStore };
+    };
+    expect((await run('action def G2 { action x; action y; first y then x; } action M { action a : G2; first start then a; }')).steps).toEqual(['InitialNode', 'a', 'y', 'x']);
+    expect((await run('action M { attribute n : ScalarValues::Integer = 0; action a { assign n := 5; } action b { assign n := 7; } first b then a; }')).store.n).toBe(5);
+    const taken = await run('action M { attribute n : ScalarValues::Integer = 0; first start; then action a { assign n := 5; } then decide d; if n > 3 then x; else y; action x; action y; }');
+    expect(taken.steps).toContain('x');
+    const loose = await run('action M { action a; action loose; first start then a; }');
+    expect([loose.complete, loose.unread[0]]).toEqual([false, expect.stringContaining('loose: nothing in the text leads to it')]);
+    const free = await run('action M { attribute n : ScalarValues::Integer = 0; assign n := 1; assign n := 2; }');
+    expect([free.complete, free.unread[0]]).toEqual([false, expect.stringContaining('no order stated between them')]);
+    // One value per name: the called one's `n` is not the caller's.
+    expect((await run('action def G3 { attribute n : ScalarValues::Integer = 1; assign n := 9; } action M { attribute n : ScalarValues::Integer = 0; action a : G3; first start then a; }')).complete).toBe(false);
   });
 
   it('a run that cannot follow an order the action states is not complete', async () => {
