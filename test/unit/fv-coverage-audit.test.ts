@@ -588,8 +588,9 @@ describe('found by comparing with OpenSysML (2026-12-22)', () => {
 
   it('a nonunique feature over a unique one is reported', async () => {
     const src = (up: string) => `package P { part def T; part def A { part q : T[*]${up}; } part def B :> A { part :>> q[*] nonunique; } }`;
-    expect((await load(src(''))).said).toEqual(['warning validation/nonunique-over-unique']);
-    expect((await load(src(' nonunique'))).said).toEqual([]);
+    const beside = async (up: string) => (await load(src(up))).said.filter((x) => x !== 'info validation/modifier-not-read'); // what `nonunique` is read for
+    expect(await beside('')).toEqual(['warning validation/nonunique-over-unique']);
+    expect(await beside(' nonunique')).toEqual([]);
   });
 
   it('an accept of a name nothing has is said, in a state and in an action (§7.17.8)', async () => {

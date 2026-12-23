@@ -484,7 +484,7 @@ describe('§7.18.3 transition usages', () => {
 describe('§7.18.4 exhibit state usages', () => {
   it('Vehicle: `exhibit state operatingState references VehicleStates::operating;` keeps its reference subsetting; the abstract exhibit is itself', async () => {
     const r = await run(EX.Vehicle, 'Spec::VehicleStates');
-    expect(r.l.report.diagnostics).toEqual([]);
+    expect(r.l.report.diagnostics.map((d: any) => [d.code, /written `(\w+)`/.exec(d.message)?.[1]])).toEqual([['validation/modifier-not-read', 'abstract']]); // the abstract exhibit, said
     const m = r.l.model;
     const op = find(m, 'Spec::Vehicle::operatingState');
     const refs = m.children(op.id).filter((c: any) => c.eClass === 'ReferenceSubsetting').flatMap((c: any) => c.target.map((t: string) => m.qualifiedName(t)));
@@ -497,7 +497,7 @@ describe('§7.18.4 exhibit state usages', () => {
 
   it('`exhibit VehicleStates::monitoring :> Vehicle::monitoringState;` is read: a nameless exhibit state usage, exhibited state by reference subsetting, plus the subsetting; no diagnostic', async () => {
     const l = await load(EX.VehicleEx);
-    expect(l.report.diagnostics).toEqual([]);
+    expect(l.report.diagnostics.map((d: any) => [d.code, /written `(\w+)`/.exec(d.message)?.[1]])).toEqual([['validation/modifier-not-read', 'abstract']]); // the abstract exhibit, said
     const ex = l.model.children(find(l.model, 'Spec::vehicle').id).filter((c: any) => c.eClass === 'ExhibitStateUsage');
     expect(ex).toHaveLength(1);
     expect(ex[0].declaredName).toBeUndefined();
