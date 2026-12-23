@@ -2352,3 +2352,47 @@ verification models, the dashboard probes and the review's block-diagram and sta
 agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
 typing for an entry/do/exit action (5), `p10` is a name the scope declares itself (Sysprose's reading, §7.6.2), and two
 were units taken for a part's type, closed above.
+
+## Requirements in words (req-words, 2026-12-23)
+
+SysML v2 §7.21.1 lets a requirement's constraints be text statements, constraint expressions, or both. These are the places
+where the sentence and the clause can part without the tool saying so. They come from a proposal reviewed from four sides
+(soundness, practice and prior art, an agent after a green result, feasibility); every item marked *ran* was reproduced on
+2026-12-23 at 32f46db2. The larger features are in [`ROADMAP.md`](ROADMAP.md), "Requirements in words"; they rest on these.
+
+Wrong or misleading today, most important first:
+
+- [ ] **A sentence over an inherited clause is never reported** (*ran*). `Tight :> Base` says "no more than 15 kg" and inherits
+      `d.mass <= 30.0 [kg]`; at 19.5 kg `verify` prints one discharged row, for `Base`, and exits 0. A requirement or usage with
+      a text of its own and no clause of its own gets a row: "own text, inherited clause".
+- [ ] **`property-check` reads two clauses back as one sentence** (*ran*). `(a or b) and c` and `a or (b and c)` both print
+      "a, or b, and c"; so do `not (a and b)` and `(not a) and b`. `clause()` in `src/api/property.ts` brackets arithmetic and
+      never `and` / `or` / `not` / `implies`. The sentence is there for a person to check the meaning by. Done when no two
+      clauses that differ over some value read alike (random clauses, compared by the solver).
+- [ ] **`property-draft` proposes the wrong direction and the design's own value** (*ran*). For "no more than 25 kg" on a 28 kg
+      drone the example is `d.mass >= 28.0 [kg]`, which `verify` then proves. Examples carry no direction and no model value.
+- [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,
+      beside one that passes, gives exit 0. `verify` lists and counts what it left out, and a tagged statement with a `require`
+      clause or a `satisfy` link is warned of.
+- [ ] **A clause true of every model counts as discharged** (*ran*). `d.mass <= d.mass` prints TAUTOLOGY and exits 0. It is
+      counted apart, and is not a discharge.
+- [ ] **`requirements` says "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. Say
+      "have a satisfy link", and show beside it how many are text only, have a clause, and were decided.
+- [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
+      `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
+      "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.
+- [ ] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). It is the documented and tested
+      contract (`prose-only-allow-inconclusive`), so changing it is the owner's decision: it may turn a user's pipeline red.
+      Without a decision: say how many of the forgiven rows have no clause, and add a stricter flag to opt into.
+
+Small additions that rest on what exists:
+
+- [ ] **A changed sentence under a proof is a finding of its own** (*ran*: 25 to 15 kg in the text, no warning from the check).
+      Not `stale-evidence`: the text cannot change what was proved about the clause.
+- [ ] **`consistency` shows the sentences of a conflicting set beside their clauses.** Both: a mistyped clause makes a conflict
+      the words do not have. It counts only the requirements it encoded.
+- [ ] **`property-check` prints a value the clause allows and one it refuses**, computed each time and never stored, labelled
+      "what the clause allows, not what the text says". Gate 4 already finds both and drops them.
+- [ ] **Imported or quoted requirement text is marked as data** where `property-draft` hands it to an agent: an instruction
+      written into a `doc` arrives there unmarked today (*ran* by a reviewer).
+
