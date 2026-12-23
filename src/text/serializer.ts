@@ -1590,6 +1590,8 @@ function isEntryThen(model: Model, el: ElementRecord): boolean {
   const from = el.source?.length === 1 ? model.get(el.source[0]) : undefined;
   if (from === undefined || from.attrs.stateSubaction !== 'entry' || from.ownerId !== el.ownerId) return false;
   if ((el.target ?? []).length > 1) return false;
+  // `entry action init; first init then off;` names its source, and is written so.
+  if (el.attrs.entryTransition !== true && from.declaredName !== undefined && el.attrs.guard === undefined) return false;
   const siblings = el.ownerId === null ? model.roots() : model.children(el.ownerId);
   const at = siblings.findIndex((c) => c.id === el.id);
   for (let i = at - 1; i >= 0; i--) {

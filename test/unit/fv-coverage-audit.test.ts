@@ -12,7 +12,7 @@ import { loadModelText } from '@text/load';
 import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
 import { resolveTypeReferences } from '../../src/library/resolve';
 import { RULES_BY_ID } from '@validation/index';
-import { reachReport } from '@semantics/mc/explore';
+import { reachReport, stateMachinesIn } from '@semantics/mc/explore';
 import { interfacesReport } from '@semantics/mc/interfaces';
 import { behaviourReport } from '@semantics/mc/patterns';
 import { runActionFlow } from '../../src/semantics/execute';
@@ -913,6 +913,42 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([['error', '= all c']]);
     // Not in a comment, a note or a string, and not a succession that names both ends.
     expect(await said('// first start; then merge x;\n doc /* end #m x */ action M { action a; action b; first a then b; attribute s = "then fork"; }')).toEqual([]);
+  });
+
+  it('a plain transition out of the entry action says where a state opens, as the succession does (§7.18.2)', async () => {
+    const claim = async (start: string) => {
+      const { model, report } = await loadModelText(`package P { item def E; state def M { attribute c : ScalarValues::Boolean; ${start} state on; state off; transition first on accept E then off; } }`);
+      expect(report.diagnostics.filter((d) => d.severity === 'error'), start).toEqual([]);
+      expect(await saveRoundTripLosses(model!), start).toEqual([]);
+      return behaviourReport(model!, { machineId: model!.all().find((e) => e.declaredName === 'M')!.id, pattern: 'pattern=absence, scope=globally, p=state on' }).properties[0].claim;
+    };
+    for (const n of ['ini', 'initial']) for (const s of [`transition ${n} then off;`, `transition first ${n} then off;`, `first ${n} then off;`, 'then off;'])
+      expect(await claim(`entry action ${n}; ${s}`), s).toBe('pass');
+    // The state it opens in decides: the other one is not off.
+    expect(await claim('entry action initial; transition initial then on;')).toBe('fail');
+    // With a trigger, a guard or an effect it may not be taken, or does more: no start is guessed.
+    for (const s of ['accept E', 'if c', 'do action z']) expect(await claim(`entry action ini; transition first ini ${s} then off;`), s).toBe('inconclusive');
+  });
+
+  it('an action with guarded successions is not walked as a state machine of no states', async () => {
+    const machines = async (t: string) => stateMachinesIn((await loadModelText(`package P { ${t} }`)).model!).map((e) => e.declaredName);
+    expect(await machines('action A { attribute c : ScalarValues::Boolean; decide d; action a; transition first d if c then a; }')).toEqual([]);
+    expect(await machines('item def E; state def S { state a; state b; transition first a accept E then b; }')).toEqual(['S']);
+    expect(await machines('item def E; action A { state s { state a; state b; transition first a accept E then b; } }')).toEqual(['s']);
+  });
+
+  it('where the parser stops inside a notation it does not know, the notation is named; a text that is read never is', async () => {
+    const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; attribute def Sig; ${body} }`)).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => /\((?:SysML v2 )?(§[\d.]+)\)/.exec(d.message)?.[1]);
+    expect(await said('individual def x;')).toEqual(['§7.9.4']);
+    expect(await said('filter @m;')).toEqual(['§8.2.2.5']);
+    expect(await said('enum def E :> ScalarValues::Real { = 60.0; }')).toEqual(['§7.8.2']);
+    expect(await said('action M { action a; action b; decide d; if true then a; else b; }')).toEqual(['§7.17.5']);
+    expect(await said('part p : B; state def S { state a; state b; transition T first a accept s : Sig do send s to p then b; }')).toEqual(['§7.18.3']);
+    // The forms the messages recommend are read, and name nothing.
+    for (const ok of ['individual part def x;', 'enum def E :> ScalarValues::Real { enum small = 60.0; }', 'comment locale "en_US" /* n */', 'action M { attribute c : ScalarValues::Boolean; decide d; action a; transition first d if c then a; }', 'part a; part b; allocate a to b;', 'private import ScalarValues::*;', 'action M { action a; action b; merge m; first a then m; }'])  {
+      expect(await said(ok), ok).toEqual([]);
+      expect((await loadModelText(`package P { ${ok} }`)).report.diagnostics.filter((d) => d.severity === 'error'), ok).toEqual([]);
+    }
   });
 
   it('a binding and a succession take a declaration before their ends, and keep it (§8.2.2.13)', async () => {

@@ -801,7 +801,7 @@ export interface FirstThen extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'FirstThen';
     body?: Body;
-    source?: QualifiedName;
+    source?: InitialRef | QualifiedName;
     target: QualifiedName;
 }
 
@@ -1228,7 +1228,7 @@ export interface Transition extends langium.AstNode {
     body?: Body;
     clauses: Array<TransitionClause>;
     name?: Name;
-    source: QualifiedName;
+    source: InitialRef | QualifiedName;
     specializations: Array<Specialization>;
     target: QualifiedName;
 }

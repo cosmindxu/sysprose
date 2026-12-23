@@ -38,15 +38,15 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 | **E2E runner** | Playwright, headless Chromium (single worker, fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
 | **Date** | 2026-12-20 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **6722 passed / 0 failed / 0 skipped** across **197 files** |
-| &nbsp;&nbsp;— unit | 5537 passed across 158 files |
+| **Vitest checks** | **6725 passed / 0 failed / 0 skipped** across **197 files** |
+| &nbsp;&nbsp;— unit | 5540 passed across 158 files |
 | &nbsp;&nbsp;— integration | 482 passed across 22 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 51 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
 | &nbsp;&nbsp;— campaign (L6–L8) | 571 passed across 5 files |
 | **E2E scenarios** | **239 passed / 0 failed / 0 flaky / 0 skipped** across **84 spec files** |
-| **Grand total** | **6961 automated checks passed / 0 failed** |
+| **Grand total** | **6964 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -505,7 +505,7 @@ before, at 14 busy loops on 16 cores).
 | A walk is under way from the click (`checking the load…` while the model's text is parsed, then `running…`), the Checks tab comes forward at the click and lists it, the person can Cancel it, the page keeps drawing (the longest wait between two frames is under half the same walk's on a page with no worker), and the answer lands in the Checks tab; the row says it was worked out in the worker (`data-ran-in`), so a worker that started and failed cannot pass for one that answered | `E palette-checks` (*a state-machine check runs in a worker…*) | PASS |
 | An answer that lands while the person is in another tab, typing, leaves the tab and the cursor alone | `E palette-checks` (*an answer that lands while the person is typing in another tab…*, the worker's reply held until the test lets it go) | PASS |
 | Cancel ends the run, the check keeps what it said before, nothing lands later, and the next run starts again; the focus moves to Run, so a Backspace or Delete after it does not delete the selected model (also when the answer lands while Cancel has the keyboard focus) | `E palette-checks` (*Cancel ends a running check…*, *an answer that lands while Cancel has the keyboard focus…*); `U checks-registry` (*running a check from the palette*) | PASS |
-| A model with no state machine starts no walk: its load is checked once in the worker, the row then says "this file declares no element that owns a transition, so there is no configuration graph to walk", and a second Run asks the worker nothing | `E palette-checks` (*a model with no state machine starts no walk…*); `U checks-registry` (*checks the load of a model with no state machine in the worker…*) | PASS |
+| A model with no state machine starts no walk: its load is checked once in the worker, the row then says "this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk", and a second Run asks the worker nothing | `E palette-checks` (*a model with no state machine starts no walk…*); `U checks-registry` (*checks the load of a model with no state machine in the worker…*) | PASS |
 | The load first: a text no parse has measured goes to the worker before the walk, and nothing is parsed on the page at the click; the run reads `checking the load…` from the click, then `running…`, and the walk is judged over what the worker counted; a load already known starts no load phase; Cancel while the load is checked lands nothing; the walk is of the model of the click, so an edit made meanwhile is not walked and shows the result `stale` | `U checks-registry` (*checks the load in the worker before the walk…*, *starts no load phase for a load already known*, *ends the worker on Cancel while the load is checked…*, *walks the model of the click…*); `U store.reducers` (*says at the click which texts no parse has measured…*) | PASS |
 | A check's click holds the page for nothing that grows with the model. On the drone-swarm v9 model, after an edit, no task holds the page 200 ms from the click to the answer; Run pressed while the edit's recompute still waits leaves it waiting, runs nothing in its handler (under 50 ms) and holds the page under 200 ms, reads `checking the load…`, and the page does the edit's work only after a frame is drawn; Statistics pressed then leaves it waiting too and holds the page under 200 ms. An edit alone (no click) sets off a recompute that runs in tasks of its own, validation a rule at a time, then the text, then the diagram, and no task of the edit or of its recompute holds the page 200 ms, times the load average per core when that is between 1 and 1.5 (not asserted above 1.5) (`docs/UI-ROADMAP.md` P4). A run whose start would hold the page (`loadHealthAtHand` false: an edit's recompute waiting, the text or the validation behind the model) begins at the click and reads the page in a task after the next frame, or after 250 ms where no frame comes; a Cancel before then reads nothing; one with nothing to walk lands as worked out here; one whose read throws lands as a check that threw (`checks/internal-error`) rather than reading `checking the load…` until cancelled; with text typed in the Text view and not applied, reading the load writes nothing again. A check not judged over the load does not wait for the edit's recompute at all | `E palette-checks` (*on the drone-swarm model, a check clicked after an edit holds the page for no task over 200 ms…*); `U checks-registry` (*begins at the click a run whose start would hold the page…*, *reads the page after FRAME_WAIT_MS…*, *reads nothing for a run cancelled before its row is drawn…*, *lands a run with nothing to walk…*, *ends a run whose read throws…*); `U store.reducers` (*says whether the load can be read without work on the page…*; `a recompute over a large model, in tasks`) | PASS |
 | A load the worker could not measure (one that cannot be started, no counts, counts for other texts, an error, a reply it could not read, a minute of silence) ends as not checked with nothing parsed on the page, and the check runs there over it: `undecided` with a `checks/degraded` row that says why, never `holds`; a page with no worker at all still measures the load itself, and takes it as not checked only where it has no standard library either | `U checks-registry` (*ends the load as not checked where the worker could not measure it…*, *takes a load that a page with no worker cannot measure either as not checked…*, *measures the load here where the page has no worker…*, and takes it as not checked where one cannot be started) | PASS |
@@ -1009,8 +1009,8 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **6961 green automated
-checks** (**6722** unit/integration/conformance/server/interop/campaign across **197 files**,
+SysML v2 standard family — all six read **Covered** — with **6964 green automated
+checks** (**6725** unit/integration/conformance/server/interop/campaign across **197 files**,
 **0 skips**, + **239 E2E** across **84 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
@@ -1029,7 +1029,7 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (6722 passed /
+*End of report. Counts and verdicts derived from a live `vitest run` (6725 passed /
 0 skipped across 197 files) and Playwright (239/239 across 84 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live

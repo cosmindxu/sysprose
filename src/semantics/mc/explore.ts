@@ -3559,6 +3559,12 @@ export function ownsMachine(model: Model, el: ElementRecord): boolean {
 
 function ownsMachineAt(model: Model, el: ElementRecord, depth: number): boolean {
   if (el.attrs.isLibrary === true) return false;
+  // An action whose successions carry guards (`transition first d if c then a;`, §7.17.5) holds transitions and no state:
+  // walked as a machine it read "exhaustive, 0 of 0 transitions" over steps nothing had walked.
+  if (
+    (el.eClass === 'ActionUsage' || el.eClass === 'ActionDefinition') &&
+    !model.descendants(el.id).some((d) => d.eClass === 'StateUsage')
+  ) return false;
   if (model.children(el.id).some((c) => c.eClass === 'TransitionUsage')) return true;
   if (
     (isTruthy(el.attrs.parallel) || isTruthy(el.attrs.isParallel)) &&
