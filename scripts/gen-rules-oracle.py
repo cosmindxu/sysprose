@@ -1,6 +1,6 @@
 """Random models with the well-formedness findings each should have, worked out from the declarations drawn, not from the text.
 
-  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links] > test/fixtures/verification/rules-oracle.json
+  python3 scripts/gen-rules-oracle.py [seed] [models] [ports|features|kinds|links|basics] > test/fixtures/verification/rules-oracle.json
 
 Each finding is `rule element`. Type conformance is reachability over the specialisations drawn (KerML §8.4.3.2); a
 redefinition may narrow a multiplicity and not widen it, and a subset may not allow more than the feature it subsets,
@@ -21,6 +21,9 @@ specialises one of its own line of kinds (§8.3).
 `kinds` draws what a variation, a connector, an enumeration, a definition, an assignment and a disjoint set may be: a
 variant has its variation's kind and type (§7.6.7, §8.4.2.3), a connector is typed by its own kind (§7.13.2, §7.14.2),
 disjoint subsets fit their superset together (§7.6.1), and a constant is not assigned (§8.3.6).
+
+`basics` draws names declared twice, specialisations that close a loop, values against their types, names nothing declares,
+and a connection's cross multiplicities against its definition's and its parts' (§7.13.2).
 
 `links` draws flow definitions and the flows they type (§7.16.2), message ends (§7.16.3) and accepted payloads (§7.17.8).
 """
@@ -154,7 +157,37 @@ def links():
     sib=coin(); t.append('part def Q0 { attribute m : ScalarValues::Real; } part def Q :> Q0 { '+('attribute w : ScalarValues::Real; attribute v :>> w;' if sib else 'attribute v :>> m;')+' }')
     if sib: want.add('redefinition-own-sibling G::Q::v')
     return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
-SETS={'links':(links,['flow-definition-conformance','message-non-occurrence','accept-payload-unresolved','trigger-not-declared','redefinition-own-sibling']),
+def basics():
+    t=['part def A { part n : B; } part def B { attribute m : ScalarValues::Real; }']; want=set(); coin=lambda p=0.5:random.random()<p
+    names=[random.choice(['u','v','w']) for _ in range(3)]; t.append('part def Dn { '+' '.join(f'part {n} : A;' for n in names)+' }')
+    want|={f'duplicate-name G::Dn::{n}' for n in names if names.count(n)>1}
+    up={k:[x for x in range(4) if x!=k and coin(0.3)][:1] for k in range(4)}; t+=[f'part def Y{k}'+''.join(f' :> Y{x}' for x in up[k])+';' for k in range(4)]
+    def loops(k):
+        seen=set(); c=k
+        while up[c] and c not in seen: seen.add(c); c=up[c][0]
+        return c==k and bool(up[k])
+    if any(loops(k) for k in range(4)): want.add('specialization-cycle G')
+    V={'Real':['1.5','2','"x"','true'],'Integer':['3','1.5','"x"','true'],'Boolean':['true','3','"x"'],'String':['"x"','3','true']}
+    ok={'Real':{'1.5','2'},'Integer':{'3'},'Boolean':{'true'},'String':{'"x"'}}
+    for i in range(3):
+        ty=random.choice(list(V)); v=random.choice(V[ty]); t.append(f'part def W{i} {{ attribute a : ScalarValues::{ty} = {v}; }}')
+        if v not in ok[ty]: want.add(f'value-type-mismatch G::W{i}::a')
+    g=random.choice(['A','Ghost']); t.append(f'part def Q {{ part r : {g}; }}')
+    if g=='Ghost': want.add('unresolved-type-ref G::Q::r')
+    c=random.choice(['p.n.m','p.n.zz','p.zz.m']); t.append(f'part def X {{ part p : A; attribute a : ScalarValues::Real = {c}; }}')
+    if 'zz' in c: want.add('unresolved-value-chain G::X::a')
+    h=random.choice(['k','ghost + 1.0']); t.append(f'part def X2 {{ attribute k : ScalarValues::Real = 1.0; attribute a : ScalarValues::Real = {h}; }}')
+    if 'ghost' in h: want.add('value-name-unresolved G::X2::a')
+    kw=random.choice(['','derived ','portion ']); 
+    if kw!='portion ': t.append(f'part def X3 {{ {kw}attribute a : ScalarValues::Real; }}'); want|={'modifier-not-read G::X3::a'} if kw else set()
+    kw=random.choice(['','abstract ','variation ']); t.append(f'{kw}enum def E {{ enum r; }}')
+    if kw: want.add('variation-enum-keyword G::E')
+    lo=random.randint(0,2); hi=random.randint(max(lo,1),3); a=random.randint(0,2); b=random.randint(max(a,1),4)
+    t.append(f'part def N1; part def N2; connection def L {{ end [{lo}..{hi}] part x : N1; end [1] part y : N2; }} part def Z {{ part i : N1; part j : N2; connection l : L connect [{a}..{b}] i to j; }}')
+    if a<lo or b>hi or a>1: want.add('connector-end-multiplicity G::Z::l')
+    return {'text':'package G { '+' '.join(t)+' }','want':sorted(want)}
+SETS={'basics':(basics,['duplicate-name','specialization-cycle','value-type-mismatch','unresolved-type-ref','unresolved-value-chain','value-name-unresolved','modifier-not-read','variation-enum-keyword','connector-end-multiplicity']),
+      'links':(links,['flow-definition-conformance','message-non-occurrence','accept-payload-unresolved','trigger-not-declared','redefinition-own-sibling']),
       'kinds':(kinds,['variation-variant-kind','variation-variant-not-specializing','variation-abstract-keyword','variation-usage-typed-by-variation','connector-typing-kind','disjoint-sum-exceeds','multiplicity-conformance','nonunique-over-unique','unique-value-repeated','enumeration-members','definition-usage-prefix','referential-features','assignment-to-constant','succession-non-occurrence']),
       'ports':(ports,['connection-compatibility','interface-end-conformance','flow-end-compatibility','interface-end-not-port','connection-definition-ends']),
       'features':(features,['inherited-name-conflict','redefinition-not-inherited','value-multiplicity-mismatch','enum-value-not-member','guard-not-boolean','specialization-kind-incompatible','specialization-target-kind'])}
