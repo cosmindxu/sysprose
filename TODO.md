@@ -1822,6 +1822,8 @@ tagged `[O1 …]` are what its steps and reviews left open.
       CLOSED 2026-11-21: every §7.18 form is read, or refused by a ruled decision with its reason (user ruling "close as ruled"): `do send …`
       (a send to the machine's own port would need an event pool across machines, docs/04 non-goal 10), UML's `[g]` guard (fenced above).
       Reopen by re-adding the item with its original title.
+      SUPERSEDED 2026-12-23 for `do send …` (user decision): read as the send action its transition performs. The walk offers every
+      event at any time, a machine's own sends included, so no verdict rests on whether one arrives; the interface checks read it.
 
 - [x] **`entry X;` / `do X;` / `exit X;` must read as a reference to an existing action, as the spec
       says, not as a declaration of a new one.** Today they declare a new action (the serializer writes a
@@ -2343,6 +2345,9 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       Found so on 2026-12-23: `state b : BD;` was walked as an empty state, and a property that BD's transitions break
       passed; a step of an action definition ran nothing of it, a body's assignment ran beside its step, and a step nothing
       leads to was left out, each in a run said to be complete; and nine constructs were read without a word.
+- [x] **Findings are sorted by what they are about** (`src/validation/concerns.ts`; user decision 2026-12-23: conformance to
+      the language and properties of the design must be separate): `language`, `method`, `design`, or `tool`, what this tool
+      does not read. `npm run check -- FILE --only language` judges the first alone. Open: the Problems tab does not filter by it.
 - [x] **Equivalent forms of one model are given one answer** (`scripts/equivalent-forms.ts`, held by
       `test/unit/equivalent-forms.test.ts`): random machines, families, interfaces and values, each written in six to nine
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.

@@ -286,7 +286,7 @@ EffectClause infers EffectClause:
     // `do action powerUp : PowerUp;` (OnOff4/5): the effect action declared with a type (`effectType`). `do send new T()
     // via p` (OnOff4/5) is a send action as the effect: read (`isSend`) so the mapper can refuse it, never dropped.
     'do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
-         | isSend?='send' sendPayload=NewPayload ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+         | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
          | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? )
     // The spec ends an effect action with its own `;` before `then on;` (OnOff4: `do action powerUp : PowerUp; then on;`).
     (';')?;
@@ -333,7 +333,7 @@ BehaviorStmt infers BehaviorStmt:
       (delay=DelayExpr)?
       ('if' guard=Expression)?
       ('do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
-            | isSend?='send' sendPayload=NewPayload ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+            | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
             | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? ))?
       (body=Body | ';')?
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword, the name is the performed action's

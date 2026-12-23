@@ -480,6 +480,7 @@ export interface BehaviorStmt extends langium.AstNode {
     kind: 'accept' | 'assign' | 'exhibit' | 'include' | 'perform' | 'send' | 'terminate';
     multiplicity: Array<Multiplicity>;
     name?: Name;
+    sendName?: QualifiedName;
     sendPayload?: Expression;
     sendTo?: QualifiedName;
     sendVia?: QualifiedName;
@@ -780,6 +781,7 @@ export interface EffectClause extends langium.AstNode {
     effectType?: QualifiedName;
     isEffectAction: boolean;
     isSend: boolean;
+    sendName?: QualifiedName;
     sendPayload?: Expression;
     sendTo?: QualifiedName;
     sendVia?: QualifiedName;
@@ -1507,6 +1509,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'kind' },
                         { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
+                        { name: 'sendName' },
                         { name: 'sendPayload' },
                         { name: 'sendTo' },
                         { name: 'sendVia' },
@@ -1739,6 +1742,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'effectType' },
                         { name: 'isEffectAction', defaultValue: false },
                         { name: 'isSend', defaultValue: false },
+                        { name: 'sendName' },
                         { name: 'sendPayload' },
                         { name: 'sendTo' },
                         { name: 'sendVia' }

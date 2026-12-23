@@ -32,7 +32,6 @@ const WHERE_STOPPED: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /\bimport\b[^;{}]*(?:\{[^{}]*\}\s*\w*|[;{])?/g, why: 'an import with a filter condition or a body in this form (§8.2.2.5). Import the names without it' },
   { pattern: /\bif\b[^;{}]*\bthen\b[^;{}]*;?/g, why: 'a conditional succession (§7.17.5) in this form. Write `transition first d if c then a;`' },
   { pattern: /\belse\b[^;{}]*[;{]?/g, why: 'the `else` of a decision or of an `if` action (§7.17.5). Write its condition out on a succession of its own' },
-  { pattern: /\bdo\s+send\b[^;{}]*;?/g, why: 'a send action as the effect of a transition (§7.18.3), with a payload that is not `new T()`. No check follows what an effect sends' },
   { pattern: /\baccept\s+(?:[\w']+\s+)?(?:when|at|after)\b[^;{}]*;?/g, why: 'a change or time trigger over an expression, or beside a payload (§7.17.8). The walk keeps no clock date and watches no expression' },
   { pattern: /\b(?:private|public|protected)\s+(?:first|then|if|succession)\b[^;{}]*[;{]?/g, why: 'a visibility on a succession (§7.17.4). Write it without' },
   { pattern: /[=(,]\s*\.\d+/g, why: 'a number with no digit before its point. Write `0.6` for `.6`' },

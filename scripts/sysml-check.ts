@@ -25,6 +25,7 @@
 
 import { readFileSync } from 'node:fs';
 import { checkText, type CheckReport } from '../src/text/check';
+import { concernsOf, CONCERNS, type Concern } from '../src/validation/concerns';
 import { runMain } from './lib/exit';
 import { CHECK_EXIT_CODES } from './lib/sysprose-spec';
 
@@ -37,6 +38,14 @@ Usage:
 Options:
   --json          Machine-readable report on stdout (the agent-facing format)
   --strict        Treat warnings as failures (affects "ok" and the exit code)
+  --only LIST     Report and judge these findings alone, comma-separated:
+                    language  is it well-formed SysML v2 / KerML?
+                    method    does it follow a way of modelling the language does not ask for?
+                    design    does what it describes hold at the model's own values?
+                    tool      what does this tool not read, or not count?
+                  Every finding is one of the four; the summary counts each.
+                  The checks of behaviour and requirements are commands of
+                  their own: npm run sysprose -- reach | check-behaviour | verify
   --no-library    Skip standard-library binding (faster; library types
                   such as Real then report as unresolved)
   --ranges        Include the element→source-range table (implies richer --json)
@@ -50,12 +59,21 @@ interface Options {
   strict: boolean;
   library: 'full' | 'none';
   ranges: boolean;
+  only?: ReadonlySet<Concern>;
 }
 
 function parseArgs(argv: string[]): Options | { error: string } {
   const opts: Options = { files: [], json: false, strict: false, library: 'full', ranges: false };
-  for (const a of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
     switch (a) {
+      case '--only': {
+        const asked = (argv[++i] ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '');
+        const unknown = asked.filter((x) => !(CONCERNS as readonly string[]).includes(x));
+        if (asked.length === 0 || unknown.length > 0) return { error: `--only takes ${CONCERNS.join(', ')}${unknown.length > 0 ? `; not ${unknown.join(', ')}` : ''}` };
+        opts.only = new Set(asked as Concern[]);
+        break;
+      }
       case '--json':
         opts.json = true;
         break;
@@ -82,8 +100,22 @@ function read(file: string): string {
   return file === '-' ? readFileSync(0, 'utf8') : readFileSync(file, 'utf8');
 }
 
+/** What each finding of a report is about, and the report narrowed to the kinds asked for. */
+interface Sorted { report: CheckReport; concerns: Concern[]; left: Partial<Record<Concern, number>>; errorsLeft: number; only?: ReadonlySet<Concern> }
+
+function sort(report: CheckReport, only: ReadonlySet<Concern> | undefined, strict: boolean): Sorted {
+  const concerns = concernsOf(report.diagnostics);
+  if (only === undefined) return { report, concerns, left: {}, errorsLeft: 0 };
+  const kept = report.diagnostics.map((d, i) => [d, concerns[i]!] as const).filter(([, c]) => only.has(c));
+  const left: Partial<Record<Concern, number>> = {};
+  for (const c of concerns) if (!only.has(c)) left[c] = (left[c] ?? 0) + 1;
+  const count = (s: string): number => kept.filter(([d]) => d.severity === s).length;
+  const summary = { ...report.summary, errors: count('error'), warnings: count('warning'), infos: count('info') };
+  return { report: { ...report, diagnostics: kept.map(([d]) => d), summary, ok: summary.errors === 0 && !(strict && summary.warnings > 0) }, concerns: kept.map(([, c]) => c), left, errorsLeft: report.summary.errors - summary.errors, only };
+}
+
 /** Human-readable rendering: one `file:line:col: severity code message` per finding. */
-function renderText(report: CheckReport): string {
+function renderText({ report, concerns, left, errorsLeft, only }: Sorted): string {
   const name = report.fileName ?? '<stdin>';
   const lines: string[] = [];
   for (const d of report.diagnostics) {
@@ -103,9 +135,13 @@ function renderText(report: CheckReport): string {
   }
   const { errors, warnings, infos } = report.summary;
   lines.push(
-    `${name}: ${report.ok ? 'OK' : 'FAILED'} — ${errors} error(s), ${warnings} warning(s), ${infos} info(s); ` +
+    `${name}: ${report.ok ? 'OK' : 'FAILED'}${only ? ` for ${[...only].join(', ')} alone` : ''} — ${errors} error(s), ${warnings} warning(s), ${infos} info(s); ` +
       `${report.elements.count} element(s)${report.elements.roots.length > 0 ? `, roots: ${report.elements.roots.join(', ')}` : ''}`,
   );
+  // Only where there is something to tell apart: a clean file keeps its one line.
+  if (concerns.length > 0) lines.push(`    about: ${CONCERNS.map((c) => [c, concerns.filter((x) => x === c).length] as const).filter(([, n]) => n > 0).map(([c, n]) => `${n} ${c}`).join(', ')}`);
+  const out = Object.entries(left);
+  if (out.length > 0) lines.push(`    left out by --only: ${out.map(([c, n]) => `${n} ${c}`).join(', ')}${errorsLeft > 0 ? `; ${errorsLeft} of them error(s), and what they stop at was not read` : ''}`);
   return lines.join('\n');
 }
 
@@ -145,11 +181,12 @@ async function main(): Promise<number> {
     );
   }
 
-  const ok = reports.every((r) => r.ok);
+  const sorted = reports.map((r) => sort(r, parsed.only, parsed.strict));
+  const ok = sorted.every((s) => s.report.ok);
   if (parsed.json) {
-    process.stdout.write(`${JSON.stringify({ ok, files: reports }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ok, files: sorted.map(({ report, concerns, left }) => ({ ...report, diagnostics: report.diagnostics.map((d, i) => ({ ...d, concern: concerns[i] })), ...(parsed.only ? { leftOut: left } : {}) })) }, null, 2)}\n`);
   } else {
-    process.stdout.write(`${reports.map(renderText).join('\n\n')}\n`);
+    process.stdout.write(`${sorted.map(renderText).join('\n\n')}\n`);
   }
   return ok ? 0 : 1;
 }

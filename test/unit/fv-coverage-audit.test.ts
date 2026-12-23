@@ -680,8 +680,8 @@ describe('the standard send forms (§7.17.7)', () => {
     expect((await load('package P { action s { send new Nope(); } }')).said).toEqual(['info validation/trigger-not-declared']);
   });
 
-  it('as the effect of a transition it stays refused, with the reason', async () => {
-    expect((await load('package P { item def Go; state def M { entry; then a; state a; state b; transition first a accept Go do send new Go() then b; } }')).said).toContain('error mapper/state-form-unread');
+  it('as the effect of a transition it is the transition\'s own send, with nothing left to say of it', async () => {
+    expect((await load('package P { item def Go; state def M { entry; then a; state a; state b; transition first a accept Go do send new Go() then b; } }'))).toMatchObject({ said: [], losses: [] });
   });
 });
 
@@ -1106,6 +1106,24 @@ describe('well-formedness rules against findings worked out from the declaration
     expect((await run('action M { action y; action x; first x then y; }')).complete).toBe(true);
   });
 
+  it('a send as the effect of a transition is walked past, saved, and read by the interface checks (§7.18.3)', async () => {
+    const sys = (sends: string) => `package G { item def Go; item def Halt; port def Q { out item go : Go; out item halt : Halt; } part def A { port p : Q; exhibit state S { first start then a; state a; state b; transition first a do send new ${sends}() via p then b; } } part def B { port q : ~Q; exhibit state R { first start then x; state x; state y; transition first x accept Go via q then y; } } part a : A; part b : B; interface l connect a.p to b.q; }`;
+    const pair = async (sends: string) => {
+      const { model, report } = await loadModelText(sys(sends));
+      expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(await saveRoundTripLosses(model!)).toEqual([]);
+      return interfacesReport(model!, {}).pairs[0]!.kind;
+    };
+    expect(await pair('Go')).toBe('compatible');
+    expect(await pair('Halt')).toBe('incompatible'); // nothing accepts it
+    for (const effect of ['do send new T(3) via p to q', 'do send v via p']) for (const form of [`transition first a accept E ${effect} then b;`, `accept E ${effect} then b;`]) {
+      const { model } = await loadModelText(`package G { item def E; item def T { attribute n : ScalarValues::Integer; } port def Q { out item t : T; } part q; part def H { item v : T; port p : Q; state M { first start then a; state a; ${form} state b; } } }`);
+      expect(await saveRoundTripLosses(model!), form).toEqual([]);
+      const machineId = model!.all().find((e) => e.declaredName === 'M')!.id;
+      expect(behaviourReport(model!, { machineId, pattern: 'pattern=absence, scope=globally, p=state b' }).properties[0]!.claim, form).toBe('fail');
+    }
+  });
+
   it('an end takes a user-defined keyword (§7.27.4) and is judged as any end', async () => {
     for (const w of ['connection def C { end #cause x : B; end #cause y : B; }', 'connection c { end #cause ::> a; end ::> b; }', 'connection def C { end part x : B; end [0..1] #cause part y : B; }']) {
       const { model, report } = await loadModelText(`package P { metadata def cause; part def B; part a : B; part b : B; ${w} }`);
@@ -1202,7 +1220,7 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await said('filter @m;')).toEqual(['§8.2.2.5']);
     expect(await said('enum def E :> ScalarValues::Real { = 60.0; }')).toEqual(['§7.8.2']);
     expect(await said('action M { action a; action b; decide d; if true then a; else b; }')).toEqual([]); // read
-    expect(await said('part p : B; state def S { state a; state b; transition T first a accept s : Sig do send s to p then b; }')).toEqual(['§7.18.3']);
+    expect(await said('part p : B; state def S { state a; state b; transition T first a accept s : Sig do send s to p then b; }')).toEqual([]); // read
     // The forms the messages recommend are read, and name nothing.
     for (const ok of ['individual part def x;', 'enum def E :> ScalarValues::Real { enum small = 60.0; }', 'comment locale "en_US" /* n */', 'action M { attribute c : ScalarValues::Boolean; decide d; action a; transition first d if c then a; }', 'part a; part b; allocate a to b;', 'private import ScalarValues::*;', 'action M { action a; action b; merge m; first a then m; }'])  {
       expect(await said(ok), ok).toEqual([]);

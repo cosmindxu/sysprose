@@ -134,7 +134,7 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
   });
 
   it('Save marks a refused statement `// Not saved:` with its text and code instead of dropping it unmarked (G5)', async () => {
-    for (const file of ['cov-sm-at-when', 'cov-sm-send-effect']) {
+    for (const file of ['cov-sm-at-when']) {
       const probe = await load(readFileSync(resolve(process.cwd(), `scripts/todo-dashboard/probes/${file}.sysml`), 'utf8'));
       const roots = probe.model!.roots().filter((r) => r.attrs.isLibrary !== true);
       const saved = roots.map((r) => serializeElement(probe.model!, r.id)).join('\n');

@@ -3,8 +3,10 @@
  *
  * Drives the *built* app served by `vite preview` on :4173 (the vboxsf share is
  * slow, so the build/node_modules live on the home filesystem — see PROJECT
- * ROOT note). A single worker is used because the preview server and the
- * IndexedDB-backed persistence are a shared, serial resource under vboxsf.
+ * ROOT note). Four spec files run at once on a machine with the cores for it
+ * (measured 2026-12-23: 239 tests in 6 minutes, 12.5 one at a time): each test
+ * has a browser context, so a store, of its own, and the preview server only
+ * serves files. A smaller machine, CI, and a headed run keep one worker.
  *
  * Browser: the bundled Chromium is used by default (verified to launch headless
  * in this environment via scripts/smoke.mjs). If a future environment lacks the
@@ -13,6 +15,7 @@
  * /usr/bin/google-chrome).
  */
 
+import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
@@ -39,7 +42,7 @@ export default defineConfig({
   testDir: 'test/e2e',
   outputDir: 'test-results/e2e',
   fullyParallel: false,
-  workers: 1,
+  workers: !HEADED && !process.env.CI && availableParallelism() >= 12 ? 4 : 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
   timeout: 60_000,

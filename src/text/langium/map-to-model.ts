@@ -333,6 +333,9 @@ function readableMultiplicities(mults: Multiplicity[] | undefined): string[] {
   return (mults ?? []).map(formatMultiplicity).filter((m): m is string => m !== undefined);
 }
 
+/** The clause of a transition's effect that sends, in either form of a transition. */
+type SentEffect = { sendPayload?: Expression; sendName?: string; sendVia?: string; sendTo?: string };
+
 /** The segments of a path the grammar gives apart, joined as written: `perform b2.act;` is b2's, `perform B::act;` B's. */
 function writtenPath(node: AstNode, segments: readonly string[]): string {
   const text = node.$cstNode?.text ?? '';
@@ -1087,7 +1090,7 @@ class Mapper {
   }
 
   /** A TransitionUsage from a target-transition shorthand: the long form `transition first S accept … then T;`. */
-  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>): void {
+  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>, sends?: SentEffect): void {
     const el = this.create('TransitionUsage', {
       ownerId: ownerId ?? undefined,
       source: [],
@@ -1103,7 +1106,28 @@ class Mapper {
       (r) => `Unresolved transition target '${r}'`,
       (r) => `Unresolved transition source '${r}'`,
     );
+    if (sends !== undefined) this.effectSend(sends, el.id);
     this.shorthandNodes.add(node);
+  }
+
+  /**
+   * `do send new T(…) via p to q` as a transition's effect (SysML v2 §7.18.3): the send action the transition performs, owned
+   * by it. It changes no value of the machine that sends; the interface checks read what goes out of which port, and refuse a
+   * machine with a send they do not attribute.
+   */
+  private effectSend(c: SentEffect, transitionId: ElementId): void {
+    const made = c.sendPayload?.$type === 'ConstructorExpr' ? c.sendPayload : undefined;
+    this.create('SendActionUsage', {
+      ownerId: transitionId,
+      declaredName: unquoteName(made !== undefined ? made.type : c.sendName),
+      attrs: {
+        actionKind: 'send',
+        effectSend: true,
+        ...(made !== undefined ? { payloadNew: made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true } : {}),
+        ...(c.sendVia ? { via: c.sendVia } : {}),
+        ...(c.sendTo ? { actionTarget: c.sendTo } : {}),
+      },
+    });
   }
 
   private isStateOwner(ownerId: ElementId | null): boolean {
@@ -3011,12 +3035,6 @@ class Mapper {
       const extras = (node.specializations.length > 0 && payloadType === undefined) || (node.multiplicity.length > 0 && bracketGuard === undefined) || node.valueOp !== undefined ||
         node.body !== undefined || node.target !== undefined || node.shortName !== undefined || node.chain.length > 0 || node.isAbstract;
       const timed = node.name === 'after' && node.delay !== undefined && !node.via;
-      if (node.isSend) {
-        this.refuseStateForm(node, `${what} with an effect \`do send …\`, a send action as an effect`);
-        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
-        this.refusedTargetThen.add(ownerId);
-        return;
-      }
       // `state off; accept at 10[s] then on;` / `accept when flag then on;`: the accepter's trigger kind is not read,
       // so the shorthand transition is refused whole and the `then on;` that completes it is refused with it.
       const kind = this.plainTriggerKind(node);
@@ -3047,7 +3065,7 @@ class Mapper {
         if (eff && node.effect && !node.isEffectAction && !node.assignTarget) attrs.effectRef = true;
       if (node.via && !timed) attrs.via = node.via;
       this.consumedThen.add(then);
-      this.createTargetTransition(node, ownerId, src, then.target!, attrs);
+      this.createTargetTransition(node, ownerId, src, then.target!, attrs, node.isSend ? node : undefined);
       return;
     }
     if (node.kind !== 'send' && node.kind !== 'perform' && node.kind !== 'exhibit' && node.chain.length > 0) {
@@ -3339,7 +3357,7 @@ class Mapper {
     let bracketGuard = false;
     let acceptVia: string | undefined;
     let payloadName: string | undefined;
-    let sendEffect = false;
+    let sendEffect: SentEffect | undefined;
     let refusedAccept = false;
     let refusedAcceptCode: string | undefined;
     for (const c of node.clauses) {
@@ -3373,7 +3391,7 @@ class Mapper {
         guard = exprText(c.expr);
       }
       else if (c.$type === 'EffectClause') {
-        if (c.isSend) sendEffect = true;
+        if (c.isSend) sendEffect = c;
         effect = effectTextOf(c);
         if (c.effectType) effectType = c.effectType;
         // `do X` is a reference to the action X; `do action X` declares a new one (SysML v2 §7.18.3).
@@ -3384,13 +3402,6 @@ class Mapper {
       // `accept E [g]` (UML's guard): SysML v2 writes a guard `if g` (§7.18.3) and reads `[g]` after the payload as its
       // multiplicity (§7.17.8). Reading it as either would change what the transition means, so it is refused with the hint.
       this.refuseStateForm(node, `the guard written \`[…]\` (in SysML v2 a guard is \`if …\`; \`[…]\` after the payload is its multiplicity)`);
-      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
-      return;
-    }
-    if (sendEffect) {
-      // `do send new T() via p` as an effect (OnOff4): a send action is not interpreted, so the transition is refused
-      // whole rather than kept without its effect.
-      this.refuseStateForm(node, `the transition's effect \`do send …\`, a send action as an effect`);
       this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
       return;
     }
@@ -3423,6 +3434,7 @@ class Mapper {
         ...(tgtRef ? { targetRef: tgtRef } : {}),
       },
     });
+    if (sendEffect !== undefined) this.effectSend(sendEffect, el.id);
     // Only a REDEFINITION has a meaning for a transition (it replaces the inherited one, `machineRegion`); a typing or
     // subsetting tail would be accepted and read as nothing, so it is refused.
     for (const spec of node.specializations) {

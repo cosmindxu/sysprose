@@ -79,14 +79,16 @@ describe('target-transition shorthand with [g]', () => {
 });
 
 describe('do send …', () => {
-  it('is read in place of an entry/do/exit body (§7.17.7), and stays refused (state-form-unread) as a transition effect', async () => {
+  it('is read in place of an entry/do/exit body (§7.17.7), and as a transition effect, owned by the transition', async () => {
     const a = await load(W('state s { do send new E() via p; }'));
     expect(codes(a.report)).not.toContain('mapper/state-form-unread');
     const sent = a.model.all().find((e: any) => e.eClass === 'SendActionUsage' && !e.attrs.isLibrary);
     expect([sent.declaredName, sent.attrs.payloadNew, sent.attrs.via]).toEqual(['E', true, 'p']);
     expect(a.model.get(sent.ownerId).attrs.stateSubaction).toBe('do');
     const b = await load(W('entry; then a;\n state a; state b;\n transition t first a accept E do send new E() via p then b;'));
-    expect(codes(b.report)).toContain('mapper/state-form-unread');
-    expect(ts(b.model)).toEqual([]);
+    expect(codes(b.report)).not.toContain('mapper/state-form-unread');
+    const effect = b.model.all().find((e: any) => e.eClass === 'SendActionUsage' && !e.attrs.isLibrary);
+    expect([effect.declaredName, effect.attrs.payloadNew, effect.attrs.via]).toEqual(['E', true, 'p']);
+    expect(ts(b.model).map((t: any) => t.id)).toEqual([effect.ownerId]);
   });
 });

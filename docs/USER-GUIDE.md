@@ -984,6 +984,7 @@ may legitimately differ, and the difference is spelled out under the table.
 | Question | In the app | From a terminal |
 |---|---|---|
 | Is this file sound? | **Validate** † | `npm run check -- model.sysml` |
+| Is it well-formed SysML, whatever the design does? | — | `npm run check -- model.sysml --only language` |
 | How big is it, what shape? | API Console → Metrics | `npm run sysprose -- stats model.sysml` |
 | What is in it? | **Grid** view | `npm run sysprose -- elements model.sysml` |
 | Are the requirements covered? | **Requirements** view | `npm run sysprose -- requirements model.sysml` |
@@ -4465,9 +4466,10 @@ over which the walk and the interpreter refuse the machine), `entry assign …;`
 as a reference to the action `X` where one is visible (`mapper/state-ref-unresolved`
 says so where none is), and `do assign …` / `do action X : T` / `do X` as a
 transition effect. A send is written `send new T() via p;` (§7.17.7), in an
-action's body or in place of an entry, do or exit body, and the interface
-protocol check reads it. Refused with a code and a reason: `do send new T() …`
-as a transition effect (`mapper/state-form-unread`, §7.18.3); `accept at <time expression>` (an
+action's body, in place of an entry, do or exit body, or as a transition's
+effect (`do send new T() via p`, §7.18.3), and the interface protocol check reads
+it; it changes no value of the machine that sends. Refused with a code and a
+reason: `accept at <time expression>` (an
 absolute-time trigger) and `accept when <expression>` (a change trigger), two of
 the three trigger kinds §7.17.8 names — this tool reads only the relative
 `accept after <duration>`, because it has no clock and no change monitor
@@ -5818,6 +5820,24 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
+
+### Well written, or well designed
+
+Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
+fault of the design; a part typed by a name nothing declares is a fault of the text, whatever the design. Each finding is
+about one of four things, and `npm run check` counts them (`about: 2 language, 1 design`):
+
+| About | The question | Examples |
+|---|---|---|
+| **language** | Is it well-formed SysML v2 / KerML? | syntax, unknown names, types, multiplicities, ports that do not conform |
+| **method** | Does it follow a way of modelling the language does not ask for? | Arcadia's allocation rules, a requirement with no subject |
+| **design** | Is what it describes as it should be? | a requirement violated at the model's own values |
+| **tool** | What does this tool not read, or not count? | a legal notation it refuses, a modifier no check uses |
+
+`--only language` reports and judges that kind alone, and says what it left out; any of the four can be named, separated by
+commas. With `--json` each finding carries its `concern`. The check of a file evaluates requirements at the model's values and
+goes no further: sink and unreachable states, properties of behaviour, proofs and refinements are asked for by commands of
+their own (`reach`, `check-behaviour`, `verify`, `consistency`, `refine`), and all their findings are about the design.
 
 ## 7. Three kinds of statement
 
