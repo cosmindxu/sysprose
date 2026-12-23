@@ -1359,6 +1359,13 @@ function reachedByNoName(ref: string): boolean {
 function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', skipped = false): string {
   const id = (el[which] ?? [])[0];
   if (id) {
+    // The path an end was written by says WHICH usage's feature it is (`first x.k then y.k` over one definition's `k`),
+    // while it still reads the same feature. A connector's ends are features of their own, spelled by their owners.
+    const chain = which === 'source' ? el.attrs.sourceChain : el.attrs.targetChain;
+    if (
+      typeof chain === 'string' && !CHAIN_STATEMENT_CLASSES.has(el.eClass) && !unprintableRef(chain) &&
+      resolveFullName(model, chain, el.ownerId, { exclude: el.id })?.id === id
+    ) return chain;
     let ref: string;
     try {
       ref = refTo(model, id, el.ownerId, undefined, CHAIN_STATEMENT_CLASSES.has(el.eClass) ? 'chain' : 'name');
@@ -1451,6 +1458,8 @@ function naryListEnds(model: Model, el: ElementRecord): string[] | undefined {
 /** All endpoint texts on one side (resolved paths, or a single textual-ref fallback). */
 function endpointList(model: Model, el: ElementRecord, which: 'source' | 'target'): string[] {
   const ids = el[which] ?? [];
+  // One end written by a path is written by it again ({@link endpoint}).
+  if (ids.length === 1 && typeof (which === 'source' ? el.attrs.sourceChain : el.attrs.targetChain) === 'string') return [endpoint(model, el, which)];
   if (ids.length > 0) {
     return ids.map((id) => {
       try {

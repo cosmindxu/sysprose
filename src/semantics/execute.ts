@@ -319,7 +319,14 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     .filter((e) => {
       const s = e.source?.[0];
       const t = e.target?.[0];
-      return s !== undefined && t !== undefined && nodeIds.has(s) && nodeIds.has(t);
+      if (s !== undefined && t !== undefined && nodeIds.has(s) && nodeIds.has(t)) return true;
+      // An order this action states between steps it does not hold itself (`first x.k then y.k`, two steps of one
+      // definition): dropped, the run took its own order and said it was complete.
+      if (e.ownerId === actionId && e.attrs.successionFlow !== true && e.attrs.payload === undefined) {
+        const say = (side: 'source' | 'target'): string => String(e.attrs[`${side}Chain`] ?? e.attrs[`${side}Ref`] ?? model.get(e[side]?.[0] ?? '')?.declaredName ?? 'a step it does not name');
+        ctx.unread.push(`the order from ${say('source')} to ${say('target')} is not between two steps of this action, so it was not followed`);
+      }
+      return false;
     });
 
   const outgoing = new Map<ElementId, ElementRecord[]>();

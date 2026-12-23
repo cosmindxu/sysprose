@@ -1034,6 +1034,43 @@ describe('well-formedness rules against findings worked out from the declaration
     expect((await verifyModel(m, { engine: 'literal', requireClauses: true })).exitCode).toBe(2);
   });
 
+  it('exchanges, functional ports, crossed ends and typed flows are judged as worked out apart (scripts/gen-exchange-oracle.py)', async () => {
+    const { cases } = JSON.parse(readFileSync('test/fixtures/verification/exchange-oracle.json', 'utf8')) as { cases: { text: string; want: string[]; wrong: string[]; right: string[] }[] };
+    const at = (m: Model, r: string) => RULES_BY_ID.get(r)!.run(m).map((d) => m.qualifiedName(d.elementId!).replace(/^G::/, ''));
+    for (const c of cases) {
+      const m = (await loadModelText(c.text)).model!;
+      const got = ['exchange-allocation', 'exchange-unallocated', 'function-port-allocation', 'cross-subsetting-crossed-feature']
+        .flatMap((r) => at(m, r).map((q) => `${r} ${q.replace(/^z(\d)_\d$/, 'w$1')}`));
+      expect([...new Set(got)].sort(), c.text).toEqual(c.want);
+      const judged = at(m, 'flow-definition-conformance');
+      for (const f of c.right) expect(judged, c.text).not.toContain(f);
+      for (const f of c.wrong) expect([...judged, ...at(m, 'flow-definition-unread')], c.text).toContain(f);
+    }
+  }, 60_000);
+
+  it('a relation written by a path keeps which usage it names: the feature is its definition\'s, shared by all', async () => {
+    const G = 'item def E; part def F { attribute m : ScalarValues::Real = 1.0; } part def B { part f : F; action act; state sm; } part b1 : B; part b2 : B; action def AA { action k; } state def SS { state k; } requirement def Q { requirement q; } requirement s : Q; requirement r { subject z : F; }';
+    for (const w of [
+      'dependency from b1.f to b2.f;', 'verify r by b2.f;', 'refine r by b2.f;', 'satisfy r by b2.f;', 'trace r to b2.f;', 'derive r from s.q;', 'allocate b1.f to b2.f;', 'alias z for b2.f;',
+      'action M { action x : AA; action y : AA; first x.k then y.k; }', 'state S { state p : SS; state q : SS; transition first p.k accept E then q.k; }',
+      'part u { perform b2.act; }', 'part u { exhibit b2.sm; }',
+    ]) {
+      const { model, report } = await loadModelText(`package G { ${G} ${w} }`);
+      expect(report.diagnostics.filter((d) => d.severity === 'error'), w).toEqual([]);
+      const out = serializeUserModelSignals(model!).text;
+      for (const path of w.match(/\b(?:b\d\.\w+|s\.q|[xypq]\.k)\b/g)!) expect(out, w).toContain(path);
+      expect(await saveRoundTripLosses(model!), w).toEqual([]);
+    }
+  });
+
+  it('a run that cannot follow an order the action states is not complete', async () => {
+    const run = async (w: string) => executionReport((await loadModelText(`package G { ${w} }`)).model!).actionFlows.find((f) => f.action.declaredName === 'M')!;
+    const apart = await run('action def AA { action k; } action M { action y : AA; action x : AA; first x.k then y.k; }');
+    expect(apart.complete).toBe(false);
+    expect(apart.unread?.[0]).toContain('from x.k to y.k');
+    expect((await run('action M { action y; action x; first x then y; }')).complete).toBe(true);
+  });
+
   it('an end takes a user-defined keyword (§7.27.4) and is judged as any end', async () => {
     for (const w of ['connection def C { end #cause x : B; end #cause y : B; }', 'connection c { end #cause ::> a; end ::> b; }', 'connection def C { end part x : B; end [0..1] #cause part y : B; }']) {
       const { model, report } = await loadModelText(`package P { metadata def cause; part def B; part a : B; part b : B; ${w} }`);
