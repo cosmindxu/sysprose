@@ -2343,6 +2343,9 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       Found so on 2026-12-23: `state b : BD;` was walked as an empty state, and a property that BD's transitions break
       passed; a step of an action definition ran nothing of it, a body's assignment ran beside its step, and a step nothing
       leads to was left out, each in a run said to be complete; and nine constructs were read without a word.
+- [x] **Equivalent forms of one model are given one answer** (`scripts/equivalent-forms.ts`, held by
+      `test/unit/equivalent-forms.test.ts`): random machines, families, interfaces and values, each written in six to nine
+      ways and saved. For the last three the answer is worked out apart as well. None disagreed.
 - [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-23).
       Every other statement the parser stops at is refused by name with a reason, the ones behind a first error too: 176
       refusals, none without (`scripts/omg-refusals.ts`). In the four areas those are `do send s to p`, `all x`,
@@ -2377,8 +2380,8 @@ Wrong or misleading today, most important first:
       parts are bracketed; random clauses that differ over some value read differently.
 - [x] **A requirement with two `doc`s lost the first** on a save, and a named one its name; a `comment` beside the statement
       was handed to an agent as what the requirement says.
-- [ ] **`property-draft` proposes the wrong direction and the design's own value** (*ran*). For "no more than 25 kg" on a 28 kg
-      drone the example is `d.mass >= 28.0 [kg]`, which `verify` then proves. Examples carry no direction and no model value.
+- [x] **`property-draft` proposed the wrong direction and the design's own value** (*ran*): `d.mass >= 28.0 [kg]` for "no more
+      than 25 kg", which was proved. Both directions are given now, each with a bound the design fails.
 - [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,
       beside one that passes, gives exit 0. `verify` lists and counts what it left out, and a tagged statement with a `require`
       clause or a `satisfy` link is warned of.

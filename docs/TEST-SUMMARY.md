@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 198
-- **Tests:** 6751 total — 6751 passed, 0 failed, 0 skipped
+- **Files:** 199
+- **Tests:** 6756 total — 6756 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -89,6 +89,7 @@
 | test/unit/docs-counts.test.ts | 121 | 0 | 0 |
 | test/unit/drive.test.ts | 179 | 0 | 0 |
 | test/unit/duplicate.test.ts | 6 | 0 | 0 |
+| test/unit/equivalent-forms.test.ts | 4 | 0 | 0 |
 | test/unit/fmi-cosim.test.ts | 25 | 0 | 0 |
 | test/unit/fmi-export.test.ts | 29 | 0 | 0 |
 | test/unit/fmi-import.test.ts | 12 | 0 | 0 |
@@ -102,7 +103,7 @@
 | test/unit/paste.test.ts | 7 | 0 | 0 |
 | test/unit/persistence.io.test.ts | 32 | 0 | 0 |
 | test/unit/planning.test.ts | 25 | 0 | 0 |
-| test/unit/property.test.ts | 29 | 0 | 0 |
+| test/unit/property.test.ts | 30 | 0 | 0 |
 | test/unit/readme.test.ts | 15 | 0 | 0 |
 | test/unit/reconnect.test.ts | 9 | 0 | 0 |
 | test/unit/regroup-apply.test.ts | 28 | 0 | 0 |

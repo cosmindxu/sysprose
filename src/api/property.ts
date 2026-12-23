@@ -466,29 +466,25 @@ function fieldRows(component: string, response: string): FretishFieldRow[] {
  * Clause shapes built from the dictionary, each of which passes this module's
  * own gates.
  *
- * The bound is the feature's OWN value, and that is a deliberate compromise with
- * one honest consequence. A placeholder (`uav.mtow >= <bound> [kg]`) would not
- * parse, so an example carrying one could not be checked and the suite could not
- * hold the examples to the gates — which is the assertion that stops this
- * function from emitting a shape `property-check` would refuse. So the examples
- * are real clauses, and they are TEMPLATES rather than requirements: an example
- * that repeats the design's current value states nothing about the design, which
- * is exactly what gate 4's limit above says it cannot catch. Only features with
- * a numeric literal are used, because those are the ones whose shape an author
- * can edit without meeting a refusal on the first try.
+ * A placeholder (`uav.mtow <= <bound> [kg]`) would not parse, so an example carrying one could not be checked, and the
+ * suite could not hold the examples to the gates. So they are real clauses, and each is one the design FAILS: pasted as
+ * it is, it is refuted. The bound was the feature's own value under `>=`, which the design meets by definition, so a clause
+ * pasted unedited for "no more than 25 kg" came back proved, in the wrong direction. Both directions are given, since the
+ * tool does not read which one the text asks for; the quantity the text names comes first. Only features with a numeric
+ * literal are used, because those are the ones whose shape an author can edit without meeting a refusal on the first try.
  *
- * A feature with no unit still gets an example — `uav.usableEnergyFraction >= 0.8`
- * passes every gate, and a model whose features are plain `Real` (which
- * `examples/vehicle.sysml` is) would otherwise get no examples at all and no
- * sentence saying why the block vanished.
+ * A feature with no unit gets one too: a model whose features are plain `Real` (which `examples/vehicle.sysml` is) would
+ * otherwise get no examples at all and no sentence saying why the block vanished.
  */
-function exampleShapes(dictionary: readonly DictionaryEntry[]): string[] {
+function exampleShapes(dictionary: readonly DictionaryEntry[], first: DictionaryEntry | undefined): string[] {
   const out: string[] = [];
-  for (const entry of dictionary) {
-    if (out.length >= 3) break;
-    if (!entry.numeric || entry.value === null) continue;
-    if (!/^-?\d+(\.\d+)?$/.test(entry.value)) continue;
-    out.push(`${entry.name} >= ${entry.value}${entry.unit === null ? '' : ` [${entry.unit}]`}`);
+  const usable = dictionary.filter((e) => e.numeric && e.value !== null && /^-?\d+(\.\d+)?$/.test(e.value));
+  for (const entry of [...usable.filter((e) => e === first), ...usable.filter((e) => e !== first)].slice(0, 2)) {
+    const value = Number(entry.value);
+    const point = entry.value!.includes('.') ? '.0' : '';
+    const unit = entry.unit === null ? '' : ` [${entry.unit}]`;
+    const far = 10 ** Math.max(6, Math.ceil(Math.log10(Math.abs(value) + 1)) + 1);
+    out.push(`${entry.name} <= ${value > 0 ? 0 : -far}${point}${unit}`, `${entry.name} >= ${far}${point}${unit}`);
   }
   return out;
 }
@@ -577,7 +573,7 @@ export function propertyDraft(model: Model, requirementId: ElementId): PropertyD
   const statement = requirementStatement(model, requirementId);
   const first = responseSeed(dictionary, existing, statement);
   const response = first
-    ? `${first.name} >= <bound>${first.unit ? ` [${first.unit}]` : ''}`
+    ? `${first.name} <op> <bound>${first.unit ? ` [${first.unit}]` : ''}`
     : '<a relation over the subject’s features>';
   const fields = fieldRows(component, response);
   return {
@@ -593,7 +589,7 @@ export function propertyDraft(model: Model, requirementId: ElementId): PropertyD
     // would never see it. Deduplicated by prompt id, nearest first, which is the
     // order `promptsFor` already returns.
     prompts: promptsThrough(model, requirementId, subject),
-    examples: exampleShapes(dictionary),
+    examples: exampleShapes(dictionary, first),
     skeleton: skeletonText(fields, response),
     existing,
     limits: PROPERTY_LIMITS,
