@@ -1429,12 +1429,18 @@ export const connectorEndMultiplicity: ValidationRule = {
         // is read against the product of the OTHER ends' instances, so a connection of n ends is checked end by end.
         const others = ends.filter((_, j) => j !== i).map((x) => x?.rel);
         const p = rangeIn(rel);
-        const e = end ? (written(crossMultOf(end)) ?? statedRange(end)) : undefined;
+        const crossOfEnd = end ? written(crossMultOf(end)) : undefined;
+        const e = crossOfEnd ?? (end ? statedRange(end) : undefined);
+        const one = p === undefined && implicitlyOne(model, rel); // a part that writes no multiplicity is one (§7.6.3)
         if (c && p && c.lo <= c.hi && (c.hi > p.hi || c.lo > p.hi)) {
           mk(
             `Connection ${qualifiedLabel(model, el)}: the ${label} is written ${show(c)} but ${qualifiedLabel(model, rel)} has ${show(p)}: an end cannot connect more instances than the part has (§7.13.2).`,
           );
-        } else if (c && e && c.hi > e.hi) {
+        } else if (c && one && c.lo <= c.hi && c.lo > 1) {
+          mk(
+            `Connection ${qualifiedLabel(model, el)}: the ${label} is written ${show(c)} but ${qualifiedLabel(model, rel)} is one part (§7.6.3): an end cannot connect more instances than the part has (§7.13.2).`,
+          );
+        } else if (c && e && (c.hi > e.hi || (crossOfEnd !== undefined && c.lo < crossOfEnd.lo))) {
           mk(
             `Connection ${qualifiedLabel(model, el)}: the ${label} is written ${show(c)} but the definition end ${end!.declaredName ?? ''} allows ${show(e)}: a usage may only narrow the cross multiplicity it inherits (§7.13.2).`,
           );

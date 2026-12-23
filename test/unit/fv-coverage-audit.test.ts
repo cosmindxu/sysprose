@@ -823,12 +823,12 @@ describe('refine over a part the system may do without (§7.6.3)', () => {
 });
 
 describe('well-formedness rules against findings worked out from the declarations (scripts/gen-rules-oracle.py)', () => {
-  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds', 'rules-oracle-links'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
+  it.each(['rules-oracle', 'rules-oracle-ports', 'rules-oracle-features', 'rules-oracle-kinds', 'rules-oracle-links', 'rules-oracle-basics'])('each rule of %s finds what it should, where it should, and nothing else', async (set) => {
     const { rules, cases } = JSON.parse(readFileSync(`test/fixtures/verification/${set}.json`, 'utf8')) as { rules: string[]; cases: { text: string; want: string[] }[] };
     const met = new Set<string>();
     for (const c of cases) {
       const model = (await loadModelText(c.text)).model!;
-      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info' || r === 'trigger-not-declared').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z)::.*/, '$1')));
+      const found = rules.flatMap((r) => RULES_BY_ID.get(r)!.run(model).filter((d) => d.severity !== 'info' || r === 'trigger-not-declared' || r === 'modifier-not-read').map((d) => `${r} ${model.qualifiedName(d.elementId!)}`.replace(/^(disjoint-sum-exceeds G::Z|specialization-cycle G)::.*/, '$1')));
       expect([...new Set(found)].sort(), c.text).toEqual(c.want);
       for (const w of c.want) met.add(w.split(' ')[0]!);
     }
