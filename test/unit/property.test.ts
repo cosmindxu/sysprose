@@ -26,6 +26,7 @@ import {
   propertyDraft,
 } from '../../src/api/property';
 import { promptsFor } from '../../src/api/analytics';
+import { verifyModel } from '../../src/api/verification';
 import { contractsOf } from '../../src/semantics/contracts';
 import { classesOf } from '../../src/semantics/smt/classes';
 import {
@@ -139,6 +140,21 @@ describe('propertyDraft — the encodable skeleton, the dictionary and the guida
         report.refusedAt,
         `the drafted example \`${example}\` is refused at gate ${report.refusedAt}: ${report.detail}`,
       ).toBeNull();
+    }
+  }, 60_000);
+
+  it('an example pasted as it is fails, in either direction, and the quantity the text names comes first', async () => {
+    for (const v of ['28.0', '-3.0', '0.0', '4500000000.0']) {
+      const text = (clause: string) => `package P { part def D { attribute aa : ScalarValues::Real = 1.0; attribute mass : ScalarValues::Real = ${v}; } requirement r { doc /* The mass shall be no more than 25. */ subject d : D; ${clause} } }`;
+      const model = (await loadModelText(text(''))).model!;
+      const { examples, skeleton } = propertyDraft(model, idOf(model, 'r'));
+      expect(examples.slice(0, 2).map((e) => e.split(' ').slice(0, 2).join(' '))).toEqual(['d.mass <=', 'd.mass >=']);
+      expect(skeleton).toContain('d.mass <op> <bound>'); // the direction is the author's to take from the text
+      for (const example of examples) {
+        const m = (await loadModelText(text(`require constraint { ${example} }`))).model!;
+        const run = await verifyModel(m, { engine: 'literal' });
+        expect([example, run.exitCode, run.results.map((x) => x.claim)]).toEqual([example, 1, ['refuted']]);
+      }
     }
   }, 60_000);
 
@@ -621,8 +637,8 @@ describe('propertyDraft — what it points the author at', () => {
     // The requirement's own `require { uav.mtow <= 25.0 [kg] }` names `uav.mtow`,
     // so that is the quantity the skeleton points at. Taking whatever sorted
     // first handed a mass requirement `uav.cruisePower >= <bound> [W]`.
-    expect(response.text).toBe('uav.mtow >= <bound> [kg]');
-    expect(draft.skeleton).toContain('// response: uav.mtow >= <bound> [kg]');
+    expect(response.text).toBe('uav.mtow <op> <bound> [kg]');
+    expect(draft.skeleton).toContain('// response: uav.mtow <op> <bound> [kg]');
   }, 60_000);
 
   it('generates example clauses for a model whose features carry no units', async () => {

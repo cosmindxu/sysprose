@@ -1828,7 +1828,7 @@ function reportPropertyDraft(model: Model, name: string, args: ParsedArgs): Repo
         ]),
     ...(r.examples.length > 0
       ? [
-          '  example clauses — shapes to edit, not bounds to keep',
+          '  example clauses — the design fails each as written: take the direction and the bound from the text',
           ...r.examples.map((e) => `    ${e}`),
         ]
       : []),
