@@ -149,6 +149,8 @@ export interface JudgedObligation {
   claim: string;
   /** Did it count as discharged UNDER THE ENGINE THAT WAS ASKED FOR? */
   discharged: boolean;
+  /** Proved because the clause is true of every model, so it passes nothing. Absent on a row read back from a record. */
+  tautology?: boolean;
   /** The `verification/*` code, for any row that is not decided. */
   code: string | null;
   /** The sentence the row printed. */
@@ -604,14 +606,14 @@ export function verifiedRequirementsOf(
 function facetOf(rows: readonly JudgedObligation[]): 'pass' | 'fail' | 'inconclusive' {
   if (rows.length === 0) return 'inconclusive';
   if (rows.some((r) => r.claim === 'refuted')) return 'fail';
-  return rows.every((r) => r.claim === 'proved') ? 'pass' : 'inconclusive';
+  return rows.every((r) => r.claim === 'proved' && r.tautology !== true) ? 'pass' : 'inconclusive';
 }
 
 /** The `PassIf` rule, over the engine that was asked for. */
 function verdictOfRows(rows: readonly JudgedObligation[], toolAbsent: boolean): VerdictKind {
   if (toolAbsent) return 'error';
   if (rows.some((r) => r.claim === 'refuted')) return 'fail';
-  if (rows.some((r) => r.claim === 'vacuous')) return 'inconclusive';
+  if (rows.some((r) => r.claim === 'vacuous' || r.tautology === true)) return 'inconclusive';
   return rows.every((r) => r.discharged) ? 'pass' : 'inconclusive';
 }
 
@@ -622,6 +624,7 @@ function judgedDetail(
   method: MethodReading,
 ): string {
   const n = rows.length;
+  const idle = rows.filter((r) => r.tautology === true).length;
   const head =
     verdict === 'pass'
       ? `pass: ${n} obligation(s) discharged by the engine that was asked for, none vacuous`
@@ -629,7 +632,8 @@ function judgedDetail(
         ? `fail: ${rows.filter((r) => r.claim === 'refuted').length} of ${n} obligation(s) refuted with every feature at its model value`
         : verdict === 'error'
           ? `error: the engine that was asked for did not run, so none of the ${n} obligation(s) was decided`
-          : `inconclusive: ${rows.filter((r) => !r.discharged).length} of ${n} obligation(s) undecided`;
+          : `inconclusive: ${rows.filter((r) => !r.discharged).length} of ${n} obligation(s) undecided` +
+            (idle > 0 ? `, ${idle} true of every model, which shows nothing about this one` : '');
   const rest =
     method.notPerformed.length > 0
       ? ` — judged on the analyze part only; ${method.notPerformed.join(', ')} not performed by this tool`

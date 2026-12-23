@@ -271,6 +271,7 @@ export {
 } from './verification-vocabulary';
 export {
   contractsOf,
+  requirementForms,
   contractOf,
   clauseHostOf,
   refusedClausesOf,

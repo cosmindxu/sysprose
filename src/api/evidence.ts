@@ -2546,7 +2546,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
                 `${slice.length} element(s) in this requirement’s slice must be re-read, and the ` +
                 'digest is over the whole model so this tool cannot say which of them moved. ' +
                 'Re-run `verify --record`.'
-              : `current — the model still hashes to ${graph}; claim \`${summary.claim}\`, ` +
+              : `current — recorded, not re-run; the model still hashes to ${graph}; claim \`${summary.claim}\`, ` +
                 `verdict \`${summary.verdict}\`, by ${toolLabel(summary.record.tool)}` +
                 `${summary.live.length > 1 ? ` (the weakest of ${summary.live.length} obligations)` : ''}.`,
           }),

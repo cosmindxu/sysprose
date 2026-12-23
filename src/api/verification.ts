@@ -64,9 +64,11 @@ import {
 } from '../semantics/statement-kind';
 import {
   obligationsOf,
+  taggedStatements,
   type Obligation,
   type ObligationOptions,
   type ObligationStatus,
+  type TaggedStatement,
 } from '../semantics/obligations';
 import {
   judgeLiterally,
@@ -956,7 +958,10 @@ export interface ObligationVerdict {
   claim: EvidenceClaim;
   /** The FACET: `pass` only for `proved`, `fail` only for `refuted`. */
   verdict: EvidenceVerdict;
-  /** Does this row count as discharged UNDER THE ENGINE THAT WAS ASKED FOR? */
+  /**
+   * Did the engine that was asked for discharge the relation? A {@link tautology} is one it did, and says nothing about
+   * the design: the run counts it in {@link VerifyReport.tautologies} and not in {@link VerifyReport.discharged}.
+   */
   discharged: boolean;
   /** The `verification/*` code, for any row that is not decided. */
   code: string | null;
@@ -992,7 +997,7 @@ export interface ObligationVerdict {
    * `check(¬G)` alone was unsat: the goal is true of every model.
    *
    * Still `proved` — it is — and FLAGGED, because `x == x` is not evidence
-   * about a design. False for every row that was not proved.
+   * about a design: a run with one is exit 2. False for every row that was not proved.
    */
   tautology: boolean;
   /**
@@ -1026,8 +1031,13 @@ export interface VerifyReport {
   /** True when the resolved engine could not run at all — every row is `tool-absent`. */
   toolAbsent: boolean;
   results: ObligationVerdict[];
-  /** Discharged non-vacuously by the engine that was asked for. */
+  /** Discharged non-vacuously by the engine that was asked for, {@link tautologies} left out. */
   discharged: number;
+  /**
+   * Rows proved because their clause is true of every model (`d.mass <= d.mass`). Neither discharged nor undecided: a run
+   * with one is exit 2, and `--allow-inconclusive` does not forgive it. The solver finds them; the literal engine does not.
+   */
+  tautologies: number;
   /** Refuted with every feature at its model value. Nothing else is exit 1. */
   violated: number;
   /** Everything undecided, including vacuous and tool-absent. */
@@ -1049,6 +1059,12 @@ export interface VerifyReport {
    * Present when there is one. Under `requireClauses` such a requirement is exit 2.
    */
   ownTextOnly?: { requirement: ContractRef; clausesFrom: ContractRef[] }[];
+  /**
+   * The statements tagged `#prose` or `#prompt` this run judged nothing of. Present when there is one. Under `caseId`, the
+   * ones that case verifies. They change no exit code; one that has a clause or a `satisfy` link is also a warning
+   * ({@link TAGGED_NOT_JUDGED_CODE}).
+   */
+  leftOut?: TaggedStatement[];
   /** Was the vacuity row raised to an error? It changes no exit code (§2). */
   strictVacuity: boolean;
   modelVersion: ModelVersion;
@@ -1176,6 +1192,12 @@ const STRICT_VACUITY_CODE = 'verification/vacuous-property';
  */
 export const INCONSISTENT_REQUIREMENTS_CODE = 'verification/inconsistent-requirements';
 
+/** A clause proved because it is true of every model: counted apart, and not a discharge. */
+export const TAUTOLOGY_CODE = 'verification/tautology';
+
+/** A statement tagged `#prose` or `#prompt` that has a clause or a `satisfy` link: the tag says it binds nothing, the rest says it does. */
+export const TAGGED_NOT_JUDGED_CODE = 'verification/tagged-statement-not-judged';
+
 /**
  * The codes this lane raises as WARNINGS: findings about the model that are not
  * refutations.
@@ -1189,6 +1211,8 @@ export const INCONSISTENT_REQUIREMENTS_CODE = 'verification/inconsistent-require
  * it did not decide.
  */
 export const VERIFICATION_WARNING_CODES: ReadonlySet<string> = new Set<string>([
+  TAGGED_NOT_JUDGED_CODE,
+  TAUTOLOGY_CODE,
   // Only the behaviour engine raises one today: an unreachable state, a dead
   // transition, a state nothing leaves, a set of configurations nothing leaves,
   // a choice the notation does not resolve, a guard nothing in the model
@@ -1272,6 +1296,8 @@ export const VERIFICATION_CODES: ReadonlySet<string> = new Set<string>([
     .map((v) => v.code)
     .filter((c): c is string => c !== null),
   STRICT_VACUITY_CODE,
+  TAGGED_NOT_JUDGED_CODE,
+  TAUTOLOGY_CODE,
   INCONSISTENT_REQUIREMENTS_CODE,
   'verification/tool-absent',
   'verification/design-admitted',
@@ -1504,7 +1530,8 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
           return judged.filter((r) => kept.has(r.clause.id));
         })();
 
-  const discharged = results.filter((r) => r.discharged).length;
+  const tautologies = results.filter((r) => r.tautology).length;
+  const discharged = results.filter((r) => r.discharged && !r.tautology).length;
   const ownTextOnly =
     opts.caseId !== undefined
       ? []
@@ -1513,10 +1540,14 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
           .filter((c) => opts.scopeId === undefined || c.id === opts.scopeId || model.ancestors(c.id).some((a) => a.id === opts.scopeId))
           .filter((c) => requirementStatement(model, c.id).trim() !== '')
           .map((c) => ({ requirement: { id: c.id, qualifiedName: c.qualifiedName, eClass: c.eClass }, clausesFrom: c.clausesInheritedFrom }));
+  const verifiedByCase = new Set(cases.cases.flatMap((c) => c.verifies.map((v) => v.requirement.id)));
+  const leftOut = taggedStatements(model, opts.scopeId).filter(
+    (t) => opts.caseId === undefined || verifiedByCase.has(t.statement.id),
+  );
   const violated = results.filter((r) => r.claim === 'refuted').length;
   const designAdmitted = results.filter((r) => r.claim === 'design-admitted').length;
   const vacuous = results.filter((r) => r.claim === 'vacuous').length;
-  const inconclusive = results.length - discharged - violated;
+  const inconclusive = results.length - discharged - violated - tautologies;
   const forgiven = results.filter((r) => r.forgiven).length;
   // One pass over the judged rows writes every record's proof scope: the
   // rows' digests are computed once for all of them, and dropped after.
@@ -1528,6 +1559,7 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     toolAbsent,
     results,
     discharged,
+    tautologies,
     violated,
     inconclusive,
     designAdmitted,
@@ -1535,6 +1567,7 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     vacuous,
     exitCode: worseOf(worseOf(exitCodeOf(results, toolAbsent), cases.exitCode), opts.requireClauses === true && ownTextOnly.length > 0 ? 2 : 0),
     ...(ownTextOnly.length > 0 ? { ownTextOnly } : {}),
+    ...(leftOut.length > 0 ? { leftOut } : {}),
     allowInconclusive,
     free,
     timeoutMs: engine === 'smt' && !toolAbsent ? timeoutMs : null,
@@ -1606,9 +1639,43 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     cases,
     diagnostics: numbered([
       ...results.filter((r) => r.code !== null).map(verdictFinding),
+      ...results.filter((r) => r.tautology).map(tautologyFinding),
       ...cases.cases.flatMap(caseFindings),
+      ...leftOut.flatMap(leftOutFinding),
     ]),
   };
+}
+
+/** A row proved of every model, as a warning: its own `code` stays null, because the relation was decided. */
+function tautologyFinding(r: ObligationVerdict): Finding {
+  return {
+    severity: 'warning',
+    message: `${r.requirement?.qualifiedName ?? r.clause.qualifiedName}: \`${r.expression}\` is true of every model, so it discharges nothing about this one`,
+    elementId: r.clause.id,
+    elementName: r.clause.qualifiedName,
+    code: TAUTOLOGY_CODE,
+    hint: 'State a bound the design has to meet: compare the feature with a value or with another feature, and not with itself. The run is exit 2 with and without `--allow-inconclusive`.',
+  };
+}
+
+/** A tagged statement nothing was judged of, as a warning, when something about it is formal. Text alone is not a finding. */
+function leftOutFinding(t: TaggedStatement): Finding[] {
+  const { statement: s, clauses, satisfiedBy } = t;
+  if (clauses.length === 0 && satisfiedBy.length === 0) return [];
+  const has = [
+    ...(clauses.length > 0 ? [`has ${clauses.length} clause(s)`] : []),
+    ...(satisfiedBy.length > 0 ? [`is satisfied by ${satisfiedBy.map((x) => x.qualifiedName).join(', ')} in the model`] : []),
+  ];
+  return [
+    {
+      severity: 'warning',
+      message: `${s.qualifiedName} is tagged \`#${t.kind}\`, so nothing of it was judged, but it ${has.join(' and ')}`,
+      elementId: s.id,
+      elementName: s.qualifiedName,
+      code: TAGGED_NOT_JUDGED_CODE,
+      hint: `Remove the \`#${t.kind}\` tag if the statement is a requirement, and it is judged. If it is an explanation, remove its clause and its \`satisfy\` link.`,
+    },
+  ];
 }
 
 /**
@@ -1952,6 +2019,8 @@ function exitCodeOf(results: readonly ObligationVerdict[], toolAbsent: boolean):
   if (results.some((r) => r.claim === 'refuted')) return 1;
   if (results.some((r) => r.claim === 'design-admitted')) return 2;
   if (results.some((r) => !r.discharged && !r.forgiven)) return 2;
+  // A clause true of every model was proved and shows nothing about this one, so it is not a discharge.
+  if (results.some((r) => r.tautology)) return 2;
   return 0;
 }
 

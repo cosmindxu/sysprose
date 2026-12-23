@@ -2387,16 +2387,19 @@ Wrong or misleading today, most important first:
       was handed to an agent as what the requirement says.
 - [x] **`property-draft` proposed the wrong direction and the design's own value** (*ran*): `d.mass >= 28.0 [kg]` for "no more
       than 25 kg", which was proved. Both directions are given now, each with a bound the design fails.
-- [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,
-      beside one that passes, gives exit 0. `verify` lists and counts what it left out, and a tagged statement with a `require`
-      clause or a `satisfy` link is warned of.
-- [ ] **A clause true of every model counts as discharged** (*ran*). `d.mass <= d.mass` prints TAUTOLOGY and exits 0. It is
-      counted apart, and is not a discharge.
-- [ ] **`requirements` says "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. Say
-      "have a satisfy link", and show beside it how many are text only, have a clause, and were decided.
-- [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
+- [x] **A requirement tagged `#prose` or `#prompt` left `verify` without a word** (*ran*). A refuted requirement so tagged,
+      beside one that passes, gave exit 0 and nothing said. `verify` lists and counts what it left out now, and a tagged
+      statement with a clause or a `satisfy` link is a warning (`verification/tagged-statement-not-judged`). The exit code is
+      still 0.
+- [x] **A clause true of every model counted as discharged** (*ran*). `d.mass <= d.mass` printed TAUTOLOGY and exited 0. The
+      run counts it apart now, not as a discharge, warns of it (`verification/tautology`), and is exit 2 with and without
+      `--allow-inconclusive`. `--engine literal` does not find one, and its record still attaches as `pass`.
+- [x] **`requirements` said "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. It
+      says "have a satisfy link" now, with how many are text only and how many have a clause, and that none is decided by it: the
+      report runs no check. The Requirement coverage check in the app says the same.
+- [x] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
       `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
-      "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.
+      "recorded, not re-run" now, and the guide says a pipeline trusts only its own `verify`.
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.

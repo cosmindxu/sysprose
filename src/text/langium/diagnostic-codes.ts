@@ -1305,6 +1305,21 @@ const CODES = [
     hint: '`pass` is written for one claim only, and a point evaluation is not a proof. Run `evidence-attach --from` again with the same records: it rewrites the facet from the claim even when every record is already present, which puts the file back where this tool would have left it. `evidence-detach` is the other repair, and takes the record off with the facet. `evidence-attach` cannot produce this state \u2014 every verdict it writes is derived from the claim, and a record file that says otherwise is refused \u2014 so a file in it was written by hand or by something that did not go through this tool.',
   },
 
+  {
+    code: 'verification/tautology',
+    source: 'verification',
+    severity: 'warning',
+    when: 'A clause is true of every model (`d.mass <= d.mass`), shown under z3 with no axiom of the model asserted. The row is `proved` and its own `code` is null; the run counts it apart from `discharged` and is exit 2, because nothing about this design was shown. `--engine literal` reads the clause at one point and does not find these.',
+    hint: 'State a bound the design has to meet: compare the feature with a value or with another feature, and not with itself. `--allow-inconclusive` does not lower this one.',
+  },
+  {
+    code: 'verification/tagged-statement-not-judged',
+    source: 'verification',
+    severity: 'warning',
+    when: '`verify` left out a statement tagged `#prose` or `#prompt` that has a clause, or that a `satisfy` link names. The tag says the statement binds nothing, so its clause raised no obligation and no engine read it. The run lists every tagged statement it left out; one of text alone is listed and is not a warning.',
+    hint: 'Remove the tag if the statement is a requirement: its clauses are then judged. If it is an explanation, remove the clause and the `satisfy` link. The warning changes no exit code, so a run that is exit 0 beside it says nothing about the statement.',
+  },
+
   // The three the VERIFICATION CASE layer raises. They are about the case
   // rather than about one obligation, and the first of them is the honesty rule
   // this whole lane's §2 exit table names: a verdict is never claimed for a

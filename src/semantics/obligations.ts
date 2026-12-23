@@ -66,7 +66,7 @@
  * arguments.
  */
 
-import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isRequirement, isUsage } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
   cacheReadings,
@@ -129,7 +129,7 @@ import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './in
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
-import { isNonNormativeStatement } from './statement-kind';
+import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
 import { type DerivationMemo } from './units-eval';
 
 /** Which side of a proof a relation stands on. */
@@ -604,6 +604,64 @@ function underNonNormativeStatement(model: Model, el: ElementRecord): boolean {
     cur = owner.ownerId;
   }
   return false;
+}
+
+/** A statement tagged `#prose` or `#prompt` that {@link obligationsOf} leaves out, with what is formal about it. */
+export interface TaggedStatement {
+  statement: ContractRef;
+  kind: 'prose' | 'prompt';
+  /** The clauses under this tag, the nearest one to each: written, and read by no engine. */
+  clauses: ContractRef[];
+  /** What the model says satisfies the statement. */
+  satisfiedBy: ContractRef[];
+}
+
+const SATISFY_LINKS = new Set(['Satisfy', 'SatisfyRequirementUsage']);
+
+/**
+ * The tagged statements a run over the obligations says nothing about: every requirement tagged `#prose` or `#prompt`,
+ * and anything else so tagged that has a clause under it (a constraint, or a package of requirements). A tagged part
+ * with no clause leaves nothing out and is not listed.
+ */
+export function taggedStatements(model: Model, scopeId?: ElementId): TaggedStatement[] {
+  const inScope = scopeFilter(model, scopeId);
+  const clausesUnder = new Map<ElementId, ContractRef[]>();
+  for (const el of model.all()) {
+    if (!RELATION_KINDS.has(el.eClass) || !isUserModelElement(model, el)) continue;
+    const { expression, requirementRole } = el.attrs;
+    const written = typeof expression === 'string' && expression.trim() !== '';
+    if (!written && requirementRole !== 'require' && requirementRole !== 'assume') continue;
+    for (let cur: ElementRecord | undefined = el; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+      if (!isNonNormativeStatement(model, cur.id)) continue;
+      const list = clausesUnder.get(cur.id);
+      if (list) list.push(ref(model, el));
+      else clausesUnder.set(cur.id, [ref(model, el)]);
+      break;
+    }
+  }
+  const out: TaggedStatement[] = [];
+  for (const el of model.all()) {
+    if (!isUserModelElement(model, el) || !inScope(el)) continue;
+    // The WRITTEN tag: a `doc` reads as prose with no tag on it, and leaves nothing out.
+    const kind = writtenStatementKind(model, el.id);
+    if (kind !== 'prose' && kind !== 'prompt') continue;
+    const clauses = clausesUnder.get(el.id) ?? [];
+    if (!isRequirement(el.eClass) && clauses.length === 0) continue;
+    const satisfiers = new Set<ElementId>();
+    for (const link of model.edgesTo(el.id)) {
+      if (SATISFY_LINKS.has(link.eClass)) for (const id of link.source ?? []) satisfiers.add(id);
+    }
+    out.push({
+      statement: ref(model, el),
+      kind,
+      clauses,
+      satisfiedBy: [...satisfiers].flatMap((id) => {
+        const by = model.get(id);
+        return by ? [ref(model, by)] : [];
+      }),
+    });
+  }
+  return out;
 }
 
 /** The requirement or case a clause belongs to, walking out through an objective. */

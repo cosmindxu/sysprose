@@ -1027,9 +1027,10 @@ Three real answers on the shipped example:
 
 ```console
 $ npm run sysprose -- requirements examples/uav-isr.sysml
-examples/uav-isr.sysml: 2 of 2 requirement(s) satisfied (100%)
-  [x] 1  EnduranceRequirement — satisfied by uav
-  [x] 2  MassRequirement — satisfied by uav
+examples/uav-isr.sysml: 2 of 2 requirement(s) have a satisfy link (100%)
+  0 text only, 2 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  EnduranceRequirement — satisfy link from uav
+  [x] 2  MassRequirement — satisfy link from uav
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted
 
 $ npm run sysprose -- connectivity examples/uav-isr.sysml
@@ -2877,6 +2878,13 @@ $ echo $?
   discharged for free: `verification/vacuous`, exit 2, never a pass.
 - **Is the goal true of *every* model?** `panel.area == panel.area` is honestly
   proved and honestly useless, so it is proved **and flagged as a tautology**.
+  The run counts it apart (`1 true of every model`), not as discharged, warns of
+  it (`verification/tautology`), and is never exit 0: exit 2, or 1 if something
+  else is refuted. `--allow-inconclusive` does not forgive it, and a verification
+  case that stands on one is inconclusive. Two limits: `--engine literal` reads
+  the clause at one point, does not find these, and counts it as holding there;
+  and `evidence-attach` writes the claim, so a tautology's record still writes
+  `verdict = "pass"`.
 
 **A counterexample is re-checked before you see it.** Every witness the solver
 returns is substituted back through this tool's own evaluator — over the exact
@@ -3026,6 +3034,12 @@ time budget can decide a sentence. Without `--allow-inconclusive` such a require
 **A text over an inherited clause.** `requirement def Tight :> Base { doc /* no more than 15 kg */ }` inherits Base's
 `d.mass <= 30.0 [kg]`. The clause is judged on Base's row; every run names `Tight` as *not judged*, because nothing checks
 that the clause says what its text says. `--require-clauses` makes such a run exit 2.
+
+**A statement tagged `#prose` or `#prompt`.** The tag says it binds nothing, so `verify` judges nothing of it. Every run
+counts and names what it left out for that reason: each tagged requirement, and anything else so tagged that has a clause
+under it. One that has a clause or a `satisfy` link is also a warning, `verification/tagged-statement-not-judged`, because
+the tag and the rest of the statement disagree. The exit code does not change: exit 0 speaks of the obligations judged, and
+not of the statements listed as left out.
 
 **A vacuous requirement is reported as undecided, and that is a deliberate
 disagreement with the specification.** Part 1 §9.2.14.2.8 gives a requirement
@@ -3732,6 +3746,13 @@ they still hold, and `evidence-detach` takes them back off. All three report;
 none of them judges. The judging was done once, by `verify`, and a verdict is not
 re-decided by being written down.
 
+**A record is recorded, not re-run, and is believed as written.** `current` says
+that the record names this model's digest. It does not say that the claim is
+true: a record whose `refuted` was edited to `proved` (its `verdict` with it)
+attaches, and reads `current`. Nothing here detects that, by design. So a
+pipeline trusts only its own run of `verify` over the file, and its exit code,
+and never an attached record or a `verdict` facet.
+
 ```console
 $ npm run sysprose -- verify examples/uav-isr.sysml --engine literal --record evidence.json
   …
@@ -3850,7 +3871,7 @@ carrier is written, so a refused run leaves your model exactly as it found it.
 ```console
 $ npm run sysprose -- evidence-status examples/uav-isr.sysml
 examples/uav-isr.sysml: 2 stale, 0 current, 0 unrecorded — model sha256:196f8a85…
-  a record is shown with the claim it was made under — `holds-at-values` is never shown as `proved`
+  recorded, not re-run: a record is shown with the claim it was made under, as written in the file — `holds-at-values` is never shown as `proved`
   UAVSurveillanceSystem::MassRequirement  stale
       stale — recorded at sha256:4b48f0ed…, the model is now sha256:196f8a85…; 3 element(s)
       in this requirement's slice must be re-read, and the digest is over the whole model so
@@ -5996,8 +6017,9 @@ and what the report makes of it:
 
 ```console
 $ npm run sysprose -- requirements brakes.sysml
-brakes.sysml: 1 of 1 requirement(s) satisfied (100%)
-  [x] 1  stoppingDistance (R1) — satisfied by vehicle
+brakes.sysml: 1 of 1 requirement(s) have a satisfy link (100%)
+  1 text only, 0 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  stoppingDistance (R1) — satisfy link from vehicle
   [-] 2  whyFortyMetres (N1) — prose: an explanation for the reader, not counted
   [-] 3  beforeChangingTheFigure (P1) — prompt: guidance for an agent, not counted
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted

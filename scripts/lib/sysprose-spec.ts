@@ -120,7 +120,7 @@ export const WRITE_EXIT_CODES = `Exit codes: 0 written · 2 usage/IO error, or a
  * in `test/unit/cli-reference.test.ts` asserts that every `exitContract:
  * 'verify'` command quotes this string and that no `'report'` command does.
  */
-export const VERIFY_EXIT_CODES = `Exit codes: 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it`;
+export const VERIFY_EXIT_CODES = `Exit codes: 0 every obligation discharged non-vacuously by the engine that was asked for — or every requirement set shown satisfiable — and there was at least one of them to decide · 1 at least one obligation refuted with every feature at its model value, or one requirement set nothing can satisfy · 2 usage/IO error, a degraded model, a model that states nothing to decide at all, or ANY inconclusive — a timeout, an unsupported construct, a relation not evaluable at the model's values, a vacuous obligation, a clause true of every model, an absent solver, or a refutation obtained under --free, which is a design the model admits rather than a violation of it`;
 
 /**
  * `refine`'s exit-code contract — a FOURTH one, because three of the sentences

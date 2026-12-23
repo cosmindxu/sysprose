@@ -585,7 +585,8 @@ released by `--free` confined on BOTH sides (otherwise
 `verification/free-variable-unbounded`, which is blocking and never a
 refutation). A goal that is unsat when negated with no context at all is still
 `proved` and is FLAGGED as a tautology, because `x == x` is not evidence about a
-design. Every `sat` witness is substituted back through the tool's own
+design: the run does not count it as discharged, and is exit 2 (1 beside a
+refutation). Every `sat` witness is substituted back through the tool's own
 evaluator before it is printed, and with nothing freed it must also read as
 `violated` on the check; a witness that fails either gate is
 `inconclusive: witness not confirmed`, never a violation. A counterexample found
