@@ -2325,7 +2325,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       let a use lower the minimum its definition sets. `individual-conformance` stopped at a type's own generals, and
       warned of `individual x : I;`; ends past the second, and paths from a definition, went unread. `connection c : L;` was an
       error though its ends are inherited (§7.13.2), `[n]` went unremarked. `function-port-allocation`
-      found nothing where two functions share a definition. Sixty-seven rules are checked by `scripts/gen-rules-oracle.py`.
+      found nothing where two functions share a definition. Sixty-six rules are checked by `scripts/gen-rules-oracle.py`.
 - [x] **Four rules with a gap:** a value list on a feature that writes no multiplicity; a literal of another enumeration that
       shares a name; a guard that is arithmetic or reads a feature that is no Boolean; two generals that each redefine one feature.
 - [x] **`binding w : B bind a = b;` and `succession s : S first a then b;`** were refused, the name read as an end.
@@ -2336,6 +2336,11 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       typed by no type (OMG `3a-Function-based Behavior-1.sysml`).
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
+- [x] **Every construct of the four areas is decided, said or refused** (`scripts/construct-audit.ts`, held by
+      `test/unit/construct-audit.test.ts`): 125 minimal pairs, the model with a construct and without it, compared over the
+      load, the walk, the variability, interface and connection reports, the runs and the verdicts. 27 were silent on
+      2026-12-23, nine of them wrongly: two disjoint generals, `::>` above a multiplicity, an end's inherited minimum, the
+      numbers of joined port features, `:=`, `constant`, `ordered`, `abstract` and `ref` usages, a state's multiplicity.
 - [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-23).
       Every other statement the parser stops at is refused by name with a reason, the ones behind a first error too: 176
       refusals, none without (`scripts/omg-refusals.ts`). In the four areas those are `do send s to p`, `all x`,

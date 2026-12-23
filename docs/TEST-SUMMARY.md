@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 197
-- **Tests:** 6744 total — 6744 passed, 0 failed, 0 skipped
+- **Files:** 198
+- **Tests:** 6748 total — 6748 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -67,6 +67,7 @@
 | test/unit/cli-reference.test.ts | 31 | 0 | 0 |
 | test/unit/collab.binding.test.ts | 36 | 0 | 0 |
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
+| test/unit/construct-audit.test.ts | 4 | 0 | 0 |
 | test/unit/contracts-table.test.ts | 10 | 0 | 0 |
 | test/unit/core.model.test.ts | 33 | 0 | 0 |
 | test/unit/diagnostic-codes.test.ts | 21 | 0 | 0 |

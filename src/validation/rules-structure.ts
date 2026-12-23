@@ -42,7 +42,7 @@ import { isRelationship, statementSubject } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
-import { definitionEndsOf, endPairs, portConjugated } from '../semantics/port-conformance';
+import { definitionEndsOf, directedFeaturesOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
@@ -240,7 +240,9 @@ export const multiplicityConformance: ValidationRule = {
     }
     for (const rel of model.all()) {
       if (rel.attrs.isLibrary === true) continue;
-      if (rel.eClass !== 'Subsetting' && rel.eClass !== 'Redefinition') continue;
+      // `part y [3] ::> a` is a subsetting too (§7.6.5); an end's is judged as the connection's (`connector-end-multiplicity`).
+      const refSub = rel.eClass === 'ReferenceSubsetting' && model.get(rel.source?.[0] ?? '')?.attrs.isEnd !== true;
+      if (rel.eClass !== 'Subsetting' && rel.eClass !== 'Redefinition' && !refSub) continue;
       const subId = rel.source?.[0];
       const superId = rel.target?.[0];
       if (!subId || !superId) continue;
@@ -253,7 +255,7 @@ export const multiplicityConformance: ValidationRule = {
       const b = held.range;
       const said = `${show(b)}${held.implicit ? ', which it has by default (§7.6.3),' : ''}`;
       if (a.lo > a.hi || b.lo > b.hi) continue;
-      if (rel.eClass === 'Subsetting') {
+      if (rel.eClass !== 'Redefinition') {
         if (a.hi > b.hi) {
           mk(`${featureLabel(model, sub)} ${show(a)} subsets ${qualifiedLabel(model, sup)} ${said}, but its upper bound is above the subsetted feature's: a subset of the values cannot have more of them (§7.6.1).`, sub.id);
         }
@@ -455,7 +457,7 @@ const CLIQUE_NODE_BUDGET = 500_000;
  */
 export const disjointSumExceeds: ValidationRule = {
   id: 'disjoint-sum-exceeds',
-  description: 'Features declared disjoint that subset one feature have lower bounds adding up above its upper bound.',
+  description: 'Features declared disjoint that subset one feature have lower bounds adding up above its upper bound, or something is of two disjoint types.',
   severity: 'warning',
   run(model) {
     let n = 0;
@@ -473,6 +475,16 @@ export const disjointSumExceeds: ValidationRule = {
       }
     }
     if (disjoint.size === 0) return out;
+    // `part def D :> S, T;` or `part d : S, T;` with `disjoint S from T;`: the two types share no instance (KerML §7.3.2.5).
+    for (const el of model.all()) {
+      if (!isUserElement(el) || isRelationship(el.eClass) || el.attrs.implicit === true) continue;
+      const general = [...new Set([...generalizationsOf(model, el.id).map((g) => g.id), ...allDeclaredTypes(model, el.id)])].filter((g) => disjoint.has(g) && isKindOf(model.get(g)?.eClass ?? '', 'Definition'));
+      const pair = general.flatMap((a) => general.filter((b) => a < b && disjoint.get(a)!.has(b)).map((b) => [a, b] as const))[0];
+      // Said once, where the two meet: not again on everything under it.
+      if (!pair || generalizationsOf(model, el.id).some((g) => { const up = generalizationsOf(model, g.id).map((x) => x.id); return pair.every((p) => p === g.id || up.includes(p)); })) continue;
+      const nm = (id: ElementId): string => model.get(id)?.declaredName ?? id;
+      out.push({ id: `disjoint-sum-exceeds#${n++}`, ruleId: 'disjoint-sum-exceeds', severity: 'warning', message: `${qualifiedLabel(model, el)} is both ${nm(pair[0])} and ${nm(pair[1])}, which are declared disjoint: nothing can be (KerML disjoining).`, elementId: el.id });
+    }
     const rangeMemo: EffectiveRangeMemo = new Map();
     const subsetters = new Map<ElementId, ElementId[]>();
     for (const rel of model.all()) {
@@ -1359,7 +1371,9 @@ export const connectorEndMultiplicity: ValidationRule = {
         let lo = 1;
         let hi = 1;
         let many = false;
-        const own = rangeOf(model, rel);
+        // A port or part that writes no multiplicity is one of its whole (§7.6.3), here as on an end named without a path.
+        const plainOne = generalizationsOf(model, rel.id).find((g) => !g.eClass.endsWith('Definition'));
+        const own = rangeOf(model, rel) ?? (plainOne !== undefined && implicitlyOne(model, plainOne) ? { lo: 1, hi: 1 } : undefined);
         if (!own || !Number.isFinite(own.hi)) return undefined;
         lo *= own.lo;
         hi *= own.hi;
@@ -1443,6 +1457,11 @@ export const connectorEndMultiplicity: ValidationRule = {
         } else if (c && e && (c.hi > e.hi || (crossOfEnd !== undefined && c.lo < crossOfEnd.lo))) {
           mk(
             `Connection ${qualifiedLabel(model, el)}: the ${label} is written ${show(c)} but the definition end ${end!.declaredName ?? ''} allows ${show(e)}: a usage may only narrow the cross multiplicity it inherits (§7.13.2).`,
+          );
+        } else if (!c && crossOfEnd && crossOfEnd.lo > (p?.hi ?? (one ? 1 : Infinity))) {
+          // The usage inherits the definition end's cross multiplicity: each thing at the other end needs that many here.
+          mk(
+            `Connection ${qualifiedLabel(model, el)}: the ${label} has at most ${p?.hi ?? 1} instance${(p?.hi ?? 1) === 1 ? '' : 's'}, but the definition end ${end!.declaredName ?? ''} asks for at least ${crossOfEnd.lo} for each at the other end (§7.13.2).`,
           );
         } else if (!c && e && p && others.length > 0 && others.every((x) => x !== undefined)) {
           // A part usage that states no multiplicity and specialises nothing has the default 1 (§7.6.3).
@@ -1879,6 +1898,7 @@ const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
   ['isPortion', 'portion', 'a portion of an occurrence (§7.9.2)'],
   ['isDerived', 'derived', 'a feature whose values are computed from others (§7.6.1)'],
   ['isVar', 'var', 'a variable feature (KerML §7.3.4)'],
+  ['isConstant', 'constant', 'a feature whose value does not change over time (§7.6.3)'],
   ['isEvent', 'event', 'an event occurrence (§7.9.4)'],
   ['isMember', 'member', 'a member that is not a feature of its owner (§7.5)'],
   ['isSufficient', 'all', 'a sufficient type, classifying every instance with its features (KerML §7.3.2)'],
@@ -1892,11 +1912,12 @@ const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
  */
 export const modifierNotRead: ValidationRule = {
   id: 'modifier-not-read',
-  description: 'A usage carries a modifier (portion, derived, var, event, member, all) that no check reads.',
+  description: 'A usage carries a modifier (portion, derived, var, constant, event, member, all, abstract, ordered, …) that no check reads.',
   severity: 'info',
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
+    const directedPorts: ElementRecord[] = [];
     for (const el of model.all()) {
       if (!isUserElement(el) || isRelationship(el.eClass)) continue;
       const isDef = isKindOf(el.eClass, 'Definition');
@@ -1910,6 +1931,28 @@ export const modifierNotRead: ValidationRule = {
           elementId: el.id,
         });
       }
+      if (isDef) continue;
+      const say = (w: string, what: string, read: string): void => {
+        out.push({ id: `modifier-not-read#${n++}`, ruleId: 'modifier-not-read', severity: 'info', message: `${qualifiedLabel(model, el)} is written \`${w}\` (${what}); ${read}.`, elementId: el.id });
+      };
+      // An abstract usage: its values are values of features that subset it (§7.6.3). A variation is abstract already, and a
+      // connector may leave out its ends for it (`connector-endpoints`).
+      if (el.attrs.isAbstract === true && el.attrs.isVariation !== true) say('abstract', 'its values are those of features that subset it, §7.6.3', 'the checks read it as they read one that is not');
+      const words = Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [];
+      if (words.includes('ordered')) say('ordered', 'its values have an order, §7.6.3', 'no check or analysis reads the order');
+      if (words.includes('nonunique')) say('nonunique', 'a value may occur more than once, §7.6.3', 'it is checked against the feature it subsets and on an individual, and every count takes its values as distinct');
+      if (el.eClass === 'StateUsage') {
+        if (el.attrs.isRef === true) say('ref', 'a state performed elsewhere, §7.6.3', 'the walk performs it here, as one of its own');
+        const m = statedRange(el);
+        if (m && !(m.lo === 1 && m.hi === 1)) say(`[${String(el.attrs.multiplicity)}]`, 'how many performances it has, §7.6.3', 'the walk enters it whenever a transition leads to it, and counts none');
+      }
+      if (el.eClass === 'PortUsage' && typeof el.attrs.direction === 'string' && directedFeaturesOf(model, el.id).length > 0) directedPorts.push(el);
+    }
+    // Once a model: an exported one may write it on every port.
+    const p = directedPorts[0];
+    if (p !== undefined) {
+      const more = directedPorts.length > 1 ? ` (and ${directedPorts.length - 1} more port${directedPorts.length > 2 ? 's' : ''})` : '';
+      out.push({ id: `modifier-not-read#${n++}`, ruleId: 'modifier-not-read', severity: 'info', message: `${qualifiedLabel(model, p)}${more} is written \`${String(p.attrs.direction)}\` (a direction on the port itself, §7.12.1); its features have directions of their own, and the interface checks read those.`, elementId: p.id });
     }
     return out;
   },
@@ -1943,6 +1986,9 @@ export const settingNotRead: ValidationRule = {
     for (const el of model.all()) {
       if (!isUserElement(el)) continue;
       if (typeof el.attrs.actionTarget === 'string') say(el, `the \`to ${el.attrs.actionTarget}\` target`);
+      if (el.attrs.initialValue === true && el.attrs.value !== undefined && !el.eClass.endsWith('ActionUsage')) {
+        out.push({ id: `setting-not-read#${n++}`, ruleId: 'setting-not-read', severity: 'info', message: `${qualifiedLabel(model, el)}: its value is an initial one (\`:=\`, §7.13.4) and may change later; the checks of values take it as the value throughout, and a dwell named by it is refused.`, elementId: el.id });
+      }
       if (typeof el.attrs.sendTarget === 'string') say(el, `the \`to ${el.attrs.sendTarget}\` target`);
       if (typeof el.attrs.payloadNew === 'string') say(el, `what \`new ${statementSubject(el) ?? ''}(${el.attrs.payloadNew})\` gives the item sent`);
       if (Array.isArray(el.attrs.filters) && el.attrs.filters.length > 0) say(el, `the import filter \`[${el.attrs.filters.join('][')}]\` (names are resolved as if unfiltered)`);

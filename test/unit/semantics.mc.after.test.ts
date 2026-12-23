@@ -27,7 +27,8 @@ const TIMED = [
 
 async function load(text: string) {
   const r = await loadModelText(text, { fileName: 'after.sysml', library: 'none' });
-  expect(r.report.diagnostics).toEqual([]);
+  // `timeout := 5.0` is said to be an initial value; nothing else is said of these.
+  expect(r.report.diagnostics.filter((d) => d.code !== 'validation/setting-not-read')).toEqual([]);
   const model = r.model!;
   return { model, id: stateMachinesIn(model)[0].id };
 }

@@ -19,11 +19,11 @@ const EX = `package Spec {
 describe('exhibit A::B :> C;', () => {
   it('round-trips: the serialized text reads back with the same reference subsetting and subsetting', async () => {
     const a = await load(EX);
-    expect(a.report.diagnostics).toEqual([]);
+    expect(a.report.diagnostics.map((d: any) => [d.code, /written `(\w+)`/.exec(d.message)?.[1]])).toEqual([['validation/modifier-not-read', 'abstract']]); // the abstract exhibit, said
     const v = a.model.all().find((e: any) => a.model.qualifiedName(e.id) === 'Spec::vehicle');
     const text = serializeElement(a.model, v.id);
     const b = await load(`package Spec {\n state def VS parallel { state operating; state monitoring; }\n part def Vehicle { abstract exhibit state monitoringState; }\n${text}\n}`);
-    expect(b.report.diagnostics).toEqual([]);
+    expect(b.report.diagnostics.map((d: any) => d.code)).toEqual(['validation/modifier-not-read']);
     const ex = b.model.all().find((e: any) => e.eClass === 'ExhibitStateUsage' && !e.declaredName);
     expect(b.model.children(ex.id).map((c: any) => c.eClass + '>' + c.target.map((t: string) => b.model.qualifiedName(t)))).toEqual([
       'ReferenceSubsetting>Spec::VS::monitoring',

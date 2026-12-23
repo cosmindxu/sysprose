@@ -202,6 +202,19 @@ export const connectionCompatibility: ValidationRule = {
           const more = shown.length > 1 ? ` (${shown.length - 1} more unmatched feature${shown.length > 2 ? 's' : ''})` : '';
           out.push(mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id));
         }
+        // §7.12.1 matches features by definition and direction; how many each carries is no part of it, and is said.
+        if (shown.length === 0) {
+          const fb = directedFeaturesOf(model, ends[1]);
+          for (const f of directedFeaturesOf(model, ends[0])) {
+            const g = fb.find((x) => x.name === f.name);
+            const [ra, rb] = [f.el.attrs.multiplicity, g?.el.attrs.multiplicity];
+            if (g === undefined || g.el.id === f.el.id || (ra ?? '1') === (rb ?? '1')) continue;
+            out.push({
+              ...mk(`Connection "${name}" joins \`${f.name}\` [${String(ra ?? 1)}] of ${qualifiedLabel(model, a.el)} to \`${g.name}\` [${String(rb ?? 1)}] of ${qualifiedLabel(model, b.el)}: ports conform by definition and direction (§7.12.1), and the numbers are not compared.`, el.id),
+              severity: 'info',
+            });
+          }
+        }
       } else if (a.defs.length > 0 && b.defs.length > 0) {
         const shared = a.defs.some((x) => b.defs.some((y) => y.id === x.id));
         if (!shared) {

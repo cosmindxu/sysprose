@@ -107,7 +107,7 @@ describe('exhibit forms', () => {
   });
   it('reads `abstract exhibit state x;` as one abstract exhibit, with no stray reference usage', async () => {
     const { model, report } = await load('package P { part def A { abstract exhibit state x; } }');
-    expect(report.diagnostics).toEqual([]);
+    expect(report.diagnostics.map((d: any) => [d.code, /written `(\w+)`/.exec(d.message)?.[1]])).toEqual([['validation/modifier-not-read', 'abstract']]); // the abstract exhibit, said
     const x = find(model, 'P::A::x');
     expect(x.attrs.actionKind).toBe('exhibit');
     expect(x.attrs.isAbstract).toBe(true);
