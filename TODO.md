@@ -2334,7 +2334,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Notations of the same OMG model** that were refused or lost: `flow a.x to b.y;` without `from`, and the body of a
       succession or a control node. It opens with no error and saves whole.
 - [ ] **165 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-22).
-      The rest are refused aloud. State machines and actions: `first start;`,
+      The rest are refused aloud, the commonest by name and clause (`mapper/notation-not-read`). State machines and actions: `first start;`,
       `then merge x;` / `then fork;`, `if c then x;` and `else x;` after a `decide`, `do send s to p`, a target path in
       `assign`, `terminate` and `include`. Connections: `end #derive x : T;`,
       `succession flow`, `interface i connect` over several lines. Variability: `all x`. Also `filter`,
