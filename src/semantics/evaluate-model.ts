@@ -13,7 +13,7 @@
  *    measure through the features that specialise it, once per context.
  */
 
-import { propagateValues } from './connectors';
+import { propagatedValue } from './connectors';
 import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import {
@@ -1345,8 +1345,8 @@ function inDeclaredUnit(answer: ScalarAnswer, into: CarriedRead | undefined): Sc
  * values for one feature): what a check will not read is no value elsewhere either.
  */
 export function evaluateFeatureValue(model: Model, featureId: ElementId): EvalResult {
-  // The value a binding holds it to is the table's ({@link propagateValues}), where it has none of its own.
-  const value = evaluateFeatureValues(model, [featureId]).get(featureId) ?? propagateValues(model, { flows: false }).get(featureId);
+  // The value a binding holds it to is the table's ({@link propagatedValue}), where it has none of its own.
+  const value = evaluateFeatureValues(model, [featureId]).get(featureId) ?? propagatedValue(model, featureId, { flows: false });
   return value !== undefined ? { value } : { unknown: true };
 }
 

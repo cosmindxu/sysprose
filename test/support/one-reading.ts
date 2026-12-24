@@ -164,6 +164,7 @@ export async function valuesOfX({ beside = '', holds = '' }: Pick<Way, 'beside' 
     table: propagateValues(m).get(x),
     solver: solve(m).values.get(x),
     measure: evaluateMoEs(measured).find((r) => r.id === x)?.value ?? undefined,
+    panel: new ModelApi(m).evaluateQuantity(x)?.magnitude,
     units: unitReport(m).features.find((f) => f.element.id === x)?.value ?? undefined,
     fmi: start === undefined || start.startDefaulted || start.startWithheld || start.start === undefined ? undefined : Number(start.start),
   };
