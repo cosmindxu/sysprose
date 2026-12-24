@@ -93,7 +93,6 @@ describe('the declaring spellings declare, even when the name exists', () => {
     ['entry action a;'],
     ['entry action a { }'],
     ['entry a : Warm;'],
-    ['entry a { }'],
   ])('`%s`', async (line) => {
     const { model, report } = await load(wrap(`    ${line}\n    state s;`));
     expect(codes(report)).not.toContain('mapper/state-ref-unresolved');

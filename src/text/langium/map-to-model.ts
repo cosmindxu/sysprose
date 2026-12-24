@@ -59,7 +59,7 @@ import {
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
 import { CONTROL_NODE_KINDS } from '@core/metamodel';
-import { effectiveNameOf } from '@semantics/inheritance';
+import { effectiveNameOf, generalizationsOf } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
   EVIDENCE_QUALIFIED_NAME,
@@ -1793,6 +1793,36 @@ class Mapper {
   }
 
   /**
+   * `connect drive ::> gearbox.out to axle ::> rear.in { flow drive.torque to axle.torque; }` (§8.2.2.13 ConnectorEnd): the
+   * names are the connection's own ends, so a flow in its body goes between what they refer to. The path is kept for the save.
+   */
+  private readonly connectEndTexts = new Map<ElementId, { source?: string; target?: string }>();
+
+  private bindThroughNamedEnds(flow: ElementRecord, scope: ElementId | null): void {
+    const around = scope === null ? undefined : this.model.get(scope);
+    if (around === undefined || (around.attrs.sourceEndName === undefined && around.attrs.targetEndName === undefined)) return;
+    for (const side of ['source', 'target'] as const) {
+      const ref = flow.attrs[`${side}Ref`];
+      if (typeof ref !== 'string') continue;
+      const [head] = refSegments(ref);
+      const path = /^(?:'(?:\\.|[^'\\])*'|[^.:']+)\s*\.\s*(.+)$/.exec(ref)?.[1];
+      const end = (['source', 'target'] as const).find((s) => around.attrs[`${s}EndName`] === head);
+      if (end === undefined || path === undefined || resolveFullName(this.model, head!, scope, { exclude: flow.id }) !== undefined) continue;
+      // From the port the end is bound to, where it is: the path to it may step through a redefinition with no name.
+      if (CHAIN_CONNECTOR_CLASSES.has(around.eClass) && (around[end]?.length ?? 0) === 0) resolveChainEndpointsOf(this.model, around);
+      const port = this.model.get(around.id)?.[end]?.[0];
+      const hit = port === undefined ? undefined : resolveChainEnd(this.model, path, port, { copy: false });
+      if (hit !== undefined && hit.id !== flow.id) {
+        this.model.update(flow.id, { [side]: [hit.id] });
+        this.model.setAttrs(flow.id, { [`${side}Ref`]: undefined, [`${side}ByEnd`]: ref });
+        continue;
+      }
+      const text = this.connectEndTexts.get(around.id)?.[end];
+      if (text !== undefined) this.model.setAttrs(flow.id, { [`${side}Ref`]: `${text}.${path}`, [`${side}ByEnd`]: ref });
+    }
+  }
+
+  /**
    * `then done;` (SysML v2 §7.18.3): a transition to `done` says its source state is the final state of the
    * containing state. When no element named `done` is visible, the target binds to the containing state's own
    * nameless `done` control node (the one `done;` writes, made when the state has none), which is what the walk
@@ -1912,6 +1942,19 @@ class Mapper {
     }
   }
 
+  /** `entry act { in v = 3; }`: a state behaviour that performs the action of that name with something added to it. */
+  private readonly statePerforms = new Map<ElementId, string>();
+
+  /** The action `name` means after an `entry`, `do` or `exit` of a state: one visible there that is no state's own behaviour. */
+  private performedAction(id: ElementId, el: ElementRecord, name: string): ElementRecord | undefined {
+    const target = resolveFullName(this.model, name, el.ownerId, { exclude: id, accept: (t) => t.attrs.stateSubaction === undefined }) ?? this.resolveRef(name, el.ownerId, id);
+    return target !== undefined && target.attrs.stateSubaction === undefined && target.id !== id &&
+      (isKindOf(target.eClass, 'ActionDefinition') || isKindOf(target.eClass, 'ActionUsage')) &&
+      !isKindOf(target.eClass, 'StateUsage') && !isKindOf(target.eClass, 'StateDefinition') && !isKindOf(target.eClass, 'TransitionUsage')
+      ? target
+      : undefined;
+  }
+
   /**
    * `entry X;` / `do X;` / `exit X;` (no `action`, no body, no typing): the spec reads X as a reference to an existing
    * action (SysML v2 §7.18.2). When an action named X is visible from the state, the behaviour becomes nameless, owns a
@@ -1919,22 +1962,26 @@ class Mapper {
    * declaration reading is kept, and a warning says so (`mapper/state-ref-unresolved`).
    */
   private bindBareStateRefs(): void {
+    for (const [id, name] of this.statePerforms) {
+      const el = this.model.get(id);
+      const target = el === undefined ? undefined : this.performedAction(id, el, name);
+      if (target === undefined) continue;
+      const acts = [target, ...generalizationsOf(this.model, target.id).filter((g) => g.attrs.isLibrary !== true)]
+        .some((a) => typeof a.attrs.effect === 'string' || isKindOf(a.eClass, 'AssignmentActionUsage') || this.model.descendants(a.id).some((d) => isKindOf(d.eClass, 'ActionUsage')));
+      if (acts) this.model.setAttrs(id, { performsUnread: this.model.qualifiedName(target.id) });
+    }
     // Take the candidates' own names off first, so that one `entry a;` cannot be read as the target of a `do a;`.
     for (const [id, r] of this.bareStateRefs) if (!r.qualified) this.model.clearName(id);
     for (const [id, { name, node, qualified }] of this.bareStateRefs) {
       const el = this.model.get(id);
       if (!el) continue;
-      const target = this.resolveRef(name, el.ownerId, id);
-      const isAction =
-        target !== undefined && target.attrs.stateSubaction === undefined && target.id !== id &&
-        (isKindOf(target.eClass, 'ActionDefinition') || isKindOf(target.eClass, 'ActionUsage')) &&
-        !isKindOf(target.eClass, 'StateUsage') && !isKindOf(target.eClass, 'StateDefinition') && !isKindOf(target.eClass, 'TransitionUsage');
-      if (!isAction && qualified) {
+      const target = this.performedAction(id, el, name);
+      if (target === undefined && qualified) {
         this.model.remove(id);
         this.refuseStateForm(node, `\`${String(el.attrs.stateSubaction)} ${name};\`, which names no action visible from the state`);
         continue;
       }
-      if (!isAction) {
+      if (target === undefined) {
         this.model.rename(id, name);
         this.model.setAttrs(id, { stateBareName: name });
         this.defer(
@@ -2011,7 +2058,10 @@ class Mapper {
           const endOwner = req.op === '::>' && el.attrs.isEnd === true && el.ownerId != null ? this.model.get(el.ownerId) : undefined;
           const naryEnd = endOwner !== undefined && (endOwner.attrs.naryList === true || CHAIN_CONNECTOR_CLASSES.has(endOwner.eClass));
           const cross: Record<string, string> = req.op === '=>' ? { crossForm: (req.node as Specialization).op === '=>' ? '=>' : 'crosses' } : {};
-          const chain = (req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: req.ref.trim() } : undefined;
+          // So does a redefinition whose path steps through a type (`:>> cmd.lv = 4;`): its target, C's `lv`, is every C's.
+          const landed = req.op === ':>>' && req.ref.includes('.') ? this.model.get(targetId) : undefined;
+          const through = landed !== undefined && chainBeyondOwnership(this.model, landed, req.ref.trim(), el.ownerId);
+          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: req.ref.trim() } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
             { ownerId: el.id, source: [el.id], target: [targetId], ...(chain || req.op === '=>' ? { attrs: { ...chain, ...cross } } : {}) },
@@ -2307,6 +2357,7 @@ class Mapper {
       // onto the definition). The chain resolver owns EVERY segment of a
       // connector end, so it runs FIRST for these classes; the plain resolver
       // below only sees what it could not bind (a qualified cross-package name).
+      if (el.eClass === 'Flow') this.bindThroughNamedEnds(el, scope);
       if (CHAIN_CONNECTOR_CLASSES.has(el.eClass)) resolveChainEndpointsOf(this.model, el);
 
       // Endpoint source. For a specialization relationship owned by its source
@@ -3180,6 +3231,9 @@ class Mapper {
     if (node.isAbstract) attrs.isAbstract = true;
     // `action stop terminate;` declares `stop`; `terminate stop;` names what ends (§7.17.10).
     if (node.kind === 'terminate' && node.name !== undefined && /^(?:(?:first|then)\s+)?action\b/.test(node.$cstNode?.text ?? '')) attrs.statementNamed = true;
+    // `exhibit s;` and `include u;` refer to a state or a use case, `exhibit state s;` and `include use case u;` declare one
+    // (BNF ExhibitStateUsage, IncludeUseCaseUsage): the one with no keyword is written back with none.
+    if (node.name !== undefined && node.chain.length === 0 && (node.kind === 'exhibit' ? !node.exhibitState : node.kind === 'include' && !node.isUseCase)) attrs.byName = true;
     if (node.isVariation) attrs.isVariation = true;
     if (node.isVariant) attrs.isVariant = true;
     if (node.modifiers.length > 0) attrs.modifiers = [...node.modifiers];
@@ -3628,6 +3682,7 @@ class Mapper {
         i.specializations.length === 0 && i.multiplicity.length === 0 && i.value === undefined && i.body === undefined;
       if (!plain && !sends) {
         this.refuseStateForm(node, `\`${node.kind} ${i.kind} …\`, an action written in place of the ${node.kind} action's body (only \`${node.kind} assign x := e;\` and \`${node.kind} send new T() via p;\` are read)`);
+        this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         return;
       }
       const behaviour = this.create('ActionUsage', { ownerId: ownerId ?? undefined, attrs: { stateSubaction: node.kind } });
@@ -3646,12 +3701,17 @@ class Mapper {
     // `entry X;` with no `action` keyword and nothing after the name is a REFERENCE to an existing action X
     // (SysML v2 §7.18.2); it is decided once names resolve ({@link bindBareStateRefs}), the declaration reading
     // standing when no action of that name is visible.
-    if (
-      !node.isAction && node.name !== undefined && node.specializations.length === 0 && node.multiplicity.length === 0 &&
-      node.value === undefined && node.body === undefined
-    ) {
+    // A body does not make it a declaration (BNF StatePerformActionUsage: an OwnedReferenceSubsetting, then an ActionBody):
+    // `entry act { }` performs `act` too. Where the body holds more than notes, or a typing or a value follows the name, what
+    // is performed is `act` with something added, which no walk reads ({@link statePerforms}).
+    const plainTail = node.specializations.length === 0 && node.multiplicity.length === 0 && node.value === undefined;
+    const notesOnly = (node.body?.members ?? []).every((m) => m.$type === 'Doc' || m.$type === 'Comment' || m.$type === 'TextualRep') && node.body?.expr === undefined;
+    if (!node.isAction && node.name !== undefined && plainTail && notesOnly) {
       const full = [unquoteName(node.name) ?? '', ...node.chain.map((c) => unquoteName(c) ?? '')].join('::');
       this.bareStateRefs.set(el.id, { name: full, node, qualified });
+    } else if (!node.isAction && node.name !== undefined && !qualified) {
+      this.model.setAttrs(el.id, { byName: true });
+      this.statePerforms.set(el.id, unquoteName(node.name) ?? node.name);
     } else if (qualified) {
       this.model.remove(el.id);
       this.refuseStateForm(node, `\`${node.kind} ${[node.name, ...node.chain].join('::')}\` with a typing, a body or a value`);
@@ -3837,7 +3897,7 @@ class Mapper {
         // the keyword recorded the writer cannot tell them apart, and pushing
         // `constraint` unconditionally rewrote every reference into a
         // declaration on every save.
-        ...(node.declares ? { declares: node.declares } : {}),
+        ...(node.declares ? { declares: node.declares } : node.kind === 'verify' && node.isRequirement ? { declares: 'requirement' } : {}),
         ...(node.negated ? { negated: true } : {}),
       },
     });
@@ -3962,7 +4022,10 @@ class Mapper {
         a.body === undefined && a.specializations.length === 0 && a.valueOp === undefined && a.preMult.length === 0 &&
         a.endMult.length === 0 && a.$cstNode?.text?.trimEnd().endsWith(';') === false &&
         !b.isDef && b.name !== undefined && b.succession === undefined && b.endMult.length === 0 &&
-        (b.keyword === 'ref' ? b.prefixes.length === 0 : b.keyword === undefined && b.prefixes.length === 1 && b.prefixes[0] === 'ref')
+        // `end inCart [0..1] item cart : ShoppingCart [1];` has a kind keyword there (§8.2.2.7: any usage may follow the prefix).
+        (b.keyword !== undefined
+          ? b.prefixes.length === 0 && isKindOf(KEYWORD_TO_ECLASS.get(b.keyword) ?? '', 'Usage')
+          : b.prefixes.length === 1 && b.prefixes[0] === 'ref')
       );
     };
     if (isHead(node, members[at + 1])) return { head: node, tail: members[at + 1] as Definition };
@@ -4228,6 +4291,7 @@ class Mapper {
 
     // Additive descriptors preserved on attrs (do not affect existing shapes:
     // each key is set only when the corresponding syntax is present).
+    if (node.keyword === 'render') attrs.viewRendering = node.isRendering ? 'render rendering' : 'render';
     if (node.visibility) attrs.visibility = node.visibility;
     if (node.succession) attrs.succession = node.succession;
     if (node.via) attrs.via = node.via;
@@ -4355,13 +4419,14 @@ class Mapper {
       if (tgtRef) patch.targetRef = tgtRef;
       // `connect sender ::> a.p to receiver ::> b.q` (§8.2.2.13 ConnectorEnd):
       // the definition end each related feature redefines, by name.
-      if (node.connSrcEnd) patch.sourceEndName = node.connSrcEnd;
-      if (node.connTgtEnd) patch.targetEndName = node.connTgtEnd;
+      if (node.connSrcEnd) patch.sourceEndName = unquoteName(node.connSrcEnd) ?? node.connSrcEnd;
+      if (node.connTgtEnd) patch.targetEndName = unquoteName(node.connTgtEnd) ?? node.connTgtEnd;
       // The cross multiplicity written on an end (`connect [2] a to [1] b`, §7.13.2), stored as written.
       const srcMult = readableMultiplicities(node.connSrcMult);
       const tgtMult = readableMultiplicities(node.connTgtMult);
       if (srcMult.length) patch.sourceCrossMult = srcMult[srcMult.length - 1]!;
       if (tgtMult.length) patch.targetCrossMult = tgtMult[tgtMult.length - 1]!;
+      this.connectEndTexts.set(el.id, { source: srcRef, target: tgtRef });
       this.model.update(el.id, { source: [], target: [], attrs: patch });
       this.deferEnds(el.id, srcRef, tgtRef, node, 'ref/unresolved-connection-end', (r) => `Unresolved connection end '${r}'`);
     }

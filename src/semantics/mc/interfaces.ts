@@ -159,7 +159,7 @@ function subactionSends(model: Model, sub: ElementRecord, name: string): Element
       return refuse(`${name} names an action defined elsewhere, whose sends this reading does not follow`);
     }
     body = x;
-  } else if (spec.length > 0) {
+  } else if (spec.length > 0 || sub.attrs.performsUnread !== undefined) {
     return refuse(`${name} is typed by an action this reading does not open`);
   }
   const out: ElementRecord[] = [];

@@ -30,6 +30,7 @@ import {
   type ElementRecord,
 } from '@core/index';
 import { childNamed, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
+import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from '@semantics/inheritance';
 import { astToModel as parseModel } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
@@ -49,10 +50,11 @@ const INDENT = '    ';
  */
 const MODIFIER_ORDER: readonly string[] = [
   'isAbstract', 'isVariation', 'isReadonly', 'isDerived', 'isComposite',
-  'isPortion', 'isIndividual', 'isVariant', 'isStandard', 'isRef', 'isConst',
-  'isConstant', 'isVar', 'isMember', 'isSnapshot', 'isTimeslice', 'isEvent',
+  'isPortion', 'isVariant', 'isStandard', 'isRef', 'isConst',
+  'isConstant', 'isVar', 'isMember', 'isIndividual', 'isSnapshot', 'isTimeslice', 'isEvent',
   'isEnd', 'isNonunique', 'isOrdered',
 ];
+const KINDLESS_OCCURRENCE: readonly string[] = ['isIndividual', 'isSnapshot', 'isTimeslice', 'isEvent'];
 const MODIFIER_ORDER_SET = new Set<string>(MODIFIER_ORDER);
 
 /**
@@ -547,10 +549,13 @@ function header(model: Model, el: ElementRecord): string {
   // Modifier flags (isAbstract → abstract, …) in a fixed canonical order so the
   // output is deterministic (fixes L1). Any additional is*-flag is emitted
   // afterwards, sorted, so none is ever dropped.
+  // `individual x : I;`, `snapshot s;`, `event e;` (§8.2.2.9 IndividualUsage, PortionUsage, EventOccurrenceUsage): the word stands
+  // where the kind keyword does, and a `ref` before it only where one was written.
+  const kindlessOccurrence = el.eClass === 'ReferenceUsage' && KINDLESS_OCCURRENCE.some((k) => el.attrs[k] === true);
   for (const k of MODIFIER_ORDER) {
     // A ReferenceUsage's keyword is already `ref`; don't also emit the isRef flag
     // (would produce `ref ref x`, which reparses to the same element but ugly).
-    if (k === 'isRef' && el.eClass === 'ReferenceUsage') continue;
+    if (k === 'isRef' && el.eClass === 'ReferenceUsage' && !kindlessOccurrence) continue;
     if (el.attrs[k] === true) parts.push(k.slice(2).toLowerCase());
     // `end [0..2] part device`: the cross multiplicity written right after `end`.
     // The spec's owned cross feature (§8.4.9.1): `end e1_cross [1..4] nonunique ordered ref e1 : T1;`, the cross feature's
@@ -584,9 +589,10 @@ function header(model: Model, el: ElementRecord): string {
   // So has an event given by a path (`event a.b;`, §7.9.5).
   const variantRef = el.attrs.variantRef === true && (el.attrs.isVariant === true || el.attrs.isEvent === true) && el.declaredName === undefined;
   // `end #cause x : T;` has no kind keyword, and `ref` there would be read back as one written.
-  const taggedEnd = el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true && Array.isArray(meta) && el.attrs.isRef !== true;
-  if (!variantRef && !taggedEnd && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
-    parts.push(el.attrs.noKeyword === true ? 'def' : keywordOf(el));
+  // Nor is it written on any other end that had none: `end p1 : P;` of an interface is a port (BNF DefaultInterfaceEnd).
+  const taggedEnd = el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true && el.attrs.isRef !== true;
+  if (!variantRef && !taggedEnd && !kindlessOccurrence && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
+    parts.push(el.attrs.noKeyword === true ? 'def' : typeof el.attrs.viewRendering === 'string' ? el.attrs.viewRendering : keywordOf(el));
   }
   // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
   if (el.attrs.isSufficient === true) parts.push('all');
@@ -801,7 +807,7 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
       continue;
     }
     // A subsetting the author wrote as a path (`:> q.p1`) is written as the path while it still reads the same target.
-    const chain = (rel.eClass === 'Subsetting' || rel.eClass === 'ReferenceSubsetting' || rel.eClass === 'CrossSubsetting') && typeof rel.attrs.chain === 'string' ? rel.attrs.chain : undefined;
+    const chain = (rel.eClass === 'Redefinition' || rel.eClass === 'Subsetting' || rel.eClass === 'ReferenceSubsetting' || rel.eClass === 'CrossSubsetting') && typeof rel.attrs.chain === 'string' ? rel.attrs.chain : undefined;
     if (chain !== undefined && !unprintableRef(chain)) {
       // `connect b.f to …` leaves a copy of `f` on `b`, which the path now meets first; the load reads it before the
       // copy is made, so a copy that redefines the target is the same target.
@@ -823,9 +829,14 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     }
     // Never emit an anonymous or dangling target — see `unprintableRef`.
     if (unprintableRef(ref)) continue;
-    out.push(`${op} ${conj}${ref}`);
+    // The `~` is of the port's type (BNF ConjugatedPortTyping); what the port subsets, redefines or refers to has none.
+    out.push(`${op} ${op === ':' ? conj : ''}${ref}`);
   }
-  return out;
+  // A definition has one list of what it specialises (BNF SubclassificationPart): `:> A, B`, where a usage may repeat the sign.
+  const supers = isDefinition(el.eClass) ? out.filter((f) => f.startsWith(':> ')) : [];
+  if (supers.length < 2) return out;
+  const at = out.indexOf(supers[0]!);
+  return out.map((f, i) => (i === at ? `:> ${supers.map((x) => x.slice(3)).join(', ')}` : f)).filter((f, i) => i === at || !supers.includes(f));
 }
 
 /** A reference to an unnamed redefinition by its effective name, where `reads` takes that spelling back to it. */
@@ -1071,6 +1082,9 @@ function sentText(el: ElementRecord, subject: string): string {
   return (el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate') && /[.:]/.test(subject) ? subject : quoteName(subject);
 }
 
+/** The word that makes `perform`, `exhibit` and `include` declare what they use, where a name alone refers to it (§8.2.2.17, .18, .24). */
+const WORD_AFTER: Record<string, string> = { perform: 'action', exhibit: 'state', include: 'use case' };
+
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   const parts = [...successionPrefix(model, el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), ...(el.attrs.isVariation === true ? ['variation'] : el.attrs.isVariant === true ? ['variant'] : []), String(el.attrs.actionKind)];
@@ -1091,18 +1105,21 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   // name, and `exhibit state` is the spec's spelling of the usage that carries one (SysML v2 §7.18.4).
   if (typeof el.attrs.waitsFor === 'string') return renderWithBody(model, el, indent, `${parts.join(' ')} ${typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} ` : ''}${el.attrs.waitsFor}`);
   const parallel = el.attrs.actionKind === 'exhibit' ? parallelSuffix(el) : [];
-  if (parallel.length) parts.push('state');
   // `perform action x;` declares the performed action; `perform x;` names an existing one (SysML v2 §7.17.6), so a named
   // perform usage keeps `action` unless it is the unresolved `perform x;` reading (attrs.performByName).
   if (el.attrs.actionKind === 'perform' && el.declaredName !== undefined && el.attrs.performByName !== true) parts.push('action');
+  const kind = String(el.attrs.actionKind);
+  const frags = [...specializationFragments(model, el), ...multFragment(el), ...(Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [])];
+  // An unnamed `perform` whose fragment is the reference subsetting reads back as `perform x;`.
+  // So does an `exhibit` or `include` of a path; a single name there would be read as the usage's own.
+  const refers = el.declaredName === undefined && el.declaredShortName === undefined && WORD_AFTER[kind] !== undefined
+    ? frags.findIndex((f) => f.startsWith('::> ') && !f.includes(',') && (kind === 'perform' || /[.:]/.test(f.slice(4))))
+    : -1;
+  if (WORD_AFTER[kind] !== undefined && (el.declaredName === undefined ? refers < 0 : kind !== 'perform' && el.attrs.byName !== true)) parts.push(WORD_AFTER[kind]!);
   if (el.declaredShortName !== undefined) parts.push(`<${quoteName(el.declaredShortName)}>`);
   if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
-  const frags = [...specializationFragments(model, el), ...multFragment(el), ...(Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [])];
-  // An unnamed `perform` whose only fragment is the reference subsetting reads back as `perform x;`.
-  if ((el.attrs.actionKind === 'perform' || el.attrs.actionKind === 'include') && el.declaredName === undefined && el.declaredShortName === undefined && frags.length === 1 && frags[0].startsWith('::> ') && !frags[0].includes(',')) {
-    frags[0] = frags[0].slice(4);
-    parts.push(...frags);
-  } else parts.push(...frags);
+  if (refers >= 0) parts.push(frags.splice(refers, 1)[0]!.slice(4));
+  parts.push(...frags);
   if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
   if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
   parts.push(...valueClause(el), ...parallel);
@@ -1262,6 +1279,8 @@ function requirementClauseLine(model: Model, el: ElementRecord, indent: number):
   const refers = CONSTRAINT_CLAUSE_KINDS.has(role) && el.declaredName === undefined && el.attrs.declares === undefined ? frags.findIndex((f) => f.startsWith('::> ') && !f.includes(',')) : -1;
   if (refers >= 0) parts.push(frags.splice(refers, 1)[0]!.slice(4));
   else if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(el));
+  // `verify requirement q : R;` declares a requirement, `verify q;` refers to one (BNF RequirementVerificationUsage).
+  if (role === 'verify' && el.attrs.declares === 'requirement') parts.push('requirement');
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
   parts.push(...frags, ...multFragment(el), ...valueClause(el));
   return renderWithBody(model, el, indent, parts.join(' '), negatedBody);
@@ -1278,7 +1297,7 @@ function stateBehaviorLine(model: Model, el: ElementRecord, indent: number): str
     // A reference (`entry X;`): the subsetting it owns names the action, and is not written as a `:>`.
     const rel = model.children(el.id).find((c) => isSpecialization(c.eClass));
     const target = rel === undefined ? undefined : (rel.target ?? [])[0];
-    if (target !== undefined) return `${INDENT.repeat(indent)}${parts[0]} ${qualifiedRef(model, target)};`;
+    if (target !== undefined) return renderWithBody(model, el, indent, `${parts[0]} ${qualifiedRef(model, target)}`);
   }
   if (el.declaredName === undefined && specializationFragments(model, el).length === 0 && multFragment(el).length === 0 && valueClause(el).length === 0) {
     // A nameless behaviour that is one plain assignment is written `entry assign x := 1;` (SysML v2 §7.18.2), the
@@ -1288,8 +1307,13 @@ function stateBehaviorLine(model: Model, el: ElementRecord, indent: number): str
       const one = serializeElement(model, body[0].id, 0);
       if (/^assign [^\n{}]*;$/.test(one)) return `${INDENT.repeat(indent)}${parts[0]} ${one}`;
     }
+    // `entry send new S() to q;` the same (BNF StateSendActionUsage).
+    if (body.length === 1 && body[0].eClass === 'SendActionUsage' && body[0].attrs.payloadNew !== undefined && body[0].attrs.statementNamed !== true) {
+      const one = serializeElement(model, body[0].id, 0);
+      if (/^send new [^\n{}]*;$/.test(one)) return `${INDENT.repeat(indent)}${parts[0]} ${one}`;
+    }
   }
-  if (el.declaredName !== undefined) parts.push('action', quoteName(el.declaredName));
+  if (el.declaredName !== undefined) parts.push(...(el.attrs.byName === true ? [] : ['action']), quoteName(el.declaredName));
   parts.push(...specializationFragments(model, el), ...multFragment(el), ...valueClause(el));
   return renderWithBody(model, el, indent, parts.join(' '));
 }
@@ -1373,6 +1397,9 @@ function reachedByNoName(ref: string): boolean {
 function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', skipped = false): string {
   const id = (el[which] ?? [])[0];
   if (id) {
+    // `flow drive.torque to …` in a connection that names its end `drive`: written so while the feature keeps its name.
+    const byEnd = which === 'source' ? el.attrs.sourceByEnd : el.attrs.targetByEnd;
+    if (typeof byEnd === 'string' && refSegments(byEnd).at(-1) === effectiveNameOf(model, model.require(id))) return byEnd;
     // The path an end was written by says WHICH usage's feature it is (`first x.k then y.k` over one definition's `k`),
     // while it still reads the same feature. A connector's ends are features of their own, spelled by their owners.
     const chain = which === 'source' ? el.attrs.sourceChain : el.attrs.targetChain;

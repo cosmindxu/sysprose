@@ -45,6 +45,26 @@ const FORMS: readonly [name: string, body: string, written: string][] = [
   ['a succession with a visibility', 'action M { action a; action b; private succession s first a then b; }', 'private succession s first a then b;'],
   ['a dependency with a keyword (§7.27.4)', 'metadata def refinement; part a; part b; #refinement dependency a to b;', '#refinement dependency a to b;'],
   ['a satisfaction with a body (§7.21.4)', 'requirement def R { attribute lim; } requirement r : R; part car; satisfy r by car { attribute :>> lim = 3; }', 'satisfy r by car {'],
+  ['an end with a name for what crosses it, before a kind keyword (§8.2.2.7)', 'item def Cart; item def Good; connection def Sel { end inCart [0..1] item cart : Cart [1]; end picked [0..*] item good : Good [1]; }', 'end inCart [0..1] item cart : Cart [1];'],
+  ['an individual with no kind keyword (§8.2.2.9)', 'part def T; individual def T1 :> T; part x : T; part s { individual z : T1; ref individual y : T1 :> x; }', 'individual z : T1; ref individual y : T1 :> x;'],
+  ['a snapshot with no kind keyword (§8.2.2.9)', 'part def T; part s : T { snapshot s0; }', 'snapshot s0;'],
+  ['an interface end with no `ref` (§8.2.2.14)', 'port def Q; interface def I { end a : Q; end b : ~Q; }', 'end a : Q; end b : ~Q;'],
+  ['a state exhibited where it is declared (§8.2.2.18)', 'state def S; part p { exhibit state x : S; }', 'exhibit state x : S;'],
+  ['a state exhibited by its name (§8.2.2.18)', 'state s; part p { exhibit s; }', 'exhibit s;'],
+  ['a use case included where it is declared (§8.2.2.24)', 'use case def V; use case u { include use case v : V; }', 'include use case v : V;'],
+  ['a use case included by its name (§8.2.2.24)', 'use case v; use case u { include v; }', 'include v;'],
+  ['a requirement verified where it is declared (§8.2.2.23)', 'requirement def R; verification def V { objective { verify requirement q : R; } }', 'verify requirement q : R;'],
+  ['an action performed with no name (§8.2.2.17)', 'part p { perform action { action z; } }', 'perform action {'],
+  ['a rendering a view refers to (§8.2.2.26)', 'rendering asTree; view v { render asTree; }', 'view v { render asTree; }'],
+  ['a rendering a view declares (§8.2.2.26)', 'rendering def T; view v { render rendering r2 : T; }', 'render rendering r2 : T;'],
+  ['a definition of two others: one list (§8.2.2.6)', 'part def A; part def B; part def C :> A, B;', 'part def C :> A, B;'],
+  ['a `~` on the type and not on what is referred to', 'port def Q; part p { port a : ~Q; } part q { port b : ~Q :> p.a; }', 'port b : ~Q :> p.a;'],
+  ['a redefinition by a path through a type', 'item def C { attribute lv; } part def T { item cmd : C; } part x : T { :>> cmd.lv = 4; }', ':>> cmd.lv = 4;'],
+  ['an accept after a bare `action` (§8.2.2.17.4)', 'item def E; action a { action b; then action accept x : E; }', 'accept x : E;'],
+  ['a state behaviour that performs an action, with a note', 'action act; state def M { state a { entry act { /* why */ } } }', 'entry P::act { /* why */ }'],
+  ['a state behaviour that performs an action, with a parameter', 'action act { in v; } state def M { state a { entry act { in v = 3; } } }', 'entry act { in v = 3; }'],
+  ['a send as a state behaviour (§8.2.2.18)', 'item def S; state def M { port q; entry send new S() to q; }', 'entry send new S() to q;'],
+  ["a flow between a connection's ends, by the names it gives them", "port def Q { out item t; } part p { port a : Q; port b : ~Q; interface i connect x ::> a to 'the end' ::> b { flow x.t to 'the end'.t; } }", "to 'the end' ::> b { flow from x.t to 'the end'.t; }"],
   ['a transition with a note in its body', 'item def E; state def S { state a; state b; transition t first a accept E then b { /* why */ } }', '/* why */'],
 ];
 
@@ -155,7 +175,23 @@ describe('what the standard allows is no warning, and what is wrong still is one
     ['a guard over what the transition accepts', 'attribute def Msg { attribute n : ScalarValues::Integer; } state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if msg.n == 1 then b; }', ''],
     ['an actor typed by a part', 'part def Person; use case u { actor driver : Person; }', ''],
     ['an actor of a use case under its name again', 'action def A { return x; } action a : A { return x; }', ''],
+    ['a name that ends in a digit, before a dot', 'part def C { port pb; } part b { part c1 : C; port pe = c1.pb; }', ''],
+    ['what a transition accepts, in its effect', 'attribute def Msg { attribute n; } state def S { entry; then a; state a; accept msg : Msg do action { action g { in k = msg.n; } } then a; }', ''],
+    ['a feature given where a port is redefined', 'port def Sp; part def D { port sp : Sp; } part base { part ds : D; } part v :> base { part :>> ds { port :>> sp { in attribute t; } action a { in t = sp.t; } } }', ''],
+    ['two redefinitions of the one feature, one inherited (KerML Type::removeRedefinedFeatures)', 'part w; part def A { part :>> w [0..1]; } part a : A { part :>> w [1]; }', ''],
+    ['a direction written beside a `~`, which reverses only what is inherited', 'item def I; port def Q { in ref x : I; } part a { port q : ~Q { out ref :>> x; } } part b { port q : Q { in ref :>> x; } } connect a.q to b.q;', ''],
+    ["a flow from the owner's own port inwards", 'item def F; port def Q { in item f : F; } part tank { item g : F; } part car { port q : Q; part t { item g : F; } flow q.f to t.g; }', ''],
+    ['two ports of unlike types that an interface definition puts together', 'port def Q; port def R; interface def I { end a : Q; end b : R; } part p { port x : Q; } part q { port y : R; } interface i : I connect p.x to q.y;', ''],
+    ['a value one of the literals stands for', 'enum def Bore :> ScalarValues::Natural { small = 60; large = 80; } attribute b : Bore = 80;', ''],
+    ['a feature of an attribute with no `ref` (§7.6.1)', 'item def Pic; attribute def Show { item pic : Pic; }', ''],
     // The same rules, over what they are for.
+    ['a name after a digit and a dot that is not there', 'part def C { port pb; } part b { part c1 : C; port pe = c1.nosuch; }', 'validation/unresolved-value-chain'],
+    ['two features of one name, not one redefined', 'part def A { part w; } part def B { part w; } part def C :> A, B { part :>> A::w; }', 'validation/inherited-name-conflict'],
+    ['two `out` ports', 'item def I; port def Q { in ref x : I; } part a { port q : ~Q { out ref :>> x; } } part b { port q : ~Q { out ref :>> x; } } connect a.q to b.q;', 'validation/connection-compatibility'],
+    ["a flow out of another part's input", 'item def F; port def Q { in item f : F; } part a { port q : Q; } part b { port q : Q; } flow a.q.f to b.q.f;', 'validation/flow-end-compatibility'],
+    ['two ports of unlike types that nothing puts together', 'port def Q; port def R; part p { port x : Q; } part q { port y : R; } connect p.x to q.y;', 'validation/connection-compatibility'],
+    ['a value no literal stands for', 'enum def Bore :> ScalarValues::Natural { small = 60; large = 80; } attribute b : Bore = 70;', 'validation/enum-value-not-member'],
+    ['a composite feature of a port', 'item def Pic; port def Show { item pic : Pic; }', 'validation/referential-features'],
     ['a type redefines a feature of another type', 'part def Van { part wheel; } part def Car { part :>> Van::wheel; }', 'validation/redefinition-not-inherited'],
     ['a unit nobody declares', 'attribute m = 3 [nosuchunit];', 'validation/unknown-unit'],
     ['a list whose numbers repeat', 'attribute p [3] = (0, 0, 1);', 'validation/unique-value-repeated'],
@@ -189,4 +225,32 @@ describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () 
       expect(smt.results.map((r) => r.claim), e).toEqual([holds ? 'proved' : 'refuted']);
     }
   }, 60_000);
+});
+
+describe('a state behaviour performs the action it names, or the machine is not walked (§7.18.2)', () => {
+  // `act` sets n to 5, so once it has run state b is reached and c is not. A form that is not read is refused with a reason: the
+  // machine was walked to its end as if `act` had not run, and b was called unreachable.
+  const machine = async (entry: string) => {
+    const { m, d } = await load(`state def M { attribute n : ScalarValues::Integer = 0; action act { assign n := 5; } action idle; action def ActD { assign n := 5; }
+      entry; then a; state a { ${entry} } state b; state c; transition t1 first a if n == 5 then b; transition t2 first a if n != 5 then c; } state m : M;`);
+    expect(d.filter((x) => x.severity === 'error')).toEqual([]);
+    const r = reachReport(m).machines[0]!;
+    return { full: r.exhaustive, missed: r.states.unreachable.map((s) => s.name), why: r.unsupported.map((u) => u.detail).join(' ') };
+  };
+  it.each(['entry act;', 'entry act { }', 'entry act { /* why */ }', 'entry assign n := 5;', 'entry action e { assign n := 5; }'])('performed: %s', async (e) => {
+    expect(await machine(e)).toMatchObject({ full: true, missed: ['c'] });
+  });
+  it.each(['entry idle { in v = 3; }', 'entry action e { perform idle; }', 'entry action e { action x; }', 'entry action e;'])('changes nothing: %s', async (e) => {
+    expect(await machine(e)).toMatchObject({ full: true, missed: ['b'] });
+  });
+  it.each([
+    'entry act { in v = 3; }', 'entry act { assign n := 4; }', 'entry act : ActD;', 'entry action e :> act;', 'entry action e ::> act;', 'entry action e { perform act; }',
+    'entry action e { action x :> act; }', 'entry action e { action x { assign n := 5; } }', 'entry action e { if n == 0 { assign n := 5; } }', 'entry action e { while n < 5 { assign n := n + 1; } }',
+    'entry action e { for i in 1..5 { assign n := i; } }', 'entry action e { action x : ActD; }', 'entry action e { perform action y : ActD; }', 'entry action e { assign n := 4; perform act; }',
+  ])('refused, with the action named: %s', async (e) => {
+    const r = await machine(e);
+    expect(r.full).toBe(false);
+    expect(r.missed).toEqual([]);
+    expect(r.why).toMatch(/P::M::(?:a::e|act|ActD)/);
+  });
 });

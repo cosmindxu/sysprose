@@ -37,6 +37,7 @@
  * registry in `rules.ts` lists it.
  */
 
+import { refSegments } from '../core/names';
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { resolveName } from '../semantics/resolve-names';
 import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/connectors';
@@ -217,7 +218,13 @@ export const connectionCompatibility: ValidationRule = {
         }
       } else if (a.defs.length > 0 && b.defs.length > 0) {
         const shared = a.defs.some((x) => b.defs.some((y) => y.id === x.id));
-        if (!shared) {
+        // An interface definition whose ends are typed by the two says itself that they go together; whether each port is what
+        // its end asks for is `interface-end-conformance`'s.
+        const stated = declaredDefinitions(model, el.id).some((d) => {
+          const typed = definitionEndsFor(model, d.id).map((e) => declaredDefinitions(model, e.id).length > 0);
+          return typed.length === allEnds.length && typed.every(Boolean);
+        });
+        if (!shared && !stated) {
           const nameOf = (defs: ElementRecord[]) => defs.map((d) => d.declaredName ?? `«${d.eClass}»`).join('/');
           out.push(
             mk(
@@ -358,10 +365,17 @@ export const flowEndCompatibility: ValidationRule = {
       // direction is relative to the action, and a flow between actions at the
       // same level is out-to-in by the same reading, but a flow into a nested
       // action's parameter from its owner's parameter runs in-to-in legally.
-      if (src !== undefined && owned(src) && effectiveDirection(model, src) === 'in') {
+      // A port of the flow's own owner is seen from inside: what it takes `in` goes on to the parts, and what they give
+      // leaves through its `out` (`flow fuelInPort.fuel to fuelTank.fuel;` in the vehicle that has the port).
+      const ownPort = (id: ElementId, chain: unknown): boolean => {
+        const port = model.get(model.get(id)!.ownerId!)!;
+        if (port.attrs.isEnd === true || (typeof chain === 'string' && refSegments(chain).length > 2) || el.ownerId === null) return false;
+        return port.ownerId === el.ownerId || generalizationsOf(model, el.ownerId).some((g) => g.id === port.ownerId);
+      };
+      if (src !== undefined && owned(src) && !ownPort(src, el.attrs.sourceChain) && effectiveDirection(model, src) === 'in') {
         out.push(mk(`Flow "${name}" takes its payload from ${qualifiedLabel(model, model.get(src)!)}, an \`in\` feature of its port; a flow's source is an output (§7.12.1, §7.16).`, el.id));
       }
-      if (tgt !== undefined && owned(tgt) && effectiveDirection(model, tgt) === 'out') {
+      if (tgt !== undefined && owned(tgt) && !ownPort(tgt, el.attrs.targetChain) && effectiveDirection(model, tgt) === 'out') {
         out.push(mk(`Flow "${name}" delivers its payload to ${qualifiedLabel(model, model.get(tgt)!)}, an \`out\` feature of its port; a flow's target is an input (§7.12.1, §7.16).`, el.id));
       }
       // A directed feature OF an occurrence beside the flow (`from a.w`, `w` a feature of the part `a`), not through a
@@ -643,16 +657,16 @@ function definitionPayloadOf(model: Model, defId: ElementId): ElementRecord | un
 }
 
 /**
- * The occurrence a flow end is written on: for `from t.f` the feature `t` of the flow's own scope, whose output `f`
- * carries the payload (SysML v2 §7.16.2, the flow end is the first feature of the chain); for `from x` the feature `x`
- * itself. Undefined when the walk up from the related feature never meets the flow's owner.
+ * The occurrence a flow end is written on: for `from t.p.f` the feature `t.p`, whose output `f` carries the payload (§8.2.2.16
+ * FlowEndSubsetting: all of the chain but its last step); for `from x` the feature `x` itself. Undefined when the walk up from
+ * the related feature never meets the flow's owner.
  */
 function flowEndOccurrence(model: Model, flow: ElementRecord, featureId: ElementId): ElementRecord | undefined {
   const seen = new Set<ElementId>();
   let cur = model.get(featureId);
   while (cur !== undefined && !seen.has(cur.id)) {
     seen.add(cur.id);
-    if (cur.ownerId === flow.ownerId) return cur;
+    if (cur.ownerId === flow.ownerId) return cur.id === featureId ? cur : model.get(model.get(featureId)!.ownerId!);
     cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return undefined;

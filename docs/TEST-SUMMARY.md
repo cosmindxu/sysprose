@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 204
-- **Tests:** 6856 total — 6856 passed, 0 failed, 0 skipped
+- **Tests:** 6914 total — 6914 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -177,7 +177,7 @@
 | test/unit/text.change-trigger.test.ts | 12 | 0 | 0 |
 | test/unit/text.clause-bodies.test.ts | 31 | 0 | 0 |
 | test/unit/text.connectors.test.ts | 14 | 0 | 0 |
-| test/unit/text.entry-ref.test.ts | 15 | 0 | 0 |
+| test/unit/text.entry-ref.test.ts | 14 | 0 | 0 |
 | test/unit/text.export-fidelity.test.ts | 3 | 0 | 0 |
 | test/unit/text.forms-7-18-rest.test.ts | 6 | 0 | 0 |
 | test/unit/text.grammar2.test.ts | 15 | 0 | 0 |
@@ -185,7 +185,7 @@
 | test/unit/text.line-comments.test.ts | 5 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
 | test/unit/text.load.test.ts | 14 | 0 | 0 |
-| test/unit/text.notation-read.test.ts | 56 | 0 | 0 |
+| test/unit/text.notation-read.test.ts | 115 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
 | test/unit/text.payload-done.test.ts | 6 | 0 | 0 |
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |

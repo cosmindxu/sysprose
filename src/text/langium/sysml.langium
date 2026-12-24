@@ -376,7 +376,7 @@ BehaviorStmt infers BehaviorStmt:
       (body=Body | ';')?
     // The payload of a send may be a chain (`send getReading.reading to destination`, §7.17.7).
     | kind=('send' | 'assign' | 'include' | 'terminate')
-      ('action' | 'state' | 'use' 'case')?
+      ('action' | 'state' | isUseCase?='use' 'case')?
       ('<' shortName=Name '>')?
       (name=Name (('::' | '.') chain+=RefName)*)?
       (sendPayload=NewPayload)?
@@ -384,6 +384,10 @@ BehaviorStmt infers BehaviorStmt:
       (body=Body | ';')?
     // `action stop terminate;` (OnOff6, SysML v2 §7.17.10): a terminate action usage named `stop`.
     | 'action' name=Name kind='terminate' (body=Body | ';')
+    // `then action accept x : E;` / `action send S() to q;` (BNF ActionNodeUsageDeclaration: `'action' UsageDeclaration?`):
+    // the word with no name before the statement.
+    | 'action' kind='accept' name=Name BehaviorStmtRest (body=Body | ';')?
+    | 'action' kind='send' (name=Name (('::' | '.') chain+=RefName)* | sendPayload=NewPayload) BehaviorStmtRest (body=Body | ';')?
     // `exhibit state es parallel { … }`: BNF `ExhibitStateUsage` ends in the same
     // `StateUsageBody` as a state usage (SysML v2 §8.2.2.18.2), so `parallel` may
     // stand just before the body. As on `state` (see StateDeclarationTail), the
@@ -453,7 +457,7 @@ RequirementClause infers RequirementClause:
     ( kind='subject' (name=Name)?
         (specializations+=Specialization | multiplicity+=Multiplicity)*
         (valueOp=ValueOp value=Expression)? (body=Body | ';')?
-    | kind=('actor' | 'stakeholder' | 'objective' | 'frame' | 'verify') ('requirement')?
+    | kind=('actor' | 'stakeholder' | 'objective' | 'frame' | 'verify') (isRequirement?='requirement')?
         (name=Name (('::' | '.') chain+=RefName)*)? (specializations+=Specialization | multiplicity+=Multiplicity)*
         (valueOp=ValueOp value=Expression)? (body=Body | ';')?
     // `assert not constraint c { … }` is the published grammar's negated assert. The `not` is parsed on any of the
@@ -500,6 +504,9 @@ Definition infers Definition:
             // but now without an "Ambiguous Alternatives" warning.
           | PlainDeclarationTail )
         | keyword='state' (isDef?='def' | prefixes+=Direction)? ( StateDeclarationTail | NamelessStateDeclarationTail )
+          // `render rendering r : T;` (SysML v2 §7.26, BNF ViewRenderingUsage): a rendering declared where it is used; `render r;`
+          // refers to one.
+        | keyword='render' isRendering?='rendering' DeclarationTail
         | keyword=BaseKeyword (isDef?='def' | prefixes+=Direction)? DeclarationTail
       )
       // A direction may also FOLLOW the keyword (`port in a : Pt;`). Without
