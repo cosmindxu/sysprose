@@ -59,7 +59,7 @@ import {
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
 import { CONTROL_NODE_KINDS } from '@core/metamodel';
-import { effectiveNameOf, generalizationsOf } from '@semantics/inheritance';
+import { effectiveNameOf, generalizationsOf, redefinedClosure } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
   EVIDENCE_QUALIFIED_NAME,
@@ -1519,6 +1519,7 @@ class Mapper {
       },
       (id) => typeof this.model.get(id)?.attrs.unparsedText === 'string',
       (text) => text.startsWith(NOT_SAVED_MARK),
+      (id, text) => [this.model.require(id), ...this.model.descendants(id)].some((e) => Object.entries(e.attrs).some(([k, v]) => k !== 'lineComments' && typeof v === 'string' && v.includes(text))),
     );
     for (const [id, v] of placed) this.model.setAttrs(id, { lineComments: { ...v } });
     const first = notKept[0];
@@ -1529,7 +1530,7 @@ class Mapper {
       message:
         (faulted
           ? `The file has a syntax error, so its ${notKept.length} \`//\` comment(s), from \`${found}\` on, are not kept: a save of the model does not write them back. `
-          : `${notKept.length} \`//\` comment(s) stand inside a statement, the first being \`${found}\`: a save does not write them back. `) +
+          : `${notKept.length} \`//\` comment(s) stand by no declaration that can hold them, the first being \`${found}\`: a save does not write them back. `) +
         'One on a line of its own between declarations, or behind one, is kept.',
       line: first.range.start.line + 1,
       column: first.range.start.character + 1,
@@ -1783,6 +1784,13 @@ class Mapper {
     // the specialization-only pass above decided, so one ungated round here
     // answers for both and the file pays a single extra resolution pass.
     this.specializationFixpoint(() => true, /* verify */ true);
+    // `ref :>> pus : J;` over `ref pus :>> pc;`: the name written is the redefining feature's own, not the farthest one's, which
+    // the type no longer has (KerML Type::removeRedefinedFeatures).
+    for (const req of this.deferredSpecs) {
+      const target = req.op === ':>>' && req.targetId !== undefined ? this.model.get(req.targetId) : undefined;
+      if (target?.declaredName === undefined || req.relId === undefined || !this.model.has(req.relId) || unquoteName(req.ref) !== target.declaredName) continue;
+      if (redefinedClosure(this.model, target).some((g) => g.declaredName !== undefined && g.declaredName !== target.declaredName)) this.model.setAttrs(req.relId, { ownName: true });
+    }
 
     // Endpoints, aliases and dependencies. They READ the graph above and never
     // extend it — a bound connector end adds no general — so one sweep is a
@@ -2261,7 +2269,11 @@ class Mapper {
       }
       if (req.op === ':') {
         if (el.eClass === 'AttributeUsage' || el.eClass === 'AttributeDefinition') {
-          this.model.setAttrs(el.id, { type: req.ref });
+          const slot = this.model.get(el.id)?.attrs.type;
+          if (typeof slot === 'string' && slot !== req.ref) {
+            const held = this.model.get(el.id)?.attrs.alsoTyped;
+            this.model.setAttrs(el.id, { alsoTyped: [...(Array.isArray(held) ? held : []), req.ref] });
+          } else this.model.setAttrs(el.id, { type: req.ref });
           // The one exception to the silence: the type IS there and import visibility withholds it (SH1).
           // `emitPendingWarnings` names that rule; any other unresolved value type queues nothing that survives.
           const pending = { elementId: el.id, ref: req.ref } as PendingWarning;
@@ -2277,7 +2289,10 @@ class Mapper {
           );
           continue;
         }
-        this.model.setAttrs(el.id, { typeRef: req.ref });
+        // One name goes in the slot; a second type (`part v : V, SpatialItem;`) is kept beside it, and bound with it.
+        const typed = this.model.relationshipsFrom(el.id).some((r) => r.eClass === 'FeatureTyping') || typeof this.model.get(el.id)?.attrs.typeRef === 'string';
+        const held = this.model.get(el.id)?.attrs.alsoTyped;
+        this.model.setAttrs(el.id, typed ? { alsoTyped: [...(Array.isArray(held) ? held : []), req.ref] } : { typeRef: req.ref });
         // `typeRef` is a single slot; two unresolved `:` types on one feature
         // (`part x : Gone1, Gone2;`) overwrite each other. Two consequences,
         // and they need different answers. RETRACTION still tests only that
@@ -2780,7 +2795,7 @@ class Mapper {
     // The first unnamed `doc` is the requirement's statement; a named one, or a second, is a note of its own beside it.
     const ofRequirement = owner?.eClass === 'RequirementUsage' || owner?.eClass === 'RequirementDefinition';
     if (owner && ofRequirement && node.name === undefined && owner.attrs.text === undefined && body !== '') {
-      this.model.setAttrs(owner.id, { text: body });
+      this.model.setAttrs(owner.id, { text: body, ...(node.locale !== undefined ? { textLocale: node.locale } : {}) });
     } else {
       // F-follow-up: `doc name /* … */` carries an optional name — preserve it
       // so the serializer's `doc ${name} /* … */` round-trips.
@@ -2788,7 +2803,7 @@ class Mapper {
       this.create('Documentation', {
         ownerId: ownerId ?? undefined,
         declaredName: docName,
-        attrs: ofRequirement ? { body, note: true } : { body },
+        attrs: { body, ...(ofRequirement ? { note: true } : {}), ...(node.locale !== undefined ? { locale: node.locale } : {}) },
       });
     }
   }

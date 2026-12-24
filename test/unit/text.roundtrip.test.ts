@@ -1115,7 +1115,9 @@ describe('serializer — the reference form the resolver agrees with', () => {
     // The farthest base name, where the rule lands it on the target; the own name where it does not (d). A feature
     // that declares its own name keeps the name of what it redefines: R2's `M3 redefines M2`.
     expect(t1).toMatch(/attribute M3 :>> M2 default = 3\.0;/);
-    for (const o of ['a', 'b', 'c']) expect(t1, o).toMatch(new RegExp(`part ${o} : R2 \\{\\s*attribute :>> M = 5\\.0;\\s*\\}`));
+    for (const o of ['a', 'b']) expect(t1, o).toMatch(new RegExp(`part ${o} : R2 \\{\\s*attribute :>> M = 5\\.0;\\s*\\}`));
+    // The target's own name where the author wrote that: R2 has an M3, and no M that another tool would find.
+    expect(t1).toMatch(/part c : R2 \{\s*attribute :>> M3 = 5\.0;\s*\}/);
     expect(t1).toMatch(/part d : R : S \{\s*attribute :>> M2 = 5\.0;\s*\}/);
     const m2 = parseModel(t1).model;
     expect(['a', 'b', 'c', 'd'].map((o) => redefined(m2, o))).toEqual(['P::R2::M3', 'P::R2::M3', 'P::R2::M3', 'P::R::M2']);

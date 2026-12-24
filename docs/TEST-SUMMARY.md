@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 204
-- **Tests:** 6987 total — 6987 passed, 0 failed, 0 skipped
+- **Tests:** 6994 total — 6994 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -182,10 +182,10 @@
 | test/unit/text.forms-7-18-rest.test.ts | 6 | 0 | 0 |
 | test/unit/text.grammar2.test.ts | 15 | 0 | 0 |
 | test/unit/text.lexer.test.ts | 6 | 0 | 0 |
-| test/unit/text.line-comments.test.ts | 5 | 0 | 0 |
+| test/unit/text.line-comments.test.ts | 6 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
 | test/unit/text.load.test.ts | 14 | 0 | 0 |
-| test/unit/text.notation-read.test.ts | 187 | 0 | 0 |
+| test/unit/text.notation-read.test.ts | 193 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
 | test/unit/text.payload-done.test.ts | 6 | 0 | 0 |
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |

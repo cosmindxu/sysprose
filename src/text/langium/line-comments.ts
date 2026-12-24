@@ -7,8 +7,8 @@
  *  - `before`: on the lines above it; `after`: on its last line, behind it; `end`: in its body, behind the last member;
  *    `tail`: below it, where it is the last declaration of the file.
  *
- * So a comment moves, is copied and goes with its declaration. One inside a statement (`part a // why` then `: A;`) has
- * no such place and is returned as not kept.
+ * So a comment moves, is copied and goes with its declaration. One inside a statement (`part a // why` then `: A;`) goes on
+ * the lines above it; one that stands by no declaration is returned as not kept.
  */
 import type { AstNode, LeafCstNode } from 'langium';
 import { CstUtils } from 'langium';
@@ -51,7 +51,8 @@ function memberLists(node: AstNode): { members: AstNode[]; from: number; to: num
 
 /**
  * Place every `//` comment of the file under `root`. `elementOf` says which element a member's text became, `verbatim`
- * which elements are written back as their own source (their comments are in it), `own` which comments Save itself wrote.
+ * which elements are written back as their own source (their comments are in it), `own` which comments Save itself wrote,
+ * `holds` whether a comment is in a text the element, or one in it, keeps as written.
  */
 export function placeLineComments(
   root: AstNode,
@@ -59,6 +60,7 @@ export function placeLineComments(
   elementOf: (node: AstNode) => ElementId | undefined,
   verbatim: (id: ElementId) => boolean,
   own: (text: string) => boolean,
+  holds: (id: ElementId, text: string) => boolean = () => false,
 ): Placed {
   const placed = new Map<ElementId, LineComments>();
   const cst = root.$cstNode;
@@ -112,6 +114,12 @@ export function placeLineComments(
         carried = [];
         if (verbatim(id)) for (const c of between(mc.offset, mc.end)) left.delete(c);
         for (const inner of memberLists(m)) walk(inner.members, inner.from, inner.to, id);
+        // What the bodies inside left: a comment between two words of this statement.
+        for (const c of between(mc.offset, mc.end)) {
+          // One in an expression kept as its own text (`= ( //* ... */ );`) is there already.
+          if (!holds(id, text(c))) slot(id).before = [...(slot(id).before ?? []), text(c)];
+          left.delete(c);
+        }
         previous = id;
       }
       cursor = mc.end;

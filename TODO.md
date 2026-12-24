@@ -2384,7 +2384,8 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       It is undecided on all four now, also where the value comes through another's or a binding. Values in the ONE unknown unit
       compare and add (`cost <= budget`, both `[EUR]`), and a bare number beside one is in it, as beside a unit that is known.
 - [x] **Saves that read the same here and not elsewhere**: `exhibit state x`, `include use case v`, `verify requirement q` and `render r`
-      lost the word that tells a declaration from a reference; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
+      lost the word that tells a declaration from a reference; a usage of two types lost one that the library has; a `doc` its
+      `locale`; `[m/s**2]` became a unit named so; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
       `:>> cmd.lv` named every `lv`. Found by comparing the words of each example with those of its save.
 - [ ] **A value given by a path** (`:>> engine.mass = 100;`) is kept and read by no check: relations over it are undecided.
 - [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside

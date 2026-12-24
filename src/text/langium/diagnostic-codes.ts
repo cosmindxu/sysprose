@@ -194,7 +194,7 @@ const CODES = [
     code: 'mapper/comment-not-kept',
     source: 'mapper',
     severity: 'info',
-    when: 'A `//` comment stands inside a statement (`part a // why` with `: A;` on the next line), where no declaration can hold it. Save writes back a `//` comment that stands on a line of its own between declarations, behind one, or at the end of a body; one inside a statement it does not, nor any in a file with a syntax error. Reported once a file, with the number of them.',
+    when: 'A `//` comment stands by no declaration that can hold it, or the file has a syntax error. Save writes back a `//` comment that stands on a line of its own between declarations, behind one, or at the end of a body, and puts one inside a statement (`part a // why` with `: A;` on the next line) on the line above it. Reported once a file, with the number of them.',
     hint: 'Move the comment to the line above the declaration to keep it on a save.',
   },
   {
