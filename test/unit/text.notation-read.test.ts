@@ -172,13 +172,15 @@ describe('names a general has are found through every way of being one', () => {
 
 describe('what a finding says is so', () => {
   it('a negated clause is kept word for word, and no part of it is called lost', async () => {
-    const { d, saved } = await load('constraint def Lim { attribute m; attribute k; m <= k } part p { constraint lim : Lim; assert not lim { :>> m = 3; :>> k = 2; } }');
+    const { d, own, saved } = await load('constraint def Lim { attribute m; attribute k; m <= k } part p { constraint lim : Lim; assert not lim { :>> m = 3; :>> k = 2; } }');
+    // It refers to `lim`; read as a second one, it made p a scope with two features of one name, and nothing in it was read.
+    expect(own.filter((e) => e.declaredName === 'lim')).toHaveLength(1);
     expect(d.map((x) => x.code)).toContain('mapper/negated-assert-unread');
     expect(d.map((x) => x.code)).not.toContain('mapper/parsed-detail-unread');
     expect(saved()).toContain('assert not lim { :>> m = 3; :>> k = 2; }');
   });
   it('a requirement with no formula is said to group others, to be text, or to hold neither', async () => {
-    const text = `package P { requirement mass { doc /* light */ } requirement cost { doc /* cheap */ } requirement both { doc /* two */ require mass; require cost; } requirement bare; requirement spec { requirement a1 { doc /* x */ } requirement a2; } requirement same = mass; requirement kyoto { language "en" /* clean */ } constraint def C; requirement def R { assume constraint c1 : C; } requirement r : R; }`;
+    const text = `package P { requirement mass { doc /* light */ } requirement cost { doc /* cheap */ } requirement both { doc /* two */ require mass; require cost; } requirement bare; requirement spec { requirement a1 { doc /* x */ } requirement a2; } requirement same = mass; requirement lib1 : Requirements::FunctionalRequirementCheck { requirement sub; } variation requirement pick { variant requirement one; } requirement kyoto { language "en" /* clean */ } constraint def C; requirement def R { assume constraint c1 : C; } requirement r : R; }`;
     const rows = (await verifyModel((await loadModelText(text, { fileName: 'g.sysml' })).model!, { engine: 'literal', sourceText: text })).results;
     const of = (n: string) => rows.filter((r) => r.requirement?.qualifiedName === `P::${n}`).map((r) => r.detail).join(' ');
     expect(of('both')).toContain('writes no formula of its own: it takes in `mass`, `cost`, and what those state is judged where it is written');
@@ -186,6 +188,10 @@ describe('what a finding says is so', () => {
     expect(of('mass')).toContain('carries prose and no constraint body');
     expect(of('bare')).toContain('no constraint body and no text');
     expect(of('spec')).toContain('no text of its own: it holds `a1`, `a2`, each judged by itself');
+    // Neither the library's own features nor the requirement itself are what it holds.
+    expect(of('lib1')).toContain('it holds `sub`, which is judged by itself');
+    expect(of('pick')).toContain('it holds `one`, which is judged by itself');
+    expect(of('pick::one')).toContain('no constraint body and no text');
     expect(of('same')).toContain('is given as `mass`, which is judged where it is written');
     expect(of('kyoto')).toContain('carries prose and no constraint body');
   });
