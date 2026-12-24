@@ -37,6 +37,7 @@
  * answer the same kind of question.
  */
 
+import { pathValuesNested } from '@semantics/path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -452,6 +453,7 @@ export function keywordUsesOf(model: Model, id: ElementId): KeywordUse[] {
  * content, and was it dropped because somebody tagged it `#prose`?
  */
 export function contractReport(model: Model, opts: ContractReportOptions = {}): ContractReport {
+  model = pathValuesNested(model);
   const scoped = inScope(model, opts.scopeId);
   const keywords = opts.keywords === true ? keywordUses(model, scoped) : [];
   const contracts = contractsOf(model).filter((c) => scoped(c.id));
@@ -562,6 +564,7 @@ export interface ObligationReport {
  * their model is out of reach.
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
+  model = pathValuesNested(model);
   const scoped = inScope(model, opts.scopeId);
   const obligations = obligationsOf(model, opts);
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
@@ -1410,6 +1413,7 @@ function freeableSentence(rows: readonly Obligation[]): string {
  * loaded, and that is a dynamic import. Everything after that answer is pure.
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
+  model = pathValuesNested(model);
   const engineAsked: VerifyEngineOption = opts.engine ?? 'auto';
   const free = [...(opts.free ?? [])];
   const allowInconclusive = opts.allowInconclusive === true;
@@ -2157,6 +2161,7 @@ export async function consistencyReport(
   model: Model,
   opts: ConsistencyReportOptions = {},
 ): Promise<ConsistencyReport> {
+  model = pathValuesNested(model);
   const allowInconclusive = opts.allowInconclusive === true;
   const withValues = opts.withValues === true;
   const minimize = opts.minimize === true;
@@ -2490,6 +2495,7 @@ export async function refinementReport(
   model: Model,
   opts: RefinementReportOptions = {},
 ): Promise<RefinementReport> {
+  model = pathValuesNested(model);
   const allowInconclusive = opts.allowInconclusive === true;
   const via = opts.via ?? 'composition';
   const connectionsAsEqualities = opts.connectionsAsEqualities === true;
@@ -2811,6 +2817,7 @@ export async function boundsReport(
   model: Model,
   opts: BoundsReportOptions,
 ): Promise<BoundsReport> {
+  model = pathValuesNested(model);
   const sense: BoundsSense = opts.sense ?? 'max';
   const withRequirements = opts.withRequirements === true;
   const modelVersion = modelVersionOf(model, opts.sourceText);
@@ -3183,6 +3190,7 @@ export async function faultTreeReport(
   model: Model,
   opts: FaultTreeReportOptions = {},
 ): Promise<FaultTreeReport> {
+  model = pathValuesNested(model);
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const behaviouralLane = behaviouralLaneCensus(model);
 
@@ -3580,6 +3588,7 @@ export interface ComposeReport {
 }
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
+  model = pathValuesNested(model);
   const load = await loadZ3();
   if (load.absent) {
     return { toolAbsent: true, result: null, discharged: 0, refuted: 0, open: 0, undecided: 0, reason: load.reason };

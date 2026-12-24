@@ -15,6 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
+import { pathValuesNested } from './path-values';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   ALLOCATION_KINDS,
@@ -1449,6 +1450,7 @@ function verdictOf(rows: readonly LinkBudgetRow[], allowInconclusive: boolean): 
 
 export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
+  model = pathValuesNested(model);
   const prepared = prepare(model, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const rows = prepared.map((p) => ({ ...p.row }));

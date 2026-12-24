@@ -2043,11 +2043,16 @@ and §21.4–21.11.
       honest "absent" with the reason instead of hanging; pinned by a case in the file (the budget's bound, and a real
       start under the same wrapper). The job limit (120 min) and the per-case CI line stay as the second line of
       defence. [review 2026-12-07; CI-hang 2026-12-10]
-- [ ] **It still hangs now and then, and not at the start.** A hung worker was paused on 2026-12-24 and its stack read: the main
-      thread spins in `solver_check_assumptions` → `free` → `pthread_mutex_timedlock` → `emscripten_futex_wait`, on the allocator's
-      lock, which a thread of the solver holds. No budget in this file can end it, as the call is synchronous. Seen in the case
-      that starts a second solver in one process (`resetZ3Cache()`, tests only) and passing when run again. To settle: whether one
-      start alone can meet it, and a check run in a worker that can be ended.
+- [x] **It still hung now and then, and not at the start.** Cause proven 2026-12-24: when a check is given up its thread is
+      stopped, and a thread stopped inside `malloc` or `free` keeps z3's allocator lock for good. The cancelled call then runs the
+      library's clean-up (`finally { Mod._free(…) }`), which waits for that lock on the main thread and never returns. Reproduced by
+      stopping the thread while the lock word was set: 4 of 4 hung with it held, 144 of 144 returned with it free. FIXED: a module
+      whose threads were stopped is switched off before its call is cancelled (`disarm`, `z3-bridge.ts`); the same trial then ran
+      346 rounds without a hang. The library's own `killThreads` hangs the same way (5.3.3, 4 of 4 with the lock held; the code is the same in 5.5.0):
+      reported as https://github.com/Z3Prover/z3/issues/12268.
+- [ ] **Node itself stopped twice in that trial** (`Check failed: jit_page_->allocations_.erase(addr) == 1`, V8 of Node 24.19), once
+      before the fix and once after, when some ten to fifty modules had been made and dropped in one process. Not seen in 4,789
+      rounds that stopped the thread at any moment, nor in the tests.
 
 ## Coverage matrix — silent passes found (cov-matrix)
 
@@ -2387,7 +2392,13 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       lost the word that tells a declaration from a reference; a usage of two types lost one that the library has; a `doc` its
       `locale`; `[m/s**2]` became a unit named so; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
       `:>> cmd.lv` named every `lv`. Found by comparing the words of each example with those of its save.
-- [ ] **A value given by a path** (`:>> engine.mass = 100;`) is kept and read by no check: relations over it are undecided.
+- [x] **A value given by a path** (`:>> engine.mass = 100;`) is read by the checks as its nested form
+      (`part :>> engine { attribute :>> mass = 100; }`; `src/semantics/path-values.ts`), where the two say alike. Elsewhere (another
+      value stated for the feature, a name in the value, several engines) what reads it is undecided: until now a type's own
+      `mass default = 300` was read past the path, and answered.
+- [ ] **A path value whose text names something** (`:>> engine.mass = dry * 0.1;`): each name would have to be read from where it is
+      written. And the surfaces that do not go through a report or the page's findings (simulation, the design solver, the
+      measures table) still read such a feature without its path.
 - [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside
       its model, 2026-12-24). 90 have no formula: they are text, hold neither, or take in others that are judged by themselves.
       14 compare values the model leaves open. Of the rest, 32 read a value two features could give, 7 are typed by a constraint

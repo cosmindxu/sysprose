@@ -66,6 +66,11 @@ const fake = {
   behaviour: {} as Behaviour,
   inits: 0,
   terminated: 0,
+  /** The library's clean-up, which spins for ever once a stopped thread holds the allocator's lock. */
+  frees: 0,
+  free: undefined as unknown as () => void,
+  library: {} as Record<string, () => void>,
+  atCancel: undefined as { em: { _free: () => void }; Z3: Record<string, () => void> } | undefined,
   /** Solvers and optimisers built, and checks started on them. */
   constructed: 0,
   checksStarted: 0,
@@ -134,12 +139,14 @@ vi.mock('z3-solver', () => ({
         return solver('optimize');
       }
     }
-    return {
+    const made = {
       getVersionString: () => '0.0.0-fake',
       getFullVersion: () => 'Z3 0.0.0-fake',
       setParam: () => {},
       Context: () => ({ Solver, Optimize }),
+      Z3: fake.library,
       em: {
+        _free: fake.free,
         PThread: {
           terminateAllThreads: () => {
             fake.terminated += 1;
@@ -153,12 +160,14 @@ vi.mock('z3-solver', () => ({
               async_cancel: (reason: unknown) => {
                 if (fake.behaviour.cancelThrows) throw new Error('module past helping');
                 fake.order.push('cancel');
+                fake.atCancel = made;
                 fake.cancelled.push(reason);
                 for (const reject of fake.rejects.splice(0)) reject(reason);
               },
             }),
       },
     };
+    return made;
   },
 }));
 
@@ -199,6 +208,10 @@ beforeEach(() => {
   fake.behaviour = {};
   fake.inits = 0;
   fake.terminated = 0;
+  fake.frees = 0;
+  fake.free = () => void (fake.frees += 1);
+  fake.library = { solver_dec_ref: () => void (fake.frees += 1) };
+  fake.atCancel = undefined;
   fake.constructed = 0;
   fake.checksStarted = 0;
   fake.released = [];
@@ -634,6 +647,21 @@ describe('the solver, the optimiser and the model are released between checks', 
  * when `async_cancel` runs, as the real module does.
  */
 describe('a module the bridge gives up on has its pending call cancelled', () => {
+  it('a module whose threads were stopped frees nothing: its allocator’s lock may be held for good', async () => {
+    fake.behaviour.check = () => new Promise(() => {});
+    const z = await loadZ3();
+    if (z.absent) throw new Error(z.reason);
+    void z.check(SCRIPT, { timeoutMs: 50 }).catch(() => {});
+    await Promise.resolve();
+    resetZ3Cache({ terminate: true });
+    // Switched off by the time the call is cancelled, as the library's clean-up runs on the rejection.
+    expect(fake.order.slice(-2)).toEqual(['stop', 'cancel']);
+    const { em, Z3 } = fake.atCancel!;
+    em._free();
+    expect(() => Z3.solver_dec_ref!()).toThrow('Z3 threads were terminated');
+    expect(fake.frees).toBe(0);
+  });
+
   it('a terminate with a check in flight cancels it after the threads stop: a death, at once', async () => {
     const deaths = z3DeathCount();
     fake.behaviour.check = () => new Promise<Status>(() => {});

@@ -48,6 +48,7 @@ import {
   resetZ3Cache,
   Z3ModuleDeadError,
   z3DeathCount,
+  z3Internals,
   z3Disabled,
   type Z3Backend,
 } from '@semantics/smt/z3-bridge';
@@ -591,6 +592,15 @@ describe('a terminated module’s abandoned check is cancelled and does not hold
       await new Promise((r) => setTimeout(r, 300));
       expect(orphanOutcome, 'the undecidable check answered: nothing was abandoned').toBe('pending');
       const deaths = z3DeathCount();
+      // The real library's clean-up calls `_free` when the call is cancelled. With the stopped thread holding the
+      // allocator's lock that call never returned, and this file hung (2026-12-23): it must not reach the module.
+      const em = (z3Internals()!.z3 as unknown as { em: { _free: (at: number) => void } }).em;
+      let freed = 0;
+      const free = em._free;
+      em._free = (at) => {
+        freed += 1;
+        free(at);
+      };
       resetZ3Cache({ terminate: true });
 
       const b = await loadZ3();
@@ -606,6 +616,7 @@ describe('a terminated module’s abandoned check is cancelled and does not hold
       expect(wall, 'the fresh module waited on the abandoned check').toBeLessThan(5000);
 
       await orphan;
+      expect(freed, 'the terminated module was asked to free').toBe(0);
       expect(orphanOutcome, 'the abandoned check was left hanging or read as an `error` outcome').toBeInstanceOf(
         Z3ModuleDeadError,
       );

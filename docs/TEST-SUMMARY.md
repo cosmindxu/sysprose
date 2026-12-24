@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 204
-- **Tests:** 6994 total — 6994 passed, 0 failed, 0 skipped
+- **Files:** 205
+- **Tests:** 7009 total — 7009 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -155,6 +155,7 @@
 | test/unit/semantics.parallel-nested.test.ts | 14 | 0 | 0 |
 | test/unit/semantics.parallel-region-parallel.test.ts | 9 | 0 | 0 |
 | test/unit/semantics.parallel-root.test.ts | 29 | 0 | 0 |
+| test/unit/semantics.path-values.test.ts | 14 | 0 | 0 |
 | test/unit/semantics.play-start.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.relations.test.ts | 19 | 0 | 0 |
 | test/unit/semantics.requirements.test.ts | 36 | 0 | 0 |
@@ -170,7 +171,7 @@
 | test/unit/semantics.units.test.ts | 81 | 0 | 0 |
 | test/unit/semantics.variability.test.ts | 113 | 0 | 0 |
 | test/unit/simulate.test.ts | 32 | 0 | 0 |
-| test/unit/smt-z3-bridge-death.test.ts | 42 | 0 | 0 |
+| test/unit/smt-z3-bridge-death.test.ts | 43 | 0 | 0 |
 | test/unit/store.library-refresh.test.ts | 6 | 0 | 0 |
 | test/unit/store.reducers.test.ts | 354 | 0 | 0 |
 | test/unit/text.bracket-expr.test.ts | 52 | 0 | 0 |

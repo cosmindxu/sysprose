@@ -51,7 +51,9 @@
  *    The abandoned call is cancelled with the threads (`async_cancel`, the
  *    module's own hook): its promise rejects, so the caller is not left
  *    waiting, and the 600 s keep-alive timer the call left behind is cleared,
- *    so the process can end. `z3-solver` 5.2 kept ONE lock for the whole
+ *    so the process can end. Before that the module is switched off ({@link
+ *    disarm}): its clean-up would wait for a lock a stopped thread may hold.
+ *    `z3-solver` 5.2 kept ONE lock for the whole
  *    process and no such hook, and this file gave the lock back by hand and
  *    ended the command itself; 5.3.1 has a lock per module and the hook.
  *  - **No z3 call on the main thread overlaps a check.** This is what killed
@@ -415,7 +417,9 @@ interface Z3Api {
    * internals, not its contract. `async_cancel` is also the mark of a
    * `z3-solver` with the finalizer fix ({@link initialise}).
    */
-  em?: { PThread?: { terminateAllThreads?: () => void }; async_cancel?: (reason?: Error) => void };
+  em?: { PThread?: { terminateAllThreads?: () => void }; async_cancel?: (reason?: Error) => void; _free?: (at: number) => void };
+  /** The library's C functions, which its clean-up calls; switched off with the module ({@link disarm}). */
+  Z3?: Record<string, unknown>;
 }
 interface Z3Context {
   Solver: new () => Z3Solver;
@@ -911,11 +915,35 @@ function terminateThreads(entry: CachedModule): void {
   } catch {
     // The module is already past helping; nothing to report and nowhere to.
   }
+  disarm(entry);
   // Its own try: a stop that threw must not leave the keep-alive timer running.
   try {
     entry.z3.em?.async_cancel?.(new Error(THREADS_TERMINATED));
   } catch {
     // As above.
+  }
+}
+
+/**
+ * Let nothing run in a module whose threads were stopped: its memory is dropped whole, so there is nothing to free.
+ *
+ * A thread stopped inside `malloc` or `free` keeps the allocator's lock for good. The cancelled call then runs the
+ * library's own clean-up (`finally { Mod._free(…) }` in `solver_check_assumptions`, and the frees it had put off), and
+ * the first `free` waits for that lock on the main thread, spinning, with no timer able to fire: the process hangs.
+ * Measured on 5.3.3 by stopping the thread while the lock word was set: 4 of 4 hung with it held, 144 of 144 returned
+ * with it free.
+ */
+function disarm(entry: CachedModule): void {
+  const { em, Z3 } = entry.z3;
+  if (em?._free !== undefined) em._free = () => {};
+  if (Z3 === undefined) return;
+  for (const [name, f] of Object.entries(Z3)) {
+    // The library ignores what its clean-up throws, and any other call on this module is a fault to report as its death.
+    if (typeof f === 'function') {
+      Z3[name] = () => {
+        throw new Error(THREADS_TERMINATED);
+      };
+    }
   }
 }
 
