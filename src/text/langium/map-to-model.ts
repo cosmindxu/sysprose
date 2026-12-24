@@ -1282,6 +1282,8 @@ class Mapper {
     for (const d of details) {
       const c = d.statement.$cstNode;
       if (c !== undefined && errorAt.some((o) => o >= c.offset && o < c.end)) continue;
+      // A statement kept word for word carries every part of it, and has been said.
+      if (this.keptNodes.has(d.statement)) continue;
       // A member of a statement refused whole (`allocation def …`, `namespace …`: an error at its start) was never mapped.
       let refusedAncestor = false;
       for (let a = d.statement.$container; a !== undefined && !refusedAncestor; a = a.$container) {
@@ -1864,6 +1866,7 @@ class Mapper {
   private sayUnusedFirsts(): void {
     for (const f of this.firstsAlone) {
       if (f.used === true || f.node === undefined) continue;
+      this.keptNodes.add(f.node);
       const code = 'mapper/kept-as-written';
       const found = `first ${f.ref};`;
       this.diagnostics.push({
@@ -2591,6 +2594,7 @@ class Mapper {
         // `succession S first a if c then b;` (§7.17.5) is taken only where `c` holds: a transition with a guard, as `if c then b;` is.
         const edge = s.guard ? this.makeEdge('TransitionUsage', ownerId, s.source, s.target, node, { guard: exprText(s.guard) }) : this.makeEdge('Succession', ownerId, s.source, s.target, node);
         // `succession s1 first a then b;` — the succession's own name (BNF SuccessionAsUsage).
+        if (s.visibility) this.model.setAttrs(edge.id, { visibility: s.visibility });
         const sName = unquoteName(s.name);
         if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
         for (const spec of s.specializations ?? []) this.applySpecialization(edge, spec);
@@ -2728,7 +2732,10 @@ class Mapper {
    * A statement that is legal, that no check uses, and that no metaclass here holds: kept word for word, so a save writes it
    * back, and said (`mapper/kept-as-written`), so no reader takes a verdict to rest on it.
    */
+  private readonly keptNodes = new Set<AstNode>();
+
   private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string): void {
+    this.keptNodes.add(node);
     this.create('ReferenceUsage', { ownerId: ownerId ?? undefined, attrs: { keywordless: true, keptStatement: form, unparsedText: node.$cstNode?.text ?? '' } });
     this.sayKept(node, form, why);
   }
@@ -2859,6 +2866,8 @@ class Mapper {
   /** `dependency (id from)? clients… to suppliers…` → a Dependency relationship. */
   private mapDependency(node: Dependency, ownerId: ElementId | null): void {
     const attrs: Record<string, AttrValue> = {};
+    // `#refinement dependency a to b;` (§7.27.4): its own keywords.
+    if (node.prefixMeta.length > 0) attrs.metadata = node.prefixMeta.map((p) => p.type);
     if (node.client.length) attrs.sourceRef = node.client[0];
     if (node.supplier.length) attrs.targetRef = node.supplier[0];
     // The full lists are kept only when there is more than one endpoint (a
@@ -3320,6 +3329,7 @@ class Mapper {
       if (node.body) for (const m of node.body.members) this.mapMember(m, req.id);
       reqRef = node.declName ?? name;
     }
+    const heldBody = node.specializations.length === 0 ? node.body : undefined;
     const satRef = node.satisfier;
     const el = this.create('Satisfy', {
       ownerId: ownerId ?? undefined,
@@ -3342,6 +3352,8 @@ class Mapper {
       (r) => `Unresolved requirement '${r}'`,
       (r) => `Unresolved satisfier '${r}'`,
     );
+    // `satisfy r by p { … }`: the body is the satisfaction's (§7.21.4).
+    if (heldBody) for (const m of heldBody.members) this.mapMember(m, el.id);
   }
 
   /**
@@ -3547,6 +3559,7 @@ class Mapper {
     const srcRef = node.source;
     const tgtRef = node.target;
     const attrs: Record<string, AttrValue> = {};
+    if (node.visibility) attrs.visibility = node.visibility;
     if (trigger) attrs.trigger = trigger;
     if (trigger && payloadName) attrs.payloadName = payloadName;
     if (timeTrigger) attrs.timeTrigger = timeTrigger;
@@ -4146,11 +4159,11 @@ class Mapper {
       // the keyword back instead of turning it into a streaming `flow`.
       if (node.keyword === 'message') flowAttrs.isMessage = true;
       // `of c : C = m.c` (§7.16.3): what the payload is bound to.
-      if (node.ofValue) flowAttrs.payloadValue = exprText(node.ofValue);
+      if (node.ofValue && node.ofValueOp) Object.assign(flowAttrs, { payloadValue: exprText(node.ofValue), ...(node.ofValueOp === '=' ? {} : { payloadValueOp: node.ofValueOp }) });
       if (successionFlow) flowAttrs.successionFlow = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
       this.refuseEndDetail(node, node.keyword === 'message' ? 'message' : 'flow', [
-        ...[...(node.ofMult ?? []), ...(node.fromMult ?? []), ...(node.toMult ?? [])].map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]),
+        ...[...(node.fromMult ?? []), ...(node.toMult ?? [])].map((m): [string, boolean] => [`multiplicity \`${cstText(m)}\``, true]),
         ...[...(node.fromSpecs ?? []), ...(node.toSpecs ?? [])].map((m): [string, boolean] => [`end specialization \`${cstText(m)}\``, true]),
       ]);
       if (node.flowTo) flowAttrs.targetRef = node.flowTo;
@@ -4158,6 +4171,17 @@ class Mapper {
       // (`attrs.definedBy`), read by `connector-typing-kind` and written back by the serializer.
       const definedBy = node.specializations.filter((sp) => sp.op === ':' && !sp.conjugated).flatMap((sp) => sp.types);
       if (definedBy.length > 0) flowAttrs.definedBy = definedBy.join(', ');
+      // `flow :>> publish_message from … to …`: what it redefines or subsets, kept as written like its typing.
+      const others = node.specializations.filter((sp) => sp.op !== ':').map((sp) => `${sp.op} ${sp.types.join(', ')}`);
+      if (others.length > 0) flowAttrs.alsoOf = others;
+      if (node.visibility) flowAttrs.visibility = node.visibility;
+      // `then message m …;` (§7.17.4) orders it after what stands before: kept, and followed by no run, since it is no step.
+      if (node.succession) {
+        flowAttrs.succession = node.succession;
+        this.sayKept(node, `${node.succession} ${node.keyword}`, 'the order it gives a flow or a message is followed by no run and no check');
+      }
+      const count = readableMultiplicities(node.ofMult);
+      if (count.length > 0) flowAttrs.payloadMult = count[count.length - 1]!;
       const flow = this.create('Flow', {
         ownerId: ownerId ?? undefined,
         declaredName: unquoteName(node.name),
@@ -4209,7 +4233,9 @@ class Mapper {
     if (node.via) attrs.via = node.via;
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
     if (node.ofName) attrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
-    if (node.ofValue) attrs.payloadValue = exprText(node.ofValue);
+    if (node.ofValue && node.ofValueOp) Object.assign(attrs, { payloadValue: exprText(node.ofValue), ...(node.ofValueOp === '=' ? {} : { payloadValueOp: node.ofValueOp }) });
+    const payloadCount = readableMultiplicities(node.ofMult);
+    if (payloadCount.length > 0) attrs.payloadMult = payloadCount[payloadCount.length - 1]!;
     if (node.sendTarget) attrs.sendTarget = node.sendTarget;
     if (node.modifiers && node.modifiers.length) attrs.modifiers = [...node.modifiers];
     if (node.prefixMeta && node.prefixMeta.length) {

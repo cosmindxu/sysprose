@@ -260,7 +260,7 @@ FirstThenStmt infers FirstThen:
 // ─────────────────────────── transitions ─────────────────────────────
 
 TransitionStmt infers Transition:
-    'transition'
+    (visibility=Visibility)? 'transition'
     // `transition t2 :>> t1 first a …` (SysML v2): a Specialization-style tail (`:>>` / `redefines`) before `first`.
     (name=Name (specializations+=Specialization)? 'first' | specializations+=Specialization 'first' | ('first')?)
     // `entry action initial; transition initial then off;`: the entry action the word names (§7.18.2, §8.2.2.18.3).
@@ -491,6 +491,8 @@ Definition infers Definition:
             // multiplicity stands between `end` and the keyword, `end [1..*] ordered part device` takes the modifiers
             // after it. Only before a kind keyword, so `end [0..2];` keeps reading its multiplicity in DeclSpecs.
           | (endMult+=Multiplicity (prefixes+=Prefix)* (prefixMeta+=PrefixMetadata)*)? keyword=BaseKeyword (isDef?='def' | prefixes+=Direction)? DeclarationTail
+            // `end [*] ref cause : Situation;`: the same, before a feature with no kind keyword but `ref`.
+          | endMult+=Multiplicity (prefixes+=Prefix)* prefixes+='ref' (prefixMeta+=PrefixMetadata)* PlainDeclarationTail
             // Keyword-less prefixed feature: its name must NOT be a word that
             // is also a BaseKeyword (see PlainRefName), so `ref occurrence :>> x`
             // deterministically parses as an anonymous occurrence usage — the
@@ -576,7 +578,8 @@ fragment StateDeclarationTail:
     (isSufficient?='all')?
     ( preMult+=Multiplicity )?
     ('<' shortName=Name '>')?
-    name=RefName
+    // `state initial;`: `initial` is a word of this tool's own elsewhere.
+    name=(RefName | InitialRef)
     DeclSpecs
     StateDeclTailRest;
 

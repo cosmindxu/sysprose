@@ -2362,10 +2362,10 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.
 - [x] **All 252 of the OMG's example models load without an error, and are saved without loss** (`scripts/omg-examples.ts`,
       release 15e8a465; 178 on 2026-12-23, 252 on 2026-12-24). `test/unit/text.notation-read.test.ts` holds each form.
-- [ ] **84 of the 252 carry a warning** (134 had none at first, 168 now). Some are right: the collection has models that are odd
-      on purpose. Not yet looked into one by one: `redefinition-not-inherited` (19 files), `parsed-detail-unread` (13),
-      `unknown-unit` (12), `unresolved-specialization` (11), `inherited-name-conflict` (10), `connection-compatibility` (7).
-- [ ] **1 of the 153 requirements and constraints in them is decided.** 87 are text with no clause and at least 14 compare values
+- [ ] **53 of the 252 carry a warning** (118 at first). In 16 a requirement has no subject, which is so. The others are not all
+      looked into: `inherited-name-conflict` (7 files), `connection-compatibility` (7), `flow-end-compatibility` (4),
+      `value-name-unresolved` (4), and kinds in three files or fewer. The collection has models that are odd on purpose.
+- [ ] **1 of the 156 requirements and constraints in them is decided.** 87 are text with no clause and at least 14 compare values
       the model leaves open, so neither can be. The rest name what is not read: a value two features could give, `sum(…)`, a
       constraint typed by a definition whose parameters are bound where it is used.
 - [x] **An `if` or a loop inside a branch or a loop was not run**, in a run said to be complete. Every statement of a body is run

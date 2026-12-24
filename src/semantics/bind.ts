@@ -577,24 +577,30 @@ function redefinitionHits(
     // owner, so `part c : Engine { part p :>> port1; }` finds Engine's feature —
     // then the full closure (transitive generals + implicit library bases).
     const seen = new Set<ElementId>();
-    const ordered = redefinitionGenerals(model, owningType);
-    for (const general of ordered) {
-      if (seen.has(general.id)) continue;
-      seen.add(general.id);
-      let anchor = resolveName(model, general.id, head);
-      if (anchor && explicit && anchor.attrs.implicit === true) anchor = resolveWithoutCopies(model, general.id, head);
-      if (!anchor) continue;
-      // A qualified or dotted name (`:>> Q::M`) says which feature it means.
-      const hit =
-        rest.length === 0
-          ? mostSpecificRedefining(model, ordered, anchor, featureId, explicit)
-          : descendFrom(model, anchor, rest, /* allowNonPublicImports */ false, insiderScopes);
-      if (hit && hit.id !== featureId && !(explicit && hit.attrs.implicit === true)) {
-        first ??= hit;
-        found.add(hit.id);
-        if (!all) break;
+    const own = redefinitionGenerals(model, owningType);
+    const search = (generals: ElementRecord[]): void => {
+      for (const general of generals) {
+        if (seen.has(general.id)) continue;
+        seen.add(general.id);
+        let anchor = resolveName(model, general.id, head);
+        if (anchor && explicit && anchor.attrs.implicit === true) anchor = resolveWithoutCopies(model, general.id, head);
+        if (!anchor) continue;
+        // A qualified or dotted name (`:>> Q::M`) says which feature it means.
+        const hit =
+          rest.length === 0
+            ? mostSpecificRedefining(model, generals, anchor, featureId, explicit)
+            : descendFrom(model, anchor, rest, /* allowNonPublicImports */ false, insiderScopes);
+        if (hit && hit.id !== featureId && !(explicit && hit.attrs.implicit === true)) {
+          first ??= hit;
+          found.add(hit.id);
+          if (!all) break;
+        }
       }
-    }
+    };
+    search(own);
+    // What the owner borrows names from is asked only where its generals have none of the name: working it out walks the
+    // generals again, and nearly every redefinition is found without it.
+    if (first === undefined) search(borrowedGenerals(model, owningType));
   }
   return { ...(first ? { first } : {}), distinct: found.size };
 }
@@ -629,7 +635,7 @@ function resolveWithoutCopies(model: Model, general: ElementId, head: string): E
 
 /** The types whose features `:>>` is read against in `owningType`: its explicit generals, then the full closure. */
 function redefinitionGenerals(model: Model, owningType: ElementId): ElementRecord[] {
-  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType), ...borrowedGenerals(model, owningType)];
+  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType), ...referencedVariant(model, owningType)];
 }
 
 /**
@@ -656,6 +662,21 @@ export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
     for (const g of generalizationsWithImplicit(model, el.ownerId)) direct.push(...model.children(g.id).filter((c) => c.attrs.requirementRole === role));
   }
   direct.push(...keywordFeatures(model, id));
+  // The body of `satisfy r by p { … }` is the satisfied requirement's (§7.21.4).
+  if (el.eClass === 'Satisfy') for (const t of el.target ?? []) if (model.has(t)) direct.push(model.require(t));
+  // A type of the library an attribute names, held as text (`attribute pf : QuantityPowerFactor { :>> quantity = … }`).
+  const typed = el.attrs.type ?? el.attrs.typeRef;
+  if (typeof typed === 'string' && model.hasLibrary) {
+    const t = resolveFullName(model, typed, el.ownerId, { exclude: id }) ?? findLibraryType(model, typed);
+    if (t) direct.push(t);
+  }
+  // What its generals refer to in turn (`perform :>> t` over `perform test;`), and the feature it redefines by a name the
+  // library gives, which stays text: `:>> coordinateFrame { :>> transformation … }`.
+  for (const g of generalizationsWithImplicit(model, id)) if (g.attrs.isLibrary !== true) direct.push(...referencedFeatures(model, g.id));
+  for (const ref of model.hasLibrary && Array.isArray(el.attrs.redefines) ? el.attrs.redefines.map(String) : []) {
+    const named = resolveRedefinedFeature(model, ref, id, el.ownerId) ?? namelessNamed(model, el, ref);
+    if (named) direct.push(named);
+  }
   const out = new Map<ElementId, ElementRecord>();
   for (const g of direct) for (const x of [g, ...generalizationsWithImplicit(model, g.id)]) if (x.id !== id && !out.has(x.id)) out.set(x.id, x);
   return [...out.values()];
@@ -663,10 +684,18 @@ export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
 
 /** Does a general of `el`'s owner have a feature that is `ref` by what it redefines (`attribute :>> length [1];`, with no name of its own)? */
 export function inheritsNamed(model: Model, el: ElementRecord, ref: string): boolean {
-  if (el.ownerId === null || /[.:]/.test(ref)) return false;
+  return namelessNamed(model, el, ref) !== undefined;
+}
+
+function namelessNamed(model: Model, el: ElementRecord, ref: string): ElementRecord | undefined {
+  if (el.ownerId === null || /[.:]/.test(ref)) return undefined;
   const redefines = (c: ElementRecord): boolean => (Array.isArray(c.attrs.redefines) ? c.attrs.redefines.includes(ref) : c.attrs.redefines === ref);
   const generals = [...generalizationsWithImplicit(model, el.ownerId), ...borrowedGenerals(model, el.ownerId)];
-  return generals.some((g) => model.children(g.id).some((c) => c.id !== el.id && c.declaredName === undefined && (effectiveNameOf(model, c) === ref || redefines(c))));
+  for (const g of generals) {
+    const hit = model.children(g.id).find((c) => c.id !== el.id && c.declaredName === undefined && !isRelationship(c.eClass) && (effectiveNameOf(model, c) === ref || redefines(c)));
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 /** Does `ref` name what an accept action receives: `trigger.cmd`, for `action trigger accept cmd : Cmd;`? */
@@ -1241,7 +1270,8 @@ export function resolveImportTargets(
       const raw = el.attrs.importedName;
       if (typeof raw !== 'string' || raw.trim() === '') continue;
       const recursive = /::\*\*\s*$/.test(raw);
-      const name = raw.replace(/::\*+\s*$/, '').trim();
+      // `A::*::**` reaches what `A::**` does: the members of A, and theirs.
+      const name = raw.replace(/(?:::\*+)+\s*$/, '').trim();
       if (name === '') continue;
       // An import names a NAMESPACE — a package is the usual answer, so the
       // type-candidate filter the typing resolver uses would reject exactly the

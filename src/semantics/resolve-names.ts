@@ -317,16 +317,17 @@ export function referencedFeatures(model: Model, id: ElementId): ElementRecord[]
   const out: ElementRecord[] = [];
   const queue = [id];
   const seen = new Set<ElementId>(queue);
-  // A snapshot or a time slice is a portion of what owns it (SysML v2 §7.9.3), so it has the same features.
-  const self = model.get(id);
-  const whole = self?.ownerId != null && (self.attrs.isSnapshot === true || self.attrs.isTimeslice === true) ? model.get(self.ownerId) : undefined;
-  if (whole !== undefined && (isUsage(whole.eClass) || whole.eClass.endsWith('Definition'))) {
-    seen.add(whole.id);
-    out.push(whole);
-    queue.push(whole.id);
-  }
   while (queue.length > 0) {
-    for (const r of model.relationshipsFrom(queue.shift()!)) {
+    const at = queue.shift()!;
+    // A snapshot or a time slice is a portion of what owns it (SysML v2 §7.9.3), so it has the same features.
+    const self = model.get(at);
+    const whole = self?.ownerId != null && (self.attrs.isSnapshot === true || self.attrs.isTimeslice === true) ? model.get(self.ownerId) : undefined;
+    if (whole !== undefined && !seen.has(whole.id) && (isUsage(whole.eClass) || whole.eClass.endsWith('Definition'))) {
+      seen.add(whole.id);
+      out.push(whole);
+      queue.push(whole.id);
+    }
+    for (const r of model.relationshipsFrom(at)) {
       if (r.eClass !== 'ReferenceSubsetting') continue;
       for (const t of r.target ?? []) {
         const el = model.get(t);

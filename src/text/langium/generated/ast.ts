@@ -718,14 +718,14 @@ export interface Definition extends langium.AstNode {
     keyword: 'connect' | 'state' | BaseKeyword;
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
-    name?: Name | PlainRefName | RefName | VariantRefPath;
+    name?: InitialRef | Name | PlainRefName | RefName | VariantRefPath;
     nameChain: Array<RefName>;
     ofMult: Array<Multiplicity>;
     ofName?: Name;
     ofPayload?: QualifiedName;
     ofValue?: Expression;
     ofValueOp?: ValueOp;
-    prefixes: Array<'event' | 'individual' | 'variant' | Direction | Prefix>;
+    prefixes: Array<'event' | 'individual' | 'ref' | 'variant' | Direction | Prefix>;
     prefixMeta: Array<PrefixMetadata>;
     preMult: Array<Multiplicity>;
     sendMult: Array<Multiplicity>;
@@ -1325,6 +1325,7 @@ export interface Transition extends langium.AstNode {
     source: InitialRef | QualifiedName;
     specializations: Array<Specialization>;
     target: QualifiedName;
+    visibility?: Visibility;
 }
 
 export const Transition = 'Transition';
@@ -2215,7 +2216,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'name' },
                         { name: 'source' },
                         { name: 'specializations', defaultValue: [] },
-                        { name: 'target' }
+                        { name: 'target' },
+                        { name: 'visibility' }
                     ]
                 };
             }
