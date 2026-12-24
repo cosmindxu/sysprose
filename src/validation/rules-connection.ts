@@ -183,6 +183,12 @@ export const connectionCompatibility: ValidationRule = {
       //     the other (structural, so two port definitions with matching
       //     features conform, and `T` to `T` with `out` features does not).
       //     Where neither has one, it stays nominal: a port definition in common.
+      // An interface definition whose ends are typed by the two says itself that they go together; whether each port is what
+      // its end asks for is `interface-end-conformance`'s.
+      const stated = declaredDefinitions(model, el.id).some((d) => {
+        const typed = definitionEndsFor(model, d.id).map((e) => declaredDefinitions(model, e.id).length > 0);
+        return typed.length === allEnds.length && typed.every(Boolean);
+      });
       const mismatches = portMismatches(model, ends[0], ends[1], along[i0], along[i1]);
       if (mismatches !== undefined) {
         // n-ary: out/out and in/in are the legal fan-in and fan-out shapes
@@ -201,7 +207,9 @@ export const connectionCompatibility: ValidationRule = {
                   ? `the nested ${f} of ${where} has no nested port of that name on ${qualifiedLabel(model, otherPort)}`
                   : `${f} of ${where} has no feature of a conforming definition on ${qualifiedLabel(model, otherPort)}`;
           const more = shown.length > 1 ? ` (${shown.length - 1} more unmatched feature${shown.length > 2 ? 's' : ''})` : '';
-          out.push(mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id));
+          // What no flow could carry is worth a warning; what only stands on one side, where a definition pairs the two, is said.
+          const flows = shown.some((m) => m.reason === 'direction' || m.reason === 'definition');
+          out.push({ ...mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id), ...(stated && !flows ? { severity: 'info' as const } : {}) });
         }
         // §7.12.1 matches features by definition and direction; how many each carries is no part of it, and is said.
         if (shown.length === 0) {
@@ -218,20 +226,12 @@ export const connectionCompatibility: ValidationRule = {
         }
       } else if (a.defs.length > 0 && b.defs.length > 0) {
         const shared = a.defs.some((x) => b.defs.some((y) => y.id === x.id));
-        // An interface definition whose ends are typed by the two says itself that they go together; whether each port is what
-        // its end asks for is `interface-end-conformance`'s.
-        const stated = declaredDefinitions(model, el.id).some((d) => {
-          const typed = definitionEndsFor(model, d.id).map((e) => declaredDefinitions(model, e.id).length > 0);
-          return typed.length === allEnds.length && typed.every(Boolean);
-        });
         if (!shared && !stated) {
           const nameOf = (defs: ElementRecord[]) => defs.map((d) => d.declaredName ?? `«${d.eClass}»`).join('/');
-          out.push(
-            mk(
-              `Connection "${name}" joins ${qualifiedLabel(model, a.el)} : ${nameOf(a.defs)} to ${qualifiedLabel(model, b.el)} : ${nameOf(b.defs)}, which share no port definition.`,
-              el.id,
-            ),
-          );
+          // Neither has a feature the other lacks, so the two conform (§7.12.1): only their names differ.
+          out.push({
+            ...mk(`Connection "${name}" joins ${qualifiedLabel(model, a.el)} : ${nameOf(a.defs)} to ${qualifiedLabel(model, b.el)} : ${nameOf(b.defs)}, which share no port definition. Neither says what passes, so nothing but their types tells whether they go together.`, el.id),
+          });
         }
       }
       }

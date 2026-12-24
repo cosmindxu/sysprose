@@ -663,7 +663,12 @@ export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
   }
   direct.push(...keywordFeatures(model, id));
   // The body of `satisfy r by p { … }` is the satisfied requirement's (§7.21.4).
-  if (el.eClass === 'Satisfy') for (const t of el.target ?? []) if (model.has(t)) direct.push(model.require(t));
+  if (el.eClass === 'Satisfy') {
+    for (const t of el.target ?? []) if (model.has(t)) direct.push(model.require(t));
+    // Read while the file is still being bound, its requirement is the name written.
+    const named = (el.target ?? []).length === 0 && typeof el.attrs.targetRef === 'string' ? resolveFullName(model, el.attrs.targetRef, el.ownerId, { exclude: id }) : undefined;
+    if (named) direct.push(named);
+  }
   // A type of the library an attribute names, held as text (`attribute pf : QuantityPowerFactor { :>> quantity = … }`).
   const generals = generalizationsWithImplicit(model, id).filter((g) => g.attrs.isLibrary !== true);
   for (const g of model.hasLibrary ? [el, ...generals] : []) {

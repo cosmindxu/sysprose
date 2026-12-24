@@ -2872,7 +2872,7 @@ function sameBoundValue(a: FeatureDerivation, b: FeatureDerivation): 'same' | 'd
 }
 
 /** The other members of `featureId`'s binding class, in the order the model states them. */
-function boundTo(model: Model, featureId: ElementId, memo: DerivationMemo): ElementId[] {
+export function boundTo(model: Model, featureId: ElementId, memo: DerivationMemo): ElementId[] {
   const pass = passOf(model, memo);
   if (!pass.bound) {
     const bound = new Map<ElementId, ElementId[]>();

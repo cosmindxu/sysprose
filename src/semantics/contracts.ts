@@ -43,6 +43,7 @@
  * arguments.
  */
 
+import { DIMENSIONLESS, dimEqual } from './units';
 import {
   REQUIREMENT_KINDS,
   isTypingSpecialization,
@@ -62,7 +63,8 @@ import {
   shadowedNamesOf,
   shadowedSentence,
 } from './defining-equation';
-import { evaluate, literalExponent, refText, type ExprNode } from './expr';
+import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
+import { resolveFullName } from './bind';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import {
   parseRelationBody,
@@ -1002,6 +1004,45 @@ function readRelationAsWritten(
   return sentence === undefined ? reading : refused(shown, { reason: 'refused-derivation', detail: sentence });
 }
 
+/** Why the two sides of a body with a `[unit]` in it have no one system of units: what it calls, or the operands with no unit. */
+function unscaledSentence(model: Model, node: ExprNode, varIds: readonly ElementId[], variables: readonly { path: string; featureId: ElementId }[], memo: DerivationMemo): string {
+  const call = firstConstruct(node);
+  if (call !== undefined) return `the body reads \`${call}\`, which this tool works out no value for, beside a value with a unit`;
+  const plain = variables.filter((v) => varIds.includes(v.featureId)).filter((v) => {
+    const s = storageScaleOf(model, v.featureId, memo);
+    return s !== undefined && dimEqual(s.dimension, DIMENSIONLESS) && s.factor === 1;
+  });
+  return plain.length > 0
+    ? `the body sets a value with a unit beside \`${plain.map((v) => v.path).join('`, `')}\`, for which this tool finds neither a unit nor a kind of quantity`
+    : 'the body holds a value with a unit, and this tool finds no one system of units for its two sides';
+}
+
+/** Why names have no variable: declared further out than this tool reads for the relation, each with where, or not found at all. */
+function unresolvedSentence(model: Model, el: ElementRecord | undefined, names: readonly string[]): string {
+  const found = el === undefined ? [] : names.map((n) => resolveFullName(model, n, el.ownerId, { exclude: el.id }));
+  if (found.length > 0 && found.every((f) => f !== undefined && f.attrs.isLibrary !== true)) {
+    return `${names.map((n, i) => `\`${n}\` is ${effectiveQualifiedName(model, found[i]!.id)}`).join(', ')}, declared around where the relation is written, and this tool reads only the names of the relation's own scope`;
+  }
+  return `\`${names.join('`, `')}\` names nothing this tool can resolve in the scope of the relation, so there is no variable to encode`;
+}
+
+/** The first part of an expression that is no operator, name or literal (`sum(…)`, `DurationOf(…)`), as it is written. */
+function firstConstruct(node: ExprNode): string | undefined {
+  switch (node.kind) {
+    case 'num':
+    case 'ref':
+      return undefined;
+    case 'unary':
+      return firstConstruct(node.operand);
+    case 'binary':
+      return firstConstruct(node.left) ?? firstConstruct(node.right);
+    case 'if':
+      return firstConstruct(node.cond) ?? firstConstruct(node.then) ?? firstConstruct(node.else);
+    default:
+      return constructText(node) || undefined;
+  }
+}
+
 /**
  * Apply every gate to one already-parsed relation node.
  *
@@ -1068,7 +1109,7 @@ export function gateRelation(
       expression,
       {
         reason: 'unresolved-name',
-        detail: `\`${unresolved.join('`, `')}\` names nothing this tool can resolve in the scope of the relation, so there is no variable to encode`,
+        detail: unresolvedSentence(model, readBy?.el, unresolved),
       },
       null,
       variables,
@@ -1248,8 +1289,7 @@ export function gateRelation(
       expression,
       {
         reason: 'unscalable',
-        detail:
-          'the body carries `[unit]` literals already lowered to SI, and the gates refuse to scale its variables, so the two sides cannot be read in one system of units',
+        detail: unscaledSentence(model, node, varIds, variables, memo),
       },
       null,
       variables,
@@ -1348,6 +1388,7 @@ const READ_REFUSALS: Record<ReadRefusal['reason'], RefusalReason> = {
   offset: 'offset-arithmetic',
   derivation: 'refused-derivation',
   'derived-bare-literal': 'derived-bare-literal',
+  unit: 'unit-unresolved',
 };
 
 /** {@link substituteLiterals} takes a mutable map; the gates take a read-only one. */

@@ -407,11 +407,15 @@ export const subsetTypeConformance: ValidationRule = {
       // Every item definition is an Item without saying so (checkItemDefinitionSpecialization), one of the library's too.
       if (model.qualifiedName(supType) === 'Items::Item' && subTypes.some((t) => isKindOf(model.get(t)?.eClass ?? '', 'ItemDefinition'))) continue;
       const name = (id: ElementId): string => model.get(id)?.declaredName ?? id;
+      const things = [...subTypes, supType].every((t) => isKindOf(model.get(t)?.eClass ?? '', 'OccurrenceDefinition'));
       out.push({
         id: `subset-type-conformance#${n++}`,
         ruleId: 'subset-type-conformance',
+        // One occurrence may be of two definitions neither of which knows the other (KerML §7.3.2.1), as the standard's own causes
+        // are situations: legal, and said as such.
         severity: 'warning',
-        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, and neither type specialises the other: a subset of the values must be values of the subsetted feature's type (§7.6.1).`,
+        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, and neither type specialises the other: ` +
+          (things ? 'each of its values is both (§7.6.1), which is legal, and rarely meant.' : `a subset of the values must be values of the subsetted feature's type (§7.6.1).`),
         elementId: sub.id,
       });
     }

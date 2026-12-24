@@ -21873,7 +21873,7 @@ describe('a witness is the value at the path the row read, not the feature’s o
       const row = (await verifyModel(m, { engine, sourceText: DM1 })).results.find((r) => r.clause.qualifiedName === 'DM1::P::c in DM1::q3::p')!;
       expect([row.claim, row.code]).toEqual(['inconclusive', 'verification/not-evaluable']);
       expect(row.detail).toContain('the relation reads a value this tool does not read (unread-definition): DM1::P::c is not read in DM1::q3::p');
-      expect(row.detail).toContain('This is a limit of this tool, not a defect in the relation: the model decides it');
+      expect(row.detail).toContain('This is a limit of this tool, not a defect in the relation: the model may decide it');
       expect(row.detail).not.toContain('This is a defect in the relation');
       expect(row.detail).not.toContain('the relation itself cannot be read');
     });

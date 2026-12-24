@@ -1258,15 +1258,15 @@ describe('checkConstraints — why a feature chain has no value', () => {
     expect(only(model(text('1.95'))).result).toBe('violated');
   });
 
-  it('keeps the generic sentence for a chain that does not resolve, or ends at a value it could not evaluate', () => {
-    for (const [defBody, body] of [
-      ['attribute a : Real;', 'coordination.missing >= 0.9'],
-      ['attribute a : Real = b * 2;', 'coordination.a >= 0.9'],
-      ['attribute a : Real; attribute b : Real = 1;', 'coordination.a >= 0.9 and other >= 1'],
+  it('names what has no value for a chain that does not resolve, or ends at a value it could not evaluate', () => {
+    for (const [defBody, body, said] of [
+      ['attribute a : Real;', 'coordination.missing >= 0.9', '`coordination.missing` has'],
+      ['attribute a : Real = b * 2;', 'coordination.a >= 0.9', '`coordination.a` has'],
+      ['attribute a : Real; attribute b : Real = 1;', 'coordination.a >= 0.9 and other >= 1', '`coordination.a`, `other` have'],
     ]) {
-      const c = only(contract(defBody, body));
+      const c = only(contract(defBody!, body!));
       expect(c.result, body).toBe('unknown');
-      expect(c.message, body).toBe('Could not evaluate: a referenced value is unknown');
+      expect(c.message, body).toBe(`Could not evaluate: ${said} no value here that this tool can work out`);
     }
   });
 

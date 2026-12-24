@@ -667,9 +667,8 @@ describe('a scaled relation is solved and judged relative to its own SI scale', 
 
 /** A label, a seed and a row may never claim more than the solver knows. */
 describe('labels and seeds never outrun what the solver knows', () => {
-  it('a relation the gates refused to scale leaves its measure UNLABELLED', () => {
-    // `furlong` is not in the registry, so nothing here is in SI: the value is
-    // 5 + 400 = 405, which is not 405 metres, and must not be labelled `m`.
+  it('a sum of a unit nobody converts and metres gives no value', () => {
+    // `furlong` is not in the registry: 5 + 400 = 405 is no amount of anything, and was shown without a unit.
     const m = parse(`package P {
     attribute leg1 : ISQ::LengthValue = 5.0 [furlong];
     attribute leg2 : ISQ::LengthValue = 400.0 [m];
@@ -678,8 +677,7 @@ describe('labels and seeds never outrun what the solver knows', () => {
 }
 `);
     const moe = evaluateMoEs(m).find((x) => x.name === 'totalMeasure');
-    expect(moe!.value).toBeCloseTo(405, 6);
-    expect(moe!.unit).toBeUndefined();
+    expect(moe!.value).toBeNull();
     expect(moe!.dimension).toBe('L');
   });
 

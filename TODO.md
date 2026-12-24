@@ -2367,12 +2367,11 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.
 - [x] **All 252 of the OMG's example models load without an error, and are saved without loss** (`scripts/omg-examples.ts`,
       release 15e8a465; 178 on 2026-12-23, 252 on 2026-12-24). `test/unit/text.notation-read.test.ts` holds each form.
-- [ ] **25 of the 252 carry a warning** (118 at first), each looked into (2026-12-24). In 16 a requirement has no subject, which is
-      so. Two hold a mistake of their own, one of them on purpose. In the others the warning states a fact worth a look (two ports
-      with no definition in common, a value list on a feature of one value, a ring of subsettings, a flow into an `out` of a port
-      nested in a `~` port), or says what is not read here: `not satisfy`, `assert not` of a named constraint, `private first`.
-      Open in the vehicle of Annex A: a connection end by a name its usage redefines (`wheelFastenerInterface1`), and variants
-      typed by another definition than their variation's.
+- [x] **No warning over the 252 is known to be false** (118 carried one at first; each kind left was read beside the model and the
+      standard, 2026-12-24). What is left is so: a requirement with no subject (16 models); a mistake in the model, one on
+      purpose (2); what is legal and rarely meant, classed as advice (ports of unlike types joined, a value of two types neither
+      of which knows the other, a ring of subsettings); a flow into an `out`; six values on a feature of one; or what is said not
+      to be read here (`not satisfy`, `assert not` of a named constraint, `private first`).
 - [x] **A state behaviour passed over what it performs.** `entry act { }`, `entry action e { perform act; }`, a nested action, an `if`
       or a loop in an entry, do or exit action were walked as if they changed nothing, so a state could be called unreachable that
       is not. `act` with a note or an empty body is performed; every other form is refused with its reason.
@@ -2381,19 +2380,20 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       reason: two steps that change one value in no order, a decision or a fork, a send or an accept further in, a loop past
       10,000 passes. Found on the way: `act` declared outside the machine changed the machine's `n` where it names its own, and
       `assign n := 5` written in an effect gave n its starting value.
-- [ ] **A value in a unit nobody knows is computed with as a bare number.** `attribute u = 5.0 [nosuch]; u >= a` with `a = 2.0 [m]` is
-      `proved` on every surface, under a load warning (`validation/unknown-unit`; information only where the bracket names an
-      element of the model). It has to be undecided, save between values of the one same unit (`cost <= budget`, both `[EUR]`).
+- [x] **A value in a unit nobody knows was computed with as a bare number**: `5.0 [nosuch] >= 2.0 [m]` was `proved` on every surface.
+      It is undecided on all four now, also where the value comes through another's or a binding. Values in the ONE unknown unit
+      compare and add (`cost <= budget`, both `[EUR]`), and a bare number beside one is in it, as beside a unit that is known.
 - [x] **Saves that read the same here and not elsewhere**: `exhibit state x`, `include use case v`, `verify requirement q` and `render r`
       lost the word that tells a declaration from a reference; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
       `:>> cmd.lv` named every `lv`. Found by comparing the words of each example with those of its save.
 - [ ] **A value given by a path** (`:>> engine.mass = 100;`) is kept and read by no check: relations over it are undecided.
-- [ ] **1 of the 156 requirements and constraints in them is decided**, counted by the reason given (2026-12-24). No work here can
-      decide 104: 90 are text with no clause, and 14 compare values the model leaves open. The rest: 32 read a value two features
-      could give, 7 are typed by a constraint definition whose parameters are bound where it is used, 4 call a function
-      (`sum(…)`), 5 mix a unit with a quantity that has no value or a unit with no conversion, 3 hold a name or an expression not
-      read. The models with bound parameters and with `sum` leave the masses and powers open too, so reading those forms is
-      for other models' sake.
+- [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside
+      its model, 2026-12-24). 90 have no formula: they are text, hold neither, or take in others that are judged by themselves.
+      14 compare values the model leaves open. Of the rest, 32 read a value two features could give, 7 are typed by a constraint
+      definition whose parameters are bound where it is used, 4 call a function (`sum(…)`), and the others mix a unit with an
+      operand that has none, or name a feature declared further out.
+- [ ] **Read those forms**: a constraint definition with bound parameters, `sum(…)`, a name declared further out than the relation's
+      own scope. In these examples the values are open too; they are for other models' sake.
 - [x] **`**` was read by no check** where `^` was, though the standard writes the power so. It is one operator, in a unit too.
 - [x] **An `if` or a loop inside a branch or a loop was not run**, in a run said to be complete. Every statement of a body is run
       in the order written, and one that is not performed there ends the run with its reason.

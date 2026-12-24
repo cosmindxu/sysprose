@@ -1053,7 +1053,7 @@ function pairBreak(model: Model, a: string, b: string): string | undefined {
   const da = declaredDefinitions(model, a).filter((d) => d.eClass === 'PortDefinition');
   const db = declaredDefinitions(model, b).filter((d) => d.eClass === 'PortDefinition');
   if (da.length === 0 || db.length === 0 || definitionsConform(model, a, b)) return undefined;
-  const nm = (ds: ElementRecord[]): string => ds.map((x) => x.declaredName ?? x.id).join('/');
+  const nm = (ds: ElementRecord[]): string => ds.map((x) => x.declaredName ?? `«${x.eClass}»`).join('/');
   return `${label(a)} : ${nm(da)} and ${label(b)} : ${nm(db)} do not conform (neither port definition specializes the other)`;
 }
 
@@ -1208,7 +1208,7 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
         const defs = declaredDefinitions(model, cur.id);
         const was = guard ? declaredDefinitions(model, e.end!) : [];
         if (pdef !== undefined && defs.length > 0 && !definitionsAgree(model, defs, pdef) && (was.length === 0 || definitionsAgree(model, was, pdef))) {
-          out.push({ kind: 'flow', connector: label(c), why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? d.id).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
+          out.push({ kind: 'flow', connector: label(c), why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? `«${d.eClass}»`).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
           continue;
         }
         // Direction (§7.16, §7.12.3): the end's declared direction, conjugated once per conjugated port walked through.

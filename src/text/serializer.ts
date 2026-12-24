@@ -32,6 +32,7 @@ import {
 import { childNamed, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from '@semantics/inheritance';
+import { isKindOf } from '@semantics/metaclasses';
 import { astToModel as parseModel } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { resolveInherited } from '@semantics/resolve-names';
@@ -919,6 +920,9 @@ function renderWithBody(
     if (s !== '') lines.push(s);
   }
 
+  // `first start;` that no `then` follows: at the end, where none can.
+  if (Array.isArray(el.attrs.loneFirsts)) for (const f of el.attrs.loneFirsts) lines.push(`${INDENT.repeat(indent + 1)}${String(f)}`);
+
   const kept = (el.attrs.lineComments as LineComments | undefined)?.end;
   if (Array.isArray(kept)) for (const c of kept) lines.push(`${INDENT.repeat(indent + 1)}${c}`);
 
@@ -956,7 +960,7 @@ function successionPrefix(model: Model, el: ElementRecord): string[] {
   const s = el.attrs.succession;
   // `first start; then action b;` (SysML v2 §7.17.4): the source named apart, so that `b` need not have a name.
   const led = s === 'then' ? model.edgesTo(el.id).find((e) => e.attrs.thenPrefix === true && e.attrs.afterFirst === true) : undefined;
-  if (led !== undefined) return [`first ${endWord(model, led, 'source')};`, 'then'];
+  if (led !== undefined) return [`${typeof led.attrs.firstVisibility === 'string' ? `${led.attrs.firstVisibility} ` : ''}first ${endWord(model, led, 'source')};`, 'then'];
   return s === 'first' || s === 'then' ? [String(s)] : [];
 }
 
@@ -1824,7 +1828,14 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   // `else` follows the guarded successions it is the rest of; anywhere else its own guard says the same.
   if (leadsFromNearest(model, el) && above?.eClass === 'TransitionUsage' && above.source?.[0] === el.source?.[0]) return `${pad}else ${endWord(model, el, 'target')};`;
   if (leadsFromNearest(model, el)) return `${pad}if ${String(el.attrs.guard)} then ${endWord(model, el, 'target')};`;
-  const parts = [...visibilityPrefix(el), 'transition'];
+  // `private first a; if c then b;`: the visibility is the `first`'s, which the next statement leads from.
+  if (typeof el.attrs.firstVisibility === 'string') return `${pad}${el.attrs.firstVisibility} first ${endWord(model, el, 'source')};\n${pad}if ${String(el.attrs.guard)} then ${endWord(model, el, 'target')};`;
+  // Between the steps of an action a guarded succession has no `transition` (BNF GuardedSuccession, §8.2.2.17.5).
+  const holder = el.ownerId === null ? undefined : model.get(el.ownerId);
+  const inAction = holder !== undefined && !['StateUsage', 'StateDefinition', 'ExhibitStateUsage'].includes(holder.eClass) && (isKindOf(holder.eClass, 'ActionUsage') || isKindOf(holder.eClass, 'ActionDefinition')) &&
+    ['trigger', 'timeTrigger', 'effect', 'changeTrigger'].every((k) => el.attrs[k] === undefined) && typeof el.attrs.guard === 'string' && model.children(el.id).every((c) => c.eClass === 'Redefinition');
+  const bare = inAction && el.declaredName === undefined && specializationFragments(model, el).length === 0;
+  const parts = [...visibilityPrefix(el), ...(bare ? [] : [inAction ? 'succession' : 'transition'])];
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
   // `transition t2 :>> t1 first …`: a transition that redefines an inherited one (the Redefinition child).
   parts.push(...specializationFragments(model, el));
