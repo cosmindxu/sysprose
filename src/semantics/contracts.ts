@@ -78,7 +78,7 @@ import {
   type ScaleMap,
   lowerQualifiedLiterals,
 } from './relations';
-import { getRequirementAttr, requirementShortId } from './requirements';
+import { getRequirementAttr, requirementShortId, requirementStatement } from './requirements';
 import { keywordsOnRecord } from './keywords';
 import { isNonNormativeStatement } from './statement-kind';
 import { dimensionalFacets, expressionValueUnitOf, valueUnitRefusal, type DerivationMemo } from './units-eval';
@@ -2130,3 +2130,24 @@ export function claimedVerdictOf(model: Model, id: ElementId): string | undefine
   return getRequirementAttr(model, id, 'verdict');
 }
 
+/** What the requirements of a model are made of: how many could be decided at all, and never how many were. */
+export interface RequirementForms {
+  /** An `assume` or `require` clause of their own, or one inherited. */
+  withClause: number;
+  /** A text and no clause: no engine can decide them. */
+  textOnly: number;
+  /** Neither. */
+  empty: number;
+}
+
+/** {@link RequirementForms} over the requirements coverage counts: the user's own, `#prose` and `#prompt` left out. */
+export function requirementForms(model: Model): RequirementForms {
+  const forms: RequirementForms = { withClause: 0, textOnly: 0, empty: 0 };
+  for (const c of contractsOf(model)) {
+    if (!REQUIREMENT_SET.has(c.eClass)) continue;
+    if (c.assumptions.length + c.guarantees.length + c.clausesInheritedFrom.length > 0) forms.withClause++;
+    else if (requirementStatement(model, c.id).trim() !== '') forms.textOnly++;
+    else forms.empty++;
+  }
+  return forms;
+}

@@ -30,7 +30,7 @@ import {
   reachReport,
   requirementSatisfaction,
 } from '@api/index';
-import { contractsOf } from '@semantics/index';
+import { contractsOf, requirementForms } from '@semantics/index';
 import { buildRequirementsTable } from '@diagram/index';
 import {
   STATEMENT_KINDS,
@@ -486,10 +486,10 @@ describe('§7 — the three kinds of statement', () => {
     const model = loaded.model!;
     const sat = requirementSatisfaction(model);
     const t = KINDS_TRANSCRIPT();
-    expect(figure(t, /(\d+) of \d+ requirement\(s\) satisfied/), 'requirements satisfied').toBe(
+    expect(figure(t, /(\d+) of \d+ requirement\(s\) have a satisfy link/), 'requirements satisfied').toBe(
       sat.satisfied,
     );
-    expect(figure(t, /\d+ of (\d+) requirement\(s\) satisfied/), 'requirements counted').toBe(
+    expect(figure(t, /\d+ of (\d+) requirement\(s\) have a satisfy link/), 'requirements counted').toBe(
       sat.total,
     );
     expect(figure(t, /(\d+) bundled library requirement\(s\)/), 'library requirements').toBe(
@@ -513,6 +513,9 @@ describe('§7 — the three kinds of statement', () => {
     expect(figure(t, /\((\d+)%\)/), 'the coverage percentage').toBe(
       sat.total === 0 ? 0 : Math.round(sat.coverage * 100),
     );
+    const forms = requirementForms(model);
+    expect(figure(t, /(\d+) text only/), 'requirements of text alone').toBe(forms.textOnly);
+    expect(figure(t, /(\d+) with a clause/), 'requirements with a clause').toBe(forms.withClause);
     // The point of the transcript is the MARK on each row: `[-]` is what a
     // reader is promised for a statement that binds nothing, and a figure that
     // matched while every row read `[ ]` would have taught the opposite.

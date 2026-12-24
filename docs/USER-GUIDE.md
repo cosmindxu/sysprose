@@ -984,7 +984,7 @@ may legitimately differ, and the difference is spelled out under the table.
 | Question | In the app | From a terminal |
 |---|---|---|
 | Is this file sound? | **Validate** † | `npm run check -- model.sysml` |
-| Is it well-formed SysML, whatever the design does? | — | `npm run check -- model.sysml --only language` |
+| Is it well-formed SysML, whatever the design does? | **Validate**, then only **language** shown in the Problems tab † | `npm run check -- model.sysml --only language` |
 | How big is it, what shape? | API Console → Metrics | `npm run sysprose -- stats model.sysml` |
 | What is in it? | **Grid** view | `npm run sysprose -- elements model.sysml` |
 | Are the requirements covered? | **Requirements** view | `npm run sysprose -- requirements model.sysml` |
@@ -1027,9 +1027,10 @@ Three real answers on the shipped example:
 
 ```console
 $ npm run sysprose -- requirements examples/uav-isr.sysml
-examples/uav-isr.sysml: 2 of 2 requirement(s) satisfied (100%)
-  [x] 1  EnduranceRequirement — satisfied by uav
-  [x] 2  MassRequirement — satisfied by uav
+examples/uav-isr.sysml: 2 of 2 requirement(s) have a satisfy link (100%)
+  0 text only, 2 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  EnduranceRequirement — satisfy link from uav
+  [x] 2  MassRequirement — satisfy link from uav
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted
 
 $ npm run sysprose -- connectivity examples/uav-isr.sysml
@@ -2877,6 +2878,13 @@ $ echo $?
   discharged for free: `verification/vacuous`, exit 2, never a pass.
 - **Is the goal true of *every* model?** `panel.area == panel.area` is honestly
   proved and honestly useless, so it is proved **and flagged as a tautology**.
+  The run counts it apart (`1 true of every model`), not as discharged, warns of
+  it (`verification/tautology`), and is never exit 0: exit 2, or 1 if something
+  else is refuted. `--allow-inconclusive` does not forgive it, and a verification
+  case that stands on one is inconclusive. Two limits: `--engine literal` reads
+  the clause at one point, does not find these, and counts it as holding there;
+  and `evidence-attach` writes the claim, so a tautology's record still writes
+  `verdict = "pass"`.
 
 **A counterexample is re-checked before you see it.** Every witness the solver
 returns is substituted back through this tool's own evaluator — over the exact
@@ -3026,6 +3034,12 @@ time budget can decide a sentence. Without `--allow-inconclusive` such a require
 **A text over an inherited clause.** `requirement def Tight :> Base { doc /* no more than 15 kg */ }` inherits Base's
 `d.mass <= 30.0 [kg]`. The clause is judged on Base's row; every run names `Tight` as *not judged*, because nothing checks
 that the clause says what its text says. `--require-clauses` makes such a run exit 2.
+
+**A statement tagged `#prose` or `#prompt`.** The tag says it binds nothing, so `verify` judges nothing of it. Every run
+counts and names what it left out for that reason: each tagged requirement, and anything else so tagged that has a clause
+under it. One that has a clause or a `satisfy` link is also a warning, `verification/tagged-statement-not-judged`, because
+the tag and the rest of the statement disagree. The exit code does not change: exit 0 speaks of the obligations judged, and
+not of the statements listed as left out.
 
 **A vacuous requirement is reported as undecided, and that is a deliberate
 disagreement with the specification.** Part 1 §9.2.14.2.8 gives a requirement
@@ -3732,6 +3746,13 @@ they still hold, and `evidence-detach` takes them back off. All three report;
 none of them judges. The judging was done once, by `verify`, and a verdict is not
 re-decided by being written down.
 
+**A record is recorded, not re-run, and is believed as written.** `current` says
+that the record names this model's digest. It does not say that the claim is
+true: a record whose `refuted` was edited to `proved` (its `verdict` with it)
+attaches, and reads `current`. Nothing here detects that, by design. So a
+pipeline trusts only its own run of `verify` over the file, and its exit code,
+and never an attached record or a `verdict` facet.
+
 ```console
 $ npm run sysprose -- verify examples/uav-isr.sysml --engine literal --record evidence.json
   …
@@ -3850,7 +3871,7 @@ carrier is written, so a refused run leaves your model exactly as it found it.
 ```console
 $ npm run sysprose -- evidence-status examples/uav-isr.sysml
 examples/uav-isr.sysml: 2 stale, 0 current, 0 unrecorded — model sha256:196f8a85…
-  a record is shown with the claim it was made under — `holds-at-values` is never shown as `proved`
+  recorded, not re-run: a record is shown with the claim it was made under, as written in the file — `holds-at-values` is never shown as `proved`
   UAVSurveillanceSystem::MassRequirement  stale
       stale — recorded at sha256:4b48f0ed…, the model is now sha256:196f8a85…; 3 element(s)
       in this requirement's slice must be re-read, and the digest is over the whole model so
@@ -4469,11 +4490,10 @@ transition effect. A send is written `send new T() via p;` (§7.17.7), in an
 action's body, in place of an entry, do or exit body, or as a transition's
 effect (`do send new T() via p`, §7.18.3), and the interface protocol check reads
 it; it changes no value of the machine that sends. Refused with a code and a
-reason: `accept at <time expression>` (an
-absolute-time trigger) and `accept when <expression>` (a change trigger), two of
-the three trigger kinds §7.17.8 names — this tool reads only the relative
-`accept after <duration>`, because it has no clock and no change monitor
-(`mapper/accept-trigger-kind-unread`, and the refused transition is not mapped);
+reason: `accept at …` and `accept when …` in the
+body of an action (`mapper/accept-trigger-kind-unread`). On a transition both are
+read, `accept at due` as a time trigger and `accept when n > 5` as a change
+trigger, except with a `via` beside them, or a guard beside `when`;
 a payload name followed by a duration (`accept TurnOn 5[min]`) selects neither
 trigger kind and gets `mapper/accept-delay-unread`. A bare `accept at` / `accept
 when` with no expression is read as an event acceptance named `at`/`when` — it
@@ -4483,8 +4503,7 @@ unreachable/dead list over a graph missing that edge. Save does not write a
 refused statement (it is not in the model); it writes `// Not saved: a statement
 refused at load, not in the model: <the statement> (<code>)` in the body that
 held it. Two shapes still do not
-parse: the expression spellings
-`accept when <Boolean expression>` and `accept at <time expression>`, and the
+parse: the
 effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
 state action typed by an action definition with a body is not run and not walked,
 with the reason stated; a bare `send X via p;` written inside an entry, do or
@@ -5161,10 +5180,19 @@ counterexample or cover through it is published only when it replays, otherwise
 literal whole number stays refused with the reason. Nothing is claimed about real
 time: the tick is abstract, and the dwells of one machine are scaled to their finest
 unit first (`1[s]` against `500[ms]` is two ticks against one). `accept at
-<time>` (an absolute-time trigger) and `accept when <expression>` (a change
-trigger) are not read at all: this tool has no clock for a TimeInstantValue and
-no change monitor, so they are refused with `mapper/accept-trigger-kind-unread`
-rather than read as events (§7.17.8).
+<time>` (an absolute-time trigger) names an instant of a clock this tool does not
+have, and one that may have passed before the state is entered. The walk offers it
+as an event `at <time>` at any time: what no run reaches is still decided, and
+whatever needs the instant to come is `inconclusive`. The interpreter does not run
+such a machine.
+
+A change trigger, `accept when hot`, fires when its condition becomes true, and at
+once if it is true already when the state is entered (§7.17.8). The walk offers it
+as an event `when hot` wherever the condition holds, and lets any other event of the
+state come first: `check-behaviour` can name it, as `trigger when hot`. Nothing else
+of the machine runs while a simple state waits, so the condition cannot change
+during the wait. Where it can, in a state with states of its own or beside another
+region of a parallel state, the machine is not walked and the reason is given.
 
 **Source of truth:** `src/semantics/mc/patterns.ts` (the catalogue, the monitor
 and the bad-prefix search), `src/semantics/mc/atoms.ts` (the five atom
@@ -5839,6 +5867,12 @@ commas. With `--json` each finding carries its `concern`. The check of a file ev
 goes no further: sink and unreachable states, properties of behaviour, proofs and refinements are asked for by commands of
 their own (`reach`, `check-behaviour`, `verify`, `consistency`, `refine`), and all their findings are about the design.
 
+In the app, each row of the Problems tab names its kind, and the four buttons above the list, each with its count, show or
+hide one kind. All four start shown. While any finding is hidden, the bar says how many, names the errors among them, and
+offers **Show all**; the count on the tab is always of every finding. The filter changes the list only, not what is checked,
+exported or judged. It stays while you look at another tab, and a reload shows everything again. What Check, Solve and
+Simulate write there is about the design; a run that fails outright, or an FMI file that is refused, is about the tool.
+
 ## 7. Three kinds of statement
 
 A model holds three quite different sorts of statement, and until you say which
@@ -5990,8 +6024,9 @@ and what the report makes of it:
 
 ```console
 $ npm run sysprose -- requirements brakes.sysml
-brakes.sysml: 1 of 1 requirement(s) satisfied (100%)
-  [x] 1  stoppingDistance (R1) — satisfied by vehicle
+brakes.sysml: 1 of 1 requirement(s) have a satisfy link (100%)
+  1 text only, 0 with a clause; none decided here: a link is what the model states, and this report runs no check (`verify` does)
+  [x] 1  stoppingDistance (R1) — satisfy link from vehicle
   [-] 2  whyFortyMetres (N1) — prose: an explanation for the reader, not counted
   [-] 3  beforeChangingTheFigure (P1) — prompt: guidance for an agent, not counted
   24 bundled library requirement(s) and 0 re-derived copy/copies are not counted
@@ -6650,7 +6685,7 @@ The **▾** at the end of the tab strip folds the panel down to its tabs
 
 | Tab | What it is | Test id |
 |---|---|---|
-| Problems | One shared list, overwritten by Validate / Check / Simulate / Solve / parse | `tab-problems` |
+| Problems | One shared list, overwritten by Validate / Check / Simulate / Solve / parse; each row names its kind, and the list can be filtered by it | `tab-problems`, `problems-filter-toggle`, `problems-hidden`, `problems-show-all` |
 | Checks | What each palette check last said: verdict, summary, and each finding with its code — click a finding to select the element it names. A check scoped to the selection says so in its summary (*scoped to* its name, or *covers the whole model:* and why). A check running in the background is listed at once — as `checking the load…` while its model's text is parsed, then as `running…` — in place of what it said before, which comes back if the run is cancelled. A result from before the last edit is marked stale rather than shown as current. A reach or check-behaviour result also carries the terminal's own report under `checks-report`, the same lines the command prints, each one a `checks-report-line` with `data-kind`, `data-code` and `data-withholds`; reach groups them per `checks-report-machine` (`data-machine`, `data-status`), and check-behaviour per `checks-report-property` (`data-claim`). Every witness the run found is steppable on the diagram: each step is a `checks-witness-step` button, with **Prev** / **Next** / **Close** (`checks-witness-prev`, `checks-witness-next`, `checks-witness-close`) | `tab-checks`, `checks-result`, `checks-row`, `checks-row-select`, `checks-clear`, `checks-report`, `checks-witness-step`, `checks-witness-prev`, `checks-witness-next`, `checks-witness-close` |
 | Text | The model as editable text, with **Apply text → model**; parse warnings fold to one line | `tab-text`, `text-editor`, `text-apply`, `text-editor-diags-toggle` |
 | API Console | A console over the live SDK: queries, metrics, requirement satisfaction, where-used, commit | `tab-api`, `api-query`, `api-run`, `api-metrics` |

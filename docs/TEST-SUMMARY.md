@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 200
-- **Tests:** 6761 total — 6761 passed, 0 failed, 0 skipped
+- **Files:** 203
+- **Tests:** 6795 total — 6795 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -110,6 +110,7 @@
 | test/unit/regroup.test.ts | 34 | 0 | 0 |
 | test/unit/reparent-target.test.ts | 14 | 0 | 0 |
 | test/unit/requirements-table.test.ts | 20 | 0 | 0 |
+| test/unit/requirements-words.test.ts | 15 | 0 | 0 |
 | test/unit/scenarios.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.bind.test.ts | 34 | 0 | 0 |
 | test/unit/semantics.composite-completion.test.ts | 8 | 0 | 0 |
@@ -173,6 +174,7 @@
 | test/unit/store.library-refresh.test.ts | 6 | 0 | 0 |
 | test/unit/store.reducers.test.ts | 354 | 0 | 0 |
 | test/unit/text.bracket-expr.test.ts | 52 | 0 | 0 |
+| test/unit/text.change-trigger.test.ts | 12 | 0 | 0 |
 | test/unit/text.clause-bodies.test.ts | 31 | 0 | 0 |
 | test/unit/text.connectors.test.ts | 14 | 0 | 0 |
 | test/unit/text.entry-ref.test.ts | 15 | 0 | 0 |
@@ -198,12 +200,13 @@
 | test/unit/text.variability.test.ts | 13 | 0 | 0 |
 | test/unit/ui.contracts-table.test.ts | 12 | 0 | 0 |
 | test/unit/ui.icd-overlay.test.ts | 6 | 0 | 0 |
+| test/unit/ui.problems-filter.test.ts | 6 | 0 | 0 |
 | test/unit/ui.properties-evidence.test.ts | 10 | 0 | 0 |
 | test/unit/ui.properties-facets.test.ts | 27 | 0 | 0 |
 | test/unit/ui.requirements-table.test.ts | 29 | 0 | 0 |
 | test/unit/ui.text-editor.test.ts | 9 | 0 | 0 |
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
-| test/unit/validation.concerns.test.ts | 4 | 0 | 0 |
+| test/unit/validation.concerns.test.ts | 5 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 28 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 26 | 0 | 0 |

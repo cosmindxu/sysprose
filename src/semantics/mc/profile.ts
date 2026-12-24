@@ -114,7 +114,10 @@ export const SEMANTIC_PROFILE: readonly ProfileField[] = [
     field: 'deferred events',
     reading:
       'none. There is no event pool: `triggerEquals` is an exact string match, and an event no ' +
-      'enabled transition accepts is dropped at the step that offered it.',
+      'enabled transition accepts is dropped at the step that offered it. A change trigger ' +
+      '(`accept when c`, SysML v2 §7.17.8, offered as `when c`) is an event that arrives only where `c` holds, ' +
+      'at once where it holds on entry; any other event may come before it. It is read only where nothing can ' +
+      'change `c` during the wait: not out of a state with states of its own, nor beside another region.',
     provenance: 'src/semantics/mc/config.ts — triggerEquals',
   },
   {
@@ -129,7 +132,7 @@ export const SEMANTIC_PROFILE: readonly ProfileField[] = [
       'The interpreter runs a literal positive-integer dwell on an abstract tick (a state\u2019s counter resets on ' +
       'every entry, `after n` fires once n ticks have passed in it), and a cover, a refutation or a liveness ' +
       'witness through such a dwell is published only where it replays on that clock, ticks inserted; a dwell ' +
-      'of any other duration is not run and no liveness verdict is made over it. No durations or real time are claimed.',
+      'of any other duration, and an instant (`accept at t`, offered as `at t`), is not run and no liveness verdict is made over it. No durations or real time are claimed.',
     provenance: 'src/semantics/mc/config.ts — afterDuration, advanceClock',
   },
 ];

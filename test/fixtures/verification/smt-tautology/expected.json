@@ -5,9 +5,9 @@
   "allowInconclusive": false,
   "strictVacuity": false,
   "free": [],
-  "exitCode": 0,
+  "exitCode": 2,
   "counts": {
-    "discharged": 1,
+    "discharged": 0,
     "violated": 0,
     "inconclusive": 0,
     "designAdmitted": 0,

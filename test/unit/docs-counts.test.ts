@@ -46,7 +46,7 @@ import { COMMANDS } from '../../scripts/lib/sysprose-spec';
 // The summary generator's pure half, so its refusal to summarise a red run is
 // asserted by CALLING it (the script guards its `main()` with `isMainModule`,
 // as `gen-cli-reference.ts` does for its own drift test).
-import { summarize, SELF_CHECK, type VitestJson } from '../../scripts/gen-test-report';
+import { mergeShards, summarize, SELF_CHECK, type VitestJson } from '../../scripts/gen-test-report';
 
 const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), 'utf8');
@@ -768,6 +768,11 @@ describe('the suite totals agree across the documents that quote them', () => {
     expect(text.indexOf('| test/unit/a.test.ts | 2 | 0 | 0 |'), 'per-file rows are in path order').toBeLessThan(
       text.indexOf('| test/unit/b.test.ts | 1 | 0 | 0 |'),
     );
+    // The shards of a run are that run: the same text; a file two of them hold is refused, a red shard too.
+    const shard = (i: number, numPassedTests: number): VitestJson => ({ ...green, numTotalTests: numPassedTests, numPassedTests, testResults: [green.testResults[i]] });
+    expect(summarize(mergeShards([shard(0, 1), shard(1, 2)]))).toBe(text);
+    expect(() => mergeShards([shard(0, 1), shard(0, 1)])).toThrow(/b\.test\.ts is in two of the runs given/);
+    expect(() => summarize(mergeShards([shard(0, 1), { ...shard(1, 2), numPassedTests: 1, numFailedTests: 1 }]))).toThrow(/records green runs only/);
   });
 
   it('every other suite figure in TEST-REPORT is §1’s, or sits in a section whose opening paragraph brackets it as history', () => {
@@ -832,17 +837,18 @@ describe('the suite totals agree across the documents that quote them', () => {
  * The block above holds the documents to EACH OTHER; the total itself it cannot
  * hold, because a test cannot run the suite it is part of — the summary was only
  * as current as its last hand regeneration. `.github/workflows/ci.yml` can: its
- * Vitest step writes the JSON reporter's output beside the default one, and the
- * job's last step regenerates the summary from that JSON and fails on
- * `git diff --exit-code`.
+ * `unit` job runs the suite in shards, each writing the JSON reporter's output
+ * beside the default one, and its `summary` job regenerates the summary from
+ * all of them and fails on `git diff --exit-code`.
  *
  * These two read the workflow and RUN that last step's script: under `bash -e`,
  * the runner's shell for a step that names none, with npm, npx and git standing
  * in for themselves and nothing else on its PATH. What they hold: Vitest starts
- * once in the job (an npm script counts as what it runs); the check regenerates
- * from that run's JSON, after it; its script exits non-zero on a diff and on a
+ * once in the workflow (an npm script counts as what it runs), as shard i of n
+ * for each i of the matrix; every shard's JSON is uploaded, and the check
+ * regenerates from all n, each once, after they are downloaded; its script exits non-zero on a diff and on a
  * run the generator refuses, and zero when the summary is the run's; its `if:`
- * runs it exactly when the Vitest step was green; neither it nor the job carries
+ * runs it exactly when every shard was green; no step and no job carries
  * `continue-on-error`; and the OMG library is fetched before the run — without
  * it `test/conformance/corpus.test.ts` runs one placeholder case instead of
  * sixteen (CI run 37920809712, on 8cd1bfa: 4172 against the summary's 4187,
@@ -862,9 +868,17 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
       .flatMap((l) => l.split(/&&|\|\|?|;/))
       .map((c) => c.trim().replace(/^(?:(?:if|then|else|do|!|time|exec)\s+)+/, ''))
       .filter((c) => c !== '');
-  /** The job's steps, in order, one per `- ` item: its own keys (`id`, `if`, …) as written, and its `run:` script ('' for a `uses:` step). */
-  const steps = () =>
-    ci()
+  /** The jobs' names, in order. */
+  const jobs = () => [...ci().slice(ci().search(/^jobs:$/m)).matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]);
+  /** One job as written, its header and its steps. */
+  const job = (name: string) => {
+    const text = ci().slice(ci().search(/^jobs:$/m)).split(/^(?= {2}[\w-]+:$)/m).find((b) => b.startsWith(`  ${name}:\n`));
+    expect(text, `ci.yml has no job \`${name}\``).toBeDefined();
+    return text!;
+  };
+  /** A job's steps, in order, one per `- ` item: its own keys (`id`, `if`, …) as written, and its `run:` script ('' for a `uses:` step). */
+  const steps = (name: string) =>
+    job(name)
       .split(/^ {6}- /m)
       .slice(1)
       .map((block) => {
@@ -921,27 +935,42 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
     }
   };
 
-  it('the summary is regenerated from the Vitest step’s own JSON, after it, and a diff or a refused run fails the job', () => {
-    const s = steps();
-    const runs = s.flatMap((step, i) => commands(step.script).flatMap((c) => expand(c)).filter(startsVitest).map((c) => ({ i, c })));
+  it('the summary is regenerated from the shards’ own JSON, after them, and a diff or a refused run fails the job', () => {
+    const runs = jobs().flatMap((name) =>
+      steps(name).flatMap((step) => commands(step.script).flatMap((c) => expand(c)).filter(startsVitest).map((c) => ({ name, step, c }))),
+    );
     expect(runs.map((r) => r.c), 'ci.yml starts Vitest more or fewer times than once — the summary must reuse the gate’s one run').toHaveLength(1);
     const [run] = runs;
-    const json = /--reporter=json\b.*--outputFile(?:\.json)?=(\S+)/.exec(run.c)?.[1];
-    expect(json, 'the Vitest step no longer writes a JSON report').toBeDefined();
-    const regen = (c: string) => expand(c).some((r) => generator.test(r) && /\s--from (\S+)/.exec(r)?.[1] === json);
+    // Every shard of n runs, none is left out, and each writes a file of its own.
+    const shards = /^ {8}shard: \[([\d, ]+)\]$/m.exec(job(run.name))?.[1].split(',').map((n) => Number(n.trim())) ?? [];
+    const n = Number(/--shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(run.c)?.[1]);
+    expect(shards, 'the matrix is not every shard of the run, each once').toEqual(Array.from({ length: n }, (_, i) => i + 1));
+    expect(shards.length).toBeGreaterThan(0);
+    const json = /--reporter=json\b.*--outputFile(?:\.json)?=(\S*\$\{\{ matrix\.shard \}\}\S*)/.exec(run.c)?.[1];
+    expect(json, 'the Vitest step no longer writes a JSON report per shard').toBeDefined();
+    const files = shards.map((i) => json!.replace(/\$\{\{ matrix\.shard \}\}/, String(i)));
+    const own = steps(run.name);
+    const uploads = job(run.name).split(/^ {6}- /m).slice(1).findIndex((b) => b.includes('uses: actions/upload-artifact@') && b.includes(`          path: ${json}\n`));
+    expect(uploads, 'a shard’s JSON is not uploaded after it is written').toBeGreaterThan(own.findIndex((x) => x.script === run.step.script));
+
+    const regen = (c: string) => expand(c).some((r) => generator.test(r) && JSON.stringify([...r.matchAll(/\s--from (\S+)/g)].map((m) => m[1])) === JSON.stringify(files));
+    const where = jobs().filter((name) => steps(name).some((step) => commands(step.script).some(regen)));
+    expect(where, `no one job regenerates docs/TEST-SUMMARY.md from ${files.join(', ')}`).toHaveLength(1);
+    const s = steps(where[0]);
     const at = s.findIndex((step) => commands(step.script).some(regen));
-    expect(at, `no step regenerates docs/TEST-SUMMARY.md from ${json} after the Vitest step`).toBeGreaterThan(run.i);
+    expect(at, 'the shards’ JSON is not downloaded before it is read').toBeGreaterThan(s.findIndex((x) => x.keys.get('uses')?.startsWith('actions/download-artifact@') === true));
+    expect(job(where[0])).toContain('actions/download-artifact@');
     const check = s[at];
 
-    // It runs whenever the Vitest step was green, whatever the build and E2E
-    // did, in the shell it is run in below, and its failure is the job's.
-    const id = s[run.i].keys.get('id');
-    expect(id, 'the Vitest step has no `id:` for the check to read its outcome by').toBeDefined();
-    expect(check.keys.get('if'), 'the check no longer runs exactly when the Vitest step was green').toBe(
-      `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`,
+    // It runs whenever every shard was green, whatever the build and E2E did,
+    // in the shell it is run in below, and its failure is the workflow's.
+    const header = job(where[0]).split(/^ {4}steps:$/m)[0];
+    expect(/^ {4}needs: (.+)$/m.exec(header)?.[1], 'the check does not wait for the shards alone').toBe(run.name);
+    expect(/^ {4}if: (.+)$/m.exec(header)?.[1], 'the check no longer runs exactly when every shard was green').toBe(
+      `\${{ !cancelled() && needs.${run.name}.result == 'success' }}`,
     );
-    expect(check.keys.has('continue-on-error'), 'the check’s failure is no longer the job’s').toBe(false);
-    expect(ci(), 'a failing step no longer fails the job').not.toMatch(/^ {0,4}continue-on-error:/m);
+    expect(check.keys.has('if'), 'the check has a condition beside its job’s').toBe(false);
+    expect(ci(), 'a failing step or job no longer fails the workflow').not.toMatch(/^\s*continue-on-error:/m);
     expect(check.keys.has('shell') || /^ {0,4}defaults:/m.test(ci()), 'the check no longer runs in the runner’s default shell, bash -e').toBe(false);
 
     // Its own script: zero when the summary is the run's, non-zero on a diff
@@ -949,7 +978,7 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
     const same = runScript(check.script, { npm: 0, git: 0 });
     expect(same.status, `the check fails although the summary is the run’s:\n${same.output}`).toBe(0);
     const regenerated = same.calls.findIndex(regen);
-    expect(regenerated, `the check’s script does not run the generator on ${json}:\n${same.output}`).toBeGreaterThanOrEqual(0);
+    expect(regenerated, `the check’s script does not run the generator on ${files.join(', ')}:\n${same.output}`).toBeGreaterThanOrEqual(0);
     expect(
       same.calls.findIndex((c) => /^git diff\b.*\s--exit-code\b.*\sdocs\/TEST-SUMMARY\.md$/.test(c)),
       `the check does not diff docs/TEST-SUMMARY.md after regenerating it:\n${same.output}`,
@@ -962,7 +991,7 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
   });
 
   it('CI fetches the OMG library at the commit src/library/std was converted from, before the Vitest step', () => {
-    const s = steps();
+    const s = steps('unit');
     const fetch = (script: string) => commands(script).join('\n');
     const at = s.findIndex(
       (step) => fetch(step.script).includes(libraryManifest.commit) && fetch(step.script).includes('Systems-Modeling/SysML-v2-Release'),
@@ -978,7 +1007,7 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
 /**
  * The figures the user guide quotes from a run over the shipped example.
  *
- * docs/USER-GUIDE.md shows real transcripts — `2 of 2 requirement(s) satisfied`,
+ * docs/USER-GUIDE.md shows real transcripts — `2 of 2 requirement(s) have a satisfy link`,
  * `15 port(s), 9 connection(s), 14 connected` — because a guide that describes
  * output in the abstract teaches nobody to read it. A transcript is a claim
  * about a file in this repository, so it is checked against that file: the same
@@ -1059,12 +1088,12 @@ describe("the user guide's transcripts of examples/uav-isr.sysml", () => {
     },
     {
       what: 'requirements satisfied',
-      pattern: /(\d+) of \d+ requirement\(s\) satisfied/,
+      pattern: /(\d+) of \d+ requirement\(s\) have a satisfy link/,
       actual: () => requirementSatisfaction(model).satisfied,
     },
     {
       what: 'requirements in total',
-      pattern: /\d+ of (\d+) requirement\(s\) satisfied/,
+      pattern: /\d+ of (\d+) requirement\(s\) have a satisfy link/,
       actual: () => requirementSatisfaction(model).total,
     },
     {

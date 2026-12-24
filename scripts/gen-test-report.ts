@@ -9,7 +9,8 @@
  * exist, so the counts silently drifted).
  *
  * Run:  npm run report                       — spawns a full `vitest run`
- *       npm run report -- --from <json>       — reads the JSON of a run that already happened
+ *       npm run report -- --from <json>       — reads the JSON of a run that already happened;
+ *                                               given once per shard, of a run split into shards (CI)
  */
 
 import { execFileSync } from 'node:child_process';
@@ -60,6 +61,27 @@ function fromFile(file: string): VitestJson {
   const start = raw.indexOf('{');
   if (start < 0) throw new Error(`${file} holds no JSON object`);
   return JSON.parse(raw.slice(start)) as VitestJson;
+}
+
+/**
+ * The run that several shards of it make up (`vitest run --shard=i/n`, one JSON each). A shard is part of a run, so a
+ * test file two of them ran means they are not shards of one run: refused, since its tests would count twice. A shard
+ * left out shows as the files missing from the summary.
+ */
+export function mergeShards(shards: readonly VitestJson[]): VitestJson {
+  const testResults = shards.flatMap((s) => s.testResults);
+  const names = testResults.map((f) => f.name);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice !== undefined) throw new Error(`not written: ${twice} is in two of the runs given, so they are not shards of one run`);
+  const sum = (k: Exclude<keyof VitestJson, 'testResults'>) => shards.reduce((n, s) => n + s[k], 0);
+  return {
+    numTotalTests: sum('numTotalTests'),
+    numPassedTests: sum('numPassedTests'),
+    numFailedTests: sum('numFailedTests'),
+    numPendingTests: sum('numPendingTests'),
+    numTotalTestSuites: sum('numTotalTestSuites'),
+    testResults,
+  };
 }
 
 /** The one check that compares this summary to the run it was written from. */
@@ -151,10 +173,11 @@ export function summarize(r: VitestJson, opts: { selfCheck?: boolean } = {}): st
 }
 
 function main(): void {
-  const at = process.argv.indexOf('--from');
-  const r = at >= 0 ? fromFile(process.argv[at + 1] ?? '') : run();
+  const from = process.argv.flatMap((a, i) => (a === '--from' ? [process.argv[i + 1] ?? ''] : []));
+  let r: VitestJson;
   let text: string;
   try {
+    r = from.length > 0 ? mergeShards(from.map(fromFile)) : run();
     text = summarize(r, { selfCheck: process.argv.includes('--self-check') });
   } catch (e) {
     console.error((e as Error).message);

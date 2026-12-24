@@ -2089,8 +2089,17 @@ nothing about the fault). No code was changed in that branch; each is open.
       through the redefinition chain; an item naming a feature whose value the model states is read as that value, and
       everything else stays unread.
 
-Refused shapes the matrix records (not silent): `accept at` and `accept when` (`mapper/accept-trigger-kind-unread`:
-the refused transition is not mapped, and a machine holding one refused step is refused whole),
+- [x] **`accept when` and `accept at` on a transition are read** (triggers, 2026-12-24). `when c` is an event that arrives only
+      where `c` holds, any other event may come first; `at t` is an event at any time, like a dwell with no tick count, so
+      safety is decided and nothing that needs the instant is claimed. Of 76 machines in 32 files, 67 are walked (65 before).
+- [ ] **A change trigger whose condition can change during the wait** (in a composite state, or beside another region) refuses
+      the machine. Sound and wider: offer it at any time with no guard, as `at` is, so that safety is decided there too. The
+      timers of a region that have no tick count can be offered the same way (`regionDwellRefusal`, `parallelRefusal`); the
+      interpreter keeps refusing them. The OMG vehicle machines need both.
+
+Refused shapes the matrix records (not silent): `accept at` and `accept when` in an action
+(`mapper/accept-trigger-kind-unread`), either through a port, `accept when` with a guard (`mapper/state-form-unread`: the
+refused transition is not mapped, and a machine holding one refused step is refused whole),
 `allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point whose
 effective multiplicity admits none or several — its own written one, else the intersection of the declared
 ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
@@ -2347,7 +2356,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       leads to was left out, each in a run said to be complete; and nine constructs were read without a word.
 - [x] **Findings are sorted by what they are about** (`src/validation/concerns.ts`; user decision 2026-12-23: conformance to
       the language and properties of the design must be separate): `language`, `method`, `design`, or `tool`, what this tool
-      does not read. `npm run check -- FILE --only language` judges the first alone. Open: the Problems tab does not filter by it.
+      does not read. `npm run check -- FILE --only language` judges the first alone, and the Problems tab filters its list by them.
 - [x] **Equivalent forms of one model are given one answer** (`scripts/equivalent-forms.ts`, held by
       `test/unit/equivalent-forms.test.ts`): random machines, families, interfaces and values, each written in six to nine
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.
@@ -2387,19 +2396,26 @@ Wrong or misleading today, most important first:
       was handed to an agent as what the requirement says.
 - [x] **`property-draft` proposed the wrong direction and the design's own value** (*ran*): `d.mass >= 28.0 [kg]` for "no more
       than 25 kg", which was proved. Both directions are given now, each with a bound the design fails.
-- [ ] **A requirement tagged `#prose` or `#prompt` leaves `verify` without a word** (*ran*). A refuted requirement so tagged,
-      beside one that passes, gives exit 0. `verify` lists and counts what it left out, and a tagged statement with a `require`
-      clause or a `satisfy` link is warned of.
-- [ ] **A clause true of every model counts as discharged** (*ran*). `d.mass <= d.mass` prints TAUTOLOGY and exits 0. It is
-      counted apart, and is not a discharge.
-- [ ] **`requirements` says "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. Say
-      "have a satisfy link", and show beside it how many are text only, have a clause, and were decided.
-- [ ] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
+- [x] **A requirement tagged `#prose` or `#prompt` left `verify` without a word** (*ran*). A refuted requirement so tagged,
+      beside one that passes, gave exit 0 and nothing said. `verify` lists and counts what it left out now, and a tagged
+      statement with a clause or a `satisfy` link is a warning (`verification/tagged-statement-not-judged`). The exit code is
+      still 0.
+- [x] **A clause true of every model counted as discharged** (*ran*). `d.mass <= d.mass` printed TAUTOLOGY and exited 0. The
+      run counts it apart now, not as a discharge, warns of it (`verification/tautology`), and is exit 2 with and without
+      `--allow-inconclusive`. `--engine literal` does not find one, and its record still attaches as `pass`.
+- [x] **`requirements` said "2 of 2 satisfied (100%)" from links alone** (*ran*), whatever was decided, prose-only included. It
+      says "have a satisfy link" now, with how many are text only and how many have a clause, and that none is decided by it: the
+      report runs no check. The Requirement coverage check in the app says the same.
+- [x] **Attached evidence is believed as written** (*ran*). A record whose `refuted` was edited to `proved` attaches, and
       `evidence-status` calls it current. Editing by hand is out of scope by design (`src/api/evidence.ts`), so the report says
-      "recorded, not re-run", and the guide says a pipeline trusts only its own `verify`.
+      "recorded, not re-run" now, and the guide says a pipeline trusts only its own `verify`.
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.
+- [ ] **An untagged requirement inside a `#prose package`** gets the row "carries prose and no constraint body" although it has
+      a clause. The run is exit 2 and the package is listed as left out; the sentence is wrong.
+- [ ] **A constraint that could not be evaluated is about the `tool` after Validate and the `design` after Check** in the
+      Problems tab: Check gives satisfied and unevaluated rows one rule id, so the class cannot tell them apart.
 - [ ] **`assert satisfy r by p;`** is saved as two statements, `assert constraint;` and `satisfy r by p;`. The save check says so;
       the load does not.
 

@@ -130,10 +130,10 @@ npm run census:classes -- --check --strict
                          # committed level is above the recount; read $? from a redirected log, it takes minutes
 ```
 
-`docs/TEST-SUMMARY.md` is generated, and CI holds it to CI's own run: the Vitest step of
-`.github/workflows/ci.yml` writes the JSON reporter's output beside the default one, and the
-job's last step regenerates the summary from that JSON and fails on
-`git diff --exit-code docs/TEST-SUMMARY.md`. The suite runs once. A push that adds or removes
+`docs/TEST-SUMMARY.md` is generated, and CI holds it to CI's own run: `.github/workflows/ci.yml`
+runs the suite once, in three shards side by side, each writing the JSON reporter's output beside
+the default one, and its `summary` job regenerates the summary from the three and fails on
+`git diff --exit-code docs/TEST-SUMMARY.md`. A push that adds or removes
 a test, or adds, removes or renames a test file, must therefore carry the refreshed summary
 (in the same commit, or in a chore commit pushed with it), and with it every figure
 `test/unit/docs-counts.test.ts` holds to it: the totals in `docs/CONFORMANCE.md` and
