@@ -2114,7 +2114,9 @@ describe('BD5 connector-end-multiplicity', () => {
       const r = await loadModelText('package P { item def T1; item def T2; connection def B2 { end e1_cross [1..4] nonunique ordered ref e1 : T1; end e2_cross [0..1] ref e2 : T2; } }');
       expect(runRule(r.model!, 'connector-end-multiplicity')).toEqual([]);
       const bad = await loadModelText('package P { item def T1; connection def B { end e [1..4] item x : T1; } }');
-      expect(runRule(bad.model!, 'connector-end-multiplicity')).toHaveLength(1);
+      // `end e [1..4] item x : T1;` is the same form before a kind keyword (§8.2.2.7 EndUsagePrefix): the end is x, crossed by e.
+      expect(runRule(bad.model!, 'connector-end-multiplicity')).toEqual([]);
+      expect(bad.model!.all().filter((e) => e.attrs.isEnd === true && e.attrs.isLibrary !== true).map((e) => [e.declaredName, e.eClass])).toEqual([['x', 'ItemUsage']]);
     });
     it('flags an unrelated end with its own multiplicity before an unrelated ref (the sibling fence is gone)', async () => {
       expect(await run('item def A; item def R; connection def D { end a [2] : A; ref r : R; end b : A; }')).toHaveLength(1);
@@ -2345,8 +2347,9 @@ describe('usage-typing-kind and unique-value-repeated (SysML v2 §7.9.2, §7.10.
     );
     expect(f).toHaveLength(6);
     expect(f.filter((m) => /owned by P::Q;/.test(m))).toHaveLength(2);
-    expect(f.filter((m) => /owned by P::A;/.test(m))).toHaveLength(3);
-    expect(f.filter((m) => /P::C::a::inner/.test(m))).toHaveLength(1);
+    // An attribute's are references with or without the word (§7.6.1), and it is said so.
+    expect(f.filter((m) => /^P::A::[eio] is read as a reference/.test(m))).toHaveLength(3);
+    expect(f.filter((m) => /P::C::a::inner is read as a reference/.test(m))).toHaveLength(1);
   });
   it('unique-value-repeated: a redefinition inherits nonunique, and a unique target still fires', async () => {
     const silent = await run('package P { part def A { attribute r : Real [2] nonunique = (1.0, 1.0); } part def B :> A { attribute :>> r = (1.0, 1.0); } }', 'unique-value-repeated');

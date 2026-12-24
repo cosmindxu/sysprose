@@ -34,6 +34,7 @@
  * (the two type imports below are erased), so there is no module cycle.
  */
 
+import { isKindOf } from '../metaclasses';
 import { generalizationsOf } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
 import { parseExpr, evaluate, readQuotedName, type ExprNode } from '../expr';
@@ -1577,6 +1578,12 @@ export function applyBehaviorEffect(
     applyReferencedEffect(model, el, store, scope);
     return;
   }
+  if (typeof el.attrs.performsUnread === 'string') {
+    throw new EffectNotApplied(
+      `the ${String(el.attrs.stateSubaction)} behaviour \`${model.qualifiedName(el.id) || el.id}\` performs \`${el.attrs.performsUnread}\` with a body, a type or a value added, ` +
+        'which this interpreter does not evaluate (SysML v2 §7.18.2) — so no run or walk goes on past it with the store as if it had not run.',
+    );
+  }
   const effect = strAttr(el, 'effect');
   if (effect !== undefined && !inlineAssign(effect, store, scope) && isAssignmentText(effect)) {
     throw new EffectNotApplied(
@@ -1661,6 +1668,49 @@ function applyActionBody(
 }
 
 /**
+ * May performing `x` change a value? An assignment or an effect in it, at any depth, in what it performs, is typed by or
+ * specialises (a parameter, a note, an empty action change none); so may a reference that names nothing loaded.
+ */
+function mayAct(model: Model, x: ElementRecord, seen = new Set<ElementId>()): boolean {
+  if (seen.has(x.id) || x.attrs.isLibrary === true) return false;
+  seen.add(x.id);
+  if (x.eClass === 'AssignmentActionUsage' || strAttr(x, 'effect') !== undefined || strAttr(x, 'target') !== undefined) return true;
+  if (x.attrs.performByName === true) return true;
+  for (const c of model.children(x.id)) {
+    if (['FeatureTyping', 'Subsetting', 'Redefinition', 'ReferenceSubsetting', 'Subclassification'].includes(c.eClass)) {
+      for (const t of c.target ?? []) {
+        const g = model.get(t);
+        if (g !== undefined && mayAct(model, g, seen)) return true;
+      }
+    } else if ((isKindOf(c.eClass, 'ActionUsage') || isKindOf(c.eClass, 'ActionDefinition')) && mayAct(model, c, seen)) return true;
+  }
+  return false;
+}
+
+/**
+ * Why a state's entry, do or exit action holds a change this reading would leave out, or `undefined`. It performs the
+ * assignments written directly in the action; `perform act;`, a nested action, an `if`, a loop, or an action the behaviour
+ * specialises may change a value too, and passing over them walked a different machine to the end.
+ */
+function unperformedIn(model: Model, a: ElementRecord): string | undefined {
+  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+  const what = `the ${String(a.attrs.stateSubaction)} action ${name(a)}`;
+  for (const c of model.children(a.id)) {
+    if (c.eClass === 'Subsetting' || c.eClass === 'ReferenceSubsetting' || c.eClass === 'Redefinition') {
+      for (const t of c.target ?? []) {
+        const g = model.get(t);
+        // A state's own behaviour redefined by another (`entry action e :>> Base::e { … }`) is replaced by it.
+        if (g === undefined || (c.eClass === 'Redefinition' && g.attrs.stateSubaction !== undefined) || !mayAct(model, g)) continue;
+        return `${what} is ${name(g)} too, whose changes this interpreter does not read there (SysML v2 §7.18.2); write \`${String(a.attrs.stateSubaction)} ${g.declaredName ?? 'x'};\` to perform it`;
+      }
+    } else if (c.eClass !== 'AssignmentActionUsage' && isKindOf(c.eClass, 'ActionUsage') && mayAct(model, c)) {
+      return `${what} holds ${c.eClass} ${name(c)}, which may change a value, and this interpreter performs only the assignments written directly in the action (SysML v2 §7.18.2)`;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Why a state action's TYPE cannot be read, or `undefined`: `entry action e : Act;` (SysML v2 §7.18.2) performs what
  * `Act`'s body does, exactly as a typed transition effect performs its type's body (§7.18.3) — so the body is read when
  * `Act` is EMPTY (a no-op, as the typed effect is) and REFUSED, not skipped, when it holds anything. Skipping it leaves
@@ -1674,6 +1724,9 @@ function applyActionBody(
  * own body is what is read (review R1-M2, and the variability suite's redefinition shapes).
  */
 function typedStateActionRefusal(model: Model, a: ElementRecord): string | undefined {
+  if (typeof a.attrs.performsUnread === 'string') {
+    return `the ${String(a.attrs.stateSubaction)} behaviour \`${model.qualifiedName(a.id) || a.id}\` performs \`${a.attrs.performsUnread}\` with a body, a type or a value added, which this reading does not evaluate (SysML v2 §7.18.2)`;
+  }
   const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
   for (const r of model.relationshipsFrom(a.id)) {
     if (r.eClass !== 'FeatureTyping') continue;
@@ -1760,12 +1813,12 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
       const around = new Set<ElementId>([el.id]);
       for (let up = el.ownerId; up !== null && up !== machine.id; up = model.get(up)?.ownerId ?? null) around.add(up);
       const left = descendants.some((x) => x.eClass === 'TransitionUsage' && around.has(x.source?.[0] ?? ''));
-      const acting = model.descendants(def.id).some((d) => EFFECTFUL.has(d.eClass) || (d.eClass === 'TransitionUsage' && d.attrs.effect !== undefined) || d.attrs.stateSubactionRef === true);
+      const acting = model.descendants(def.id).some((d) => EFFECTFUL.has(d.eClass) || (d.eClass === 'TransitionUsage' && d.attrs.effect !== undefined) || d.attrs.stateSubactionRef === true || d.attrs.performsUnread !== undefined);
       if (kids.some((c) => c.eClass === 'TransitionUsage') && (left || acting)) {
         return `${from}, whose transitions it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
       }
       const acts = kids.filter((c) => c.attrs.stateSubaction !== undefined);
-      if (acts.some((c) => c.attrs.stateSubactionRef === true || model.descendants(c.id).some((d) => EFFECTFUL.has(d.eClass)))) {
+      if (acts.some((c) => c.attrs.stateSubactionRef === true || c.attrs.performsUnread !== undefined || model.descendants(c.id).some((d) => EFFECTFUL.has(d.eClass)))) {
         return `${from}, whose entry, do or exit action it inherits (SysML v2 §7.6, §7.18.2), and this reading performs only the state's own; write it in the state to have it performed`;
       }
       // Its states alone move a verdict only through a completion transition, which waits on them.
@@ -1908,6 +1961,8 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
       }
       const typed = typedStateActionRefusal(model, a);
       if (typed !== undefined) return typed;
+      const unperformed = unperformedIn(model, a);
+      if (unperformed !== undefined) return unperformed;
       for (const asg of behaviourAssignments(model, a)) {
         if (applyAssignment(asg, store, scope) === undefined) {
           return `${name(asg.id)}, written in ${name(el.id)}'s ${String(a.attrs.stateSubaction)} behaviour, assigns a value this interpreter cannot evaluate (SysML v2 §7.18.2)`;

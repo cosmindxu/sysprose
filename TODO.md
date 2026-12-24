@@ -2043,6 +2043,11 @@ and §21.4–21.11.
       honest "absent" with the reason instead of hanging; pinned by a case in the file (the budget's bound, and a real
       start under the same wrapper). The job limit (120 min) and the per-case CI line stay as the second line of
       defence. [review 2026-12-07; CI-hang 2026-12-10]
+- [ ] **It still hangs now and then, and not at the start.** A hung worker was paused on 2026-12-24 and its stack read: the main
+      thread spins in `solver_check_assumptions` → `free` → `pthread_mutex_timedlock` → `emscripten_futex_wait`, on the allocator's
+      lock, which a thread of the solver holds. No budget in this file can end it, as the call is synchronous. Seen in the case
+      that starts a second solver in one process (`resetZ3Cache()`, tests only) and passing when run again. To settle: whether one
+      start alone can meet it, and a check run in a worker that can be ended.
 
 ## Coverage matrix — silent passes found (cov-matrix)
 
@@ -2362,9 +2367,20 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.
 - [x] **All 252 of the OMG's example models load without an error, and are saved without loss** (`scripts/omg-examples.ts`,
       release 15e8a465; 178 on 2026-12-23, 252 on 2026-12-24). `test/unit/text.notation-read.test.ts` holds each form.
-- [ ] **53 of the 252 carry a warning** (118 at first). In 16 a requirement has no subject, which is so. The others are not all
-      looked into: `inherited-name-conflict` (7 files), `connection-compatibility` (7), `flow-end-compatibility` (4),
-      `value-name-unresolved` (4), and kinds in three files or fewer. The collection has models that are odd on purpose.
+- [ ] **25 of the 252 carry a warning** (118 at first), each looked into (2026-12-24). In 16 a requirement has no subject, which is
+      so. Two hold a mistake of their own, one of them on purpose. In the others the warning states a fact worth a look (two ports
+      with no definition in common, a value list on a feature of one value, a ring of subsettings, a flow into an `out` of a port
+      nested in a `~` port), or says what is not read here: `not satisfy`, `assert not` of a named constraint, `private first`.
+      Open in the vehicle of Annex A: a connection end by a name its usage redefines (`wheelFastenerInterface1`), and variants
+      typed by another definition than their variation's.
+- [x] **A state behaviour passed over what it performs.** `entry act { }`, `entry action e { perform act; }`, a nested action, an `if`
+      or a loop in an entry, do or exit action were walked as if they changed nothing, so a state could be called unreachable that
+      is not. `act` with a note or an empty body is performed; every other form is refused with its reason.
+- [ ] **Perform those forms** (`perform`, `if`, loops, a typed action) in a state behaviour, as a run of an action does.
+- [x] **Saves that read the same here and not elsewhere**: `exhibit state x`, `include use case v`, `verify requirement q` and `render r`
+      lost the word that tells a declaration from a reference; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
+      `:>> cmd.lv` named every `lv`. Found by comparing the words of each example with those of its save.
+- [ ] **A value given by a path** (`:>> engine.mass = 100;`) is kept and read by no check: relations over it are undecided.
 - [ ] **1 of the 156 requirements and constraints in them is decided**, counted by the reason given (2026-12-24). No work here can
       decide 104: 90 are text with no clause, and 14 compare values the model leaves open. The rest: 32 read a value two features
       could give, 7 are typed by a constraint definition whose parameters are bound where it is used, 4 call a function

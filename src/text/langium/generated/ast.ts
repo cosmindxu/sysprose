@@ -492,6 +492,7 @@ export interface BehaviorStmt extends langium.AstNode {
     isInstant: boolean;
     isParallel: boolean;
     isSend: boolean;
+    isUseCase: boolean;
     isVariant: boolean;
     isVariation: boolean;
     kind: 'accept' | 'assign' | 'exhibit' | 'include' | 'perform' | 'send' | 'terminate';
@@ -714,8 +715,9 @@ export interface Definition extends langium.AstNode {
     fromSpecs: Array<Specialization>;
     isDef: boolean;
     isParallel: boolean;
+    isRendering: boolean;
     isSufficient: boolean;
-    keyword: 'connect' | 'state' | BaseKeyword;
+    keyword: 'connect' | 'render' | 'state' | BaseKeyword;
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: InitialRef | Name | PlainRefName | RefName | VariantRefPath;
@@ -1124,6 +1126,7 @@ export interface RequirementClause extends langium.AstNode {
     chain: Array<RefName>;
     declares?: 'constraint' | 'requirement';
     expr?: Expression;
+    isRequirement: boolean;
     kind: 'actor' | 'assert' | 'assume' | 'frame' | 'objective' | 'require' | 'stakeholder' | 'subject' | 'verify';
     members: Array<Member>;
     multiplicity: Array<Multiplicity>;
@@ -1598,6 +1601,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'isInstant', defaultValue: false },
                         { name: 'isParallel', defaultValue: false },
                         { name: 'isSend', defaultValue: false },
+                        { name: 'isUseCase', defaultValue: false },
                         { name: 'isVariant', defaultValue: false },
                         { name: 'isVariation', defaultValue: false },
                         { name: 'kind' },
@@ -1768,6 +1772,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'fromSpecs', defaultValue: [] },
                         { name: 'isDef', defaultValue: false },
                         { name: 'isParallel', defaultValue: false },
+                        { name: 'isRendering', defaultValue: false },
                         { name: 'isSufficient', defaultValue: false },
                         { name: 'keyword' },
                         { name: 'modifiers', defaultValue: [] },
@@ -2064,6 +2069,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'chain', defaultValue: [] },
                         { name: 'declares' },
                         { name: 'expr' },
+                        { name: 'isRequirement', defaultValue: false },
                         { name: 'kind' },
                         { name: 'members', defaultValue: [] },
                         { name: 'multiplicity', defaultValue: [] },

@@ -97,6 +97,7 @@ function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | nu
     const body = behaviourItems(model, x, depth + 1);
     return body === null ? null : [{ text: `performs ${model.qualifiedName(x.id) || x.declaredName} {${body.map((i) => i.text).join('; ')}}`, performs: { id: x.id, body } }];
   }
+  if (el.attrs.performsUnread !== undefined) return null;
   const effect = strAttr(el, 'effect');
   if (effect !== undefined) parts.push({ text: `effect ${canon(effect)}` });
   if (el.eClass === 'AssignmentActionUsage') parts.push(asg(el));

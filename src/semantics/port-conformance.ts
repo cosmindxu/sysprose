@@ -35,7 +35,7 @@
  */
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from './inheritance';
 import { resolveName } from './resolve-names';
 import { connectorEndsOf } from './connectors';
 
@@ -57,18 +57,23 @@ function isDefinition(el: ElementRecord): boolean {
 
 /** The direction a feature declares, on itself or on the first feature it redefines or subsets that declares one. */
 export function declaredDirection(model: Model, id: ElementId): Direction | undefined {
+  return directionDeclaration(model, id)?.direction;
+}
+
+/** The declared direction with the feature that writes it. */
+function directionDeclaration(model: Model, id: ElementId): { direction: Direction; at: ElementRecord } | undefined {
   const el = model.get(id);
   if (!el) return undefined;
   // An implicit per-usage copy carries its prototype's direction verbatim; the
   // prototype is the authority (the copy's flag is not flipped by conjugation).
   const own = asDirection(el.attrs.direction);
-  if (own !== undefined && el.attrs.implicit !== true) return own;
+  if (own !== undefined && el.attrs.implicit !== true) return { direction: own, at: el };
   for (const g of generalizationsOf(model, id)) {
     if (isDefinition(g)) continue;
     const d = asDirection(g.attrs.direction);
-    if (d !== undefined) return d;
+    if (d !== undefined) return { direction: d, at: g };
   }
-  return own;
+  return own === undefined ? undefined : { direction: own, at: el };
 }
 
 /** Net conjugation of a port: its own `~` and every `~` along its generalizations (twice cancels). */
@@ -80,9 +85,24 @@ export function portConjugated(model: Model, id: ElementId): boolean {
   return c;
 }
 
+/**
+ * The direction of the feature `id` relative to the port `portId`. A `~` reverses what the port INHERITS through it, and leaves
+ * what is written beside it: `port p : ~P { out ref :>> x; }` has an `out x` (KerML Type::directionOfExcluding, "if
+ * feature.owningType = self then feature.direction"). `along` is the conjugation of the ports the path came through.
+ */
+function directionFrom(model: Model, portId: ElementId, id: ElementId, along = false): Direction | undefined {
+  const d = directionDeclaration(model, id);
+  if (d === undefined) return undefined;
+  const home = d.at.ownerId === null ? undefined : model.get(d.at.ownerId);
+  const reversed = portConjugated(model, portId) !== (home !== undefined && isPortLike(model, home) && portConjugated(model, home.id));
+  return along !== reversed ? conjugateDirection(d.direction) : d.direction;
+}
+
 /** A port, or an end standing for one (`end a : ~P;` maps to a reference usage that keeps the `~`). */
-function isPortLike(el: ElementRecord): boolean {
-  return el.eClass === 'PortUsage' || (el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true);
+function isPortLike(model: Model, el: ElementRecord): boolean {
+  if (el.eClass === 'PortUsage') return true;
+  // The copy an interface has of its definition's end stands for that end.
+  return el.eClass === 'ReferenceUsage' && (el.attrs.isEnd === true || (el.attrs.implicit === true && redefinedBy(model, el).some((g) => g.attrs.isEnd === true)));
 }
 
 /**
@@ -93,12 +113,10 @@ function isPortLike(el: ElementRecord): boolean {
  * written without `port` (`end a : ~P;`) is the owning port too.
  */
 export function effectiveDirection(model: Model, id: ElementId): Direction | undefined {
-  const d = declaredDirection(model, id);
-  if (d === undefined) return undefined;
   const ownerId = model.get(id)?.ownerId ?? null;
   const owner = ownerId === null ? undefined : model.get(ownerId);
-  if (owner === undefined || !isPortLike(owner)) return d;
-  return portConjugated(model, owner.id) ? conjugateDirection(d) : d;
+  if (owner === undefined || !isPortLike(model, owner)) return declaredDirection(model, id);
+  return directionFrom(model, owner.id, id);
 }
 
 /** The definitions a feature is typed by directly (own typings, else its prototype's), without library supertypes. */
@@ -161,15 +179,14 @@ export function hasDirectedFeatureDeep(model: Model, portId: ElementId, depth = 
 }
 
 export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFeature[] {
-  const conj = portConjugated(model, portId);
   const out: DirectedFeature[] = [];
   for (const f of effectiveFeatures(model, portId)) {
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
     // A nested port is its own pair; a keyword-less `out x : T;` is a ReferenceUsage, a directed feature of this port.
     if (f.eClass === 'PortUsage') continue;
-    const d = declaredDirection(model, f.id);
-    if (d === undefined) continue;
-    out.push({ el: f, name: f.declaredName ?? `«${f.eClass}»`, direction: conj ? conjugateDirection(d) : d });
+    const direction = directionFrom(model, portId, f.id);
+    if (direction === undefined) continue;
+    out.push({ el: f, name: f.declaredName ?? `«${f.eClass}»`, direction });
   }
   return out;
 }
@@ -228,13 +245,12 @@ interface PortFeatures {
 
 /** The features of a port by kind; directions carry the net conjugation `acc` (of the ancestors) composed with the port's own. */
 function featuresByKind(model: Model, portId: ElementId, acc: boolean): PortFeatures {
-  const conj = acc !== portConjugated(model, portId);
   const out: PortFeatures = { directed: [], undirected: [], nested: [] };
   const seen = new Set<string>();
   for (const f of effectiveFeatures(model, portId)) {
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
     const name = f.declaredName ?? undefined;
-    const d = declaredDirection(model, f.id);
+    const d = directionFrom(model, portId, f.id, acc);
     if (f.eClass === 'PortUsage') {
       if (name !== undefined && !seen.has(`p:${name}`)) {
         seen.add(`p:${name}`);
@@ -243,7 +259,7 @@ function featuresByKind(model: Model, portId: ElementId, acc: boolean): PortFeat
       continue;
     }
     if (d !== undefined) {
-      out.directed.push({ el: f, name: name ?? `«${f.eClass}»`, direction: conj ? conjugateDirection(d) : d });
+      out.directed.push({ el: f, name: name ?? `«${f.eClass}»`, direction: d });
       continue;
     }
     if (name !== undefined && UNDIRECTED_KINDS.has(f.eClass) && !seen.has(`u:${name}`)) {

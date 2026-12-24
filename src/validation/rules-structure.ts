@@ -44,12 +44,12 @@ import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } fro
 import { conforms } from '../semantics/conformance';
 import { definitionEndsOf, directedFeaturesOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
-import { childNamed, findTypeFeature, namesPayload, resolveFullName } from '../semantics/bind';
+import { childNamed, findTypeFeature, namedInContext, namesPayload, namesStatementLocal, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedClosure } from '../semantics/inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
 import type { Diagnostic, ValidationRule } from './types';
 
@@ -404,6 +404,8 @@ export const subsetTypeConformance: ValidationRule = {
       // Engine`) is not in conflict: the feature is typed by both, and the subsetting already narrows its values to E4
       // (§7.6.1, "may further constrain"). Only a type disjoint from it — neither specialising the other — is.
       if (subTypes.some((t) => conforms(model, supType, t))) continue;
+      // Every item definition is an Item without saying so (checkItemDefinitionSpecialization), one of the library's too.
+      if (model.qualifiedName(supType) === 'Items::Item' && subTypes.some((t) => isKindOf(model.get(t)?.eClass ?? '', 'ItemDefinition'))) continue;
       const name = (id: ElementId): string => model.get(id)?.declaredName ?? id;
       out.push({
         id: `subset-type-conformance#${n++}`,
@@ -760,6 +762,8 @@ export const enumValueNotMember: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
+      // `uncl : Level = 0;` in `enum def Level :> Natural` is a literal of it, and says which value it stands for (§7.8.2).
+      if (el.ownerId !== null && model.get(el.ownerId)?.eClass === 'EnumerationDefinition') continue;
       // A redefinition with no type of its own (`attribute :>> c = Size::big`) has the redefined feature's (§7.6.3).
       const enumId = [el, ...redefinedClosure(model, el)]
         .map((f) => allDeclaredTypes(model, f.id).find((t) => model.get(t)?.eClass === 'EnumerationDefinition'))
@@ -777,9 +781,14 @@ export const enumValueNotMember: ValidationRule = {
           elementId: el.id,
         });
       };
-      const generalsOfEnum = generalizationsOf(model, enumId).filter((g) => g.attrs.isLibrary !== true);
+      // What the enumeration narrows, a value type of the library among them (`enum def Bore :> ISQ::LengthValue { enum = 80 [mm]; }`).
+      const generalsOfEnum = generalizationsOf(model, enumId).filter((g) => g.attrs.implicit !== true && !(g.attrs.isLibrary === true && /^Base::|^Attributes::/.test(model.qualifiedName(g.id) ?? '')));
       if (typeof v === 'number' || typeof v === 'boolean') {
-        if (generalsOfEnum.length === 0) mk(`the literal ${String(el.attrs.valueText ?? v)}`);
+        // Over a value type (`enum def Bore :> LengthValue { enum = 60 [mm]; enum = 80 [mm]; }`) the value is one the literals
+        // stand for, asked only where each says its value and all in the unit used here.
+        const stated = model.children(enumId).filter((c) => isLiteral(model, c));
+        const others = stated.length > 0 && stated.every((c) => typeof c.attrs.value === typeof v && c.attrs.unit === el.attrs.unit && c.attrs.value !== v);
+        if (generalsOfEnum.length === 0 || others) mk(`the literal ${String(el.attrs.valueText ?? v)}`);
         continue;
       }
       if (typeof v !== 'string') continue;
@@ -1200,6 +1209,7 @@ export const unresolvedValueChain: ValidationRule = {
       let cur = resolveFullName(model, chain.head, el.ownerId, { exclude: el.id });
       if (!cur || cur.attrs.isLibrary === true || !isKindOf(cur.eClass, 'Usage')) continue;
       // `trigger.scene`, of `action trigger accept scene : Scene;`: what it receives is a feature of the accept.
+      if (namedInContext(model, v.trim(), el.ownerId, el.id) !== undefined) continue;
       if (segs.some((_, i) => i > 0 && namesPayload(model, el, segs.slice(0, i + 1).join('.')))) continue;
       for (let i = 1; i < segs.length && cur; i++) {
         const seg = segs[i]!;
@@ -1512,9 +1522,10 @@ export const individualConformance: ValidationRule = {
       reported.add(key);
       out.push({ id: `individual-conformance#${out.length}`, ruleId: 'individual-conformance', severity: 'warning', message: text, elementId: el.id });
     };
-    // `individual x : I;`, with no kind keyword, is an individual occurrence (§7.9.4); it is kept as a plain reference.
+    // `individual x : I;`, with no kind keyword and with or without a `ref`, is an individual occurrence (§7.9.4, §8.2.2.9); it is
+    // kept as a plain reference.
     const isOccurrence = (el: ElementRecord) => isKindOf(el.eClass, 'OccurrenceDefinition') || isKindOf(el.eClass, 'OccurrenceUsage') ||
-      (el.eClass === 'ReferenceUsage' && el.attrs.isIndividual === true && el.attrs.isRef !== true);
+      (el.eClass === 'ReferenceUsage' && el.attrs.isIndividual === true);
     const isUsage = (el: ElementRecord) => el.eClass.endsWith('Usage');
     const directTypes = (el: ElementRecord): ElementRecord[] => model.relationshipsFrom(el.id)
       .filter((r) => r.eClass === 'FeatureTyping')
@@ -1640,14 +1651,17 @@ export const referentialFeatures: ValidationRule = {
       const attributeOwner = isKindOf(owner.eClass, 'AttributeDefinition') || isKindOf(owner.eClass, 'AttributeUsage');
       const portOwner = owner.eClass === 'PortDefinition' || owner.eClass === 'PortUsage';
       if (!attributeOwner && !portOwner) continue;
-      const clause = attributeOwner
-        ? 'all features of an attribute definition or usage must be non-composite (SysML v2 §8.3.7, validateAttributeDefinitionFeatures / validateAttributeUsageFeatures)'
-        : 'all the features of a port definition or port usage, other than nested port usages, must be referential (SysML v2 §7.12.2)';
+      const clause =
+        'all the features of a port definition or port usage, other than nested port usages, must be referential (SysML v2 §7.12.2)';
       out.push({
         id: `referential-features#${out.length}`,
         ruleId: 'referential-features',
-        severity: 'warning',
-        message: `${qualifiedLabel(model, el)} is a composite ${el.eClass} owned by ${qualifiedLabel(model, owner)}; ${clause}. Write it \`ref\`, or move it out.`,
+        // §7.6.1: "any nested features of attributes definitions and usages are also always referential", whether or not `ref`
+        // is written; a port's have to be made so.
+        severity: attributeOwner ? 'info' : 'warning',
+        message: attributeOwner
+          ? `${qualifiedLabel(model, el)} is read as a reference, though no \`ref\` is written: a feature of an attribute is always referential (SysML v2 §7.6.1, §7.7).`
+          : `${qualifiedLabel(model, el)} is a composite ${el.eClass} owned by ${qualifiedLabel(model, owner)}; ${clause}. Write it \`ref\`, or move it out.`,
         elementId: el.id,
       });
     }
@@ -1807,7 +1821,10 @@ export const inheritedNameConflict: ValidationRule = {
       if (inherited.size === 0) continue;
       const redefined = new Set<ElementId>();
       for (const f of [...own, ...inherited.values()]) for (const r of redefinedClosure(model, f)) redefined.add(r.id);
-      const live = [...inherited.values()].filter((f) => !redefined.has(f.id));
+      // KerML Type::removeRedefinedFeatures: an inherited feature also gives way where an owned one directly redefines what it
+      // redefines itself, so `:>> w` over a `:>> w` of the general is one feature, whichever of the two the name found.
+      const direct = new Set<ElementId>(own.flatMap((f) => redefinedBy(model, f).map((r) => r.id)));
+      const live = [...inherited.values()].filter((f) => !redefined.has(f.id) && !redefinedClosure(model, f).some((r) => direct.has(r.id)));
       const byName = new Map<string, ElementRecord[]>();
       for (const f of live) byName.set(nameHeld(f)!, [...(byName.get(nameHeld(f)!) ?? []), f]);
       const related = (a: ElementRecord, b: ElementRecord): boolean => {
@@ -1840,6 +1857,8 @@ export const inheritedNameConflict: ValidationRule = {
         if (f.attrs.isEnd === true && [...inherited.values()].some((g) => g.attrs.isEnd === true && nameHeld(g) === name)) continue;
         // A requirement's or case's `subject`, actors and stakeholders redefine the general's of that role (§7.20.2).
         if (typeof f.attrs.requirementRole === 'string') continue;
+        // `event e;` refers to an `e` and declares none (§8.2.2.9 EventOccurrenceUsage).
+        if (f.eClass === 'ReferenceUsage' && f.attrs.isEvent === true) continue;
         // A connection's end redefines the end of its definition at the same position implicitly (KerML
         // checkFeatureEndRedefinition, SysML v2 §7.13.2), so `end hub ::> x;` under that end's name is not new.
         if (f.attrs.isEnd === true && f.declaredName !== undefined) {
@@ -1849,6 +1868,9 @@ export const inheritedNameConflict: ValidationRule = {
         }
         const hit = byName.get(name)?.find((i) => !redefinedClosure(model, f).some((r) => r.id === i.id));
         if (hit === undefined) continue;
+        // `out x;` in `action a : A`, where A has `out x;`, is A's parameter (KerML §7.4.7), wherever it is redefined again.
+        const home = hit.ownerId === null ? undefined : model.get(hit.ownerId);
+        if (typeof f.attrs.direction === 'string' && typeof hit.attrs.direction === 'string' && home && (isKindOf(home.eClass, 'ActionUsage') || isKindOf(home.eClass, 'ActionDefinition'))) continue;
         if (f.declaredName === undefined) {
           const taken = redefinedClosure(model, f).find((r) => r.declaredName === name);
           mk(`"${qualifiedLabel(model, el)}" redefines ${taken ? qualifiedLabel(model, taken) : `\`${name}\``} and still inherits ${qualifiedLabel(model, hit)} of the same name; \`:>> ${name}\` redefines one feature, so name both (\`:>> ${taken ? qualifiedLabel(model, taken) : name}, ${qualifiedLabel(model, hit)}\`) (SysML v2 §7.6.2).`);
@@ -2224,7 +2246,8 @@ export function headNamesOf(text: string): string[] {
     last = m.index + m[0].length;
     if (bracket > 0 || EXPRESSION_WORDS.has(m[0]) || locals.has(m[0])) continue;
     if (/\d$/.test(t.slice(0, m.index))) continue; // the exponent of `1e3`
-    if ((before.endsWith('.') && !/\d\.$/.test(before)) || before.endsWith('->') || before.endsWith('::')) continue;
+    // `2.` ends a number, and the `c1.` of `c1.pb` a name.
+    if ((before.endsWith('.') && !/(?:^|[^\w'])\d+\.$/.test(before)) || before.endsWith('->') || before.endsWith('::')) continue;
     if (/^=(?!=)/.test(after) && /[(,]$/.test(before)) continue;
     // The spaces around `::` go; the ones in a quoted name are part of it.
     out.push(m[0].replace(/'(?:[^'\\]|\\.)+'|\s+/g, (x) => (x.startsWith("'") ? x : '')));
@@ -2269,6 +2292,7 @@ export const valueNameUnresolved: ValidationRule = {
           if (resolveQualifiedNameFull(model, plain) !== undefined || resolveFullName(model, head, el.ownerId, { current: true }) !== undefined) continue;
           if (resolveFullName(model, head.slice(0, head.lastIndexOf('::')), el.id)?.eClass === 'EnumerationDefinition') continue;
         }
+        if (namesStatementLocal(model, plain, el.ownerId) || namedInContext(model, head, el.ownerId, el.id) !== undefined) continue;
         if (holed(el.id)) continue;
         out.push({
           id: `value-name-unresolved#${out.length}`,

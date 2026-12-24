@@ -135,11 +135,11 @@ def kinds():
     vals=[random.randint(1,3) for _ in range(3)]; nn=coin(0.4); t.append(f'part def R {{ attribute r : ScalarValues::Integer [3]{" nonunique" if nn else ""} = ({", ".join(map(str,vals))}); }}')
     if len(set(vals))<3 and not nn: want.add('unique-value-repeated G::R::r')
     m=random.choice(['enum z;','attribute z;','part z : A;']); t.append(f'enum def E {{ enum a; {m} }}')
-    if not m.startswith('enum'): want.add('enumeration-members G::E::z'); want|={'referential-features G::E::z'} if m.startswith('part') else set()   # an enumeration definition is an attribute definition
+    if not m.startswith('enum'): want.add('enumeration-members G::E::z')
     q=random.choice(['','abstract ','in ','derived ','ref ']); mm=random.choice(['',' [2]']); t.append(f'{q}part def DP{mm};')
     if q not in('','abstract ') or mm: want.add('definition-usage-prefix G::DP')
     o,k,r=random.choice(['attribute','port','part']),random.choice(['part','item','attribute']),coin(0.4); t.append(f'{o} def RF {{ {"ref " if r else ""}{k} g : {dict(part="A",item="IT",attribute="AT")[k]}; }}')
-    if o!='part' and k!='attribute' and not r: want.add('referential-features G::RF::g')
+    if o=='port' and k!='attribute' and not r: want.add('referential-features G::RF::g')   # an attribute's features are references with or without the word (an info)
     c=random.choice(['','constant ','readonly ']); t.append(f'state def Q {{ {c}attribute n : ScalarValues::Integer = 1; entry; then p; state p {{ entry assign n := 2; }} }}')
     if c: want.add('assignment-to-constant G::Q::p::«ActionUsage»::n')
     e=random.choice(['part','attribute']); t.append(f'part def SU {{ action a1; {e if e=="attribute" else "action"} a2; succession sc first a1 then a2; }}')

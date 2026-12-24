@@ -665,17 +665,21 @@ export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
   // The body of `satisfy r by p { … }` is the satisfied requirement's (§7.21.4).
   if (el.eClass === 'Satisfy') for (const t of el.target ?? []) if (model.has(t)) direct.push(model.require(t));
   // A type of the library an attribute names, held as text (`attribute pf : QuantityPowerFactor { :>> quantity = … }`).
-  const typed = el.attrs.type ?? el.attrs.typeRef;
-  if (typeof typed === 'string' && model.hasLibrary) {
-    const t = resolveFullName(model, typed, el.ownerId, { exclude: id }) ?? findLibraryType(model, typed);
+  const generals = generalizationsWithImplicit(model, id).filter((g) => g.attrs.isLibrary !== true);
+  for (const g of model.hasLibrary ? [el, ...generals] : []) {
+    const typed = g.attrs.type ?? g.attrs.typeRef;
+    if (typeof typed !== 'string') continue;
+    const t = resolveFullName(model, typed, g.ownerId, { exclude: g.id }) ?? findLibraryType(model, typed);
     if (t) direct.push(t);
   }
   // What its generals refer to in turn (`perform :>> t` over `perform test;`), and the feature it redefines by a name the
   // library gives, which stays text: `:>> coordinateFrame { :>> transformation … }`.
-  for (const g of generalizationsWithImplicit(model, id)) if (g.attrs.isLibrary !== true) direct.push(...referencedFeatures(model, g.id));
-  for (const ref of model.hasLibrary && Array.isArray(el.attrs.redefines) ? el.attrs.redefines.map(String) : []) {
-    const named = resolveRedefinedFeature(model, ref, id, el.ownerId) ?? namelessNamed(model, el, ref);
-    if (named) direct.push(named);
+  for (const g of generals) direct.push(...referencedFeatures(model, g.id));
+  for (const g of model.hasLibrary ? [el, ...generals] : []) {
+    for (const ref of Array.isArray(g.attrs.redefines) ? g.attrs.redefines.map(String) : []) {
+      const named = resolveRedefinedFeature(model, ref, g.id, g.ownerId) ?? namelessNamed(model, g, ref);
+      if (named) direct.push(named);
+    }
   }
   const out = new Map<ElementId, ElementRecord>();
   for (const g of direct) for (const x of [g, ...generalizationsWithImplicit(model, g.id)]) if (x.id !== id && !out.has(x.id)) out.set(x.id, x);
@@ -704,6 +708,45 @@ export function namesPayload(model: Model, el: ElementRecord, ref: string): bool
   if (segs.length < 2) return false;
   const act = resolveFullName(model, segs.slice(0, -1).join('.'), el.ownerId, { exclude: el.id });
   return act?.eClass === 'AcceptActionUsage' && (act.attrs.payload === segs.at(-1) || act.attrs.payloadName === segs.at(-1));
+}
+
+/**
+ * What `ref` names written in `scopeId`, each step read as the feature that is current there: `sp.t`, where `port :>> sp { in t; }`
+ * redefines the `sp` the type gives, and the features an enclosing usage has from what it refers to (`perform action :>> fam`
+ * over `perform T::fam;`). Whether a name is there, for the rules that say one is missing; no value is read through it.
+ */
+export function namedInContext(model: Model, ref: string, scopeId: ElementId | null, exclude?: ElementId): ElementRecord | undefined {
+  const direct = resolveFullName(model, ref, scopeId, { exclude, current: true });
+  if (direct) return direct;
+  const [head, ...rest] = refSegments(ref);
+  if (head === undefined) return undefined;
+  // `cylinder1.shape.radius` over `item :>> shape : Cylinder;`: a redefinition of a library feature is held as text and has no name.
+  let cur = resolveFullName(model, head, scopeId, { exclude, current: true });
+  for (const seg of rest) {
+    if (cur === undefined) break;
+    const at: ElementRecord = cur;
+    const own = model.children(at.id).find((c) => c.id !== exclude && c.declaredName === undefined && Array.isArray(c.attrs.redefines) && c.attrs.redefines.includes(seg));
+    cur = own ?? childNamed(model, at.id, seg) ?? findTypeFeature(model, at, seg) ?? borrowedGenerals(model, at.id).flatMap((g) => model.children(g.id)).find((c) => named(c, seg));
+  }
+  if (cur !== undefined) return cur;
+  for (const scope of scopeChain(model, scopeId)) {
+    if (scope === null) break;
+    for (const general of borrowedGenerals(model, scope)) {
+      const anchor = model.children(general.id).find((c) => c.id !== exclude && named(c, head));
+      const hit = anchor && (rest.length === 0 ? anchor : descendFrom(model, anchor, rest, false, new Set(), true, exclude));
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/** The name a loop gives its item (`for x in xs`), or a transition what it accepts (`accept c : Cmd do …`), is in scope in its body. */
+export function namesStatementLocal(model: Model, name: string, scopeId: ElementId | null): boolean {
+  return scopeChain(model, scopeId).some((s) => {
+    const el = s === null ? undefined : model.get(s);
+    if (el?.eClass === 'ForLoopActionUsage') return el.attrs.loopVar === name;
+    return el?.eClass === 'TransitionUsage' && el.attrs.payloadName === name;
+  });
 }
 
 /** The features the user-defined keywords of `id` make it a kind of (`#cause`, `#systemdd`; SysML v2 §7.27.4). */
