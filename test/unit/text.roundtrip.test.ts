@@ -3081,3 +3081,21 @@ describe('owned cross feature of an end (SysML v2 §8.4.9.1)', () => {
     expect(serializeModel(parseModel(text).model)).toBe(text);
   });
 });
+
+describe('names with a space in them, and a satisfy with no `by`, survive the save (2026-12-24)', () => {
+  it.each([
+    ["a send of a new 'Start Signal'", "item def 'Start Signal'; state def M { state a; state b; transition t first a do send new 'Start Signal'() to c then b; }", "send new 'Start Signal'()"],
+    ["an action sent a new 'Start Signal'", "item def 'Start Signal'; action def A { send new 'Start Signal'() to c; }", "send new 'Start Signal'()"],
+    ["a reference to an action in 'My Package'", "package 'My Package' { action act; state def M { entry 'My Package'::act; state a; } }", "entry P::'My Package'::act;"],
+    ["an accept of a 'Start Signal' in the short form", "item def 'Start Signal'; state def M { entry; then a; state a; accept 'Start Signal' then b; state b; }", "accept 'Start Signal' then b;"],
+    ['a satisfy that names no `by`', 'requirement r; part p { satisfy r; }', 'satisfy r;'],
+  ])('%s', (_what, body, written) => {
+    const { model, diagnostics } = parseModel(`package P { ${body} }`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const saved = serializeModel(model);
+    expect(saved).toContain(written);
+    const again = parseModel(saved);
+    expect(again.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(serializeModel(again.model)).toBe(saved);
+  });
+});
