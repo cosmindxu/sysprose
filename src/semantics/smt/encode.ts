@@ -74,7 +74,7 @@
  * unique in assertion order, so the same input is the same bytes in any process.
  */
 
-import { DOUBLE_DIGITS, constructText, refText, significantDigitsOf, type ExprNode } from '../expr';
+import { DOUBLE_DIGITS, constructText, literalExponent, refText, significantDigitsOf, type ExprNode } from '../expr';
 import type { ContractVariable, Fragment, Refusal, VarSort } from '../contracts';
 import type { ScaleMap } from '../relations';
 import { resolveUnit, type FactorTerm } from '../units';
@@ -732,25 +732,6 @@ function division(
 
 /** The largest literal exponent this encoder will expand into a product. */
 const MAX_EXPONENT = 32;
-
-/**
- * The exponent as a literal number, or `undefined` when it is not one.
- *
- * `parseExpr` renders `x ^ -1` as `binary(^, ref x, unary(-, num 1))` — the
- * minus is a UNARY node, not part of the numeral — so a plain
- * `node.right.kind === 'num'` test calls a written literal "not a literal" and
- * makes the negative-exponent arm of {@link power} unreachable. Folding the
- * sign here keeps that arm live and keeps the refusal sentence truthful.
- */
-function literalExponent(node: ExprNode): number | undefined {
-  if (node.kind === 'num') return node.value;
-  if (node.kind === 'unary' && (node.op === '-' || node.op === '+')) {
-    const inner = literalExponent(node.operand);
-    if (inner === undefined) return undefined;
-    return node.op === '-' ? -inner : inner;
-  }
-  return undefined;
-}
 
 /**
  * `a ^ n`, expanded into a product.

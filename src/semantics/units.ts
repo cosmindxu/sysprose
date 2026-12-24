@@ -795,9 +795,16 @@ class UnitParser {
       }
       if (tk.t === 'caret') {
         this.pos++;
+        // `m**(-2)` as `m^-2`.
+        const wrapped = this.peek().t === 'lparen';
+        if (wrapped) this.pos++;
         const e = this.peek();
         if (e.t !== 'int') throw new SyntaxError('A unit exponent must be an integer');
         this.pos++;
+        if (wrapped) {
+          if (this.peek().t !== 'rparen') throw new SyntaxError('A unit exponent must be an integer');
+          this.pos++;
+        }
         base = {
           dimension: powDim(base.dimension, e.v),
           factorToSI: base.factorToSI ** e.v,

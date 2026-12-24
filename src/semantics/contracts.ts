@@ -62,7 +62,7 @@ import {
   shadowedNamesOf,
   shadowedSentence,
 } from './defining-equation';
-import { evaluate, refText, type ExprNode } from './expr';
+import { evaluate, literalExponent, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import {
   parseRelationBody,
@@ -1482,7 +1482,7 @@ function unsupportedOperator(node: ExprNode): Refusal | undefined {
           detail: 'the remainder operator `%` has no encoding in this fragment',
         };
       }
-      if (node.op === '^' && node.right.kind !== 'num') {
+      if (node.op === '^' && literalExponent(node.right) === undefined) {
         return {
           reason: 'unsupported-operator',
           detail: 'the exponent is not a literal, and a variable exponent has no polynomial reading',
@@ -1537,8 +1537,9 @@ function isNonlinear(node: ExprNode, free: ReadonlySet<string>): boolean {
       if (node.op === '*') return readsFree(node.left, free) && readsFree(node.right, free);
       if (node.op === '/') return readsFree(node.right, free);
       if (node.op === '^') {
-        if (node.right.kind !== 'num') return true;
-        return node.right.value !== 0 && node.right.value !== 1 && readsFree(node.left, free);
+        const k = literalExponent(node.right);
+        if (k === undefined) return true;
+        return k !== 0 && k !== 1 && readsFree(node.left, free);
       }
       return false;
     }

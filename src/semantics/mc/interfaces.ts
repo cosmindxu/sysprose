@@ -164,6 +164,7 @@ function subactionSends(model: Model, sub: ElementRecord, name: string): Element
   }
   const out: ElementRecord[] = [];
   for (const d of model.descendants(body.id)) {
+    if (d.eClass === 'SendActionUsage' && d.ownerId !== body.id) return refuse(`${name} sends inside an \`if\` or a loop, and this reading does not say when`);
     if (d.eClass === 'SendActionUsage') out.push(d);
     else if (['AcceptActionUsage', 'PerformActionUsage', 'ActionUsage'].includes(d.eClass)) return refuse(`${name} holds a further action this reading does not follow`);
   }

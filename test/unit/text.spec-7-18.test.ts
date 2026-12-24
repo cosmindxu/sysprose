@@ -245,15 +245,12 @@ describe('§7.18.2 state definitions', () => {
     expect([typed('warmup'), typed('exercise'), typed('cooldown')]).toEqual([['Spec::WarmUp'], ['Spec::Exercise'], ['Spec::Cooldown']]);
     expect(r.run.unopened).toBeUndefined();
     expect(r.walk.exhaustive).toBe(true);
-    // A type WITH a body is performed as that body (§7.18.2), and this interpreter reads no definition body here: the
-    // machine is REFUSED by the run and the walk, never skipped as if the action had not run (the measured defect: the
-    // skipped body left `n` at its default, and the walk published `1 of 2 state(s) reachable … 1 dead` over a machine
-    // whose entry action would have changed it). The empty-type reading above stays the no-op it was.
+    // A type WITH a body is performed as that body (§7.18.2): n is 1 once the state is entered.
     const body = await run(EX.Exercising.replace('action def WarmUp;', 'attribute n : Integer = 0; action def WarmUp { assign n := 1; }'), 'Spec::Exercising');
     expect(written(body.l.report)).toEqual([]);
-    expect(body.run.unopened).toMatch(/typed by .*whose body this interpreter does not read/);
-    expect(body.walk.exhaustive).toBe(false);
-    expect(constructs(body.walk)).toContain('state-effect');
+    expect(body.run.unopened).toBeUndefined();
+    expect(body.walk.exhaustive).toBe(true);
+    expect(constructs(body.walk)).toEqual([]);
   });
 
   it('Operating: `do send new ReadySignal() to Controller;` is a do action that sends a ReadySignal; the entry assign is read; run and walk refuse over the unresolvable stateCode', async () => {
@@ -427,8 +424,16 @@ describe('§7.18.3 transition usages', () => {
     expect(exploreMachine(l.model, id).unsupported).toEqual([]);
   });
 
-  it('a typed effect over a definition with a body, or one that does not resolve, is refused by the run and the walk', async () => {
-    for (const defn of ['action def PowerUp { assign n := 1; }', '']) {
+  it('a typed effect over a definition with a body performs the body', async () => {
+    const l = await load('package Spec { item def E; action def PowerUp { assign n := 1; } state def M { attribute n : Integer = 0; entry; then a; state a; state b; transition t first a accept E do action p : PowerUp then b; } }');
+    const id = find(l.model, 'Spec::M').id;
+    const r = runStateMachine(l.model, id, ['E']) as any;
+    expect([r.unopened, r.valueStore.get('n')]).toEqual([undefined, 1]);
+    expect(exploreMachine(l.model, id).unsupported).toEqual([]);
+  });
+
+  it('a typed effect over a definition that waits, or one that does not resolve, is refused by the run and the walk', async () => {
+    for (const defn of ['action def PowerUp { accept E; }', '']) {
       const src = `package Spec { item def E; ${defn} state def M { attribute n : Integer = 0; entry; then a; state a; state b; transition t first a accept E do action p : PowerUp then b; } }`;
       const l = await load(src);
       const id = find(l.model, 'Spec::M').id;

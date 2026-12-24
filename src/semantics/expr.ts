@@ -528,6 +528,17 @@ class Parser {
 }
 
 /**
+ * The exponent `node` writes, or `undefined` where it is no literal. The parser reads the minus of `x ^ -1` and `x ** (-3)` as an
+ * operator before the numeral; what is written is a literal all the same.
+ */
+export function literalExponent(node: ExprNode): number | undefined {
+  if (node.kind === 'num') return node.value;
+  if (node.kind !== 'unary' || (node.op !== '-' && node.op !== '+')) return undefined;
+  const inner = literalExponent(node.operand);
+  return inner === undefined ? undefined : node.op === '-' ? -inner : inner;
+}
+
+/**
  * Parse an expression string into an {@link ExprNode} tree.
  * @throws SyntaxError on malformed input.
  */

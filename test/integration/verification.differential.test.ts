@@ -18684,12 +18684,12 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
 }`, { 'STREQ::k': ['T/T/?/U', null] }),
     // a5 F4a (fix-or-fence): a negative power of zero is a division by zero, but the quantity reader computed
     // `0.0 ^ -1` as Infinity and read `x * y ^ -1 >= 1.0` at y = 0 T on check, literal and numeric. It now refuses with
-    // `division-by-zero`; SMT refuses the negative exponent at the gate.
+    // `division-by-zero`; SMT finds that the axioms fix the divisor at 0.
     'a5-negpow0': probe(`package NEGPOW {
   attribute x : ScalarValues::Real = 3.0; attribute y : ScalarValues::Real = 0.0;
   constraint k { x * y ^ -1 >= 1.0 }
   constraint n { not (y == 0.0 and y ^ -2 >= 1.0) }
-}`, { 'NEGPOW::k': ['?/U/?/U', null], 'NEGPOW::n': ['?/U/?/U', null] }),
+}`, { 'NEGPOW::k': ['?/?/?/?', null], 'NEGPOW::n': ['?/?/?/?', null] }),
     // a5 (2026-11-06) F2: `assert not satisfy R by s0;` parsed as a bare `assert not` and a `satisfy` beside it, and the
     // `satisfy` was read as the plain satisfaction: R for s0 F (nb7) and T (nb3) on every surface, under a hint that said
     // the checks abstain. The mapper refuses the statement whole (`mapper/negated-assert-unread`): no satisfy edge, no

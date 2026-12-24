@@ -30,7 +30,7 @@
 
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedValueOf, unreadTypedBodySentence } from './defining-equation';
-import { mapExpr, refText, type ExprNode } from './expr';
+import { literalExponent, mapExpr, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
@@ -970,7 +970,8 @@ function binaryDimension(
     case '^': {
       // Only a literal exponent has a dimensional meaning; a variable one is
       // knowable only at a value, which is not what a gate may depend on.
-      if (node.right.kind === 'num') return powDim(l, node.right.value);
+      const k = literalExponent(node.right);
+      if (k !== undefined) return powDim(l, k);
       return dimEqual(l, DIMENSIONLESS) ? DIMENSIONLESS : INDETERMINATE;
     }
     case 'and':

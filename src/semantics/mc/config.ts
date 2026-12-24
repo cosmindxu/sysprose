@@ -35,7 +35,7 @@
  */
 
 import { isKindOf } from '../metaclasses';
-import { generalizationsOf } from '../inheritance';
+import { effectiveNameOf, generalizationsOf, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
 import { parseExpr, evaluate, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
@@ -137,6 +137,42 @@ export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope
   } catch {
     return undefined;
   }
+}
+
+/**
+ * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
+ * evaluated; undefined when the text is not one, or an item does not evaluate.
+ */
+export function evalSequence(text: string, store: Map<string, unknown>, scope: Scope): unknown[] | undefined {
+  const parts = splitSequence(text);
+  if (parts === undefined) return undefined;
+  const out: unknown[] = [];
+  for (const p of parts) {
+    const v = evalStr(p.trim(), store, scope);
+    if (v === undefined) return undefined;
+    out.push(v);
+  }
+  return out;
+}
+
+/** The top-level items of `(a, b + 1)`, or `undefined` where the text is no such list. */
+function splitSequence(text: string): string[] | undefined {
+  const t = text.trim();
+  if (!t.startsWith('(') || !t.endsWith(')')) return undefined;
+  const inner = t.slice(1, -1);
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of inner) {
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    if (ch === ')' || ch === ']' || ch === '}') depth--;
+    if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur);
+  return parts.length < 2 ? undefined : parts;
 }
 
 /**
@@ -930,6 +966,16 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   }
 }
 
+/** Is `f` written in an action of the machine `root` (a state's behaviour, an effect, an action declared beside the states)? */
+function insideAction(model: Model, f: ElementRecord, root: ElementId): boolean {
+  for (let up = f.ownerId; up !== null && up !== root; up = model.get(up)?.ownerId ?? null) {
+    const o = model.get(up);
+    if (o === undefined) return false;
+    if (isActionStep(o) || o.eClass === 'ActionDefinition') return true;
+  }
+  return false;
+}
+
 /**
  * Seed the store from literal feature values in the behavior, then overrides.
  *
@@ -963,8 +1009,10 @@ export function seedStore(
     (behavior.eClass === 'StateDefinition' || behavior.eClass === 'StateUsage'
       ? machineRegion(model, behavior.id).descendants
       : model.descendants(behavior.id));
+  const machine = isKindOf(behavior.eClass, 'StateUsage') || behavior.eClass === 'StateDefinition';
   for (const f of seeded) {
-    if (!isUsage(f.eClass)) continue;
+    // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
+    if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
     const name = f.declaredName;
     if (!name || store.has(name)) continue;
     const v = literalValueOf(f);
@@ -1562,187 +1610,404 @@ export class EffectNotApplied extends Error {
   }
 }
 
-/** The assignments a behaviour owns (`entry assign x := 1;` / `entry action a { assign x := 1; }`), in declaration order. */
-export function behaviourAssignments(model: Model, el: ElementRecord): ElementRecord[] {
-  return model.children(el.id).filter((c) => c.eClass === 'AssignmentActionUsage');
+/** The most passes the loops of one state behaviour may take together before the machine is refused. */
+const PERFORM_BUDGET = 10_000;
+
+const GENERAL_KINDS = new Set(['FeatureTyping', 'Subsetting', 'Redefinition', 'ReferenceSubsetting', 'Subclassification']);
+
+/** Is `c` an action a body holds, of any kind (an assignment, `perform`, an `if`, a loop, a nested action)? */
+const isActionStep = (c: ElementRecord): boolean => isKindOf(c.eClass, 'ActionUsage') && c.eClass !== 'TransitionUsage' && !isKindOf(c.eClass, 'StateUsage');
+
+/** The action `entry act { in v = 3; }` performs, where the mapper keeps the name and not the reference (`attrs.performsUnread`). */
+function performedByName(model: Model, a: ElementRecord): ElementRecord | undefined {
+  if (a.attrs.performsUnread === undefined || a.declaredName === undefined) return undefined;
+  return resolveFullName(model, a.declaredName, a.ownerId, { exclude: a.id, accept: (t) => t.attrs.stateSubaction === undefined });
 }
 
-/** Apply a behavior action's store effect (an assignment or `attrs.effect`), then the assignments it owns, in order. */
+/**
+ * The actions whose steps are also `x`'s: what it is typed by, specialises or performs (§7.17.2: a usage inherits the features of
+ * its definition). A state's own behaviour redefined by another (`entry action e :>> Base::e { … }`) is replaced by it.
+ */
+export function inheritedActions(model: Model, x: ElementRecord): ElementRecord[] {
+  const out = new Map<ElementId, ElementRecord>();
+  const named = performedByName(model, x);
+  if (named !== undefined) out.set(named.id, named);
+  for (const c of model.children(x.id)) {
+    if (!GENERAL_KINDS.has(c.eClass)) continue;
+    for (const t of c.target ?? []) {
+      const g = model.get(t);
+      if (g === undefined || g.attrs.isLibrary === true || (c.eClass === 'Redefinition' && g.attrs.stateSubaction !== undefined && x.attrs.stateSubaction !== undefined)) continue;
+      out.set(g.id, g);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * May performing `x` change a value, exchange an item or wait? An assignment, an effect, a send, an accept or a `terminate` in it, at
+ * any depth, in what it performs, is typed by or specialises; so may a reference that names nothing loaded. A parameter, a note and
+ * an empty action change none.
+ */
+export function mayAct(model: Model, x: ElementRecord): boolean {
+  const { acts } = readingsOf(model);
+  let known = acts.get(x.id);
+  if (known === undefined) {
+    known = actsIn(model, x, new Set());
+    acts.set(x.id, known);
+  }
+  return known;
+}
+
+/** What the walk asks of the text again at every step, kept until the model changes. */
+interface Readings {
+  rev: number;
+  acts: Map<ElementId, boolean>;
+  names: Map<string, ElementRecord | undefined>;
+}
+const READINGS = new WeakMap<Model, Readings>();
+
+function readingsOf(model: Model): Readings {
+  let r = READINGS.get(model);
+  if (r === undefined || r.rev !== model.rev) {
+    r = { rev: model.rev, acts: new Map(), names: new Map() };
+    READINGS.set(model, r);
+  }
+  return r;
+}
+
+/** What `name`, written in `from`, is when read from `scope`. */
+function meantBy(model: Model, name: string, scope: ElementId | null, from: ElementRecord): ElementRecord | undefined {
+  const { names } = readingsOf(model);
+  const key = `${from.id}|${scope ?? ''}|${name}`;
+  if (!names.has(key)) names.set(key, resolveFullName(model, name, scope, { exclude: from.id }));
+  return names.get(key);
+}
+
+function actsIn(model: Model, x: ElementRecord, seen: Set<ElementId>): boolean {
+  if (seen.has(x.id) || x.attrs.isLibrary === true) return false;
+  seen.add(x.id);
+  if (['AssignmentActionUsage', 'SendActionUsage', 'AcceptActionUsage'].includes(x.eClass) || x.attrs.actionKind === 'terminate') return true;
+  if (strAttr(x, 'effect') !== undefined || strAttr(x, 'target') !== undefined || x.attrs.performByName === true) return true;
+  if (inheritedActions(model, x).some((g) => actsIn(model, g, seen))) return true;
+  return model.children(x.id).some((c) => (isActionStep(c) || isKindOf(c.eClass, 'ActionDefinition')) && actsIn(model, c, seen));
+}
+
+/** Every action performing `x` may perform, `x` first: its steps at any depth, and those of what they perform or are typed by. */
+export function performedActions(model: Model, x: ElementRecord, into = new Map<ElementId, ElementRecord>()): ElementRecord[] {
+  if (into.has(x.id) || x.attrs.isLibrary === true) return [...into.values()];
+  into.set(x.id, x);
+  for (const g of inheritedActions(model, x)) performedActions(model, g, into);
+  for (const c of model.children(x.id)) if (isActionStep(c)) performedActions(model, c, into);
+  return [...into.values()];
+}
+
+/** The first names an expression reads (`a` of `a.b`), or `undefined` where it does not parse. */
+function headsReadIn(text: unknown): string[] | undefined {
+  if (typeof text !== 'string') return [];
+  const out = new Set<string>();
+  const walk = (n: unknown): void => {
+    if (Array.isArray(n)) for (const x of n) walk(x);
+    else if (n !== null && typeof n === 'object') {
+      const node = n as { kind?: unknown; path?: unknown };
+      if (node.kind === 'ref' && Array.isArray(node.path) && typeof node.path[0] === 'string') out.add(node.path[0]);
+      for (const v of Object.values(n)) if (v !== null && typeof v === 'object') walk(v);
+    }
+  };
+  try {
+    walk(parseExpr(text));
+  } catch {
+    return undefined;
+  }
+  return [...out];
+}
+
+/** What one state behaviour or transition effect is performed with. */
+interface Performance {
+  model: Model;
+  /** Where the names of the machine are read: the state that owns the behaviour, or the owner of the transition. */
+  at: ElementId | null;
+  store: Map<string, unknown>;
+  scope: Scope;
+  /** The parameters and loop variables in scope, by name: the features a parameter is, or the loop whose item the name stands for. */
+  locals: Map<string, { ids: ReadonlySet<ElementId>; loop?: ElementId; known: boolean }>;
+  stack: ElementId[];
+  /** Passes left for the loops. */
+  budget: { left: number };
+  refuse: (why: string) => never;
+}
+
+const quotedName = (model: Model, e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+
+/**
+ * Hold a name an action reads or assigns to what it means there. The store keeps the machine's values by name, and an action
+ * declared elsewhere may name another feature the same way (`action act { assign n := 5; }` beside an `n` of its own): performed by
+ * the name, it changed the machine's.
+ */
+function checkMeant(p: Performance, from: ElementRecord, head: string, use: 'reads' | 'assigns'): void {
+  const local = p.locals.get(head);
+  const meant = meantBy(p.model, head, from.ownerId, from);
+  const inLoop = local?.loop !== undefined && p.model.ancestors(from.id).some((a) => a.id === local.loop);
+  if (local !== undefined && (inLoop || (meant !== undefined && local.ids.has(meant.id)))) {
+    if (use === 'reads' && !local.known) p.refuse(`${quotedName(p.model, from)} reads the parameter \`${head}\`, which is given no value`);
+    return;
+  }
+  // A name that is nothing where the action stands has one reading left, the machine's (the action is written for its machines).
+  if (p.at === null || (meant === undefined && local === undefined)) return;
+  const here = meantBy(p.model, head, p.at, from);
+  if (local === undefined && (meant?.id === here?.id || (meant !== undefined && here !== undefined && redefinedClosure(p.model, here).some((g) => g.id === meant.id)))) return;
+  p.refuse(`${quotedName(p.model, from)} ${use} \`${head}\`, which is ${meant ? quotedName(p.model, meant) : 'another feature'} there and ${local !== undefined ? 'a parameter' : here ? quotedName(p.model, here) : 'nothing'} in the machine, and values are kept by name`);
+}
+
+function checkRead(p: Performance, from: ElementRecord, text: unknown): void {
+  const heads = headsReadIn(text);
+  if (heads === undefined) return void p.refuse(`${quotedName(p.model, from)} holds the expression \`${String(text)}\`, which is not one it reads`);
+  for (const h of heads) checkMeant(p, from, h, 'reads');
+}
+
+/** Perform one assignment, on the feature it names. */
+function performAssignment(p: Performance, asg: ElementRecord): void {
+  const target = strAttr(asg, 'target') ?? strAttr(asg, 'referent') ?? strAttr(asg, 'feature') ?? asg.declaredName;
+  if (assignedPath(asg) !== undefined) p.refuse(`${quotedName(p.model, asg)} changes \`${assignedPath(asg)}\`, a feature named by a path`);
+  if (target !== undefined) checkMeant(p, asg, unquoteName(target) ?? target, 'assigns');
+  checkRead(p, asg, asg.attrs.value ?? strAttr(asg, 'expression'));
+  if (applyAssignment(asg, p.store, p.scope) === undefined) p.refuse(`${quotedName(p.model, asg)} assigns a value it cannot evaluate`);
+  const local = target === undefined ? undefined : p.locals.get(unquoteName(target) ?? target);
+  if (local !== undefined && target !== undefined) p.locals.set(unquoteName(target) ?? target, { ...local, known: true });
+}
+
+/** Run `body` with the given names standing for parameters or a loop's item, and give the names back what they stood for. */
+function withLocals(p: Performance, given: ReadonlyMap<string, { ids: ReadonlySet<ElementId>; loop?: ElementId; value?: unknown }>, body: (q: Performance) => void): void {
+  const before = [...given.keys()].map((n) => [n, p.store.has(n), p.store.get(n)] as const);
+  const locals = new Map(p.locals);
+  for (const [n, g] of given) {
+    locals.set(n, { ids: g.ids, ...(g.loop !== undefined ? { loop: g.loop } : {}), known: g.value !== undefined });
+    if (g.value !== undefined) p.store.set(n, g.value);
+    else p.store.delete(n);
+  }
+  body({ ...p, locals });
+  for (const [n, had, v] of before) {
+    if (had) p.store.set(n, v);
+    else p.store.delete(n);
+  }
+}
+
+/** The parameters and attributes `x` and what it inherits from declare, by name, each with the value nearest to `x`. */
+function parametersOf(p: Performance, x: ElementRecord): Map<string, { ids: Set<ElementId>; value?: unknown }> {
+  const out = new Map<string, { ids: Set<ElementId>; value?: unknown }>();
+  const seen = new Set<ElementId>();
+  const queue = [x];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (seen.has(cur.id)) continue;
+    seen.add(cur.id);
+    for (const c of p.model.children(cur.id)) {
+      if (!isUsage(c.eClass) || isKindOf(c.eClass, 'ActionUsage')) continue;
+      const n = c.declaredName ?? effectiveNameOf(p.model, c);
+      if (n === undefined) {
+        if (c.attrs.value !== undefined) p.refuse(`${quotedName(p.model, x)} gives a value to a parameter with no name`);
+        continue;
+      }
+      const had = out.get(n);
+      const ids = had?.ids ?? new Set<ElementId>();
+      ids.add(c.id);
+      let value = had?.value;
+      if (value === undefined && c.attrs.value !== undefined) {
+        // Given in the text of the one who performs it, so read before the parameters hide any name.
+        if (typeof c.attrs.unit === 'string') p.refuse(`${quotedName(p.model, c)} is given a value with a unit`);
+        checkRead(p, c, c.attrs.value);
+        value = evalStr(c.attrs.value, p.store, p.scope);
+        if (value === undefined) p.refuse(`${quotedName(p.model, c)} is given a value it cannot evaluate`);
+      }
+      out.set(n, value === undefined ? { ids } : { ids, value });
+    }
+    queue.push(...inheritedActions(p.model, cur));
+  }
+  return out;
+}
+
+/** What performing `x` may change and read, by name; for two steps the text does not order. */
+function footprint(model: Model, x: ElementRecord): { reads: Set<string>; writes: Set<string> } {
+  const reads = new Set<string>();
+  const writes = new Set<string>();
+  for (const a of performedActions(model, x)) {
+    for (const t of [a.attrs.value, strAttr(a, 'expression'), strAttr(a, 'condition'), strAttr(a, 'until'), strAttr(a, 'guard'), strAttr(a, 'collection')]) {
+      for (const h of headsReadIn(t) ?? ['*']) reads.add(h);
+    }
+    for (const f of model.children(a.id)) if (!isActionStep(f) && isUsage(f.eClass)) for (const h of headsReadIn(f.attrs.value) ?? ['*']) reads.add(h);
+    if (a.eClass === 'AssignmentActionUsage') writes.add(unquoteName(strAttr(a, 'target') ?? strAttr(a, 'referent') ?? strAttr(a, 'feature') ?? a.declaredName ?? '*') ?? '*');
+    if (strAttr(a, 'effect') !== undefined) writes.add('*');
+  }
+  return { reads, writes };
+}
+
+/**
+ * Perform the steps of one body: in the order its successions give, or, where it has none, as written. SysML leaves steps with no
+ * succession between them unordered (§7.17.2); plain assignments are read in the order of the text, and a step that holds more is
+ * read so only where no other changes what it touches.
+ */
+function performSteps(p: Performance, owner: ElementRecord, members: readonly ElementRecord[]): void {
+  const { model } = p;
+  const top = p.stack.length === 1 && owner.attrs.stateSubaction !== undefined;
+  // A send of the state's own behaviour changes no value here; the interface checks read it. One further in is not looked for there.
+  const steps = members.filter((c) => isActionStep(c) && !(top && c.eClass === 'SendActionUsage') && mayAct(model, c));
+  const edges = members.filter((c) => SUCCESSION_KINDS.has(c.eClass) || c.eClass === 'TransitionUsage' || c.attrs.successionFlow === true);
+  const nodes = members.find((c) => ['DecisionNode', 'ForkNode', 'JoinNode', 'MergeNode'].includes(c.eClass));
+  if (steps.length > 0 && nodes !== undefined) p.refuse(`${quotedName(model, owner)} holds a ${nodes.eClass === 'DecisionNode' ? 'decision' : 'fork, join or merge'}`);
+  if (steps.length > 0 && edges.length > 0) {
+    if (edges.some((e) => e.eClass === 'TransitionUsage' || strAttr(e, 'guard') !== undefined)) p.refuse(`${quotedName(model, owner)} orders its steps with a condition`);
+    const next = new Map<ElementId, ElementId[]>();
+    for (const e of edges) for (const a of e.source ?? []) for (const b of e.target ?? []) next.set(a, [...(next.get(a) ?? []), b]);
+    const leads = (a: ElementId, b: ElementId): boolean => {
+      const seen = new Set<ElementId>();
+      const queue = [...(next.get(a) ?? [])];
+      while (queue.length > 0) {
+        const c = queue.pop()!;
+        if (c === b) return true;
+        if (seen.has(c)) continue;
+        seen.add(c);
+        queue.push(...(next.get(c) ?? []));
+      }
+      return false;
+    };
+    // The one order they stand in: each leads to the next, and none back.
+    steps.sort((a, b) => (a.id === b.id ? 0 : leads(a.id, b.id) ? -1 : leads(b.id, a.id) ? 1 : 0));
+    const start = members.find((c) => c.eClass === 'InitialNode');
+    steps.forEach((c, i) => {
+      if (leads(c.id, c.id)) p.refuse(`the successions of ${quotedName(model, owner)} go round`);
+      if (i > 0 && !leads(steps[i - 1]!.id, c.id)) p.refuse(`the successions of ${quotedName(model, owner)} leave ${quotedName(model, steps[i - 1]!)} and ${quotedName(model, c)} in no order`);
+    });
+    if (start !== undefined && !leads(start.id, steps[0]!.id)) p.refuse(`nothing in ${quotedName(model, owner)} leads from its start to ${quotedName(model, steps[0]!)}`);
+    const over = members.find((c) => c.eClass === 'DoneNode' && steps.some((x) => leads(c.id, x.id)));
+    if (over !== undefined) p.refuse(`${quotedName(model, owner)} goes on after its \`done\``);
+  } else if (steps.some((c) => c.eClass !== 'AssignmentActionUsage')) {
+    const prints = steps.map((c) => footprint(model, c));
+    const meets = (w: ReadonlySet<string>, o: { reads: ReadonlySet<string>; writes: ReadonlySet<string> }): boolean =>
+      w.size > 0 && (w.has('*') || o.reads.has('*') || o.writes.has('*') || [...w].some((n) => o.reads.has(n) || o.writes.has(n)));
+    for (let i = 0; i < steps.length; i++) {
+      for (let k = i + 1; k < steps.length; k++) {
+        if (steps[i]!.eClass === 'AssignmentActionUsage' && steps[k]!.eClass === 'AssignmentActionUsage') continue;
+        if (meets(prints[i]!.writes, prints[k]!) || meets(prints[k]!.writes, prints[i]!)) {
+          p.refuse(`${quotedName(model, steps[i]!)} and ${quotedName(model, steps[k]!)} touch the same value and no succession orders them (SysML v2 §7.17.2); write \`then\` between them`);
+        }
+      }
+    }
+  }
+  for (const c of steps) performStep(p, c);
+}
+
+const conditionOf = (p: Performance, x: ElementRecord, text: string): boolean => {
+  checkRead(p, x, text);
+  const v = evalStr(text, p.store, p.scope);
+  return typeof v === 'boolean' ? v : p.refuse(`the condition \`${text}\` of ${quotedName(p.model, x)} is neither true nor false there`);
+};
+
+const spend = (p: Performance, x: ElementRecord): void => {
+  if (--p.budget.left < 0) p.refuse(`${quotedName(p.model, x)} was still running after ${PERFORM_BUDGET} passes`);
+};
+
+/** Perform one step of a body. */
+function performStep(p: Performance, x: ElementRecord): void {
+  const { model } = p;
+  const kids = model.children(x.id);
+  switch (x.eClass) {
+    case 'AssignmentActionUsage':
+      return performAssignment(p, x);
+    case 'SendActionUsage':
+      return p.refuse(`it holds a send, ${quotedName(model, x)}, inside another action`);
+    case 'AcceptActionUsage':
+      return p.refuse(`it holds an accept, ${quotedName(model, x)}, which waits for an item`);
+    case 'IfActionUsage': {
+      const cond = strAttr(x, 'condition');
+      if (cond === undefined || strAttr(x, 'thenTarget') !== undefined || strAttr(x, 'elseTarget') !== undefined) return p.refuse(`${quotedName(model, x)} is an \`if\` that leads to a step elsewhere`);
+      const holds = conditionOf(p, x, cond);
+      return performSteps(p, x, kids.filter((c) => (c.attrs.ifBranch === 'else') === !holds));
+    }
+    case 'WhileLoopActionUsage': {
+      const until = strAttr(x, 'until') ?? (strAttr(x, 'loopKind') === 'until' ? strAttr(x, 'condition') : undefined);
+      const cond = until === undefined ? strAttr(x, 'condition') : undefined;
+      if (until === undefined && cond === undefined) return p.refuse(`${quotedName(model, x)} is a loop with no condition`);
+      while (cond === undefined || conditionOf(p, x, cond)) {
+        spend(p, x);
+        performSteps(p, x, kids);
+        if (until !== undefined && conditionOf(p, x, until)) break;
+      }
+      return;
+    }
+    case 'ForLoopActionUsage': {
+      const coll = strAttr(x, 'collection');
+      if (coll === undefined) return p.refuse(`${quotedName(model, x)} is a loop over nothing named`);
+      const range = /^\s*(.+?)\s*\.\.\s*(.+?)\s*$/.exec(coll);
+      for (const part of range ? [range[1], range[2]] : splitSequence(coll) ?? [coll]) checkRead(p, x, part);
+      const bounds = range ? [evalStr(range[1]!, p.store, p.scope), evalStr(range[2]!, p.store, p.scope)] : undefined;
+      const items = bounds !== undefined
+        ? bounds.every((b) => typeof b === 'number' && Number.isInteger(b)) && Number(bounds[1]) - Number(bounds[0]) <= PERFORM_BUDGET
+          ? Array.from({ length: Math.max(0, Number(bounds[1]) - Number(bounds[0]) + 1) }, (_, i) => Number(bounds[0]) + i)
+          : undefined
+        : evalSequence(coll, p.store, p.scope) ?? evalStr(coll, p.store, p.scope);
+      if (!Array.isArray(items)) return p.refuse(`the collection \`${coll}\` of ${quotedName(model, x)} is not a list it can evaluate`);
+      for (const item of items) {
+        spend(p, x);
+        withLocals(p, new Map([[strAttr(x, 'loopVar') ?? 'i', { ids: new Set<ElementId>(), loop: x.id, value: item }]]), (q) => performSteps(q, x, kids));
+      }
+      return;
+    }
+    default:
+      return performAction(p, x);
+  }
+}
+
+/** Perform the action `x`: the steps it has of its own, or the ones it has from what it performs, is typed by or specialises. */
+function performAction(p: Performance, x: ElementRecord): void {
+  const { model } = p;
+  if (x.attrs.actionKind === 'terminate') return p.refuse(`it holds a \`terminate\`, ${quotedName(model, x)}`);
+  if (x.attrs.performByName === true) return p.refuse(`${quotedName(model, x)} performs an action that is not found`);
+  if (p.stack.includes(x.id)) return p.refuse(`${quotedName(model, x)} performs itself`);
+  if (p.stack.length > 0 && x.attrs.stateSubaction !== undefined) return p.refuse(`${quotedName(model, x)} is itself a state behaviour, so the reference would chain or loop`);
+  const q: Performance = { ...p, stack: [...p.stack, x.id] };
+  const from = inheritedActions(model, x).filter((g) => mayAct(model, g));
+  const steps = model.children(x.id).filter((c) => isActionStep(c));
+  const own = steps.some((c) => c.eClass !== 'SendActionUsage' && mayAct(model, c)) || strAttr(x, 'effect') !== undefined || strAttr(x, 'target') !== undefined;
+  if (from.length > 1 || (from.length > 0 && (own || steps.length > 0))) {
+    return p.refuse(`${quotedName(model, x)} has steps from ${from.map((g) => quotedName(model, g)).join(' and ')}${own || steps.length > 0 ? ' and steps of its own' : ''}, and nothing says in what order`);
+  }
+  const run = (r: Performance): void => {
+    if (from.length === 1) return performAction({ ...r, stack: q.stack }, from[0]!);
+    const effect = strAttr(x, 'effect');
+    if (effect !== undefined && !inlineAssign(effect, r.store, r.scope) && isAssignmentText(effect)) r.refuse(`the effect \`${effect}\` of ${quotedName(model, x)} is an assignment it cannot evaluate`);
+    if (strAttr(x, 'target') !== undefined && applyAssignment(x, r.store, r.scope) === undefined) r.refuse(`${quotedName(model, x)} assigns a value it cannot evaluate`);
+    performSteps(r, x, model.children(x.id));
+  };
+  // The parameters of the whole line of generals are read where the action is performed, once: below, they are in scope.
+  const bound = p.stack.length > 0 && inheritedActions(model, model.require(p.stack.at(-1)!)).some((g) => g.id === x.id);
+  const params = bound ? new Map() : parametersOf(q, x);
+  return params.size === 0 ? run(q) : withLocals(q, params, run);
+}
+
+/** Perform a state's entry, do or exit behaviour, or a transition's effect; one this reading cannot throws {@link EffectNotApplied}. */
+function perform(model: Model, x: ElementRecord, at: ElementId | null, store: Map<string, unknown>, scope: Scope, what: string): void {
+  const refuse = (why: string): never => {
+    throw new EffectNotApplied(`${what} is not one this interpreter can evaluate: ${why} (SysML v2 §7.17, §7.18.2) — so no run or walk goes on past it with the store as if it had not run.`);
+  };
+  performAction({ model, at, store, scope, locals: new Map(), stack: [], budget: { left: PERFORM_BUDGET }, refuse }, x);
+}
+
+/** Apply what a state's entry, do or exit behaviour changes (§7.18.2): its own steps, or those of the action it names or is typed by. */
 export function applyBehaviorEffect(
   model: Model,
   el: ElementRecord,
   store: Map<string, unknown>,
   scope: Scope,
 ): void {
-  if (el.attrs.stateSubactionRef === true) {
-    applyReferencedEffect(model, el, store, scope);
+  const what = `the ${String(el.attrs.stateSubaction)} behaviour ${quotedName(model, el)}`;
+  if (el.eClass === 'AssignmentActionUsage') {
+    applyAssignment(el, store, scope);
     return;
   }
-  if (typeof el.attrs.performsUnread === 'string') {
-    throw new EffectNotApplied(
-      `the ${String(el.attrs.stateSubaction)} behaviour \`${model.qualifiedName(el.id) || el.id}\` performs \`${el.attrs.performsUnread}\` with a body, a type or a value added, ` +
-        'which this interpreter does not evaluate (SysML v2 §7.18.2) — so no run or walk goes on past it with the store as if it had not run.',
-    );
+  if (!mayAct(model, el)) {
+    const effect = strAttr(el, 'effect');
+    if (effect === undefined) return;
   }
-  const effect = strAttr(el, 'effect');
-  if (effect !== undefined && !inlineAssign(effect, store, scope) && isAssignmentText(effect)) {
-    throw new EffectNotApplied(
-      `the effect \`${effect}\` of \`${model.qualifiedName(el.id) || el.id}\` is an assignment this interpreter cannot evaluate when it runs ` +
-        '(SysML v2 §7.18.2) — so no run or walk goes on past it with the store as if it had not been written.',
-    );
-  }
-  if (el.eClass === 'AssignmentActionUsage') applyAssignment(el, store, scope);
-  else if (strAttr(el, 'target') !== undefined) applyAssignment(el, store, scope);
-  for (const a of behaviourAssignments(model, el)) {
-    if (applyAssignment(a, store, scope) === undefined) {
-      throw new EffectNotApplied(
-        `\`${model.qualifiedName(a.id) || a.id}\` assigns a value this interpreter cannot evaluate here ` +
-          '(SysML v2 §7.18.2) — so no run or walk goes on past it with the store as if it had not been written.',
-      );
-    }
-  }
-}
-
-/**
- * A bare `entry X;` / `do X;` / `exit X;` (a reference, `attrs.stateSubactionRef`) performs the action X names: its
- * effect is X's own, exactly as if X's body were written in place. Only a body made of assignments (and `attrs.effect`)
- * is read; an X with anything else (a parameter, a nested action, an `if`, a specialization or a typing that brings
- * a body this reading does not see, a reference that does not resolve or loops) throws {@link EffectNotApplied}, so no
- * run or walk goes on with the store as if X had not run (SysML v2 §7.18.2).
- */
-function applyReferencedEffect(model: Model, ref: ElementRecord, store: Map<string, unknown>, scope: Scope): void {
-  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
-  const phase = String(ref.attrs.stateSubaction);
-  const refuse = (x: ElementRecord | undefined, why: string): never => {
-    throw new EffectNotApplied(
-      `the ${phase} behaviour of ${name(model.get(ref.ownerId!) ?? ref)} names ${x ? name(x) : 'an action'}, ` +
-        `which this interpreter cannot evaluate: ${why} (SysML v2 §7.18.2) — so no run or walk goes on past it ` +
-        'with the store as if it had not run.',
-    );
-  };
-  const subs = model.children(ref.id).filter((c) => c.eClass === 'Subsetting');
-  const targets = subs.flatMap((c) => c.target ?? []);
-  const x = targets.length === 1 && subs.length === 1 ? model.get(targets[0]) : undefined;
-  if (!x) return refuse(undefined, 'the reference does not resolve to exactly one action');
-  applyActionBody(model, x, store, scope, refuse);
-}
-
-/** Apply the body of action X (assignments and `attrs.effect` only); anything else is refused through `refuse`. */
-function applyActionBody(
-  model: Model,
-  x: ElementRecord,
-  store: Map<string, unknown>,
-  scope: Scope,
-  refuse: (x: ElementRecord | undefined, why: string) => never,
-): void {
-  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
-  if (x.attrs.stateSubactionRef === true || x.attrs.stateSubaction !== undefined) {
-    return refuse(x, 'it is itself a state behaviour, so the reference would chain or loop');
-  }
-  for (const c of model.children(x.id)) {
-    if (c.eClass === 'AssignmentActionUsage') continue;
-    if (c.eClass === 'FeatureTyping') {
-      for (const t of c.target ?? []) {
-        const def = model.get(t);
-        if (def?.attrs.isLibrary === true || t.startsWith('stdlib:')) continue;
-        if (!def || model.children(def.id).length > 0 || strAttr(def, 'effect') !== undefined) {
-          return refuse(x, `it is typed by ${def ? name(def) : 'a definition that does not resolve'}, whose body is not read`);
-        }
-      }
-      continue;
-    }
-    return refuse(x, `its body holds ${c.eClass} ${name(c)}, not only assignments`);
-  }
-  const effect = strAttr(x, 'effect');
-  if (effect !== undefined && !inlineAssign(effect, store, scope)) {
-    return refuse(x, `its effect \`${effect}\` is not an assignment it can evaluate`);
-  }
-  if ((x.eClass === 'AssignmentActionUsage' || strAttr(x, 'target') !== undefined) && applyAssignment(x, store, scope) === undefined) {
-    return refuse(x, 'its assignment has a value it cannot evaluate');
-  }
-  for (const a of behaviourAssignments(model, x)) {
-    if (applyAssignment(a, store, scope) === undefined) {
-      return refuse(x, `${name(a)} assigns a value it cannot evaluate`);
-    }
-  }
-}
-
-/**
- * May performing `x` change a value? An assignment or an effect in it, at any depth, in what it performs, is typed by or
- * specialises (a parameter, a note, an empty action change none); so may a reference that names nothing loaded.
- */
-function mayAct(model: Model, x: ElementRecord, seen = new Set<ElementId>()): boolean {
-  if (seen.has(x.id) || x.attrs.isLibrary === true) return false;
-  seen.add(x.id);
-  if (x.eClass === 'AssignmentActionUsage' || strAttr(x, 'effect') !== undefined || strAttr(x, 'target') !== undefined) return true;
-  if (x.attrs.performByName === true) return true;
-  for (const c of model.children(x.id)) {
-    if (['FeatureTyping', 'Subsetting', 'Redefinition', 'ReferenceSubsetting', 'Subclassification'].includes(c.eClass)) {
-      for (const t of c.target ?? []) {
-        const g = model.get(t);
-        if (g !== undefined && mayAct(model, g, seen)) return true;
-      }
-    } else if ((isKindOf(c.eClass, 'ActionUsage') || isKindOf(c.eClass, 'ActionDefinition')) && mayAct(model, c, seen)) return true;
-  }
-  return false;
-}
-
-/**
- * Why a state's entry, do or exit action holds a change this reading would leave out, or `undefined`. It performs the
- * assignments written directly in the action; `perform act;`, a nested action, an `if`, a loop, or an action the behaviour
- * specialises may change a value too, and passing over them walked a different machine to the end.
- */
-function unperformedIn(model: Model, a: ElementRecord): string | undefined {
-  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
-  const what = `the ${String(a.attrs.stateSubaction)} action ${name(a)}`;
-  for (const c of model.children(a.id)) {
-    if (c.eClass === 'Subsetting' || c.eClass === 'ReferenceSubsetting' || c.eClass === 'Redefinition') {
-      for (const t of c.target ?? []) {
-        const g = model.get(t);
-        // A state's own behaviour redefined by another (`entry action e :>> Base::e { … }`) is replaced by it.
-        if (g === undefined || (c.eClass === 'Redefinition' && g.attrs.stateSubaction !== undefined) || !mayAct(model, g)) continue;
-        return `${what} is ${name(g)} too, whose changes this interpreter does not read there (SysML v2 §7.18.2); write \`${String(a.attrs.stateSubaction)} ${g.declaredName ?? 'x'};\` to perform it`;
-      }
-    } else if (c.eClass !== 'AssignmentActionUsage' && isKindOf(c.eClass, 'ActionUsage') && mayAct(model, c)) {
-      return `${what} holds ${c.eClass} ${name(c)}, which may change a value, and this interpreter performs only the assignments written directly in the action (SysML v2 §7.18.2)`;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Why a state action's TYPE cannot be read, or `undefined`: `entry action e : Act;` (SysML v2 §7.18.2) performs what
- * `Act`'s body does, exactly as a typed transition effect performs its type's body (§7.18.3) — so the body is read when
- * `Act` is EMPTY (a no-op, as the typed effect is) and REFUSED, not skipped, when it holds anything. Skipping it leaves
- * the store the action should have changed untouched, and every guard, value and absence read from that store is then
- * about a different machine (measured: a machine whose entry action should set `n` read `1 of 2 state(s) reachable`,
- * `0 of 1 transition(s) fired, 1 dead`, and published `unreachable t` over the state that action opens the way to).
- *
- * Reads the `FeatureTyping` RELATIONSHIPS only, the predicate {@link applyActionBody} applies to the action it reads.
- * `typesOf` also returns specialization and redefinition targets, so a `:>>` redefinition
- * (`entry action en2 :>> Base::en;`) would be misread as a typing and its machine refused — over a redefinition whose
- * own body is what is read (review R1-M2, and the variability suite's redefinition shapes).
- */
-function typedStateActionRefusal(model: Model, a: ElementRecord): string | undefined {
-  if (typeof a.attrs.performsUnread === 'string') {
-    return `the ${String(a.attrs.stateSubaction)} behaviour \`${model.qualifiedName(a.id) || a.id}\` performs \`${a.attrs.performsUnread}\` with a body, a type or a value added, which this reading does not evaluate (SysML v2 §7.18.2)`;
-  }
-  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
-  for (const r of model.relationshipsFrom(a.id)) {
-    if (r.eClass !== 'FeatureTyping') continue;
-    for (const t of r.target ?? []) {
-      const def = model.get(t);
-      if (def?.attrs.isLibrary === true || t.startsWith('stdlib:')) continue;
-      if (!def || model.children(def.id).length > 0 || strAttr(def, 'effect') !== undefined) {
-        return (
-          `the ${String(a.attrs.stateSubaction)} action ${name(a)} is typed by ` +
-          `${def ? name(def) : 'a definition that does not resolve'}, whose body this interpreter does not read ` +
-          '(SysML v2 §7.18.2)'
-        );
-      }
-    }
-  }
-  return undefined;
+  perform(model, el, el.ownerId, store, scope, what);
 }
 
 /**
@@ -1853,17 +2118,11 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
     if (acc !== undefined && sub !== 'exit') {
       return `the ${sub} action ${name(el)} holds an accept (${name(acc)}), so it does not complete until that item arrives (SysML v2 §7.17.8, §7.18.1); this reading runs the body at once`;
     }
-    // Order matters only between members that change something: empty steps ordered by `then` read the same either way.
-    const effectful = inner.some((d) => d.eClass === 'AssignmentActionUsage' || d.eClass === 'SendActionUsage' || d.eClass === 'AcceptActionUsage');
-    if (effectful && inner.some((d) => d.eClass === 'Succession' || d.attrs.succession === 'then')) {
-      return `the ${sub} action ${name(el)} orders its members with successions, and this reading applies them in declaration order (SysML v2 §7.17.2)`;
+    // Sends change no value, and the interface checks read them in the order of the text.
+    if (inner.some((d) => d.eClass === 'SendActionUsage') && inner.some((d) => d.eClass === 'Succession' || d.attrs.succession === 'then')) {
+      return `the ${sub} action ${name(el)} orders its sends with successions, and this reading takes them in declaration order (SysML v2 §7.17.2)`;
     }
   }
-  const written = descendants.find((d) => d.attrs.effectAction === true && model.descendants(d.id).length > 0);
-  if (written !== undefined && written.ownerId !== null) {
-    return `the effect of ${name(model.get(written.ownerId)!)} is an action written out (\`do action { … }\`), and this reading performs an assignment or a send only, so what it changes is not known`;
-  }
-  // The assignments stand in the entry, do and exit actions, whose bodies the region's own list leaves out.
   const path = descendants.flatMap((d) => (d.attrs.stateSubaction !== undefined ? [d, ...model.descendants(d.id)] : [d])).find((d) => assignedPath(d) !== undefined);
   if (path !== undefined) {
     return `\`assign ${assignedPath(path)} := …\` changes a feature of another element, and this reading keeps the values of the machine's own names, so a guard over it would read the value before`;
@@ -1937,36 +2196,21 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
   if (structural !== undefined) return structural;
   for (const el of [machine, ...view.descendants]) {
     if (el.id !== machineId && el.eClass === 'TransitionUsage') {
-      const effect = strAttr(el, 'effect');
-      if (effect !== undefined) {
-        try {
-          applyTransitionEffect(model, el, store, scope);
-        } catch (e) {
-          if (e instanceof EffectNotApplied) return e.message;
-          throw e;
-        }
+      try {
+        applyTransitionEffect(model, el, store, scope);
+      } catch (e) {
+        if (e instanceof EffectNotApplied) return e.message;
+        throw e;
       }
       continue;
     }
     for (const a of model.children(el.id)) {
       if (a.attrs.stateSubaction === undefined) continue;
-      if (a.attrs.stateSubactionRef === true) {
-        try {
-          applyReferencedEffect(model, a, store, scope);
-        } catch (e) {
-          if (e instanceof EffectNotApplied) return e.message;
-          throw e;
-        }
-        continue;
-      }
-      const typed = typedStateActionRefusal(model, a);
-      if (typed !== undefined) return typed;
-      const unperformed = unperformedIn(model, a);
-      if (unperformed !== undefined) return unperformed;
-      for (const asg of behaviourAssignments(model, a)) {
-        if (applyAssignment(asg, store, scope) === undefined) {
-          return `${name(asg.id)}, written in ${name(el.id)}'s ${String(a.attrs.stateSubaction)} behaviour, assigns a value this interpreter cannot evaluate (SysML v2 §7.18.2)`;
-        }
+      try {
+        applyBehaviorEffect(model, a, store, scope);
+      } catch (e) {
+        if (e instanceof EffectNotApplied) return e.message;
+        throw e;
       }
     }
   }
@@ -2010,21 +2254,23 @@ export function applyTransitionEffect(
   store: Map<string, unknown>,
   scope: Scope,
 ): void {
+  // `do action { … } then b;`: the effect written out.
+  const written = model.children(tr.id).find((c) => c.attrs.effectAction === true);
+  if (written !== undefined) perform(model, written, tr.ownerId, store, scope, `the effect of ${quotedName(model, tr)}`);
   const effect = strAttr(tr, 'effect');
   if (effect === undefined) return;
   const effectType = strAttr(tr, 'effectType');
   if (effectType !== undefined) {
-    // `do action powerUp : PowerUp;` (SysML v2 §7.18.3, OnOff4/5): the effect is a NEW action usage typed by PowerUp,
-    // so what it does is what PowerUp's body does. Read only when PowerUp is one definition with nothing in it (it
-    // changes no value, as a typed entry action's empty definition is read); anything else is refused.
+    // `do action powerUp : PowerUp;` (SysML v2 §7.18.3, OnOff4/5): the effect is a NEW action usage typed by PowerUp, so what it does
+    // is what PowerUp's body does.
     const defs = actionsNamed(model, tr, effectType).filter((d) => d.eClass === 'ActionDefinition');
-    if (defs.length !== 1 || model.children(defs[0].id).length > 0 || strAttr(defs[0], 'effect') !== undefined) {
+    if (defs.length !== 1) {
       throw new EffectNotApplied(
-        `the effect \`${effect} : ${effectType}\` of \`${model.qualifiedName(tr.id) || tr.id}\` is typed by ` +
-          `${defs.length === 1 ? `\`${model.qualifiedName(defs[0].id)}\`, whose body is not read` : 'a definition this interpreter cannot resolve to one action definition'} ` +
+        `the effect \`${effect} : ${effectType}\` of \`${model.qualifiedName(tr.id) || tr.id}\` is typed by a definition this interpreter cannot resolve to one action definition ` +
           '(SysML v2 §7.18.3) — so no run or walk goes on past it with the store as if it had not run.',
       );
     }
+    perform(model, defs[0]!, tr.ownerId, store, scope, `the effect \`${effect} : ${effectType}\` of ${quotedName(model, tr)}`);
     return;
   }
   // `do X` refers to the action X and performs it; `do action X` (and an effect set through the API) declares a NEW,
@@ -2032,13 +2278,7 @@ export function applyTransitionEffect(
   const x = tr.attrs.effectRef === true ? namedEffectAction(model, tr, effect) : undefined;
   if (x === undefined && tr.attrs.effectRef !== true && NAME_EFFECT.test(effect.trim())) return;
   if (x) {
-    const refuse = (y: ElementRecord | undefined, why: string): never => {
-      throw new EffectNotApplied(
-        `the effect of \`${model.qualifiedName(tr.id) || tr.id}\` performs \`${model.qualifiedName((y ?? x).id)}\`, which this interpreter cannot evaluate: ${why} ` +
-          '(SysML v2 §7.18.3) — so no run or walk goes on past it with the store as if it had not run.',
-      );
-    };
-    applyActionBody(model, x, store, scope, refuse);
+    perform(model, x, tr.ownerId, store, scope, `the effect of ${quotedName(model, tr)}, ${quotedName(model, x)},`);
     return;
   }
   if (inlineAssign(effect, store, scope)) return;

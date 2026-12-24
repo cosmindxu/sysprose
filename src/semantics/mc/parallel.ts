@@ -59,6 +59,7 @@ import {
   isParallelState,
   machineRegion,
   parallelRegions,
+  performedActions,
   priorityLevel,
   regionScope,
   runStatePhase,
@@ -124,7 +125,18 @@ function regionNames(model: Model, regionId: ElementId, ids: ReadonlySet<Element
     }
   };
   const addAction = (x: ElementRecord | undefined): void => {
-    if (!x) return;
+    if (x) for (const a of performedActions(model, x)) addOwn(a);
+  };
+  const addOwn = (x: ElementRecord): void => {
+    if (x.eClass === 'AssignmentActionUsage') {
+      const t = strAttr(x, 'target') ?? strAttr(x, 'referent') ?? strAttr(x, 'feature') ?? x.declaredName;
+      if (t) {
+        writes.add(t.replace(/^'|'$/g, ''));
+        all.add(t.replace(/^'|'$/g, ''));
+      }
+    }
+    for (const k of ['value', 'expression', 'condition', 'until', 'guard', 'collection']) tokens(x.attrs[k], all);
+    for (const f of model.children(x.id)) if (f.eClass !== 'AssignmentActionUsage') tokens(f.attrs.value, all);
     for (const asg of model.children(x.id).filter((c) => c.eClass === 'AssignmentActionUsage')) {
       const t = strAttr(asg, 'target') ?? strAttr(asg, 'referent') ?? strAttr(asg, 'feature') ?? asg.declaredName;
       if (t) {
@@ -136,12 +148,7 @@ function regionNames(model: Model, regionId: ElementId, ids: ReadonlySet<Element
     }
     addEffect(strAttr(x, 'effect'));
   };
-  const addRef = (ref: ElementRecord): void => {
-    if (ref.attrs.stateSubactionRef !== true) return;
-    for (const sub of model.children(ref.id).filter((c) => c.eClass === 'Subsetting')) {
-      for (const t of sub.target ?? []) addAction(model.get(t));
-    }
-  };
+  const addRef = (ref: ElementRecord): void => addAction(ref);
   const view = machineRegion(model, regionId);
   for (const el of view.descendants) {
     if (el.id === regionId || !ids.has(el.id)) continue;
@@ -149,6 +156,9 @@ function regionNames(model: Model, regionId: ElementId, ids: ReadonlySet<Element
       tokens(el.attrs.guard, all);
       const eff = strAttr(el, 'effect');
       addEffect(eff);
+      for (const w of model.children(el.id)) if (w.attrs.effectAction === true) addAction(w);
+      const type = strAttr(el, 'effectType');
+      if (type !== undefined) for (const x of actionsNamed(model, el, type)) addAction(x);
       if (eff !== undefined && el.attrs.effectRef === true && /^[A-Za-z_'][^=]*$/.test(eff.trim())) for (const x of actionsNamed(model, el, eff.trim())) addAction(x);
     }
     if (el.attrs.stateSubaction !== undefined) addRef(el);

@@ -29,7 +29,7 @@
  * each step, not stores or the values an action computes beyond its text: the row's sentence says what it read.
  */
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { machineRegion, namedEffectAction, strAttr } from './config';
+import { actionsNamed, inheritedActions, machineRegion, mayAct, namedEffectAction, strAttr } from './config';
 import { evaluate, parseExpr, type ExprNode } from '../expr';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { directedFeaturesOf, declaredDefinitions } from '../port-conformance';
@@ -97,7 +97,7 @@ function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | nu
     const body = behaviourItems(model, x, depth + 1);
     return body === null ? null : [{ text: `performs ${model.qualifiedName(x.id) || x.declaredName} {${body.map((i) => i.text).join('; ')}}`, performs: { id: x.id, body } }];
   }
-  if (el.attrs.performsUnread !== undefined) return null;
+  if (inheritedActions(model, el).some((g) => mayAct(model, g))) return null;
   const effect = strAttr(el, 'effect');
   if (effect !== undefined) parts.push({ text: `effect ${canon(effect)}` });
   if (el.eClass === 'AssignmentActionUsage') parts.push(asg(el));
@@ -118,10 +118,12 @@ function actionItems(model: Model, walk: ExploreResult, acts: number): Item[] | 
   for (const tid of a.fired) {
     const tr = model.get(tid);
     if (tr === undefined) return null;
+    if (model.children(tid).some((c) => c.attrs.effectAction === true && mayAct(model, c))) return null;
     const effect = strAttr(tr, 'effect');
     if (effect === undefined) continue;
     const type = strAttr(tr, 'effectType');
     if (type !== undefined) {
+      if (actionsNamed(model, tr, type).some((d) => mayAct(model, d))) return null;
       out.push({ text: `effect ${canon(effect)} : ${type}` });
       continue;
     }

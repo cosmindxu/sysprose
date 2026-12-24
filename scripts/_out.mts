@@ -1,2 +1,0 @@
-import { readFileSync } from 'node:fs'; import { loadModelText } from '/home/xcos/sysprose-wt/omg/src/text/load'; import { serializeElement } from '/home/xcos/sysprose-wt/omg/src/text/serializer';
-const l = await loadModelText(readFileSync(process.argv[2]!, 'utf8')); const m = l.model!; process.stdout.write(m.roots().filter((r) => r.attrs.isLibrary !== true).map((r) => serializeElement(m, r.id)).join('\n'));

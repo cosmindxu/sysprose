@@ -57,15 +57,6 @@
       ],
       "kind": "abstains",
       "note": "Dead code gates the replaceable-default branch of the binding route and the defining-equation strings; the live rule abstains, none gives a wrong answer."
-    },
-    {
-      "id": "D-x-pow-neg",
-      "todo": "Z3 constraint classes: wording and basis defects the class register records (rollup).",
-      "classes": [
-        "fence/unsupported-operator"
-      ],
-      "kind": "wrong-statement",
-      "note": "`x ^ -1` is refused as \u201cthe exponent is not a literal\u201d (contracts.ts tests the unary minus as a non-number)."
     }
   ],
   "resolved": [
@@ -80,6 +71,10 @@
     {
       "todo": "Read `assert not constraint c { ... }` as the negation.",
       "by": "decision 2026-11-05"
+    },
+    {
+      "todo": "A negative literal exponent (`x ^ -1`, `x ** (-3)`) is read as the literal it is.",
+      "by": "fixed 2026-12-24: one `literalExponent` (src/semantics/expr.ts) in the gate, the dimensions and the encoder"
     }
   ],
   "pending": [
