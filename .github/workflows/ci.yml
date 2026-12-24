@@ -17,7 +17,8 @@ jobs:
     name: unit/integration (${{ matrix.shard }} of 3)
     runs-on: ubuntu-latest
     # Without a limit a hung Vitest step holds the runner for GitHub's six hours.
-    timeout-minutes: 75
+    # The longest shard takes 21 minutes; z3 hung in one once (run 51457394581, first attempt).
+    timeout-minutes: 45
     strategy:
       # A red shard leaves the others running: every failure of a push is seen at once.
       fail-fast: false

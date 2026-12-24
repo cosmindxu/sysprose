@@ -2412,6 +2412,10 @@ Wrong or misleading today, most important first:
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.
+- [ ] **An untagged requirement inside a `#prose package`** gets the row "carries prose and no constraint body" although it has
+      a clause. The run is exit 2 and the package is listed as left out; the sentence is wrong.
+- [ ] **A constraint that could not be evaluated is about the `tool` after Validate and the `design` after Check** in the
+      Problems tab: Check gives satisfied and unevaluated rows one rule id, so the class cannot tell them apart.
 - [ ] **`assert satisfy r by p;`** is saved as two statements, `assert constraint;` and `satisfy r by p;`. The save check says so;
       the load does not.
 

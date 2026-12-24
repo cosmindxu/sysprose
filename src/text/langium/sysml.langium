@@ -261,11 +261,11 @@ AcceptClause infers AcceptClause:
     // `accept when n > 5` (SysML v2 §7.17.8): a change trigger, its condition an expression. Written first: `accept when;`,
     // with nothing after the word, is still an event named `when`.
     // `accept at maintenanceTime`: a time trigger, its instant an expression.
-    'accept' (isChange?='when' | isInstant?='at') change=Expression ('via' via=QualifiedName)?
-  | 'accept' payload=QualifiedName (':' payloadType=QualifiedName)? ('via' via=QualifiedName)?
+    'accept' ( (isChange?='when' | isInstant?='at') change=Expression ('via' via=QualifiedName)?
+  | payload=QualifiedName (':' payloadType=QualifiedName)? ('via' via=QualifiedName)?
     // `accept after 5[min]` (SysML v2 §7.18.3): a time trigger. `after` is NOT a keyword here, so it stays a valid
     // name; it is read as the payload name and the mapper recognises the exact shape `after` + a delay expression.
-    (delay=DelayExpr)?;
+    (delay=DelayExpr)? );
 
 // The delay of a time trigger: a number with an optional unit bracket (`5[min]`, `2`). It is NOT a general Expression:
 // that would read the `if` of a following guard as a conditional expression (`accept b if n < 0 then s`).
