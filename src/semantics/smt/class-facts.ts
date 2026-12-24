@@ -265,9 +265,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 6,
       "models": 73,
       "rows": 491,
-      "tableAgree": 783,
+      "tableAgree": 785,
       "tableDisagree": 2,
-      "tableProbes": 347
+      "tableProbes": 348
     },
     "nira/free": {
       "battery": null,
@@ -386,9 +386,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 7,
       "models": 62,
       "rows": 239,
-      "tableAgree": 458,
+      "tableAgree": 460,
       "tableDisagree": 0,
-      "tableProbes": 272
+      "tableProbes": 273
     },
     "stated-value": {
       "battery": null,
@@ -397,9 +397,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 7,
       "models": 79,
       "rows": 313,
-      "tableAgree": 737,
+      "tableAgree": 739,
       "tableDisagree": 0,
-      "tableProbes": 314
+      "tableProbes": 315
     },
     "text-as-real": {
       "battery": null,
@@ -481,21 +481,12 @@ export const CLASS_FACTS: ClassFacts = {
       "kind": "abstains",
       "note": "Dead code gates the replaceable-default branch of the binding route and the defining-equation strings; the live rule abstains, none gives a wrong answer.",
       "todo": "Remove the decision-14 default machinery, or ship the held tag (analysis Q2)."
-    },
-    {
-      "classes": [
-        "fence/unsupported-operator"
-      ],
-      "id": "D-x-pow-neg",
-      "kind": "wrong-statement",
-      "note": "`x ^ -1` is refused as “the exponent is not a literal” (contracts.ts tests the unary minus as a non-number).",
-      "todo": "Z3 constraint classes: wording and basis defects the class register records (rollup)."
     }
   ],
   "digests": {
-    "defects": "dfff9a82aa2e86dc90fbb0195ce5cef82cd38de0ca4172efabc72dd0879edf7d",
-    "goldens": "073b3174d18fa118d2122cd41a57f071a7086aed9da50f9d9a085fb967e08cb8",
-    "probes": "57b5f39240676b38d0cd54e7f0a94cafc5a117285e68f9db916933d2491ee64e"
+    "defects": "5ada74e41950117d5e21f664f63d4d72dd2b6b1b797012d87fdb3863bc244609",
+    "goldens": "a9677d727ea9d62cc0d720cd7f6c0b98c4b94e1e51d583d3117a3021fb887dac",
+    "probes": "deb1c44e584d7de3e4dd0b3ffa46647b302371f76499735db23a85ec29e19151"
   },
   "fences": {
     "fence/collection-valued": {

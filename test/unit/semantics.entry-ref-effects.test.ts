@@ -81,10 +81,6 @@ describe('the referenced action\'s assignments apply on entry, do and exit', () 
 describe('an action this evaluator cannot read refuses the run and the walk', () => {
   const cases: Record<string, string> = {
     'a parameter': 'action a { in n : Integer; assign x := n; }',
-    'a nested action': 'action a { action inner; assign x := 1; }',
-    'an if': 'action a { if x == 0 { assign x := 1; } }',
-    'a specialization': 'action base { assign x := 1; } action a :> base;',
-    'a typed body': 'action def W { assign x := 1; } action a : W;',
     'a value it cannot evaluate': 'action a { assign x := nothing + 1; }',
   };
   for (const [name, decl] of Object.entries(cases)) {
@@ -95,12 +91,27 @@ describe('an action this evaluator cannot read refuses the run and the walk', ()
       expect(errors(l.report)).toEqual([]);
       const id = find(l.model, 'P::M').id;
       const run = runStateMachine(l.model, id, ['E']);
-      expect(run.unopened).toMatch(/cannot evaluate/);
+      expect(run.unopened).toMatch(/not one this interpreter can evaluate/);
       expect(run.activeStates).toEqual([]);
       const walk = exploreMachine(l.model, id);
       expect(walk.exhaustive).toBe(false);
       expect(walk.unsupported.map((u) => u.construct)).toEqual(['state-effect']);
-      expect(walk.unsupported[0].detail).toMatch(/cannot evaluate/);
+      expect(walk.unsupported[0].detail).toMatch(/not one this interpreter can evaluate/);
+    });
+  }
+  // What was refused here and is performed (§7.17): each sets x to 1.
+  for (const [name, decl] of Object.entries({
+    'a nested action': 'action a { action inner; assign x := 1; }',
+    'an if': 'action a { if x == 0 { assign x := 1; } }',
+    'a specialization': 'action base { assign x := 1; } action a :> base;',
+    'a typed body': 'action def W { assign x := 1; } action a : W;',
+  })) {
+    it(`performed: ${name}`, async () => {
+      const l = await load(`package P { attribute x : Integer = 0; item def E; ${decl} state def M { entry; then s; state s; state t { entry a; } transition tr first s accept E then t; } }`);
+      const id = find(l.model, 'P::M').id;
+      const run = runStateMachine(l.model, id, ['E']);
+      expect([run.unopened, Object.fromEntries(run.valueStore).x]).toEqual([undefined, 1]);
+      expect(exploreMachine(l.model, id).unsupported).toEqual([]);
     });
   }
 });

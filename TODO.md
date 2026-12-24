@@ -2376,7 +2376,14 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **A state behaviour passed over what it performs.** `entry act { }`, `entry action e { perform act; }`, a nested action, an `if`
       or a loop in an entry, do or exit action were walked as if they changed nothing, so a state could be called unreachable that
       is not. `act` with a note or an empty body is performed; every other form is refused with its reason.
-- [ ] **Perform those forms** (`perform`, `if`, loops, a typed action) in a state behaviour, as a run of an action does.
+- [x] **Those forms are performed** (2026-12-24) in a state behaviour and as a transition's effect: `perform`, `if`, `while`, `loop … until`,
+      `for`, a nested or typed action, parameters given a value, and steps in the order their successions give. Refused with the
+      reason: two steps that change one value in no order, a decision or a fork, a send or an accept further in, a loop past
+      10,000 passes. Found on the way: `act` declared outside the machine changed the machine's `n` where it names its own, and
+      `assign n := 5` written in an effect gave n its starting value.
+- [ ] **A value in a unit nobody knows is computed with as a bare number.** `attribute u = 5.0 [nosuch]; u >= a` with `a = 2.0 [m]` is
+      `proved` on every surface, under a load warning (`validation/unknown-unit`; information only where the bracket names an
+      element of the model). It has to be undecided, save between values of the one same unit (`cost <= budget`, both `[EUR]`).
 - [x] **Saves that read the same here and not elsewhere**: `exhibit state x`, `include use case v`, `verify requirement q` and `render r`
       lost the word that tells a declaration from a reference; `end a : Q` gained a `ref`; `part def C :> A, B` became two lists;
       `:>> cmd.lv` named every `lv`. Found by comparing the words of each example with those of its save.

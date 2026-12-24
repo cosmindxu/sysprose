@@ -3234,7 +3234,9 @@ export function dimensionOfSide(
             const exponent =
               side.right.kind === 'num' && side.right.literal === undefined && Number.isFinite(side.right.value)
                 ? side.right.value
-                : undefined;
+                : side.right.kind === 'unary' && side.right.op === '-' && side.right.operand.kind === 'num' && side.right.operand.literal === undefined && Number.isFinite(side.right.operand.value)
+                  ? -side.right.operand.value
+                  : undefined;
             if (exponent === undefined) {
               return { unknown: true, reason: 'dimension-fault', detail: 'the exponent is not a literal number' };
             }

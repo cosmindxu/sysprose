@@ -384,9 +384,13 @@ describe('semantic review (2026-12-21): readings the four reviewers found wrong 
     expect(await refused(`package P { item def Go; state def M { entry; then a; state a { do action w { accept Go; } } transition first a then b; state b; } }`)).toMatch(/holds an accept/);
   });
 
-  it('state machines: successions inside an entry action are refused, not applied in declaration order', async () => {
-    expect(await refused(`package P { item def Go; state def M { attribute n : ScalarValues::Integer = 1; entry; then a;
-      state a { entry action e { action s1 assign n := n * 10; action s2 assign n := n + 1; first s2 then s1; } } accept Go then b; state b; } }`)).toMatch(/orders its members with successions/);
+  it('state machines: successions inside an entry action give its order, not the order of the text', async () => {
+    // n = 1, then s2 (n + 1 = 2), then s1 (n * 10 = 20).
+    const { runStateMachine } = await import('../../src/semantics/execute');
+    const m = (await loadModelText(`package P { item def Go; state def M { attribute n : ScalarValues::Integer = 1; entry; then a;
+      state a { entry action e { action s1 assign n := n * 10; action s2 assign n := n + 1; first s2 then s1; } } accept Go then b; state b; } }`)).model!;
+    const run = runStateMachine(m, m.all().find((e) => m.qualifiedName(e.id) === 'P::M')!.id, ['Go']);
+    expect([run.unopened, run.valueStore.get('n')]).toEqual([undefined, 20]);
   });
 
   it('state machines: one item through two ports, and a subtype trigger, are refused', async () => {

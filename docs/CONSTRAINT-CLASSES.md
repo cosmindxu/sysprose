@@ -45,8 +45,7 @@ Where the printed classes stand now:
 - `experimental`: `ground`, `bool`, `nra-poly/pinned`, `nra-poly/free`, `text-as-real`, `partial-context`, `bind-equality`, `asserted-fact`, `inherited-context`, `per-instance`.
 - `tested`: `lra`, `lira`, `nra-div/pinned`.
 - `differential-tested`: `units`, `stated-value`, `defining-equation`, `requirement-clause`.
-- `fenced`: `fence/no-formal-clause`, `fence/unresolved-name`, `fence/dimension-clash`, `fence/offset-arithmetic`, `fence/refused-derivation`, `fence/non-numeric-operand`.
-- `fenced-defect`: `fence/unsupported-operator`.
+- `fenced`: `fence/no-formal-clause`, `fence/unresolved-name`, `fence/dimension-clash`, `fence/offset-arithmetic`, `fence/refused-derivation`, `fence/unsupported-operator`, `fence/non-numeric-operand`.
 - `unpinned`: `fence/unparseable`, `fence/unit-unresolved`.
 
 ## The facts behind each level
@@ -57,7 +56,7 @@ Counted with no solver from this repository (`npm run census:classes -- --check 
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | `ground` | 1 | 1 | 1 | 0 | 4 (4) | 0 | none | `experimental` |
 | `bool` | 54 | 3 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `lra` | 491 | 73 | 2 | 6 | 783 (347) | 2 | none | `tested` |
+| `lra` | 491 | 73 | 2 | 6 | 785 (348) | 2 | none | `tested` |
 | `lira` | 15 | 13 | 1 | 1 | 0 (0) | 0 | none | `tested` |
 | `nra-poly/pinned` | 6 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `nra-poly/free` | 1 | 1 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
@@ -65,11 +64,11 @@ Counted with no solver from this repository (`npm run census:classes -- --check 
 | `units` | 103 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
 | `text-as-real` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
 | `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 2 | none | `experimental` |
-| `stated-value` | 313 | 79 | 1 | 7 | 737 (314) | 0 | none | `differential-tested` |
+| `stated-value` | 313 | 79 | 1 | 7 | 739 (315) | 0 | none | `differential-tested` |
 | `defining-equation` | 20 | 15 | 1 | 2 | 69 (42) | 0 | none | `differential-tested` |
 | `bind-equality` | 9 | 5 | 1 | 0 | 237 (141) | 0 | none | `experimental` |
 | `asserted-fact` | 29 | 9 | 1 | 0 | 31 (18) | 0 | none | `experimental` |
-| `requirement-clause` | 239 | 62 | 1 | 7 | 458 (272) | 0 | none | `differential-tested` |
+| `requirement-clause` | 239 | 62 | 1 | 7 | 460 (273) | 0 | none | `differential-tested` |
 | `inherited-context` | 2 | 1 | 1 | 0 | 92 (84) | 0 | none | `experimental` |
 | `per-instance` | 1 | 1 | 1 | 0 | 327 (167) | 2 | none | `experimental` |
 | `fence/no-formal-clause` | 40 | 7 | 1 | — | — | — | none | `fenced` |
@@ -79,7 +78,7 @@ Counted with no solver from this repository (`npm run census:classes -- --check 
 | `fence/dimension-clash` | 2 | 2 | 1 | — | — | — | none | `fenced` |
 | `fence/offset-arithmetic` | 3 | 3 | 1 | — | — | — | none | `fenced` |
 | `fence/refused-derivation` | 1 | 1 | 1 | — | — | — | none | `fenced` |
-| `fence/unsupported-operator` | 6 | 5 | 2 | — | — | — | none | `fenced-defect` |
+| `fence/unsupported-operator` | 6 | 5 | 2 | — | — | — | none | `fenced` |
 | `fence/non-numeric-operand` | 4 | 4 | 2 | — | — | — | none | `fenced` |
 
 ## Shapes
@@ -335,15 +334,13 @@ A relation that was not sent to z3, one class per refusal reason. A fence carrie
 - **Encodes.** An operator or operand outside the polynomial fragment.
 - **Produced at.** the gate layer and the encoder layer.
 - **Forgiveness.** A goal refused at the gate for this reason is `verification/unsupported-construct`, which `--allow-inconclusive` lowers to exit 0. A refusal at the encoder layer is `verification/not-evaluable`, which no flag lowers.
-- **Level of `fence/unsupported-operator`.** `fenced-defect` (capped by open wrong-statement: D-x-pow-neg).
+- **Level of `fence/unsupported-operator`.** `fenced`.
 - **Limits.**
   - The remainder operator `%` has no encoding in this fragment (gate).
   - The exponent is not a literal, and a variable exponent has no polynomial reading (gate).
   - Divides by the literal zero, which SMT-LIB leaves unspecified rather than undefined (encoder).
   - A fractional power is a root, which is outside the polynomial fragment (encoder).
   - An exponent above 32 is not expanded into a product (encoder).
-- **Open defects.**
-  - `D-x-pow-neg` (wrong-statement): `x ^ -1` is refused as “the exponent is not a literal” (contracts.ts tests the unary minus as a non-number).
 - **Tests.**
   - `test/unit/semantics.smt-encode.test.ts`: (gate layer) “never sees a collection or a remainder — the gates refuse them first”
   - `test/unit/semantics.smt-encode.test.ts`: (encoder layer) “['x / 0.0 >= 1.0', 'unsupported-operator', 'divides by the literal zero']”

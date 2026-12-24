@@ -52,6 +52,7 @@ import {
   applyAssignment,
   applyTransitionEffect,
   EffectNotApplied,
+  evalSequence,
   stateEffectRefusal,
   combinedScope,
   enabledTransitions,
@@ -579,36 +580,6 @@ function executeNode(
 }
 
 /**
- * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
- * evaluated; undefined when the text is not one, or an item does not evaluate.
- */
-function evalSequence(text: string, store: Map<string, unknown>, scope: Scope): unknown[] | undefined {
-  const t = text.trim();
-  if (!t.startsWith('(') || !t.endsWith(')')) return undefined;
-  const inner = t.slice(1, -1);
-  const parts: string[] = [];
-  let depth = 0;
-  let cur = '';
-  for (const ch of inner) {
-    if (ch === '(' || ch === '[' || ch === '{') depth++;
-    if (ch === ')' || ch === ']' || ch === '}') depth--;
-    if (ch === ',' && depth === 0) {
-      parts.push(cur);
-      cur = '';
-    } else cur += ch;
-  }
-  parts.push(cur);
-  if (parts.length < 2) return undefined;
-  const out: unknown[] = [];
-  for (const p of parts) {
-    const v = evalStr(p.trim(), store, scope);
-    if (v === undefined) return undefined;
-    out.push(v);
-  }
-  return out;
-}
-
-/**
  * Run a While/For loop against the store, bounded by `budget` iterations. The
  * loop body is the loop node's inline `attrs.body` assignment (a `name = expr`
  * string) followed by its child body statements (in declaration order). For a
@@ -742,7 +713,7 @@ function seedStoreById(
   valueById: Map<ElementId, unknown>,
 ): void {
   for (const f of model.descendants(behavior.id)) {
-    if (!isUsage(f.eClass)) continue;
+    if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage') continue;
     const v = literalValueOf(f);
     if (v === undefined) continue;
     if (!valueById.has(f.id)) valueById.set(f.id, v);

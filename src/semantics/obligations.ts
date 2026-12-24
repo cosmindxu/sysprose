@@ -124,7 +124,7 @@ import {
   usageOwnedRefusal,
   type InstanceGroup,
 } from './defining-equation';
-import { DOUBLE_DIGITS, exprRef, keySegment, refText, significantDigitsOf, type ExprNode } from './expr';
+import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refText, significantDigitsOf, type ExprNode } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
@@ -2982,17 +2982,6 @@ const MAX_SCOPE_EXPONENT = 32;
 /** The two sorts a relation's terms carry, or a refusal. */
 type TwinSort = 'Real' | 'Bool' | undefined;
 
-/** The exponent as a literal number, or `undefined` — `x ^ -1` folds its sign. */
-function literalExponentOf(node: ExprNode): number | undefined {
-  if (node.kind === 'num') return node.value;
-  if (node.kind === 'unary' && (node.op === '-' || node.op === '+')) {
-    const inner = literalExponentOf(node.operand);
-    if (inner === undefined) return undefined;
-    return node.op === '-' ? -inner : inner;
-  }
-  return undefined;
-}
-
 /** The comparison operators, which take two numbers and give a proposition. */
 const TWIN_COMPARISONS = new Set(['<', '<=', '>', '>=']);
 
@@ -3094,7 +3083,7 @@ function readsOf(row: Obligation): Set<string> | undefined {
         // operands are walked, exactly as the encoder refuses them.
         if (op === '%') return undefined;
         if (op === '^') {
-          const k = literalExponentOf(n.right);
+          const k = literalExponent(n.right);
           if (k === undefined || !Number.isInteger(k) || Math.abs(k) > MAX_SCOPE_EXPONENT) {
             return undefined;
           }

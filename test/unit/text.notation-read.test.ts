@@ -119,11 +119,12 @@ describe('notation of the standard, read and written back', () => {
     expect([r.complete, r.unread?.[0]]).toEqual([false, expect.stringContaining('assign c.n')]);
   });
 
-  it('an effect written out as an action is kept, and the machine is not walked as if it did nothing (§7.18.3)', async () => {
-    const { m, d, saved } = await load('item def E; state def S { attribute n = 0; entry; then a; state a; accept E do action { assign n := 1; } then b; state b; }');
+  it('an effect written out as an action is kept, and performed (§7.18.3)', async () => {
+    const { m, d, saved } = await load('item def E; state def S { attribute n = 0; entry; then a; state a; accept E do action { assign n := 1; } then b; state b; transition t first b if n == 1 then c; state c; }');
     expect(d.filter((x) => x.severity === 'error')).toEqual([]);
     expect(saved().replace(/\s+/g, ' ')).toContain('do action { assign n := 1; } then b;');
-    expect(JSON.stringify(reachReport(m).machines[0].unsupported)).toMatch(/action written out/);
+    const r = reachReport(m).machines[0]!;
+    expect([r.exhaustive, r.states.unreachable.map((s) => s.name)]).toEqual([true, []]);
   });
 
   it('a negated satisfaction is no error, and no verdict is given over a model that holds one (§7.21.4)', async () => {
@@ -208,7 +209,7 @@ describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () 
   // The standard writes `**`; `^` is the same operator. Every answer worked out by hand.
   const CASES: readonly [expr: string, holds: boolean][] = [
     ['x.s ** 2 == 9.0', true], ['x.s ** 2 > 9.5', false], ['2.0 * x.s ** 2 == 18.0', true], ['2.0 ** (-1) < 0.6', true],
-    ['x.s ** 2 ** 1 == 9.0', true], ['x.a >= 1.5 [m/s**2]', true], ['x.a >= 2.5 [m/s**2]', false], ['x.s**3 - 27.0 <= 0.0', true],
+    ['x.s ** (-1) >= 0.3', true], ['x.s ** -2 >= 0.2', false], ['x.a ** (-2) == 0.25 [m**(-2)*s**4]', true], ['x.a ** (-2) >= 0.3 [s**4/m**2]', false], ['x.a >= 1.5 [m/s**2]', true], ['x.a >= 2.5 [m/s**2]', false], ['x.s**3 - 27.0 <= 0.0', true],
   ];
   it.each(CASES)('%s', async (expr, holds) => {
     for (const e of [expr, expr.replaceAll('**', '^')]) {
@@ -220,37 +221,93 @@ describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () 
       expect(named(checkConstraintsNumeric(l.model!)).map((r) => r.result), e).toEqual([holds ? 'satisfied' : 'violated']);
       const lit = await verifyModel(l.model!, { engine: 'literal', sourceText: text });
       expect(lit.results.map((r) => r.claim), e).toEqual([holds ? 'holds-at-values' : 'refuted']);
-      if ((await loadZ3()).absent !== undefined) continue;
+      if ((await loadZ3()).absent) throw new Error('z3 is not installed');
       const smt = await verifyModel(l.model!, { engine: 'smt', sourceText: text });
       expect(smt.results.map((r) => r.claim), e).toEqual([holds ? 'proved' : 'refuted']);
     }
   }, 60_000);
 });
 
-describe('a state behaviour performs the action it names, or the machine is not walked (§7.18.2)', () => {
-  // `act` sets n to 5, so once it has run state b is reached and c is not. A form that is not read is refused with a reason: the
-  // machine was walked to its end as if `act` had not run, and b was called unreachable.
-  const machine = async (entry: string) => {
-    const { m, d } = await load(`state def M { attribute n : ScalarValues::Integer = 0; action act { assign n := 5; } action idle; action def ActD { assign n := 5; }
-      entry; then a; state a { ${entry} } state b; state c; transition t1 first a if n == 5 then b; transition t2 first a if n != 5 then c; } state m : M;`);
-    expect(d.filter((x) => x.severity === 'error')).toEqual([]);
+describe('a state behaviour, and the effect of a transition, perform all their action holds (§7.17, §7.18.2)', () => {
+  // `act` sets n to 5, so once it has run state b is reached and c is not; with n at 0, c is reached and b is not. Each answer is
+  // worked out by hand. These forms were walked as if they changed nothing, and b was called unreachable.
+  const INT = 'ScalarValues::Integer';
+  const MACHINE = `attribute n : ${INT} = 0; action act { assign n := 5; } action idle; action give { in v : ${INT}; assign n := v; } action def ActD { assign n := 5; } action nest { action y { perform act; } }`;
+  const walked = async (inside: string, outside = '', machine = MACHINE, z = '') => {
+    const { m, d } = await load(`${outside} state def M { ${machine} entry; then ${z === '' ? 'a' : 'z'}; ${z === '' ? '' : `state z; transition t0 first z ${z} then a;`} state a { ${inside} } state b; state c;
+      transition t1 first a if n == 5 then b; transition t2 first a if n != 5 then c; } state m : M; item def S;`);
+    expect(d.filter((x) => x.severity === 'error').map((x) => x.message)).toEqual([]);
     const r = reachReport(m).machines[0]!;
     return { full: r.exhaustive, missed: r.states.unreachable.map((s) => s.name), why: r.unsupported.map((u) => u.detail).join(' ') };
   };
-  it.each(['entry act;', 'entry act { }', 'entry act { /* why */ }', 'entry assign n := 5;', 'entry action e { assign n := 5; }'])('performed: %s', async (e) => {
-    expect(await machine(e)).toMatchObject({ full: true, missed: ['c'] });
+  const BODIES = [
+    'assign n := 5;', 'perform act;', 'perform nest;', 'action x :> act;', 'action x : ActD;', 'perform action y : ActD;', 'action x { assign n := 5; }', 'action x { action y { assign n := 5; } }',
+    'if n == 0 { assign n := 5; }', 'if n == 1 { assign n := 4; } else { assign n := 5; }', 'if n == 1 { assign n := 4; } else if n == 0 { perform act; } else { assign n := 3; }',
+    'while n < 5 { assign n := n + 1; }', 'loop { assign n := n + 1; } until n == 5;', 'for i in 1..5 { assign n := i; }', 'for i in (1, 2, 5) { assign n := i; }', 'for i in 1..5 { if i > 0 { assign n := n + 1; } }',
+    'first start; then assign n := 4; then assign n := n + 1; then done;', 'assign n := 4; then perform act;', 'action x { assign n := 4; } action y { perform act; } first x then y;', 'action y { perform act; } action x { assign n := 4; } first x then y;',
+    'perform give { in v = 5; }', 'action g :> give { in v = 5; }', 'attribute k = 2; assign n := k + 3;',
+  ];
+  it.each(BODIES)('n becomes 5: %s', async (b) => {
+    for (const kind of ['entry', 'do']) expect(await walked(`${kind} action e { ${b} }`), kind).toEqual({ full: true, missed: ['c'], why: '' });
+    expect(await walked('', '', MACHINE, `do action { ${b} }`), 'the effect of a transition').toEqual({ full: true, missed: ['c'], why: '' });
   });
-  it.each(['entry idle { in v = 3; }', 'entry action e { perform idle; }', 'entry action e { action x; }', 'entry action e;'])('changes nothing: %s', async (e) => {
-    expect(await machine(e)).toMatchObject({ full: true, missed: ['b'] });
+  it.each(['entry act;', 'entry act { }', 'entry act { /* why */ }', 'entry act { doc /* why */ }', 'entry give { in v = 5; }', 'entry action e :> act;', 'entry action e : ActD;', 'entry action e ::> act;', 'entry nest;'])('n becomes 5: %s', async (e) => {
+    expect(await walked(e)).toEqual({ full: true, missed: ['c'], why: '' });
   });
+  it.each(['do act', 'do nest', 'do action e : ActD'])('n becomes 5, on a transition: %s', async (z) => {
+    expect(await walked('', '', MACHINE, z)).toEqual({ full: true, missed: ['c'], why: '' });
+  });
+  it.each(['entry idle;', 'entry idle { in v = 3; }', 'entry action e { perform idle; }', 'entry action e { action x; }', 'entry action e;', 'entry action e { if n == 1 { perform act; } }', 'entry action e { while n > 0 { assign n := 5; } }',
+    'entry give { in v = 4; }', 'entry action e { attribute n = 1; assign n := 5; }', 'entry action e { for n in 1..5 { } }', 'entry action e { send new S(); }'])('n does not become 5: %s', async (e) => {
+    expect(await walked(e)).toEqual({ full: true, missed: ['b'], why: '' });
+  });
+
   it.each([
-    'entry act { in v = 3; }', 'entry act { assign n := 4; }', 'entry act : ActD;', 'entry action e :> act;', 'entry action e ::> act;', 'entry action e { perform act; }',
-    'entry action e { action x :> act; }', 'entry action e { action x { assign n := 5; } }', 'entry action e { if n == 0 { assign n := 5; } }', 'entry action e { while n < 5 { assign n := n + 1; } }',
-    'entry action e { for i in 1..5 { assign n := i; } }', 'entry action e { action x : ActD; }', 'entry action e { perform action y : ActD; }', 'entry action e { assign n := 4; perform act; }',
-  ])('refused, with the action named: %s', async (e) => {
-    const r = await machine(e);
-    expect(r.full).toBe(false);
-    expect(r.missed).toEqual([]);
-    expect(r.why).toMatch(/P::M::(?:a::e|act|ActD)/);
+    ['two steps that touch one value, in no order', 'entry action e { assign n := 4; perform act; }', /no succession orders them/],
+    ['a parameter with no value', 'entry give;', /parameter `v`, which is given no value/],
+    ['a loop that does not end', 'entry action e { while n < 5 { assign n := n; } }', /still running after/],
+    ['an action that performs itself', 'entry action e { action x { perform x; assign n := 5; } }', /performs itself|steps of its own|not found|touch/],
+    ['steps of what it performs and steps of its own', 'entry act { assign n := 4; }', /nothing says in what order/],
+    ['a condition that is not one', 'entry action e { if n { assign n := 5; } }', /neither true nor false/],
+    ['a decision', 'entry action e { decide; if n == 0 then g; action g { assign n := 5; } }', /decision|condition/],
+    ['a send further in', 'entry action e { action x { send new S(); } }', /holds a send/],
+    ['an accept further in', 'entry action e { action x { accept S; } }', /accept/],
+    ['a step nothing leads to from the start', 'entry action e { first start; then action x; action y { assign n := 5; } }', /leads from its start/],
+  ])('refused, with the reason: %s', async (_name, e, why) => {
+    const r = await walked(e);
+    expect([r.full, r.missed]).toEqual([false, []]);
+    expect(r.why).toMatch(why);
+  });
+
+  it('a change further in is seen by a region beside it, in either order (§7.18.2)', async () => {
+    // Both regions take E. If r goes first n is 5 and s enters s2; if s goes first n is 0 and s enters s1. Neither order is given.
+    for (const w of ['do action { assign n := 5; }', 'do action { perform act; }', 'do action { if true { assign n := 5; } }', 'do act', 'do action e : ActD', 'do assign n := 5']) {
+      const { m } = await load(`item def E; state def M { ${MACHINE} entry; then p; state p parallel { state r { entry; then r0; state r0; state r1; transition tr first r0 accept E ${w} then r1; }
+        state s { entry; then s0; state s0; state s1; state s2; transition ts1 first s0 accept E if n == 0 then s1; transition ts2 first s0 accept E if n == 5 then s2; } } } state m : M;`);
+      const r = reachReport(m).machines[0]!;
+      expect([r.exhaustive, r.states.unreachable.map((s) => s.name)], w).toEqual([true, []]);
+    }
+  });
+
+  it('an assignment gives no starting value', async () => {
+    const { m, own } = await load(`action M { action a { assign n := n + 1; } attribute n : ${INT} = 0; } action N { assign k := 5; attribute k : ${INT} = 1; }`);
+    expect(runActionFlow(m, named(own, 'M').id).valueStore.get('n')).toBe(1);
+    expect(runActionFlow(m, named(own, 'N').id).valueStore.get('k')).toBe(5);
+  });
+
+  it("an action's own feature of a name is not the machine's", async () => {
+    // Values are kept by name: `act` of the package assigns P::n, and it was read as the machine's n.
+    const outer = `attribute n : ${INT} = 0; action act { assign n := 5; } part q { attribute n : ${INT} = 0; action act { assign n := 5; } }`;
+    const own = `attribute n : ${INT} = 0;`;
+    for (const [inside, z] of [['entry act;', ''], ['entry q::act;', ''], ['entry action e { perform act; }', ''], ['', 'do act']] as const) {
+      const r = await walked(inside, outer, own, z);
+      expect([r.full, r.missed], `${inside}${z}`).toEqual([false, []]);
+      expect(r.why).toMatch(/assigns `n`, which is `P::(?:q::)?n` there and `P::M::n` in the machine/);
+    }
+    // A feature of the action itself hides the machine's.
+    expect(await walked('entry act;', '', `${own} action act { attribute n : ${INT} = 1; assign n := 5; }`)).toEqual({ full: true, missed: ['b'], why: '' });
+    expect(await walked('entry act;', '', `${own} action act { out n : ${INT}; assign n := 5; }`)).toEqual({ full: true, missed: ['b'], why: '' });
+    // What it reads outside is read there: the machine's k is another.
+    expect((await walked('entry act;', `attribute k : ${INT} = 5;`, `${own} attribute k2 : ${INT} = 1; action act { assign n := k; }`))).toEqual({ full: true, missed: ['c'], why: '' });
   });
 });

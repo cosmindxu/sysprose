@@ -49,10 +49,12 @@ describe('2. a transition effect referring to an action (`do bump`)', () => {
     expect(w.exhaustive).toBe(true);
     expect(w.configStates.some((s: any) => s.includes(find(l.model, 'P::M::c').id))).toBe(false);
   });
-  it('an unresolvable or non-assignment action refuses', async () => {
+  it('an action that holds an empty one changes nothing; one that waits refuses', async () => {
     const l = await load(src.replace('assign n := n + 1;', 'action inner;'));
-    const id = find(l.model, 'P::M').id;
-    expect(exploreMachine(l.model, id).exhaustive).toBe(false);
+    const w = exploreMachine(l.model, find(l.model, 'P::M').id);
+    expect([w.exhaustive, w.configStates.some((s: any) => s.includes(find(l.model, 'P::M::c').id))]).toEqual([true, false]);
+    const waits = await load(src.replace('assign n := n + 1;', 'accept e;'));
+    expect(exploreMachine(waits.model, find(waits.model, 'P::M').id).exhaustive).toBe(false);
   });
 });
 
