@@ -142,7 +142,7 @@ describe('grammar sweep: every parsed property is read or said (2026-12-21)', ()
 describe('parsed-detail-unread: a clean parse that the mapping does not carry in full is said (by construction)', () => {
   it('names the dropped text; an empty body, a refused statement and its members are not reported', async () => {
     const r = await loadModelText(`package U { part a; part b; public allocate a to b; flow via a of U from a to b; succession first a then b { }
-      allocation def H { end src : U; } }`);
+      namespace H { part src : U; } }`);
     const un = r.report.diagnostics.filter((d) => d.code === 'mapper/parsed-detail-unread').map((d) => d.message);
     expect(un).toHaveLength(2);
     expect(un[0]).toContain('`public`');
@@ -1184,10 +1184,15 @@ describe('well-formedness rules against findings worked out from the declaration
 
   it('a notation this tool does not read is refused by its name and a reason, not by the token the parser met', async () => {
     const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; ${body} }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => [d.severity, d.found]);
-    expect(await said('action M { action a; first start; }')).toEqual([['error', 'first start;']]); // nothing follows it
+    expect(await said('action M { action a; first start; }')).toEqual([]); // orders nothing: legal, and said (kept-as-written)
     expect(await said('action M { action a; first start; then a; then merge x; then fork; }')).toEqual([]);
     expect(await said('connection def C { end #m x : B; end y : B; }')).toEqual([]); // read
-    expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([['error', '= all c']]);
+    expect(await said('requirement r { subject s : B [1..*] = all c; }')).toEqual([]); // kept, and said
+    const kept = async (body: string) => (await loadModelText(`package P { part def B; ${body} }`, { library: 'none' })).report.diagnostics.filter((d) => d.code === 'mapper/kept-as-written').map((d) => [d.severity, d.found]);
+    expect(await kept('action M { action a; first start; }')).toEqual([['info', 'first start;']]);
+    expect(await kept('requirement r { subject s : B [1..*] = all c; }')).toEqual([['info', '= all']]);
+    expect(await kept('allocation def L { end part a : B; end part b : B; }')).toEqual([['info', 'allocation def']]);
+    expect(await kept('part x; view v { expose x::**; } package Q { filter @m; private import P::*[@m]; }')).toEqual([['info', 'expose'], ['info', 'filter'], ['info', 'import filter']]);
     // Not in a comment, a note or a string, and not a succession that names both ends.
     expect(await said('// first start; then merge x;\n doc /* end #m x */ action M { action a; action b; first a then b; attribute s = "then fork"; }')).toEqual([]);
   });
@@ -1216,9 +1221,8 @@ describe('well-formedness rules against findings worked out from the declaration
 
   it('where the parser stops inside a notation it does not know, the notation is named; a text that is read never is', async () => {
     const said = async (body: string) => (await loadModelText(`package P { part def B; metadata def m; attribute def Sig; ${body} }`)).report.diagnostics.filter((d) => d.code === 'mapper/notation-not-read').map((d) => /\((?:SysML v2 )?(§[\d.]+)\)/.exec(d.message)?.[1]);
-    expect(await said('individual def x;')).toEqual(['§7.9.4']);
-    expect(await said('filter @m;')).toEqual(['§8.2.2.5']);
-    expect(await said('enum def E :> ScalarValues::Real { = 60.0; }')).toEqual(['§7.8.2']);
+    for (const read of ['individual def x;', 'filter @m;', 'enum def E :> ScalarValues::Real { = 60.0; }']) expect(await said(read), read).toEqual([]);
+    expect(await said('action M { action a; public then a; }')).toEqual(['§7.17.4']);
     expect(await said('action M { action a; action b; decide d; if true then a; else b; }')).toEqual([]); // read
     expect(await said('part p : B; state def S { state a; state b; transition T first a accept s : Sig do send s to p then b; }')).toEqual([]); // read
     // The forms the messages recommend are read, and name nothing.

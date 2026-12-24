@@ -73,6 +73,9 @@ export const IMPLICIT_BASE_TYPE: Readonly<Record<string, string>> = {
   InterfaceUsage: 'Interfaces::Interface',
   FlowDefinition: 'Flows::Flow',
   FlowUsage: 'Flows::Flow',
+  // A flow or message with its ends is a relationship here; the names of its features are still a flow's (`m.sourceEvent`).
+  MessageUsage: 'Flows::Message',
+  Flow: 'Flows::Flow',
 
   // Actions & States.
   ActionDefinition: 'Actions::Action',

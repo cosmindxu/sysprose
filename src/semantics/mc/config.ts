@@ -303,6 +303,12 @@ export function applyAssignment(
   return `${target} = ${formatValue(v)}`;
 }
 
+/** The path an assignment changes, where it is one (`assign counter.count := 0;`, SysML v2 §7.17.9): the store has names only. */
+export function assignedPath(el: ElementRecord): string | undefined {
+  if (el.eClass !== 'AssignmentActionUsage' || el.attrs.assignsPath !== true) return undefined;
+  return strAttr(el, 'referent') ?? el.declaredName;
+}
+
 /** Parse and apply a `name = expr` assignment string to the store. */
 export function inlineAssign(text: string, store: Map<string, unknown>, scope: Scope): boolean {
   const idx = text.indexOf('=');
@@ -1799,6 +1805,15 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
     if (effectful && inner.some((d) => d.eClass === 'Succession' || d.attrs.succession === 'then')) {
       return `the ${sub} action ${name(el)} orders its members with successions, and this reading applies them in declaration order (SysML v2 §7.17.2)`;
     }
+  }
+  const written = descendants.find((d) => d.attrs.effectAction === true && model.descendants(d.id).length > 0);
+  if (written !== undefined && written.ownerId !== null) {
+    return `the effect of ${name(model.get(written.ownerId)!)} is an action written out (\`do action { … }\`), and this reading performs an assignment or a send only, so what it changes is not known`;
+  }
+  // The assignments stand in the entry, do and exit actions, whose bodies the region's own list leaves out.
+  const path = descendants.flatMap((d) => (d.attrs.stateSubaction !== undefined ? [d, ...model.descendants(d.id)] : [d])).find((d) => assignedPath(d) !== undefined);
+  if (path !== undefined) {
+    return `\`assign ${assignedPath(path)} := …\` changes a feature of another element, and this reading keeps the values of the machine's own names, so a guard over it would read the value before`;
   }
   const change = changeTriggerUnread(model, machine, descendants);
   if (change !== undefined) return change;

@@ -89,7 +89,7 @@ describe('accept when (SysML v2 §7.17.8)', () => {
       expect(r.codes, acc).toContain('mapper/state-form-unread');
       expect(r.m.all().filter((e) => e.eClass === 'TransitionUsage' && e.attrs.isLibrary !== true), acc).toEqual([]);
     }
-    expect((await load('action def A { attribute hot : ScalarValues::Boolean; accept when hot; }')).codes).toEqual(['mapper/accept-trigger-kind-unread']);
+    expect((await load('action def A { attribute hot : ScalarValues::Boolean; accept when hot if hot; }')).codes).toContain('mapper/accept-trigger-kind-unread');
     const bare = await load(machine(`${STATES} transition first a accept when then b;`));
     expect(bare.m.all().find((e) => e.eClass === 'TransitionUsage' && e.attrs.isLibrary !== true)!.attrs).toMatchObject({ trigger: 'when' });
     // The words stay names.

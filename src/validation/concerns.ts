@@ -50,7 +50,7 @@ const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => 
 
 /** Codes of the load that say what this tool does not read, or how it reads it, of a text the language may well allow. */
 const TOOL_CODES: ReadonlySet<string> = new Set([
-  'mapper/notation-not-read', 'mapper/unsupported-keyword', 'mapper/extended-definition', 'mapper/usage-path-spelling',
+  'mapper/notation-not-read', 'mapper/unsupported-keyword', 'mapper/kept-as-written', 'mapper/usage-path-spelling',
   'mapper/then-source', 'mapper/comment-not-kept', 'mapper/end-detail-unread', 'mapper/parsed-detail-unread',
   'mapper/carrier-about-unread', 'mapper/accept-delay-unread', 'mapper/accept-trigger-kind-unread',
   'mapper/negated-assert-unread', 'mapper/state-form-unread',

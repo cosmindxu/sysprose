@@ -28,7 +28,7 @@ describe('what a finding is about', () => {
   });
 
   it('a legal notation this tool does not read is about the tool, with what the parser says after it', async () => {
-    const found = await of('package G { individual def X; }');
+    const found = await of('package G { namespace X { part p; } action M { action a; public then a; } }');
     expect(found.length).toBeGreaterThan(1);
     expect(new Set(found.map((f) => f.split(' ')[0]))).toEqual(new Set(['tool']));
     expect(await of('package G { part def A; part a : A [n]; attribute n : ScalarValues::Integer = 2; }')).toEqual(['tool validation/malformed-multiplicity']);

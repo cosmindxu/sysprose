@@ -2100,7 +2100,7 @@ nothing about the fault). No code was changed in that branch; each is open.
 Refused shapes the matrix records (not silent): `accept at` and `accept when` in an action
 (`mapper/accept-trigger-kind-unread`), either through a port, `accept when` with a guard (`mapper/state-form-unread`: the
 refused transition is not mapped, and a machine holding one refused step is refused whole),
-`allocation def` and the `allocation` usage keyword (`mapper/unsupported-keyword`), a variation point whose
+a variation point whose
 effective multiplicity admits none or several — its own written one, else the intersection of the declared
 ranges it subsets or redefines, where `none`, `[1]`, `[1..1]` and `[0..1]` are read
 (`verification/variability-owner-not-read`), a selection constraint written outside the superset owner's body
@@ -2360,10 +2360,16 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Equivalent forms of one model are given one answer** (`scripts/equivalent-forms.ts`, held by
       `test/unit/equivalent-forms.test.ts`): random machines, families, interfaces and values, each written in six to nine
       ways and saved. For the last three the answer is worked out apart as well. None disagreed.
-- [ ] **178 of the OMG's 252 example models load without an error** (`scripts/omg-examples.ts`, release 15e8a465, 2026-12-23).
-      Every other statement the parser stops at is refused by name with a reason, the ones behind a first error too: 176
-      refusals, none without (`scripts/omg-refusals.ts`). In the four areas those are `do send s to p`, `all x`,
-      `succession flow f : F;` with no ends, a visibility on a succession, and `accept x after …` with a payload.
+- [x] **All 252 of the OMG's example models load without an error, and are saved without loss** (`scripts/omg-examples.ts`,
+      release 15e8a465; 178 on 2026-12-23, 252 on 2026-12-24). `test/unit/text.notation-read.test.ts` holds each form.
+- [ ] **84 of the 252 carry a warning** (134 had none at first, 168 now). Some are right: the collection has models that are odd
+      on purpose. Not yet looked into one by one: `redefinition-not-inherited` (19 files), `parsed-detail-unread` (13),
+      `unknown-unit` (12), `unresolved-specialization` (11), `inherited-name-conflict` (10), `connection-compatibility` (7).
+- [ ] **1 of the 153 requirements and constraints in them is decided.** 87 are text with no clause and at least 14 compare values
+      the model leaves open, so neither can be. The rest name what is not read: a value two features could give, `sum(…)`, a
+      constraint typed by a definition whose parameters are bound where it is used.
+- [x] **An `if` or a loop inside a branch or a loop was not run**, in a run said to be complete. Every statement of a body is run
+      in the order written, and one that is not performed there ends the run with its reason.
 - [x] **`first start then off;` in a state** opens the machine there, and a start written in a nested state is that state's own:
       it was taken for the machine's, which then opened at the first state declared.
 - [x] **A bare `then x;` in an action** leads from the nearest action written before it (§7.17.4), since
@@ -2416,8 +2422,7 @@ Wrong or misleading today, most important first:
       a clause. The run is exit 2 and the package is listed as left out; the sentence is wrong.
 - [ ] **A constraint that could not be evaluated is about the `tool` after Validate and the `design` after Check** in the
       Problems tab: Check gives satisfied and unevaluated rows one rule id, so the class cannot tell them apart.
-- [ ] **`assert satisfy r by p;`** is saved as two statements, `assert constraint;` and `satisfy r by p;`. The save check says so;
-      the load does not.
+- [x] **`assert satisfy r by p;`** was saved as two statements, `assert constraint;` and `satisfy r by p;`. It is one, kept.
 
 Small additions that rest on what exists:
 

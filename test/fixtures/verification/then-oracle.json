@@ -82,7 +82,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0; fork a1; first start then a2; attribute k3 : ScalarValues::Real; decide a2 { doc /* n */ } fork a3; first start; merge; then fork; if not c then a0; first start; merge; then decide; then a3; } }",
-"none": true,
+"none": false,
 "edges": [
 "#4>#5",
 "#5>a0[not c]",
@@ -139,7 +139,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first start; decide a0; then decide a1; then fork; if not c then a3; then join a2; then join a3; then decide; fork; decide; } }",
-"none": true,
+"none": false,
 "edges": [
 "#2>a2",
 "#2>a3[not c]",
@@ -159,7 +159,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; merge a0; if not c then a4; then merge a1; first a0 then a2; if c then a3; first a0; action a2 { doc /* n */ } merge a3; if not c then a2; if c then done; first a3 then a1; then join a4; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a0>a2",
@@ -217,7 +217,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0 { doc /* n */ } first a0; action a1; then a4; decide a2; then fork a3 { doc /* n */ } first a1 then done; attribute k7 : ScalarValues::Real; first a1; first a1 then a3; then a3; then a0; merge a4; } }",
-"none": true,
+"none": false,
 "edges": [
 "a1>a0",
 "a1>a3",
@@ -229,7 +229,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; join a0; first a3; first a0; merge a1; doc /* text */ if not c then a1; then a2; then action a2; decide a3; then a0; } }",
-"none": true,
+"none": false,
 "edges": [
 "a1>a1[not c]",
 "a1>a2",
@@ -296,7 +296,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0 { doc /* n */ } join a1; merge a2 { doc /* n */ } fork a3; if c then a5; first a2; action a4; then action a5 { doc /* n */ } then decide; fork; fork; } }",
-"none": true,
+"none": false,
 "edges": [
 "a3>a5[c]",
 "a4>a5",
@@ -361,7 +361,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; action a0 { doc /* n */ } action a1; then done; if c then a1; first a2; first a0; merge; fork; then merge a2 { doc /* n */ } merge; } }",
-"none": true,
+"none": false,
 "edges": [
 "#3>a2",
 "a1>a1[c]",
@@ -509,7 +509,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a2; merge a0 { doc /* n */ } first a0; then done; action a1; if c then a0; fork a2; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>done",
 "a1>a0[c]"
@@ -517,7 +517,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a4 then a0; merge a0; then a0; first a4; then a0; then action a1; then join a2; then decide; first a4; first a3; then a4; then decide; then merge; merge a3; if c then a2; merge a4; join a5; then merge; decide; } }",
-"none": true,
+"none": false,
 "edges": [
 "#4>#5",
 "a0>a0",
@@ -634,7 +634,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a5; first a3 then a4; first a1; then action a0 { doc /* n */ } action a1; action a2; action a3; then fork a4 { doc /* n */ } first a5; join a5; } }",
-"none": true,
+"none": false,
 "edges": [
 "a1>a0",
 "a3>a4",
@@ -718,7 +718,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0; then action a1 { doc /* n */ } if not c then done; join a2 { doc /* n */ } then decide a3; first a1; merge a4; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a1>done[not c]",
@@ -901,7 +901,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; merge a0; first a3 then a2; first a4 then a2; then a4; first start then a5; then a1; then a1; then decide; if not c then a4; merge a1 { doc /* n */ } attribute k10 : ScalarValues::Real; first a4; then join a2 { doc /* n */ } then a5; then fork; fork a3; then done; first a2; action a4; then a1; then join a5; merge; } }",
-"none": true,
+"none": false,
 "edges": [
 "#1>a4[not c]",
 "a0>#1",
@@ -967,7 +967,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0 { doc /* n */ } then action a1; first a0; first a3 then a1; fork a2; then action a3; if c then a1; action a4; then decide; if not c then done; } }",
-"none": true,
+"none": false,
 "edges": [
 "#5>done[not c]",
 "a0>a1",
@@ -979,7 +979,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a1; doc /* text */ first a1 then a2; if c then a2; then decide; attribute k5 : ScalarValues::Real; decide a0; first a2 then a1; then action a1 { doc /* n */ } fork a2; first a1; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a1>#0",
@@ -1023,7 +1023,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a1; then join a0 { doc /* n */ } if not c then a1; decide a1 { doc /* n */ } first start; fork a2; then decide; then a0; } }",
-"none": true,
+"none": false,
 "edges": [
 "#3>a0",
 "a0>a1[not c]",
@@ -1148,7 +1148,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0; then join a1; fork a2 { doc /* n */ } first a1; attribute k4 : ScalarValues::Real; if not c then a1; decide; then merge a3 { doc /* n */ } attribute k8 : ScalarValues::Real; first a4; action a4 { doc /* n */ } } }",
-"none": true,
+"none": false,
 "edges": [
 "#3>a3",
 "a0>a1",
@@ -1180,7 +1180,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0; first a1 then a1; then decide a1; first a2; action a2; fork; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a1>a1"
@@ -1200,7 +1200,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0; first a2 then a1; then fork; merge a1; first a2 then a0; then merge; then a1; first start then a0; first a4 then a2; if not c then a5; first a4 then done; first a4; action a2; merge; first a4; if not c then a1; first a0 then a1; first a0 then done; first a5 then a4; action a3; decide a4; then merge a5; merge; } }",
-"none": true,
+"none": false,
 "edges": [
 "#3>a1",
 "#3>a5[not c]",
@@ -1229,7 +1229,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; action a0 { doc /* n */ } first a5 then a1; if not c then a5; first a5; if c then a0; doc /* text */ join a1; fork a2 { doc /* n */ } then action a3; first start; merge a4; fork; fork; first start then a5; then a2; if c then a5; first start; then decide a5 { doc /* n */ } } }",
-"none": true,
+"none": false,
 "edges": [
 "#6>a2",
 "#6>a5[c]",
@@ -1275,7 +1275,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first start then a0; action a0 { doc /* n */ } first a1; first a0; merge a1 { doc /* n */ } first start; if not c then done; merge a2; } }",
-"none": true,
+"none": false,
 "edges": [
 "start>a0",
 "start>done[not c]"
@@ -1328,7 +1328,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0 { doc /* n */ } if c then a0; then a2; then decide a1 { doc /* n */ } then a2; first a5; first a0 then a5; first a2; then decide; first a2 then a5; first a5; then fork a2; first a4 then a0; fork a3; if c then a3; then fork a4 { doc /* n */ } action a5; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a0[c]",
 "a0>a1",
@@ -1479,7 +1479,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a3 then a1; decide a0 { doc /* n */ } then a0; first a1 then a1; then fork a1 { doc /* n */ } first a0; action a2; if not c then a0; first a0; then merge a3 { doc /* n */ } if c then a3; then a3; doc /* text */ first a4; if c then done; doc /* text */ then a4; fork; then decide a4 { doc /* n */ } then a3; } }",
-"none": true,
+"none": false,
 "edges": [
 "#4>a4",
 "a0>a0",
@@ -1529,7 +1529,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; action a0; if c then a3; then a1; first a3; decide a1; action a2 { doc /* n */ } then fork a3; join a4 { doc /* n */ } if not c then a4; then action a5; then a4; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a0>a3[c]",
@@ -1541,7 +1541,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0; first a3; fork; decide a1; doc /* text */ first start then a2; then action a2; merge; first a0 then a3; decide a3 { doc /* n */ } then action a4; doc /* text */ first a5; if not c then a3; decide a5; decide; then merge; then a5; } }",
-"none": true,
+"none": false,
 "edges": [
 "#8>#9",
 "#9>a5",
@@ -1554,7 +1554,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a2; then decide a0 { doc /* n */ } then a3; first a1 then a2; first a1; then merge a1; fork a2 { doc /* n */ } join a3 { doc /* n */ } first start; fork; then fork; } }",
-"none": true,
+"none": false,
 "edges": [
 "#4>#5",
 "a0>a3",
@@ -1578,7 +1578,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; action a0; fork a1; then fork; then merge; join a2; decide; then a2; then a0; then decide; first a0; then decide; then decide; first a0; } }",
-"none": true,
+"none": false,
 "edges": [
 "#2>#3",
 "#5>#6",
@@ -1623,7 +1623,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a2; then a1; action a0; attribute k3 : ScalarValues::Real; first a4 then a3; merge a1; then a1; action a2 { doc /* n */ } then fork a3; first a4; first a0; fork a4 { doc /* n */ } } }",
-"none": true,
+"none": false,
 "edges": [
 "a1>a1",
 "a2>a1",
@@ -1708,7 +1708,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; fork a0 { doc /* n */ } first a0; then decide a1 { doc /* n */ } first a3 then a3; merge a2 { doc /* n */ } then a1; first a1 then a2; action a3; then done; attribute k9 : ScalarValues::Real; then decide; first a0 then a1; first a2; decide; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a1",
 "a0>a1",
@@ -1731,7 +1731,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide; then decide a0; action a1 { doc /* n */ } first a0 then done; first a1; fork; then a2; join a2 { doc /* n */ } then decide; } }",
-"none": true,
+"none": false,
 "edges": [
 "#0>a0",
 "#3>a2",
@@ -1741,7 +1741,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a0; decide; then fork a0 { doc /* n */ } attribute k3 : ScalarValues::Real; then a3; then a4; decide a1; first a2 then a2; decide a2; then join a3 { doc /* n */ } then action a4; } }",
-"none": true,
+"none": false,
 "edges": [
 "#0>a0",
 "a0>a3",
@@ -1753,7 +1753,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first a0; then join a0; then a1; merge a1; then done; then done; first start then done; first a1 then a2; then action a2; decide a3; first start; } }",
-"none": true,
+"none": false,
 "edges": [
 "a0>a0",
 "a0>a1",
@@ -1766,7 +1766,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; first start then a0; action a0; action a1 { doc /* n */ } decide a2; then merge; if not c then a0; then a0; then fork; first a0; } }",
-"none": true,
+"none": false,
 "edges": [
 "#3>#4",
 "#3>a0",
@@ -1796,7 +1796,7 @@
 },
 {
 "text": "package G { action def M { attribute c : ScalarValues::Boolean; decide a0; decide a1; decide a2 { doc /* n */ } then done; fork a3; first a2; } }",
-"none": true,
+"none": false,
 "edges": [
 "a2>done"
 ]

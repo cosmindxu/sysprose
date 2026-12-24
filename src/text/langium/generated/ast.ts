@@ -9,7 +9,7 @@ import * as langium from 'langium';
 export const SysMLTerminals = {
     ID: /[_a-zA-Z][\w]*/,
     UNRESTRICTED_NAME: /'(\\.|[^'\\])*'/,
-    NUMBER: /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/,
+    NUMBER: /([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?/,
     STRING: /"(\\.|[^"\\])*"/,
     ML_NOTE: /\/\/\*[\s\S]*?\*\//,
     ML_COMMENT: /\/\*[\s\S]*?\*\//,
@@ -121,6 +121,7 @@ export type SysMLKeywordNames =
     | "event"
     | "exhibit"
     | "exit"
+    | "expose"
     | "expr"
     | "false"
     | "feature"
@@ -265,7 +266,7 @@ export function isDirection(item: unknown): item is Direction {
     return item === 'in' || item === 'out' || item === 'inout';
 }
 
-export type Expression = BinaryExpr | BodyExpr | BoolLiteral | BracketExpr | CollectExpr | ConditionalExpr | ConstructorExpr | FeatureChainExpr | IndexExpr | InvocationExpr | MetadataAccessExpr | NavExpr | NullLiteral | NumberLiteral | RefExpr | SelectExpr | SequenceExpr | StringLiteral | UnaryExpr;
+export type Expression = BinaryExpr | BodyExpr | BoolLiteral | BracketExpr | CollectExpr | ConditionalExpr | ConstructorExpr | ExtentExpr | FeatureChainExpr | IndexExpr | InvocationExpr | MetadataAccessExpr | NavExpr | NullLiteral | NumberLiteral | RefExpr | SelectExpr | SelfClassifyExpr | SequenceExpr | StringLiteral | UnaryExpr;
 
 export const Expression = 'Expression';
 
@@ -297,7 +298,7 @@ export function isKeywordName(item: unknown): item is KeywordName {
     return item === 'type' || item === 'classifier' || item === 'behavior' || item === 'interaction' || item === 'function' || item === 'predicate' || item === 'metaclass' || item === 'feature' || item === 'step' || item === 'multiplicity' || item === 'connector' || item === 'association' || item === 'member' || item === 'part' || item === 'item' || item === 'port' || item === 'flow' || item === 'action' || item === 'state' || item === 'metadata' || item === 'occurrence' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'done' || item === 'parallel' || item === 'when' || item === 'at';
 }
 
-export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | ElseThen | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
+export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | ElseThen | Filter | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
 
 export const Member = 'Member';
 
@@ -423,9 +424,13 @@ export interface Allocate extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Allocate';
     body?: Body;
+    moreEnds: Array<NaryEnd>;
     name?: PlainRefName;
-    source: QualifiedName;
-    target: QualifiedName;
+    source?: QualifiedName;
+    specializations: Array<Specialization>;
+    srcEnd?: Name;
+    target?: QualifiedName;
+    tgtEnd?: Name;
     visibility?: Visibility;
 }
 
@@ -474,7 +479,9 @@ export interface BehaviorStmt extends langium.AstNode {
     chain: Array<RefName>;
     change?: Expression;
     delay?: Expression;
+    delayWord?: string;
     effect?: QualifiedName;
+    effectBody?: Body;
     effectType?: QualifiedName;
     exhibitState: boolean;
     guard?: Expression;
@@ -485,7 +492,10 @@ export interface BehaviorStmt extends langium.AstNode {
     isInstant: boolean;
     isParallel: boolean;
     isSend: boolean;
+    isVariant: boolean;
+    isVariation: boolean;
     kind: 'accept' | 'assign' | 'exhibit' | 'include' | 'perform' | 'send' | 'terminate';
+    modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: Name;
     sendName?: QualifiedName;
@@ -509,7 +519,7 @@ export function isBehaviorStmt(item: unknown): item is BehaviorStmt {
 }
 
 export interface BinaryExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'BinaryExpr';
     left: Expression;
     op: '!=' | '!==' | '%' | '&&' | '&' | '*' | '**' | '+' | '-' | '..' | '/' | '<' | '<=' | '==' | '===' | '>' | '>=' | '??' | '@' | '@@' | '^' | 'and' | 'as' | 'hastype' | 'implies' | 'istype' | 'meta' | 'or' | 'xor' | '|' | '||';
@@ -545,7 +555,7 @@ export function isBind(item: unknown): item is Bind {
 }
 
 export interface Body extends langium.AstNode {
-    readonly $container: Alias | Allocate | Annotation | BehaviorStmt | Bind | BodyExpr | CollectExpr | Connect | ControlNode | Definition | Dependency | FirstThen | IfStmt | LoopStmt | NavExpr | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | SelectExpr | StateBehavior | Succession | Transition;
+    readonly $container: Alias | Allocate | Annotation | BehaviorStmt | Bind | BodyExpr | CollectExpr | Connect | ControlNode | Definition | Dependency | EffectClause | FirstThen | IfStmt | Import | LoopStmt | NavExpr | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | SelectExpr | StateBehavior | Succession | Transition;
     readonly $type: 'Body';
     expr?: Expression;
     members: Array<Member>;
@@ -558,7 +568,7 @@ export function isBody(item: unknown): item is Body {
 }
 
 export interface BodyExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'BodyExpr';
     body: Body;
 }
@@ -570,7 +580,7 @@ export function isBodyExpr(item: unknown): item is BodyExpr {
 }
 
 export interface BoolLiteral extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'BoolLiteral';
     value: 'false' | 'true';
 }
@@ -582,7 +592,7 @@ export function isBoolLiteral(item: unknown): item is BoolLiteral {
 }
 
 export interface BracketExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'BracketExpr';
     arg: Expression;
     base: Expression | NumberLiteral | RefExpr;
@@ -595,7 +605,7 @@ export function isBracketExpr(item: unknown): item is BracketExpr {
 }
 
 export interface CollectExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'CollectExpr';
     base: Expression;
     body: Body;
@@ -623,7 +633,7 @@ export function isComment(item: unknown): item is Comment {
 }
 
 export interface ConditionalExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'ConditionalExpr';
     cond: Expression;
     elseExpr: Expression;
@@ -653,7 +663,7 @@ export function isConnect(item: unknown): item is Connect {
 }
 
 export interface ConstructorExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'ConstructorExpr';
     args: Array<Argument>;
     type: QualifiedName;
@@ -713,7 +723,9 @@ export interface Definition extends langium.AstNode {
     ofMult: Array<Multiplicity>;
     ofName?: Name;
     ofPayload?: QualifiedName;
-    prefixes: Array<'variant' | Direction | Prefix>;
+    ofValue?: Expression;
+    ofValueOp?: ValueOp;
+    prefixes: Array<'event' | 'individual' | 'variant' | Direction | Prefix>;
     prefixMeta: Array<PrefixMetadata>;
     preMult: Array<Multiplicity>;
     sendMult: Array<Multiplicity>;
@@ -724,7 +736,7 @@ export interface Definition extends langium.AstNode {
     toMult: Array<Multiplicity>;
     toSpecs: Array<Specialization>;
     value?: Expression;
-    valueOp?: ValueOp;
+    valueOp?: '=' | ValueOp;
     via?: QualifiedName;
     visibility?: Visibility;
 }
@@ -786,6 +798,7 @@ export interface EffectClause extends langium.AstNode {
     assignTarget?: QualifiedName;
     assignValue?: Expression;
     effect?: QualifiedName;
+    effectBody?: Body;
     effectType?: QualifiedName;
     isEffectAction: boolean;
     isSend: boolean;
@@ -813,8 +826,20 @@ export function isElseThen(item: unknown): item is ElseThen {
     return reflection.isInstance(item, ElseThen);
 }
 
+export interface ExtentExpr extends langium.AstNode {
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
+    readonly $type: 'ExtentExpr';
+    type: QualifiedName;
+}
+
+export const ExtentExpr = 'ExtentExpr';
+
+export function isExtentExpr(item: unknown): item is ExtentExpr {
+    return reflection.isInstance(item, ExtentExpr);
+}
+
 export interface FeatureChainExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'FeatureChainExpr';
     base: Expression;
     member: QualifiedName;
@@ -826,12 +851,27 @@ export function isFeatureChainExpr(item: unknown): item is FeatureChainExpr {
     return reflection.isInstance(item, FeatureChainExpr);
 }
 
+export interface Filter extends langium.AstNode {
+    readonly $container: Body | Namespace | RequirementClause;
+    readonly $type: 'Filter';
+    condition: Expression;
+    visibility?: Visibility;
+}
+
+export const Filter = 'Filter';
+
+export function isFilter(item: unknown): item is Filter {
+    return reflection.isInstance(item, Filter);
+}
+
 export interface FirstThen extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'FirstThen';
     body?: Body;
+    guard?: Expression;
     source?: InitialRef | QualifiedName;
     target: QualifiedName;
+    visibility?: Visibility;
 }
 
 export const FirstThen = 'FirstThen';
@@ -854,11 +894,12 @@ export function isGuardClause(item: unknown): item is GuardClause {
 }
 
 export interface IfStmt extends langium.AstNode {
-    readonly $container: Body | Namespace | RequirementClause;
+    readonly $container: Body | IfStmt | Namespace | RequirementClause;
     readonly $type: 'IfStmt';
     body?: Body;
     cond: Expression;
     elseBody?: Body;
+    elseIf?: IfStmt;
     elseTarget?: QualifiedName;
     succession?: 'first' | 'then';
     target?: QualifiedName;
@@ -874,8 +915,11 @@ export function isIfStmt(item: unknown): item is IfStmt {
 export interface Import extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Import';
+    body?: Body;
     filters: Array<Expression>;
     importedName: ImportName;
+    isAll: boolean;
+    isExpose: boolean;
     visibility?: Visibility;
 }
 
@@ -886,7 +930,7 @@ export function isImport(item: unknown): item is Import {
 }
 
 export interface IndexExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'IndexExpr';
     base: Expression;
     index?: Expression;
@@ -899,7 +943,7 @@ export function isIndexExpr(item: unknown): item is IndexExpr {
 }
 
 export interface InvocationExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'InvocationExpr';
     args: Array<Argument>;
     callee: Expression;
@@ -930,7 +974,7 @@ export function isLoopStmt(item: unknown): item is LoopStmt {
 }
 
 export interface MetadataAccessExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'MetadataAccessExpr';
     ref: QualifiedName;
 }
@@ -966,7 +1010,7 @@ export function isNamespace(item: unknown): item is Namespace {
 }
 
 export interface NaryEnd extends langium.AstNode {
-    readonly $container: Definition;
+    readonly $container: Allocate | Definition;
     readonly $type: 'NaryEnd';
     endName?: Name;
     mult: Array<Multiplicity>;
@@ -980,7 +1024,7 @@ export function isNaryEnd(item: unknown): item is NaryEnd {
 }
 
 export interface NavExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'NavExpr';
     args: Array<Argument>;
     base: Expression;
@@ -996,7 +1040,7 @@ export function isNavExpr(item: unknown): item is NavExpr {
 }
 
 export interface NullLiteral extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'NullLiteral';
 }
 
@@ -1007,7 +1051,7 @@ export function isNullLiteral(item: unknown): item is NullLiteral {
 }
 
 export interface NumberLiteral extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'NumberLiteral';
     value: number;
 }
@@ -1019,7 +1063,7 @@ export function isNumberLiteral(item: unknown): item is NumberLiteral {
 }
 
 export interface PrefixMetadata extends langium.AstNode {
-    readonly $container: Definition | Dependency;
+    readonly $container: Definition | Dependency | RequirementClause;
     readonly $type: 'PrefixMetadata';
     type: DeriveRef | QualifiedName;
 }
@@ -1031,7 +1075,7 @@ export function isPrefixMetadata(item: unknown): item is PrefixMetadata {
 }
 
 export interface RefExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'RefExpr';
     ref: DelayName | InitialRef | QualifiedName;
 }
@@ -1077,6 +1121,7 @@ export interface RequirementClause extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'RequirementClause';
     body?: Body;
+    chain: Array<RefName>;
     declares?: 'constraint' | 'requirement';
     expr?: Expression;
     kind: 'actor' | 'assert' | 'assume' | 'frame' | 'objective' | 'require' | 'stakeholder' | 'subject' | 'verify';
@@ -1084,6 +1129,7 @@ export interface RequirementClause extends langium.AstNode {
     multiplicity: Array<Multiplicity>;
     name?: Name;
     negated: boolean;
+    prefixMeta: Array<PrefixMetadata>;
     specializations: Array<Specialization>;
     value?: Expression;
     valueOp?: ValueOp;
@@ -1117,8 +1163,12 @@ export interface Satisfy extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Satisfy';
     body?: Body;
-    requirement: QualifiedName;
+    declName?: Name;
+    isAsserted: boolean;
+    negated: boolean;
+    requirement?: QualifiedName;
     satisfier?: QualifiedName;
+    specializations: Array<Specialization>;
     visibility?: Visibility;
 }
 
@@ -1129,7 +1179,7 @@ export function isSatisfy(item: unknown): item is Satisfy {
 }
 
 export interface SelectExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'SelectExpr';
     base: Expression;
     body: Body;
@@ -1141,8 +1191,21 @@ export function isSelectExpr(item: unknown): item is SelectExpr {
     return reflection.isInstance(item, SelectExpr);
 }
 
+export interface SelfClassifyExpr extends langium.AstNode {
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
+    readonly $type: 'SelfClassifyExpr';
+    op: '@' | 'as' | 'hastype' | 'istype';
+    type: QualifiedName;
+}
+
+export const SelfClassifyExpr = 'SelfClassifyExpr';
+
+export function isSelfClassifyExpr(item: unknown): item is SelfClassifyExpr {
+    return reflection.isInstance(item, SelfClassifyExpr);
+}
+
 export interface SequenceExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'SequenceExpr';
     items: Array<Expression>;
 }
@@ -1154,7 +1217,7 @@ export function isSequenceExpr(item: unknown): item is SequenceExpr {
 }
 
 export interface Specialization extends langium.AstNode {
-    readonly $container: BehaviorStmt | Bind | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | StateBehavior | Succession | Transition;
+    readonly $container: Allocate | BehaviorStmt | Bind | ControlNode | Definition | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | Transition;
     readonly $type: 'Specialization';
     conjugated: boolean;
     op: SpecOp;
@@ -1189,7 +1252,7 @@ export function isStateBehavior(item: unknown): item is StateBehavior {
 }
 
 export interface StringLiteral extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'StringLiteral';
     value: string;
 }
@@ -1204,6 +1267,7 @@ export interface Succession extends langium.AstNode {
     readonly $container: Body | Namespace | RequirementClause;
     readonly $type: 'Succession';
     body?: Body;
+    guard?: Expression;
     isSufficient: boolean;
     name?: Name;
     source: QualifiedName;
@@ -1227,6 +1291,7 @@ export interface TextualRep extends langium.AstNode {
     readonly $type: 'TextualRep';
     body: string;
     language?: string;
+    locale?: string;
     name?: Name;
 }
 
@@ -1269,7 +1334,7 @@ export function isTransition(item: unknown): item is Transition {
 }
 
 export interface UnaryExpr extends langium.AstNode {
-    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | UnaryExpr;
+    readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'UnaryExpr';
     op: '+' | '-' | 'not' | '~';
     operand: Expression;
@@ -1321,7 +1386,9 @@ export type SysMLAstType = {
     EffectClause: EffectClause
     ElseThen: ElseThen
     Expression: Expression
+    ExtentExpr: ExtentExpr
     FeatureChainExpr: FeatureChainExpr
+    Filter: Filter
     FirstThen: FirstThen
     GuardClause: GuardClause
     IfStmt: IfStmt
@@ -1345,6 +1412,7 @@ export type SysMLAstType = {
     ReturnStmt: ReturnStmt
     Satisfy: Satisfy
     SelectExpr: SelectExpr
+    SelfClassifyExpr: SelfClassifyExpr
     SequenceExpr: SequenceExpr
     Specialization: Specialization
     StateBehavior: StateBehavior
@@ -1361,7 +1429,7 @@ export type SysMLAstType = {
 export class SysMLAstReflection extends langium.AbstractAstReflection {
 
     getAllTypes(): string[] {
-        return [AcceptClause, Alias, Allocate, Annotation, Argument, BehaviorStmt, BinaryExpr, Bind, Body, BodyExpr, BoolLiteral, BracketExpr, CollectExpr, Comment, ConditionalExpr, Connect, ConstructorExpr, ControlNode, Definition, Dependency, Derive, Doc, EffectClause, ElseThen, Expression, FeatureChainExpr, FirstThen, GuardClause, IfStmt, Import, IndexExpr, InvocationExpr, LoopStmt, Member, MetadataAccessExpr, Multiplicity, Namespace, NaryEnd, NavExpr, NullLiteral, NumberLiteral, PrefixMetadata, RefExpr, Refine, RelationshipStmt, RequirementClause, ReturnStmt, Satisfy, SelectExpr, SequenceExpr, Specialization, StateBehavior, StringLiteral, Succession, TextualRep, Trace, Transition, TransitionClause, UnaryExpr, Verify];
+        return [AcceptClause, Alias, Allocate, Annotation, Argument, BehaviorStmt, BinaryExpr, Bind, Body, BodyExpr, BoolLiteral, BracketExpr, CollectExpr, Comment, ConditionalExpr, Connect, ConstructorExpr, ControlNode, Definition, Dependency, Derive, Doc, EffectClause, ElseThen, Expression, ExtentExpr, FeatureChainExpr, Filter, FirstThen, GuardClause, IfStmt, Import, IndexExpr, InvocationExpr, LoopStmt, Member, MetadataAccessExpr, Multiplicity, Namespace, NaryEnd, NavExpr, NullLiteral, NumberLiteral, PrefixMetadata, RefExpr, Refine, RelationshipStmt, RequirementClause, ReturnStmt, Satisfy, SelectExpr, SelfClassifyExpr, SequenceExpr, Specialization, StateBehavior, StringLiteral, Succession, TextualRep, Trace, Transition, TransitionClause, UnaryExpr, Verify];
     }
 
     protected override computeIsSubtype(subtype: string, supertype: string): boolean {
@@ -1384,6 +1452,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
             case Derive:
             case Doc:
             case ElseThen:
+            case Filter:
             case FirstThen:
             case IfStmt:
             case Import:
@@ -1408,6 +1477,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
             case CollectExpr:
             case ConditionalExpr:
             case ConstructorExpr:
+            case ExtentExpr:
             case FeatureChainExpr:
             case IndexExpr:
             case InvocationExpr:
@@ -1417,6 +1487,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
             case NumberLiteral:
             case RefExpr:
             case SelectExpr:
+            case SelfClassifyExpr:
             case SequenceExpr:
             case StringLiteral:
             case UnaryExpr: {
@@ -1470,9 +1541,13 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     name: Allocate,
                     properties: [
                         { name: 'body' },
+                        { name: 'moreEnds', defaultValue: [] },
                         { name: 'name' },
                         { name: 'source' },
+                        { name: 'specializations', defaultValue: [] },
+                        { name: 'srcEnd' },
                         { name: 'target' },
+                        { name: 'tgtEnd' },
                         { name: 'visibility' }
                     ]
                 };
@@ -1509,7 +1584,9 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'chain', defaultValue: [] },
                         { name: 'change' },
                         { name: 'delay' },
+                        { name: 'delayWord' },
                         { name: 'effect' },
+                        { name: 'effectBody' },
                         { name: 'effectType' },
                         { name: 'exhibitState', defaultValue: false },
                         { name: 'guard' },
@@ -1520,7 +1597,10 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'isInstant', defaultValue: false },
                         { name: 'isParallel', defaultValue: false },
                         { name: 'isSend', defaultValue: false },
+                        { name: 'isVariant', defaultValue: false },
+                        { name: 'isVariation', defaultValue: false },
                         { name: 'kind' },
+                        { name: 'modifiers', defaultValue: [] },
                         { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
                         { name: 'sendName' },
@@ -1696,6 +1776,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'ofMult', defaultValue: [] },
                         { name: 'ofName' },
                         { name: 'ofPayload' },
+                        { name: 'ofValue' },
+                        { name: 'ofValueOp' },
                         { name: 'prefixes', defaultValue: [] },
                         { name: 'prefixMeta', defaultValue: [] },
                         { name: 'preMult', defaultValue: [] },
@@ -1753,6 +1835,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'assignTarget' },
                         { name: 'assignValue' },
                         { name: 'effect' },
+                        { name: 'effectBody' },
                         { name: 'effectType' },
                         { name: 'isEffectAction', defaultValue: false },
                         { name: 'isSend', defaultValue: false },
@@ -1771,6 +1854,14 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     ]
                 };
             }
+            case ExtentExpr: {
+                return {
+                    name: ExtentExpr,
+                    properties: [
+                        { name: 'type' }
+                    ]
+                };
+            }
             case FeatureChainExpr: {
                 return {
                     name: FeatureChainExpr,
@@ -1780,13 +1871,24 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     ]
                 };
             }
+            case Filter: {
+                return {
+                    name: Filter,
+                    properties: [
+                        { name: 'condition' },
+                        { name: 'visibility' }
+                    ]
+                };
+            }
             case FirstThen: {
                 return {
                     name: FirstThen,
                     properties: [
                         { name: 'body' },
+                        { name: 'guard' },
                         { name: 'source' },
-                        { name: 'target' }
+                        { name: 'target' },
+                        { name: 'visibility' }
                     ]
                 };
             }
@@ -1806,6 +1908,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'body' },
                         { name: 'cond' },
                         { name: 'elseBody' },
+                        { name: 'elseIf' },
                         { name: 'elseTarget' },
                         { name: 'succession' },
                         { name: 'target' },
@@ -1817,8 +1920,11 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                 return {
                     name: Import,
                     properties: [
+                        { name: 'body' },
                         { name: 'filters', defaultValue: [] },
                         { name: 'importedName' },
+                        { name: 'isAll', defaultValue: false },
+                        { name: 'isExpose', defaultValue: false },
                         { name: 'visibility' }
                     ]
                 };
@@ -1954,6 +2060,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     name: RequirementClause,
                     properties: [
                         { name: 'body' },
+                        { name: 'chain', defaultValue: [] },
                         { name: 'declares' },
                         { name: 'expr' },
                         { name: 'kind' },
@@ -1961,6 +2068,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
                         { name: 'negated', defaultValue: false },
+                        { name: 'prefixMeta', defaultValue: [] },
                         { name: 'specializations', defaultValue: [] },
                         { name: 'value' },
                         { name: 'valueOp' },
@@ -1986,8 +2094,12 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     name: Satisfy,
                     properties: [
                         { name: 'body' },
+                        { name: 'declName' },
+                        { name: 'isAsserted', defaultValue: false },
+                        { name: 'negated', defaultValue: false },
                         { name: 'requirement' },
                         { name: 'satisfier' },
+                        { name: 'specializations', defaultValue: [] },
                         { name: 'visibility' }
                     ]
                 };
@@ -1998,6 +2110,15 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'base' },
                         { name: 'body' }
+                    ]
+                };
+            }
+            case SelfClassifyExpr: {
+                return {
+                    name: SelfClassifyExpr,
+                    properties: [
+                        { name: 'op' },
+                        { name: 'type' }
                     ]
                 };
             }
@@ -2049,6 +2170,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     name: Succession,
                     properties: [
                         { name: 'body' },
+                        { name: 'guard' },
                         { name: 'isSufficient', defaultValue: false },
                         { name: 'name' },
                         { name: 'source' },
@@ -2068,6 +2190,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'body' },
                         { name: 'language' },
+                        { name: 'locale' },
                         { name: 'name' }
                     ]
                 };

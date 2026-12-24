@@ -8,7 +8,7 @@
  */
 import type { ElementRecord } from './metamodel';
 
-const STATEMENT_KINDS = new Set(['accept', 'assign', 'send']);
+const STATEMENT_KINDS = new Set(['accept', 'assign', 'send', 'terminate']);
 
 /** Whether `el.declaredName` is the referent or payload of an unnamed statement, not a name the element declares. */
 export function isStatementLabel(el: ElementRecord): boolean {

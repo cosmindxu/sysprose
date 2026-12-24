@@ -310,8 +310,11 @@ describe('the bare `verify` reference is written into a slot that holds ONE name
     const m = new Model();
     const f = new ModelFactory(m);
     const pkg = f.pkg('P');
-    m.create('Verify', { ownerId: pkg.id, source: [], target: [], attrs: { targetRef: 'A::B' } });
+    m.create('Verify', { ownerId: pkg.id, source: [], target: [], attrs: { targetRef: 'A B' } });
     expect(() => serializeModel(m)).toThrow(UnwritableRequirementRefError);
+    // A path of names is one reference (§7.24.2).
+    for (const v of m.all().filter((e) => e.eClass === 'Verify')) m.setAttrs(v.id, { targetRef: 'A::B' });
+    expect(serializeModel(m)).toContain('verify A::B;');
   });
 });
 
@@ -333,19 +336,13 @@ describe('the bare `verify` reference binds only to a requirement', () => {
     expect(clause[0].declaredName).toBe('X');
   });
 
-  it('binds no traceability edge to the package left behind by a faulted qualified target', () => {
-    const src =
-      'package P { package Deep { requirement <R1> far; }' +
-      ' verification def VC { objective { verify Deep::far; } } }';
-    const first = parseModel(src);
-    // The input does NOT parse: the clause slot holds one `Name`.
-    expect(first.diagnostics.some((d) => d.severity === 'error')).toBe(true);
-    expect(first.model.all().filter((e) => e.eClass === 'Verify')).toEqual([]);
-    // And the save is a fixed point that still invents nothing.
-    const saved = serializeModel(first.model);
-    const again = parseModel(saved);
-    expect(again.model.all().filter((e) => e.eClass === 'Verify')).toEqual([]);
-    expect(serializeModel(again.model)).toBe(saved);
+  it('a requirement named by a path is verified as one named plainly is (§7.24.2), and a path to anything else is a clause', () => {
+    const { text, model } = reparse('package P { package Deep { requirement <R1> far; part near; } verification def VC { objective { verify Deep::far; } } }');
+    const [v] = model.all().filter((e) => e.eClass === 'Verify');
+    expect(model.qualifiedName(v.target![0])).toBe('P::Deep::far');
+    expect(text).toContain('verify P::Deep::far;');
+    const other = reparse('package P { package Deep { part near; } verification def VC { objective { verify Deep::near; } } }');
+    expect(other.model.all().filter((e) => e.eClass === 'Verify')).toEqual([]);
   });
 
   it('an UNRESOLVED target is left alone, with its warning', () => {
@@ -370,7 +367,7 @@ describe('a negated satisfaction is refused whole (a5 F2)', () => {
     const refused = diagnostics.filter((d) => d.code === 'mapper/negated-assert-unread');
     expect(refused.map((d) => [d.severity, d.message])).toEqual([
       [
-        'error',
+        'warning',
         '`assert not satisfy R by s0` is not read: a negated satisfaction is neither checked nor asserted, so no surface judges R for s0; state what must fail as `assert not constraint { … }` over s0\'s values.',
       ],
     ]);

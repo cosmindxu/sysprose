@@ -203,18 +203,17 @@ describe('recovery honesty — a grammar-legal keyword this tool does not model'
     expect(serializeModel(model)).toContain('namespace N { part x; }');
   });
 
-  it('keeps a definition a user-defined keyword alone leads (`#situation def Failure`) verbatim and refuses it', async () => {
+  it('reads a definition a user-defined keyword alone leads (`#situation def Failure`), and says its kind is not worked out', async () => {
     const SRC = 'package P {\n    metadata def situation;\n    #situation def Failure { attribute x = 1; }\n    #situation batteryLow;\n}\n';
     const report = await checkText(SRC, { library: 'none' });
-    const d = report.diagnostics.find((x) => x.code === 'mapper/extended-definition');
-    expect([d?.severity, d?.found, report.ok]).toEqual(['error', '#situation def', false]);
-    expect(d?.range).toBeDefined();
+    const d = report.diagnostics.find((x) => x.code === 'mapper/kept-as-written');
+    expect([d?.severity, d?.found, report.ok]).toEqual(['info', '#situation def', true]);
     const { model } = parseModel(SRC);
-    expect(named(model, 'Failure')?.attrs.unparsedText).toBe('#situation def Failure { attribute x = 1; }');
+    expect([named(model, 'Failure')?.eClass, named(model, 'Failure')?.attrs.metadata, named(model, 'x')?.attrs.value]).toEqual(['OccurrenceDefinition', ['situation'], 1]);
     // The usage is the keyword-less feature it is without the tag, tagged.
     expect([named(model, 'batteryLow')?.eClass, named(model, 'batteryLow')?.attrs.metadata]).toEqual(['ReferenceUsage', ['situation']]);
     const saved = serializeModel(model);
-    expect(saved).toContain('#situation def Failure { attribute x = 1; }');
+    expect(saved.replace(/\s+/g, ' ')).toContain('#situation def Failure { attribute x = 1; }');
     expect(saved).toContain('#situation batteryLow;');
   });
 });

@@ -6,7 +6,7 @@ usage: gen-then-oracle.py <seed> <count>   > cases.json
 The source of a `then` is "the nearest occurrence lexically previous to the then": the step (action or control node) written
 last before it, or the one a `first x;` names, whichever is later. A succession, guarded or not, is not one. Each case is the
 text and its edges `source>target[guard]`; an unnamed step is `#n`, n counting the steps of the body. `none` marks a body
-with a `then` that nothing leads to, or a `first x;` that no `then` follows: refused.
+with a `then` that nothing leads to: refused.
 """
 import json, random, sys
 
@@ -30,9 +30,7 @@ def case():
         near = (near[0], near[1], True)
 
     def closed():
-        nonlocal none
-        if near is not None and near[1] and not near[2]:
-            none = True
+        pass  # a `first x;` no `then` follows orders nothing: legal, and said in an info
 
     while todo or random.random() < 0.55:
         r = random.random()
