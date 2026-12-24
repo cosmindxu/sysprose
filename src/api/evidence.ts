@@ -35,6 +35,7 @@
  * known-answer test beside it is the smaller price.
  */
 
+import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
 import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
@@ -248,7 +249,7 @@ export function toolVersion(cwd?: string): ToolVersion {
  */
 export function modelVersionOf(model: Model, sourceText?: string): ModelVersion {
   return {
-    graph: `sha256:${sha256Hex(canonicalJson({ elements: canonicalElements(model) }))}`,
+    graph: `sha256:${sha256Hex(canonicalJson({ elements: canonicalElements(writtenModel(model)) }))}`,
     ...(sourceText !== undefined ? { source: `sha256:${sha256Hex(sourceText)}` } : {}),
     library: model.hasLibrary ? FULL_LIBRARY_MANIFEST_COUNT : 0,
     sysprose: toolVersion(),
@@ -705,7 +706,7 @@ export function proofScopeOf(
   obligation: Obligation,
   opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; pass?: ProofScopePass } = {},
 ): ProofScope {
-  const rows = opts.rows ?? obligationsOf(model);
+  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
   const free = opts.free ?? new Set<string>();
   const pass = opts.pass;
   const digest = (row: Obligation): ScopeAxiom => {
@@ -947,7 +948,7 @@ export function scopedStaleness(
       sentence: '',
     };
   }
-  const rows = opts.rows ?? obligationsOf(model);
+  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
   // The RESOLVED set the scope was computed under, off the scope itself — see
   // {@link ProofScope.free} for why `flags.free` is the wrong source.
   const free = new Set<string>(recorded.free);
@@ -1127,7 +1128,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
   const out: EvidenceScopeCensusRow[] = [];
   for (const holder of holders) {
     for (const record of liveEvidence(holder.records)) {
-      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(model);
+      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(pathValuesNested(model));
       const s = scopedStaleness(record, model, { graph, ...(rows ? { rows } : {}) });
       out.push({
         requirement: holder.qualifiedName,
@@ -2138,7 +2139,7 @@ export function modelReadings(model: Model): ModelReadings {
   return () => {
     if (byRequirement === undefined) {
       byRequirement = new Map();
-      for (const row of obligationsOf(model)) {
+      for (const row of obligationsOf(pathValuesNested(model))) {
         const found = instanceReadingOf(model, row);
         if (found === undefined) continue;
         const known = byRequirement.get(found.requirementId);

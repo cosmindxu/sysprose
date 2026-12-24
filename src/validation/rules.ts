@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { isStatementLabel } from '@core/index';
 import {
   type AttrValue,
@@ -1603,7 +1604,8 @@ const constraintViolation: ValidationRule = {
   id: 'constraint-violation',
   description: 'Constraint/requirement expression is violated (warning) or unevaluable (info).',
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1627,7 +1629,7 @@ const constraintViolation: ValidationRule = {
         );
       }
     }
-    return out;
+    return atWritten(model, out);
   },
 };
 
@@ -1655,7 +1657,8 @@ const targetBySpecialisation: ValidationRule = {
   id: 'target-by-specialisation',
   description: 'A target over a valueless measure, read once per context through the feature that specialises it.',
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1680,7 +1683,7 @@ const targetBySpecialisation: ValidationRule = {
         out.push(...foldTargetRows(model, check, rows));
       }
     }
-    return out;
+    return atWritten(model, out);
   },
 };
 
@@ -1728,7 +1731,8 @@ const constraintByInstance: ValidationRule = {
   id: 'constraint-by-instance',
   description: 'A relation a binding reads differently per instance, read once per instance.',
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const check of takeSweep(model)) {
@@ -1744,7 +1748,7 @@ const constraintByInstance: ValidationRule = {
         });
       }
     }
-    return out;
+    return atWritten(model, out);
   },
 };
 
@@ -1759,6 +1763,10 @@ const constraintByInstance: ValidationRule = {
  * second one has taken it.
  */
 type Sweep = ReturnType<typeof checkConstraints>;
+/** Findings of a reading of the model ({@link pathValuesNested}), each at an element the model has. */
+function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
+  return writtenModel(reading) === reading ? found : found.map((d) => (d.elementId === undefined ? d : { ...d, elementId: writtenElement(reading, d.elementId) }));
+}
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function sweepConstraints(model: Model): Sweep {
   const checks = checkConstraints(model);
@@ -2112,7 +2120,7 @@ const staleEvidence: ValidationRule = {
     // `--engine literal`, or by a build older than the scope field, never pays
     // for it — and neither does a file with no evidence, which returned above.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(model));
+    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
     const out: Diagnostic[] = [];
     for (const holder of holders) {
       // ONE RECORD PER OBLIGATION, and only the live one. A requirement may

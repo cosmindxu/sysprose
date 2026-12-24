@@ -48,6 +48,7 @@
  * given, and nothing writes to a file. The tool tells, the agent edits.
  */
 
+import { pathValuesNested } from '@semantics/path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { TextRange } from '@validation/types';
 import { promptsFor, type ApplicablePrompt } from './analytics';
@@ -1075,6 +1076,7 @@ export async function propertyCheck(
   clause: string,
   opts: PropertyOptions = {},
 ): Promise<PropertyCheckReport> {
+  model = pathValuesNested(model);
   const contract = contractOf(model, requirementId);
   if (!contract) throw new PropertyRefError(refRefusal(model, requirementId));
   const subject = contract.subject;

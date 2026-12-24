@@ -9,6 +9,7 @@
  * `globalThis.sysml` for console scripting.
  */
 
+import { pathValuesNested } from '@semantics/path-values';
 import {
   type ElementId,
   type ElementRecord,
@@ -298,7 +299,7 @@ export class ModelApi {
    * expression, classifying each as satisfied / violated / unknown.
    */
   checkConstraints(): ConstraintCheck[] {
-    return semCheckConstraints(this.model);
+    return semCheckConstraints(pathValuesNested(this.model));
   }
 
   /**
