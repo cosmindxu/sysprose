@@ -642,6 +642,12 @@ function lexUnit(src: string): UTok[] {
     }
     // U+22C5 DOT OPERATOR is the library's product separator; U+00B7 MIDDLE DOT
     // and ASCII `*` are the spellings agents reach for.
+    // `m/s**2`: the power, spelled as the notation spells it.
+    if (c === '*' && src[i + 1] === '*') {
+      toks.push({ t: 'caret' });
+      i += 2;
+      continue;
+    }
     if (c === '*' || c === '⋅' || c === '·') {
       toks.push({ t: 'op', v: '*' });
       i++;

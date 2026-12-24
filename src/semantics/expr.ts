@@ -304,6 +304,12 @@ function tokenize(src: string): Tok[] {
     }
     // Operators.
     const two = src.slice(i, i + 2);
+    // `**` is the standard's power operator and `^` the same one (KerML §8.2.5.8.1 ExponentiationOperator): one operator here.
+    if (two === '**') {
+      toks.push({ t: 'op', v: '^' });
+      i += 2;
+      continue;
+    }
     if (MULTI_OPS.includes(two)) {
       toks.push({ t: 'op', v: two });
       i += 2;

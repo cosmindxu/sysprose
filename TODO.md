@@ -2365,9 +2365,13 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [ ] **53 of the 252 carry a warning** (118 at first). In 16 a requirement has no subject, which is so. The others are not all
       looked into: `inherited-name-conflict` (7 files), `connection-compatibility` (7), `flow-end-compatibility` (4),
       `value-name-unresolved` (4), and kinds in three files or fewer. The collection has models that are odd on purpose.
-- [ ] **1 of the 156 requirements and constraints in them is decided.** 87 are text with no clause and at least 14 compare values
-      the model leaves open, so neither can be. The rest name what is not read: a value two features could give, `sum(…)`, a
-      constraint typed by a definition whose parameters are bound where it is used.
+- [ ] **1 of the 156 requirements and constraints in them is decided**, counted by the reason given (2026-12-24). No work here can
+      decide 104: 90 are text with no clause, and 14 compare values the model leaves open. The rest: 32 read a value two features
+      could give, 7 are typed by a constraint definition whose parameters are bound where it is used, 4 call a function
+      (`sum(…)`), 5 mix a unit with a quantity that has no value or a unit with no conversion, 3 hold a name or an expression not
+      read. The models with bound parameters and with `sum` leave the masses and powers open too, so reading those forms is
+      for other models' sake.
+- [x] **`**` was read by no check** where `^` was, though the standard writes the power so. It is one operator, in a unit too.
 - [x] **An `if` or a loop inside a branch or a loop was not run**, in a run said to be complete. Every statement of a body is run
       in the order written, and one that is not performed there ends the run with its reason.
 - [x] **`first start then off;` in a state** opens the machine there, and a start written in a nested state is that state's own:

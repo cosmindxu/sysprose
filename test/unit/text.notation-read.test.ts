@@ -9,6 +9,10 @@ import { saveRoundTripLosses } from '@text/save-roundtrip';
 import { holdsBackVerdicts } from '@text/langium/diagnostic-codes';
 import { reachReport } from '@semantics/mc/explore';
 import { runActionFlow } from '@semantics/execute';
+import { checkConstraints } from '@semantics/evaluate-model';
+import { checkConstraintsNumeric } from '@semantics/solver';
+import { loadZ3 } from '@semantics/smt/z3-bridge';
+import { verifyModel } from '@api/index';
 import type { ElementRecord } from '@core/index';
 
 const load = async (body: string) => {
@@ -162,4 +166,27 @@ describe('what the standard allows is no warning, and what is wrong still is one
     if (code === '') expect(got).toEqual([]);
     else expect(got).toContain(code);
   });
+});
+
+describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () => {
+  // The standard writes `**`; `^` is the same operator. Every answer worked out by hand.
+  const CASES: readonly [expr: string, holds: boolean][] = [
+    ['x.s ** 2 == 9.0', true], ['x.s ** 2 > 9.5', false], ['2.0 * x.s ** 2 == 18.0', true], ['2.0 ** (-1) < 0.6', true],
+    ['x.s ** 2 ** 1 == 9.0', true], ['x.a >= 1.5 [m/s**2]', true], ['x.a >= 2.5 [m/s**2]', false], ['x.s**3 - 27.0 <= 0.0', true],
+  ];
+  it.each(CASES)('%s', async (expr, holds) => {
+    for (const e of [expr, expr.replaceAll('**', '^')]) {
+      const text = `package P { part def A { attribute s : ScalarValues::Real = 3.0; attribute a = 2.0 [m/s**2]; } requirement r { subject x : A; require constraint c { ${e} } } }`;
+      const l = await loadModelText(text, { fileName: 'pow.sysml' });
+      expect(l.report.diagnostics.filter((d) => d.code === 'validation/unknown-unit' || d.severity === 'error'), e).toEqual([]);
+      const named = <T extends { id: string }>(rows: readonly T[]) => rows.filter((r) => l.model!.get(r.id)?.declaredName === 'c');
+      expect(named(checkConstraints(l.model!)).map((r) => r.result), e).toEqual([holds ? 'satisfied' : 'violated']);
+      expect(named(checkConstraintsNumeric(l.model!)).map((r) => r.result), e).toEqual([holds ? 'satisfied' : 'violated']);
+      const lit = await verifyModel(l.model!, { engine: 'literal', sourceText: text });
+      expect(lit.results.map((r) => r.claim), e).toEqual([holds ? 'holds-at-values' : 'refuted']);
+      if ((await loadZ3()).absent !== undefined) continue;
+      const smt = await verifyModel(l.model!, { engine: 'smt', sourceText: text });
+      expect(smt.results.map((r) => r.claim), e).toEqual([holds ? 'proved' : 'refuted']);
+    }
+  }, 60_000);
 });
