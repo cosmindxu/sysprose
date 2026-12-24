@@ -16967,7 +16967,7 @@ export interface NameClash {
 }
 
 /** The feature whose written value `f` reads: `f` itself, else the nearest it redefines that states one. */
-function valueSourceOf(model: Model, f: ElementRecord): ElementRecord | undefined {
+export function valueSourceOf(model: Model, f: ElementRecord): ElementRecord | undefined {
   for (const g of [f, ...redefinedClosure(model, f)]) {
     if (g.attrs.isLibrary === true) return undefined;
     if (g.attrs.value !== undefined && g.attrs.value !== null) return g;

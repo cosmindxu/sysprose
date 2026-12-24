@@ -77,6 +77,7 @@ import {
   shadowedSentence,
   sharedDefinitions,
   statedValueOf,
+  valueSourceOf,
   undecidedPartnerOf,
   type BoundPair,
   type BoundSource,
@@ -2702,6 +2703,21 @@ export function quantityAtInstance(
 }
 
 /**
+ * How the unit-aware reader comes by the value of a feature where it is declared: what it states, else the asserted
+ * equation that defines it, else the binding that holds it.
+ */
+export function valueDerivation(model: Model, featureId: ElementId, memo: DerivationMemo): FeatureDerivation {
+  const feat = model.get(featureId);
+  // In the instance a check beside it reads: what a binding carries into a name it reads is that instance's.
+  const inst = feat?.ownerId != null ? passOf(model, memo).definitions.instanceNameOf(feat.ownerId) : undefined;
+  const own = deriveFeature(model, featureId, new Map(), memo, undefined, inst);
+  if (!feat || hasStatedValue(model, feat)) return own;
+  if (boundApart(model, featureId, memo)) return claimOnly('unknown', 'contradiction');
+  if (own.q !== undefined || own.b !== undefined || isRefusalReason(own.reason)) return own;
+  return definitionDerivation(model, featureId, memo) ?? boundDerivation(model, featureId, memo) ?? own;
+}
+
+/**
  * The full {@link FeatureDerivation} of a feature's value (for messages). A
  * caller judging many features in one pass (a validation rule, a constraint
  * sweep) shares one {@link DerivationMemo} across the calls.
@@ -2858,6 +2874,38 @@ export function boundDerivation(
 }
 
 /**
+ * Do the bindings of a feature that writes no value hold it equal to two values: `bind L = L0` over an `L0 = 1.0` beside
+ * `assert constraint { L == 50.0 }`, or to a value its redefined feature's differs from? The model states both, so the
+ * feature has neither.
+ */
+export function boundApart(model: Model, featureId: ElementId, memo: DerivationMemo): boolean {
+  const partners = boundTo(model, featureId, memo);
+  if (partners.length === 0) return false;
+  const { definitions } = passOf(model, memo);
+  let first: FeatureDerivation | undefined;
+  for (const id of [featureId, ...partners]) {
+    const f = model.get(id);
+    if (f === undefined) continue;
+    // The end a binding adds in `top` for `bind top.L = x` writes nothing: its value is that of the L it redefines.
+    // Read there instead where the context changes what the value reads (`redefinedValueOf`).
+    const moved = definitions.redefinedValueOf(f) !== undefined;
+    const source = moved ? undefined : valueSourceOf(model, f);
+    const written = source !== undefined && source.id !== id && source.attrs.defaultValue !== true ? source : f;
+    const inst = written.ownerId !== null ? definitions.instanceNameOf(written.ownerId) : undefined;
+    const d =
+      moved || hasStatedValue(model, written)
+        ? deriveFeature(model, written.id, new Map(), memo, undefined, inst)
+        : definitionDerivation(model, id, memo);
+    // One end is refused for it already, in the binding's own finding.
+    if (d?.reason === 'contradiction') return true;
+    if (d === undefined || (d.q === undefined && d.b === undefined)) continue;
+    if (first === undefined) first = d;
+    else if (sameBoundValue(first, d) === 'differs') return true;
+  }
+  return false;
+}
+
+/**
  * Do two members of a binding class give it one value ({@link boundDerivation}): `same` where both are booleans
  * alike, or quantities whose coherent-SI values are equal exactly; `differs` where they are decided apart; else
  * `undecided`.
@@ -3006,6 +3054,36 @@ export function valueUnitRefusal(
 }
 
 /* ────────────────────────── Constraint evaluation ───────────────────────── */
+
+/** What a name or a text reads as: a quantity, a Boolean, or refused with the reason. */
+export type Reading = { q: Quantity } | { b: boolean } | { refused: QReason };
+
+const readingOf = (r: QEval): Reading => (isQUnknown(r) ? { refused: r.reason } : r);
+
+/** What each name reads as in `contextId`, as a check written there reads it. */
+export function readingsIn(model: Model, contextId: ElementId, memo: DerivationMemo = new Map()): (name: string) => Reading | undefined {
+  const inst = passOf(model, memo).definitions.instanceNameOf(contextId);
+  const scope = quantityScopeFor(model, contextId, new Map(), memo, undefined, inst);
+  return (name) => {
+    const r = scope(name);
+    return r === undefined ? undefined : readingOf(r);
+  };
+}
+
+/** `text` read with its units over the names `read` gives; `undefined` where it is no expression of this reader. */
+export function readText(text: string, read: (name: string) => Reading | undefined): Reading | undefined {
+  let node: QNode;
+  try {
+    node = new QParser(lexQ(text)).parse();
+  } catch {
+    return undefined;
+  }
+  const scope: QScope = (name) => {
+    const r = read(name);
+    return r !== undefined && 'refused' in r ? unknownQ(r.refused, name) : r;
+  };
+  return readingOf(evalQ(node, scope, EXACT));
+}
 
 /** Options for {@link evaluateConstraintQuantityDetailed}. */
 export interface ConstraintQuantityOptions {

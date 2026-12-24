@@ -54,8 +54,12 @@ import { resolveDeclaredTypeName } from '@library/resolve';
 // inherited, with net conjugation — imported rather than re-derived: a second
 // reading is how two commands come to disagree about what an `in` port is.
 import { portFacets } from '@validation/rules-connection';
-import { dimEqual, dimToString } from '@semantics/units';
-import { dimensionalFacets, evaluateQuantity } from '@semantics/units-eval';
+import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@semantics/units';
+import { evaluateFeatureValue } from '@semantics/evaluate-model';
+import { propagateValues } from '@semantics/connectors';
+import { pathValuesNested } from '@semantics/path-values';
+import { afterDuration, dwellTicks } from '@semantics/mc/config';
+import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
 /** A compact, serialisable reference to an element. */
 export interface ElementRef {
@@ -2257,7 +2261,8 @@ export function constraintReport(model: Model): ConstraintReport {
   // own `constraint-violation` rows and re-lists this report in their place, so
   // without it the very rows the rule now suppresses came back into the same
   // Problems panel by the other door.
-  const checks = checkConstraints(model).filter((c) => {
+  const read = pathValuesNested(model);
+  const checks = checkConstraints(read).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });
@@ -2285,9 +2290,9 @@ export function constraintReport(model: Model): ConstraintReport {
 /** Dimensional analysis of one quantity-valued feature. */
 export interface UnitFeatureAnalysis {
   element: ElementRef;
-  /** Numeric magnitude, or `null` when the feature has no evaluable value. */
+  /** Numeric magnitude of the value it states or that is worked out for it, or `null` when it has none that can be read. */
   value: number | null;
-  /** The unit the magnitude is expressed in, or `null` when none is set. */
+  /** The unit the magnitude is expressed in: the declared one, else the coherent SI unit of one worked out; else `null`. */
   unit: string | null;
   /** Human-readable physical dimension (e.g. `M`, `L·T⁻¹`), or `null`. */
   dimension: string | null;
@@ -2306,6 +2311,30 @@ export interface UnitReport {
 }
 
 /**
+ * The value of a feature with its dimension and unit, literal or worked out: the number every surface gives
+ * ({@link evaluateFeatureValue}, else what a binding or an item flow carries to it, {@link propagateValues}), in the
+ * unit the feature declares. Where it declares none, one worked out from quantities is in coherent SI and says so.
+ * `undefined` where the feature has no numeric value, or states one that is not read.
+ */
+export function featureQuantity(model: Model, featureId: ElementId, memo: DerivationMemo = new Map()): Quantity | undefined {
+  const own = evaluateFeatureValue(model, featureId);
+  return quantityOfValue(model, featureId, 'value' in own ? own.value : propagateValues(model).get(featureId), memo);
+}
+
+/** {@link featureQuantity} of a feature whose value `propagateValues` gave. */
+function quantityOfValue(asWritten: Model, featureId: ElementId, value: unknown, memo: DerivationMemo): Quantity | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const literal = evaluateQuantity(asWritten, featureId);
+  if (literal?.magnitude === value) return literal;
+  const model = pathValuesNested(asWritten);
+  const facets = declaredFacetsOf(model, featureId);
+  const derived = valueDerivation(model, featureId, memo).q;
+  const dimension = facets.unitDimension ?? derived?.dimension ?? facets.kindDimension ?? DIMENSIONLESS;
+  const unit = facets.unit ?? (derived !== undefined ? siSymbolOf(dimension) : undefined);
+  return { magnitude: value, dimension, ...(unit !== undefined ? { unit } : {}), ...(unit !== undefined && resolveUnit(unit)?.offsetSI ? { absolute: true } : {}) };
+}
+
+/**
  * Analyse every quantity-valued feature (one carrying a unit and/or typed by an
  * ISQ quantity kind): its magnitude, unit, physical dimension, quantity kind,
  * and whether the value's unit dimension is consistent with the quantity kind.
@@ -2313,25 +2342,27 @@ export interface UnitReport {
  */
 export function unitReport(model: Model): UnitReport {
   const features: UnitFeatureAnalysis[] = [];
+  const values = propagateValues(model);
+  const memo: DerivationMemo = new Map();
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true) continue;
     const facets = dimensionalFacets(model, el.id);
     // Only quantity-valued features: those carrying a unit or an ISQ kind.
     if (!facets.unit && !facets.kindDimension) continue;
-    const q = evaluateQuantity(model, el.id);
+    const q = quantityOfValue(model, el.id, values.get(el.id), memo);
     const consistent =
       !facets.unitDimension || !facets.kindDimension
         ? true
         : dimEqual(facets.unitDimension, facets.kindDimension);
     const dimension = q
       ? dimToString(q.dimension)
-      : facets.kindDimension
-        ? dimToString(facets.kindDimension)
+      : (facets.kindDimension ?? facets.unitDimension)
+        ? dimToString((facets.kindDimension ?? facets.unitDimension)!)
         : null;
     features.push({
       element: ref(model, el),
       value: q ? q.magnitude : null,
-      unit: facets.unit ?? null,
+      unit: facets.unit ?? q?.unit ?? null,
       dimension,
       quantityKind: facets.kindName ?? null,
       consistent,
@@ -2834,8 +2865,8 @@ export function simulationReport(model: Model, behaviorId?: ElementId): Simulati
   // returned `trace.triggers` cannot disagree.
   const triggers = simTriggers(model, targetId);
   const transitions = model.descendants(targetId).filter((d) => d.eClass === 'TransitionUsage');
-  const hasTimed = transitions.some((t) => afterDwell(t) > 0 || /^\s*after\s*\(/.test(String(t.attrs.trigger ?? '')));
-  const maxAfter = transitions.reduce((mx, t) => Math.max(mx, afterDwell(t)), 0);
+  const hasTimed = transitions.some((t) => afterDuration(t) !== undefined);
+  const maxAfter = transitions.reduce((mx, t) => Math.max(mx, dwellTicks(t, model) ?? afterDuration(t) ?? 0), 0);
 
   const script: SimStep[] = triggers.map((event) => ({ event }));
   if (hasTimed) script.push({ advance: Math.max(maxAfter, 1) });
@@ -2846,18 +2877,6 @@ export function simulationReport(model: Model, behaviorId?: ElementId): Simulati
     trace,
     message: `Simulated "${trace.behaviorName || targetId}" over ${trace.samples.length} samples.`,
   };
-}
-
-/** The dwell of an `after(n)` timed transition (`attrs.after` or `after(n)` trigger), else 0. */
-function afterDwell(tr: ElementRecord): number {
-  const a = tr.attrs.after;
-  if (typeof a === 'number') return a;
-  const t = tr.attrs.trigger;
-  if (typeof t === 'string') {
-    const m = /^\s*after\s*\(\s*([0-9]+(?:\.[0-9]+)?)\s*\)\s*$/.exec(t);
-    if (m) return Number(m[1]);
-  }
-  return 0;
 }
 
 /** Distinct, non-empty transition triggers in declaration order. */

@@ -155,7 +155,8 @@ function rowText(row: unknown): string {
     if (c.direction) s = `${String(c.direction)} ${s}`;
     if (c.type) s += ` : ${String(c.type)}`;
     if (c.multiplicity) s += ` [${String(c.multiplicity)}]`;
-    if (c.value !== undefined && c.value !== null) s += ` = ${String(c.value)}`;
+    if (c.written) s += ` ${String(c.written)}`;
+    else if (c.value !== undefined && c.value !== null) s += ` = ${String(c.value)}`;
     return s.trim();
   }
   return String(row ?? '');

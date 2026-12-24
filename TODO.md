@@ -2396,9 +2396,21 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
       (`part :>> engine { attribute :>> mass = 100; }`; `src/semantics/path-values.ts`), where the two say alike. Elsewhere (another
       value stated for the feature, a name in the value, several engines) what reads it is undecided: until now a type's own
       `mass default = 300` was read past the path, and answered.
-- [ ] **A path value whose text names something** (`:>> engine.mass = dry * 0.1;`): each name would have to be read from where it is
-      written. And the surfaces that do not go through a report or the page's findings (simulation, the design solver, the
-      measures table) still read such a feature without its path.
+- [x] **Every part that reads a value gives the same one, or says it cannot.** A feature's value has one source
+      (`evaluateFeatureValue`, `propagateValues`), in the unit the feature declares; runs, guards and assignments read names
+      through `src/semantics/run-scope.ts`. Two tests hold it: `test/integration/one-reading.integration.test.ts` asks one relation
+      or number of every surface over 192 models whose answer is known, and `scripts/one-reading.ts` compares every reader over
+      the OMG's 252 examples, each also with a number written nested and by a path (`verify examples` runs it). Found and mended
+      on the way: units dropped in guards, conformance, simulation constraints, variants, qualified names and, in the check
+      itself, in `m - c > 0` over [g] and [kg]; values kept after what they rest on changed; one flat table of names in an action;
+      a feature its bindings hold to two values given one of them.
+- [ ] **A path value whose text names something** (`:>> engine.mass = dry * 0.1;`) is undecided: each name would have to be read
+      from where it is written.
+- [ ] **Read, where it is said to be unknown today**: a feature declared in one state and read by a transition of another (a run
+      answers, the check does not resolve the name); enumerations and strings beside units in a guard; `for` over quantities;
+      a value a binding or an equation holds after a run set its other end.
+- [ ] **A binding of another package that contradicts a written value** (`part def T { attribute L = 1.0; }`, `bind top.L = x` over
+      50) leaves the feature without a value, and the check still judges `top.L < 5` by the 1.0 and does not report the two.
 - [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside
       its model, 2026-12-24). 90 have no formula: they are text, hold neither, or take in others that are judged by themselves.
       14 compare values the model leaves open. Of the rest, 32 read a value two features could give, 7 are typed by a constraint

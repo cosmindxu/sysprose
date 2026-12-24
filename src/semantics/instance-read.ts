@@ -8,11 +8,13 @@
  */
 
 import { isUsage, type ElementRecord, type Model } from '@core/index';
+import { defaultGivesWay, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import { evaluate, parseExpr, type ExprNode } from './expr';
 import { effectiveFeatures, redefinedClosure } from './inheritance';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
+import { declaredFacetsOf } from './units-eval';
 
 function q(model: Model, id: string): string {
   return model.qualifiedName(id) || id;
@@ -61,8 +63,10 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
 /**
  * A value read, with the unit its number is in when it is a quantity. A derivation over quantities whose dimension
  * no operand's unit carries is given in SI with its `dim` and no `unit`; a derivation over plain numbers has neither.
+ * So is a number stated without a unit on a feature of a quantity kind (`mass : MassValue = 5` is 5 kg).
+ * `written` is a stated number as its author wrote it, which a bare number beside it is read with; a quantity without one is derived.
  */
-export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension } | { refusal: string } | undefined;
+export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string } } | { refusal: string } | undefined;
 
 /** The dimension of an expression whose names have the dimensions `dims`, or `null` where two that must agree do not. */
 export function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
@@ -136,6 +140,13 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   if (f.attrs.value === undefined) holder = redefinedClosure(model, f).find((g) => g.attrs.value !== undefined);
   if (holder === undefined) return undefined;
   const raw = holder.attrs.value;
+  // The number written is not the value where a binding or an asserted equation gives another.
+  if (sharedDefinitions(model).contradiction(holder) !== undefined || statedAgainstBoundSomewhere(model, holder)) {
+    return { refusal: `${q(model, holder.id)} is given another value by a binding: the model contradicts itself — no verdict` };
+  }
+  if (defaultGivesWay(model, holder)) {
+    return { refusal: `the default of ${q(model, holder.id)} gives way to a binding or an asserted equation, which this reading does not follow` };
+  }
   if (typeof raw === 'boolean') return { value: raw };
   // No unit asked for: the unit the feature is declared in, at the root of what it redefines.
   if (unit === '') {
@@ -145,13 +156,17 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   const lit = numericLiteral(raw);
   if (lit !== undefined) {
     const from = cellText(holder.attrs.unit)?.trim() ?? '';
-    if (from === '' || from === unit) return { value: lit, unit: from === '' ? unit : from };
+    if (from === '' && unit === '') {
+      const kind = declaredFacetsOf(model, f.id).kindDimension;
+      return kind === undefined || dimEqual(kind, DIMENSIONLESS) ? { value: lit } : { value: lit, dim: kind, written: { value: lit } };
+    }
+    if (from === '' || from === unit) return { value: lit, unit, written: { value: lit, unit } };
     const a = resolveUnit(from);
     const b = unit === '' ? undefined : resolveUnit(unit);
     if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) {
       return { refusal: `${q(model, holder.id)} is stated in ${from}, which does not convert to ${unit === '' ? 'the unit it is declared without' : unit}` };
     }
-    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI, unit };
+    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI, unit, written: { value: lit, unit: from } };
   }
   if (typeof raw !== 'string') return undefined;
   let node: ExprNode;
@@ -219,12 +234,15 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   const r = evaluate(node, (name) => operands.get(name)?.value);
   if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value };
   if ('value' in r && typeof r.value === 'boolean') return { value: r.value };
-  // What this walk cannot read (a unit literal in a derivation, an equation beside the feature) is the evaluator's,
-  // where the feature is read where it is declared.
-  if (inst.id === holder.ownerId) {
+  // What this walk cannot read (an equation beside the feature) is the evaluator's, where the feature is read where it is
+  // declared, and no variant is selected: the evaluator reads the declared values, never the selected ones.
+  if (inst.id === holder.ownerId && kept.size === 0) {
     const e = evaluateFeatureValue(model, holder.id);
-    if ('value' in e && (typeof e.value === 'number' || typeof e.value === 'boolean')) return { value: e.value };
+    if ('value' in e && typeof e.value === 'boolean') return { value: e.value };
+    const { unit: declared, kindDimension } = declaredFacetsOf(model, holder.id);
+    if ('value' in e && typeof e.value === 'number' && (unit === '' || unit === declared)) {
+      return declared !== undefined ? { value: e.value, unit: declared } : { value: e.value, ...(kindDimension !== undefined && !dimEqual(kindDimension, DIMENSIONLESS) ? { dim: kindDimension } : {}) };
+    }
   }
   return undefined;
 }
-

@@ -543,6 +543,105 @@ export function foreignUnitFault(node: ExprNode, amountOf: (path: string) => Amo
   return fault;
 }
 
+/** A quantity as its bare magnitude is written: its dimension, the factor and origin of the unit, and the name it came by. */
+interface Stored {
+  dimension: Dimension;
+  factor: number;
+  offset: number;
+  name: string;
+}
+
+/**
+ * GATE (g): does this relation body hold a bare number beside a quantity, and quantities written in two different units of
+ * one dimension that meet? The sentence it is refused with, or `undefined`.
+ *
+ * Gate (c) leaves a body with a bare number beside a quantity in raw magnitudes, for the number is in the quantity's unit. The
+ * whole body then is, and magnitudes in two units do not add or compare: `m - c > 0.0` over 5000 [g] and 10 [kg] read 5000 - 10
+ * and held, and `m > 1.0 and m < c` read 5000 < 10. Two units that never meet keep each its own (`m < 6000.0 and c < 12.0`),
+ * and a body with no bare number beside a quantity is converted to SI and is not concerned; nor is one with a `[unit]` literal,
+ * which is never read in raw magnitudes.
+ *
+ * `storedOf` gives the unit a name's magnitude is in; `undefined` for a plain number.
+ */
+export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined): string | undefined {
+  let bare = false;
+  let apart: [string, string] | undefined;
+  const meet = (l: Stored | undefined, r: Stored | undefined): Stored | undefined => {
+    if (l === undefined || r === undefined) {
+      if (l !== r) bare = true;
+      return l ?? r;
+    }
+    if (dimEqual(l.dimension, r.dimension) && (l.offset !== r.offset || !sameFactor(l.factor, r.factor))) apart ??= [l.name, r.name];
+    return l;
+  };
+  const walk = (n: ExprNode): Stored | undefined => {
+    switch (n.kind) {
+      case 'ref':
+        return storedOf(refText(n));
+      case 'unary': {
+        const inner = walk(n.operand);
+        return n.op === 'not' ? undefined : inner;
+      }
+      case 'if':
+        walk(n.cond);
+        return meet(walk(n.then), walk(n.else));
+      case 'binary': {
+        const l = walk(n.left);
+        const r = walk(n.right);
+        if (n.op === '+' || n.op === '-' || n.op === '%') return meet(l, r);
+        if (DIMENSION_SENSITIVE.has(n.op)) meet(l, r);
+        if (n.op === '^') {
+          const k = literalExponent(n.right);
+          return l === undefined || k === undefined ? undefined : amount(powDim(l.dimension, k), l.factor ** k, l.name);
+        }
+        if (n.op !== '*' && n.op !== '/') return undefined;
+        if (r === undefined) return l;
+        const by = n.op === '*' ? multiplyDim(l?.dimension ?? DIMENSIONLESS, r.dimension) : divideDim(l?.dimension ?? DIMENSIONLESS, r.dimension);
+        const factor = n.op === '*' ? (l?.factor ?? 1) * r.factor : (l?.factor ?? 1) / r.factor;
+        // A quotient of grams by kilograms is a number, and its bare magnitude is not that number.
+        if (l !== undefined && dimEqual(by, DIMENSIONLESS) && !sameFactor(factor, 1)) apart ??= [l.name, r.name];
+        return amount(by, factor, l?.name ?? r.name);
+      }
+      default:
+        return undefined;
+    }
+  };
+  walk(node);
+  return bare && apart !== undefined
+    ? `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`
+    : undefined;
+}
+
+function amount(dimension: Dimension, factor: number, name: string): Stored | undefined {
+  return dimEqual(dimension, DIMENSIONLESS) ? undefined : { dimension, factor, offset: 0, name };
+}
+
+/** Two factors to SI that differ by no more than their rounding (`km/h` by `h` is `km`). */
+function sameFactor(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/**
+ * Why a body with no `[unit]` literal may not be read in the plain magnitudes of its names, each in the unit `quantities` gives
+ * (none for a plain number): two dimensions that meet, arithmetic on a point of an offset scale, or gate (g).
+ */
+export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string, UnitScale>): string | undefined {
+  const scale: ScaleMap = new Map(quantities);
+  const self = new Map([...quantities.keys()].map((n) => [n, n] as const));
+  if (hasDimensionalFault(node, scale, self, new Map())) return 'the dimensions of the body do not agree';
+  if (hasOffsetFault(node, scale, self)) return 'the body does arithmetic on a point of an offset scale';
+  return mixedUnitsFault(node, (name) => {
+    const s = quantities.get(name);
+    return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
+  });
+}
+
+/** The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. */
+export function storedAs(model: Model, id: ElementId | undefined, name: string, memo: DerivationMemo): Stored | undefined {
+  const s = id === undefined ? undefined : storageScaleOf(model, id, memo);
+  return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
+}
+
 const FOREIGN = new WeakMap<DerivationMemo, Map<ElementId, Amount | string | null>>();
 
 /**
@@ -853,11 +952,25 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 /**
  * A qualified name whose feature states an `=` literal, lowered to that numeral (PA4, decision 10): the one
  * value a qualified name is read at, the same in every instance, so every lane reads it alike (the check's
- * scope, the solver's names, the SMT encoder's terms). A `default`, a unit, an expression or an enumeration
- * literal stays the ref it was — this tool reads it nowhere, and the refusal names it.
+ * scope, the solver's names, the SMT encoder's terms). A `default`, an expression or an enumeration literal stays
+ * the ref it was — this tool reads it nowhere, and the refusal names it.
+ *
+ * A numeral carries no unit, so a quantity is lowered only where nothing it stands beside is in another one
+ * ({@link inOneUnit}): `P::x::m > 10.0` is judged in the unit of `m`, and `P::x::m > y.m`, over 5000 [g] and 10 [kg],
+ * stays unread — as 5000 > 10 it was satisfied.
  */
 export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?: ElementId): ExprNode {
-  return mapExpr(node, (ref) => {
+  if (node.kind === 'binary' && LOGICAL.has(node.op)) {
+    return { ...node, left: lowerQualifiedLiterals(model, node.left, contextId), right: lowerQualifiedLiterals(model, node.right, contextId) };
+  }
+  if (node.kind === 'unary' && node.op === 'not') return { ...node, operand: lowerQualifiedLiterals(model, node.operand, contextId) };
+  if (node.kind === 'if') {
+    const at = (n: ExprNode): ExprNode => lowerQualifiedLiterals(model, n, contextId);
+    return { ...node, cond: at(node.cond), then: at(node.then), else: at(node.else) };
+  }
+  let quantity = false;
+  const units = new Map<string, string>();
+  const lowered = mapExpr(node, (ref) => {
     if (ref.qualifier === undefined || ref.path.length !== 1) return ref;
     // The name as written where the relation is written: `Q::x` in package P is P's Q, by KerML's resolution.
     const hit = contextId != null ? resolveFullName(model, refText(ref), contextId) : model.resolveQualifiedName(refText(ref));
@@ -866,8 +979,61 @@ export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?:
     if (!stated || stated.attrs.defaultValue === true) return ref;
     const text = typeof stated.attrs.valueText === 'string' ? stated.attrs.valueText : String(stated.attrs.value);
     const numerals = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(text);
-    return numerals ? { kind: 'num', value: Number(numerals[1]) } : ref;
+    if (!numerals) return ref;
+    const unit = magnitudeUnitOf(model, stated.id);
+    if (unit !== PURE) quantity = true;
+    if (unit !== undefined) units.set(refText(ref), unit);
+    return { kind: 'num', value: Number(numerals[1]) };
   });
+  return !quantity || inOneUnit(model, node, units, contextId) ? lowered : node;
+}
+
+const LOGICAL: ReadonlySet<string> = new Set(['and', 'or', 'xor', 'implies']);
+
+/** The unit key of a pure number, for {@link magnitudeUnitOf}. */
+const PURE = '';
+
+/** What the stored magnitude of feature `id` counts: a key equal for equal units, or `undefined` where it is not known. */
+function magnitudeUnitOf(model: Model, id: ElementId): string | undefined {
+  const facets = declaredFacetsOf(model, id);
+  if (facets.unit !== undefined) {
+    const u = resolveUnit(facets.unit);
+    return u && `${dimToString(u.dimension)} ${u.factorToSI} ${u.offsetSI ?? 0}`;
+  }
+  if (facets.kindDimension !== undefined) return dimEqual(facets.kindDimension, DIMENSIONLESS) ? PURE : `${dimToString(facets.kindDimension)} 1 0`;
+  // An expression with neither declared may still derive to a quantity.
+  return typeof model.get(id)?.attrs.value === 'string' ? undefined : PURE;
+}
+
+/**
+ * Is every quantity `node` reads in one unit, and used so that the bare numbers beside it can be in that unit too: added,
+ * compared, scaled by a number, or in a ratio of two? `units` holds what the qualified names count.
+ */
+function inOneUnit(model: Model, node: ExprNode, units: ReadonlyMap<string, string>, contextId?: ElementId): boolean {
+  const names = contextId === undefined ? undefined : sharedDefinitions(model).scope(contextId, 'all');
+  let one: string | undefined;
+  /** `num`: a bare number; 0: a pure one; 1: a quantity in the unit `one`; `undefined`: neither can be said. */
+  type Degree = 'num' | 0 | 1 | undefined;
+  const degree = (n: ExprNode): Degree => {
+    if (n.kind === 'num') return 'num';
+    if (n.kind === 'unary') return degree(n.operand);
+    if (n.kind === 'ref') {
+      const id = n.qualifier === undefined ? names?.get(refText(n)) : undefined;
+      const unit = n.qualifier !== undefined ? units.get(refText(n)) : id === undefined ? undefined : magnitudeUnitOf(model, id);
+      if (unit === undefined || unit === PURE) return unit === undefined ? undefined : 0;
+      one ??= unit;
+      return unit === one ? 1 : undefined;
+    }
+    if (n.kind !== 'binary') return undefined;
+    const l = degree(n.left);
+    const r = degree(n.right);
+    if (l === undefined || r === undefined) return undefined;
+    if (n.op === '*') return l === 1 && r === 1 ? undefined : l === 1 || r === 1 ? 1 : l === 0 || r === 0 ? 0 : 'num';
+    if (n.op === '/') return r !== 1 ? l : l === 1 ? 0 : undefined;
+    if (n.op === '^') return l === 1 || r === 1 ? undefined : l;
+    return l === 'num' ? r : r === 'num' || l === r ? l : undefined;
+  };
+  return degree(node) !== undefined;
 }
 
 export function namesReadIn(node: ExprNode): string[] {

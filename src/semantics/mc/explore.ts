@@ -92,6 +92,7 @@
  * which bounds.
  */
 
+import { pathValuesNested } from '../path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -111,6 +112,7 @@ import {
   isTruthy,
   leafOf,
   machineRegion,
+  regionScope,
   outsideStatesSentence,
   resumesHistory,
   seedStore,
@@ -164,8 +166,7 @@ import { payloadOf } from '../connectors';
 // inherits is a crossing like any other; the refusal names the inheritance,
 // because its remedy is not the one for a nested definition.
 import { effectiveNameOf, generalizationsOf, redefinedBy } from '../inheritance';
-import { parseExpr } from '../expr';
-import { namesReadIn } from '../relations';
+import { quantityRefsIn } from '../units-eval';
 import { valueOf } from '../instance-read';
 
 /* ─────────────────────────────── the codes ──────────────────────────────── */
@@ -1800,6 +1801,7 @@ export function exploreMachine(
   machineId: ElementId,
   opts: ExploreOptions = {},
 ): ExploreResult {
+  model = pathValuesNested(model);
   const key = [
     machineId,
     Math.max(1, opts.maxConfigs ?? DEFAULT_MAX_CONFIGS),
@@ -4056,18 +4058,21 @@ export function instanceContextsOf(model: Model, machine: ElementRecord): { owne
   if (owner === undefined || owner.attrs.isLibrary === true || !owner.eClass.endsWith('Definition') || owner.eClass === 'StateDefinition') return [];
   const read = new Set<string>();
   const texts: string[] = [];
-  for (const tr of machineRegion(model, machine.id).transitions) {
-    const g = guardTextOf(tr);
-    if (g !== undefined) texts.push(g);
-    const e = tr.attrs.effect;
+  const region = machineRegion(model, machine.id);
+  // What the machine reads: in its guards and effects, in the actions of its states, and in the values it states itself.
+  for (const d of new Map([...region.descendants, ...region.descendants.flatMap((x) => model.descendants(x.id))].map((x) => [x.id, x])).values()) {
+    if (d.eClass === 'ConstraintUsage') continue;
+    for (const k of ['guard', 'trigger', 'timeTrigger', 'value', 'expression', 'condition', 'until', 'collection'] as const) if (typeof d.attrs[k] === 'string') texts.push(d.attrs[k]);
+    const e = d.attrs.effect;
     if (typeof e === 'string' && e.includes('=')) texts.push(e.slice(e.indexOf('=') + 1).replace(/^=/, ''));
   }
-  for (const t of texts) {
-    try {
-      for (const n of namesReadIn(parseExpr(t))) read.add(n.split('.')[0]!);
-    } catch {
-      // Not an expression: it reads no value.
-    }
+  // And what those values rest on: `attribute x = y * 2;` is another x where an instance has another y.
+  const scope = regionScope(model, machine.id);
+  const behind = new Set<ElementId>();
+  for (const n of texts.flatMap((t) => quantityRefsIn(t) ?? [])) {
+    read.add(n.split('.')[0]!);
+    const f = scope.feature(n);
+    if (f !== undefined) for (const id of scope.rests(f).on) behind.add(id);
   }
   if (read.size === 0) return [];
   const out: { owner: ElementId; holder: ElementRecord; refusal?: string }[] = [];
@@ -4076,7 +4081,7 @@ export function instanceContextsOf(model: Model, machine: ElementRecord): { owne
     if (!isUsage(x.eClass) && !x.eClass.endsWith('Definition')) continue;
     const redefs = model
       .children(x.id)
-      .filter((f) => isUsage(f.eClass) && redefinedBy(model, f).length > 0 && read.has(effectiveNameOf(model, f) ?? ''));
+      .filter((f) => isUsage(f.eClass) && redefinedBy(model, f).length > 0 && (read.has(effectiveNameOf(model, f) ?? '') || redefinedBy(model, f).some((g) => behind.has(g.id))));
     if (redefs.length === 0) continue;
     if (!generalizationsOf(model, x.id).some((g) => g.id === owner.id)) continue;
     let refusal: string | undefined;
@@ -4093,6 +4098,7 @@ export function instanceContextsOf(model: Model, machine: ElementRecord): { owne
 }
 
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
+  model = pathValuesNested(model);
   const { scopeId, ...explore } = opts;
   const roots = stateMachinesIn(model, scopeId);
   const own = roots.map((m) => reachOne(model, m, explore));

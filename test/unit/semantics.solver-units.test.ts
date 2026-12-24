@@ -1113,7 +1113,7 @@ describe('the second site of each fix agrees with the first', () => {
    * magnitude published as `20 [K]`. The label is claimed for a value the
    * SOLVER produced, never for one a fallback supplied.
    */
-  it('a measure whose relation was refused stays UNLABELLED', () => {
+  it('a measure whose relation is refused has no value', () => {
     const m = parse(`package P {
     part def Room {
         attribute ambient : ISQ::ThermodynamicTemperatureValue = 20.0 ['°C'];
@@ -1123,8 +1123,8 @@ describe('the second site of each fix agrees with the first', () => {
 }
 `);
     const moe = evaluateMoEs(m).find((x) => x.name === 'measureT');
-    expect(moe!.value).toBeCloseTo(20, 9);
-    expect(moe!.unit).toBeUndefined();
+    // The check refuses arithmetic on a temperature in °C, so no other surface gives a number for it.
+    expect(moe!.value).toBeNull();
     expect(moe!.dimension).toBe('Θ');
   });
 

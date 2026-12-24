@@ -155,3 +155,41 @@ jobs:
               exit 1
             fi
           done
+
+  one-reading:
+    name: 'every reader of a value agrees (OMG examples ${{ matrix.part }}/4)'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Read-only input, fetched outside the workspace and never committed, at one commit so a difference is this tool's.
+      - name: Fetch the OMG example models
+        run: |
+          set -euo pipefail
+          dir="$HOME/.omg-examples"
+          git init -q "$dir"
+          git -C "$dir" remote add origin https://github.com/Systems-Modeling/SysML-v2-Release
+          git -C "$dir" sparse-checkout set sysml/src
+          git -C "$dir" fetch -q --depth 1 --filter=blob:none origin 15e8a465123a86a928d0021febdcaddcd8294679
+          git -C "$dir" checkout -q FETCH_HEAD
+          find "$dir/sysml/src" -name '*.sysml' | sort > "$HOME/omg-examples.txt"
+          test "$(wc -l < "$HOME/omg-examples.txt")" -eq 252
+
+      # Two readers with two values, two engines that answer true and false, or a path read otherwise than its nested form.
+      - name: Ask every reader of every model
+        env:
+          PART: ${{ matrix.part }}
+          OF: '4'
+        run: npx tsx scripts/one-reading.ts "$HOME/omg-examples.txt"

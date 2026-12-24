@@ -31,7 +31,10 @@ import {
   type WitnessValue,
 } from './smt/z3-bridge';
 import { readRelation, type ContractVariable, type VarSort } from './contracts';
-import { dimensionOfSide, type DerivationMemo } from './units-eval';
+import { boundTo, dimensionOfSide, type DerivationMemo } from './units-eval';
+import { isAsserted, relationNamesOf } from './defining-equation';
+import { relationScope } from './relations';
+import { propagateValues } from './connectors';
 import { evaluate, mapExpr, parseExpr, refText, type ExprNode } from './expr';
 import { parseRelationBody } from './unit-literals';
 import { obligationsOf, type Obligation } from './obligations';
@@ -431,6 +434,21 @@ export function linkBudgetScript(capacity: number, demands: readonly number[]): 
 type CellClass = 'literal' | 'symbolic' | 'literal-refusal';
 
 /**
+ * Does the model say more of what `feature` is than the value written on it: a binding, or an asserted relation that reads it?
+ * The number written is then not its value by itself (`cap default = 10.0; bind cap = b;` is b's), and the solver, which
+ * is given all of it, reads the cell.
+ */
+function statedBeside(model: Model, feature: ElementRecord): boolean {
+  if (boundTo(model, feature.id, new Map()).length > 0) return true;
+  const name = feature.declaredName;
+  return model.ofKind('ConstraintUsage').some((c) => {
+    const text = c.attrs.expression;
+    if (!isAsserted(c) || c.attrs.isLibrary === true || typeof text !== 'string') return false;
+    return relationNamesOf(text).some((n) => n.split('.').pop() === name && relationScope(model, c).get(n) === feature.id);
+  });
+}
+
+/**
  * What a carrier cell asks the budget to do. A number (or a bare name whose only direct feature holds a
  * number) is the literal lane's, untouched; a name resolving to nothing worth converting, a dotted chain,
  * an expression or an operator is for the solver; a bare name whose only direct feature holds something
@@ -448,6 +466,7 @@ function classifyCell(model: Model, holder: ElementRecord, cell: Cell | undefine
   if (hits.length !== 1) return hits.length === 0 ? 'symbolic' : 'literal';
   const held = valueHolder(hits[0]!).attrs.value;
   if (held === undefined || held === null) return 'symbolic';
+  if (statedBeside(model, hits[0]!)) return 'symbolic';
   if (typeof held === 'number') return Number.isFinite(held) ? 'literal' : 'symbolic';
   if (typeof held === 'boolean') return 'literal-refusal';
   // A quoted literal is a value that is not a number; a derivation (`d * 2.0`) is a relation
@@ -659,10 +678,9 @@ function buildSymbolic(
       if (held !== undefined && 'refusal' in held) return refuse(held.refusal);
       if (held !== undefined) point.set(v.qualifiedName, held.value);
     } else {
-      const held = evaluateFeatureValue(model, v.featureId);
-      if ('value' in held && (typeof held.value === 'number' || typeof held.value === 'boolean')) {
-        point.set(v.qualifiedName, held.value);
-      }
+      // What a binding carries to a feature without a value is its value too.
+      const held = propagateValues(model, { flows: false }).get(v.featureId);
+      if (typeof held === 'number' || typeof held === 'boolean') point.set(v.qualifiedName, held);
     }
     const readUnit = v.unit === null ? undefined : resolveUnit(v.unit);
     const factorTerms =

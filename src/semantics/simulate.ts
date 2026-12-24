@@ -23,6 +23,7 @@
  * (default 500 samples) to bound the cost.
  */
 
+import { pathValuesNested } from './path-values';
 import { type ElementId, type Model } from '@core/index';
 import {
   refusalStopsRun,
@@ -32,20 +33,11 @@ import {
   type StateRunResult,
   type StateStep,
 } from './execute';
-import { evaluate, parseExpr } from './expr';
-import { scopeFor } from './evaluate-model';
-import {
-  derivedDimensionOf,
-  dimensionalFacets,
-  evaluateConstraintQuantityDetailed,
-  isRefusalReason,
-  type DerivationMemo,
-  type Quantity,
-} from './units-eval';
-import { DIMENSIONLESS, resolveUnit } from './units';
+import { quantityRefsIn } from './units-eval';
+import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
-import { machineRegion } from './mc/config';
+import { evalStr, machineRegion, regionScope } from './mc/config';
 
 /** A primitive simulation value (what a value snapshot / plot can carry). */
 export type SimValue = number | boolean | string;
@@ -189,8 +181,6 @@ export class SimulationSession {
   private readonly contextId: ElementId;
   /** contextId + its descendant ids — the scope of the parametric solve + report. */
   private readonly contextIds: Set<ElementId>;
-  /** Context feature name → its element id, for seeding the parametric solve. */
-  private readonly nameToId: Map<string, ElementId>;
   private script: StateStep[] = [];
   private samples: SimSample[] = [];
   /** The previous sample's cumulative fired list (for a signature-based delta). */
@@ -211,9 +201,8 @@ export class SimulationSession {
     // back to the machine itself for a top-level machine.
     this.contextId = model.get(behaviorId)?.ownerId ?? behaviorId;
     this.contextIds = this.withSolve
-      ? new Set([this.contextId, ...model.descendants(this.contextId).map((e) => e.id)])
+      ? new Set([this.contextId, ...pathValuesNested(model).descendants(this.contextId).map((e) => e.id)])
       : new Set();
-    this.nameToId = this.withSolve ? buildNameToId(model, this.contextId) : new Map();
     this.reset();
   }
 
@@ -325,18 +314,18 @@ export class SimulationSession {
       ...(res.refused === undefined ? {} : { refused: this.refusalOf(res) }),
       ...(res.unopened === undefined ? {} : { unopened: res.unopened }),
     };
+    // What the text says by a path is read where the run reads it.
+    const model = pathValuesNested(this.model);
+    let byId: ReadonlyMap<ElementId, number> = new Map();
     if (this.withSolve) {
-      const { solved, ok } = this.solveSample(res.valueStore);
+      const { solved, ok, values } = this.solveSample(model, res.valueStore);
       sample.solved = solved;
       sample.solvedOk = ok;
+      byId = values;
     }
-    sample.constraints = checkConstraintsWithStore(
-      this.model,
-      this.behaviorId,
-      this.contextId,
-      res.valueStore,
-      sample.solved,
-    );
+    sample.constraints = checkConstraintsWithStore(model, this.behaviorId, res.valueStore, byId);
+    // A machine that was not run has no values to judge a constraint over: the ones the text states are of no moment of it.
+    if (res.unopened !== undefined) for (const c of sample.constraints) c.status = 'unknown';
     this.samples.push(sample);
     return sample;
   }
@@ -370,25 +359,28 @@ export class SimulationSession {
    * this step (Phase 3). Library features are excluded; name collisions keep the
    * last determined value.
    */
-  private solveSample(store: Map<string, unknown>): { solved: Record<string, number>; ok: boolean } {
+  private solveSample(model: Model, store: Map<string, unknown>): { solved: Record<string, number>; ok: boolean; values: ReadonlyMap<ElementId, number> } {
     const fixed = new Map<ElementId, number>();
+    const scope = regionScope(model, this.behaviorId);
     for (const [name, v] of store) {
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-      const id = this.nameToId.get(name);
-      if (id) fixed.set(id, v);
+      // The feature the run keeps under the name, and not one of a part inside that is named the same.
+      const f = scope.feature(name) ?? scope.inside(name);
+      if (f) fixed.set(f.id, v);
     }
     // Solve only the simulated CONTEXT's constraint network (scopeId), and report
     // only that context's features — so an unrelated part's same-named feature
     // can neither leak into `solved` nor collide with a real derived value.
-    const result = solve(this.model, { fixed, scopeId: this.contextId });
+    const result = solve(model, { fixed, scopeId: this.contextId });
     const out: Record<string, number> = {};
     for (const [id, val] of result.values) {
       if (!this.contextIds.has(id)) continue;
-      const el = this.model.get(id);
+      const el = model.get(id);
       if (!el || el.attrs.isLibrary === true || !el.declaredName) continue;
-      out[el.declaredName] = val;
+      const meant = scope.feature(el.declaredName);
+      if (meant === undefined || meant.id === id) out[el.declaredName] = val;
     }
-    return { solved: out, ok: result.converged };
+    return { solved: out, ok: result.converged, values: result.values };
   }
 }
 
@@ -402,6 +394,7 @@ export function simulateStateMachine(
   script: SimStep[] = [],
   opts: SimOptions = {},
 ): SimTrace {
+  model = pathValuesNested(model);
   return new SimulationSession(model, behaviorId, opts).run(script);
 }
 
@@ -456,21 +449,6 @@ export function discoverTriggers(model: Model, behaviorId: ElementId): string[] 
 }
 
 /* ─────────────────────────────── helpers ─────────────────────────────── */
-
-/**
- * Map the behavior's feature declaredNames → element ids, so the parametric
- * solve can fix the machine's live (name-keyed) values by id. First name wins.
- */
-function buildNameToId(model: Model, behaviorId: ElementId): Map<string, ElementId> {
-  const map = new Map<string, ElementId>();
-  const consider = (id: ElementId): void => {
-    const el = model.get(id);
-    if (el?.declaredName && !map.has(el.declaredName)) map.set(el.declaredName, id);
-  };
-  consider(behaviorId);
-  for (const d of model.descendants(behaviorId)) consider(d.id);
-  return map;
-}
 
 /** Sum the discrete time advances of a driving script. */
 function sumAdvances(script: StateStep[]): number {
@@ -528,25 +506,22 @@ function snapshotValues(store: Map<string, unknown>): Record<string, SimValue> {
 }
 
 /**
- * Evaluate every constraint/requirement expression against the CURRENT simulation
- * value store (overlaying the static model scope), so constraint status reflects
- * the live run — not the model's declared literals.
+ * The verdict of every constraint and requirement the simulated behaviour holds, over the values of the run: read as a
+ * guard of the machine is ({@link evalStr}), with units, and with what is worked out from a value the run has changed
+ * worked out again. A name that has no value so has the one the parametric solve found for its feature, if any.
+ *
+ * Only the behaviour's OWN constraints see the run's values: they are kept by bare name, and elsewhere in the model that
+ * name may be another feature's.
  */
 function checkConstraintsWithStore(
   model: Model,
   behaviorId: ElementId,
-  contextId: ElementId,
-  store: Map<string, unknown>,
-  solved: Record<string, number> = {},
+  store: ReadonlyMap<string, unknown>,
+  solved: ReadonlyMap<ElementId, number>,
 ): SimConstraintStatus[] {
-  // Only the simulated behavior's OWN constraints (its subtree) see the live
-  // store — a constraint elsewhere in the model must never be shadowed by this
-  // machine's bare-name value store (which would corrupt a same-named feature).
   const inScope = new Set<ElementId>(model.descendants(behaviorId).map((e) => e.id));
   inScope.add(behaviorId);
   const out: SimConstraintStatus[] = [];
-  const memo: DerivationMemo = new Map();
-  const fallback = liveQuantityScope(model, contextId, store, solved, memo);
   for (const el of model.ofKind('ConstraintUsage', 'RequirementUsage')) {
     if (el.attrs.isLibrary === true) continue;
     if (!inScope.has(el.id)) continue;
@@ -557,99 +532,26 @@ function checkConstraintsWithStore(
     if (isNonNormativeStatement(model, el.id)) continue;
     const expr = el.attrs.expression;
     if (typeof expr !== 'string' || expr.trim() === '') continue;
-    // The unit-aware evaluator gets the first word here for the faults it
-    // REFUSES, exactly as `checkConstraints` and `checkConstraintsNumeric` give
-    // it. This evaluator is unit-blind — it compares the raw magnitudes — so
-    // without the guard a mass against a limit mistyped as a length read
-    // `satisfied` in the simulate panel while both other surfaces refused it,
-    // a disagreement no author could explain. Only a REFUSAL is honoured: an
-    // unresolved name is ordinary ignorance the live store is here to fill,
-    // and a refusal turns on DECLARED dimensions, which no store value moves.
-    const ua = evaluateConstraintQuantityDetailed(model, el, { memo, fallback });
-    const status =
-      ua.verdict === 'unknown' && isRefusalReason(ua.reason)
-        ? 'unknown'
-        : evalConstraint(model, el.id, el.ownerId, expr, store, solved);
-    out.push({ id: el.id, name: el.declaredName ?? '', expression: expr, status });
+    // Its own names (a parameter it declares), then those around it, up to the machine's.
+    const scope = scopeOver(runScope(model, el.id), regionScope(model, stateAround(model, el.id, behaviorId)));
+    let v = evalStr(expr, store, scope);
+    if (typeof v !== 'boolean' && solved.size > 0) {
+      const over = new Map(store);
+      for (const n of quantityRefsIn(expr) ?? []) {
+        const f = scope.feature(n);
+        if (f !== undefined && !store.has(n) && solved.has(f.id)) over.set(n, solved.get(f.id));
+      }
+      v = evalStr(expr, over, scope);
+    }
+    out.push({ id: el.id, name: el.declaredName ?? '', expression: expr, status: v === true ? 'satisfied' : v === false ? 'violated' : 'unknown' });
   }
   return out;
 }
 
-/**
- * The live values a simulation step holds, as QUANTITIES the unit-aware
- * evaluator can read: the machine's own value store first, then the
- * parametric-solved values, each carrying its feature's declared unit and
- * dimension.
- *
- * WHY it is needed at all: a constraint inside a `state def` reaches its
- * context's attributes only through the store or the solve — neither of which
- * the unit-aware evaluator's static scope sees — so without this it answers
- * `unresolved` and the refusal guard above never fires on exactly the models
- * the simulator is for.
- */
-function liveQuantityScope(
-  model: Model,
-  contextId: ElementId,
-  store: Map<string, unknown>,
-  solved: Record<string, number>,
-  memo: DerivationMemo,
-): (name: string) => Quantity | undefined {
-  const nameToId = buildNameToId(model, contextId);
-  return (name: string) => {
-    const id = nameToId.get(name);
-    if (id === undefined) return undefined;
-    const live = store.get(name);
-    const v =
-      typeof live === 'number' && Number.isFinite(live)
-        ? live
-        : Object.prototype.hasOwnProperty.call(solved, name)
-          ? solved[name]
-          : undefined;
-    if (v === undefined || !Number.isFinite(v)) return undefined;
-    const facets = dimensionalFacets(model, id);
-    const dimension =
-      facets.unitDimension ?? facets.kindDimension ?? derivedDimensionOf(model, id, memo) ?? DIMENSIONLESS;
-    const q: Quantity = { magnitude: v, dimension };
-    if (facets.unit) {
-      q.unit = facets.unit;
-      if (resolveUnit(facets.unit)?.offsetSI) q.absolute = true;
-    }
-    return q;
-  };
-}
-
-function evalConstraint(
-  model: Model,
-  id: ElementId,
-  ownerId: ElementId | null,
-  expr: string,
-  store: Map<string, unknown>,
-  solved: Record<string, number>,
-): SimConstraintStatus['status'] {
-  let node;
-  try {
-    node = parseExpr(expr);
-  } catch {
-    return 'unknown';
+/** The innermost state of the machine `id` stands in, or the machine. */
+function stateAround(model: Model, id: ElementId, machineId: ElementId): ElementId {
+  for (let up = model.get(id)?.ownerId ?? null; up !== null; up = model.get(up)?.ownerId ?? null) {
+    if (up === machineId || model.get(up)?.eClass === 'StateUsage') return up;
   }
-  const ownerScope = ownerId != null ? scopeFor(model, ownerId) : undefined;
-  const selfScope = scopeFor(model, id);
-  const scope = (name: string): unknown => {
-    const fromOwner = ownerScope?.(name);
-    const base = fromOwner !== undefined ? fromOwner : selfScope(name);
-    // The live machine value overrides ONLY a name the constraint can already
-    // resolve statically — this guard stops an unrelated same-named (bare) store
-    // variable from leaking in.
-    if (base !== undefined && store.has(name)) return store.get(name);
-    // The parametric-SOLVED value is already scoped to the simulated context, so
-    // it may legitimately supply a context feature that has no static literal
-    // (e.g. a purely-derived `power`).
-    if (Object.prototype.hasOwnProperty.call(solved, name)) return solved[name];
-    return base;
-  };
-  const r = evaluate(node, scope);
-  if ('unknown' in r) return 'unknown';
-  if (r.value === true) return 'satisfied';
-  if (r.value === false) return 'violated';
-  return 'unknown';
+  return machineId;
 }

@@ -22,7 +22,9 @@ import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameCla
 
 const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
 /** What a step may say of itself without the two forms differing. */
-const LEAF_ATTRS: ReadonlySet<string> = new Set(['value', 'valueText', 'unit', 'type', 'lineComments', 'visibility']);
+const LEAF_ATTRS: ReadonlySet<string> = new Set(['value', 'valueText', 'unit', 'type', 'lineComments', 'visibility', 'keywordless']);
+/** `attribute :>> engine.mass = 100;`, and `:>> engine.mass = 100;` with no keyword. */
+const isLeaf = (e: ElementRecord): boolean => e.eClass === 'AttributeUsage' || (e.eClass === 'ReferenceUsage' && e.attrs.keywordless === true);
 
 const readings = new WeakMap<Model, { rev: number; reading: Model }>();
 const written = new WeakMap<Model, Model>();
@@ -80,7 +82,7 @@ function pathValuesOf(model: Model): PathValue[] {
     if (typeof rel.attrs.chain !== 'string' || rel.attrs.isLibrary === true) continue;
     const leaf = model.get((rel.source ?? [])[0] ?? '');
     const steps = segmentsOf(rel.attrs.chain);
-    if (leaf === undefined || leaf.eClass !== 'AttributeUsage' || leaf.ownerId === null || leaf.attrs.value === undefined || steps === undefined) continue;
+    if (leaf === undefined || !isLeaf(leaf) || leaf.ownerId === null || leaf.attrs.value === undefined || steps === undefined) continue;
     out.push({ leaf: leaf.id, rel: rel.id, steps, chain: rel.attrs.chain, plain: movable(model, leaf, rel) });
   }
   return out;
@@ -133,14 +135,15 @@ function nest(m: Model, p: PathValue): ElementId | undefined {
   };
   for (const name of p.steps.slice(0, -1)) {
     const step = featureNamed(m, scope, name);
-    if (step === undefined || !STEP_KINDS.has(step.eClass)) return giveUp();
-    one &&= isOne(m, step);
+    if (step === undefined) return giveUp();
+    // Through a step of another kind (an action, a requirement) the value is not read, nor is it read past.
+    one &&= STEP_KINDS.has(step.eClass) && isOne(m, step);
     if (step.ownerId === scope) {
       scope = step.id;
       continue;
     }
     const id = `${scope}::path::${step.id}`;
-    m.create(step.eClass, { id, ownerId: scope, attrs: step.attrs.isRef === true ? { isRef: true } : {} });
+    m.create(STEP_KINDS.has(step.eClass) ? step.eClass : 'ReferenceUsage', { id, ownerId: scope, attrs: step.attrs.isRef === true ? { isRef: true } : {} });
     m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [step.id] });
     added.push(id);
     scope = id;
@@ -175,7 +178,7 @@ function settle(m: Model, p: PathValue, owner: ElementId, at: ElementId): void {
   if (redefinedClosure(m, self).some((g) => g.attrs.value !== undefined)) setUnread(m, at, p.chain);
   const step = m.require(self.ownerId!);
   const above = new Set(generalizationsOf(m, owner).map((g) => g.id));
-  for (const f of m.ofKind('AttributeUsage')) {
+  for (const f of m.ofKind('AttributeUsage', 'ReferenceUsage')) {
     if (f.id === at || f.id === p.leaf || f.attrs.value === undefined || f.ownerId === null || f.attrs.isLibrary === true || !meets(self, f)) continue;
     const holder = m.require(f.ownerId);
     if (!meets(step, holder)) continue;

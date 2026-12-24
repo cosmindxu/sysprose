@@ -18,7 +18,7 @@ import {
   isRelationship,
 } from '@core/index';
 import { modelCommitId } from './query';
-import { unitReport, type UnitReport } from './analytics';
+import { featureQuantity, unitReport, type UnitReport } from './analytics';
 import {
   ProjectRepository,
   type Branch,
@@ -27,7 +27,7 @@ import {
   type Tag,
 } from './versioning';
 import { convert, areCompatible, UNIT_REGISTRY } from '@semantics/units';
-import { evaluateQuantity as semEvaluateQuantity, type Quantity } from '@semantics/units-eval';
+import type { Quantity } from '@semantics/units-eval';
 import {
   effectiveFeaturesWithLibrary as semEffectiveFeatures,
   conforms as semConforms,
@@ -448,11 +448,11 @@ export class ModelApi {
 
   /**
    * Evaluate a feature's value as a {@link Quantity} — its magnitude, physical
-   * dimension, and (when known) the unit it is expressed in. Returns `undefined`
-   * when the feature carries no numeric value.
+   * dimension, and (when known) the unit it is expressed in ({@link featureQuantity}).
+   * Returns `undefined` when the feature has no numeric value, or none that can be read.
    */
   evaluateQuantity(featureId: ElementId): Quantity | undefined {
-    const q = semEvaluateQuantity(this.model, featureId);
+    const q = featureQuantity(this.model, featureId);
     if (!q) return undefined;
     // The exact reading is the evaluators' own, in BigInts no JSON can carry;
     // a caller gets the quantity it always did.

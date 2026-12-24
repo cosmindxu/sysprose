@@ -4,7 +4,7 @@
  *
  * This layers a *numeric* analysis on top of the static semantics engine —
  * reusing the expression parser/evaluator ({@link ./expr}), connector/binding
- * value propagation ({@link ./connectors}.propagateValues) and the dimensional
+ * value propagation ({@link ./connectors}.seedValues) and the dimensional
  * engine ({@link ./units}) — so a parametric model's equations can be solved to
  * concrete numbers, its measures of effectiveness read off, and a design
  * variable swept to optimize an objective.
@@ -56,6 +56,7 @@
  * implementation (no third-party solver was copied).
  */
 
+import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage, refSegments } from '@core/index';
 import {
   addRationals,
@@ -72,7 +73,7 @@ import {
   type Rational,
 } from './exact';
 import { parseExpr, evaluate, exprEqual, exprRefusal, refText, writtenChains, type ExprNode } from './expr';
-import { isBindingEdge, propagateValues } from './connectors';
+import { isBindingEdge, seedValues, unitLostAt, unlikeEnds } from './connectors';
 import {
   anchorFor,
   checkConstraints,
@@ -163,12 +164,16 @@ import {
   declaredFacetsOf,
   dimensionalFacets,
   evaluateConstraintQuantityDetailed,
+  boundApart,
+  valueDerivation,
   evaluateQuantity,
   expressionValueUnitOf,
   isRefusalReason,
   isUnresolvedSentence,
   operandDerivation,
   sidesAgreeInDimension,
+  quantityRefsIn,
+  unitRefsIn,
   valueUnitRefusal,
   type ConstraintQuantityOptions,
   type DerivationMemo,
@@ -579,6 +584,7 @@ const RELATION_KINDS = new Set(['ConstraintUsage', 'CalculationUsage']);
  * only relations at or under that element are gathered.
  */
 export function gatherConstraints(model: Model, scopeId?: ElementId): Equation[] {
+  model = pathValuesNested(model);
   return gatherSystem(model, scopeId).eqs;
 }
 
@@ -650,6 +656,30 @@ function writtenNames(raw: string): ExprNode | undefined {
     node = node ? { kind: 'binary', op: '+', left: node, right: ref } : ref;
   }
   return node;
+}
+
+/** The reasons a value has none for the units in it. */
+const UNIT_REASONS: ReadonlySet<string> = new Set(['dimension', 'mismatch', 'dimension-clash', 'dimension-fault', 'offset']);
+
+/**
+ * Is the value written for `el` one the checks refuse for its units, which this lane would read as a wrong number? With a
+ * `[unit]` literal in it, lowered to SI beside numbers that are not (`22/2*25.4 + 110 [mm]` was 279.51, and a check over it
+ * satisfied here and undecided in the sweep); or a bare number beside a feature that declares a unit (`f + 5.0`, `f` in
+ * grams, was 10 where the target is in kilograms). Plain arithmetic over magnitudes in SI, or a duration left in a `Real`,
+ * stays what {@link unitBlindIds} says of it.
+ */
+function valueRefused(model: Model, el: ElementRecord, memo: DerivationMemo): boolean {
+  const raw = el.attrs.value;
+  if (typeof raw !== 'string') return false;
+  const { q, b, reason } = valueDerivation(model, el.id, memo);
+  if (q !== undefined || b !== undefined || reason === undefined || !UNIT_REASONS.has(reason)) return false;
+  if (unitRefsIn(raw).length > 0) return true;
+  if (reason !== 'dimension') return false;
+  const names = mergedScope(model, el.ownerId ?? undefined, el.id, raw);
+  return (quantityRefsIn(raw) ?? []).some((n) => {
+    const id = names.get(n);
+    return id !== undefined && declaredFacetsOf(model, id).unit !== undefined;
+  });
 }
 
 /**
@@ -751,6 +781,10 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
       // A `default` a binding overrides is no value of the feature's: the
       // binding's equation solves it, as it solves a valueless one.
       if (defaultGivesWaySomewhere(model, el)) continue;
+      if (valueRefused(model, el, memo)) {
+        unreadable.add(el.id);
+        continue;
+      }
       const eq =
         assignmentEquation(model, el, memo, () => unreadable.add(el.id)) ??
         redefinedValueEquation(model, el, memo, () => unreadable.add(el.id));
@@ -770,8 +804,9 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
     const t = carriedEnd(model, el.target?.[0]);
     if (s === undefined || t === undefined) continue;
     // An end below a scope the page leaves unread (`order`, `twins`, `redefinition`) joins nothing the check follows: the
-    // binding is read by no surface, and an end that states no value is read by none either.
-    if (withheld.has(el.id)) {
+    // binding is read by no surface, and an end that states no value is read by none either. Nor is one that would carry a
+    // quantity into a feature of another dimension ({@link unlikeEnds}): `bind len = mass` made 25 [kg] 25 metres here.
+    if (withheld.has(el.id) || unlikeEnds(model, s, t)) {
       for (const v of [s, t]) {
         const f = model.get(v);
         if (f && !hasStatedValue(model, f)) unreadable.add(v);
@@ -1278,6 +1313,8 @@ function assignmentEquation(
   onRefused?: () => void,
 ): Equation | undefined {
   const raw = el.attrs.value;
+  // A stated Boolean is no number, and no freedom either: a search over `if c ? 1.0 else 2.0` moved a `c = false` to -0.99.
+  if (typeof raw === 'boolean') onRefused?.();
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
   if (s === '') return undefined;
@@ -1946,6 +1983,7 @@ function instanceBindingEquation(
   const [left, a] = end(0);
   const [right, b] = end(1);
   if (a === undefined || b === undefined) return undefined;
+  const unlike = unlikeEnds(model, a, b);
   const nameToId = new Map<string, ElementId>([
     [left, a],
     [right, b],
@@ -1956,6 +1994,13 @@ function instanceBindingEquation(
   const keyed = keyedNames(model, { ...edge, ownerId: at.id }, { kind: 'binary', op: '==', left: lhs, right: rhs }, nameToId, inst);
   const names = keyed?.nameToId ?? nameToId;
   const vars = [...new Set([names.get(left)!, names.get(right)!])];
+  if (unlike) {
+    for (const v of vars) {
+      const f = model.get(baseIdOf(v));
+      if (f && !hasStatedValue(model, f)) system.unreadable.add(v);
+    }
+    return undefined;
+  }
   const eq: Equation = { vars, lhs, rhs, expr, raw: `${left} = ${right} (${edge.id} in ${inst})`, nameToId: names };
   const scale = scaleOfRelation(model, a === b ? [a] : [a, b], [expr], nameToId, false, NO_MARKERS, memo);
   const scaled = keyed ? rekeyed(scale, nameToId, names) : scale;
@@ -2040,6 +2085,7 @@ function isInequalityOp(op: string): op is ComparisonOp {
  * or under that element are gathered.
  */
 export function gatherInequalities(model: Model, scopeId?: ElementId): Inequality[] {
+  model = pathValuesNested(model);
   const inScope = scopeFilter(model, scopeId);
   const out: Inequality[] = [];
   const memo: DerivationMemo = new Map();
@@ -2178,7 +2224,7 @@ const SOLVED = new WeakMap<Model, Map<string, { rev: number; core: SolveCore }>>
  * Seeds every feature carrying a literal numeric `attrs.value`, then iterates
  * constraint propagation — orienting each equation to solve for its single
  * remaining unknown, plus binding-connector value propagation
- * ({@link propagateValues}) — to a fixpoint. Any coupled/implicit residuals left
+ * ({@link seedValues}) — to a fixpoint. Any coupled/implicit residuals left
  * over are driven under `opts.tol` with a bounded finite-difference Newton
  * (least-squares) step. Deterministic.
  *
@@ -2187,9 +2233,19 @@ const SOLVED = new WeakMap<Model, Map<string, { rev: number; core: SolveCore }>>
  * freedom is a choice, not an answer, and nothing is judged at it.
  */
 export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
+  model = pathValuesNested(model);
   const core = solveCore(model, opts);
+  const values = determinedValues(core);
+  // Nor is the end of a binding whose other end the model gives another value: the solve stopped at one of the two.
+  if (opts.fixed === undefined) {
+    const memo: DerivationMemo = new Map();
+    for (const id of values.keys()) {
+      const f = model.get(id);
+      if (f !== undefined && !hasStatedValue(model, f) && boundApart(model, id, memo)) values.delete(id);
+    }
+  }
   return {
-    values: determinedValues(core),
+    values,
     converged: core.converged,
     iterations: core.iterations,
     residual: core.residual,
@@ -2380,13 +2436,15 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
   const own = held.size === 0 ? eqs : eqs.filter((eq) => !isCheck(eq) || !eq.vars.some((v) => held.has(v)));
   // Numeric binding-propagated values (seed additional equalities) — never a
   // value that contradicts a binding it overrides, which nothing here reads.
-  const propagated = numericPropagation(model);
+  const propagated = numericPropagation(model, new Map([...fixedIds].map((id) => [id, values.get(id)!])));
   const definitions = sharedDefinitions(model);
   for (const id of propagated.keys()) {
     const el = model.get(id);
     if (el && el.attrs.value !== undefined && (definitions.contradiction(el) || statedAgainstBoundSomewhere(model, el))) {
       propagated.delete(id);
     }
+    // Nor one a binding carries to a feature two asserted equations give two values: it settles neither.
+    else if (el && !hasStatedValue(model, el) && readsContradictedDefinition(model, id)) propagated.delete(id);
     // Nor a value that reached a feature through a binding into a scope the page leaves unread.
     else if (definitions.withheldJoins().ends.has(id)) propagated.delete(id);
   }
@@ -4622,10 +4680,10 @@ function sharedValue(
   return p !== undefined && p === modelPoint.get(v);
 }
 
-/** Numeric-only view of {@link propagateValues}. */
-function numericPropagation(model: Model): Map<ElementId, number> {
+/** Numeric-only view of {@link seedValues}. */
+function numericPropagation(model: Model, fixed: ReadonlyMap<ElementId, number>): Map<ElementId, number> {
   const out = new Map<ElementId, number>();
-  for (const [id, v] of propagateValues(model)) {
+  for (const [id, v] of seedValues(model, fixed)) {
     if (typeof v === 'number' && Number.isFinite(v)) out.set(id, v);
   }
   return out;
@@ -5697,6 +5755,7 @@ function numericSeedOf(model: Model, feat: ElementRecord, memo: DerivationMemo =
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
   if (s === '') return undefined;
+  if (valueRefused(model, feat, memo)) return undefined;
   if (expressionValueUnitOf(feat) !== undefined) return liftedSeedOf(model, feat, s, memo);
   try {
     const r = evaluate(parseExpr(s), () => undefined);
@@ -5784,6 +5843,7 @@ const MOE_NAME_RE = /moe|measure|objective/i;
  * the model states, and it turned on the order of the text.
  */
 export function evaluateMoEs(model: Model): MeasureResult[] {
+  model = pathValuesNested(model);
   const solved = solve(model);
   const unitBlind = unitBlindIds(model);
   const out: MeasureResult[] = [];
@@ -5906,6 +5966,7 @@ export function optimize(
   variableIds: ElementId[],
   opts: OptimizeOptions = {},
 ): OptimizeResult {
+  model = pathValuesNested(model);
   const sense: OptimizeSense = opts.sense ?? 'min';
   const maxIter = Math.max(1, opts.maxIter ?? 40);
   const tol = opts.tol ?? 1e-7;
@@ -5914,6 +5975,7 @@ export function optimize(
   const ineqs = opts.constraints ? gatherInequalities(model) : [];
 
   const best = new Map<ElementId, number>();
+  const moves = new Set(variableIds);
   const seeds: DerivationMemo = new Map();
   for (const id of variableIds) {
     const [lo, hi] = bounds.get(id) ?? [0, 1];
@@ -5929,8 +5991,8 @@ export function optimize(
     if (core.unsettled.has(objectiveId)) return Number.POSITIVE_INFINITY;
     const at = determinedValues(core);
     let v = at.get(objectiveId);
-    if ((v === undefined || !Number.isFinite(v)) && !readsContradictedDefinition(model, objectiveId)) {
-      // Not for an objective two asserted equations give two values: the first one written is no value of it.
+    if ((v === undefined || !Number.isFinite(v)) && !readsContradictedDefinition(model, objectiveId) && !valueTurnsOn(model, objectiveId, moves)) {
+      // Nor for one that turns on what is searched: its value in the model is its value at another point. Not for an objective two asserted equations give two values: the first one written is no value of it.
       const r = evaluateFeatureValue(model, objectiveId);
       v = 'value' in r && typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : undefined;
     }
@@ -6018,6 +6080,25 @@ export function optimize(
   return result;
 }
 
+/**
+ * May the value the model gives feature `id` turn on one of `moved`? Then it is no value of `id` once they are set to others.
+ * One no value is written for is taken to, for an equation or a binding may give it one, and so is one over a name not found.
+ */
+export function valueTurnsOn(model: Model, id: ElementId, moved: ReadonlySet<ElementId>, seen = new Set<ElementId>()): boolean {
+  if (moved.has(id)) return true;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const el = model.get(id);
+  const value = el?.attrs.value;
+  if (el === undefined || value === undefined) return true;
+  if (typeof value !== 'string' || /^"[^"]*"$/.test(value.trim())) return false;
+  const scope = relationScope(model, el);
+  return relationNamesOf(value).some((name) => {
+    const read = scope.get(name);
+    return read === undefined || valueTurnsOn(model, read, moved, seen);
+  });
+}
+
 /** Penalty weight for inequality violations in constrained {@link optimize}. */
 const INEQ_PENALTY_WEIGHT = 1e6;
 
@@ -6035,6 +6116,7 @@ function objectiveValue(
   // A value two asserted equations give two values has none to read in their place (the first one written is
   // no value of it, and it turned on the order of the text).
   if (readsContradictedDefinition(model, objectiveId)) return undefined;
+  if (valueTurnsOn(model, objectiveId, new Set(fixed.keys()))) return undefined;
   // Objective not part of the solved system — evaluate its own value directly.
   const r = evaluateFeatureValue(model, objectiveId);
   if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return r.value;
@@ -6116,6 +6198,7 @@ function normalizeBounds(
  * never a violation. Deterministic and bounded.
  */
 export function solveFeasible(model: Model, opts: FeasibilityOptions = {}): FeasibilityResult {
+  model = pathValuesNested(model);
   return feasibleFrom(model, opts, solveCore(model, opts));
 }
 
@@ -6795,6 +6878,7 @@ export function checkConstraintsNumeric(
   model: Model,
   opts: SolveOptions = {},
 ): NumericConstraintResult[] {
+  model = pathValuesNested(model);
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = solveCore(model, opts);
   return numericRows(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
@@ -6849,6 +6933,7 @@ function numericRows(
     checks ??= new Map(sweep().map((c) => [c.id, c.message.replace(/^Could not evaluate: /, '')]));
     return checks.get(id);
   };
+  let unitLost: ReadonlySet<ElementId> | undefined;
   let verdicts: Map<ElementId, ConstraintCheck> | undefined;
   const checkVerdictOf = (id: ElementId): ConstraintCheck | undefined => {
     verdicts ??= new Map(sweep().map((c) => [c.id, c]));
@@ -7057,6 +7142,13 @@ function numericRows(
     // A name read at the model's value where the point moved what it reads.
     if (at !== undefined && at.stale.length > 0) {
       row.reason = staleSentence(at.stale);
+      out.push(row);
+      continue;
+    }
+
+    // A number a binding brought out of its unit is compared with nothing the validation surface does not compare it with.
+    if (body !== undefined && relationVarsOf(body.node, keys).some((v) => (unitLost ??= unitLostAt(model)).has(baseIdOf(v))) && checkVerdictOf(el.id)?.result === 'unknown') {
+      row.reason = checkSentence(el.id);
       out.push(row);
       continue;
     }
@@ -7385,6 +7477,15 @@ function numericRows(
         row.result = violated ? 'violated' : 'satisfied';
         if (!violated) row.amount = 0;
       }
+    }
+    // One that holds at one of the two values the bindings of a feature give it passes nothing: the solve took the first.
+    const heldApart = (v: ElementId): boolean => {
+      const f = model.get(v);
+      return f !== undefined && !hasStatedValue(model, f) && boundApart(model, v, memo);
+    };
+    if (row.result === 'satisfied' && body !== undefined && relationVarsOf(body.node, keys).some(heldApart) && checkVerdictOf(el.id)?.result === 'unknown') {
+      row.result = 'unknown';
+      row.reason = checkSentence(el.id);
     }
     // A PLAIN constraint the solve took as a design equation holds because
     // the solve made it hold: said so, for a `satisfied` that is no check.

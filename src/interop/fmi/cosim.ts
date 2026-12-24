@@ -30,8 +30,11 @@
  *    lands its final sample exactly on `until`.
  */
 
+import { pathValuesNested } from '@semantics/path-values';
 import { type ElementId, type Model } from '@core/index';
 import { solve } from '@semantics/index';
+import { valueTurnsOn } from '@semantics/solver';
+import { convert as convertUnit, dimEqual, resolveUnit } from '@semantics/units';
 import { fmiVariablesOf, type FmiVariable } from './model-description';
 
 /** A co-simulated FMU instance (the fmi3 co-simulation subset this master uses). */
@@ -62,6 +65,8 @@ export interface CoSimConnection {
   fromVr: number;
   toInstance: string;
   toVr: number;
+  /** Takes a value from the unit of the output to the unit of the input, where the two differ. */
+  convert?: (value: number) => number;
 }
 
 /** One co-simulation time sample: every instance's variable values. */
@@ -84,6 +89,20 @@ function cloneSample(s: CoSimSample): CoSimSample {
   const values: Record<string, Record<string, number>> = {};
   for (const k of Object.keys(s.values)) values[k] = { ...s.values[k] };
   return { step: s.step, clock: s.clock, ok: s.ok, values };
+}
+
+/**
+ * How a value goes from an output in the unit `from` to an input in `to`: copied as it stood, 7 of an output in kg was 7 of an
+ * input in g. `undefined` where there is nothing to convert: one unit, or a side that is a plain number. Two units of different
+ * dimensions, or two of which one is not known here, are no coupling.
+ */
+function converterOf(from: string | undefined, to: string | undefined, what: string): ((value: number) => number) | undefined {
+  if (from === undefined || to === undefined || from === to) return undefined;
+  const a = resolveUnit(from);
+  const b = resolveUnit(to);
+  if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) throw new Error(`${what}: a value in "${from}" does not convert to "${to}".`);
+  if (a.factorToSI === b.factorToSI && (a.offsetSI ?? 0) === (b.offsetSI ?? 0)) return undefined;
+  return (value) => convertUnit(value, a, b);
 }
 
 /* ─────────────────────────────── master ──────────────────────────────── */
@@ -117,7 +136,8 @@ export class CoSimMaster {
       );
     if (this.connections.some((c) => c.toInstance === toInstance && c.toVr === to.valueReference))
       throw new Error(`connect: input "${toInstance}.${toVar}" already has a driver.`);
-    this.connections.push({ fromInstance, fromVr: from.valueReference, toInstance, toVr: to.valueReference });
+    const convert = converterOf(from.unit, to.unit, `connect: "${fromInstance}.${fromVar}" to "${toInstance}.${toVar}"`);
+    this.connections.push({ fromInstance, fromVr: from.valueReference, toInstance, toVr: to.valueReference, ...(convert ? { convert } : {}) });
     return this;
   }
 
@@ -189,7 +209,7 @@ export class CoSimMaster {
     for (const c of this.connections) {
       const from = this.instances.get(c.fromInstance);
       const to = this.instances.get(c.toInstance);
-      if (from && to) pending.push({ to, vr: c.toVr, value: from.getReal(c.fromVr) });
+      if (from && to) pending.push({ to, vr: c.toVr, value: c.convert ? c.convert(from.getReal(c.fromVr)) : from.getReal(c.fromVr) });
     }
     for (const p of pending) p.to.setReal(p.vr, p.value);
   }
@@ -228,17 +248,31 @@ export class CoSimMaster {
  * co-sim variables (a numeric solve would otherwise launder their starts).
  */
 export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instance {
+  model = pathValuesNested(model);
   const variables = fmiVariablesOf(model, blockId).filter(
     (v) => v.type === 'Float64' || v.type === 'Int64',
   );
   const byVr = new Map(variables.map((v) => [v.valueReference, v]));
   const inputs = new Map<ElementId, number>(); // featureId → held value
+  const given = new Set<ElementId>(); // the features the caller has set since the start
   let solved = new Map<ElementId, number>();
+  let held = inputs;
   let solvedOk = true;
   let dirty = true;
 
+  /**
+   * The values the solve holds: those the caller set, and the starts none of them moves. The start of a parameter was computed
+   * from the values the model states: held at it, `x = b * 2.0` stayed at 2 with b set to 5.
+   */
+  const heldValues = (): Map<ElementId, number> => {
+    if (given.size === 0) return inputs;
+    const parameters = new Set(variables.filter((v) => v.causality === 'parameter').map((v) => v.featureId));
+    return new Map([...inputs].filter(([id]) => given.has(id) || !parameters.has(id) || !valueTurnsOn(model, id, given)));
+  };
+
   const seedInputs = (): void => {
     inputs.clear();
+    given.clear();
     for (const v of variables) {
       // A start the model does not state (two asserted equations give the feature two values, or it gives none) is the
       // type's default and no value to hold: the solve leaves such a feature free, and its outputs read back as NaN.
@@ -252,6 +286,7 @@ export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instan
 
   const ensureSolved = (): void => {
     if (!dirty) return;
+    held = heldValues();
     // A non-finite held input cannot be a fixed override (solve filters it out),
     // which would silently launder into fabricated finite outputs — so flag the
     // step as non-converged and let those outputs read back as NaN.
@@ -260,7 +295,7 @@ export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instan
       solved = new Map();
       solvedOk = false;
     } else {
-      const r = solve(model, { fixed: inputs, scopeId: blockId });
+      const r = solve(model, { fixed: held, scopeId: blockId });
       solved = r.values;
       // An output the equations leave free has no value to hand on: it is not
       // in `r.values`, so it reads back as NaN, and the step is no evaluation.
@@ -286,14 +321,15 @@ export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instan
       const v = byVr.get(vr);
       if (v && (v.causality === 'input' || v.causality === 'parameter')) {
         inputs.set(v.featureId, value);
+        given.add(v.featureId);
         dirty = true;
       }
     },
     getReal(vr) {
       const v = byVr.get(vr);
       if (!v) return NaN;
-      if (inputs.has(v.featureId)) return inputs.get(v.featureId)!;
       ensureSolved();
+      if (held.has(v.featureId)) return held.get(v.featureId)!;
       return solved.get(v.featureId) ?? NaN;
     },
     converged() {
@@ -302,6 +338,7 @@ export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instan
     },
     terminate() {
       inputs.clear();
+      held = inputs;
       solved = new Map();
     },
   };

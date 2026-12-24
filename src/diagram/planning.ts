@@ -9,6 +9,13 @@
 import type { ElementId, ElementRecord } from '@core/index';
 import { Model } from '@core/index';
 import type { PlanConfig, PlanGroup, PlanMember, PlanModel, PlanWave } from './types';
+import { readsContradictedDefinition } from '@semantics/defining-equation';
+import { keySegment } from '@semantics/expr';
+import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
+import { pathValuesNested } from '@semantics/path-values';
+import { runScope } from '@semantics/run-scope';
+import { DIMENSIONLESS, dimEqual, siSymbolOf } from '@semantics/units';
+import { isRefusalReason, quantityIn, type Quantity } from '@semantics/units-eval';
 import { type Graph, hashSeed, louvain, makeRng } from './graph-algorithms';
 
 /* ──────────────────────────── grouping + workload ────────────────────────── */
@@ -28,26 +35,60 @@ const DEPENDENCY_KINDS = new Set(['Dependency', 'Derive', 'Trace', 'Refine']);
 const labelOf = (el: ElementRecord): string =>
   el.declaredName ?? el.declaredShortName ?? (el.attrs.reqId as string | undefined) ?? el.eClass;
 
+/** What an atomic element says of its workload: a quantity, nothing at all, or something no number can be read from. */
+type Stated = { q: Quantity } | 'none' | { unread: string };
+
 /**
- * Each atomic element's workload: a positive numeric value, else 1. Reads the
- * element-level `attrs[attr]` (programmatic models), then falls back to a child
- * `attribute <attr> = N` feature — how TEXT authoring stores it: a child
- * AttributeUsage/AttributeDefinition named `attr` carrying `attrs.value`.
+ * What `el` states under `attr`: the element-level `attrs[attr]` (programmatic models), else the value of the feature
+ * it has of that name — its own, inherited, derived, bound or given by a path — as a check written in `el` reads it.
  */
-function workloadOf(model: Model, el: ElementRecord, attr: string): number {
-  let raw: unknown = el.attrs[attr];
-  if (raw === undefined) {
-    const child = model
-      .children(el.id)
-      .find(
-        (c) =>
-          c.declaredName === attr &&
-          (c.eClass === 'AttributeUsage' || c.eClass === 'AttributeDefinition'),
-      );
-    raw = child?.attrs.value;
+function statedWorkload(model: Model, el: ElementRecord, attr: string): Stated {
+  const raw = el.attrs[attr];
+  if (raw !== undefined) {
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    return Number.isFinite(n) ? { q: { magnitude: n, dimension: DIMENSIONLESS } } : { unread: `\`${attr}\` is no number` };
   }
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-  return Number.isFinite(n) && n > 0 ? n : 1;
+  const feature =
+    effectiveFeatures(model, el.id).find((f) => f.attrs.isLibrary !== true && effectiveNameOf(model, f) === attr) ??
+    model.children(el.id).find((c) => c.declaredName === attr && c.eClass === 'AttributeDefinition');
+  if (feature === undefined) return 'none';
+  const scope = runScope(model, el.id);
+  const name = keySegment(attr);
+  const r = scope.reading(name);
+  if (r !== undefined && 'q' in r) return Number.isFinite(r.q.magnitude) ? { q: r.q } : { unread: `\`${attr}\` is no finite number` };
+  const value = feature.eClass === 'AttributeDefinition' ? feature.attrs.value : scope(name);
+  if (typeof value === 'number' && Number.isFinite(value)) return { q: { magnitude: value, dimension: DIMENSIONLESS } };
+  if (value !== undefined) return { unread: `\`${attr}\` is no number` };
+  const written = [feature, ...redefinedClosure(model, feature)].some((f) => f.attrs.value !== undefined);
+  const refused = r !== undefined && 'refused' in r && isRefusalReason(r.refused);
+  return written || refused || readsContradictedDefinition(model, feature.id) ? { unread: `no value can be worked out for \`${attr}\`` } : 'none';
+}
+
+/** One atomic's size in the plan; `unread` says why it is the stand-in 1 although the model says something of it. */
+interface Workload {
+  size: number;
+  unread?: string;
+}
+
+/**
+ * The workload of each atomic, all in one unit: the first one stated with a unit gives it, and the others are
+ * converted to it, since 2 [h] and 30 [min] have no sum as 32. An atomic that states none counts as 1.
+ */
+function workloadsOf(asWritten: Model, atomics: readonly ElementRecord[], attr: string): { of: Map<ElementId, Workload>; unit?: string } {
+  const model = pathValuesNested(asWritten);
+  const stated = new Map(atomics.map((a) => [a.id, statedWorkload(model, model.get(a.id) ?? a, attr)] as const));
+  const quantities = [...stated.values()].flatMap((s) => (typeof s === 'object' && 'q' in s ? [s.q] : []));
+  const base = quantities.find((q) => q.unit !== undefined) ?? quantities.find((q) => !dimEqual(q.dimension, DIMENSIONLESS));
+  const unit = base === undefined ? undefined : base.unit ?? siSymbolOf(base.dimension);
+  const sizeOf = (s: Stated): Workload => {
+    if (s === 'none') return { size: 1 };
+    if ('unread' in s) return { size: 1, unread: s.unread };
+    if (!dimEqual(s.q.dimension, base?.dimension ?? DIMENSIONLESS)) return { size: 1, unread: `\`${attr}\` is not in a unit the others convert to${unit ? ` (${unit})` : ''}` };
+    const n = quantityIn(s.q, base?.unit)?.magnitude;
+    if (n === undefined) return { size: 1, unread: `the unit of \`${attr}\` is not known` };
+    return n >= 0 ? { size: n } : { size: 1, unread: `\`${attr}\` is negative (${n})` };
+  };
+  return { of: new Map([...stated].map(([id, s]) => [id, sizeOf(s)] as const)), ...(unit !== undefined ? { unit } : {}) };
 }
 
 /** The GROUP element id an atomic rolls up to, per the grouping mode (or undefined). */
@@ -684,11 +725,14 @@ export function buildPlan(model: Model, config: PlanConfig): PlanModel {
   const groups = new Map<ElementId, PlanGroup>();
   const ungrouped: PlanMember[] = [];
   let totalWorkload = 0;
+  const workloads = workloadsOf(model, atomics, config.workloadAttr);
+  const unread: PlanMember[] = [];
   for (const a of atomics) {
-    const w = workloadOf(model, a, config.workloadAttr);
+    const { size: w, unread: why } = workloads.of.get(a.id)!;
     totalWorkload += w;
     const gid = groupIdOf(model, a, config);
-    const member: PlanMember = { id: a.id, label: labelOf(a), workload: w };
+    const member: PlanMember = { id: a.id, label: labelOf(a), workload: w, ...(why !== undefined ? { unread: why } : {}) };
+    if (why !== undefined) unread.push(member);
     if (!gid) {
       ungrouped.push(member);
       continue;
@@ -813,6 +857,8 @@ export function buildPlan(model: Model, config: PlanConfig): PlanModel {
   return {
     waves,
     ungrouped,
+    unread,
+    ...(workloads.unit !== undefined ? { workloadUnit: workloads.unit } : {}),
     totalWorkload,
     groupCount: groups.size,
     atomicCount: atomics.length,

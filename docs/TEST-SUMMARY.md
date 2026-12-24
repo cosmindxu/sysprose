@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 205
-- **Tests:** 7009 total — 7009 passed, 0 failed, 0 skipped
+- **Files:** 206
+- **Tests:** 7202 total — 7202 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -27,6 +27,7 @@
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
 | test/integration/library-resolve.fixpoint.test.ts | 6 | 0 | 0 |
 | test/integration/library-resolve.integration.test.ts | 5 | 0 | 0 |
+| test/integration/one-reading.integration.test.ts | 193 | 0 | 0 |
 | test/integration/persist-api.persistence.test.ts | 21 | 0 | 0 |
 | test/integration/persist-api.rest.test.ts | 12 | 0 | 0 |
 | test/integration/persist-api.sdk.test.ts | 8 | 0 | 0 |

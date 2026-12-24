@@ -1,0 +1,430 @@
+/**
+ * The names a behaviour reads while it runs, as the checks read them.
+ *
+ * A guard, an `if`, a loop's condition and an assignment are expressions over the features around them and the values
+ * the run has set. They were read as bare numbers: `m < c` over 5000 [g] and 10 [kg] was false in a run and satisfied in
+ * a check. Here a name has the value and the unit the check gives it ({@link readingsIn}), and a value the run set is in
+ * the unit of the feature it was set on.
+ */
+import type { ElementId, ElementRecord, Model } from '@core/index';
+import { isUsage } from '@core/index';
+import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
+import { scopeFor, type Scope } from './evaluate-model';
+import { bindingEquivalenceClasses, propagateValues } from './connectors';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { evaluate, parseExpr } from './expr';
+import { declaredFacetsOf, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
+import { DIMENSIONLESS, dimEqual, dimensionOf, resolveUnit } from './units';
+
+type Facets = ReturnType<typeof declaredFacetsOf>;
+
+/** A {@link Scope} that also says what a name reads as with its unit, and what its feature declares. */
+export interface RunScope extends Scope {
+  reading(name: string): Reading | undefined;
+  /** The feature the name means here. */
+  feature(name: string): ElementRecord | undefined;
+  /** The feature the name means where it is written, with what stands around it at any height: `h.x` in the machine of h. */
+  around(name: string): ElementRecord | undefined;
+  /** The value the checks give the feature the name means `around`, where neither the machine nor its holder has one of the name. */
+  outer(name: string): unknown;
+  /** Is the value read for the name the one of a definition, where the walk is of an instance that gives another to what it rests on? */
+  stale?(name: string): boolean;
+  /** Where it means none here: the feature of a step or a state inside, which a run holds under its bare name. */
+  inside(name: string): ElementRecord | undefined;
+  facets(name: string): Facets | undefined;
+  /** The features the value of `f` rests on ({@link restsOn}). */
+  rests(f: ElementRecord): Rests;
+  /** The expression the value of `f` is written as, with the feature each name of it means where it is written. */
+  written(f: ElementRecord): Written | undefined;
+  /** Is `f` the feature `id`, or a redefinition of it? */
+  isA(f: ElementRecord, id: ElementId): boolean;
+  /** Is `f` in no definition, so that every name that means it means one feature of one thing? */
+  single(f: ElementRecord): boolean;
+  facetsOf(f: ElementRecord): Facets;
+  /** The names that stand for a loop's item or a parameter here ({@link withNames}). */
+  readonly locals?: ReadonlySet<string>;
+}
+
+export interface Rests {
+  readonly on: ReadonlySet<ElementId>;
+  /** Something it rests on was not found, so it may rest on anything. */
+  readonly open: boolean;
+}
+
+interface Written {
+  readonly text: string;
+  meant(name: string): ElementRecord | undefined;
+  /** Is `g` a feature of the element the expression is written in, and so another one in each instance of it? */
+  beside(g: ElementRecord): boolean;
+}
+
+export const isRunScope = (s: Scope): s is RunScope => 'reading' in s;
+
+const NO_FACETS: Facets = {};
+
+/** The scope of `contextId`. Every answer is kept: a scope is of one revision of the model. */
+export function runScope(model: Model, contextId: ElementId): RunScope {
+  const plain = scopeFor(model, contextId);
+  const memo: DerivationMemo = new Map();
+  const readings = readingsIn(model, contextId, memo);
+  const names = sharedDefinitions(model).scope(contextId, 'all');
+  const ids = new Map<string, ElementId | undefined>();
+  const idOf = (name: string): ElementId | undefined => {
+    if (!ids.has(name)) {
+      const id = featureIn(model, contextId, name);
+      const f = id === undefined ? undefined : model.get(id);
+      // A bare name may also find a feature of a step inside: what the name means around it comes first.
+      ids.set(name, f !== undefined && !name.includes('.') && f.ownerId !== contextId && model.ancestors(f.id).some((a) => a.id === contextId) ? undefined : id);
+    }
+    return ids.get(name);
+  };
+  let held: Map<string, ElementRecord> | undefined;
+  const feature = (name: string): ElementRecord | undefined => {
+    const id = idOf(name);
+    return id === undefined ? undefined : model.get(id);
+  };
+  const inside = (name: string): ElementRecord | undefined => {
+    if (held === undefined) {
+      held = new Map();
+      for (const d of model.descendants(contextId)) if (isUsage(d.eClass) && d.eClass !== 'AssignmentActionUsage' && d.declaredName && !held.has(d.declaredName)) held.set(d.declaredName, d);
+    }
+    return held.get(name);
+  };
+  // What an item is by `default`, or starts from, is not what the one that arrives is.
+  const ofArrival = (name: string): boolean => {
+    if (!name.includes('.') || model.get(featureFrom(model, contextId, name.split('.')[0]!) ?? '')?.eClass !== 'AcceptActionUsage') return false;
+    const f = around(name);
+    const g = f === undefined ? undefined : statedBy(model, f);
+    return g === undefined || g.attrs.defaultValue === true || g.attrs.initialValue === true || typeof g.attrs.value === 'string';
+  };
+  const kept = new Map<string, Reading | undefined>();
+  const reading = (name: string): Reading | undefined => {
+    if (kept.has(name)) return kept.get(name);
+    const id = idOf(name);
+    if ((id === undefined && names.has(name)) || ofArrival(name)) return undefined;
+    const f = id === undefined ? undefined : model.get(id);
+    // Two asserted equations that disagree give no value: the first one written is not chosen.
+    const torn = f !== undefined && typeof f.attrs.value !== 'number' && typeof f.attrs.value !== 'boolean' && readsContradictedDefinition(model, f.id);
+    // The checks' own reader finds the assignment under the name, where there is one.
+    let r = torn ? ({ refused: 'contradiction' } as const) : id !== undefined && id !== names.get(name) ? undefined : readings(name);
+    // One no value is written for may have it from a binding.
+    if (!torn && f !== undefined && (r === undefined || ('refused' in r && !isRefusalReason(r.refused)))) {
+      const d = valueDerivation(model, f.id, memo);
+      if (d.q !== undefined) r = { q: d.q };
+      else if (d.b !== undefined) r = { b: d.b };
+      else r = boundReading(model, f) ?? r;
+    }
+    kept.set(name, r);
+    return r;
+  };
+  const outward = new Map<string, ElementRecord | undefined>();
+  const around = (name: string): ElementRecord | undefined => {
+    if (!outward.has(name)) outward.set(name, feature(name) ?? model.get(featureFrom(model, contextId, name) ?? ''));
+    return outward.get(name);
+  };
+  const facets = (name: string): Facets | undefined => {
+    const f = feature(name) ?? inside(name) ?? around(name);
+    return f === undefined ? undefined : declaredFacetsOf(model, f.id);
+  };
+  const outer = (name: string): unknown => {
+    const f = feature(name) !== undefined || inside(name) !== undefined ? undefined : around(name);
+    if (f === undefined || ofArrival(name) || readsContradictedDefinition(model, f.id)) return undefined;
+    const d = valueDerivation(model, f.id, memo);
+    return d.q === undefined ? d.b : quantityIn(d.q, facets(name)?.unit)?.magnitude;
+  };
+  const value = (name: string): unknown => {
+    const r = reading(name);
+    if (r === undefined) return (names.has(name) && idOf(name) !== names.get(name)) || ofArrival(name) ? undefined : plain(name);
+    if ('b' in r) return r.b;
+    if ('refused' in r) return isRefusalReason(r.refused) ? undefined : plain(name);
+    return quantityIn(r.q, facets(name)?.unit)?.magnitude;
+  };
+  return Object.assign(value, {
+    reading,
+    feature,
+    around,
+    outer,
+    inside,
+    facets,
+    rests: (f: ElementRecord) => restsOn(model, f.id),
+    written: (f: ElementRecord) => writtenOf(model, f),
+    isA: (f: ElementRecord, id: ElementId) => f.id === id || redefinedClosure(model, f).some((x) => x.id === id),
+    single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
+    facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
+  });
+}
+
+/**
+ * The feature `name` means in `holder`, whether the names of a check there have it or not. They leave out what the steps
+ * of an action hold (`f.o`), and an x beside an assignment to it: `assign x := 5;` says what x becomes and declares no x.
+ */
+function featureIn(model: Model, holder: ElementId, name: string): ElementId | undefined {
+  const id = sharedDefinitions(model).scope(holder, 'all').get(name);
+  if (id !== undefined && model.get(id)?.eClass !== 'AssignmentActionUsage') return id;
+  const dot = name.lastIndexOf('.');
+  const at = dot < 0 ? holder : featureIn(model, holder, name.slice(0, dot));
+  if (at === undefined) return undefined;
+  const last = name.slice(dot + 1);
+  const hits = effectiveFeatures(model, at).filter((f) => f.eClass !== 'AssignmentActionUsage' && (f.declaredName ?? effectiveNameOf(model, f)) === last);
+  return hits.length === 1 ? hits[0]!.id : undefined;
+}
+
+/** The feature `name` means where it is written in `owner`: of the nearest element around that has its first name (KerML §8.2.3.5). */
+function featureFrom(model: Model, owner: ElementId, name: string): ElementId | undefined {
+  const head = name.split('.')[0]!;
+  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
+    if (featureIn(model, at, head) !== undefined) return featureIn(model, at, name);
+  }
+  return undefined;
+}
+
+/** The statement that gives `f` its value: its own, else the nearest one it redefines. */
+function statedBy(model: Model, f: ElementRecord): ElementRecord | undefined {
+  return [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
+}
+
+function writtenOf(model: Model, f: ElementRecord): Written | undefined {
+  const g = statedBy(model, f);
+  if (g === undefined || g.ownerId === null || typeof g.attrs.value !== 'string' || g.attrs.initialValue === true) return undefined;
+  const owner = g.ownerId;
+  return {
+    text: typeof g.attrs.unit === 'string' ? `(${g.attrs.value}) [${g.attrs.unit}]` : g.attrs.value,
+    meant: (name) => model.get(featureFrom(model, owner, name) ?? ''),
+    beside: (x) => x.ownerId === owner || generalizationsOf(model, owner).some((o) => o.id === x.ownerId),
+  };
+}
+
+/** {@link restsOn}, and the asserted equations by the features they name, kept for one revision of the model. */
+const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]> }>();
+type Named = { ids: ElementId[]; open: boolean };
+
+/** The features the names of `text` mean in `owner`. */
+function namedIn(model: Model, text: string, owner: ElementId): Named {
+  const read = quantityRefsIn(text);
+  const ids = (read ?? []).map((n) => featureFrom(model, owner, n));
+  return { ids: ids.filter((i) => i !== undefined), open: read === undefined || ids.includes(undefined) };
+}
+
+/**
+ * The features the value a check gives `id` rests on, itself included: those its expression names, those a binding or an
+ * asserted equation holds it to, and what each of them rests on. A start value (`:=`) is worked out once, so what its
+ * expression names does not count. The checks read the values the text states; once a run has set one of these, that
+ * answer is about a model that is no longer the one at hand.
+ */
+function restsOn(model: Model, id: ElementId): Rests {
+  let kept = RESTS.get(model);
+  if (kept === undefined || kept.rev !== model.rev) {
+    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map() };
+    for (const members of bindingEquivalenceClasses(model)) for (const m of members) kept.bound.set(m, members);
+    for (const c of model.ofKind('ConstraintUsage')) {
+      if (c.attrs.isLibrary === true || c.ownerId === null || typeof c.attrs.expression !== 'string' || !isAsserted(c)) continue;
+      const named = namedIn(model, c.attrs.expression, c.ownerId);
+      for (const i of new Set(named.ids)) kept.equations.set(i, [...(kept.equations.get(i) ?? []), named]);
+    }
+    RESTS.set(model, kept);
+  }
+  const hit = kept.on.get(id);
+  if (hit !== undefined) return hit;
+  const on = new Set<ElementId>();
+  let open = false;
+  const queue = [id];
+  while (queue.length > 0) {
+    const at = queue.pop()!;
+    const f = model.get(at);
+    if (f === undefined || on.has(at)) continue;
+    on.add(at);
+    const line = [f, ...redefinedClosure(model, f)];
+    for (const g of line) on.add(g.id);
+    const from: Named[] = line.flatMap((g) => (kept!.bound.has(g.id) ? [{ ids: kept!.bound.get(g.id)!, open: false }] : []));
+    const g = statedBy(model, f);
+    if (g === undefined) from.push(...line.flatMap((x) => kept!.equations.get(x.id) ?? []));
+    else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !/^\s*"[^"]*"\s*$/.test(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
+    // No value written, no binding, no equation: if it has a value all the same, where from is not known here.
+    if (g === undefined && from.length === 0) open = true;
+    for (const n of from) {
+      if (n.open) open = true;
+      queue.push(...n.ids);
+    }
+  }
+  const out = { on, open };
+  kept.on.set(id, out);
+  return out;
+}
+
+/** What a binding holds `f` to. */
+function boundReading(model: Model, f: ElementRecord): Reading | undefined {
+  const members = bindingEquivalenceClasses(model).find((c) => c.includes(f.id));
+  if (members === undefined) return undefined;
+  return heldReading(propagateValues(model, { flows: false }).get(f.id), declaredFacetsOf(model, f.id));
+}
+
+/** `first`, then `then` for a name it has nothing for. */
+export function scopeOver(first: RunScope, then: RunScope | undefined): RunScope {
+  if (then === undefined) return first;
+  const has = (name: string): boolean => first.feature(name) !== undefined || first(name) !== undefined;
+  return Object.assign((name: string) => (has(name) ? first(name) : then(name)), {
+    reading: (name: string) => (has(name) ? first.reading(name) : then.reading(name)),
+    feature: (name: string) => first.feature(name) ?? then.feature(name),
+    around: (name: string) => first.feature(name) ?? then.feature(name) ?? first.around(name),
+    outer: (name: string) => (has(name) || then.feature(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
+    stale: (name: string) => (has(name) ? first.stale?.(name) : then.stale?.(name)) === true,
+    inside: (name: string) => first.inside(name) ?? then.inside(name),
+    facets: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
+    rests: first.rests,
+    written: first.written,
+    isA: first.isA,
+    single: first.single,
+    facetsOf: first.facetsOf,
+  });
+}
+
+/** `scope`, of an element inside a definition, read in an instance that gives the features `other` values of its own. */
+export function readInInstance(scope: RunScope, other: ReadonlySet<ElementId>): RunScope {
+  return Object.assign((name: string) => scope(name), {
+    ...scope,
+    stale: (name: string) => {
+      const f = scope.feature(name);
+      return f !== undefined && [...scope.rests(f).on].some((id) => other.has(id));
+    },
+  });
+}
+
+/**
+ * `scope` with each of `names` standing for the feature given, or for no feature (a loop's item): a value the run holds
+ * under one is not the value of the feature the name means around it.
+ */
+export function withNames(scope: RunScope, names: ReadonlyMap<string, ElementRecord | undefined>): RunScope {
+  const own = (name: string): boolean => names.has(name) || names.has(name.split('.')[0]!);
+  return Object.assign((name: string) => (own(name) ? undefined : scope(name)), {
+    ...scope,
+    reading: (name: string) => (own(name) ? undefined : scope.reading(name)),
+    feature: (name: string) => (own(name) ? names.get(name) : scope.feature(name)),
+    around: (name: string) => (own(name) ? names.get(name) : scope.around(name)),
+    outer: (name: string) => (own(name) ? undefined : scope.outer(name)),
+    inside: (name: string) => (own(name) ? names.get(name) : scope.inside(name)),
+    facets: (name: string) => {
+      if (!own(name)) return scope.facets(name);
+      const f = names.get(name);
+      return f === undefined ? undefined : scope.facetsOf(f);
+    },
+    locals: new Set([...(scope.locals ?? []), ...names.keys()]),
+  });
+}
+
+/** Does what a name declares, or reads as, carry a dimension or a unit? */
+function dimensioned(facets: Facets | undefined, r: Reading | undefined): boolean {
+  if (facets?.unit !== undefined) return true;
+  if (facets?.kindDimension !== undefined && !dimEqual(facets.kindDimension, DIMENSIONLESS)) return true;
+  return r !== undefined && 'q' in r && (r.q.unit !== undefined || r.q.convertedFrom !== undefined || !dimEqual(r.q.dimension, DIMENSIONLESS));
+}
+
+/** A value the run holds, as the quantity its feature makes of it. */
+function heldReading(value: unknown, facets: Facets = NO_FACETS): Reading | undefined {
+  if (typeof value === 'boolean') return { b: value };
+  if (typeof value !== 'number') return undefined;
+  const q: Quantity = { magnitude: value, dimension: (facets.unit ? dimensionOf(facets.unit) : undefined) ?? facets.kindDimension ?? DIMENSIONLESS };
+  if (facets.unit !== undefined) {
+    q.unit = facets.unit;
+    if (resolveUnit(facets.unit)?.offsetSI) q.absolute = true;
+  }
+  return { q };
+}
+
+/** How deep a value is followed through the values it is written over. */
+const FOLLOW = 32;
+
+/** The names of `store` the run holds at another value than the one the text gives them. */
+function changedIn(store: ReadonlyMap<string, unknown>, scope: RunScope): Map<string, ElementRecord> {
+  const out = new Map<string, ElementRecord>();
+  for (const [name, now] of store) {
+    const f = scope.feature(name) ?? (scope.inside(name) === undefined ? scope.around(name) : undefined);
+    const g = f ?? scope.inside(name);
+    if (g === undefined) continue;
+    const was = f !== undefined ? scope(name) : g.attrs.value;
+    if (was !== now && !(typeof was === 'number' && typeof now === 'number' && Math.abs(was - now) <= 1e-12 * Math.max(Math.abs(was), Math.abs(now)))) out.set(name, g);
+  }
+  return out;
+}
+
+interface Reader {
+  /** Is the value of `name` the one the run has for it, and not the one of the text? */
+  holds(name: string): boolean;
+  held(name: string): unknown;
+}
+
+/**
+ * Reads names over the values a run holds. `attribute x = n * 2;` holds x to n throughout (KerML §8.4.4.11), and so do a
+ * binding and an asserted equation: where the run has changed something a value rests on, the value the checks give is
+ * of the model before. An expression is then read again over the values of the run, each name of it as the feature it
+ * means where it is written; a value that rests on a change in any other way is not known.
+ */
+function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope, depth: number): Reader {
+  const followed = new Map<string, unknown>();
+  const settled = new Set<string>();
+  let changed: Map<string, ElementRecord> | undefined;
+  const moved = (name: string, f: ElementRecord): boolean => {
+    const { on, open } = scope.rests(f);
+    if (on.size === 1 && !open) return false;
+    changed ??= changedIn(store, scope);
+    if (open && changed.size > 0) return true;
+    // `e.w` of a definition is the feature `w` means beside it, and another value: the change of one is not of the other.
+    return [...changed.values()].some((g) => !scope.isA(f, g.id) && [...on].some((id) => scope.isA(g, id)));
+  };
+  const again = (name: string, f: ElementRecord): unknown => {
+    const w = depth < FOLLOW ? scope.written(f) : undefined;
+    if (w === undefined) return undefined;
+    const dot = name.lastIndexOf('.');
+    const here = new Map<string, string>();
+    for (const n of quantityRefsIn(w.text) ?? []) {
+      const meant = w.meant(n);
+      const inIt = dot < 0 ? undefined : `${name.slice(0, dot)}.${n}`;
+      const as = [inIt, dot >= 0 && meant !== undefined && w.beside(meant) ? undefined : n].find((c) => {
+        const g = c === undefined ? undefined : scope.around(c);
+        return g !== undefined && meant !== undefined && scope.isA(g, meant.id);
+      });
+      if (as === undefined) return undefined;
+      here.set(n, as);
+    }
+    return valueInRun(w.text, store, scope, name, depth + 1, (n) => here.get(n) ?? n);
+  };
+  const holds = (name: string): boolean => {
+    if (store.has(name) || followed.has(name)) return true;
+    if (settled.has(name)) return false;
+    const f = scope.around(name);
+    // `h.x` beside the `x` of h the run holds is that `x`.
+    const same = f !== undefined && name.includes('.') && scope.single(f) ? [...store.keys()].find((n) => scope.around(n)?.id === f.id) : undefined;
+    if (same !== undefined) followed.set(name, store.get(same));
+    else if (f !== undefined && (scope.stale?.(name) === true || moved(name, f))) followed.set(name, again(name, f));
+    else if (f !== undefined && scope(name) === undefined && scope.feature(name) === undefined) followed.set(name, scope.outer(name));
+    else settled.add(name);
+    return followed.has(name);
+  };
+  return { holds, held: (name) => (store.has(name) ? store.get(name) : followed.get(name)) };
+}
+
+/**
+ * The value of `text` over the values a run holds, then the scope's; `undefined` where it has none. A number is in the
+ * unit of `into`, the name it is assigned to, and one with a dimension and no such name has no value here. `as` gives
+ * the name of this scope for one of the text, where it is written elsewhere.
+ */
+export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, scope: RunScope, into?: string, depth = 0, as: (name: string) => string = (n) => n): unknown {
+  const names = quantityRefsIn(text)?.map(as);
+  const { holds, held } = readerOf(store, scope, depth);
+  const plainly = (): unknown => {
+    const r = evaluate(parseExpr(text), (name) => (holds(as(name)) ? held(as(name)) : scope(as(name))));
+    return 'value' in r ? r.value : undefined;
+  };
+  const target = into === undefined ? undefined : scope.facets(into);
+  const units = unitRefsIn(text).length > 0;
+  const withUnits = (names ?? []).filter((n) => dimensioned(scope.facets(n), holds(n) ? undefined : scope.reading(n)));
+  if (!units && withUnits.length === 0) return plainly();
+  const r = readText(text, (name) => (holds(as(name)) ? heldReading(held(as(name)), scope.facets(as(name))) : scope.reading(as(name))));
+  if (r !== undefined && 'b' in r) return r.b;
+  if (r !== undefined && 'q' in r) {
+    const wanted = (target?.unit ? dimensionOf(target.unit) : undefined) ?? target?.kindDimension ?? DIMENSIONLESS;
+    return dimEqual(r.q.dimension, wanted) ? quantityIn(r.q, target?.unit)?.magnitude : undefined;
+  }
+  // A bare number beside quantities of one unit is in that unit, as a check reads `mtow <= 25.0`.
+  const one = new Set([...withUnits, ...(into !== undefined && dimensioned(target, undefined) ? [into] : [])].map((n) => scope.facets(n)?.unit ?? ''));
+  return !units && one.size === 1 && !/[*/^]/.test(text) ? plainly() : undefined;
+}

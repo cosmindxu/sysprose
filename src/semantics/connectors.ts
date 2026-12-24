@@ -23,10 +23,13 @@
  * algorithms.
  */
 
+import { isUsage } from '@core/index';
+import { evaluateFeatureValues } from './evaluate-model';
+import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
-import { defaultGivesWay } from './defining-equation';
+import { defaultGivesWay, hasStatedValue, readsContradictedDefinition } from './defining-equation';
 import { parseExpr, evaluate } from './expr';
-import { declaredFacetsOf } from './units-eval';
+import { boundApart, declaredFacetsOf, type DerivationMemo } from './units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, type Dimension } from './units';
 
 /* ─────────────────────────── connector ends ──────────────────────────── */
@@ -276,19 +279,90 @@ export function itemFlowsOf(model: Model): ItemFlowInfo[] {
 /* ──────────────────────── full value propagation ─────────────────────── */
 
 /**
- * Full connector + binding value propagation to a fixpoint.
- *
- * Seeds every feature that carries a literal `attrs.value` with that value,
- * then repeatedly (a) forces every binding equivalence class to share the one
- * value known in the class, and (b) carries each item flow's source value to
- * its (still-unknown) target, until nothing changes. The result maps feature
- * ids (by element id) to their propagated value; features in an undetermined
- * component are omitted.
- *
- * Supersedes `propagateBindings`: it adds directional item-flow propagation and
- * iterates connector and binding effects together to a common fixpoint.
+ * Give each feature `known` has no value for the one its bindings hold it equal to, in its own unit. Where the values
+ * known in a binding class are not one, none is given: which of them came first in the text is no reason to choose it.
+ * Nor is one given to a feature that states a value the checks could not read, or that two asserted equations give two:
+ * the binding does not settle what the model says of it otherwise. Answers whether a value was added.
  */
-export function propagateValues(model: Model): Map<ElementId, unknown> {
+export function carryBindings(
+  model: Model,
+  known: Map<ElementId, unknown>,
+  classes = bindingEquivalenceClasses(model),
+  memo: DerivationMemo = new Map(),
+): boolean {
+  let changed = false;
+  for (const members of classes) {
+    const seeds = members.filter((id) => known.has(id));
+    const open = members.filter((id) => !known.has(id) && takesCarried(model, id, memo));
+    if (seeds.length === 0 || open.length === 0) continue;
+    const first = known.get(seeds[0]!);
+    if (!seeds.slice(1).every((id) => sameValue(convertInto(model, id, seeds[0]!, known.get(id)), first))) continue;
+    for (const id of open) {
+      const value = convertInto(model, seeds[0]!, id, first);
+      if (value === undefined) continue;
+      known.set(id, value);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** May a binding or a flow give `id` its value: it states none, and no two equations or bindings disagree on it? */
+function takesCarried(model: Model, id: ElementId, memo: DerivationMemo): boolean {
+  const f = model.get(id);
+  return f !== undefined && !hasStatedValue(model, f) && !readsContradictedDefinition(model, id) && !boundApart(model, id, memo);
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+  return a === b;
+}
+
+/**
+ * The values of a model's features: each one the checks read ({@link evaluateFeatureValues}), then what a binding or an
+ * item flow carries to a feature without one, to a fixpoint. The one table of values every surface that lists them
+ * takes them from, so two of them cannot answer differently. A feature that is in none is left out.
+ */
+export function propagateValues(model: Model, opts: { flows?: boolean } = {}): Map<ElementId, unknown> {
+  const flowing = opts.flows !== false;
+  let hit = TABLES.get(model);
+  if (hit === undefined || hit.rev !== model.rev) TABLES.set(model, (hit = { rev: model.rev, byFlow: new Map() }));
+  let table = hit.byFlow.get(flowing);
+  if (table === undefined) hit.byFlow.set(flowing, (table = valueTable(model, flowing)));
+  return new Map(table);
+}
+
+/** {@link propagateValues}' tables of a revision, with item flows and without. */
+const TABLES = new WeakMap<Model, { rev: number; byFlow: Map<boolean, Map<ElementId, unknown>> }>();
+
+function valueTable(model: Model, flowing: boolean): Map<ElementId, unknown> {
+  const read = pathValuesNested(model);
+  const known = evaluateFeatureValues(
+    read,
+    read.all().filter((e) => e.attrs.isLibrary !== true && isUsage(e.eClass) && model.has(e.id)).map((e) => e.id),
+  );
+  const classes = bindingEquivalenceClasses(read);
+  const flows = flowing ? itemFlowsOf(read) : [];
+  const memo: DerivationMemo = new Map();
+  for (let changed = true; changed; ) {
+    changed = carryBindings(read, known, classes, memo);
+    for (const { source, target } of flows) {
+      if (source === undefined || target === undefined || !known.has(source) || known.has(target) || !takesCarried(read, target, memo)) continue;
+      const value = convertInto(read, source, target, known.get(source));
+      if (value === undefined) continue;
+      known.set(target, value);
+      changed = true;
+    }
+  }
+  return known;
+}
+
+/**
+ * The point a solve starts from: the literals the features state and what bindings and item flows carry of them, with
+ * no expression read. The solver solves those itself, as equations in SI. No table of values: {@link propagateValues} is.
+ * A value the caller holds a feature at (`fixed`) stands in place of the literal it states: what a binding carries is that.
+ */
+export function seedValues(model: Model, fixed: ReadonlyMap<ElementId, number> = new Map()): Map<ElementId, unknown> {
   const known = new Map<ElementId, unknown>();
 
   // 1. Seed with literal feature values — never a `default` a binding
@@ -297,6 +371,7 @@ export function propagateValues(model: Model): Map<ElementId, unknown> {
     const v = literalValueOf(el);
     if (v !== undefined && !defaultGivesWay(model, el)) known.set(el.id, v);
   }
+  for (const [id, v] of fixed) known.set(id, v);
 
   // 2. Pre-compute the binding equivalence partition and the item flows.
   const classes = bindingEquivalenceClasses(model);
@@ -309,21 +384,15 @@ export function propagateValues(model: Model): Map<ElementId, unknown> {
   while (changed && guard-- > 0) {
     changed = false;
 
-    // (a) Binding classes: propagate the single known value to every member.
+    // (a) Binding classes: the one value known in the class to every member, none where two of them differ.
     for (const members of classes) {
-      let seed: unknown;
-      let seedId: ElementId | undefined;
+      const seeds = members.filter((id) => known.has(id));
+      const first = known.get(seeds[0]!);
+      if (seeds.length === 0 || !seeds.slice(1).every((id) => sameValue(convertInto(model, id, seeds[0]!, known.get(id), true), first))) continue;
       for (const id of members) {
-        if (known.has(id)) {
-          seed = known.get(id);
-          seedId = id;
-          break;
-        }
-      }
-      if (seed === undefined || seedId === undefined) continue;
-      for (const id of members) {
-        if (!known.has(id)) {
-          known.set(id, convertInto(model, seedId, id, seed));
+        const value = known.has(id) ? undefined : convertInto(model, seeds[0]!, id, first, true);
+        if (value !== undefined) {
+          known.set(id, value);
           changed = true;
         }
       }
@@ -332,8 +401,9 @@ export function propagateValues(model: Model): Map<ElementId, unknown> {
     // (b) Item flows: carry the source value forward to the target.
     for (const flow of flows) {
       if (flow.source === undefined || flow.target === undefined) continue;
-      if (known.has(flow.source) && !known.has(flow.target)) {
-        known.set(flow.target, known.get(flow.source));
+      const value = known.has(flow.source) && !known.has(flow.target) ? convertInto(model, flow.source, flow.target, known.get(flow.source), true) : undefined;
+      if (value !== undefined) {
+        known.set(flow.target, value);
         changed = true;
       }
     }
@@ -389,10 +459,14 @@ function storageOf(
  * A binding equivalence class is a statement that two features denote the same
  * quantity, not that they hold the same number: `bind a = b` with `a` in
  * kilometres and `b` a unit-less `LengthValue` (which the quantity engine reads
- * as metres) must fill `b` with 5000, not 5. When the two DIMENSIONS differ —
- * a plain `Real` sink beside a length, a boolean, a string — the value is
- * copied verbatim, which is what every model without units has always relied
- * on.
+ * as metres) must fill `b` with 5000, not 5. A boolean, a string and a plain
+ * number are carried as they are, the number in the unit of what takes it, as
+ * `= 5` written there would be. A plain `Real` takes a quantity in coherent SI
+ * as its number; one in another unit (5 [g]) is a number in no unit the model
+ * states, and only the solver holds it, as written (`bare`: {@link unitLostAt}).
+ * A quantity into a feature of another dimension (a mass into a length), or one
+ * in a unit nothing converts, has no number there: `undefined`, as the checks
+ * refuse to read it.
  *
  * An OFFSET (affine) scale converts like any other, and must: the solver reads
  * `bind a = b` as the equation `a − b = 0` in SI, so copying 20 °C into a
@@ -401,14 +475,54 @@ function storageOf(
  * satisfied with 253.15 K of slack. The two sites must agree; they now do,
  * both converting.
  */
-function convertInto(model: Model, fromId: ElementId, toId: ElementId, value: unknown): unknown {
+export function convertInto(model: Model, fromId: ElementId, toId: ElementId, value: unknown, bare = false): unknown {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value;
   const from = storageOf(model, fromId);
   const to = storageOf(model, toId);
-  if (!from || !to) return value;
-  if (!dimEqual(from.dimension, to.dimension)) return value;
+  if (!from || !to) return declaredFacetsOf(model, fromId).unit === declaredFacetsOf(model, toId).unit ? value : undefined;
+  if (!dimEqual(from.dimension, to.dimension)) return isPlain(from) || (isPlain(to) && (bare || isCoherent(from))) ? value : undefined;
   if (from.factor === to.factor && from.offset === to.offset) return value;
   return (value * from.factor + from.offset - to.offset) / to.factor;
+}
+
+type Storage = NonNullable<ReturnType<typeof storageOf>>;
+const isCoherent = (s: Storage): boolean => s.factor === 1 && s.offset === 0;
+const isPlain = (s: Storage): boolean => dimEqual(s.dimension, DIMENSIONLESS) && isCoherent(s);
+
+/**
+ * The features that declare no unit or kind and that a binding holds equal to a quantity in a unit other than the
+ * coherent one: `attribute t : Real; bind t = f;` over an `f` of 5 [g]. The number the solver holds for one is in a unit
+ * the feature does not say, so no bare number is compared with it.
+ */
+export function unitLostAt(model: Model): ReadonlySet<ElementId> {
+  const out = new Set<ElementId>();
+  for (const members of bindingEquivalenceClasses(model)) {
+    const states = (id: ElementId): boolean => hasStatedValue(model, model.require(id));
+    const converted = members.some((id) => {
+      const s = storageOf(model, id);
+      return states(id) && s !== undefined && !isCoherent(s);
+    });
+    if (!converted) continue;
+    for (const id of members) {
+      const { unit, kindDimension } = declaredFacetsOf(model, id);
+      if (unit === undefined && kindDimension === undefined && !states(id)) out.add(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Do the ends of a binding differ so that the value of neither is one of the other ({@link convertInto})? A plain number
+ * stated at one end is read in the unit of the other, and a quantity stated at one is held in a plain one as written.
+ */
+export function unlikeEnds(model: Model, a: ElementId, b: ElementId): boolean {
+  const states = (id: ElementId): boolean => {
+    const f = model.get(id);
+    return f !== undefined && hasStatedValue(model, f);
+  };
+  const carries = (from: ElementId, to: ElementId): boolean => convertInto(model, from, to, 1, true) !== undefined;
+  const [there, back] = [carries(a, b), carries(b, a)];
+  return !((there && back) || (there && states(a)) || (back && states(b)));
 }
 
 /** The literal value of a feature (`attrs.value`), or `undefined` if none/expr. */

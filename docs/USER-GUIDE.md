@@ -5847,7 +5847,7 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 **Source of truth:** `src/ui/store.ts:3616-3798` (`runValidation`,
 `solveParametric`: the four buttons), `2307-2499` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/App.tsx:46-94`
+`src/api/analytics.ts:2462-2469` (`feasible`), `src/ui/App.tsx:46-94`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6132,7 +6132,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:723-740`, `1603-1634` (the two rules that ask),
+`src/validation/rules.ts:724-741`, `1606-1637` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6553,7 +6553,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 (`UNDO_LIMIT`: undo is bounded), `1789-1819` (`RECOMPUTE_DEBOUNCE_MS`: the
 derived surfaces lag), `5522-5645` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2462-2469` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 

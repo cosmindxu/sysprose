@@ -34,12 +34,14 @@
  * (the two type imports below are erased), so there is no module cycle.
  */
 
+import { isRunScope, runScope, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
 import { parseExpr, evaluate, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
-import { scopeFor, type Scope } from '../evaluate-model';
+import { quantityRefsIn } from '../units-eval';
+import type { Scope } from '../evaluate-model';
 import { dim, dimEqual, unitByName, unitBySymbol } from '../units';
 // The ONE reader of an edge's payload in this codebase: `itemFlowsOf` uses it to
 // decide that a `Succession` with an item is a succession flow, and the step
@@ -126,12 +128,13 @@ export function storeScope(store: ReadonlyMap<string, unknown>, scope: Scope): S
   return (name: string) => (store.has(name) ? store.get(name) : scope(name));
 }
 
-/** Evaluate an expression string against the store, or `undefined` if unknown. */
-export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope: Scope): unknown {
+/** Evaluate an expression string against the store, or `undefined` if unknown; a number in the unit of `into`, the name that takes it. */
+export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope: Scope, into?: string): unknown {
   if (typeof raw !== 'string') return raw;
   const s = raw.trim();
   if (s === '') return undefined;
   try {
+    if (isRunScope(scope)) return valueInRun(s, store, scope, into);
     const r = evaluate(parseExpr(s), storeScope(store, scope));
     return 'value' in r ? r.value : undefined;
   } catch {
@@ -212,6 +215,18 @@ export function guardTextOf(edge: ElementRecord): string | undefined {
   return g.trim();
 }
 
+/**
+ * What the texts of a transition are read over: in `accept msg : Msg if msg.v > 3`, `msg` is the item that arrives, whatever
+ * else has that name around it, and no item's value is known here.
+ */
+function readOnArrival<S extends ReadonlyMap<string, unknown>>(edge: ElementRecord, store: S, scope: Scope): { store: S | Map<string, unknown>; scope: Scope } {
+  const item = unquoteName(strAttr(edge, 'payloadName'));
+  if (item === undefined || !isRunScope(scope)) return { store, scope };
+  const rest = new Map(store);
+  for (const n of store.keys()) if (n === item || n.startsWith(`${item}.`)) rest.delete(n);
+  return { store: rest, scope: withNames(scope, new Map([[item, undefined]])) };
+}
+
 /** Three-valued reading of a guard against the store — see {@link GuardVerdict}. */
 export function guardVerdictStore(
   edge: ElementRecord,
@@ -220,7 +235,8 @@ export function guardVerdictStore(
 ): GuardVerdict {
   const g = guardTextOf(edge);
   if (g === undefined) return 'holds'; // an absent guard is not a guard that failed
-  const v = evalStr(g, store, scope);
+  const on = readOnArrival(edge, store, scope);
+  const v = evalStr(g, on.store, on.scope);
   if (v === true) return 'holds';
   if (v === undefined) return 'undetermined';
   // A guard is a Boolean expression (SysML v2 Part 1 §7.18.2, guard expression
@@ -332,9 +348,13 @@ export function applyAssignment(
   const target = unquoteName(
     strAttr(el, 'target') ?? strAttr(el, 'referent') ?? strAttr(el, 'feature') ?? el.declaredName,
   );
-  const raw = el.attrs.value ?? strAttr(el, 'expression');
-  if (!target || raw === undefined) return undefined;
-  const v = evalStr(raw, store, scope);
+  const written = el.attrs.value ?? strAttr(el, 'expression');
+  if (!target || written === undefined) return undefined;
+  // `assign m := 2 [kg];` keeps its number and its unit apart.
+  const raw = typeof el.attrs.unit === 'string' ? `${typeof written === 'string' ? `(${written})` : String(written)} [${el.attrs.unit}]` : written;
+  // A name two features share ({@link seedStore}), or one an earlier value was lost for, stays unknown.
+  if (store.has(target) && store.get(target) === undefined) return undefined;
+  const v = evalStr(raw, store, scope, target);
   if (v === undefined) return undefined;
   store.set(target, v);
   return `${target} = ${formatValue(v)}`;
@@ -363,7 +383,7 @@ export function inlineAssign(text: string, store: Map<string, unknown>, scope: S
       return false;
     }
   } else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(lhs)) return false;
-  const v = evalStr(rhs, store, scope);
+  const v = evalStr(rhs, store, scope, target);
   if (v === undefined) return false;
   store.set(target, v);
   return true;
@@ -398,16 +418,23 @@ export function currentInstance(): InstanceContext | undefined {
 }
 
 /** Owner scope merged with the element's own scope (owner takes priority). */
-export function combinedScope(model: Model, el: ElementRecord): Scope {
-  const own = scopeFor(model, el.id);
+export function combinedScope(model: Model, el: ElementRecord): RunScope {
   // Read in an instance, the machine's owner is that instance: its redefinitions are the values the guards read.
   const ownerId = el.ownerId != null && INSTANCE !== undefined && el.ownerId === INSTANCE.owner ? INSTANCE.instance : el.ownerId;
-  const owner = ownerId != null ? scopeFor(model, ownerId) : undefined;
-  return (name: string) => {
-    const v = own(name);
-    if (v !== undefined) return v;
-    return owner ? owner(name) : undefined;
-  };
+  if (INSTANCE === undefined) return scopeOver(runScope(model, el.id), ownerId != null ? runScope(model, ownerId) : undefined);
+  // What the machine itself holds is written over the owner's features, and read there with the owner's values.
+  const other = otherInInstance(model, INSTANCE);
+  return scopeOver(readInInstance(runScope(model, el.id), other), ownerId == null ? undefined : ownerId === INSTANCE.instance ? runScope(model, ownerId) : readInInstance(runScope(model, ownerId), other));
+}
+
+/** The features of the instance's owner, at any depth, that the instance states anew. */
+function otherInInstance(model: Model, at: InstanceContext): ReadonlySet<ElementId> {
+  const out = new Set<ElementId>();
+  for (const x of [at.instance, ...generalizationsOf(model, at.instance).map((g) => g.id)]) {
+    if (x === at.owner || model.get(x)?.attrs.isLibrary === true) continue;
+    for (const d of model.descendants(x)) if (isUsage(d.eClass)) for (const g of redefinedClosure(model, d)) out.add(g.id);
+  }
+  return out;
 }
 
 /**
@@ -424,7 +451,7 @@ export function combinedScope(model: Model, el: ElementRecord): Scope {
  */
 interface RegionCache {
   rev: number;
-  scopes: Map<ElementId, Scope>;
+  scopes: Map<ElementId, RunScope>;
   regions: Map<ElementId, MachineRegion>;
   /** The regions read through their generals ({@link machineRegion} with `inherit`). */
   inherited: Map<ElementId, MachineRegion>;
@@ -454,18 +481,20 @@ function cacheFor(model: Model): RegionCache {
   return fresh;
 }
 
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), written: () => undefined, isA: () => false, single: () => false, facetsOf: () => ({}) });
+
 /** The value scope a region's guards and effects are evaluated in. */
-export function regionScope(model: Model, regionId: ElementId): Scope {
+export function regionScope(model: Model, regionId: ElementId): RunScope {
   const cache = cacheFor(model);
   const hit = cache.scopes.get(regionId);
   if (hit) return hit;
   const el = model.get(regionId);
-  const own: Scope = el ? combinedScope(model, el) : () => undefined;
+  const own = el ? combinedScope(model, el) : NO_SCOPE;
   // A STATE read as a region (a region of a parallel state, a composite opened on its own) sees the features of the
   // states and the machine that hold it, as a guard written in it does (SysML v2 name resolution is lexical); the
   // owner's scope is the fallback, so a name the state itself declares still wins.
   const outer = el && el.eClass === 'StateUsage' && el.ownerId != null ? regionScope(model, el.ownerId) : undefined;
-  const scope: Scope = outer ? (name: string) => own(name) ?? outer(name) : own;
+  const scope = scopeOver(own, outer);
   cache.scopes.set(regionId, scope);
   return scope;
 }
@@ -977,6 +1006,41 @@ function insideAction(model: Model, f: ElementRecord, root: ElementId): boolean 
 }
 
 /**
+ * Is the attribute `own` of a state, which hides `outer`, mixed with it by a store of names? It is where anything outside
+ * the state reads or sets the name, or what rests on it, and anywhere where `own` states no value to open with.
+ */
+function namedBeside(model: Model, machine: ElementRecord, descendants: readonly ElementRecord[], own: ElementRecord, outer: ElementRecord): boolean {
+  const scope = regionScope(model, machine.id);
+  const heldIn = own.ownerId!;
+  const valued = literalValueOf(own) !== undefined;
+  const elements = new Map([...descendants, ...descendants.flatMap((d) => model.descendants(d.id))].map((d) => [d.id, d]));
+  for (const d of elements.values()) {
+    if (d.id === own.id || (valued && (d.id === heldIn || model.ancestors(d.id).some((a) => a.id === heldIn)))) continue;
+    if (d.eClass === 'AssignmentActionUsage' && unquoteName(strAttr(d, 'target') ?? strAttr(d, 'referent') ?? d.declaredName) === own.declaredName) return true;
+    for (const k of ['value', 'expression', 'condition', 'guard', 'until', 'collection', 'from', 'to', 'effect'] as const) {
+      const text = d.attrs[k];
+      if (typeof text !== 'string' || (d.eClass === 'ConstraintUsage' && k === 'expression')) continue;
+      const parts = k === 'effect' && isAssignmentText(text) ? text.split(/:?=/) : [text];
+      for (const n of parts.flatMap((t) => quantityRefsIn(t) ?? headsReadIn(t) ?? [own.declaredName!])) {
+        if (n.split('.')[0] === own.declaredName) return true;
+        const f = scope.feature(n);
+        if (f !== undefined && scope.rests(f).on.has(outer.id)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Does an expression or an assignment inside `step` name `name`? */
+export function usesName(model: Model, step: ElementId, name: string): boolean {
+  return model.descendants(step).some(
+    (d) =>
+      (d.eClass === 'AssignmentActionUsage' && unquoteName(strAttr(d, 'target') ?? strAttr(d, 'referent') ?? d.declaredName) === name) ||
+      ['value', 'expression', 'condition', 'guard', 'until', 'collection', 'from', 'to'].some((k) => typeof d.attrs[k] === 'string' && (headsReadIn(d.attrs[k]) ?? ['*']).some((h) => h === name || h === '*')),
+  );
+}
+
+/**
  * Seed the store from literal feature values in the behavior, then overrides.
  *
  * Here rather than in `../execute.ts` because it is the step relation's INITIAL
@@ -1010,12 +1074,28 @@ export function seedStore(
       ? machineRegion(model, behavior.id).descendants
       : model.descendants(behavior.id));
   const machine = isKindOf(behavior.eClass, 'StateUsage') || behavior.eClass === 'StateDefinition';
+  const outer = machine ? undefined : combinedScope(model, behavior);
+  const around = outer ?? regionScope(model, behavior.id);
+  const own = new Map<string, ElementRecord>();
   for (const f of seeded) {
     // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
     if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
     const name = f.declaredName;
-    if (!name || store.has(name)) continue;
+    if (!name) continue;
     const v = literalValueOf(f);
+    // A literal the checks read no value from (a binding holds the feature to another one) starts no run either.
+    if (v !== undefined && around(name) === undefined && around.feature(name)?.id === f.id) continue;
+    // A step of an action may have a feature of a name that means another one around it. The run holds values by name:
+    // the step's is not taken for the other, and where the step uses it neither is known.
+    if (outer !== undefined && v !== undefined && f.ownerId !== behavior.id) {
+      const other = own.get(name) ?? outer.feature(name);
+      if (other !== undefined && other.id !== f.id) {
+        if (usesName(model, f.ownerId!, name)) store.set(name, undefined);
+        continue;
+      }
+    }
+    if (v !== undefined && !own.has(name)) own.set(name, f);
+    if (store.has(name)) continue;
     if (v !== undefined) store.set(name, v);
   }
   if (initial) {
@@ -1784,7 +1864,8 @@ function withLocals(p: Performance, given: ReadonlyMap<string, { ids: ReadonlySe
     if (g.value !== undefined) p.store.set(n, g.value);
     else p.store.delete(n);
   }
-  body({ ...p, locals });
+  const named = new Map([...given].map(([n, g]) => [n, g.loop !== undefined ? undefined : p.model.get([...g.ids][0] ?? '')] as const));
+  body({ ...p, locals, scope: isRunScope(p.scope) ? withNames(p.scope, named) : p.scope });
   for (const [n, had, v] of before) {
     if (had) p.store.set(n, v);
     else p.store.delete(n);
@@ -2105,6 +2186,10 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
     if (first !== undefined) {
       return `${name(el)} and ${name(first)} are two attributes named \`${n}\` in one machine, and this reading keeps one value per name, so an assignment to one would be read as the other (SysML v2 §7.5)`;
     }
+    const around = holder.id === machine.id ? undefined : regionScope(model, machine.id).feature(n);
+    if (around !== undefined && around.id !== el.id && namedBeside(model, machine, descendants, el, around)) {
+      return `${name(el)} hides ${name(around)}, and this reading keeps one value per name, so the one would be read as the other (SysML v2 §7.5)`;
+    }
     seen.set(n, el);
   }
   // An accept inside an entry or do action's body: the action cannot complete before the item arrives (§7.17.8, §7.18.1),
@@ -2254,6 +2339,14 @@ export function applyTransitionEffect(
   store: Map<string, unknown>,
   scope: Scope,
 ): void {
+  const on = readOnArrival(tr, store, scope);
+  if (on.store === store) return applyEffect(model, tr, store, scope);
+  const after = new Map(on.store);
+  applyEffect(model, tr, after, on.scope);
+  for (const [n, v] of after) if (n !== unquoteName(strAttr(tr, 'payloadName'))) store.set(n, v);
+}
+
+function applyEffect(model: Model, tr: ElementRecord, store: Map<string, unknown>, scope: Scope): void {
   // `do action { … } then b;`: the effect written out.
   const written = model.children(tr.id).find((c) => c.attrs.effectAction === true);
   if (written !== undefined) perform(model, written, tr.ownerId, store, scope, `the effect of ${quotedName(model, tr)}`);
