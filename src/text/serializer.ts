@@ -1059,7 +1059,7 @@ export function unitLexeme(unit: string): string {
 /** What a statement names, as written: `new Req(…)`, a path (`getReading.reading`), or a name. */
 function sentText(el: ElementRecord, subject: string): string {
   const made = el.attrs.payloadNew;
-  if (made !== undefined) return `new ${subject}(${typeof made === 'string' ? made : ''})`;
+  if (made !== undefined) return `new ${/['.:]/.test(subject) ? subject : quoteName(subject)}(${typeof made === 'string' ? made : ''})`;
   return el.attrs.actionKind === 'send' && /[.:]/.test(subject) ? subject : quoteName(subject);
 }
 
@@ -1264,7 +1264,7 @@ function stateBehaviorLine(model: Model, el: ElementRecord, indent: number): str
     // A reference (`entry X;`): the subsetting it owns names the action, and is not written as a `:>`.
     const rel = model.children(el.id).find((c) => isSpecialization(c.eClass));
     const target = rel === undefined ? undefined : (rel.target ?? [])[0];
-    if (target !== undefined) return `${INDENT.repeat(indent)}${parts[0]} ${model.qualifiedName(target)};`;
+    if (target !== undefined) return `${INDENT.repeat(indent)}${parts[0]} ${qualifiedRef(model, target)};`;
   }
   if (el.declaredName === undefined && specializationFragments(model, el).length === 0 && multFragment(el).length === 0 && valueClause(el).length === 0) {
     // A nameless behaviour that is one plain assignment is written `entry assign x := 1;` (SysML v2 §7.18.2), the
@@ -1554,6 +1554,8 @@ function requirementOnlyLine(
 }
 
 function satisfyLine(model: Model, el: ElementRecord, pad: string): string {
+  // `satisfy r;` in a part or a view (§7.21.4) names no `by`: what holds it satisfies r.
+  if ((el.source ?? []).length === 0 && el.attrs.sourceRef === undefined) return requirementOnlyLine(model, el, pad, 'satisfy');
   return requirementRelLine(model, el, pad, 'satisfy', 'by');
 }
 

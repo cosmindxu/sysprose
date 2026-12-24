@@ -3060,7 +3060,7 @@ class Mapper {
       if (kind !== undefined) Object.assign(attrs, kindTriggerAttrs(kind, node.change!));
       else if (timed) attrs.timeTrigger = exprText(node.delay!);
       else if (payloadType !== undefined) { attrs.trigger = payloadType; attrs.payloadName = unquoteName(node.name) ?? node.name!; }
-      else attrs.trigger = unquoteName(node.name) ?? node.name!;
+      else attrs.trigger = node.name!; // as written, quotes and all, as the long form keeps it: one event has one spelling
       if (node.guard) attrs.guard = exprText(node.guard);
       else if (bracketGuard !== undefined) attrs.guard = bracketGuard;
       const eff = effectTextOf(node);
