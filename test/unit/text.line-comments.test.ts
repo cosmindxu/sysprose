@@ -42,10 +42,20 @@ package P {
     expect(text).not.toContain('// about A');
   });
 
-  it('one inside a statement, or in a file with a syntax error, is said not to be kept', async () => {
-    const inside = await save('package P {\n  part def A;\n  part e // why\n    : A;\n}');
-    expect(inside.said).toHaveLength(1);
-    expect(inside.said[0]!.message).toContain('`// why`');
+  it('one inside a statement goes on the line above it', async () => {
+    const inside = await save('package P {\n  part def A;\n  part e // why\n    : A;\n  part f { // first\n    attribute a = // half\n      1;\n  }\n}');
+    expect(inside.said).toEqual([]);
+    expect(inside.text).toMatch(/\/\/ why\n\s*part e : A;/);
+    expect(inside.text).toMatch(/\/\/ half\n\s*attribute a = 1;/);
+    // One in a value kept as its own text is written with the value, once.
+    const value = await save('package P {\n  attribute s [*] = ( //* ... */ );\n}');
+    expect(value.text.match(/\/\/\* \.\.\. \*\//g)).toHaveLength(1);
+    expect((await save(value.text)).text).toBe(value.text);
+    const again = await save(inside.text);
+    expect(again.text).toBe(inside.text);
+  });
+
+  it('one in a file with a syntax error is said not to be kept', async () => {
     expect((await save('package P {\n  // one\n  part /* x */ def A;\n}')).said).toHaveLength(1);
   });
 

@@ -258,6 +258,8 @@ interface PendingBinding {
   elementId: ElementId;
   targetId: ElementId;
   clearTypeRef: boolean;
+  /** A further type of a usage with more than one, to take off `attrs.alsoTyped`. */
+  also?: string;
   /** The bare name, when only the library's name index has it ({@link isUnimportedLibraryName}). */
   unimported?: string;
   /**
@@ -357,6 +359,15 @@ export function resolveTypeReferences(model: Model): number {
         }
       }
 
+      // (2a) The further types of a usage with more than one (`part v : V, SpatialItem;`).
+      const also = el.eClass === 'AttributeUsage' ? undefined : el.attrs.alsoTyped;
+      if (Array.isArray(also)) {
+        for (const name of also) {
+          const target = typeof name === 'string' ? resolveDeclaredTypeName(model, name, el.ownerId, el.id) : undefined;
+          if (target && target.id !== el.id && !isUsage(target.eClass)) pending.push({ elementId: el.id, targetId: target.id, clearTypeRef: false, also: String(name) });
+        }
+      }
+
       // (2) Plain feature typing preserved as attrs.typeRef (PartUsage, PortUsage…).
       const typeRef = el.attrs.typeRef;
       if (typeof typeRef === 'string' && typeRef.trim() !== '') {
@@ -406,6 +417,10 @@ export function resolveTypeReferences(model: Model): number {
           addSpecialization(model, b.elementId, b.targetId, b.redefines, 'redefines');
         } else {
           addFeatureTyping(model, b.elementId, b.targetId);
+          if (b.also !== undefined) {
+            const rest = ((model.get(b.elementId)?.attrs.alsoTyped as string[] | undefined) ?? []).filter((n) => n !== b.also);
+            model.setAttrs(b.elementId, { alsoTyped: rest.length > 0 ? rest : undefined });
+          }
           if (b.clearTypeRef) clearAttr(model, b.elementId, 'typeRef');
         }
         resolved++;

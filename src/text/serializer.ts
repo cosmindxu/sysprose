@@ -329,7 +329,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   // Annotations.
   if (el.eClass === 'Documentation') {
     const name = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
-    return `${pad}doc${name} /* ${noteBody(el, 'body')} */`;
+    return `${pad}doc${name}${localeOf(el.attrs.locale)} /* ${noteBody(el, 'body')} */`;
   }
   if (el.eClass === 'Comment') {
     // Grammar order: `comment (name)? ('about' A, B)? ('locale' STRING)? /* … */`.
@@ -769,6 +769,8 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
         ? el.attrs.typeRef
         : undefined;
   if (displayType !== undefined) out.push(`: ${conj}${displayType}`);
+  // The further types of a usage with more than one, where the library does not bind them.
+  if (Array.isArray(el.attrs.alsoTyped)) for (const t of el.attrs.alsoTyped) out.push(`: ${String(t)}`);
 
   // Unresolved specialization references kept on attrs (conjugated → `~`).
   pushRefList(out, ':>', el.attrs.specializes, conj);
@@ -909,7 +911,7 @@ function renderWithBody(
 
   // Requirement description → doc comment.
   if (isRequirement(el.eClass) && typeof el.attrs.text === 'string' && el.attrs.text.length) {
-    lines.push(`${INDENT.repeat(indent + 1)}doc /* ${noteBody(el, 'text')} */`);
+    lines.push(`${INDENT.repeat(indent + 1)}doc${localeOf(el.attrs.textLocale)} /* ${noteBody(el, 'text')} */`);
   }
 
   for (const child of bodyMembers(model, el)) {
@@ -1069,12 +1071,10 @@ const UNIT_OPERAND = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)(?:(?:::|\.)(?:[A-Za-z_]
  * a saved model that cannot be read back.
  */
 export function unitLexeme(unit: string): string {
-  const operands = unit.split(/[*/^]/);
-  const bare = operands.every(
-    (op) =>
-      UNIT_OPERAND.test(op) &&
-      op.split(/::|\.|#/).every((seg) => !RESERVED_WORDS.has(seg)),
-  );
+  const plain = (text: string): boolean =>
+    text.split(/[*/^]/).every((op) => UNIT_OPERAND.test(op.trim()) && op.trim().split(/::|\.|#/).every((seg) => !RESERVED_WORDS.has(seg)));
+  // `m/s**2`, `m**(-2)*s`, `J/(kg*K)`: expressions too (KerML §8.2.5.8), and no unit is named so.
+  const bare = plain(unit) || plain(unit.replace(/(\*\*|\^)\s*\(?\s*-?\s*(\d+)\s*\)?/g, '^$2').replace(/[()]/g, ''));
   if (bare) return unit;
   return unit.split('::').map((seg) => quoteName(seg)).join('::');
 }
@@ -1424,6 +1424,8 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
     if (!skipped && reachedByNoName(ref)) throw new NoNameReachesEnd(el.id, ref);
     return ref;
   }
+  const through = which === 'source' ? el.attrs.sourceByEnd : el.attrs.targetByEnd;
+  if (typeof through === 'string') return through;
   const refAttr = which === 'source' ? el.attrs.sourceRef : el.attrs.targetRef;
   return typeof refAttr === 'string' ? refAttr : '';
 }
@@ -2070,7 +2072,8 @@ function redefinitionForm(
   const bases = namedBases(model, target);
   // A feature that declares no name of its own (`attribute :>> M = 5.0;`) is known by the name it redefines, and the
   // base name is the one its author wrote. A named one (`attribute M3 redefines M2;`) names what it redefines.
-  if (nameOf(model.get(sourceId) ?? target) === '') {
+  const ownName = model.relationshipsFrom(sourceId).some((r) => r.eClass === 'Redefinition' && r.target?.[0] === targetId && r.attrs.ownName === true);
+  if (!ownName && nameOf(model.get(sourceId) ?? target) === '') {
     for (const base of bases) {
       const simple = quoteName(base.declaredName!);
       if (resolve(simple, scopeOwnerId)?.id === targetId) return { ref: simple, lands: targetId };
@@ -2882,6 +2885,11 @@ function attrStr(el: ElementRecord, key: string): string {
  * boundaries refuse such a value and `validation/unwritable-note-body` reports a
  * model that already holds one, so reaching this throw means both were bypassed.
  */
+/** ` locale "en_US"` of a documentation (§8.2.2.4.2), or nothing. */
+function localeOf(locale: unknown): string {
+  return typeof locale === 'string' ? ` locale ${quoteString(locale)}` : '';
+}
+
 function noteBody(el: ElementRecord, key: 'body' | 'text'): string {
   const text = attrStr(el, key);
   if (!isWritableNoteBody(text)) throw new UnwritableNoteBodyError(el.id, key);
