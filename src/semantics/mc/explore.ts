@@ -3968,7 +3968,7 @@ export function noEntryNote(model: Model, machine: ElementRecord): { startNote?:
     const own = model.children(st.id);
     if (entryControlEdges(model, st.id).length > 0 || own.some((c) => c.eClass === 'InitialNode')) continue;
     const first = initialSubstate(model, st.id);
-    nested.push(`${st.declaredName ?? st.id} ("${(first !== null ? model.get(first)?.declaredName : undefined) ?? '?'}")`);
+    nested.push(`${st.declaredName ?? `«${st.eClass}»`} ("${(first !== null ? model.get(first)?.declaredName : undefined) ?? '?'}")`);
   }
   if (nested.length > 0) {
     notes.push(`${nested.length === 1 ? 'a composite state names' : 'composite states name'} no initial substate either, and ${nested.length === 1 ? 'is' : 'each is'} entered at the first one declared: ${nested.join(', ')}`);

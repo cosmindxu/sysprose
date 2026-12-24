@@ -25,6 +25,10 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'function-port-allocation': 'method',
   'requirement-subject': 'method',
   'split-declaration': 'method',
+  // Legal by the standard, and rarely meant: ports of unlike types joined, a value of two types neither of which knows the other.
+  'connection-compatibility': 'method',
+  'subset-type-conformance': 'method',
+  'variation-variant-not-specializing': 'method',
   'constraint-violation': 'design',
   'constraint-by-instance': 'design',
   'target-by-specialisation': 'design',
@@ -71,6 +75,8 @@ export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity'> & { code?: 
   if (rule === 'malformed-multiplicity' && d.severity !== 'error') return 'tool';
   // `[Da]`, `[frame]`: written right, and no conversion is held here.
   if (rule === 'unknown-unit' && d.severity === 'info') return 'tool';
+  // A ring of usages is legal (KerML §7.3.2.3); one of definitions is an error.
+  if (rule === 'specialization-cycle' && d.severity === 'warning') return 'method';
   return RULE_CONCERN[rule] ?? 'language';
 }
 

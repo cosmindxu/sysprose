@@ -316,7 +316,23 @@ function noFormalClauseDetail(model: Model, requirementId: ElementId, axioms: re
       o.instance === undefined &&
       owners.has(model.get(o.element.id as ElementId)?.ownerId as ElementId),
   );
-  if (asserted.length === 0) return 'the requirement carries prose and no constraint body, so there is nothing to encode';
+  if (asserted.length === 0) {
+    // `require fullMass;`, `assume constraint c : C;`: clauses, and none with a formula written in it.
+    const named = [...owners].flatMap((id) => model.children(id)).filter((c) => (c.attrs.requirementRole === 'require' || c.attrs.requirementRole === 'assume') && c.attrs.expression === undefined);
+    const names = [...new Set(named.map((c) => effectiveNameOf(model, c)).filter((n): n is string => n !== undefined))];
+    if (names.length > 0) {
+      return `the requirement writes no formula of its own: it takes in ${names.map((n) => `\`${n}\``).join(', ')}, and what ${names.length === 1 ? 'that states' : 'those state'} is judged where it is written, so there is nothing to encode here`;
+    }
+    const text = [...owners].some((id) => (typeof model.get(id)?.attrs.text === 'string' && model.get(id)!.attrs.text !== '') || model.children(id).some((c) => c.eClass === 'Documentation' || c.eClass === 'TextualRepresentation'));
+    // `in requirement r = cityRequirement;` stands for another, and `requirement spec { requirement a; requirement b; }` holds some.
+    const given = model.get(requirementId)?.attrs.value;
+    if (!text && typeof given === 'string') return `the requirement is given as \`${given}\`, which is judged where it is written, so there is nothing to encode here`;
+    const held = [...owners].flatMap((id) => model.children(id)).filter((c) => c.eClass === 'RequirementUsage').map((c) => effectiveNameOf(model, c) ?? 'one with no name');
+    if (!text && held.length > 0) return `the requirement writes no formula and no text of its own: it holds ${held.map((n) => `\`${n}\``).join(', ')}, each judged by itself, so there is nothing to encode here`;
+    return text
+      ? 'the requirement carries prose and no constraint body, so there is nothing to encode'
+      : 'the requirement carries no constraint body and no text, so there is nothing to encode';
+  }
   return (
     'the requirement states no `require` or `assume` clause, so there is nothing to encode — ' +
     `${asserted.map((o) => `its asserted \`${o.expression.replace(/\s+/g, ' ')}\` (${o.element.qualifiedName})`).join(', ')} ` +

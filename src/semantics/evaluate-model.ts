@@ -124,6 +124,9 @@ import {
   namesReadIn,
   absoluteOperandFault,
   offsetFaultIn,
+  foreignAmountOf,
+  foreignNames,
+  foreignUnitFault,
   operandRefusal,
   parseRelationBody,
   relationVarsOf,
@@ -817,7 +820,7 @@ function partnerAnswer(model: Model, feature: ElementRecord, owner: ElementId, p
     abstention: {
       kind: 'enclosing-assert',
       sentence:
-        `${pass.definitions.nameOf(feature) ?? feature.id} is not read: ${effectiveQualifiedName(model, owner)}'s asserted equation ` +
+        `${pass.definitions.nameOf(feature) ?? `«${feature.eClass}»`} is not read: ${effectiveQualifiedName(model, owner)}'s asserted equation ` +
         'sets it equal to another `default`: both give way, so it has no value',
     },
   };
@@ -3041,7 +3044,7 @@ function renamedIn(
     const g = there.get(head)?.feature;
     if (!f || !g || g.id === f.id || effectiveNameOf(model, g) === head) continue;
     if (!redefinedClosure(model, g).some((r) => r.id === f.id) || ![...joinedTo(model, f.id)].some((id) => id !== f.id)) continue;
-    const name = effectiveNameOf(model, g) ?? g.id;
+    const name = effectiveNameOf(model, g) ?? `«${g.eClass}»`;
     const sentence =
       `${pass.definitions.contextName(contextId)} redefines the bound \`${head}\` under a name of its own (\`${name} :>> ${head}\`), ` +
       `and this tool does not read what a binding gives a feature so renamed, so ${effectiveQualifiedName(model, ownerId)}'s ` +
@@ -3059,8 +3062,8 @@ function rereadClause(model: Model, reread: SubsettingReread): string {
   const who = effectiveQualifiedName(model, reread.context.id);
   return reread.via
     .map(({ usage, subsetted }) => {
-      const u = effectiveNameOf(model, usage) ?? usage.id;
-      const g = effectiveNameOf(model, subsetted) ?? subsetted.id;
+      const u = effectiveNameOf(model, usage) ?? `«${usage.eClass}»`;
+      const g = effectiveNameOf(model, subsetted) ?? `«${subsetted.eClass}»`;
       return `\`${u}\` subsets \`${g}\`, so every \`${u}\` of ${who} is one of its \`${g}\`s, and is read as one`;
     })
     .join('; ');
@@ -4426,7 +4429,10 @@ function unknownCause(
   scope: Scope,
   pass: ScalarPass = newPass(model),
 ): string {
-  return chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass) ?? 'a referenced value is unknown';
+  const known = chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass);
+  if (known !== undefined) return known;
+  const lacking = [...new Set(names)].filter((n) => scope(n) === undefined);
+  return lacking.length > 0 ? `${lacking.map((n) => `\`${n}\``).join(', ')} ${lacking.length === 1 ? 'has' : 'have'} no value here that this tool can work out` : 'a referenced value is unknown';
 }
 
 /**
@@ -5048,7 +5054,7 @@ export interface ReadRefusal {
    * derivation is refused for another reason ({@link refusalSentence});
    * `derived-bare-literal`: gate (e), in the body or inside an operand's value.
    */
-  reason: 'offset' | 'derivation' | 'derived-bare-literal';
+  reason: 'offset' | 'derivation' | 'derived-bare-literal' | 'unit';
   /** The sentence this surface gives the same relation. */
   detail: string;
   /**
@@ -5113,6 +5119,9 @@ export function readRefusalOf(
   const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
   const { definitions } = passFor(model, memo);
   const chains = new Set(names.filter((n) => n.includes('.') && definitions.chainDefinition(contexts, n) !== undefined));
+  const amounts = foreignNames(model, nameToId, markers, memo);
+  const foreign = foreignUnitFault(node, (n) => (skip.has(n) ? 'number' : amounts(n)));
+  if (foreign !== undefined) return { reason: 'unit', detail: foreign };
   const refused = operands ? operandRefusal(model, node, nameToId, markers, memo, skip, chains) : undefined;
   if (refused) {
     return {
@@ -5989,6 +5998,14 @@ function derivedBareLiteralRefusal(
     const derivation = bound?.derivation ?? dimensionClaimDetail(model, id, pass.memo);
     return { id, q: bound ? bound.quantity : derivation.q, derivation };
   };
+  const foreign = foreignUnitFault(node, (path) => {
+    if (markers.has(path)) return 'known';
+    // A feature with no value of its own has the one a binding gives it (`bind bb = u;`), and is in no list of valued names.
+    const all = (at: ElementId | null): ElementId | undefined => (at === null ? undefined : pass.definitions.scope(at, 'all').get(path));
+    const id = readOf(path)?.id ?? all(el.ownerId) ?? all(el.id);
+    return id === undefined ? 'number' : foreignAmountOf(model, id, pass.memo);
+  });
+  if (foreign !== undefined) return `Could not evaluate: ${foreign}`;
   const refusal = bareLiteralRefusal(
     node,
     (path) => {

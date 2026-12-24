@@ -216,7 +216,7 @@ export function refusalTail(reason: RefusalReason, detail = ''): string {
       : isShadowedBody(detail)
         ? 'This is a limit of this tool, not a defect in the relation: its body is over a parameter of its own, ' +
           'which this tool does not read, so `--allow-inconclusive` does not forgive it'
-        : 'This is a limit of this tool, not a defect in the relation: the model decides it, so ' +
+        : 'This is a limit of this tool, not a defect in the relation: the model may decide it, so ' +
           '`--allow-inconclusive` does not forgive it';
   }
   // A name a withheld scope leaves unread ({@link withheldNamesCause}) says why in its detail: the page cannot say what the saved
@@ -228,6 +228,14 @@ export function refusalTail(reason: RefusalReason, detail = ''): string {
   if (reason === 'unread-binding' && /is a reference subsetting \(`::>`\) of /.test(detail)) {
     return 'This is a limit of this tool, not a defect in the relation: a `::>` is not read as a feature of what it subsets, so `--allow-inconclusive` does not forgive it';
   }
+  // A function this lane has no reading of (`sum(…)`, one the model defines), and a quantity whose unit it does not find: what is
+  // written may be sound.
+  if (reason === 'unsupported-operator' || reason === 'unscalable' || reason === 'unit-unresolved') {
+    return 'This tool does not read it, which says nothing against the relation: nothing was decided, so `--allow-inconclusive` does not forgive it';
+  }
+  if (reason === 'unresolved-name' && /, declared around where the relation is written/.test(detail)) {
+    return 'This is a limit of this tool, not a defect in the relation, so `--allow-inconclusive` does not forgive it';
+  }
   // A name that is not found may be the model's slip or a way of reaching it this tool does not follow, and an expression it
   // cannot parse may be a good one: neither is called a defect of the model.
   if (reason === 'unresolved-name' || reason === 'unparseable') {
@@ -235,7 +243,7 @@ export function refusalTail(reason: RefusalReason, detail = ''): string {
       'nothing was decided, so `--allow-inconclusive` does not forgive it';
   }
   return reason === 'unread-binding'
-    ? 'This is a limit of this tool, not a defect in the relation: the model gives it a value, so ' +
+    ? 'This is a limit of this tool, not a defect in the relation: the model may give it a value, so ' +
         '`--allow-inconclusive` does not forgive it'
     : 'This is a defect in the relation, not a construct outside the fragment, so ' +
         '`--allow-inconclusive` does not forgive it';

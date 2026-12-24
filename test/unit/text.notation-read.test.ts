@@ -65,6 +65,10 @@ const FORMS: readonly [name: string, body: string, written: string][] = [
   ['a state behaviour that performs an action, with a parameter', 'action act { in v; } state def M { state a { entry act { in v = 3; } } }', 'entry act { in v = 3; }'],
   ['a send as a state behaviour (§8.2.2.18)', 'item def S; state def M { port q; entry send new S() to q; }', 'entry send new S() to q;'],
   ["a flow between a connection's ends, by the names it gives them", "port def Q { out item t; } part p { port a : Q; port b : ~Q; interface i connect x ::> a to 'the end' ::> b { flow x.t to 'the end'.t; } }", "to 'the end' ::> b { flow from x.t to 'the end'.t; }"],
+  ['a private `first` before a guarded step (§8.2.2.17.5)', 'action M { attribute n = 1; action a; action b; private first a; if n == 1 then b; }', 'private first a; if n == 1 then b;'],
+  ['a `first` that no `then` follows', 'action M { first start; action a; }', 'action M { action a; first start; }'],
+  ['a private `first` before a `then`', 'action M { private first start; then action b; }', 'private first start; then action b;'],
+  ['a guarded succession with a name (§8.2.2.17.5)', 'action M { attribute n = 1; action a; action b; public succession s first a if n == 1 then b; }', 'public succession s first a if n == 1 then b;'],
   ['a transition with a note in its body', 'item def E; state def S { state a; state b; transition t first a accept E then b { /* why */ } }', '/* why */'],
 ];
 
@@ -166,6 +170,36 @@ describe('names a general has are found through every way of being one', () => {
   });
 });
 
+describe('what a finding says is so', () => {
+  it('a negated clause is kept word for word, and no part of it is called lost', async () => {
+    const { d, saved } = await load('constraint def Lim { attribute m; attribute k; m <= k } part p { constraint lim : Lim; assert not lim { :>> m = 3; :>> k = 2; } }');
+    expect(d.map((x) => x.code)).toContain('mapper/negated-assert-unread');
+    expect(d.map((x) => x.code)).not.toContain('mapper/parsed-detail-unread');
+    expect(saved()).toContain('assert not lim { :>> m = 3; :>> k = 2; }');
+  });
+  it('a requirement with no formula is said to group others, to be text, or to hold neither', async () => {
+    const text = `package P { requirement mass { doc /* light */ } requirement cost { doc /* cheap */ } requirement both { doc /* two */ require mass; require cost; } requirement bare; requirement spec { requirement a1 { doc /* x */ } requirement a2; } requirement same = mass; requirement kyoto { language "en" /* clean */ } constraint def C; requirement def R { assume constraint c1 : C; } requirement r : R; }`;
+    const rows = (await verifyModel((await loadModelText(text, { fileName: 'g.sysml' })).model!, { engine: 'literal', sourceText: text })).results;
+    const of = (n: string) => rows.filter((r) => r.requirement?.qualifiedName === `P::${n}`).map((r) => r.detail).join(' ');
+    expect(of('both')).toContain('writes no formula of its own: it takes in `mass`, `cost`, and what those state is judged where it is written');
+    for (const n of ['R', 'r']) expect(of(n), n).toContain('it takes in `c1`, and what that states is judged where it is written');
+    expect(of('mass')).toContain('carries prose and no constraint body');
+    expect(of('bare')).toContain('no constraint body and no text');
+    expect(of('spec')).toContain('no text of its own: it holds `a1`, `a2`, each judged by itself');
+    expect(of('same')).toContain('is given as `mass`, which is judged where it is written');
+    expect(of('kyoto')).toContain('carries prose and no constraint body');
+  });
+  it('a name declared further out is said to be there, and one that is nowhere to be nowhere', async () => {
+    const say = async (body: string) => {
+      const text = `package P { ${body} }`;
+      return (await verifyModel((await loadModelText(text, { fileName: 's.sysml' })).model!, { engine: 'literal', sourceText: text })).results.map((r) => r.detail).join(' ');
+    };
+    const far = await say('part def D { attribute lim : ScalarValues::Real; state s { state on { requirement r { require constraint { lim <= 5.0 } } } } }');
+    expect(far).toMatch(/`lim` is P::D::lim, declared around where the relation is written.*This is a limit of this tool/);
+    expect(await say('requirement r { require constraint { nosuch <= 5.0 } }')).toMatch(/`nosuch` names nothing this tool can resolve/);
+  });
+});
+
 describe('what the standard allows is no warning, and what is wrong still is one', () => {
   const warned = async (body: string) => (await load(body)).d.filter((x) => x.severity !== 'info' && x.code !== 'validation/requirement-subject').map((x) => x.code);
   it.each([
@@ -185,13 +219,18 @@ describe('what the standard allows is no warning, and what is wrong still is one
     ['two ports of unlike types that an interface definition puts together', 'port def Q; port def R; interface def I { end a : Q; end b : R; } part p { port x : Q; } part q { port y : R; } interface i : I connect p.x to q.y;', ''],
     ['a value one of the literals stands for', 'enum def Bore :> ScalarValues::Natural { small = 60; large = 80; } attribute b : Bore = 80;', ''],
     ['a feature of an attribute with no `ref` (§7.6.1)', 'item def Pic; attribute def Show { item pic : Pic; }', ''],
+    ["a connection inside another, by the names of the other's ends", 'port def L { port n [*]; } port def K { port s [*]; } interface def W { end l : L; end k : K; } part p { port a : L { port n1 :> n; } port b : K { port s1 :> s; } interface w : W connect l ::> a to k ::> b { interface connect l.n1 to k.s1; } }', ''],
+    ['the subject of a requirement a satisfied one holds', 'action def G; requirement def R { subject g : G; } part def E { action g : G; } requirement spec { subject e : E; requirement tq : R; } part v { part en : E { satisfy spec by v.en { requirement tq :>> tq { subject g redefines g = v.en.g; } } } }', ''],
     // The same rules, over what they are for.
     ['a name after a digit and a dot that is not there', 'part def C { port pb; } part b { part c1 : C; port pe = c1.nosuch; }', 'validation/unresolved-value-chain'],
     ['two features of one name, not one redefined', 'part def A { part w; } part def B { part w; } part def C :> A, B { part :>> A::w; }', 'validation/inherited-name-conflict'],
     ['two `out` ports', 'item def I; port def Q { in ref x : I; } part a { port q : ~Q { out ref :>> x; } } part b { port q : ~Q { out ref :>> x; } } connect a.q to b.q;', 'validation/connection-compatibility'],
     ["a flow out of another part's input", 'item def F; port def Q { in item f : F; } part a { port q : Q; } part b { port q : Q; } flow a.q.f to b.q.f;', 'validation/flow-end-compatibility'],
-    ['two ports of unlike types that nothing puts together', 'port def Q; port def R; part p { port x : Q; } part q { port y : R; } connect p.x to q.y;', 'validation/connection-compatibility'],
+    ['a port that offers what the other side does not take', 'item def I; port def Q { out ref x : I; } port def R; part p { port x : Q; } part q { port y : R; } connect p.x to q.y;', 'validation/connection-compatibility'],
     ['a value no literal stands for', 'enum def Bore :> ScalarValues::Natural { small = 60; large = 80; } attribute b : Bore = 70;', 'validation/enum-value-not-member'],
+    // Legal, and warned about as rarely meant.
+    ['two ports of unlike types that nothing puts together', 'port def Q; port def R; part p { port x : Q; } part q { port y : R; } connect p.x to q.y;', 'validation/connection-compatibility'],
+    ['an occurrence that is of two definitions', 'occurrence def S; occurrence def C; occurrence ss : S; occurrence cs : C :> ss;', 'validation/subset-type-conformance'],
     ['a composite feature of a port', 'item def Pic; port def Show { item pic : Pic; }', 'validation/referential-features'],
     ['a type redefines a feature of another type', 'part def Van { part wheel; } part def Car { part :>> Van::wheel; }', 'validation/redefinition-not-inherited'],
     ['a unit nobody declares', 'attribute m = 3 [nosuchunit];', 'validation/unknown-unit'],
@@ -209,7 +248,7 @@ describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () 
   // The standard writes `**`; `^` is the same operator. Every answer worked out by hand.
   const CASES: readonly [expr: string, holds: boolean][] = [
     ['x.s ** 2 == 9.0', true], ['x.s ** 2 > 9.5', false], ['2.0 * x.s ** 2 == 18.0', true], ['2.0 ** (-1) < 0.6', true],
-    ['x.s ** (-1) >= 0.3', true], ['x.s ** -2 >= 0.2', false], ['x.a ** (-2) == 0.25 [m**(-2)*s**4]', true], ['x.a ** (-2) >= 0.3 [s**4/m**2]', false], ['x.a >= 1.5 [m/s**2]', true], ['x.a >= 2.5 [m/s**2]', false], ['x.s**3 - 27.0 <= 0.0', true],
+    ['x.s ** (-1) >= 0.3', true], ['x.s ** -2 >= 0.2', false], ['x.a ** (-2) == 0.25 [m**(-2) * s**4]', true], ['x.a ** (-2) >= 0.3 [s**4/m**2]', false], ['x.a >= 1.5 [m/s**2]', true], ['x.a >= 2.5 [m/s**2]', false], ['x.s**3 - 27.0 <= 0.0', true],
   ];
   it.each(CASES)('%s', async (expr, holds) => {
     for (const e of [expr, expr.replaceAll('**', '^')]) {
@@ -309,5 +348,31 @@ describe('a state behaviour, and the effect of a transition, perform all their a
     expect(await walked('entry act;', '', `${own} action act { out n : ${INT}; assign n := 5; }`)).toEqual({ full: true, missed: ['b'], why: '' });
     // What it reads outside is read there: the machine's k is another.
     expect((await walked('entry act;', `attribute k : ${INT} = 5;`, `${own} attribute k2 : ${INT} = 1; action act { assign n := k; }`))).toEqual({ full: true, missed: ['c'], why: '' });
+  });
+});
+
+describe('a value in a unit nobody knows is not its bare number (`5.0 [nosuch] >= 2.0 [m]` was proved)', () => {
+  const D = `attribute a = 2.0 [m]; attribute n = 2.0; attribute kk : ISQ::MassValue = 4.0 [kg]; attribute u = 5.0 [nosuch]; attribute u2 = 9.0 [nosuch]; attribute w = 5.0 [other];
+    attribute mm : ISQ::MassValue = 5.0 [nosuch]; attribute d = 5.0 [mine]; attribute t = u + n; attribute bb; bind bb = u; attribute cc; bind cc = bb;`;
+  const judged = async (e: string) => {
+    const text = `package P { private import SI::*; attribute mine; part def A { ${D} } requirement r { subject x : A; require constraint c { ${e.replace(/\b(a|n|kk|u|u2|w|mm|d|t|bb|cc)\b/g, 'x.$1')} } } }`;
+    const m = (await loadModelText(text, { fileName: 'u.sysml' })).model!;
+    const own = <T extends { id: string; result?: unknown }>(rows: readonly T[]) => rows.filter((r) => m.get(r.id)?.declaredName === 'c').map((r) => r.result);
+    const out: unknown[] = [...own(checkConstraints(m)), ...own(checkConstraintsNumeric(m)), ...(await verifyModel(m, { engine: 'literal', sourceText: text })).results.map((r) => r.claim)];
+    if ((await loadZ3()).absent) throw new Error('z3 is not installed');
+    out.push(...(await verifyModel(m, { engine: 'smt', sourceText: text })).results.map((r) => r.claim));
+    return out;
+  };
+  it.each(['u >= a', 'u <= w', 'mm >= kk', 'd >= a', 'u * a >= 10.0', 't >= a', 'bb >= a', 'cc >= a', 'u >= a or n >= 1.0', 'if n > 1.0 ? u >= a else true', 'u + a >= 1.0', 'u ** 2 >= a'])('undecided: %s', async (e) => {
+    const r = await judged(e);
+    expect(new Set(r), String(r)).toEqual(new Set(['unknown', 'inconclusive']));
+  });
+  // The one unit cancels, or a bare number is in it, as beside a unit the registry knows.
+  it.each([
+    ['u <= u2', true], ['u >= u2', false], ['u + u <= u2 + 1.0', true], ['u >= 1.0', true], ['u >= 6.0', false], ['t <= u2', true], ['2.0 * u >= u2', true], ['u / u2 <= 1.0', true],
+    ['kk >= 3000.0 [g]', true], ['a <= 1.0 [km]', true],
+  ])('decided: %s', async (e, holds) => {
+    const r = await judged(e);
+    expect(new Set(r), String(r)).toEqual(new Set(holds ? ['satisfied', 'holds-at-values', 'proved'] : ['violated', 'refuted']));
   });
 });

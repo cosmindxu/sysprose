@@ -223,7 +223,7 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
   const stateIds = new Set<ElementId>();
   const grow = (list: readonly ElementRecord[], par: ElementId | null): void => {
     for (const st of list) {
-      if (stateIds.has(st.id)) return refuse(`${label} reaches state \`${st.declaredName ?? st.id}\` twice`);
+      if (stateIds.has(st.id)) return refuse(`${label} reaches state \`${st.declaredName ?? `«${st.eClass}»`}\` twice`);
       stateIds.add(st.id);
       parent.set(st.id, par);
       if (isParallelState(model, st.id) || isHistoryComposite(model, st.id)) return refuse(`${label} has a parallel or history state`);
@@ -299,7 +299,7 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
   for (const id of stateIds) if (kidsOf(id).length === 0) moves.set(id, []);
   const levelOf = new Map<string, number>(); // leaf|key -> depth of the source that offered it
   for (const tr of view.transitions.filter((t) => t.eClass === 'TransitionUsage')) {
-    const name = `transition \`${tr.declaredName ?? tr.id}\` of ${label}`;
+    const name = `transition \`${tr.declaredName ?? `«${tr.eClass}»`}\` of ${label}`;
     const from = tr.source?.[0];
     const to = tr.target?.[0];
     if (from === undefined || to === undefined || !stateIds.has(from) || !stateIds.has(to)) return refuse(`${name} does not join two states`);

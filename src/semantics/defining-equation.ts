@@ -7476,8 +7476,8 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
     const bridged = [f, g].map((x) => subsetting.why.get(x.id)).find((a) => a?.bridge !== undefined);
     if (!bridged && !defs.saysOwnOver(f, g, true)) continue;
     const answer = bridged ?? subsetting.why.get(f.id) ?? subsetting.why.get(g.id);
-    const fName = `\`${defs.nameOf(f) ?? f.id}\``;
-    const gName = `\`${defs.nameOf(g) ?? g.id}\``;
+    const fName = `\`${defs.nameOf(f) ?? `«${f.eClass}»`}\``;
+    const gName = `\`${defs.nameOf(g) ?? `«${g.eClass}»`}\``;
     const who = answer?.instance ? defs.qualifiedNameOf(answer.instance.id) : 'an instance';
     out.values = {
       name: defs.qualifiedNameOf(f.id),
@@ -7979,7 +7979,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
   const who = s.instance ? effectiveQualifiedName(model, s.instance.id) : `an instance of ${where}`;
   if (s.kind === 'subsetting' && s.bridge) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;
-    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? e.id}\``;
+    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
     const { via, sayer } = s.bridge;
     const rows = so(`no relation that reads through \`${name}\``);
     const reads = `this tool reads \`${name}\` at ${where}'s own values`;
@@ -7989,7 +7989,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
   }
   if (s.kind === 'subsetting' && s.chain && s.subsetter) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;
-    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? e.id}\``;
+    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
     const sayer = s.root ?? s.subsetter;
     return (
       `\`${name}\` in ${where} is one usage with ${nm(sayer)}, which says something of its own and is declared outside the instances and definitions that have \`${name}\` as a feature (in a package, or naming it through a path): ` +
@@ -7998,7 +7998,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
   }
   if (s.kind === 'subsetting' && s.subsetter) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;
-    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? e.id}\``;
+    const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
     // `subsetter` is the nearest usage that is read otherwise or is read with one (`root`: the one it started from; `redefined`:
     // the feature that one subsets, where that is what the instance reads otherwise).
     const by = nm(s.subsetter) + (s.root ? `, which is read together with ${nm(s.root)}` : '') + (s.redefined ? `, which subsets ${nm(s.redefined)}` : '');
@@ -8018,7 +8018,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
   const tail = `is read at ${where}'s own values only, never in each instance of it, and ${who} reads`;
   // A satisfier or a subject read through such a subsetting usage says which ({@link subsettingTaint}); resolved in
   // a package, one instance, it is read otherwise through that usage alone.
-  const nmv = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? e.id}\``;
+  const nmv = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
   const through = s.via?.subsetter
     ? `through ${nmv(s.via.written)}, which ${nmv(s.via.subsetter)} subsets: ` +
       `this tool reads ${nmv(s.via.written)} at ${effectiveQualifiedName(model, s.via.scope.id)}'s own values, never as the ${nmv(s.via.redefined ?? s.via.root ?? s.via.subsetter)} that ${contextSpelling(model, s.via.instance) ?? 'instance'} holds`
@@ -8045,7 +8045,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
     return `${head} ${tail} its satisfier otherwise${via}${so('no relation it requires of the satisfier')}`;
   }
   const subject = effectiveFeatures(model, s.written.id).find((f) => f.attrs.requirementRole === 'subject');
-  const spelled = subject ? `\`subject ${effectiveNameOf(model, subject) ?? subject.id} = ${s.path || '…'}\`` : 'its subject';
+  const spelled = subject ? `\`subject ${effectiveNameOf(model, subject) ?? `«${subject.eClass}»`} = ${s.path || '…'}\`` : 'its subject';
   const head = `${spelled} in ${effectiveQualifiedName(model, s.written.id)}`;
   if (inPackage) return `${head} reads what it names ${through}${so('no relation it requires of the subject')}`;
   return `${head} ${tail} what it names otherwise${via}${so('no relation it requires of the subject')}`;
@@ -8082,7 +8082,7 @@ function contextSpelling(model: Model, el: ElementRecord | undefined): string | 
   const requirement = el.target?.[0] !== undefined ? model.get(el.target[0]) : undefined;
   const satisfier = el.source?.[0] !== undefined ? model.get(el.source[0]) : undefined;
   const chain = el.attrs.sourceChain ?? el.attrs.sourceRef;
-  const by = typeof chain === 'string' ? chain.trim() : satisfier ? (effectiveNameOf(model, satisfier) ?? satisfier.id) : '…';
+  const by = typeof chain === 'string' ? chain.trim() : satisfier ? (effectiveNameOf(model, satisfier) ?? `«${satisfier.eClass}»`) : '…';
   const req = requirement ? (effectiveNameOf(model, requirement) ?? effectiveQualifiedName(model, requirement.id)) : '…';
   return `\`satisfy ${req} by ${by}\`${el.ownerId != null ? ` in ${effectiveQualifiedName(model, el.ownerId)}` : ''}`;
 }
@@ -8095,7 +8095,7 @@ function equatedSentence(model: Model, b: ElementRecord): string {
     const requirement = b.target?.[0] !== undefined ? model.get(b.target[0]) : undefined;
     const satisfier = b.source?.[0] !== undefined ? model.get(b.source[0]) : undefined;
     const chain = b.attrs.sourceChain ?? b.attrs.sourceRef;
-    const by = typeof chain === 'string' ? chain.trim() : satisfier ? (effectiveNameOf(model, satisfier) ?? satisfier.id) : '…';
+    const by = typeof chain === 'string' ? chain.trim() : satisfier ? (effectiveNameOf(model, satisfier) ?? `«${satisfier.eClass}»`) : '…';
     const req = requirement ? (effectiveNameOf(model, requirement) ?? effectiveQualifiedName(model, requirement.id)) : '…';
     return (
       `\`satisfy ${req} by ${by}\` in ${effectiveQualifiedName(model, b.ownerId!)} names its satisfier through a feature ` +
@@ -8107,7 +8107,7 @@ function equatedSentence(model: Model, b: ElementRecord): string {
   if (b.attrs.requirementRole === 'subject') {
     const requirement = b.ownerId != null ? model.get(b.ownerId) : undefined;
     return (
-      `\`subject ${effectiveNameOf(model, b) ?? b.id} = ${String(b.attrs.value).trim()}\` in ` +
+      `\`subject ${effectiveNameOf(model, b) ?? `«${b.eClass}»`} = ${String(b.attrs.value).trim()}\` in ` +
       `${requirement ? effectiveQualifiedName(model, requirement.id) : '…'} names the subject through a feature that stands for ` +
       'another (a reference, a subject, or a part a binding or a value equates with its partner); this tool reads a ' +
       'requirement written in a definition, or in a usage another specialises, at its own values only, never in each ' +
@@ -8117,7 +8117,7 @@ function equatedSentence(model: Model, b: ElementRecord): string {
   const sibling = ownSiblingRedefinitions(model).find(([f]) => f.id === b.id);
   if (sibling) {
     const [f, g] = sibling;
-    const name = effectiveNameOf(model, g) ?? g.id;
+    const name = effectiveNameOf(model, g) ?? `«${g.eClass}»`;
     return (
       `\`${f.declaredName ? `${f.declaredName} ` : ''}:>> ${name}\` in ${effectiveQualifiedName(model, f.ownerId!)} redefines \`${name}\`, a feature ` +
       `${model.get(f.ownerId!)?.declaredName ?? 'its owner'} declares itself (a feature redefines only one its owner inherits, ` +
@@ -8129,7 +8129,7 @@ function equatedSentence(model: Model, b: ElementRecord): string {
   if (contradicted) {
     const owner = contradicted.binding.ownerId != null ? model.get(contradicted.binding.ownerId) : undefined;
     return (
-      `\`${effectiveNameOf(model, b) ?? b.id} = ${String(b.attrs.value).trim()}\` in ${effectiveQualifiedName(model, b.ownerId!)} ` +
+      `\`${effectiveNameOf(model, b) ?? `«${b.eClass}»`} = ${String(b.attrs.value).trim()}\` in ${effectiveQualifiedName(model, b.ownerId!)} ` +
       `redefines ${writtenName(model, contradicted.binding)} = ${writtenValue(contradicted.binding)}, a reference every ` +
       `${owner?.declaredName ?? owner?.declaredShortName ?? 'instance of its owner'} holds (a value written with \`=\`, not a ` +
       '`default`): the model states both, and this tool reads a reference through neither'
@@ -8137,7 +8137,7 @@ function equatedSentence(model: Model, b: ElementRecord): string {
   }
   if (!isBindingConnector(b)) {
     return (
-      `\`${effectiveNameOf(model, b) ?? b.id} = ${String(b.attrs.value).trim()}\` in ${effectiveQualifiedName(model, b.ownerId!)} ` +
+      `\`${effectiveNameOf(model, b) ?? `«${b.eClass}»`} = ${String(b.attrs.value).trim()}\` in ${effectiveQualifiedName(model, b.ownerId!)} ` +
       'values a part, port, item or structured attribute with another, which equates the two as a binding does; this ' +
       'tool reads through such a value only where the feature says nothing else of its own and its value is a path, ' +
       'below where it is written or in a package, to one as plain, and that is not so here'
@@ -12064,7 +12064,7 @@ function enclosingAsserts(model: Model): EnclosingAsserts {
         const partners = standing.flatMap((x) =>
           typeof x.attrs.value === 'string' ? valuePartners(model, x, x.attrs.value.trim()).map((v) => v.partner) : [],
         );
-        const name = effectiveNameOf(model, h) ?? h.id;
+        const name = effectiveNameOf(model, h) ?? `«${h.eClass}»`;
         refuse(read.map((r) => r.eq), [...new Set([...standing, ...partners])], (eq) =>
           `${said(eq)} defines ${path} through ${name}, a reference, a subject or a part a value equates, which may stand ` +
           'for another instance there: under decision 14 the equation stands over that instance\'s `default`, and this tool ' +

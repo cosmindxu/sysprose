@@ -34,6 +34,7 @@ import { literalExponent, mapExpr, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
+  boundTo,
   declaredFacetsOf,
   derivationOf,
   derivedDimensionOf,
@@ -475,6 +476,135 @@ function derivedOperandOf(model: Model, id: ElementId, memo: DerivationMemo): De
   return derivedOperand(dimensionalFacets(model, id).unit, derivationOf(model, id, memo));
 }
 
+/** What a part of a relation is an amount of, for {@link foreignUnitFault}: a plain number, a dimension the registry knows, or a unit it does not. */
+type Amount = 'number' | 'known' | 'compound' | { unit: string };
+
+/**
+ * GATE (f): does this relation body set a value in a unit nothing here converts (`cost = 5.0 [EUR]`, a typo) beside a quantity of
+ * another unit? The sentence it is refused with, or `undefined`.
+ *
+ * Such a value was read as its bare number: `5.0 [nosuch] >= 2.0 [m]` was proved. Two values in the ONE unknown unit compare, add
+ * and subtract as they stand, whatever it is; a bare number beside one is in that unit, the declared-unit contract gate (c) keeps
+ * for a known one; a multiple by a number stays in it, and a quotient of two is a number. Anything else has no conversion.
+ *
+ * `amountOf` gives what a name is: the unit is looked for through the value it is computed from too ({@link foreignAmountOf}).
+ */
+export function foreignUnitFault(node: ExprNode, amountOf: (path: string) => Amount | string): string | undefined {
+  let fault: string | undefined;
+  const no = (why: string): Amount => {
+    fault ??= why;
+    return 'compound';
+  };
+  const said = (a: Amount): string => (typeof a === 'object' ? `a value in \`${a.unit}\`` : a === 'compound' ? 'a product or a power of such a value' : 'a quantity in another unit');
+  const meet = (l: Amount, r: Amount): Amount => {
+    if (typeof l !== 'object' && l !== 'compound' && typeof r !== 'object' && r !== 'compound') return l === 'number' ? r : l;
+    if (typeof l === 'object' && typeof r === 'object' && l.unit === r.unit) return l;
+    if (typeof l === 'object' && r === 'number') return l;
+    if (typeof r === 'object' && l === 'number') return r;
+    const unit = typeof l === 'object' ? l.unit : typeof r === 'object' ? r.unit : undefined;
+    return no(`${said(l)} meets ${said(r)}, and nothing here converts ${unit === undefined ? 'it' : `the unit \`${unit}\``}`);
+  };
+  const walk = (n: ExprNode): Amount => {
+    switch (n.kind) {
+      case 'ref': {
+        const a = amountOf(refText(n));
+        if (typeof a === 'object' || a === 'number' || a === 'known' || a === 'compound') return a;
+        return no(a);
+      }
+      case 'unary': {
+        const inner = walk(n.operand);
+        return n.op === 'not' ? 'number' : inner;
+      }
+      case 'if': {
+        walk(n.cond);
+        return meet(walk(n.then), walk(n.else));
+      }
+      case 'binary': {
+        const l = walk(n.left);
+        const r = walk(n.right);
+        if (n.op === '+' || n.op === '-' || n.op === '%') return meet(l, r);
+        if (DIMENSION_SENSITIVE.has(n.op)) {
+          meet(l, r);
+          return 'number';
+        }
+        if (n.op === '*') return l === 'number' ? r : r === 'number' ? l : typeof l === 'object' || typeof r === 'object' || l === 'compound' || r === 'compound' ? 'compound' : 'known';
+        if (n.op === '/') {
+          if (typeof l === 'object' && typeof r === 'object' && l.unit === r.unit) return 'number';
+          return r === 'number' ? l : typeof l === 'object' || typeof r === 'object' || l === 'compound' || r === 'compound' ? 'compound' : 'known';
+        }
+        if (n.op === '^') return l === 'number' ? 'number' : typeof l === 'object' || l === 'compound' ? 'compound' : 'known';
+        return 'number';
+      }
+      default:
+        return 'number';
+    }
+  };
+  walk(node);
+  return fault;
+}
+
+const FOREIGN = new WeakMap<DerivationMemo, Map<ElementId, Amount | string | null>>();
+
+/**
+ * What a feature's value is an amount of: its declared unit where the registry does not know it, else what its value is computed
+ * from (`attribute total = fee + tax;`), or the sentence its own value is at fault with.
+ */
+export function foreignAmountOf(model: Model, id: ElementId, memo: DerivationMemo): Amount | string {
+  let settled = FOREIGN.get(memo);
+  if (settled === undefined) {
+    settled = new Map();
+    FOREIGN.set(memo, settled);
+  }
+  const had = settled.get(id);
+  if (had !== undefined) return had ?? 'number';
+  settled.set(id, null); // in flight: a value read back into itself says nothing more
+  const own = (): Amount | string => {
+    const facets = declaredFacetsOf(model, id);
+    if (facets.unit !== undefined && resolveUnit(facets.unit) === undefined) return { unit: facets.unit };
+    const value = valueBodyOf(model, id, operandDerivation(model, id, memo)?.derivation);
+    if (value !== undefined && value.node.kind !== 'num') {
+      const read = amountIn(model, value.node, value.nameToId, value.markers, memo);
+      if (read !== 'number' && read !== 'known') return read;
+    }
+    for (const partner of facets.unit === undefined ? boundTo(model, id, memo) : []) {
+      const unit = dimensionalFacets(model, partner).unit;
+      if (unit !== undefined && resolveUnit(unit) === undefined) return { unit };
+    }
+    const scale = storageScaleOf(model, id, memo);
+    return scale !== undefined && isDimensioned(scale) ? 'known' : 'number';
+  };
+  const found = own();
+  settled.set(id, found);
+  return found;
+}
+
+/** What a value expression is an amount of, or the sentence it is refused with. */
+function amountIn(model: Model, node: ExprNode, nameToId: ReadonlyMap<string, ElementId>, markers: MarkerDimensions, memo: DerivationMemo): Amount | string {
+  const amountOf = foreignNames(model, nameToId, markers, memo);
+  const fault = foreignUnitFault(node, amountOf);
+  if (fault !== undefined) return fault;
+  // `x - x`: what the whole is an amount of is what it is without a fault beside itself.
+  const units = new Set<string>();
+  let compound = false;
+  for (const n of new Set(namesReadIn(node))) {
+    const a = amountOf(n);
+    if (typeof a === 'object') units.add(a.unit);
+    if (a === 'compound') compound = true;
+  }
+  if (units.size === 0) return compound ? 'compound' : 'number';
+  const [unit] = units;
+  return units.size > 1 || compound || foreignUnitFault({ kind: 'binary', op: '==', left: node, right: { kind: 'ref', path: ['\u0000of'] } }, (n) => (n === '\u0000of' ? { unit: unit! } : amountOf(n))) !== undefined ? 'compound' : { unit: unit! };
+}
+
+/** {@link foreignAmountOf} of each name a body reads, a lowered `[unit]` literal being a quantity. */
+export function foreignNames(model: Model, nameToId: ReadonlyMap<string, ElementId>, markers: MarkerDimensions, memo: DerivationMemo): (path: string) => Amount | string {
+  return (path) => {
+    if (markers.has(path)) return 'known';
+    const id = nameToId.get(path);
+    return id === undefined ? 'number' : foreignAmountOf(model, id, memo);
+  };
+}
+
 /** What gate (e) knows of one name a body reads, on whichever surface reads it. */
 export interface OperandFacts {
   /** Its dimension comes only from a derivation: a bare number may not meet it. */
@@ -649,7 +779,7 @@ function valueFaultUncached(model: Model, id: ElementId, memo: DerivationMemo): 
 function valueBodyOf(
   model: Model,
   id: ElementId,
-  derivation: FeatureDerivation,
+  derivation: FeatureDerivation | undefined,
 ): { node: ExprNode; nameToId: Map<string, ElementId>; markers: MarkerDimensions } | undefined {
   const el = model.get(id);
   if (!el) return undefined;
@@ -660,7 +790,7 @@ function valueBodyOf(
     const nameToId = mergedScope(model, el.ownerId ?? undefined, el.id, raw);
     return { node: body.node, nameToId, markers: body.literals };
   }
-  const constraint = derivation.definedBy !== undefined ? model.get(derivation.definedBy) : undefined;
+  const constraint = derivation?.definedBy !== undefined ? model.get(derivation.definedBy) : undefined;
   const side = constraint && el.declaredName ? definedSideOf(model, constraint, el.declaredName) : undefined;
   if (!constraint || !side) return undefined;
   return { node: side.node, nameToId: relationScope(model, constraint), markers: side.literals };

@@ -573,7 +573,9 @@ const WORD_OPERATORS: Record<string, string> = {
  * `metre/second`, `watt hour` → `watt*hour`, `metre squared` → `metre^2`.
  * Adjacent words are a product, as they are in the library's own long names.
  */
-function wordFormExpr(src: string): string {
+function wordFormExpr(given: string): string {
+  // `m * s` is `m*s`: a space beside an operator joins no words.
+  const src = given.replace(/\s*([*/^()⋅·])\s*/g, '$1');
   const words = src.split(/\s+/).filter((w) => w !== '');
   if (words.length < 2) return src;
   const out: string[] = [];

@@ -921,9 +921,9 @@ class Mapper {
    * occurrence, so `fork f; then a; then b;` leads from `f` to both. `beside`: nothing but successions written so has
    * come since, and Save may write the word back.
    */
-  private readonly thenSource = new Map<ElementId | null, { id?: ElementId; ref?: string; node?: AstNode; used?: boolean; beside: boolean }>();
+  private readonly thenSource = new Map<ElementId | null, { id?: ElementId; ref?: string; node?: AstNode; used?: boolean; beside: boolean; visibility?: string }>();
   /** Every `first x;` read, to say of one that no `then` follows. */
-  private readonly firstsAlone: { ref?: string; node?: AstNode; used?: boolean }[] = [];
+  private readonly firstsAlone: { ref?: string; node?: AstNode; used?: boolean; visibility?: string; owner?: ElementId | null }[] = [];
 
   /** The edges {@link edgeFromNearest} made from a step, to say of one that leads back to it. */
   private readonly fromNearest: { id: ElementId; node: AstNode; target: string }[] = [];
@@ -933,12 +933,18 @@ class Mapper {
     return o !== undefined && !this.isStateOwner(ownerId) && (isKindOf(o.eClass, 'ActionUsage') || isKindOf(o.eClass, 'ActionDefinition'));
   }
 
+  /** `private first a; then b;`: the visibility of the `first`, kept by the edge that follows it first. */
+  private leadVisibility(near: { used?: boolean; visibility?: string }): Record<string, AttrValue> {
+    return near.visibility !== undefined && near.used !== true ? { firstVisibility: near.visibility } : {};
+  }
+
   /** An edge from what a `then` (or `if c then`) in an action leads from (§7.17.4, §7.17.5), or undefined when nothing does. */
   private edgeFromNearest(eClass: 'Succession' | 'TransitionUsage', ownerId: ElementId | null, target: string, node: AstNode, attrs: Record<string, AttrValue> = {}): ElementRecord | undefined {
     const near = this.thenSource.get(ownerId);
     if (near === undefined) return undefined;
+    const lead = this.leadVisibility(near);
     near.used = true;
-    if (near.id === undefined) return this.makeEdge(eClass, ownerId, near.ref, target, node, attrs);
+    if (near.id === undefined) return this.makeEdge(eClass, ownerId, near.ref, target, node, { ...attrs, ...lead });
     const short = near.beside || this.model.get(near.id)?.declaredName === undefined;
     const edge = this.create(eClass, { ownerId: ownerId ?? undefined, source: [near.id], target: [], attrs: { ...attrs, targetRef: target, ...(short ? { thenShort: true } : {}) } });
     this.deferEnds(edge.id, undefined, target, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
@@ -1283,7 +1289,9 @@ class Mapper {
       const c = d.statement.$cstNode;
       if (c !== undefined && errorAt.some((o) => o >= c.offset && o < c.end)) continue;
       // A statement kept word for word carries every part of it, and has been said.
-      if (this.keptNodes.has(d.statement)) continue;
+      let kept = false;
+      for (let a: AstNode | undefined = d.statement; a !== undefined && !kept; a = a.$container) kept = this.keptNodes.has(a);
+      if (kept) continue;
       // A member of a statement refused whole (`allocation def …`, `namespace …`: an error at its start) was never mapped.
       let refusedAncestor = false;
       for (let a = d.statement.$container; a !== undefined && !refusedAncestor; a = a.$container) {
@@ -1794,7 +1802,7 @@ class Mapper {
 
   /**
    * `connect drive ::> gearbox.out to axle ::> rear.in { flow drive.torque to axle.torque; }` (§8.2.2.13 ConnectorEnd): the
-   * names are the connection's own ends, so a flow in its body goes between what they refer to. The path is kept for the save.
+   * names are the connection's own ends, so a flow or a connection in its body goes between what they refer to. The path is kept for the save.
    */
   private readonly connectEndTexts = new Map<ElementId, { source?: string; target?: string }>();
 
@@ -1807,7 +1815,7 @@ class Mapper {
       const [head] = refSegments(ref);
       const path = /^(?:'(?:\\.|[^'\\])*'|[^.:']+)\s*\.\s*(.+)$/.exec(ref)?.[1];
       const end = (['source', 'target'] as const).find((s) => around.attrs[`${s}EndName`] === head);
-      if (end === undefined || path === undefined || resolveFullName(this.model, head!, scope, { exclude: flow.id }) !== undefined) continue;
+      if (end === undefined || path === undefined || resolveFullName(this.model, ref, scope, { exclude: flow.id }) !== undefined) continue;
       // From the port the end is bound to, where it is: the path to it may step through a redefinition with no name.
       if (CHAIN_CONNECTOR_CLASSES.has(around.eClass) && (around[end]?.length ?? 0) === 0) resolveChainEndpointsOf(this.model, around);
       const port = this.model.get(around.id)?.[end]?.[0];
@@ -1897,6 +1905,11 @@ class Mapper {
     for (const f of this.firstsAlone) {
       if (f.used === true || f.node === undefined) continue;
       this.keptNodes.add(f.node);
+      const owner = f.owner == null ? undefined : this.model.get(f.owner);
+      if (owner !== undefined) {
+        const held = Array.isArray(owner.attrs.loneFirsts) ? owner.attrs.loneFirsts : [];
+        this.model.setAttrs(owner.id, { loneFirsts: [...held, `${f.visibility !== undefined ? `${f.visibility} ` : ''}first ${f.ref};`] });
+      }
       const code = 'mapper/kept-as-written';
       const found = `first ${f.ref};`;
       this.diagnostics.push({
@@ -2357,7 +2370,7 @@ class Mapper {
       // onto the definition). The chain resolver owns EVERY segment of a
       // connector end, so it runs FIRST for these classes; the plain resolver
       // below only sees what it could not bind (a qualified cross-package name).
-      if (el.eClass === 'Flow') this.bindThroughNamedEnds(el, scope);
+      if (el.eClass === 'Flow' || CHAIN_CONNECTOR_CLASSES.has(el.eClass)) this.bindThroughNamedEnds(el, scope);
       if (CHAIN_CONNECTOR_CLASSES.has(el.eClass)) resolveChainEndpointsOf(this.model, el);
 
       // Endpoint source. For a specialization relationship owned by its source
@@ -2530,8 +2543,9 @@ class Mapper {
           const near = this.thenSource.get(ownerId);
           if (near?.ref !== undefined && step.attrs.succession === 'then' && this.isActionOwner(ownerId)) {
             // `first start; then action b;` — the source is the one `first` names, not a member before it.
+            const lead = this.leadVisibility(near);
             near.used = true;
-            const edge = this.create('Succession', { ownerId: ownerId ?? undefined, source: [], target: [step.id], attrs: { sourceRef: near.ref, thenPrefix: true, afterFirst: true } });
+            const edge = this.create('Succession', { ownerId: ownerId ?? undefined, source: [], target: [step.id], attrs: { sourceRef: near.ref, thenPrefix: true, afterFirst: true, ...lead } });
             this.deferEnds(edge.id, near.ref, undefined, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
           }
           this.thenSource.set(ownerId, { id: step.id, beside: true });
@@ -2660,7 +2674,7 @@ class Mapper {
         const ft = node as FirstThen;
         if (!ft.target) {
           if (ft.source === undefined) return;
-          const alone = { ref: ft.source, node: ft as AstNode, used: false, beside: false };
+          const alone = { ref: ft.source, node: ft as AstNode, used: false, beside: false, owner: ownerId, ...(ft.visibility ? { visibility: ft.visibility } : {}) };
           this.firstsAlone.push(alone);
           if (this.isActionOwner(ownerId)) this.thenSource.set(ownerId, alone);
           return;
@@ -3807,6 +3821,7 @@ class Mapper {
     // no expression, or one holding any other member is refused with a finding of its own (the load degrades, the checks
     // abstain), kept as written with no expression for any reader to take as the plain clause.
     if (node.negated && !this.readsNegatedClause(node)) {
+      this.keptNodes.add(node); // word for word, below
       const code = 'mapper/negated-assert-unread';
       const name = unquoteName(node.name);
       const kept = this.negatedSatisfyOf(node);

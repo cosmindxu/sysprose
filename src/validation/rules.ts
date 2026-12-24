@@ -2419,10 +2419,9 @@ const variationVariantNotSpecializing = variationBuilder(
       if (bases.some((b) => conforms(model, t, b))) continue;
       out.push(
         mk(
-          `${label(model, m)} is a variant of ${label(model, el)} but its type ${label(model, model.require(t))} does not ` +
-            'specialize anything the variation specializes — SysML v2 §8.4.2.3 (checkUsageVariationDefinitionSpecialization / ' +
-            'checkUsageVariationUsageSpecialization): a variant specializes its variation, so its type must conform to the ' +
-            "variation's type.",
+          `${label(model, m)} is a variant of ${label(model, el)}, and its type ${label(model, model.require(t))} does not ` +
+            'specialize what the variation does. A variant specializes its variation without saying so (SysML v2 §8.4.2.3), so ' +
+            'what is chosen is both: legal, and rarely meant where the type was to say it.',
           m.id,
         ),
       );
