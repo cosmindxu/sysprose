@@ -107,6 +107,8 @@ interface Compartment {
   name?: string;
   type?: unknown;
   value?: unknown;
+  /** The value as the text writes it, operator and unit included (`= 5 [kg]`, `default 3`). */
+  written?: string;
   direction?: unknown;
   multiplicity?: unknown;
 }
@@ -116,7 +118,8 @@ function compartmentLabel(c: Compartment): string {
   if (c.direction) s = `${String(c.direction)} ${s}`;
   if (c.type) s += ` : ${String(c.type)}`;
   if (c.multiplicity) s += ` [${String(c.multiplicity)}]`;
-  if (c.value !== undefined && c.value !== null) s += ` = ${String(c.value)}`;
+  if (c.written) s += ` ${c.written}`;
+  else if (c.value !== undefined && c.value !== null) s += ` = ${String(c.value)}`;
   return s.trim();
 }
 

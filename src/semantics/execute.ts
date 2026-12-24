@@ -24,6 +24,8 @@
  * model. This is an ORIGINAL implementation of the standard's algorithms.
  */
 
+import { unquoteName } from '@core/index';
+import { pathValuesNested } from './path-values';
 import {
   type ElementId,
   type ElementRecord,
@@ -31,10 +33,11 @@ import {
   isControlNode,
   isUsage,
 } from '@core/index';
-import { effectiveFeatures } from './inheritance';
 import { parseExpr, evaluate } from './expr';
-import { scopeFor, checkConstraints, type Scope, type ConstraintCheck } from './evaluate-model';
-import { isBindingEdge, propagateValues } from './connectors';
+import { checkConstraints, type Scope, type ConstraintCheck } from './evaluate-model';
+import { bindingEquivalenceClasses, convertInto, propagateValues } from './connectors';
+import { effectiveFeatures, effectiveNameOf } from './inheritance';
+import { isRunScope, withNames, type RunScope } from './run-scope';
 // The step relation and the primitives it is built from. They were lifted out
 // of this file so a checker can ask what is enabled without firing it (plan
 // §3.8); the interpreter imports them back and takes the FIRST enabled
@@ -55,6 +58,7 @@ import {
   evalSequence,
   stateEffectRefusal,
   combinedScope,
+  usesName,
   enabledTransitions,
   evalStr,
   guardHoldsStore,
@@ -66,7 +70,6 @@ import {
   entryStartUnreadOf,
   inlineAssign,
   isCompletion,
-  isFinalState,
   isHistoryComposite,
   isHistoryPseudostate,
   isParallelState,
@@ -211,6 +214,7 @@ export function runActionFlow(
   actionId: ElementId,
   opts: RunActionOptions = {},
 ): ExecutionTrace {
+  model = pathValuesNested(model);
   const action = model.get(actionId);
   const valueStore = new Map<string, unknown>();
   const valueById = new Map<ElementId, unknown>();
@@ -223,7 +227,7 @@ export function runActionFlow(
 
   // Seed the value store from literal feature values, then caller overrides.
   seedStore(model, action, valueStore, opts.store);
-  seedStoreById(model, action, valueStore, valueById);
+  seedStoreById(model, action, valueById);
 
   const ctx: WalkContext = {
     model,
@@ -236,6 +240,8 @@ export function runActionFlow(
     maxReachedDepth: 0,
     visited: new Set<ElementId>(),
     unread: [],
+    fed: new Set<ElementId>(),
+    given: new Set(opts.store instanceof Map ? opts.store.keys() : Object.keys(opts.store ?? {})),
   };
 
   const res = walkActionFlow(ctx, actionId, 0);
@@ -265,6 +271,10 @@ interface WalkContext {
   visited: Set<ElementId>;
   /** Forms met and not run, with the reason (see {@link ExecutionTrace.unread}). */
   unread: string[];
+  /** The pins an item flow has brought a value to. */
+  fed: Set<ElementId>;
+  /** The names the caller of the run gave a value. */
+  given: ReadonlySet<string>;
 }
 
 /** Result of walking one (sub-)flow. */
@@ -359,10 +369,10 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
 
   // 4. Item/object flows internal to this action (pin-directional data passing).
   const flows = itemFlowsWithin(model, actionId, nodeIds);
-  propagateFlows(model, flows, valueStore, valueById);
+  const scope = combinedScope(model, action);
+  propagateFlows(ctx, flows, scope);
 
   // 5. Token walk.
-  const scope = combinedScope(model, action);
   const arrived = new Map<ElementId, number>();
   const guardOf = new Map<ElementId, string>();
   const steps: ExecutionStep[] = [];
@@ -418,13 +428,14 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       };
       steps.push(enter);
       ctx.visited.add(subId);
-      // Values are kept by name: a called behaviour's own `k` would be the caller's.
+      // The two values are kept apart while it runs ({@link enterBehavior}); the reader of the store sees one of them.
       if (subId !== id) {
         const own = new Set(model.children(subId).filter((c) => c.eClass === 'AttributeUsage').map((c) => c.declaredName));
         const clash = model.children(actionId).find((c) => c.eClass === 'AttributeUsage' && c.declaredName !== undefined && own.has(c.declaredName));
-        if (clash) ctx.unread.push(`${el.declaredName ?? 'a step'}: it and this action each have an attribute named ${clash.declaredName}, and a run keeps one value per name`);
+        if (clash) ctx.unread.push(`${el.declaredName ?? 'a step'}: it and this action each have an attribute named ${clash.declaredName}, and a run shows one value per name, this action's`);
       }
-      seedStoreById(model, subEl, valueStore, valueById);
+      seedStoreById(model, subEl, valueById);
+      const leave = enterBehavior(ctx, scope, el, subEl);
       const sub = walkActionFlow(ctx, subId, depth + 1);
       ctx.visited.delete(subId);
       steps.push(...sub.steps);
@@ -439,10 +450,13 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       };
       if (Object.keys(produced).length > 0) exit.produced = produced;
       steps.push(exit);
+      leave();
+    } else if (subId !== undefined) {
+      ctx.unread.push(`${el.declaredName ?? 'a step'}: what it does was not run, ${ctx.visited.has(subId) ? 'for it performs what performs it' : 'as deep inside other steps as it is'}`);
     }
 
     // Deliver this node's freshly-produced pin values downstream.
-    propagateFlows(model, flows, valueStore, valueById);
+    propagateFlows(ctx, flows, scope);
 
     if (el.eClass === 'DoneNode') {
       doneReached = true;
@@ -537,6 +551,12 @@ function executeNode(
       const path = assignedPath(el);
       if (path !== undefined) return { iterations: 0, unread: `\`assign ${path} := …\` changes a feature of another element, and this run keeps values by the names of its own` };
       const note = applyAssignment(el, store, scope);
+      if (note === undefined) {
+        // What it names has no value from here on: the one it had is not what the text gives it.
+        const target = unquoteName(strAttr(el, 'target') ?? strAttr(el, 'referent') ?? el.declaredName);
+        if (target !== undefined && target !== '') store.set(target, undefined);
+        return { iterations: 0, unread: `the value assigned to ${target ?? 'a feature'} could not be worked out, so nothing that reads it after is decided` };
+      }
       return { iterations: 0, note };
     }
     case 'AcceptActionUsage': {
@@ -586,6 +606,25 @@ function executeNode(
  * ForLoop the loop variable is written to the store before each iteration.
  */
 function runLoop(
+  model: Model,
+  loop: ElementRecord,
+  store: Map<string, unknown>,
+  scope: Scope,
+  budget: number,
+): { iterations: number; unread?: string } {
+  if (loop.eClass !== 'ForLoopActionUsage' || !isRunScope(scope)) return iterate(model, loop, store, scope, budget);
+  // The loop's item hides a feature, or the item of a loop around, of the same name, and only while the loop runs.
+  const item = strAttr(loop, 'collection') !== undefined ? strAttr(loop, 'loopVar') ?? 'i' : strAttr(loop, 'variable') ?? strAttr(loop, 'var') ?? 'i';
+  const hides = scope.feature(item) !== undefined || scope.locals?.has(item) === true;
+  const [had, was] = [store.has(item), store.get(item)];
+  const r = iterate(model, loop, store, withNames(scope, new Map([[item, undefined]])), budget);
+  if (hides && had) store.set(item, was);
+  else if (hides) store.delete(item);
+  return r;
+}
+
+/** The iterations of {@link runLoop}. */
+function iterate(
   model: Model,
   loop: ElementRecord,
   store: Map<string, unknown>,
@@ -701,15 +740,95 @@ function runBody(
   return undefined;
 }
 
+/** The features `behavior` has of its own or inherits that hold a value, by name. */
+function valuesOf(model: Model, behavior: ElementRecord): Map<string, ElementRecord> {
+  const out = new Map<string, ElementRecord>();
+  for (const f of effectiveFeatures(model, behavior.id)) {
+    const name = f.declaredName ?? effectiveNameOf(model, f);
+    if (name === undefined || out.has(name) || f.attrs.isLibrary === true || !isUsage(f.eClass)) continue;
+    if (isActionNode(f) || isControlNode(f.eClass) || f.eClass === 'ConstraintUsage') continue;
+    out.set(name, f);
+  }
+  return out;
+}
+
 /**
- * Seed the FEATURE-ID value store (and, when absent, the by-name store) from
- * literal pin/feature values in `behavior`. Complements {@link seedStore} for
- * called sub-behaviors whose features are not descendants of the caller.
+ * Hand the store over to `sub`, what the step `step` performs, and give back the function that hands it back. The run
+ * keeps values by name, and a name may mean one feature in the caller and another in `sub`: while `sub` runs, such a
+ * name is the one of `sub`, with the value the step gives it (`action f : F { in k = 5; }`), a flow brings it or `sub`
+ * states. After it, the name is the caller's again, and what `sub` left in its features is read by their path (`f.o`).
  */
+function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, sub: ElementRecord): () => void {
+  const { model, valueStore: store, valueById } = ctx;
+  const inner = combinedScope(model, sub);
+  const own = valuesOf(model, sub);
+  const pins = step.id === sub.id ? own : valuesOf(model, step);
+  const same = (a: ElementRecord, b: ElementRecord): boolean => inner.isA(a, b.id) || inner.isA(b, a.id);
+  /** Does the name mean one thing around the step and another in it? */
+  const parted = (name: string): boolean => {
+    const b = inner.feature(name);
+    if (b === undefined) return false;
+    const a = around.feature(name);
+    if (around.locals?.has(name) === true) return true;
+    return a === undefined ? own.has(name) && !ctx.given.has(name) : !same(a, b);
+  };
+  const values = new Map<string, unknown>();
+  for (const [name, f] of own) {
+    const pin = pins.get(name);
+    if (pin !== undefined && ctx.fed.has(pin.id)) values.set(name, convertInto(model, pin.id, f.id, valueById.get(pin.id)));
+    else if (pin !== undefined && step.id !== sub.id && pin.ownerId === step.id && (pin.attrs.value !== undefined || bindingEquivalenceClasses(model).some((c) => c.includes(pin.id)))) {
+      const into = ' given';
+      const text = pin.attrs.value;
+      const path = step.declaredName === undefined ? undefined : `'${step.declaredName}'.'${name}'`;
+      const scope = withNames(around, new Map([[into, f]]));
+      if (path !== undefined) values.set(name, evalStr(path, store, scope, into));
+      else if (typeof text === 'number' || typeof text === 'string') values.set(name, evalStr(typeof pin.attrs.unit === 'string' ? `(${text}) [${pin.attrs.unit}]` : String(text), store, scope, into));
+      else values.set(name, typeof text === 'boolean' ? text : undefined);
+    }
+  }
+  const kept = new Map<string, unknown>();
+  for (const [name, v] of [...store]) {
+    if (!parted(name)) continue;
+    if (around.feature(name) !== undefined || around.locals?.has(name) === true) kept.set(name, v);
+    store.delete(name);
+  }
+  for (const [name, v] of values) store.set(name, v);
+  const inside = new Map<string, unknown>();
+  seedStore(model, sub, inside);
+  for (const [name, v] of inside) {
+    if (store.has(name)) continue;
+    const other = around.feature(name);
+    if (own.has(name) || other === undefined || model.ancestors(other.id).some((a) => a.id === sub.id)) store.set(name, v);
+    else if (usesName(model, sub.id, name)) store.set(name, undefined);
+  }
+  return () => {
+    const left = new Map<string, unknown>();
+    for (const [name, f] of own) {
+      const v = store.has(name) ? store.get(name) : inner(name);
+      const pin = pins.get(name) ?? f;
+      for (const x of new Set([f, pin])) {
+        if (v === undefined) valueById.delete(x.id);
+        else valueById.set(x.id, convertInto(model, f.id, x.id, v));
+      }
+      const path = `${step.declaredName}.${name}`;
+      if (step.declaredName !== undefined && around.feature(path) !== undefined && valueById.get(pin.id) !== around(path)) left.set(path, valueById.get(pin.id));
+    }
+    for (const name of [...store.keys()]) {
+      const a = around.feature(name);
+      if (kept.has(name) || (a === undefined && around.locals?.has(name) !== true) || !parted(name)) continue;
+      const b = inner.feature(name)!;
+      if (own.get(name)?.id !== b.id && store.get(name) !== inner(name)) ctx.unread.push(`${step.declaredName ?? 'a step'}: it changes ${name}, which is another feature in the action that performs it, and a run keeps one value per name`);
+      store.delete(name);
+    }
+    for (const [name, v] of kept) store.set(name, v);
+    for (const [name, v] of left) store.set(name, v);
+  };
+}
+
+/** Seed the FEATURE-ID value store from the literal pin/feature values in `behavior`. */
 function seedStoreById(
   model: Model,
   behavior: ElementRecord,
-  store: Map<string, unknown>,
   valueById: Map<ElementId, unknown>,
 ): void {
   for (const f of model.descendants(behavior.id)) {
@@ -717,8 +836,6 @@ function seedStoreById(
     const v = literalValueOf(f);
     if (v === undefined) continue;
     if (!valueById.has(f.id)) valueById.set(f.id, v);
-    const name = f.declaredName;
-    if (name && !store.has(name)) store.set(name, v);
   }
 }
 
@@ -817,8 +934,9 @@ function resultParamValues(
   const out: Record<string, unknown> = {};
   for (const p of resultParamsOf(model, actionId)) {
     let v: unknown;
-    if (valueById.has(p.id)) v = valueById.get(p.id);
-    else if (p.declaredName && store.has(p.declaredName)) v = store.get(p.declaredName);
+    // While the behaviour runs its names are its own, and what it assigned is under them.
+    if (p.declaredName && store.has(p.declaredName)) v = store.get(p.declaredName);
+    else if (valueById.has(p.id)) v = valueById.get(p.id);
     if (v !== undefined && p.declaredName) out[p.declaredName] = v;
   }
   return out;
@@ -864,42 +982,34 @@ function itemFlowsWithin(
  * the input pin by name). Honors pin direction implicitly: a flow's `source`
  * end is an output, its `target` an input. Iterated to a bounded fixpoint.
  */
-function propagateFlows(
-  model: Model,
-  flows: FlowEdge[],
-  store: Map<string, unknown>,
-  valueById: Map<ElementId, unknown>,
-): void {
+function propagateFlows(ctx: WalkContext, flows: FlowEdge[], scope: RunScope): void {
+  const { model, valueStore: store, valueById } = ctx;
   if (flows.length === 0) return;
+  // By its name, a pin is read only where the name means no other feature of the action the flow is in.
+  const byName = (pin: ElementId): string | undefined => {
+    const name = model.get(pin)?.declaredName;
+    const f = name === undefined ? undefined : scope.feature(name);
+    return f === undefined || f.id === pin ? name : undefined;
+  };
   let changed = true;
   let guard = flows.length + 4;
   while (changed && guard-- > 0) {
     changed = false;
     for (const flow of flows) {
-      const sv = pinValue(model, flow.source, store, valueById);
+      const from = byName(flow.source);
+      const sv = valueById.has(flow.source) ? valueById.get(flow.source) : from === undefined ? undefined : store.get(from);
       if (sv === undefined) continue;
       if (!valueById.has(flow.source)) valueById.set(flow.source, sv);
-      if (valueById.get(flow.target) !== sv) {
-        valueById.set(flow.target, sv);
-        const tname = model.get(flow.target)?.declaredName;
-        if (tname) store.set(tname, sv);
+      const tv = convertInto(model, flow.source, flow.target, sv);
+      ctx.fed.add(flow.target);
+      if (valueById.get(flow.target) !== tv) {
+        valueById.set(flow.target, tv);
+        const to = byName(flow.target);
+        if (to !== undefined) store.set(to, tv);
         changed = true;
       }
     }
   }
-}
-
-/** The current value of a pin: its id-store value, else its name-store value. */
-function pinValue(
-  model: Model,
-  pinId: ElementId,
-  store: Map<string, unknown>,
-  valueById: Map<ElementId, unknown>,
-): unknown {
-  if (valueById.has(pinId)) return valueById.get(pinId);
-  const name = model.get(pinId)?.declaredName;
-  if (name && store.has(name)) return store.get(name);
-  return undefined;
 }
 
 /** Coerce a value to a number, or `undefined` when it is not numeric. */
@@ -1157,6 +1267,7 @@ export function runStateMachine(
   triggers: StateStep[] = [],
   opts: RunStateOptions = {},
 ): StateRunResult {
+  model = pathValuesNested(model);
   try {
     return runStateMachineChecked(model, stateId, triggers, opts);
   } catch (e) {
@@ -2120,73 +2231,12 @@ function runHierRegion(
 
 /* ─────────────────────────── binding propagation ─────────────────────── */
 
-/**
- * Force feature-value equality across every binding connector
- * (BindingConnector / `bind` / equality connector), seed each equality
- * component with any known literal `attrs.value`, and propagate that value to
- * all members of the component (a fixpoint over the equality partition).
- * Features in an undetermined component are left out of the map.
- */
+/** The values bindings hold equal, of every member of a binding class that has one ({@link propagateValues}, without item flows). */
 export function propagateBindings(model: Model): Map<ElementId, unknown> {
-  const parent = new Map<ElementId, ElementId>();
-  const order: ElementId[] = [];
-  const ensure = (id: ElementId): void => {
-    if (!parent.has(id)) {
-      parent.set(id, id);
-      order.push(id);
-    }
-  };
-  const find = (x: ElementId): ElementId => {
-    let r = x;
-    while (parent.get(r) !== r) r = parent.get(r)!;
-    // path compression
-    let c = x;
-    while (parent.get(c) !== r) {
-      const nxt = parent.get(c)!;
-      parent.set(c, r);
-      c = nxt;
-    }
-    return r;
-  };
-  const union = (a: ElementId, b: ElementId): void => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(rb, ra);
-  };
-
-  for (const el of model.all()) {
-    if (!isBindingEdge(el)) continue;
-    const s = el.source?.[0];
-    const t = el.target?.[0];
-    if (s === undefined || t === undefined) continue;
-    ensure(s);
-    ensure(t);
-    union(s, t);
-  }
-
-  // Group members by their equality-component root (insertion order preserved).
-  const byRoot = new Map<ElementId, ElementId[]>();
-  for (const id of order) {
-    const root = find(id);
-    const list = byRoot.get(root);
-    if (list) list.push(id);
-    else byRoot.set(root, [id]);
-  }
-
-  const result = new Map<ElementId, unknown>();
-  for (const members of byRoot.values()) {
-    let seed: unknown;
-    for (const id of members) {
-      const v = literalValueOf(model.get(id));
-      if (v !== undefined) {
-        seed = v;
-        break;
-      }
-    }
-    if (seed === undefined) continue; // undetermined component — leave unknown
-    for (const id of members) result.set(id, seed);
-  }
-  return result;
+  const values = propagateValues(model, { flows: false });
+  const out = new Map<ElementId, unknown>();
+  for (const members of bindingEquivalenceClasses(model)) for (const id of members) if (values.has(id)) out.set(id, values.get(id));
+  return out;
 }
 
 /* ─────────────────────────── model evaluation ────────────────────────── */
@@ -2200,49 +2250,11 @@ export interface ModelEvaluation {
 }
 
 /**
- * Evaluate feature values/expressions across the whole model — literals, bound
- * values (via {@link propagateBindings}) and derived/dependent expressions,
- * resolved to a fixpoint — and check every constraint/requirement.
+ * The value of every feature that has one ({@link propagateValues}, without what an item flow would carry), and the
+ * verdict of every constraint and requirement.
  */
 export function evaluateModel(model: Model): ModelEvaluation {
-  const known = new Map<ElementId, unknown>();
-
-  // 1. Seed with plain literal feature values.
-  const features = model.nodes().filter((el) => isUsage(el.eClass));
-  for (const f of features) {
-    const v = literalValueOf(f);
-    if (v !== undefined) known.set(f.id, v);
-  }
-
-  // 2. Overlay bound values (equality components propagate their seed value).
-  for (const [id, v] of propagateBindings(model)) {
-    if (!known.has(id)) known.set(id, v);
-  }
-
-  // 3. Fixpoint over expression-valued features (derived / dependent).
-  const exprFeatures = features.filter((f) => isExpressionFeature(f) && !known.has(f.id));
-  let changed = true;
-  let guard = features.length + 2; // bound iteration count
-  while (changed && guard-- > 0) {
-    changed = false;
-    for (const f of exprFeatures) {
-      if (known.has(f.id)) continue;
-      const raw = rawExpressionOf(f);
-      if (raw === undefined) continue;
-      const scope = valueScope(model, f.ownerId ?? f.id, known);
-      try {
-        const r = evaluate(parseExpr(raw), scope);
-        if ('value' in r && r.value !== undefined) {
-          known.set(f.id, r.value);
-          changed = true;
-        }
-      } catch {
-        /* leave undetermined */
-      }
-    }
-  }
-
-  return { values: known, constraints: checkConstraints(model) };
+  return { values: propagateValues(model, { flows: false }), constraints: checkConstraints(pathValuesNested(model)) };
 }
 
 /* ─────────────────────────── model execution ─────────────────────────── */
@@ -2278,11 +2290,9 @@ export interface ModelExecution {
  * consolidated `{ values, traces, constraints }`.
  */
 export function executeModel(model: Model): ModelExecution {
+  model = pathValuesNested(model);
   // Values: full connector/binding propagation overlaid with expression eval.
   const values = propagateValues(model);
-  for (const [id, v] of evaluateModel(model).values) {
-    if (!values.has(id)) values.set(id, v);
-  }
 
   const traces: BehaviorTrace[] = [];
   for (const el of model.all()) {
@@ -2381,6 +2391,7 @@ export function executeBehavior(
   id: ElementId,
   opts: ExecuteBehaviorOptions = {},
 ): BehaviorExecution {
+  model = pathValuesNested(model);
   const el = model.get(id);
   if (!el) {
     return { kind: 'action', behaviorId: id, name: '', steps: [], valueStore: new Map(), complete: false };
@@ -2506,63 +2517,4 @@ function isOutermostMachine(model: Model, el: ElementRecord): boolean {
         a.eClass === 'ActionUsage' ||
         ((a.eClass === 'StateDefinition' || a.eClass === 'StateUsage') && ownsStateMachine(model, a)),
     );
-}
-
-/** Does this feature carry an expression (string) rather than a plain literal? */
-function isExpressionFeature(f: ElementRecord): boolean {
-  return rawExpressionOf(f) !== undefined;
-}
-
-/** The raw expression source of a feature (`attrs.value` string, else `expression`). */
-function rawExpressionOf(f: ElementRecord): string | undefined {
-  const raw = f.attrs.value !== undefined ? f.attrs.value : f.attrs.expression;
-  if (typeof raw !== 'string') return undefined;
-  const s = raw.trim();
-  if (s === '') return undefined;
-  // A bare quoted string is a literal, not an expression to (re)evaluate.
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return undefined;
-  }
-  return s;
-}
-
-/**
- * A value {@link Scope} for `contextId` that prefers already-computed values in
- * `known` (looked up by feature id) and falls back to the static
- * {@link scopeFor} resolver for literal values.
- */
-function valueScope(model: Model, contextId: ElementId, known: Map<ElementId, unknown>): Scope {
-  const byName = new Map<string, unknown>();
-  collectKnown(model, contextId, '', byName, known, new Set());
-  const staticScope = scopeFor(model, contextId);
-  return (name: string) => {
-    if (byName.has(name)) return byName.get(name);
-    return staticScope(name);
-  };
-}
-
-function collectKnown(
-  model: Model,
-  ownerId: ElementId,
-  prefix: string,
-  byName: Map<string, unknown>,
-  known: Map<ElementId, unknown>,
-  visited: Set<string>,
-): void {
-  const guardKey = `${prefix} ${ownerId}`;
-  if (visited.has(guardKey)) return;
-  visited.add(guardKey);
-  for (const feat of effectiveFeatures(model, ownerId)) {
-    const name = feat.declaredName;
-    if (!name) continue;
-    const full = prefix ? `${prefix}.${name}` : name;
-    if (known.has(feat.id)) {
-      const v = known.get(feat.id);
-      if (!byName.has(full)) byName.set(full, v);
-      if (!byName.has(name)) byName.set(name, v);
-    }
-    for (const type of model.typesOf(feat.id)) {
-      collectKnown(model, type.id, full, byName, known, visited);
-    }
-  }
 }

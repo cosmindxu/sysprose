@@ -562,6 +562,7 @@ function skeletonText(fields: readonly FretishFieldRow[], response: string): str
  * {@link propertyCheck}'s.
  */
 export function propertyDraft(model: Model, requirementId: ElementId): PropertyDraftReport {
+  model = pathValuesNested(model);
   const contract = contractOf(model, requirementId);
   if (!contract) throw new PropertyRefError(refRefusal(model, requirementId));
   const subject = contract.subject;

@@ -26,6 +26,9 @@ import './panels.css';
 /** Compact workload number: integers plain, fractions to one decimal. */
 const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
+/** A member's workload; `?` where the model states one that could not be read, whatever stands in for it in the sums. */
+const memberLoad = (m: PlanMember): string => (m.unread === undefined ? fmt(m.workload) : '?');
+
 /** `count unit(s)` with correct singular/plural (1 item, 2 items, 1 week, 2 weeks). */
 const plural = (n: number, unit: string): string => `${n} ${unit}${n === 1 ? '' : 's'}`;
 
@@ -215,7 +218,7 @@ function ConfigStrip(props: {
       </label>
       <span className="plan-summary" data-testid="plan-summary">
         {plural(plan.atomicCount, 'item')} · {plural(plan.groupCount, 'group')} ·{' '}
-        {plural(plan.span, plan.timeUnit)} · {fmt(plan.totalWorkload)} total
+        {plural(plan.span, plan.timeUnit)} · {fmt(plan.totalWorkload)}{plan.workloadUnit ? ` ${plan.workloadUnit}` : ''} total
       </span>
       <span
         className="plan-coupling"
@@ -290,7 +293,9 @@ function GroupRow(props: {
               <span className="plan-member-label" title={m.label}>
                 {m.label}
               </span>
-              <span className="plan-group-load">{fmt(m.workload)}</span>
+              <span className="plan-group-load" title={m.unread}>
+                {memberLoad(m)}
+              </span>
             </li>
           ))}
         </ul>
@@ -354,9 +359,25 @@ function UngroupedCallout(props: {
           data-testid="plan-chip"
           data-element-id={m.id}
           className={`plan-chip${m.id === selectionId ? ' is-selected' : ''}`}
-          title={`${m.label} (workload ${fmt(m.workload)})`}
+          title={`${m.label} (workload ${memberLoad(m)})`}
           onClick={() => onSelect(m.id)}
         >
+          {m.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The items whose stated workload could not be read: each counts as 1 in the plan, which is no value of theirs. */
+function UnreadCallout(props: { unread: PlanMember[]; onSelect: (id: string) => void }): JSX.Element {
+  return (
+    <div className="plan-ungrouped" data-testid="plan-unread">
+      <span className="plan-ungrouped-head">
+        {plural(props.unread.length, 'item')} with a workload that could not be read, counted as 1:
+      </span>
+      {props.unread.map((m) => (
+        <button key={m.id} data-element-id={m.id} className="plan-chip" title={m.unread} onClick={() => props.onSelect(m.id)}>
           {m.label}
         </button>
       ))}
@@ -403,6 +424,7 @@ export function PlanningView(): JSX.Element {
           ))
         )}
       </div>
+      {plan.unread.length > 0 && <UnreadCallout unread={plan.unread} onSelect={select} />}
       {plan.ungrouped.length > 0 && (
         <UngroupedCallout
           ungrouped={plan.ungrouped}

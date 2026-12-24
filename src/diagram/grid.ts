@@ -40,7 +40,7 @@ function str(v: unknown): string {
  * from a prefixed or a unit-carrying cell; what it then does is its own (the mbse-workflow readers must change, TODO
  * residual of small-defaults S1, before their SYSPROSE_REF moves past this change).
  */
-function valueCell(el: ElementRecord): string {
+export function valueCell(el: ElementRecord): string {
   const v = str(el.attrs.value);
   if (v === '') return '';
   const unit = typeof el.attrs.unit === 'string' && el.attrs.unit !== '' ? ` [${unitLexeme(el.attrs.unit)}]` : '';

@@ -20201,9 +20201,7 @@ assert constraint t0 { x - x == 0.0 }
    */
   // R1D's q1's p's `cd` and Sh7's top's b's a's `c` read the default under an enclosing assert that names it
   // (defaults2-pass), as the other rows of their probes do: they print the values they compared.
-  const ALL_FOUR = ['literal: bindings', 'literal: record', 'smt: bindings', 'smt: record'] as const;
   const WITNESS_UNPRINTED = new Map<string, readonly string[]>([
-    ['k5 | K5::n', ALL_FOUR],
     // The bound instance's row of a reference read through a part-valued binding (reads-pass review) abstains: the SMT
     // engine prints the compared path with no value.
     ['ref-bound-q2n | Q2N::W::sub::c in Q2N::w::sub', ['smt: bindings', 'smt: record']],
@@ -20214,7 +20212,6 @@ assert constraint t0 { x - x == 0.0 }
     ['ref-bound-r4 | R4::W::sub::c in R4::top::w::sub', ['smt: bindings', 'smt: record']],
     ['ref-bound-r5 | R5::W::sub::c in R5::W2::sub', ['smt: bindings', 'smt: record']],
     ['ref-bound-r5 | R5::W::sub::c in R5::w::sub', ['smt: bindings', 'smt: record']],
-    ['w4-nested | W4N::P::c', ALL_FOUR],
   ]);
   /**
    * I7's exceptions: an SMT `inconsistent-axioms` beside a T or F elsewhere, `probe | row` → reason.

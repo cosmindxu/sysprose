@@ -47,6 +47,7 @@ import {
   type StatementKind,
 } from '@semantics/index';
 import { DIMENSIONLESS, dimEqual, dimToString } from '@semantics/units';
+import { dimensionalFacets } from '@semantics/units-eval';
 import { evidenceRowAt, inLibrary, proveInTerminalHint, useAppStore } from '../store';
 import { ImpactGraph } from './ImpactGraph';
 
@@ -274,6 +275,10 @@ export function Properties(): JSX.Element {
   const baseUnit = quantity?.unit;
   const compatibleUnits = baseUnit ? api.compatibleUnits(baseUnit) : [];
   const showQuantity = !!quantity && (!!baseUnit || !dimEqual(quantity.dimension, DIMENSIONLESS));
+
+  // A value is written and none can be read from it: said, where the box below would else just be missing.
+  const facets = el && !quantity && el.attrs.value !== undefined ? dimensionalFacets(model, el.id) : undefined;
+  const unreadQuantity = facets !== undefined && (facets.unit !== undefined || facets.kindDimension !== undefined);
 
   const [targetUnit, setTargetUnit] = useState('');
   const [showImpact, setShowImpact] = useState(false);
@@ -536,6 +541,12 @@ export function Properties(): JSX.Element {
           </div>
         )}
 
+        {unreadQuantity && (
+          <div className="field" data-testid="prop-quantity-unread">
+            <label>Dimension</label>
+            <input value="no value can be worked out" readOnly />
+          </div>
+        )}
         {showQuantity && quantity && (
           <div className="field" data-testid="prop-quantity">
             <label>Dimension</label>

@@ -30,6 +30,7 @@ import {
   conforms,
   effectiveFeatures,
   effectiveNameOf,
+  evaluateFeatureValue,
   generalizationsWithImplicit,
   inheritedNameClashes,
   isFeatureMetaclass,
@@ -1331,6 +1332,8 @@ function itemKey(model: Model, el: ElementRecord, text: string): string | undefi
   const hit = statedFeatureNamed(model, node.path[0]!, el.ownerId);
   if (!hit || !isKindOf(hit.eClass, 'Usage') || hit.attrs.unit !== undefined) return undefined;
   const stated = hit.attrs.value;
+  // A `default` that gives way to a binding, or a value two equations tear, is not the value the feature has.
+  if (!('value' in evaluateFeatureValue(model, hit.id))) return undefined;
   if (typeof stated === 'number' || typeof stated === 'boolean') return valueKey(stated);
   if (typeof stated !== 'string') return undefined;
   try {

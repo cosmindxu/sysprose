@@ -13,6 +13,8 @@
  *    measure through the features that specialise it, once per context.
  */
 
+import { propagateValues } from './connectors';
+import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import {
   DefiningEquations,
@@ -111,6 +113,7 @@ import {
   type InFlight,
   type InstanceAbstention,
   type NameClash,
+  readsContradictedDefinition,
 } from './defining-equation';
 import { anyHiddenByName, effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { compareRationals, evaluateDecided, identicallyEqual, provenNonzero, statedRational, tieSentence, withinTolerance, type ExactScope, type Rational } from './exact';
@@ -127,6 +130,8 @@ import {
   foreignAmountOf,
   foreignNames,
   foreignUnitFault,
+  mixedUnitsFault,
+  storedAs,
   operandRefusal,
   parseRelationBody,
   relationVarsOf,
@@ -158,6 +163,7 @@ import {
   isRefusalReason,
   quantityAtInstance,
   quantityIn,
+  valueDerivation,
   quantityKindOf,
   quantityRefsIn,
   refusalSentence,
@@ -1333,13 +1339,51 @@ function inDeclaredUnit(answer: ScalarAnswer, into: CarriedRead | undefined): Sc
 }
 
 /**
- * Evaluate a feature's value expression (`attrs.value`, else `attrs.expression`)
- * against a scope built from its owner. Returns `{ unknown: true }` when there
- * is nothing to evaluate or a referenced name is unresolved.
+ * The value of a feature where it is declared, as every surface that shows or hands on a value gives it: a number in the
+ * unit the feature declares, in coherent SI where it declares none. `{ unknown: true }` where there is nothing to
+ * evaluate, a name in it is unresolved, or the check refuses it ({@link isRefusalReason}: units that do not agree, two
+ * values for one feature): what a check will not read is no value elsewhere either.
  */
 export function evaluateFeatureValue(model: Model, featureId: ElementId): EvalResult {
-  const a = featureAnswer(model, featureId, newPass(model));
-  return a.value !== undefined ? { value: a.value } : { unknown: true };
+  // The value a binding holds it to is the table's ({@link propagateValues}), where it has none of its own.
+  const value = evaluateFeatureValues(model, [featureId]).get(featureId) ?? propagateValues(model, { flows: false }).get(featureId);
+  return value !== undefined ? { value } : { unknown: true };
+}
+
+/** {@link evaluateFeatureValue} of each of `ids` that has one, over one pass. */
+export function evaluateFeatureValues(model: Model, ids: Iterable<ElementId>): Map<ElementId, unknown> {
+  const read = pathValuesNested(model);
+  const pass = newPass(read);
+  const out = new Map<ElementId, unknown>();
+  for (const id of ids) {
+    const value = publishedValue(read, id, pass);
+    if (value !== undefined) out.set(id, value);
+  }
+  return out;
+}
+
+function publishedValue(model: Model, id: ElementId, pass: ScalarPass): unknown {
+  const plain = featureAnswer(model, id, pass).value;
+  const el = model.get(id);
+  // A default a binding overrides is not what the feature states: the binding is read below.
+  const stated = el === undefined || defaultGivesWay(model, el) ? undefined : el.attrs.value;
+  // A number or a word the feature states is what it states: the unit beside it is the feature's.
+  if (typeof stated === 'number' || typeof stated === 'boolean' || typeof plain === 'string') return plain;
+  // One read from a feature two asserted equations give two values has none: the first one written is not chosen.
+  if (readsContradictedDefinition(model, id)) return undefined;
+  const d = valueDerivation(model, id, pass.memo);
+  // A number past what a double holds has no value to print: `1e300 * 1e300` is not infinite.
+  const held = (v: unknown): unknown => (typeof v === 'number' && !Number.isFinite(v) ? undefined : v);
+  if (d.q !== undefined) return held(quantityIn(d.q, declaredFacetsOf(model, id).unit)?.magnitude);
+  if (d.b !== undefined) return d.b;
+  if (isRefusalReason(d.reason) || d.reason === 'dimension') return undefined;
+  // A value in a unit the registry does not know is its bare number, in that unit. Met with a quantity in another, or
+  // multiplied by one (`10 [kg] * 50 ['%']`), the bare number is in no unit at all, and the check refuses it (gate (f)).
+  if (d.reason === 'unit') {
+    const amount = foreignAmountOf(model, id, pass.memo);
+    if (typeof amount === 'string' && amount !== 'number') return undefined;
+  }
+  return held(plain);
 }
 
 /**
@@ -5122,6 +5166,10 @@ export function readRefusalOf(
   const amounts = foreignNames(model, nameToId, markers, memo);
   const foreign = foreignUnitFault(node, (n) => (skip.has(n) ? 'number' : amounts(n)));
   if (foreign !== undefined) return { reason: 'unit', detail: foreign };
+  const mixed = opts.binding || markers.size > 0
+    ? undefined
+    : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : storedAs(model, nameToId.get(n), n, memo)));
+  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
   const refused = operands ? operandRefusal(model, node, nameToId, markers, memo, skip, chains) : undefined;
   if (refused) {
     return {
@@ -5998,14 +6046,17 @@ function derivedBareLiteralRefusal(
     const derivation = bound?.derivation ?? dimensionClaimDetail(model, id, pass.memo);
     return { id, q: bound ? bound.quantity : derivation.q, derivation };
   };
+  // A feature with no value of its own has the one a binding gives it (`bind bb = u;`), and is in no list of valued names.
+  const all = (at: ElementId | null, path: string): ElementId | undefined => (at === null ? undefined : pass.definitions.scope(at, 'all').get(path));
+  const idOf = (path: string): ElementId | undefined => readOf(path)?.id ?? all(el.ownerId, path) ?? all(el.id, path);
   const foreign = foreignUnitFault(node, (path) => {
     if (markers.has(path)) return 'known';
-    // A feature with no value of its own has the one a binding gives it (`bind bb = u;`), and is in no list of valued names.
-    const all = (at: ElementId | null): ElementId | undefined => (at === null ? undefined : pass.definitions.scope(at, 'all').get(path));
-    const id = readOf(path)?.id ?? all(el.ownerId) ?? all(el.id);
+    const id = idOf(path);
     return id === undefined ? 'number' : foreignAmountOf(model, id, pass.memo);
   });
   if (foreign !== undefined) return `Could not evaluate: ${foreign}`;
+  const mixed = markers.size > 0 ? undefined : mixedUnitsFault(node, (path) => storedAs(model, idOf(path), path, pass.memo));
+  if (mixed !== undefined) return `Could not evaluate: ${mixed}`;
   const refusal = bareLiteralRefusal(
     node,
     (path) => {

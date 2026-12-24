@@ -5954,7 +5954,7 @@ describe('L8 — staleness scoped to what provably cannot affect the proof', () 
       {
         name: 'the derived endurance equation',
         from: 'battery.capacity * usableEnergyFraction / cruisePower',
-        to: 'battery.capacity * usableEnergyFraction / (cruisePower + 0.0)',
+        to: 'battery.capacity * usableEnergyFraction / (cruisePower * 1.0)',
         expect: { EnduranceRequirement: 'wc.a..', MassRequirement: 'w..a..' },
       },
       {

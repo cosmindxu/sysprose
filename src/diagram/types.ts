@@ -361,7 +361,7 @@ export type PlanOrdering = 'dependency' | 'coupling' | 'capacity' | 'domain-firs
 export interface PlanConfig {
   /** Metaclass of the atomic (workload-bearing) elements, e.g. `RequirementUsage`. */
   atomicKind: string;
-  /** Attribute key read for each atomic element's workload/effort (default 1 when absent). */
+  /** Attribute key read for each atomic element's workload/effort (1 when none is stated). */
   workloadAttr: string;
   grouping: PlanGrouping;
   /** Slice time unit label ('day'/'week'/'hour'/'sprint'…). */
@@ -384,6 +384,8 @@ export interface PlanMember {
   id: string;
   label: string;
   workload: number;
+  /** Why no workload could be read although the model states one; `workload` is then the stand-in 1. */
+  unread?: string;
 }
 
 export interface PlanGroup {
@@ -415,6 +417,10 @@ export interface PlanModel {
   waves: PlanWave[];
   /** Atomic elements that matched no group under the chosen `grouping`. */
   ungrouped: PlanMember[];
+  /** Atomic elements, grouped or not, whose stated workload could not be read ({@link PlanMember.unread}). */
+  unread: PlanMember[];
+  /** The unit every workload and the total are in, when the model states one. */
+  workloadUnit?: string;
   totalWorkload: number;
   groupCount: number;
   atomicCount: number;

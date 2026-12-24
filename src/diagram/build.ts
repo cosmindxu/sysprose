@@ -32,6 +32,7 @@ import {
   isSpecialization,
   isUsage,
 } from '@core/index';
+import { valueCell, valueCellHasOperator } from './grid';
 import type { DiagramEdge, DiagramGraph, DiagramNode, DiagramPartition, DiagramPort, ViewKind } from './types';
 
 /* ───────────────────────────── classification ──────────────────────────── */
@@ -82,6 +83,8 @@ function compartmentOf(el: ElementRecord): Record<string, unknown> {
     eClass: el.eClass,
     type: el.attrs.type,
     value: el.attrs.value,
+    // As the text writes it, with its operator and unit: `= 5000` alone would show 5000 [g] as another mass.
+    ...(valueCell(el) !== '' ? { written: `${valueCellHasOperator(el) ? '' : '= '}${valueCell(el)}` } : {}),
     multiplicity: el.attrs.multiplicity,
     direction: el.attrs.direction,
   };

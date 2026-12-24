@@ -22,11 +22,13 @@
  * exportFmu} packages it into the `.fmu` zip.
  */
 
+import { pathValuesNested } from '@semantics/path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
-import { evaluateFeatureValue } from '@semantics/index';
+import { propagateValues } from '@semantics/connectors';
 import { readsContradictedDefinition } from '@semantics/defining-equation';
-import { dimensionalFacets } from '@semantics/units-eval';
-import { resolveUnit, type Dimension } from '@semantics/units';
+import { storageScaleOf } from '@semantics/relations';
+import { dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
+import { DIMENSIONLESS, dimEqual, resolveUnit, siSymbolOf, type Dimension } from '@semantics/units';
 import { PRODUCT_NAME } from '../../branding';
 
 /** An FMI scalar type this exporter emits. */
@@ -162,13 +164,13 @@ const START_DEFAULTED_NOTE = 'start is the type default, not a model value: the 
 
 /** Format a feature's value as an FMI `start` string for the given type, or undefined. */
 function startOf(model: Model, feat: ElementRecord, type: FmiType): string | undefined {
-  const r = evaluateFeatureValue(model, feat.id);
-  if (!('value' in r)) return undefined;
-  const v = r.value;
+  // What a binding carries to a feature without a value is its value too (`bind x = b;` with b at 9).
+  const v = propagateValues(model, { flows: false }).get(feat.id);
   if (type === 'Boolean') return v === true ? 'true' : v === false ? 'false' : undefined;
   if (type === 'String') return typeof v === 'string' ? v : undefined;
   if (typeof v === 'number' && Number.isFinite(v)) {
-    return type === 'Int64' ? String(Math.round(v)) : String(v); // Int64 start must be integral
+    // An Int64 start is integral: a value that is not (`n : Integer = 7 / 2`) has none, for 4 is not the 3.5 the model gives.
+    return type !== 'Int64' || Number.isInteger(v) ? String(v) : undefined;
   }
   if (typeof v === 'boolean') return v ? '1' : '0';
   return undefined;
@@ -177,6 +179,14 @@ function startOf(model: Model, feat: ElementRecord, type: FmiType): string | und
 /** A type-appropriate default start (FMI requires one for parameter/input). */
 function defaultStart(type: FmiType): string {
   return type === 'Boolean' ? 'false' : type === 'String' ? '' : '0';
+}
+
+/** The unit the value of a feature is in: the one it declares, else the coherent SI unit of what it is a quantity of. */
+function unitOf(model: Model, id: ElementId, memo: DerivationMemo): string | undefined {
+  const declared = dimensionalFacets(model, id).unit;
+  if (declared !== undefined) return declared;
+  const dimension = storageScaleOf(model, id, memo)?.dimension;
+  return dimension === undefined || dimEqual(dimension, DIMENSIONLESS) ? undefined : siSymbolOf(dimension);
 }
 
 /** The causality of a feature from its direction + metaclass. */
@@ -214,7 +224,9 @@ function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
  * Build the FMI variables for a block, assigning sequential value references.
  */
 export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] {
+  model = pathValuesNested(model);
   const out: FmiVariable[] = [];
+  const memo: DerivationMemo = new Map();
   let vr = 0;
   const seen = new Set<string>();
   for (const feat of interfaceFeatures(model, blockId)) {
@@ -242,8 +254,7 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
     // The start FMI requires, in place of one the model does not state: marked, and said so in the description.
     const startWithheld = withheld && (causality === 'parameter' || causality === 'input');
     const initial = causality === 'local' && start !== undefined ? ('exact' as const) : undefined;
-    const unit =
-      type === 'Float64' ? dimensionalFacets(model, feat.id).unit ?? undefined : undefined;
+    const unit = type === 'Float64' ? unitOf(model, feat.id, memo) : undefined;
     out.push({
       featureId: feat.id,
       name,
@@ -310,6 +321,7 @@ export function fmiModelDescription(
   blockId: ElementId,
   opts: FmiExportOptions = {},
 ): FmiModelDescription {
+  model = pathValuesNested(model);
   const block = model.get(blockId);
   const modelName = block?.declaredName?.trim() || model.qualifiedName(blockId) || 'Model';
   const modelIdentifier = toIdentifier(modelName);
@@ -319,8 +331,8 @@ export function fmiModelDescription(
   const unitMap = new Map<string, FmiUnit>();
   for (const v of variables) {
     if (!v.unit || unitMap.has(v.unit)) continue;
-    const dim = dimensionalFacets(model, v.featureId).unitDimension;
     const resolved = resolveUnit(v.unit);
+    const dim = dimensionalFacets(model, v.featureId).unitDimension ?? resolved?.dimension;
     unitMap.set(v.unit, {
       name: v.unit,
       dimension: dim ?? undefined,

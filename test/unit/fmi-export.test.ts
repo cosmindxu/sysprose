@@ -90,8 +90,11 @@ describe('fmiModelDescription — type mapping, starts, initial', () => {
     );
   });
 
-  it('rounds a non-integer value for an Int64 start', () => {
-    expect(desc({ declaredName: 'n', attrs: { type: 'Integer', value: 2.7 } }).start).toBe('3');
+  it('gives no rounded start for a value an Int64 cannot hold: 3 is not what the model says', () => {
+    const v = desc({ declaredName: 'n', attrs: { type: 'Integer', value: 2.7 } });
+    expect(v.start).toBe('0');
+    expect(v.startDefaulted).toBe(true);
+    expect(desc({ declaredName: 'n', attrs: { type: 'Integer', value: 3 } }).start).toBe('3');
   });
 
   it('always emits a start for parameter and input (type default when no value)', () => {

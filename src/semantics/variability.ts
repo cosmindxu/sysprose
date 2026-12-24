@@ -97,16 +97,19 @@
  * FALSE-OPTIONAL (AO15): an optional point that is selected in EVERY valid
  * configuration where it is active, and active in at least one.
  */
+import { pathValuesNested } from './path-values';
 import type { ElementRecord, Model } from '@core/index';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
-import { asSelected, dimensionOf, featureIn, readPath, valueOf } from './instance-read';
+import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
+import { plainReadingFault, type UnitScale } from './relations';
+import { readText, type Quantity } from './units-eval';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
-import { DIMENSIONLESS, resolveUnit, type Dimension } from './units';
+import { DIMENSIONLESS, resolveUnit } from './units';
 import { conjugateDirection, declaredDefinitions, declaredDirection, definitionsConform, effectiveDirection, portConjugated, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
@@ -1580,6 +1583,8 @@ function statedValue(model: Model, holder: ElementRecord, attr: string): number 
   if (hits.length !== 1) return undefined;
   // A `default` or `:=` value is overridable, so it is not the value the configuration has.
   if (hits[0].attrs.defaultValue === true || hits[0].attrs.initialValue === true) return undefined;
+  // Nor is a number with a unit read here, where its unit would be lost.
+  if (hits[0].attrs.unit !== undefined) return undefined;
   const v = hits[0].attrs.value;
   return typeof v === 'number' || typeof v === 'boolean' ? v : undefined;
 }
@@ -1627,8 +1632,7 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
   const configuration = selText([...sc.alias.values()], sel).join(', ');
   const read: string[] = [];
   let node;
-  // A body with `[unit]` literals is read in SI: each literal folded with its dimension, each value read converted
-  // from the unit it is stated in, and the dimensions checked to agree before any verdict.
+  // A body with `[unit]` literals is parsed with each folded; both forms are evaluated with units, as a check's body is.
   let lowered: ReturnType<typeof parseRelationBody>;
   try {
     node = parseExpr(text);
@@ -1639,7 +1643,6 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
     }
     node = substituteLiterals(lowered.node, lowered.literals);
   }
-  const dims = new Map<string, Dimension>();
   const refusal = exprRefusal(node);
   if (refusal !== undefined) return { configuration, word: 'UNDECIDED', values: [], reason: refusal.detail };
   const unread: string[] = [];
@@ -1652,7 +1655,8 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
     const variant = p?.variants.find((x) => x.key === key);
     kept.add(variant?.referenced ?? KEY_ELEMENT(key));
   }
-  const scope = (name: string): unknown => {
+  type Value = Extract<InstanceRead, { value: unknown }>;
+  const walk = (name: string): Value | undefined => {
     const parts = name.split('.');
     const alias = sc.alias.get(parts[0]!);
     const start = alias === undefined ? sc.holder : parts.length > 1 ? model.get(alias.id) : undefined;
@@ -1675,31 +1679,7 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
       unread.push(`${name} (${walked.refusal})`);
       return undefined;
     }
-    if (walked !== undefined && lowered !== undefined && typeof walked.value === 'number' && walked.dim !== undefined) {
-      // A derived quantity whose dimension no operand's unit carries: read in SI.
-      dims.set(name, walked.dim);
-      read.push(`${name} = ${String(walked.value)} (SI)`);
-      return walked.value;
-    }
-    if (walked !== undefined && walked.dim !== undefined) {
-      unread.push(`${name} (a derived quantity, in a body without units)`);
-      return undefined;
-    }
-    if (walked !== undefined && lowered !== undefined && typeof walked.value === 'number') {
-      const u = walked.unit === undefined ? null : walked.unit === '' ? null : resolveUnit(walked.unit);
-      if (u === undefined || (u !== null && u.offsetSI)) {
-        unread.push(`${name} (a value whose unit this reading does not know, in a body with units)`);
-        return undefined;
-      }
-      dims.set(name, u === null ? DIMENSIONLESS : u.dimension);
-      const si = u === null ? walked.value : walked.value * u.factorToSI;
-      read.push(`${name} = ${String(walked.value)}${walked.unit ? ` [${walked.unit}]` : ''}`);
-      return si;
-    }
-    if (walked !== undefined) {
-      read.push(`${name} = ${String(walked.value)}`);
-      return walked.value;
-    }
+    if (walked !== undefined) return walked;
     if (lowered !== undefined) {
       unread.push(`${name} (not read in a body with units)`);
       return undefined;
@@ -1711,22 +1691,51 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
       else if (parts.length !== 2) unread.push(`${name} (only point.attribute is read)`);
       else v = pointValue(model, p, parts[1], sel);
     } else if (parts.length === 1) v = statedValue(model, sc.holder, parts[0]);
-    if (v === undefined) {
-      if (!unread.some((u) => u.startsWith(name))) unread.push(`${name} (no stated number or Boolean)`);
-      return undefined;
-    }
-    read.push(`${name} = ${String(v)}`);
+    if (v === undefined && !unread.some((u) => u.startsWith(name))) unread.push(`${name} (no stated number or Boolean)`);
+    return v === undefined ? undefined : { value: v };
+  };
+  const walked = new Map<string, Value | undefined>();
+  const valueNamed = (name: string): Value | undefined => {
+    if (walked.has(name)) return walked.get(name);
+    const v = walk(name);
+    walked.set(name, v);
+    if (v !== undefined) read.push(`${name} = ${String(v.value)}${v.unit ? ` [${v.unit}]` : v.dim !== undefined ? ' (SI)' : ''}`);
     return v;
   };
-  const r = evaluate(node, scope);
+  const withUnits = readText(text, (name) => {
+    const v = valueNamed(name);
+    if (v === undefined) return undefined;
+    if (typeof v.value === 'boolean') return { b: v.value };
+    const known = v.unit === undefined || v.unit === '' ? undefined : resolveUnit(v.unit);
+    const quantity: Quantity = { magnitude: v.value, dimension: known?.dimension ?? v.dim ?? DIMENSIONLESS };
+    if (v.unit !== undefined && v.unit !== '') quantity.unit = v.unit;
+    if (known?.offsetSI) quantity.absolute = true;
+    return { q: quantity };
+  });
+  const decided = (value: boolean): ConfigurationEvaluation => ({ configuration, word: value ? 'HOLDS' : 'VIOLATED', values: [...new Set(read)] });
+  if (withUnits !== undefined && 'b' in withUnits) return decided(withUnits.b);
+  // What the reader with units gives no verdict to is read in plain numbers only where that is one reading: no `[unit]` literal,
+  // and every bare number in the unit of the quantity it stands beside, as a check reads it.
+  const plain = (v: Value | undefined): { value: number | boolean; unit?: string } | undefined => v?.written ?? v;
+  const r = evaluate(node, (name) => plain(valueNamed(name))?.value);
   const values = [...new Set(read)];
-  if (lowered !== undefined && 'value' in r) {
-    for (const [k, l] of lowered.literals) dims.set(k, l.dimension);
-    if (dimensionOf(lowered.node, dims) === null) {
-      return { configuration, word: 'UNDECIDED', values, reason: 'the dimensions of the body do not agree' };
-    }
+  const quantities = new Map<string, UnitScale>();
+  let foreign: string | undefined;
+  for (const [name, v] of walked) {
+    if (v === undefined || typeof v.value === 'boolean') continue;
+    const unit = plain(v)!.unit ?? '';
+    const u = unit === '' ? undefined : resolveUnit(unit);
+    if (unit !== '' && u === undefined) foreign ??= unit;
+    // A derived quantity has no unit its author wrote a bare number in, which the check refuses beside it (gate (e)).
+    if (v.written === undefined && (u !== undefined || v.dim !== undefined)) unread.push(`${name} (a derived quantity, in a body without units)`);
+    if (u !== undefined) quantities.set(name, { factor: u.factorToSI, offset: u.offsetSI ?? 0, dimension: u.dimension });
+    else if (v.dim !== undefined) quantities.set(name, { factor: 1, offset: 0, dimension: v.dim });
   }
-  if ('value' in r && typeof r.value === 'boolean') return { configuration, word: r.value ? 'HOLDS' : 'VIOLATED', values };
+  const others = foreign === undefined ? undefined : [...walked.values()].some((v) => v !== undefined && typeof v.value === 'number' && (v.unit ?? '') !== foreign && (v.unit !== undefined || v.dim !== undefined));
+  const fault = lowered !== undefined ? 'the dimensions of the body do not agree' : others ? `nothing here converts the unit ${foreign}` : plainReadingFault(node, quantities);
+  if ('value' in r && typeof r.value === 'boolean' && unread.length === 0) {
+    return fault === undefined ? decided(r.value) : { configuration, word: 'UNDECIDED', values, reason: fault };
+  }
   return { configuration, word: 'UNDECIDED', values, reason: unread.length > 0 ? `not read: ${[...new Set(unread)].join('; ')}` : 'the body does not evaluate to a Boolean' };
 }
 
@@ -2316,6 +2325,7 @@ export function familyConfigurations(model: Model, variantIds: string[]): { kept
 }
 
 export function variabilityReport(model: Model): VariabilityReport {
+  model = pathValuesNested(model);
   const families: FamilyConfigs[] = [];
   const cutFamilies: CutFamily[] = [];
   const owners: OwnerReport[] = [];

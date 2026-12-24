@@ -28,9 +28,12 @@
  * `inconclusive` with the reason, never a pass. The comparison reads active states, event labels and the actions of
  * each step, not stores or the values an action computes beyond its text: the row's sentence says what it read.
  */
+import { pathValuesNested } from '../path-values';
 import { statementSubject, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { actionsNamed, inheritedActions, machineRegion, mayAct, namedEffectAction, strAttr } from './config';
 import { evaluate, parseExpr, type ExprNode } from '../expr';
+import { readText, siExact, unitRefsIn } from '../units-eval';
+import { dimEqual } from '../units';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { directedFeaturesOf, declaredDefinitions } from '../port-conformance';
 import { samePort } from './interfaces';
@@ -86,7 +89,9 @@ function parseAssignText(text: string): { target: string; value: string } | null
 function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | null {
   const parts: Item[] = [];
   const asg = (a: ElementRecord): Item => {
-    const v = a.attrs.value ?? a.attrs.expression ?? null;
+    const written = a.attrs.value ?? a.attrs.expression ?? null;
+    // `assign m := 2 [kg];` keeps its number and its unit apart.
+    const v = typeof a.attrs.unit === 'string' && written !== null ? `${typeof written === 'string' ? `(${written})` : String(written)} [${a.attrs.unit}]` : written;
     const target = statementSubject(a) ?? '';
     return { text: `assign ${target} := ${typeof v === 'string' ? canon(v) : JSON.stringify(v)}`, asg: { target, value: v } };
   };
@@ -187,6 +192,15 @@ function treeKey(n: ExprNode): string {
 
 function sameAssignment(a: NonNullable<Item['asg']>, b: NonNullable<Item['asg']>): Same {
   if (a.target !== b.target) return /[^\w]/.test(a.target + b.target) ? 'unknown' : 'different';
+  const measured = [a.value, b.value].filter((v) => typeof v === 'string' && unitRefsIn(v).length > 0).length;
+  if (measured > 0) {
+    // 2 [kg] is 2000 [g]; beside a bare number, the unit that one is in is the target's to say.
+    const [qa, qb] = [a.value, b.value].map((v) => (typeof v === 'string' ? readText(v, () => undefined) : undefined));
+    if (measured < 2 || qa === undefined || qb === undefined || !('q' in qa) || !('q' in qb)) return 'unknown';
+    const [x, y] = [siExact(qa.q), siExact(qb.q)];
+    if (!dimEqual(qa.q.dimension, qb.q.dimension)) return 'different';
+    return x === undefined || y === undefined ? 'unknown' : x.num * y.den === y.num * x.den ? 'same' : 'different';
+  }
   const ca = constantOf(a.value);
   const cb = constantOf(b.value);
   if (ca !== undefined && cb !== undefined) return ca === cb ? 'same' : 'different';
@@ -281,6 +295,7 @@ function unfit(walk: ExploreResult): { reason: string; bound: boolean } | null {
  * of `pass`, `fail` (with the witness) and `inconclusive` (with the reason).
  */
 export function checkConformance(model: Model, machineId: ElementId, opts: ExploreOptions = {}): ConformanceOutcome {
+  model = pathValuesNested(model);
   const view = machineRegion(model, machineId);
   const general = view.bases[0] ?? (view.refused !== undefined ? model.typesOf(machineId).find((g) => g.eClass === 'StateDefinition' && g.attrs.isLibrary !== true)?.id : undefined);
   if (general === undefined) return { kind: 'none' };

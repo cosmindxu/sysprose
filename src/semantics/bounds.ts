@@ -89,6 +89,7 @@ import {
 } from './contracts';
 import { isLiteralValueAxiom } from './consistency';
 import { equatedPartsMeasureRefusal } from './defining-equation';
+import { operandDerivation, refusalSentence } from './units-eval';
 import { rereadRelation, termRational, tieSentence, type PointValues } from './exact';
 import {
   isCurrentWorklist,
@@ -518,7 +519,7 @@ interface Prepared {
   relevantRefusedRows: EncodedRow[];
   /**
    * Why the measure may read a value a binding or a value that equates two
-   * parts carries, which no axiom states ({@link equatedPartsMeasureRefusal}),
+   * parts carries, which no axiom states ({@link equatedPartsMeasureRefusal}), or its own value is refused where a check reads it,
    * or `undefined`.
    */
   equated?: string;
@@ -702,7 +703,11 @@ export function prepareBounds(
       variables.push(v);
     }
   }
-  const equated = equatedPartsMeasureRefusal(model, opts.measureId, measureName, opts.measureSpelling);
+  // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
+  const read = free.has(measureName) ? undefined : operandDerivation(model, opts.measureId);
+  const equated =
+    equatedPartsMeasureRefusal(model, opts.measureId, measureName, opts.measureSpelling) ??
+    (read !== undefined ? refusalSentence(read.derivation, measureName, read.byDefinition) : undefined);
   return {
     measure,
     assertions: kept,
