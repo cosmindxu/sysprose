@@ -577,23 +577,21 @@ describe('round-trip — hand-written snippets', () => {
     ],
   ];
 
-describe('IF allocation declaration fence', () => {
-  it('refuses allocation def and typed allocation usage, preserves both on round trip', () => {
+describe('allocation definitions and typed allocations (§7.15)', () => {
+  it('are read and written back, with their ends and the definition’s ends they redefine', () => {
     const src = `package P { part def A; part def B;
       allocation def Link { end src : A; end dst : B; }
-      part a : A; part b : B; allocation edge : Link allocate a to b;
+      part a : A; part b : B; allocation edge : Link allocate src ::> a to dst ::> b { allocate a to b; }
     }`;
     const first = parseModel(src);
-    expect(first.diagnostics.map((d) => d.code)).toEqual([
-      'mapper/unsupported-keyword', 'mapper/unsupported-keyword',
-    ]);
+    expect(first.diagnostics.map((d) => [d.severity, d.code])).toEqual([['info', 'mapper/kept-as-written']]);
+    const [edge, inner] = first.model.all().filter((e) => e.eClass === 'Allocation');
+    expect([edge.declaredName, edge.attrs.definedBy, inner.ownerId]).toEqual(['edge', 'Link', edge.id]);
+    expect([edge.source, edge.target].map((x) => first.model.get(x![0])?.declaredName)).toEqual(['a', 'b']);
     const saved = serializeModel(first.model!);
     expect(saved).toContain('allocation def Link');
-    expect(saved).toContain('allocation edge : Link\n    allocate a to b;');
-    const second = parseModel(saved);
-    expect(second.diagnostics.map((d) => d.code)).toEqual([
-      'mapper/unsupported-keyword', 'mapper/unsupported-keyword',
-    ]);
+    expect(saved).toContain('allocation edge : Link allocate src ::> a to dst ::> b');
+    expect(serializeModel(parseModel(saved).model)).toBe(saved);
   });
 });
 
@@ -1691,14 +1689,13 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
 
   it('binds a body redefinition of an annotation typed by a LIBRARY metadata definition once the library is merged', async () => {
     // The parse cannot see the library, so `:>> kind` stays a name; the library binder reads it by the same rule, onto
-    // a feature of the definition only. A misspelt name and a library-typed usage's `:>>` keep their warning.
+    // a feature of the definition only. A misspelt name keeps its warning; a library-typed usage's `:>> num` is found.
     const text = `package P { verification def V { @VerificationCases::VerificationMethod { attribute :>> kind = test; } }
       @VerificationCases::VerificationMethod { attribute :>> kindd = test; }
       part y : ISQ::MassValue { attribute :>> num = 1; } }`;
     const { model, report } = await loadModelText(text, { fileName: 'md.sysml' });
     expect(report.diagnostics.filter((d) => d.code === 'ref/unresolved-specialization').map((d) => d.message)).toEqual([
       "Unresolved reference 'kindd'",
-      "Unresolved reference 'num'",
     ]);
     const cell = model!.all().find((e) => e.attrs.value === 'test' && e.attrs.redefines === undefined)!;
     expect(model!.relationshipsFrom(cell.id).filter((r) => r.eClass === 'Redefinition').map((r) => model!.qualifiedName(r.target![0]!))).toEqual([
@@ -1924,7 +1921,7 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
     for (const form of refused) {
       const { model, diagnostics } = parseModel(src(form));
       expect(
-        diagnostics.filter((d) => d.severity === 'error').map((d) => [d.code, d.range !== undefined]),
+        diagnostics.filter((d) => d.severity === 'error' || d.code === 'mapper/negated-assert-unread').map((d) => [d.code, d.range !== undefined]),
         form,
       ).toEqual([['mapper/negated-assert-unread', true]]);
       const kept = model.all().filter((e) => e.attrs.negated === true);
@@ -1934,7 +1931,7 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
       const saved = serializeModel(model);
       expect(saved, form).toContain(form);
       const again = parseModel(saved);
-      expect(again.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code), form).toEqual(['mapper/negated-assert-unread']);
+      expect(again.diagnostics.filter((d) => d.severity === 'error' || d.code === 'mapper/negated-assert-unread').map((d) => d.code), form).toEqual(['mapper/negated-assert-unread']);
       expect(serializeModel(again.model), form).toBe(saved);
     }
     // Written without `not`, the same clause is read as ever, and a constraint or a name that merely starts with `not`
@@ -1955,7 +1952,7 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
       `package NB7 {\n  part def S { attribute m : ScalarValues::Real; }\n  requirement def R { subject s : S; require constraint { s.m <= 5.0 } }\n  part s0 : S { attribute :>> m = 7.0; }\n  ${stmt}\n}\n`;
     for (const stmt of ['assert not satisfy R by s0;', 'assert not /* why */ satisfy R by s0;', 'require not satisfy R by s0 { }', 'private assert not satisfy requirement R by s0;']) {
       const { model, diagnostics } = parseModel(nb(stmt));
-      expect(diagnostics.filter((d) => d.severity === 'error').map((d) => d.code), stmt).toEqual(['mapper/negated-assert-unread']);
+      expect(diagnostics.filter((d) => d.severity === 'error' || d.code === 'mapper/negated-assert-unread').map((d) => d.code), stmt).toEqual(['mapper/negated-assert-unread']);
       expect(model.all().filter((e) => e.eClass === 'Satisfy' || e.eClass === 'TextualRepresentation'), stmt).toEqual([]);
       const kept = model.all().filter((e) => e.attrs.negated === true);
       expect(kept.map((e) => e.attrs.unparsedText), stmt).toEqual([stmt]);

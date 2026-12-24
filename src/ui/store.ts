@@ -100,6 +100,7 @@ import {
 import {
   measureTextHealth,
   parseModel,
+  replacedParseDiagnostic,
   retractResolvedSpecializationWarnings,
   serializeUserModelSignals,
   followRedefinitionRemovals,
@@ -5451,13 +5452,11 @@ function forgetParseResult(): void {
  */
 function retainedParseRows(current: Diagnostic[], model: Model): Diagnostic[] {
   if (!lastParse) return current.filter((d) => d.ruleId === 'parse');
-  const kept = new Set(retractResolvedSpecializationWarnings(model, lastParse));
+  const kept = new Map(retractResolvedSpecializationWarnings(model, lastParse).map((d) => [replacedParseDiagnostic.get(d) ?? d, d]));
   // Widen with the ORIGINAL index so a retracted row does not renumber the ids
   // the Problems panel is keyed on.
   return lastParse.diagnostics
-    .map((d, i) => ({ diag: d, row: parseDiagToDiagnostic(d, i) }))
-    .filter(({ diag }) => kept.has(diag))
-    .map(({ row }) => row);
+    .flatMap((d, i) => (kept.has(d) ? [parseDiagToDiagnostic(kept.get(d)!, i)] : []));
 }
 
 /**

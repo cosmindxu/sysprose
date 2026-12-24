@@ -51,6 +51,8 @@ Member:
     | DeriveStmt
     | AllocateStmt
     | NamedAllocateStmt
+    | ExposeStmt
+    | FilterStmt
     | SuccessionStmt
     | RelationshipStmt
     | TransitionStmt
@@ -82,15 +84,23 @@ Comment infers Comment:
 // A free-standing `/* … */`, or a textual representation `rep`/`language`.
 TextualRep infers TextualRep:
       ('rep' (name=Name)?)? 'language' language=STRING body=ML_COMMENT ';'?
+    | 'locale' locale=STRING body=ML_COMMENT
     | body=ML_COMMENT;
 
 // ─────────────────────────────── import ──────────────────────────────
 
 Import infers Import:
-    (visibility=Visibility)? 'import' ('all')? importedName=ImportName
-    ('[' filters+=Expression ']')* ';'?;
+    (visibility=Visibility)? 'import' (isAll?='all')? importedName=ImportName
+    ('[' filters+=Expression ']')* (body=Body | ';')?;
 
 // e.g. `A::B::C`, `A::B::*` (wildcard), `A::B::**` (recursive), `$::x` (global).
+// `expose vehicle::**[@Safety];` (§7.26) and `filter @Safety;` (§7.5.4): kept as written, and no check uses either.
+ExposeStmt infers Import:
+    (visibility=Visibility)? isExpose?='expose' importedName=ImportName ('[' filters+=Expression ']')* (body=Body | ';');
+
+FilterStmt infers Filter:
+    (visibility=Visibility)? 'filter' condition=Expression ';';
+
 ImportName returns string:
     ('$' '::')? (Name | '*' | '**') (('::' | '.') (Name | '*' | '**'))*;
 
@@ -179,7 +189,9 @@ NamedBindingStmt infers Bind:
     (body=Body | ';')?;
 
 SatisfyStmt infers Satisfy:
-    (visibility=Visibility)? 'satisfy' ('requirement')? requirement=QualifiedName
+    (visibility=Visibility)? (isAsserted?='assert')? (negated?='not')? 'satisfy'
+    ( 'requirement' (declName=Name)? (specializations+=Specialization)+
+    | ('requirement')? requirement=QualifiedName )
     ('by' satisfier=QualifiedName)? (body=Body | ';')?;
 
 // Requirement cross-relationship statements (mirroring SatisfyStmt). The
@@ -205,10 +217,15 @@ DeriveStmt infers Derive:
 
 // `allocation a allocate b to c;` (SysML v2 §8.2.2.15 AllocationUsageDeclaration).
 NamedAllocateStmt infers Allocate:
-    (visibility=Visibility)? 'allocation' name=PlainRefName 'allocate' source=QualifiedName 'to' target=QualifiedName (body=Body | ';')?;
+    (visibility=Visibility)? 'allocation' name=PlainRefName (specializations+=Specialization)* ('allocate' AllocateEnds)? (body=Body | ';');
 
 AllocateStmt infers Allocate:
-    (visibility=Visibility)? 'allocate' source=QualifiedName 'to' target=QualifiedName (body=Body | ';')?;
+    (visibility=Visibility)? 'allocate' AllocateEnds (body=Body | ';')?;
+
+// An end may name the definition's end it redefines (`logical ::> x`); the list form has two ends or more.
+fragment AllocateEnds:
+      (srcEnd=Name ('::>' | 'references'))? source=QualifiedName 'to' (tgtEnd=Name ('::>' | 'references'))? target=QualifiedName
+    | '(' (srcEnd=Name ('::>' | 'references'))? source=QualifiedName ',' (tgtEnd=Name ('::>' | 'references'))? target=QualifiedName (',' moreEnds+=NaryEnd)* ')';
 
 // `succession (n first)? [m]? A then [m]? B;` — succession shorthand with
 // optional name (always followed by `first`) and end multiplicities.
@@ -216,9 +233,11 @@ SuccessionStmt infers Succession:
     (visibility=Visibility)? 'succession' (isSufficient?='all')?
     (succMult+=Multiplicity)?
     ( name=Name (succMult+=Multiplicity)? (specializations+=Specialization)* 'first' (srcMult+=Multiplicity)?
+    | (specializations+=Specialization)+ 'first' (srcMult+=Multiplicity)?
     | 'first' (srcMult+=Multiplicity)? )?
     source=QualifiedName
-    (tgtMult+=Multiplicity)? 'then' (t2Mult+=Multiplicity)? target=QualifiedName
+    // `succession S first a if c then b;` (§7.17.5): a guarded succession with a name.
+    (tgtMult+=Multiplicity)? ('if' guard=Expression)? 'then' (t2Mult+=Multiplicity)? target=QualifiedName
     (body=Body | ';')?;
 
 // Named KerML relationship elements: `subset A subsets B;`, `redefinition R
@@ -234,7 +253,8 @@ RelationshipStmt infers RelationshipStmt:
 // `first A then B;`  or  `then B;`
 FirstThenStmt infers FirstThen:
       // `first start;` alone names the source of the `then`s after it (SysML v2 §7.17.4).
-      'first' source=(QualifiedName | InitialRef) ('then' target=QualifiedName (body=Body | ';')? | ';')
+      (visibility=Visibility)? 'first' source=(QualifiedName | InitialRef)
+        ('then' target=QualifiedName (body=Body | ';')? | 'if' guard=Expression 'then' target=QualifiedName ';' | ';')
     | 'then' target=QualifiedName ';'?;
 
 // ─────────────────────────── transitions ─────────────────────────────
@@ -291,6 +311,7 @@ EffectClause infers EffectClause:
     // via p` (OnOff4/5) is a send action as the effect: read (`isSend`) so the mapper can refuse it, never dropped.
     'do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
          | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+         | 'action' effectBody=Body
          | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? )
     // The spec ends an effect action with its own `;` before `then on;` (OnOff4: `do action powerUp : PowerUp; then on;`).
     (';')?;
@@ -325,7 +346,8 @@ BehaviorStmt infers BehaviorStmt:
     (succession=('first' | 'then'))?
     (visibility=Visibility)?
     // `abstract exhibit state x;` (SysML v2 §7.18.2: an exhibit state usage takes the usage prefix).
-    (isAbstract?='abstract')?
+    // `variation perform action v { variant perform a; }` (§7.6.7): any usage may be a variation or a variant.
+    (isAbstract?='abstract')? (isVariation?='variation' | isVariant?='variant')?
     // `accept E if c do action eff then s;` / `accept after 5[min] then s;` (SysML v2 §7.18.3, the target transition):
     // an accept written in a state body. The delay is a DelayExpr (never a general Expression, which would swallow the
     // `if` guard), the guard is the `if` form only (a `[…]` is a multiplicity here) and the effect names an action.
@@ -335,10 +357,13 @@ BehaviorStmt infers BehaviorStmt:
         ('<' shortName=Name '>')?
         (name=Name)?
         BehaviorStmtRest
-        (delay=DelayExpr)? )
+        // `accept sig after 10 [s]` (§7.17.8): the signal of a time trigger, with a name.
+        ((delayWord=ID)? delay=DelayExpr)? )
       ('if' guard=Expression)?
       ('do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
             | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+              // `do action { … } then b;` (§7.18.3): the effect written out.
+            | 'action' effectBody=Body
             | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? ))?
       (body=Body | ';')?
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword, the name is the performed action's
@@ -383,7 +408,7 @@ BehaviorStmt infers BehaviorStmt:
     );
 
 fragment BehaviorStmtRest:
-    (specializations+=Specialization | multiplicity+=Multiplicity)*
+    (specializations+=Specialization | multiplicity+=Multiplicity | modifiers+=FeatureModifier)*
     ('via' via=QualifiedName)?
     ('to' target=QualifiedName)?
     (valueOp=ValueOp value=Expression)?;
@@ -411,7 +436,11 @@ IfStmt infers IfStmt:
     // EXPRESSION (`if c then a else b`, a calc body) is never read as this statement.
     'if' cond=Expression ( 'then' thenTarget=QualifiedName ';'
       | (body=Body | target=QualifiedName ';'?)
-        ('else' (elseBody=Body | elseTarget=QualifiedName ';'?))? );
+        ('else' (elseBody=Body | elseIf=ElseIf | elseTarget=QualifiedName ';'?))? );
+
+// `else if c { … }` (§7.17.7): the `if` action that is the whole of the `else`.
+ElseIf infers IfStmt:
+    'if' cond=Expression body=Body ('else' (elseBody=Body | elseIf=ElseIf))?;
 
 // `else x;` after `if c then a;` in an action (SysML v2 §7.17.5): the way on when none of those guards holds.
 ElseThenStmt infers ElseThen:
@@ -425,12 +454,12 @@ RequirementClause infers RequirementClause:
         (specializations+=Specialization | multiplicity+=Multiplicity)*
         (valueOp=ValueOp value=Expression)? (body=Body | ';')?
     | kind=('actor' | 'stakeholder' | 'objective' | 'frame' | 'verify') ('requirement')?
-        (name=Name)? (specializations+=Specialization | multiplicity+=Multiplicity)*
+        (name=Name (('::' | '.') chain+=RefName)*)? (specializations+=Specialization | multiplicity+=Multiplicity)*
         (valueOp=ValueOp value=Expression)? (body=Body | ';')?
     // `assert not constraint c { … }` is the published grammar's negated assert. The `not` is parsed on any of the
     // three so the mapper can read it (a one-expression body) or refuse it (mapper/negated-assert-unread).
-    | kind=('require' | 'assume' | 'assert') (negated?='not')? (declares=('constraint' | 'requirement'))? (name=Name)?
-        (specializations+=Specialization)?
+    | kind=('require' | 'assume' | 'assert') (negated?='not')? (prefixMeta+=PrefixMetadata)* (declares=('constraint' | 'requirement'))? (name=Name (('::' | '.') chain+=RefName)*)?
+        (specializations+=Specialization | multiplicity+=Multiplicity)*
         ('{' (members+=Member)* (expr=Expression)? '}' | ';'?)
     );
 
@@ -450,6 +479,10 @@ Definition infers Definition:
           // (SysML v2 §7.6.7 VariantReference). At least one separator is required, so the one-segment form
           // (`variant smallEngine;`) stays in the alternative below and the two never share a derivation.
           prefixes+='variant' name=VariantRefPath DeclSpecs DeclTailRest
+          // `event a.b[1] :>> c;` (§7.9.5): an event occurrence given by a path, a reference like the variant's.
+        | prefixes+='event' name=VariantRefPath DeclSpecs DeclTailRest
+          // `individual def IO1 :> IO;` (§7.9.4): an individual definition of no kind but an occurrence's.
+        | (prefixes+=Prefix)* prefixes+='individual' isDef?='def' DeclarationTail
         | prefixes+=Prefix (prefixes+=Prefix)*
           // `end #cause x : T;`: a user-defined keyword stands after the prefixes (SysML v2 §7.27.4, BNF ExtendedUsage).
           (prefixMeta+=PrefixMetadata)*
@@ -490,6 +523,8 @@ Definition infers Definition:
       name=Name
       ( specializations+=Specialization DeclSpecs )?
       DeclMiddle (body=Body | ';')
+      // `= 60.0;` in an enumeration definition (§7.8.2): an enumerated value with no name.
+    | valueOp='=' value=Expression ';'
       // A user-defined keyword standing without a reserved one (SysML 7.27.4; BNF ExtendedDefinition and
       // ExtendedUsage): `#situation def Failure;`, `#situation batteryLow;`, `#k :>> L = 3;`. The usage forms are the
       // two keyword-less alternatives above, tagged; the definition is refused by the mapper (no metaclass).
@@ -585,7 +620,7 @@ FeatureModifier returns string:
 // loop/while/for control clause.
 fragment DeclMiddle:
     ('via' via=QualifiedName)?
-    ('of' (ofName=Name ':')? ofPayload=QualifiedName (ofMult+=Multiplicity)?)?
+    ('of' (ofName=Name ':')? ofPayload=QualifiedName (ofMult+=Multiplicity)? (ofValueOp=ValueOp ofValue=Expression)?)?
     ('from' (fromMult+=Multiplicity)? flowFrom=QualifiedName (fromSpecs+=Specialization)*
         'to' (toMult+=Multiplicity)? flowTo=QualifiedName (toSpecs+=Specialization)*)?
     // SysML v2 §8.2.2.13 ConnectorEnd: an end may name the definition end it
@@ -783,6 +818,9 @@ PrimaryExpr infers Expression:
     | {infer StringLiteral} value=STRING
     | {infer BoolLiteral} value=('true' | 'false')
     | {infer NullLiteral} 'null'
+    // `all T` (KerML §7.4.9.2), every instance of T; `@T`, `as T` of the element a filter condition is read for.
+    | {infer ExtentExpr} 'all' type=QualifiedName
+    | {infer SelfClassifyExpr} op=('@' | 'istype' | 'hastype' | 'as') type=QualifiedName
     | {infer MetadataAccessExpr} '#' ref=QualifiedName
     | {infer RefExpr} ('$' '::')? ref=QualifiedName
     // `initial.isStarting` (SysML v2 §7.18.2): the entry action named `initial`, which is a control-node keyword.
@@ -865,7 +903,8 @@ SoftKeyword returns string:
 terminal ID: /[_a-zA-Z][\w]*/;
 // Single-quoted unrestricted name (value keeps its quotes; the mapper strips).
 terminal UNRESTRICTED_NAME: /'(\\.|[^'\\])*'/;
-terminal NUMBER returns number: /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/;
+// `.6` is a real number too (KerML §8.2.2.4 RealValue).
+terminal NUMBER returns number: /([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?/;
 terminal STRING: /"(\\.|[^"\\])*"/;
 
 // `/* … */` REGULAR_COMMENTs are semantic elements → NOT hidden (consumed by

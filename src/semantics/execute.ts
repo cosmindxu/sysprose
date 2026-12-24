@@ -47,6 +47,7 @@ import {
   dwellTicks,
   dwellWhyNot,
   timeTriggerLabel,
+  assignedPath,
   regionDwellRefusal,
   applyAssignment,
   applyTransitionEffect,
@@ -532,10 +533,14 @@ function executeNode(
 ): NodeEffect {
   switch (el.eClass) {
     case 'AssignmentActionUsage': {
+      const path = assignedPath(el);
+      if (path !== undefined) return { iterations: 0, unread: `\`assign ${path} := …\` changes a feature of another element, and this run keeps values by the names of its own` };
       const note = applyAssignment(el, store, scope);
       return { iterations: 0, note };
     }
     case 'AcceptActionUsage': {
+      const waits = strAttr(el, 'waitsFor');
+      if (waits !== undefined) return { iterations: 0, unread: `\`accept ${waits}\` waits for a time or a change (SysML v2 §7.17.8), and this run has no clock` };
       const what = strAttr(el, 'payload') ?? strAttr(el, 'message') ?? el.declaredName ?? '';
       // Optionally bind the accepted payload into the store when a value given.
       // The parser stores a literal value as a number or boolean, not a string,
@@ -560,8 +565,8 @@ function executeNode(
       const label = el.declaredName ?? `if ${cond}`;
       if (v !== true && v !== false) return { iterations: 0, unread: `${label}: the condition \`${cond}\` did not evaluate to true or false, so neither branch was run` };
       const branch = model.children(el.id).filter((c) => (c.attrs.ifBranch === 'else') === (v === false));
-      runLoopBody(el, branch.filter(isBodyStatement), store, scope);
-      return { iterations: 0, note: `if ${cond} → ${v ? 'then' : 'else'}` };
+      const left = runBody(model, el, branch, store, scope, budget);
+      return { iterations: 0, note: `if ${cond} → ${v ? 'then' : 'else'}`, ...(left !== undefined ? { unread: left } : {}) };
     }
     case 'WhileLoopActionUsage':
     case 'ForLoopActionUsage': {
@@ -603,16 +608,6 @@ function evalSequence(text: string, store: Map<string, unknown>, scope: Scope): 
   return out;
 }
 
-/** Node metaclasses that act as a loop-body statement. */
-function isBodyStatement(el: ElementRecord): boolean {
-  return (
-    el.eClass === 'AssignmentActionUsage' ||
-    el.eClass === 'SendActionUsage' ||
-    el.eClass === 'AcceptActionUsage' ||
-    el.eClass === 'ActionUsage'
-  );
-}
-
 /**
  * Run a While/For loop against the store, bounded by `budget` iterations. The
  * loop body is the loop node's inline `attrs.body` assignment (a `name = expr`
@@ -628,7 +623,7 @@ function runLoop(
 ): { iterations: number; unread?: string } {
   const cap = Math.max(0, Math.min(budget, 100000));
   const label = loop.declaredName ?? `${strAttr(loop, 'loopKind') ?? 'loop'} action`;
-  const body = model.children(loop.id).filter(isBodyStatement);
+  const body = model.children(loop.id);
   let iters = 0;
 
   if (loop.eClass === 'ForLoopActionUsage') {
@@ -642,8 +637,9 @@ function runLoop(
       for (const item of list) {
         if (iters >= cap) break;
         store.set(varName, item);
-        runLoopBody(loop, body, store, scope);
+        const left = runBody(model, loop, body, store, scope, budget);
         iters++;
+        if (left !== undefined) return { iterations: iters, unread: left };
       }
       return { iterations: iters };
     }
@@ -658,8 +654,9 @@ function runLoop(
       v += stepBy
     ) {
       store.set(varName, v);
-      runLoopBody(loop, body, store, scope);
+      const left = runBody(model, loop, body, store, scope, budget);
       iters++;
+      if (left !== undefined) return { iterations: iters, unread: left };
     }
     return { iterations: iters };
   }
@@ -675,8 +672,9 @@ function runLoop(
   if (kind === 'until') {
     // `until c` (§7.17.6): the body runs, then the loop ends once c holds.
     while (iters < cap) {
-      runLoopBody(loop, body, store, scope);
+      const left = runBody(model, loop, body, store, scope, budget);
       iters++;
+      if (left !== undefined) return { iterations: iters, unread: left };
       const done = evalStr(guard, store, scope);
       if (done === true) break;
       if (done !== false) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
@@ -689,25 +687,47 @@ function runLoop(
     const cond = evalStr(guard, store, scope);
     if (cond === false) break;
     if (cond !== true) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
-    runLoopBody(loop, body, store, scope);
+    const left = runBody(model, loop, body, store, scope, budget);
     iters++;
+    if (left !== undefined) return { iterations: iters, unread: left };
     if (iters >= cap) return capped(iters);
   }
   return { iterations: iters };
 }
 
-/** Execute one pass of a loop body: inline `attrs.body`, then child statements. */
-function runLoopBody(
-  loop: ElementRecord,
-  body: ElementRecord[],
+/**
+ * Run the statements of an `if` branch or a loop body once, in the order written. Each does what it does as a step of an action
+ * ({@link executeNode}), an `if` or a loop inside included. What a body holds and this does not perform is given back as a
+ * sentence, and stops it there: a value worked out past it would be the value of another body.
+ */
+function runBody(
+  model: Model,
+  owner: ElementRecord,
+  body: readonly ElementRecord[],
   store: Map<string, unknown>,
   scope: Scope,
-): void {
-  const inline = strAttr(loop, 'body');
+  budget: number,
+): string | undefined {
+  const inline = strAttr(owner, 'body');
   if (inline !== undefined) inlineAssign(inline, store, scope);
-  for (const stmt of body) {
-    if (stmt.eClass === 'AssignmentActionUsage') applyAssignment(stmt, store, scope);
+  const here = owner.declaredName ?? (owner.eClass === 'IfActionUsage' ? 'an `if`' : 'a loop');
+  const at = new Map(body.map((c, i) => [c.id, i]));
+  if (body.some((c) => isStepEdge(c) && (at.get(c.source?.[0] ?? '') ?? -1) > (at.get(c.target?.[0] ?? '') ?? body.length))) {
+    return `the steps in ${here} are ordered against the order they are written in, which this run does not follow inside a branch or a loop`;
   }
+  if (body.some((c) => c.eClass === 'TransitionUsage' || c.eClass === 'DecisionNode' || c.eClass === 'ForkNode')) {
+    return `${here} holds a decision or a fork, and a branch or a loop is run here as a plain list of steps`;
+  }
+  for (const stmt of body) {
+    if (stmt.eClass === 'ActionUsage' || stmt.eClass === 'PerformActionUsage') {
+      if (subBehaviorOf(model, stmt) !== undefined) return `${stmt.declaredName ?? 'an unnamed action'} in ${here} has steps of its own, which this run does not follow inside a branch or a loop`;
+      continue;
+    }
+    if (!isFlowNode(stmt)) continue;
+    const done = executeNode(model, stmt, store, scope, budget);
+    if (done.unread !== undefined) return done.unread;
+  }
+  return undefined;
 }
 
 /**

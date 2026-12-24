@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:326-339` (`diagramRootId`, the diagram
-scope), `1572-1746` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `2804-2821` (`pinNodePositions`: the move itself), `2397-2456`
+(the grouping); `src/ui/store.ts:327-340` (`diagramRootId`, the diagram
+scope), `1573-1747` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `2805-2822` (`pinNodePositions`: the move itself), `2398-2457`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4549-4591` (`openText`: a file opened as text starts afresh).
+`4550-4592` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -721,16 +721,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1788-1924` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2162-2304` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2084-2135` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2313-2498` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1789-1925` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2163-2305` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2085-2136` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2314-2499` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `911-968` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3099-3130`
-(`createElement`: a new element), `3422-3490` (`reparent`, `reparentMany`: a
-move), `5287-5348` (`libraryNote`: the note that says so), `3932-3945`
-(`applyText`), `4392-4446` (`undo`, `redo`), `5376-5434`
+field's change over typed text), `912-969` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3100-3131`
+(`createElement`: a new element), `3423-3491` (`reparent`, `reparentMany`: a
+move), `5288-5349` (`libraryNote`: the note that says so), `3933-3946`
+(`applyText`), `4393-4447` (`undo`, `redo`), `5377-5435`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -1044,7 +1044,7 @@ $ npm run sysprose -- orphans examples/uav-isr.sysml
 examples/uav-isr.sysml: 2 of 14 definition(s) unused
   UAVSurveillanceSystem::FlyMission [ActionDefinition]
   UAVSurveillanceSystem::FlightModes [StateDefinition]
-  1 package(s) skipped as namespaces; 1434 library and 0 re-derived definition(s) excluded
+  1 package(s) skipped as namespaces; 1435 library and 0 re-derived definition(s) excluded
   an unused definition is valid — this is an inventory, not a diagnostic
 ```
 
@@ -1158,16 +1158,16 @@ A comment, a `doc` or an attribute with a `=` value or none beside the expressio
 the expression is negated: `assert not constraint c { attribute y = 2.0; load > y }` is read as
 `assert constraint c { attribute y = 2.0; not (load > y) }`.
 A negated clause with no expression to negate is refused with a finding of its own,
-`mapper/negated-assert-unread` (an error, on the clause): one that names a constraint without a body, one
+`mapper/negated-assert-unread` (a warning, on the clause): one that names a constraint without a body, one
 that specialises a constraint (`assert not constraint c :> K { … }`), a requirement
 (`assert not requirement r { … }`), one whose body holds members and no expression, and one whose body holds
 another kind of member (a nested constraint, requirement, part or calc, or an attribute with a `default` or
-`:=` value). The load degrades like any load with an
-error: the reporting commands exit 1 with the degraded banner, `verify`, `consistency`, `bounds`, `refine`
-and `fault-tree` exit 2, `npm run check` exits 1, the app's checks stand down (`checks/degraded`), no
+`:=` value). The load degrades, as one with an error does: it is a
+warning that holds every verdict back: the reporting commands print the degraded banner, `verify`, `consistency`, `bounds`, `refine`
+and `fault-tree` exit 2, the app's checks stand down (`checks/degraded`), no
 surface files a row for the clause, and the save writes it back as it was read. State the negation in the
 body instead, `assert constraint c { not (…) }`, which this tool reads.
-`assert not satisfy R by s0;`, a negated satisfaction, is refused whole with the same finding: no satisfaction
+`assert not satisfy R by s0;` (or `not satisfy R by s0;`), a negated satisfaction, is held back the same way: no satisfaction
 of R by s0 is mapped from it, so no surface judges R for s0, and the save writes the statement back as written.
 
 **A redefinition is the feature in its context, and `=` binds.** In `part p : P
@@ -4490,8 +4490,9 @@ transition effect. A send is written `send new T() via p;` (§7.17.7), in an
 action's body, in place of an entry, do or exit body, or as a transition's
 effect (`do send new T() via p`, §7.18.3), and the interface protocol check reads
 it; it changes no value of the machine that sends. Refused with a code and a
-reason: `accept at …` and `accept when …` in the
-body of an action (`mapper/accept-trigger-kind-unread`). On a transition both are
+reason: `accept at …` and `accept when …` with a guard, a `via` or an effect in the
+body of an action (`mapper/accept-trigger-kind-unread`; without them they are
+steps, which a run says it cannot take). On a transition both are
 read, `accept at due` as a time trigger and `accept when n > 5` as a change
 trigger, except with a `via` beside them, or a guard beside `when`;
 a payload name followed by a duration (`accept TurnOn 5[min]`) selects neither
@@ -4504,7 +4505,9 @@ refused statement (it is not in the model); it writes `// Not saved: a statement
 refused at load, not in the model: <the statement> (<code>)` in the body that
 held it. Two shapes still do not
 parse: the
-effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. A
+effect forms `do accept …`, `do perform …`, `do;` and `do effect action …`. An
+effect written out, `do action { … }`, is read and saved, and its machine is not
+walked, with the reason. A
 state action typed by an action definition with a body is not run and not walked,
 with the reason stated; a bare `send X via p;` written inside an entry, do or
 exit action body is mapped, and the walk does not deliver its event. The walk
@@ -5142,10 +5145,10 @@ features it flows from and to. An untyped end, occurrence or payload is
 unconstrained. An end the check cannot locate through a feature of the flow's own
 scope is reported by `validation/flow-definition-unread` (info) and is not judged.
 
-**Allocation forms.** The declared `allocation def` and typed `allocation`
-usage forms (§7.15.2) are unsupported and produce
-`mapper/unsupported-keyword`; their text is preserved on save. The bare
-`allocate x to y` shorthand is read by the trace report. The trace report also
+**Allocation forms.** An `allocation def` and a typed `allocation a : D allocate
+x to y;` (§7.15.2) are read and saved, with the ends of the definition they name;
+no check reads the definition itself, and an info says so. The trace report
+reads every allocation between two elements, `allocate x to y` included. It also
 lists arbitrary allocation pairs, but only its flow-to-link/interface,
 link-to-link, and function-parameter-to-port checks judge pair kinds. SysML v2
 §§7.15.1 and 8.4.11.1 prescribe no kind rule for other pairs, which are listed
@@ -5842,8 +5845,8 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3615-3797` (`runValidation`,
-`solveParametric`: the four buttons), `2306-2498` (`afterSdkEdit`: an SDK edit),
+**Source of truth:** `src/ui/store.ts:3616-3798` (`runValidation`,
+`solveParametric`: the four buttons), `2307-2499` (`afterSdkEdit`: an SDK edit),
 `src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/App.tsx:46-94`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
@@ -5918,10 +5921,18 @@ The keyword goes in front of the declaration:
 
 A keyword may also lead a declaration that has no reserved keyword (SysML 7.27.4):
 `#situation batteryLow;` or `#k :>> L = 3;` is the keyword-less feature it would be without
-the tag, tagged. A definition written so, `#situation def Failure;`, is a plain
-Definition this tool has no metaclass for: it is kept verbatim, saved unchanged
-and refused (`mapper/extended-definition`, an error), so the checks abstain on the
-file; write the reserved keyword of its kind (`#situation occurrence def Failure;`).
+the tag, tagged. A definition written so, `#situation def Failure;`, is read as an
+occurrence definition: the kind its keyword gives is not worked out, and an info
+says so (`mapper/kept-as-written`). Write the reserved keyword of its kind
+(`#situation part def Failure;`) to have the checks read it as one. The feature a
+keyword stands for (`:>> baseType = causes meta SysML::Usage;`) is a general of
+what it leads for the names in its body, so `#cause c { :>> odds = 0.1; }` finds
+`odds`.
+
+What no check uses is kept word for word and said once, with the same code: what
+a view exposes (`expose vehicle::**;`, whose names are found in the view), a
+filter condition (every member is read, whether it meets the condition or not),
+and every instance of a type as a value (`= all Engine`).
 
 Three keywords, one of them awkward: `#prose`, `#prompt` and `#'requirement'`.
 The last is quoted because `requirement` is a hard keyword of the notation, and
@@ -6121,7 +6132,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:696-713`, `1562-1592` (the two rules that ask),
+`src/validation/rules.ts:719-736`, `1591-1621` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6268,17 +6279,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:829-847` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `3949-4046` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4294-4363` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5170-5180` (`mergeLoads`: a merge that loads),
-`5182-5348` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:830-848` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `3950-4047` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4295-4364` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5171-5181` (`mergeLoads`: a merge that loads),
+`5183-5349` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:181-191` (the page's listener),
-`src/ui/store.ts:5160-5168` (`askBeforeLeaving`),
+`src/ui/store.ts:5161-5169` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6538,9 +6549,9 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:237`
-(`UNDO_LIMIT`: undo is bounded), `1788-1818` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5523-5646` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:238`
+(`UNDO_LIMIT`: undo is bounded), `1789-1819` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5522-5645` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
 `src/api/analytics.ts:2431-2438` (`feasible`), `src/ui/commands.ts:207-319`.
 

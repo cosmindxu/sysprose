@@ -49,7 +49,9 @@ import {
   childNamed,
   endCopyProto,
   findTypeFeature,
+  inheritsNamed,
   leavesOutOverride,
+  namesPayload,
   resolveFullName,
   resolveImportTargets,
   resolveRedefinedFeature,
@@ -74,7 +76,7 @@ import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
 import { trackReads } from './read-tracking';
-import { notationsAt, unreadNotations } from './unread-notations';
+import { notationsAt } from './unread-notations';
 import { NOT_SAVED_MARK, placeLineComments } from './line-comments';
 import { findUnterminatedDelimiter } from './lexical-scan';
 import { bracePairs, rehomeAfterFault } from './rehome';
@@ -88,6 +90,7 @@ import {
 } from './diagnostic-codes';
 import type {
   AcceptClause,
+  Body,
   Alias,
   Allocate,
   Annotation,
@@ -1076,7 +1079,7 @@ class Mapper {
       const m = members[i] as any;
       if (m.$type === 'Doc' || m.$type === 'Comment' || m.$type === 'TextualRep') continue;
       if (m.$type === 'FirstThen' && m.source === undefined && this.consumedThen.has(m)) continue;
-      if ((m.$type === 'IfStmt' || m.$type === 'BehaviorStmt') && this.shorthandNodes.has(m)) continue;
+      if ((m.$type === 'IfStmt' || m.$type === 'BehaviorStmt' || m.$type === 'FirstThen') && this.shorthandNodes.has(m)) continue;
       if (m.$type === 'Definition' && m.keyword === 'state' && !m.isDef && m.name !== undefined) return unquoteName(m.name);
       return undefined;
     }
@@ -1091,7 +1094,7 @@ class Mapper {
   }
 
   /** A TransitionUsage from a target-transition shorthand: the long form `transition first S accept … then T;`. */
-  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>, sends?: SentEffect): void {
+  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>, sends?: SentEffect, body?: Body): void {
     const el = this.create('TransitionUsage', {
       ownerId: ownerId ?? undefined,
       source: [],
@@ -1108,7 +1111,14 @@ class Mapper {
       (r) => `Unresolved transition source '${r}'`,
     );
     if (sends !== undefined) this.effectSend(sends, el.id);
+    if (body !== undefined) this.effectAction(body, el.id);
     this.shorthandNodes.add(node);
+  }
+
+  /** `do action { … }` as a transition's effect (§7.18.3): an action of its own, which no walk or run performs. */
+  private effectAction(body: Body, transitionId: ElementId): void {
+    const act = this.create('ActionUsage', { ownerId: transitionId, attrs: { effectAction: true } });
+    for (const m of body.members) this.mapMember(m, act.id);
   }
 
   /**
@@ -1414,9 +1424,10 @@ class Mapper {
     scopeOwnerId: ElementId | null,
     excludeId?: ElementId,
   ): ElementRecord | undefined {
-    return resolveFullName(this.model, ref, scopeOwnerId, {
-      ...(excludeId === undefined ? {} : { exclude: excludeId }),
-    });
+    const opts = excludeId === undefined ? {} : { exclude: excludeId };
+    // A path through features redefined with no name of their own (`part redefines axle { port drive; }`, then `axle.drive`) is
+    // read through what the context has for each name, where the plain reading ends at the feature redefined.
+    return resolveFullName(this.model, ref, scopeOwnerId, opts) ?? (/[.:]/.test(ref) ? resolveFullName(this.model, ref, scopeOwnerId, { ...opts, current: true }) : undefined);
   }
 
   /**
@@ -1853,12 +1864,12 @@ class Mapper {
   private sayUnusedFirsts(): void {
     for (const f of this.firstsAlone) {
       if (f.used === true || f.node === undefined) continue;
-      const code = 'mapper/notation-not-read';
+      const code = 'mapper/kept-as-written';
       const found = `first ${f.ref};`;
       this.diagnostics.push({
-        message: `\`${found}\` is not read: it names the source of a \`then\` after it in an action (SysML v2 §7.17.4), and none follows. Write both ends: \`first a then b;\`.`,
+        message: `\`${found}\` orders nothing: it names the source of a \`then\` after it in an action (SysML v2 §7.17.4), and none follows. For an order, write both ends: \`first a then b;\`.`,
         ...posOf(f.node),
-        severity: 'error',
+        severity: 'info',
         source: 'mapper',
         code,
         found,
@@ -2512,6 +2523,11 @@ class Mapper {
         // survives round-trip (the serializer re-emits it); previously dropped
         // (finding L2). Body text is stripped of its `/* */` delimiters.
         const tr = node as TextualRepNode;
+        // `locale "en_US" /* … */` (§8.2.2.4.2): a comment with a language tag and no word `comment`.
+        if (tr.locale !== undefined) {
+          this.create('Comment', { ownerId: ownerId ?? undefined, attrs: { body: stripBlockComment(tr.body), locale: tr.locale } });
+          return;
+        }
         const trAttrs: Record<string, AttrValue> = { body: stripBlockComment(tr.body) };
         if (tr.language) trAttrs.language = tr.language;
         this.create('TextualRepresentation', {
@@ -2539,6 +2555,9 @@ class Mapper {
         return this.mapIfStmt(node as IfStmt, ownerId);
       case 'BehaviorStmt':
         return this.mapBehaviorStmt(node as BehaviorStmt, ownerId);
+      case 'Filter':
+        this.keepAsWritten(node, ownerId, 'filter', 'a condition on the members of a package or a view (SysML v2 §7.5.4); every member is read, whether it meets the condition or not');
+        return;
       case 'Import':
         return this.mapImport(node as Import, ownerId);
       case 'Connect':
@@ -2569,7 +2588,8 @@ class Mapper {
         return this.mapAllocate(node as Allocate, ownerId);
       case 'Succession': {
         const s = node as Succession;
-        const edge = this.makeEdge('Succession', ownerId, s.source, s.target, node);
+        // `succession S first a if c then b;` (§7.17.5) is taken only where `c` holds: a transition with a guard, as `if c then b;` is.
+        const edge = s.guard ? this.makeEdge('TransitionUsage', ownerId, s.source, s.target, node, { guard: exprText(s.guard) }) : this.makeEdge('Succession', ownerId, s.source, s.target, node);
         // `succession s1 first a then b;` — the succession's own name (BNF SuccessionAsUsage).
         const sName = unquoteName(s.name);
         if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
@@ -2602,6 +2622,18 @@ class Mapper {
             attrs: { targetRef: ft.target, entryTransition: true },
           });
           this.deferEnds(edge.id, undefined, ft.target, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
+          return;
+        }
+        if (ft.guard !== undefined) {
+          // `first a if c then b;` (§7.17.5).
+          this.makeEdge('TransitionUsage', ownerId, ft.source, ft.target, node, { guard: exprText(ft.guard) });
+          this.lastSuccessionTarget.set(ownerId, ft.target);
+          return;
+        }
+        // `state a; then b;` (§7.18.3, a target transition with no accepter and no guard): taken once `a` is done.
+        const left = ft.source === undefined && this.isStateOwner(ownerId) ? this.targetTransitionSource(node) : undefined;
+        if (left !== undefined) {
+          this.createTargetTransition(node, ownerId, left, ft.target, {});
           return;
         }
         const before = this.lastSuccessionTarget.get(ownerId);
@@ -2678,7 +2710,7 @@ class Mapper {
     const owner = ownerId != null ? this.model.get(ownerId) : undefined;
     // The first unnamed `doc` is the requirement's statement; a named one, or a second, is a note of its own beside it.
     const ofRequirement = owner?.eClass === 'RequirementUsage' || owner?.eClass === 'RequirementDefinition';
-    if (owner && ofRequirement && node.name === undefined && owner.attrs.text === undefined) {
+    if (owner && ofRequirement && node.name === undefined && owner.attrs.text === undefined && body !== '') {
       this.model.setAttrs(owner.id, { text: body });
     } else {
       // F-follow-up: `doc name /* … */` carries an optional name — preserve it
@@ -2692,6 +2724,30 @@ class Mapper {
     }
   }
 
+  /**
+   * A statement that is legal, that no check uses, and that no metaclass here holds: kept word for word, so a save writes it
+   * back, and said (`mapper/kept-as-written`), so no reader takes a verdict to rest on it.
+   */
+  private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string): void {
+    this.create('ReferenceUsage', { ownerId: ownerId ?? undefined, attrs: { keywordless: true, keptStatement: form, unparsedText: node.$cstNode?.text ?? '' } });
+    this.sayKept(node, form, why);
+  }
+
+  private sayKept(node: AstNode, form: string, why: string): void {
+    const code = 'mapper/kept-as-written';
+    const text = (node.$cstNode?.text ?? form).replace(/\s+/g, ' ').slice(0, 80);
+    this.diagnostics.push({
+      message: `\`${text}\` is kept as written: ${why}.`,
+      ...posOf(node),
+      severity: 'info',
+      source: 'mapper',
+      code,
+      found: form,
+      hint: renderHint(code, { found: form }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
+
   private mapImport(node: Import, ownerId: ElementId | null): void {
     // The grammar allows a bare `import ;` (nameless) — treat it as a no-op
     // rather than crashing on `undefined.includes` (deep-session E2E finding).
@@ -2700,13 +2756,20 @@ class Mapper {
     const wildcard = name.includes('*');
     const attrs: Record<string, AttrValue> = { importedName: name };
     if (node.visibility) attrs.visibility = node.visibility;
+    if (node.isAll) attrs.importAll = true;
+    // `expose vehicle::**;` (§7.26.2) is an import: the names it exposes are the view's too.
+    // It takes the private members too (`Expose::isImportAll`).
+    if (node.isExpose) Object.assign(attrs, { isExpose: true, importAll: true });
     if (node.filters && node.filters.length) {
       attrs.filters = node.filters.map((f) => exprText(f));
     }
-    this.create(wildcard ? 'NamespaceImport' : 'MembershipImport', {
+    const el = this.create(wildcard ? 'NamespaceImport' : 'MembershipImport', {
       ownerId: ownerId ?? undefined,
       attrs,
     });
+    if (node.isExpose) this.sayKept(node, 'expose', 'what a view exposes (SysML v2 §7.26); its names are found in the view, and no check reads what the view shows');
+    else if (node.filters && node.filters.length) this.sayKept(node, 'import filter', 'the condition in brackets (SysML v2 §7.5.4) is not applied, so every member is imported, whether it meets it or not');
+    if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
 
   /**
@@ -2971,7 +3034,7 @@ class Mapper {
     const attrs: Record<string, AttrValue> = { condition: exprText(node.cond) };
     if (node.target) attrs.thenTarget = node.target;
     if (node.elseTarget) attrs.elseTarget = node.elseTarget;
-    if (node.elseBody) attrs.hasElse = true;
+    if (node.elseBody || node.elseIf) attrs.hasElse = true;
     if (node.succession) attrs.succession = node.succession;
     const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs });
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
@@ -2980,6 +3043,12 @@ class Mapper {
     if (node.elseBody) {
       const before = new Set(this.model.children(el.id).map((c) => c.id));
       for (const m of node.elseBody.members) this.mapMember(m, el.id);
+      for (const c of this.model.children(el.id)) if (!before.has(c.id)) this.model.setAttrs(c.id, { ifBranch: 'else' });
+    }
+    if (node.elseIf) {
+      // `else if d { … }` is an `else` branch that holds one `if` (§7.17.7).
+      const before = new Set(this.model.children(el.id).map((c) => c.id));
+      this.mapIfStmt(node.elseIf, el.id);
       for (const c of this.model.children(el.id)) if (!before.has(c.id)) this.model.setAttrs(c.id, { ifBranch: 'else' });
     }
   }
@@ -3005,11 +3074,18 @@ class Mapper {
 
   private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null, declared?: Definition): void {
     if (declared === undefined && this.namedStatements.has(node)) return;
-    if (node.kind === 'accept' && (node.delay || node.isChange || node.isInstant || node.guard || node.effect || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
+    if (node.kind === 'accept' && (node.delay || node.isChange || node.isInstant || node.guard || node.effect || node.effectBody || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
       // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
       // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
       // effect is refused on its own too, as the long form refuses its accepter and its send-effect clause: both codes.
       const kind = this.plainTriggerKind(node);
+      const waits = kind !== undefined ? `${kind} ${exprText(node.change!)}` : (node.name === 'after' || node.delayWord === 'after') && node.delay !== undefined ? `after ${exprText(node.delay)}` : undefined;
+      const signal = node.delayWord === 'after' ? unquoteName(node.name) : undefined;
+      if (waits !== undefined && !node.guard && !node.effect && !node.assignTarget && !node.isSend && node.via === undefined) {
+        // An accept action that waits for a time or for a change (§7.17.8): a step like any other, which a run says it cannot take.
+        this.create('AcceptActionUsage', { ownerId: ownerId ?? undefined, attrs: { actionKind: 'accept', waitsFor: waits, ...(signal !== undefined ? { payloadName: signal } : {}), ...(node.succession ? { succession: node.succession } : {}) } });
+        return;
+      }
       if (kind !== undefined) this.refuseTriggerKind(node, kind);
       if (kind === undefined || node.isSend) {
         this.refuseStateForm(node, `\`accept ${node.name ?? ''}\` with a delay, a guard or an effect outside a state body`);
@@ -3071,17 +3147,14 @@ class Mapper {
         if (eff && node.effect && !node.isEffectAction && !node.assignTarget) attrs.effectRef = true;
       if (node.via && !timed) attrs.via = node.via;
       this.consumedThen.add(then);
-      this.createTargetTransition(node, ownerId, src, then.target!, attrs, node.isSend ? node : undefined);
-      return;
-    }
-    if (node.kind !== 'send' && node.kind !== 'perform' && node.kind !== 'exhibit' && node.chain.length > 0) {
-      this.refuseStateForm(node, `\`${node.kind} ${[node.name, ...node.chain].join('.')}\`, whose name is a path`);
+      this.createTargetTransition(node, ownerId, src, then.target!, attrs, node.isSend ? node : undefined, node.effectBody);
       return;
     }
     // `send new Req(…) via p;` (§7.17.7): the payload is a new value of the type named. The element is the one `send Req`
     // makes, so every reading of what is sent finds the type where it looks; how it was written is kept beside it.
     const made = node.kind === 'send' && node.sendPayload?.$type === 'ConstructorExpr' ? node.sendPayload : undefined;
-    const sentPath = node.kind === 'send' && node.name !== undefined && node.chain.length > 0
+    // `assign counter.count := 0;` (§7.17.9) and `terminate a.b;` (§7.17.10): the same, the path kept as the name.
+    const sentPath = (node.kind === 'send' || node.kind === 'assign' || node.kind === 'terminate') && node.name !== undefined && node.chain.length > 0
       ? [node.name, ...node.chain].join((node.$cstNode?.text ?? '').includes('::') ? '::' : '.') : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
@@ -3089,12 +3162,19 @@ class Mapper {
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword and no short name, so the written name is the
     // PERFORMED action, related to the usage by a reference subsetting (§7.17.6: "the performed action is related to the perform
     // action usage by a reference subsetting"); the usage itself carries no name, as `exhibit A::B;` above.
-    const performedRef = node.kind === 'perform' && !node.isAction && node.shortName === undefined && node.name !== undefined
+    // `include a.uc1;` (§7.25) names the use case it includes the same way, where the name is a path.
+    const performedRef = (node.kind === 'perform' && !node.isAction || node.kind === 'include' && node.chain.length > 0) && node.shortName === undefined && node.name !== undefined
       ? writtenPath(node, [node.name, ...node.chain]) : undefined;
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
     if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
     if (node.isAbstract) attrs.isAbstract = true;
+    // `action stop terminate;` declares `stop`; `terminate stop;` names what ends (§7.17.10).
+    if (node.kind === 'terminate' && node.name !== undefined && /^(?:(?:first|then)\s+)?action\b/.test(node.$cstNode?.text ?? '')) attrs.statementNamed = true;
+    if (node.isVariation) attrs.isVariation = true;
+    if (node.isVariant) attrs.isVariant = true;
+    if (node.modifiers.length > 0) attrs.modifiers = [...node.modifiers];
+    if (node.kind === 'assign' && sentPath !== undefined) attrs.assignsPath = true;
     if (node.via) attrs.via = node.via;
     if (node.target) attrs.actionTarget = node.target;
     if (node.succession) attrs.succession = node.succession;
@@ -3214,13 +3294,40 @@ class Mapper {
   }
 
   private mapSatisfy(node: Satisfy, ownerId: ElementId | null): void {
-    const reqRef = node.requirement;
+    if (node.negated) {
+      // `not satisfy r by p;` is `assert not satisfy r by p;` with the word left out (§7.21.4), and held back the same way.
+      const code = 'mapper/negated-assert-unread';
+      const written = `${node.isAsserted ? 'assert ' : ''}not satisfy ${node.requirement ?? ''}${node.satisfier ? ` by ${node.satisfier}` : ''}`;
+      this.diagnostics.push({
+        message: `\`${written}\` is not read: a negated satisfaction is neither checked nor asserted, so no surface judges ${node.requirement ?? 'it'} for ${node.satisfier ?? 'its owner'}; state what must fail as \`assert not constraint { … }\` over ${node.satisfier ?? 'its owner'}'s values.`,
+        ...posOf(node),
+        severity: 'warning',
+        source: 'mapper',
+        code,
+        found: written,
+        hint: renderHint(code, { found: written }),
+        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+      });
+      this.create('ConstraintUsage', { ownerId: ownerId ?? undefined, attrs: { requirementRole: 'assert', ...(node.visibility ? { visibility: node.visibility } : {}), negated: true, unparsedText: node.$cstNode?.text ?? written } });
+      return;
+    }
+    let reqRef = node.requirement;
+    if (node.specializations.length > 0) {
+      // `satisfy requirement r : R by p;` (§7.21.4) declares r where it is satisfied: a requirement usage, and its satisfaction.
+      const name = unquoteName(node.declName) ?? `satisfied${this.model.all().filter((e) => e.eClass === 'Satisfy').length + 1}`;
+      const req = this.create('RequirementUsage', { ownerId: ownerId ?? undefined, declaredName: name });
+      for (const spec of node.specializations) this.applySpecialization(req, spec);
+      if (node.body) for (const m of node.body.members) this.mapMember(m, req.id);
+      reqRef = node.declName ?? name;
+    }
     const satRef = node.satisfier;
     const el = this.create('Satisfy', {
       ownerId: ownerId ?? undefined,
       source: [],
       target: [],
       attrs: {
+        // `assert satisfy r by p;` (§7.21.4) is `satisfy r by p;` with the word it leaves out.
+        ...(node.isAsserted ? { asserted: true } : {}),
         ...(node.visibility ? { visibility: node.visibility } : {}),
         ...(reqRef ? { targetRef: reqRef } : {}),
         ...(satRef ? { sourceRef: satRef } : {}),
@@ -3278,6 +3385,11 @@ class Mapper {
   }
 
   private mapAllocate(node: Allocate, ownerId: ElementId | null): void {
+    if (node.source === undefined || node.moreEnds.length > 0) {
+      this.keepAsWritten(node, ownerId, 'allocation', node.source === undefined ? 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here' : 'an allocation among more than two ends (SysML v2 §7.15); the allocation checks follow pairs');
+      return;
+    }
+    const definedBy = node.specializations.filter((sp) => sp.op === ':').flatMap((sp) => sp.types);
     const srcRef = node.source;
     const tgtRef = node.target;
     // An unresolved end is KEPT as its textual ref. The legacy parser stored
@@ -3291,6 +3403,11 @@ class Mapper {
       attrs: {
         ...(srcRef ? { sourceRef: srcRef } : {}),
         ...(tgtRef ? { targetRef: tgtRef } : {}),
+        // `allocation a : D allocate logical ::> x to physical ::> y;` (§7.15): a relationship here and no feature, so its
+        // typing and the definition's ends it redefines are kept as the names written, as a flow's are.
+        ...(definedBy.length > 0 ? { definedBy: definedBy.join(', ') } : {}),
+        ...(node.srcEnd ? { sourceEndName: node.srcEnd } : {}),
+        ...(node.tgtEnd ? { targetEndName: node.tgtEnd } : {}),
       },
     });
     this.deferEnds(
@@ -3367,6 +3484,7 @@ class Mapper {
     let refusedAccept = false;
     let refusedAcceptCode: string | undefined;
     let change: Expression | undefined;
+    let effectBody: Body | undefined;
     let changeKind: 'when' | 'at' = 'when';
     for (const c of node.clauses) {
       if (c.$type === 'AcceptClause') {
@@ -3405,6 +3523,7 @@ class Mapper {
       }
       else if (c.$type === 'EffectClause') {
         if (c.isSend) sendEffect = c;
+        if (c.effectBody) effectBody = c.effectBody;
         effect = effectTextOf(c);
         if (c.effectType) effectType = c.effectType;
         // `do X` is a reference to the action X; `do action X` declares a new one (SysML v2 §7.18.3).
@@ -3449,6 +3568,9 @@ class Mapper {
       },
     });
     if (sendEffect !== undefined) this.effectSend(sendEffect, el.id);
+    if (effectBody !== undefined) this.effectAction(effectBody, el.id);
+    // `then b { /* why */ }`: the notes in a transition's body are kept with it; anything else there is said to be unread.
+    for (const m of node.body?.members ?? []) if (m.$type === 'Doc' || m.$type === 'Comment' || m.$type === 'TextualRep') this.mapMember(m, el.id);
     // Only a REDEFINITION has a meaning for a transition (it replaces the inherited one, `machineRegion`); a typing or
     // subsetting tail would be accepted and read as nothing, so it is refused.
     for (const spec of node.specializations) {
@@ -3485,7 +3607,7 @@ class Mapper {
         node.multiplicity.length === 0 && node.value === undefined && node.body === undefined &&
         i.succession === undefined && i.visibility === undefined && !i.isAbstract && i.shortName === undefined &&
         i.specializations.length === 0 && i.multiplicity.length === 0 && i.via === undefined && i.target === undefined &&
-        i.body === undefined && i.chain.length === 0;
+        i.body === undefined;
       const sends =
         i.kind === 'send' && i.sendPayload !== undefined && !node.isAction && node.name === undefined && node.chain.length === 0 &&
         node.specializations.length === 0 && node.multiplicity.length === 0 && node.value === undefined && node.body === undefined &&
@@ -3589,7 +3711,8 @@ class Mapper {
       // which re-parsed as two.
       const rel = this.mapRequirementRelation(
         'Verify',
-        node.name,
+        // `verify spec.massRequirement;` (§7.24.2) names it by a path.
+        node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : node.name,
         undefined,
         node,
         ownerId,
@@ -3598,7 +3721,7 @@ class Mapper {
       // The reference reading is provisional until the name is resolved: only a
       // REQUIREMENT can be verified, and the clause reading is kept for anything
       // else (see `mayBindVerifyTarget`).
-      this.bareVerifyClauses.set(rel.id, unquoteName(node.name) ?? '');
+      this.bareVerifyClauses.set(rel.id, node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : unquoteName(node.name) ?? '');
       return;
     }
     // `assert not constraint c { B }` states that B does NOT hold (`require not` and `assume not` are no published form,
@@ -3626,7 +3749,7 @@ class Mapper {
         this.diagnostics.push({
           message: `\`${written}\` is not read: a negated satisfaction is neither checked nor asserted, so no surface judges ${req} for ${by ?? 'its owner'}; state what must fail as \`assert not constraint { … }\` over ${by ?? 'its owner'}'s values.`,
           ...posOf(node),
-          severity: 'error',
+          severity: 'warning',
           source: 'mapper',
           code,
           found: written,
@@ -3647,7 +3770,7 @@ class Mapper {
       this.diagnostics.push({
         message: `\`${node.kind} not\` is not read: the negation of ${name ? `\`${name}\`` : 'the clause'} is neither checked nor asserted.`,
         ...posOf(node),
-        severity: 'error',
+        severity: 'warning',
         source: 'mapper',
         code,
         ...(name ? { found: name } : {}),
@@ -3667,6 +3790,7 @@ class Mapper {
         attrs: {
           requirementRole: node.kind,
           negated: true,
+          ...(node.declares ? { declares: node.declares } : {}),
           ...visibility,
           ...(verbatim ? { unparsedText: verbatim } : {}),
         },
@@ -3683,13 +3807,17 @@ class Mapper {
       this.mapRequirementClauseTail(node, el);
       return;
     }
+    const clausePath = node.chain.length > 0 && node.name !== undefined ? writtenPath(node, [node.name, ...node.chain]) : undefined;
     // require / assume / assert constraint, actor, stakeholder, objective, frame
     const el = this.create('ConstraintUsage', {
       ownerId: ownerId ?? undefined,
-      declaredName: unquoteName(node.name),
+      // `require spec.massRequirement;` (§7.21.2) refers to one by a path, which is no name of the clause's own.
+      declaredName: clausePath !== undefined ? undefined : unquoteName(node.name),
       attrs: {
         requirementRole: node.kind,
         ...visibility,
+        // `require #goal constraint c { … }` (§7.21.2, §7.27.4): the clause's own keywords.
+        ...(node.prefixMeta.length > 0 ? { metadata: node.prefixMeta.map((p) => p.type) } : {}),
         // Which of the published grammar's two alternatives the author wrote:
         // `require sat;` REFERENCES an existing constraint, `require constraint
         // sat;` DECLARES a new one, and the two build the same element. Without
@@ -3700,6 +3828,7 @@ class Mapper {
         ...(node.negated ? { negated: true } : {}),
       },
     });
+    if (clausePath !== undefined) this.deferredSpecs.push({ elementId: el.id, op: '::>', ref: clausePath, node });
     for (const spec of node.specializations) this.applySpecialization(el, spec);
     this.mapRequirementClauseTail(node, el);
     // The negated clause's expression is the negation of its body, as the plain clause `{ not (B) }` states it.
@@ -3955,6 +4084,14 @@ class Mapper {
       } else {
         eClass = KEYWORD_TO_ECLASS.get(node.keyword + (node.isDef ? 'def' : ''));
       }
+    } else if (node.isDef && (prefixes.includes('individual') || (node.prefixMeta ?? []).length > 0)) {
+      // `individual def I :> X;` (§7.9.4) is an occurrence definition with one instance. `#situation def Failure;` (BNF
+      // ExtendedDefinition) is a definition whose kind its keyword gives, which is not worked out: read as an occurrence's.
+      eClass = 'OccurrenceDefinition';
+      if (!prefixes.includes('individual')) {
+        const word = (node.prefixMeta ?? []).map((p) => `#${p.type}`).join(' ');
+        this.sayKept(node, `${word} def`, `the kind that \`${word}\` gives the definition (SysML v2 §7.27.4) is not worked out, so no check reads it as a part, an item or a port`);
+      }
     } else if (!node.isDef) {
       // Keyword-less feature: `out fuelOut : Fuel;` or `end p : T;`: a ReferenceUsage, directed or not (BNF
       // DefaultReferenceUsage, SysML v2 §8.2.2.6), and one a user-defined keyword leads (`#situation batteryLow;`,
@@ -3964,27 +4101,7 @@ class Mapper {
       const inEnum = ownerId !== null && this.model.get(ownerId)?.eClass === 'EnumerationDefinition' && prefixes.length === 0;
       eClass = inEnum ? 'EnumerationUsage' : 'ReferenceUsage';
     } else {
-      // `#situation def Failure;` (BNF ExtendedDefinition): a plain Definition, which this tool models no metaclass
-      // for. Kept verbatim, as an unsupported keyword is, so a save neither drops nor rewrites it.
-      const code = 'mapper/extended-definition';
-      const found = `${(node.prefixMeta ?? []).map((p) => `#${p.type}`).join(' ')} def`;
-      this.diagnostics.push({
-        message: `A definition with no reserved keyword ('${found}') is not modelled`,
-        ...posOf(node),
-        severity: 'error',
-        source: 'mapper',
-        code,
-        found,
-        hint: renderHint(code, { found }),
-        ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
-      });
-      const verbatim = node.$cstNode?.text;
-      this.create('ReferenceUsage', {
-        ownerId: ownerId ?? undefined,
-        declaredName: unquoteName(node.name),
-        attrs: { keywordless: true, ...(verbatim ? { unparsedText: verbatim } : {}) },
-      });
-      return;
+      return; // `def` with no keyword and no prefix: the grammar has no such form
     }
     if (!eClass) {
       // A keyword the GRAMMAR accepts but this tool models no metaclass for —
@@ -4028,6 +4145,8 @@ class Mapper {
       // `message of T from a to b` (§7.16.3) is kept a message: its ends are events, not flow ends, and Save writes
       // the keyword back instead of turning it into a streaming `flow`.
       if (node.keyword === 'message') flowAttrs.isMessage = true;
+      // `of c : C = m.c` (§7.16.3): what the payload is bound to.
+      if (node.ofValue) flowAttrs.payloadValue = exprText(node.ofValue);
       if (successionFlow) flowAttrs.successionFlow = true;
       if (node.flowFrom) flowAttrs.sourceRef = node.flowFrom;
       this.refuseEndDetail(node, node.keyword === 'message' ? 'message' : 'flow', [
@@ -4070,6 +4189,7 @@ class Mapper {
     // §7.18.2). The flag name is `isParallel` because that is what the model
     // checker reads (`src/semantics/mc/explore.ts` also accepts the API's
     // `parallel`). Only the state rule sets it, so no other declaration can.
+    if (node.isDef && !node.keyword) attrs.noKeyword = true;
     if (node.isParallel) attrs.isParallel = true;
     const shortParallel = node.keyword === 'state' && readsShortNameParallel(node);
     if (shortParallel) attrs.isParallel = true;
@@ -4089,6 +4209,7 @@ class Mapper {
     if (node.via) attrs.via = node.via;
     if (node.ofPayload) attrs.ofPayload = node.ofPayload;
     if (node.ofName) attrs.payloadName = unquoteName(node.ofName) ?? node.ofName;
+    if (node.ofValue) attrs.payloadValue = exprText(node.ofValue);
     if (node.sendTarget) attrs.sendTarget = node.sendTarget;
     if (node.modifiers && node.modifiers.length) attrs.modifiers = [...node.modifiers];
     if (node.prefixMeta && node.prefixMeta.length) {
@@ -4108,7 +4229,7 @@ class Mapper {
     // (SysML v2 §7.6.7, BNF VariantReference): the variant is a nameless usage whose reference subsetting names it,
     // never a fresh feature that happens to share the name. `attrs.variantRef` lets the serializer write it back so.
     const variantRefName =
-      !node.keyword && !node.isDef && prefixes.length === 1 && prefixes[0] === 'variant' &&
+      !node.keyword && !node.isDef && (prefixes[0] === 'variant' || (prefixes[0] === 'event' && refSegments(node.name ?? '').length > 1)) && prefixes.length === 1 &&
       node.name !== undefined && node.shortName === undefined && !node.preMult?.length && !node.valueOp &&
       !node.isSufficient
         ? (refSegments(node.name).length > 1 ? node.name : unquoteName(node.name))
@@ -4152,6 +4273,7 @@ class Mapper {
     // Specializations (resolved against the model built so far).
     for (const spec of node.specializations) this.applySpecialization(el, spec);
 
+    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and no check reads its definition');
     // Multiplicity — a real `[m..n]` count range, declared BEFORE the value.
     // A unit on the value (`= 1500 [kg]`) is a bracket expression and lands in
     // `attrs.unit` through `splitValueUnit`, never in attrs.multiplicity (the
@@ -4269,6 +4391,8 @@ class Mapper {
   private splitValueUnit(
     expr: Expression,
   ): { value: string | number | boolean; unit?: string; valueText?: string } {
+    // Every value written after `=`, whatever declares it.
+    if (/(?:^|[(,=])\s*all\s+[A-Za-z_'$]/.test(cstText(expr))) this.sayKept(expr, '= all', 'every instance of a type as a value (a KerML extent expression); no check works it out, so the value counts as not known');
     if (expr.$type === 'BracketExpr') {
       const value = this.mapValue(expr.base);
       const unit = this.unitOf(expr);
@@ -4567,11 +4691,10 @@ export function astToModel(text: string): ParseResult {
   }
 
   // What this tool is known not to read is refused by its name, ahead of the parser's word on the token it met.
-  const named = unreadNotations(text);
   // Where the parser stopped FIRST: a later error is mostly an artefact of that one, and would name a sound statement.
   const stopped = parserErrors.map((e) => e.token?.startOffset).filter((o): o is number => Number.isFinite(o));
   const first = stopped.length > 0 ? [Math.min(...stopped)] : [];
-  for (const n of [...named, ...notationsAt(text, first).filter((x) => !named.some((y) => y.offset <= x.offset + x.length && x.offset <= y.offset + y.length))]) {
+  for (const n of notationsAt(text, first)) {
     const code = 'mapper/notation-not-read';
     const before = text.slice(0, n.offset);
     const line = before.split('\n').length;
@@ -4735,6 +4858,9 @@ export function astToModel(text: string): ParseResult {
 }
 
 
+/** The parse finding a finding {@link retractResolvedSpecializationWarnings} rewrote stands for. */
+export const replacedParseDiagnostic = new WeakMap<ParseDiagnostic, ParseDiagnostic>();
+
 /**
  * Drop "Unresolved reference" warnings whose reference the LIBRARY BINDER has
  * since resolved.
@@ -4749,6 +4875,7 @@ export function retractResolvedSpecializationWarnings(
   result: ParseResult,
 ): ParseDiagnostic[] {
   const stale = new Set<ParseDiagnostic>();
+  const followed = new Map<ParseDiagnostic, ParseDiagnostic>();
   for (const w of result.deferredSpecializationWarnings) {
     const el = model.get(w.elementId);
     if (!el) continue;
@@ -4765,7 +4892,26 @@ export function retractResolvedSpecializationWarnings(
           : typeof v === 'string'
             ? v === w.ref
             : true);
-    if (!held) stale.add(w.diagnostic);
+    if (!held) {
+      stale.add(w.diagnostic);
+      continue;
+    }
+    // The binder leaves some names as text that do name something once the library is there: a feature a general has from it
+    // (`item :>> shape`, `:>> length = 5 [m]`), or a general's own nameless one. They are found, so nothing is wrong with them.
+    // An end of a connector that no check follows is said, as an info.
+    // A dependency's slot holds its first name only and cannot answer for the others, so it is left alone (`ref` is unset).
+    if (!model.hasLibrary || w.ref === undefined) continue;
+    const refs = [w.ref];
+    const end = w.attr === 'sourceRef' || w.attr === 'targetRef';
+    const found = (ref: string): boolean =>
+      w.attr === 'redefines'
+        ? resolveRedefinedFeature(model, ref, el.id, el.ownerId) !== undefined || inheritsNamed(model, el, ref)
+        : resolveFullName(model, ref, el.ownerId, { exclude: el.id, current: true }) !== undefined || (end && namesPayload(model, el, ref));
+    if (!['redefines', 'references', 'specializes', 'sourceRef', 'targetRef'].includes(w.attr) || !refs.every(found)) continue;
+    if (end) {
+      followed.set(w.diagnostic, { ...w.diagnostic, severity: 'info', code: 'mapper/kept-as-written', message: `\`${refs.join(', ')}\` is a feature the standard library gives; no check follows a connection to it.`, hint: renderHint('mapper/kept-as-written', { found: refs.join(', ') }) });
+      replacedParseDiagnostic.set(followed.get(w.diagnostic)!, w.diagnostic);
+    } else stale.add(w.diagnostic);
   }
-  return stale.size === 0 ? result.diagnostics : result.diagnostics.filter((d) => !stale.has(d));
+  return stale.size === 0 && followed.size === 0 ? result.diagnostics : result.diagnostics.filter((d) => !stale.has(d)).map((d) => followed.get(d) ?? d);
 }

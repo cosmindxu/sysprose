@@ -1114,6 +1114,10 @@ export const specializationKindIncompatible: ValidationRule = {
       const sub = subId ? model.get(subId) : undefined;
       const sup = supId ? model.get(supId) : undefined;
       if (!sub || !sup || !isUserElement(sub) || sub.id === sup.id) continue;
+      // An actor or a stakeholder is a part usage (§7.21.3), held as a clause here; and `perform`, `exhibit` and `include`
+      // name any action, state or use case, a case among the actions (§7.17.6, §7.18.4, §7.25).
+      if ([sub, sup].some((e) => e.attrs.requirementRole === 'actor' || e.attrs.requirementRole === 'stakeholder')) continue;
+      if (rel.eClass === 'ReferenceSubsetting' && sub.eClass === 'PerformActionUsage' && isKindOf(sup.eClass, 'ActionUsage')) continue;
       // A usage-level pair reads only the specific usage kinds: a reference usage (`ref x`) or the bare `Usage` may stand for any.
       const known = (e: ElementRecord): boolean =>
         usageLevel
@@ -1590,7 +1594,8 @@ export const timesliceSnapshotPlacement: ValidationRule = {
       }
       let owner = el.ownerId ? model.get(el.ownerId) : undefined;
       while (owner && owner.attrs.isLibrary === true) owner = owner.ownerId ? model.get(owner.ownerId) : undefined;
-      if (!owner || !(isKindOf(owner.eClass, 'OccurrenceUsage') || isKindOf(owner.eClass, 'OccurrenceDefinition'))) {
+      // A portion of a portion, and one in an individual or a reference with no kind keyword, which holds whatever it is typed by.
+      if (!owner || !(owner.eClass === 'ReferenceUsage' || isKindOf(owner.eClass, 'OccurrenceUsage') || isKindOf(owner.eClass, 'OccurrenceDefinition'))) {
         add('owner', `${label} is not owned by an occurrence usage or occurrence definition (§7.9.3).`, el);
       }
     }
@@ -2214,7 +2219,8 @@ export function headNamesOf(text: string): string[] {
     if (/\d$/.test(t.slice(0, m.index))) continue; // the exponent of `1e3`
     if ((before.endsWith('.') && !/\d\.$/.test(before)) || before.endsWith('->') || before.endsWith('::')) continue;
     if (/^=(?!=)/.test(after) && /[(,]$/.test(before)) continue;
-    out.push(m[0].replace(/\s+/g, ''));
+    // The spaces around `::` go; the ones in a quoted name are part of it.
+    out.push(m[0].replace(/'(?:[^'\\]|\\.)+'|\s+/g, (x) => (x.startsWith("'") ? x : '')));
   }
   return out;
 }

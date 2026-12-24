@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadModelText } from '@text/load';
 import { serializeElement } from '@text/serializer';
-import { runStateMachine } from '../../src/semantics/execute';
+import { runActionFlow, runStateMachine } from '../../src/semantics/execute';
 import { edgeCensus } from '../../src/semantics/mc/explore';
 
 const machine = (accepter: string): string =>
@@ -64,14 +64,16 @@ describe('accept after <delay> (SysML v2 §7.18.3)', () => {
       expect(l.report.diagnostics.map((d) => d.code)).not.toContain('mapper/accept-trigger-kind-unread');
     }
 
-    // A time or change trigger in the body of an action: no action waits for either here. On a transition both are read
-    // (text.change-trigger.test.ts).
-    const body = await load('package P { action def A { accept at 10[s]; accept when flag; } }\n');
-    expect(body.report.diagnostics.map((d) => d.code)).toEqual([
-      'mapper/accept-trigger-kind-unread',
-      'mapper/accept-trigger-kind-unread',
-    ]);
-    expect(body.report.diagnostics.map((d) => d.found)).toEqual(['at', 'when']);
+    // A time or change trigger in the body of an action is a step of it: saved as written, and a run says it cannot take it.
+    const body = await load('package P { action def A { first start; then accept at 10[s]; then accept sig after 5[s]; then accept when flag; } }\n');
+    expect(body.report.diagnostics.filter((d) => d.severity !== 'info')).toEqual([]);
+    const waits = body.model!.all().filter((e) => e.eClass === 'AcceptActionUsage' && e.attrs.isLibrary !== true);
+    expect(waits.map((e) => e.attrs.waitsFor)).toEqual(['at 10[s]', 'after 5[s]', 'when flag']);
+    expect(serializeElement(body.model!, find(body.model, 'P').id)).toContain('then accept sig after 5[s];');
+    const run = runActionFlow(body.model!, find(body.model, 'P::A').id);
+    expect([run.complete, run.unread?.length]).toEqual([false, 3]);
+    // Beside a guard, a port or an effect it is refused.
+    expect((await load('package P { port def Q; action def A { port p : Q; accept when flag via p; } }\n')).report.diagnostics.map((d) => d.code)).toContain('mapper/accept-trigger-kind-unread');
 
     // The committed probe, with one of each on a transition: nothing left to say of it.
     const probe = await load(readFileSync(resolve(process.cwd(), 'scripts/todo-dashboard/probes/cov-sm-at-when.sysml'), 'utf8'));

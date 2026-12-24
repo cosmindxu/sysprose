@@ -369,7 +369,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
     const filters = Array.isArray(el.attrs.filters)
       ? el.attrs.filters.map((f) => `[${String(f)}]`).join('')
       : '';
-    return `${pad}${ivis}import ${attrStr(el, 'importedName')}${filters};`;
+    return renderWithBody(model, el, indent, `${ivis}${el.attrs.isExpose === true ? 'expose' : 'import'} ${el.attrs.importAll === true && el.attrs.isExpose !== true ? 'all ' : ''}${attrStr(el, 'importedName')}${filters}`);
   }
 
   // Endpoint-bearing statements. Connection/flow USAGES that carry no endpoints
@@ -581,11 +581,12 @@ function header(model: Model, el: ElementRecord): string {
   // (`low = 0.25;`) was declared without the `ref` keyword; re-emit it
   // keyword-less so the reparse does not add a spurious isRef flag.
   // A variant reference (`variant smallEngine;`, SysML v2 §7.6.7) has no keyword: its name is the subsetting's target.
-  const variantRef = el.attrs.variantRef === true && el.attrs.isVariant === true && el.declaredName === undefined;
+  // So has an event given by a path (`event a.b;`, §7.9.5).
+  const variantRef = el.attrs.variantRef === true && (el.attrs.isVariant === true || el.attrs.isEvent === true) && el.declaredName === undefined;
   // `end #cause x : T;` has no kind keyword, and `ref` there would be read back as one written.
   const taggedEnd = el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true && Array.isArray(meta) && el.attrs.isRef !== true;
   if (!variantRef && !taggedEnd && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
-    parts.push(keywordOf(el));
+    parts.push(el.attrs.noKeyword === true ? 'def' : keywordOf(el));
   }
   // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
   if (el.attrs.isSufficient === true) parts.push('all');
@@ -628,7 +629,12 @@ function header(model: Model, el: ElementRecord): string {
   const specFrags = specializationFragments(model, el);
   if (variantRef) {
     const at = specFrags.findIndex((f) => f.startsWith('::> '));
-    if (at >= 0) parts.push(specFrags.splice(at, 1)[0].slice(4));
+    if (at >= 0) {
+      const ref = specFrags.splice(at, 1)[0].slice(4);
+      // `event a.b;` refers by its path; the last name alone would declare an event of that name.
+      const id = el.attrs.isEvent === true && !/[.:]/.test(ref) ? model.relationshipsFrom(el.id).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
+      parts.push(id === undefined ? ref : qualifiedRef(model, id));
+    }
   }
   parts.push(...specFrags);
 
@@ -803,7 +809,7 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
       if (same) ref = chain;
     }
     // An unnamed redefinition (`part :>> wheels [4];`) goes by its effective name, which the binder reads back as it.
-    if (rel.eClass !== 'Redefinition' && unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
+    if (unprintableRef(ref)) ref = effectiveRef(model, targetId, el.ownerId, specResolver(model, rel.eClass, el.id)) ?? ref;
     const op = rel.eClass === 'CrossSubsetting' ? crossFormOf(rel.attrs.crossForm) : operatorFor(rel.eClass);
     // Do not restate a typing the display string already expresses. After the
     // library binder runs, an attribute carries BOTH `attrs.type = 'Real'` and a
@@ -825,7 +831,8 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
 function effectiveRef(model: Model, targetId: ElementId, scope: ElementId | null, reads: RefResolver): string | undefined {
   const target = model.get(targetId);
   // A variant written as a reference (`variant smallEngine;`) goes by the name of the usage it references (§7.6.7).
-  const referenced = target?.attrs.isVariant === true ? model.relationshipsFrom(targetId).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
+  // So does what `perform a;`, `exhibit s;` and `include u;` perform, exhibit and include (§8.3.17.14).
+  const referenced = target !== undefined && (target.attrs.isVariant === true || ['PerformActionUsage', 'ExhibitStateUsage', 'IncludeUseCaseUsage'].includes(target.eClass)) ? model.relationshipsFrom(targetId).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
   const name = target ? effectiveNameOf(model, target) ?? (referenced ? model.get(referenced)?.declaredName : undefined) : undefined;
   if (target === undefined || name === undefined || target.ownerId === null) return undefined;
   const last = quoteName(name);
@@ -1060,12 +1067,12 @@ export function unitLexeme(unit: string): string {
 function sentText(el: ElementRecord, subject: string): string {
   const made = el.attrs.payloadNew;
   if (made !== undefined) return `new ${/['.:]/.test(subject) ? subject : quoteName(subject)}(${typeof made === 'string' ? made : ''})`;
-  return el.attrs.actionKind === 'send' && /[.:]/.test(subject) ? subject : quoteName(subject);
+  return (el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate') && /[.:]/.test(subject) ? subject : quoteName(subject);
 }
 
 /** accept / send / assign / perform / exhibit / include / terminate action. */
 function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
-  const parts = [...successionPrefix(model, el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), String(el.attrs.actionKind)];
+  const parts = [...successionPrefix(model, el), ...(el.attrs.isAbstract === true ? ['abstract'] : []), ...(el.attrs.isVariation === true ? ['variation'] : el.attrs.isVariant === true ? ['variant'] : []), String(el.attrs.actionKind)];
   // `action s1 assign n := 1;`: the declaration's name before the statement, whose own word is its referent or payload.
   if (el.attrs.statementNamed === true) {
     const own = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
@@ -1081,16 +1088,17 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   }
   // `exhibit state es parallel { … }`: the grammar reads `parallel` after `exhibit` only behind a name or a short
   // name, and `exhibit state` is the spec's spelling of the usage that carries one (SysML v2 §7.18.4).
+  if (typeof el.attrs.waitsFor === 'string') return renderWithBody(model, el, indent, `${parts.join(' ')} ${typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} ` : ''}${el.attrs.waitsFor}`);
   const parallel = el.attrs.actionKind === 'exhibit' ? parallelSuffix(el) : [];
   if (parallel.length) parts.push('state');
   // `perform action x;` declares the performed action; `perform x;` names an existing one (SysML v2 §7.17.6), so a named
   // perform usage keeps `action` unless it is the unresolved `perform x;` reading (attrs.performByName).
   if (el.attrs.actionKind === 'perform' && el.declaredName !== undefined && el.attrs.performByName !== true) parts.push('action');
   if (el.declaredShortName !== undefined) parts.push(`<${quoteName(el.declaredShortName)}>`);
-  if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
-  const frags = [...specializationFragments(model, el), ...multFragment(el)];
+  if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
+  const frags = [...specializationFragments(model, el), ...multFragment(el), ...(Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [])];
   // An unnamed `perform` whose only fragment is the reference subsetting reads back as `perform x;`.
-  if (el.attrs.actionKind === 'perform' && el.declaredName === undefined && el.declaredShortName === undefined && frags.length === 1 && frags[0].startsWith('::> ') && !frags[0].includes(',')) {
+  if ((el.attrs.actionKind === 'perform' || el.attrs.actionKind === 'include') && el.declaredName === undefined && el.declaredShortName === undefined && frags.length === 1 && frags[0].startsWith('::> ') && !frags[0].includes(',')) {
     frags[0] = frags[0].slice(4);
     parts.push(...frags);
   } else parts.push(...frags);
@@ -1247,9 +1255,14 @@ function requirementClauseLine(model: Model, el: ElementRecord, indent: number):
   const expression = typeof el.attrs.expression === 'string' ? el.attrs.expression : undefined;
   const negatedBody = el.attrs.negated === true && expression !== undefined ? negatedClauseBody(expression) : undefined;
   if (negatedBody !== undefined || (el.attrs.negated === true && expression === undefined)) parts.push('not');
-  if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(el));
+  if (Array.isArray(el.attrs.metadata)) parts.push(...el.attrs.metadata.map((m) => `#${String(m)}`));
+  const frags = specializationFragments(model, el);
+  // `require spec.mass;` (§7.21.2): a clause with no name of its own refers to the constraint its path names.
+  const refers = CONSTRAINT_CLAUSE_KINDS.has(role) && el.declaredName === undefined && el.attrs.declares === undefined ? frags.findIndex((f) => f.startsWith('::> ') && !f.includes(',')) : -1;
+  if (refers >= 0) parts.push(frags.splice(refers, 1)[0]!.slice(4));
+  else if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(el));
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
-  parts.push(...specializationFragments(model, el), ...multFragment(el), ...valueClause(el));
+  parts.push(...frags, ...multFragment(el), ...valueClause(el));
   return renderWithBody(model, el, indent, parts.join(' '), negatedBody);
 }
 
@@ -1374,6 +1387,8 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
       if (skipped) return err.ref;
       throw new NoNameReachesEnd(el.id, err.ref, true);
     }
+    // `message from driver.start to …` where driver has `perform start;`: the performed action's name reaches it.
+    if (reachedByNoName(ref)) ref = effectiveRef(model, id, el.ownerId, (r, scope) => resolveFullName(model, r, scope, { exclude: el.id })) ?? ref;
     if (!skipped && reachedByNoName(ref)) throw new NoNameReachesEnd(el.id, ref);
     return ref;
   }
@@ -1518,6 +1533,12 @@ function requirementRelLine(
  * statement silently becomes two and the file re-checks clean.
  */
 const QUOTED_NAME = /^'(?:\\.|[^'\\])*'$/;
+/** Is `text` a path of names, `Deep::far` or `spec.mass` (§7.24.2)? Read back as the one reference it is. */
+function isNamePath(text: string): boolean {
+  const segs = text.match(/'(?:\\.|[^'\\])*'|[^'.:\s]+/g) ?? [];
+  return segs.length > 1 && segs.every(isSingleName) && text.replace(/'(?:\\.|[^'\\])*'|[^'.:\s]+/g, 'x').match(/^x(?:(?:::|\.)x)+$/) !== null;
+}
+
 function isSingleName(text: string): boolean {
   if (QUOTED_NAME.test(text)) return true;
   return PLAIN_IDENT.test(text) && !RESERVED_WORDS.has(text);
@@ -1530,7 +1551,7 @@ function isSingleName(text: string): boolean {
  * {@link requirementRelLine} apply, so an anonymous or empty target emits
  * nothing rather than unparseable text.
  *
- * A target text that is not ONE `Name` is REFUSED rather than written. It is an
+ * A target text that is neither one `Name` nor a path of them is REFUSED rather than written. It is an
  * assertion, not a user path — the mapper stores the author's own lexeme and
  * only binds a target the enclosing scope can name simply — so reaching it
  * means the model was built some other way, and the honest answer is the same
@@ -1547,7 +1568,7 @@ function requirementOnlyLine(
   return endpointList(model, el, 'target')
     .filter((req) => req && !req.includes('«'))
     .map((req) => {
-      if (!isSingleName(req)) throw new UnwritableRequirementRefError(el.id, keyword, req);
+      if (!isSingleName(req) && !isNamePath(req)) throw new UnwritableRequirementRefError(el.id, keyword, req);
       return `${pad}${visPrefix}${keyword} ${req};`;
     })
     .join('\n');
@@ -1555,8 +1576,8 @@ function requirementOnlyLine(
 
 function satisfyLine(model: Model, el: ElementRecord, pad: string): string {
   // `satisfy r;` in a part or a view (§7.21.4) names no `by`: what holds it satisfies r.
-  if ((el.source ?? []).length === 0 && el.attrs.sourceRef === undefined) return requirementOnlyLine(model, el, pad, 'satisfy');
-  return requirementRelLine(model, el, pad, 'satisfy', 'by');
+  if ((el.source ?? []).length === 0 && el.attrs.sourceRef === undefined) return requirementOnlyLine(model, el, pad, el.attrs.asserted === true ? 'assert satisfy' : 'satisfy');
+  return requirementRelLine(model, el, pad, el.attrs.asserted === true ? 'assert satisfy' : 'satisfy', 'by');
 }
 
 function verifyLine(model: Model, el: ElementRecord, pad: string): string {
@@ -1582,8 +1603,13 @@ function deriveLine(model: Model, el: ElementRecord, pad: string): string {
 }
 
 function allocateLine(model: Model, el: ElementRecord, indent: number): string {
-  const named = el.declaredName !== undefined ? `allocation ${quoteName(el.declaredName)} ` : '';
-  return renderWithBody(model, el, indent, `${named}allocate ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
+  const typed = typeof el.attrs.definedBy === 'string' ? `: ${el.attrs.definedBy} ` : '';
+  const named = el.declaredName !== undefined ? `allocation ${quoteName(el.declaredName)} ${typed}` : '';
+  const end = (side: 'source' | 'target'): string => {
+    const name = el.attrs[side === 'source' ? 'sourceEndName' : 'targetEndName'];
+    return `${typeof name === 'string' ? `${name} ::> ` : ''}${endpoint(model, el, side)}`;
+  };
+  return renderWithBody(model, el, indent, `${named}allocate ${end('source')} to ${end('target')}`);
 }
 
 /** An end bound to the action's inherited `start` / `done` (`attrs.actionEnd`, §7.17.2) is written as that word. */
@@ -1617,7 +1643,8 @@ function successionLine(model: Model, el: ElementRecord, indent: number): string
   }
   const word = (side: 'source' | 'target'): string => endWord(model, el, side);
   if (leadsFromNearest(model, el)) return renderWithBody(model, el, indent, `then ${word('target')}`);
-  const named = el.declaredName !== undefined ? `${[quoteName(el.declaredName), ...specializationFragments(model, el)].join(' ')} ` : '';
+  const decl = [...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : []), ...specializationFragments(model, el)];
+  const named = decl.length > 0 ? `${decl.join(' ')} ` : '';
   return renderWithBody(model, el, indent, `succession ${named}first ${word('source')} then ${word('target')}`);
 }
 
@@ -1662,7 +1689,7 @@ function flowLine(model: Model, el: ElementRecord, indent: number): string {
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
   const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
-  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}` : '';
+  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}${typeof el.attrs.payloadValue === 'string' ? ` = ${el.attrs.payloadValue}` : ''}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
   const word = el.attrs.isMessage === true ? 'message' : el.attrs.successionFlow === true ? 'succession flow' : 'flow';
   return renderWithBody(model, el, indent, `${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
@@ -1788,9 +1815,15 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
     if (typeof c.attrs.via === 'string') parts.push('via', c.attrs.via);
     if (typeof c.attrs.actionTarget === 'string') parts.push('to', c.attrs.actionTarget);
   }
+  for (const c of model.children(el.id)) if (c.attrs.effectAction === true) parts.push('do', renderWithBody(model, c, Math.floor(pad.length / INDENT.length), 'action').trim().replace(/;$/, ' { }'));
   // A nameless `done` control node is what `then done;` binds to (SysML v2 §7.18.3).
   const tgt = model.get((el.target ?? [])[0] ?? '');
   parts.push('then', tgt?.eClass === 'DoneNode' && tgt.declaredName === undefined ? 'done' : endWord(model, el, 'target'));
+  const notes = model.children(el.id).filter((c) => c.eClass === 'Documentation' || c.eClass === 'Comment' || c.eClass === 'TextualRepresentation');
+  if (notes.length > 0) {
+    const depth = Math.floor(pad.length / INDENT.length);
+    return `${pad}${parts.join(' ')} {\n${notes.map((n) => serializeElement(model, n.id, depth + 1)).join('\n')}\n${pad}}`;
+  }
   return `${pad}${parts.join(' ')};`;
 }
 

@@ -79,6 +79,7 @@ import {
   z3Disabled,
 } from '@semantics/smt/z3-bridge';
 import { BINARY_PREFIXES, SI_PREFIXES, UNIT_REGISTRY, resolveUnit } from '@semantics/units';
+import { holdsBackVerdicts } from '@text/langium/diagnostic-codes';
 import { loadModelText } from '@text/load';
 import { decided, surfacesOfAll, SURFACES, type Ref, type SurfaceRow } from '../support/four-surfaces';
 import { solverTimeoutFloor } from '../support/z3-timeout-floor';
@@ -21625,7 +21626,7 @@ assert constraint t0 { x - x == 0.0 }
     const { model, report } = await loadModelText(PROBES['a5-w5-self-cycle']!.text, { fileName: 'cy3.sysml', strict: true });
     const cycles = report.diagnostics.filter((d) => d.code === 'validation/specialization-cycle');
     expect(cycles.map((d) => [d.severity, d.message, model!.qualifiedName(d.elementId!)])).toEqual([
-      ['error', 'Element CY3::W::p1 specializes itself.', 'CY3::W::p1'],
+      ['warning', 'Element CY3::W::p1 specializes itself. The features of such a ring have the same values (KerML §7.3.2.3): legal, and rarely meant.', 'CY3::W::p1'],
     ]);
     expect(report.diagnostics.filter((d) => d.message.includes('ShapeItems'))).toEqual([]);
   });
@@ -21645,8 +21646,8 @@ assert constraint t0 { x - x == 0.0 }
       for (const e of kept) expect(String(e.attrs.expression), name).toMatch(/^not \(.+\)$/);
     }
     const { model, report } = await loadModelText(PROBES['neg-assert-refused']!.text, { fileName: 'neg-assert-refused.sysml', strict: true });
-    expect(report.diagnostics.filter((d) => d.code === 'mapper/negated-assert-unread').map((d) => [d.severity, d.range !== undefined])).toEqual([['error', true]]);
-    expect(report.ok).toBe(false);
+    expect(report.diagnostics.filter((d) => d.code === 'mapper/negated-assert-unread').map((d) => [d.severity, d.range !== undefined])).toEqual([['warning', true]]);
+    expect(report.diagnostics.some(holdsBackVerdicts), 'no verdict is given over it').toBe(true);
     const kept = model!.all().filter((e) => e.attrs.negated === true);
     expect(kept.length).toBe(1);
     expect(kept[0]!.attrs.expression, 'the body of a refused clause is no expression any reader takes').toBeUndefined();

@@ -52,8 +52,9 @@
  */
 
 import { isStatementLabel } from '@core/index';
-import { type ElementId, type ElementRecord, type Model, isRelationship } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isRelationship, isUsage } from '@core/index';
 import { findLibraryType } from '@core/index';
+import { keywordFeatures } from './bind';
 import { generalizationsWithImplicit } from './featuring';
 
 /* ─────────────────────────── memoisation caches ─────────────────────────── */
@@ -255,6 +256,8 @@ function resolveOwned(
  * other unnamed usage keeps KerML's rule (its first redefinition), which this
  * pass does not touch.
  */
+const NAMED_BY_REFERENCE = new Set(['PerformActionUsage', 'ExhibitStateUsage', 'IncludeUseCaseUsage']);
+
 function resolveVariantReference(
   model: Model,
   children: readonly ElementRecord[],
@@ -262,7 +265,9 @@ function resolveVariantReference(
   publicOnly: boolean,
 ): ElementRecord | undefined {
   for (const child of children) {
-    if (child.attrs.isVariant !== true || isRelationship(child.eClass)) continue;
+    // `perform a;` and `exhibit s;` are named after what they perform or exhibit too (their naming feature, §8.3.17.14): read so
+    // where the member is looked for from outside, by inheritance; beside it, the name still finds the action itself.
+    if (child.attrs.isVariant !== true && !(publicOnly && NAMED_BY_REFERENCE.has(child.eClass)) || isRelationship(child.eClass)) continue;
     if (child.declaredName !== undefined || child.declaredShortName !== undefined) continue;
     if (publicOnly && !isPublic(child)) continue;
     const rs = model.children(child.id).find((c) => c.eClass === 'ReferenceSubsetting');
@@ -283,11 +288,56 @@ export function resolveInherited(
   scopeId: ElementId,
   name: string,
 ): ElementRecord | undefined {
+  // `t.effect` is the effect a transition is written with (`do send …`, `do action { … }`; Actions::TransitionAction::effect).
+  if (name === 'effect' && model.get(scopeId)?.eClass === 'TransitionUsage') {
+    const effect = model.children(scopeId).find((c) => c.attrs.effectSend === true || c.attrs.effectAction === true);
+    if (effect) return effect;
+  }
   for (const general of generalizationsWithImplicit(model, scopeId)) {
     const hit = resolveOwned(model, general.id, name, /* publicOnly */ true);
     if (hit) return hit;
   }
+  // What a usage refers to by a reference subsetting is a general of it like any other (KerML §7.3.4.5), so its members are
+  // inherited: with `perform action takePhoto references takePicture;`, `takePhoto.focus` is takePicture's. Asked last:
+  // `generalizationsOf` leaves these out, because what is read of a type is not read of a reference.
+  // A flow or a message with its ends is a relationship here, and a feature in the standard: `call.start`, `:>> msg`.
+  for (const general of generalizationsWithImplicit(model, scopeId)) {
+    const flow = model.children(general.id).find((c) => c.eClass === 'Flow' && c.declaredName === name && isPublic(c));
+    if (flow) return flow;
+  }
+  for (const general of [...referencedFeatures(model, scopeId), ...keywordFeatures(model, scopeId)]) {
+    const hit = resolveOwned(model, general.id, name, true) ?? generalizationsWithImplicit(model, general.id).map((g) => resolveOwned(model, g.id, name, true)).find((h) => h !== undefined);
+    if (hit) return hit;
+  }
   return undefined;
+}
+
+/** What `id` refers to by a bound reference subsetting, then what that refers to, nearest first. */
+export function referencedFeatures(model: Model, id: ElementId): ElementRecord[] {
+  const out: ElementRecord[] = [];
+  const queue = [id];
+  const seen = new Set<ElementId>(queue);
+  // A snapshot or a time slice is a portion of what owns it (SysML v2 §7.9.3), so it has the same features.
+  const self = model.get(id);
+  const whole = self?.ownerId != null && (self.attrs.isSnapshot === true || self.attrs.isTimeslice === true) ? model.get(self.ownerId) : undefined;
+  if (whole !== undefined && (isUsage(whole.eClass) || whole.eClass.endsWith('Definition'))) {
+    seen.add(whole.id);
+    out.push(whole);
+    queue.push(whole.id);
+  }
+  while (queue.length > 0) {
+    for (const r of model.relationshipsFrom(queue.shift()!)) {
+      if (r.eClass !== 'ReferenceSubsetting') continue;
+      for (const t of r.target ?? []) {
+        const el = model.get(t);
+        if (el === undefined || seen.has(t)) continue;
+        seen.add(t);
+        out.push(el);
+        queue.push(t);
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -371,6 +421,12 @@ function resolveViaImports(
       const nsId = (rel.target ?? [])[0];
       if (!nsId) continue;
       const recursive = rel.attrs.isRecursive === true;
+      // `import all P::*;` (KerML §7.2.5.4) takes the private members of P with the rest, and what P imports for itself.
+      if (rel.attrs.importAll === true && !visited.has(`A:${nsId}`)) {
+        visited.add(`A:${nsId}`);
+        const own = resolveOwned(model, nsId, name, false) ?? resolveViaImports(model, nsId, name, visited, false, undefined, allowNonPublicImports);
+        if (own) return own;
+      }
       const hit = resolveImportedFrom(model, nsId, name, recursive, visited, allowNonPublicImports);
       if (hit) return hit;
     } else if (rel.eClass === 'MembershipImport' || rel.eClass === 'Expose') {

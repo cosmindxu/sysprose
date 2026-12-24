@@ -148,11 +148,11 @@ const CODES = [
     hint: 'Only end features of a connection have a cross feature; move it onto the end, or remove it.',
   },
   {
-    code: 'mapper/extended-definition',
+    code: 'mapper/kept-as-written',
     source: 'mapper',
-    severity: 'error',
-    when: 'A definition is written with a user-defined keyword and no reserved one (`#situation def Failure;`, SysML 7.27.4, BNF ExtendedDefinition). That is a plain Definition, which this tool has no metaclass for. A usage written so (`#situation batteryLow;`, `#k :>> L = 3;`) is read as the keyword-less feature it would be without the tag.',
-    hint: 'The definition {found} is not modelled; it is preserved verbatim and re-emitted unchanged on save. Add the reserved keyword of its kind (`#situation occurrence def Failure;`, `#situation part def Failure;`).',
+    severity: 'info',
+    when: 'A statement is legal SysML v2, and no check of this tool uses it: what a view exposes (`expose vehicle::**;`, §7.26), a filter condition (`filter @Safety;` or in the brackets of an import, §7.5.4), an allocation with no ends or with more than two (§7.15), or the kind that a user-defined keyword gives a definition with no reserved word (`#situation def Failure;`, §7.27.4). It is written back unchanged on save. The message says what follows from leaving it out: a filter, say, hides no member here.',
+    hint: 'Nothing has to change. No verdict rests on {found}: read the results as if the statement were not there.',
   },
 
   {
@@ -259,9 +259,9 @@ const CODES = [
   {
     code: 'mapper/negated-assert-unread',
     source: 'mapper',
-    severity: 'error',
+    severity: 'warning',
     when: 'A clause is written `assert not …`, `require not …` or `assume not …`, the negation of a clause, and it has no body that is one expression for this tool to negate: it names a constraint without a body (`assert not constraint c;`), specialises one (`assert not constraint c :> K { … }`), is a requirement (`assert not requirement r { … }`), its body holds members and no expression (`assert not constraint c { attribute y = 2.0; }`), or its body holds a member other than a comment, a `doc` or an attribute with a `=` value or none (a nested constraint, requirement, part or calc, a `default` or `:=` value: `assert not constraint c { attribute y default = 2.0; load > y }`). A negated clause with a body that is one expression (`assert not constraint c { load > 10.0 }`), beside comment, `doc` or such attribute members (`assert not constraint c { attribute y = 2.0; load > y }`), is read as the plain clause over `not (load > 10.0)` (`not (load > y)`, the members as written) and files no finding. No check, engine or solver reads the negation of a clause of the shapes above: read as the plain clause it would say the opposite (the constraint checked as a fact, its body asserted as an axiom), and dropped from a proof it restricts it would let a refutation stand that the negation rules out. A negated satisfaction, `assert not satisfy R by s0;`, is refused whole the same way: read apart, its `satisfy` would be judged as a plain satisfaction of R by s0, so no satisfaction is mapped from it and no surface judges R for s0.',
-    hint: 'The negated clause {found} is not read: nothing checks it or asserts it, so the load stays degraded and the checks abstain until it is gone; it is kept as written and re-emitted unchanged on save. State the negation in the body instead, `assert constraint c { not (…) }`, which this tool reads; for a negated `satisfy R by s`, state what must fail as `assert not constraint { … }` over the values of s.',
+    hint: 'The negated clause {found} is not read: nothing checks it or asserts it, so the checks give no verdict over the model until it is gone; it is kept as written and re-emitted unchanged on save. State the negation in the body instead, `assert constraint c { not (…) }`, which this tool reads; for a negated `satisfy R by s`, state what must fail as `assert not constraint { … }` over the values of s.',
   },
 
   {
@@ -1779,6 +1779,18 @@ export function isKnownCode(code: string): boolean {
  */
 export function acceptTriggerKindFence(kind: 'at' | 'when'): string {
   return `The accepter \`accept ${kind} …\` is refused: ${TRIGGER_KIND_REASON}. The accept is not mapped.`;
+}
+
+/**
+ * Codes of a legal statement that is not read and that every verdict over the model would have to take into account: a
+ * negated assertion says what must not hold, so a run without it could call a model consistent that it contradicts. The load
+ * is no error of the author's, and no check gives a verdict over it all the same.
+ */
+const HOLDS_BACK: ReadonlySet<string> = new Set(['mapper/negated-assert-unread']);
+
+/** Does this finding of a load leave no verdict over the model: an error, or a statement that would change one and is not read? */
+export function holdsBackVerdicts(d: { severity: string; code?: string }): boolean {
+  return d.severity === 'error' || (d.code !== undefined && HOLDS_BACK.has(d.code));
 }
 
 /**

@@ -63,6 +63,7 @@ import { Model, type ElementId } from '@core/index';
 import { resolveTypeReferences } from '@library/resolve';
 import { validate } from '@validation/index';
 import { astToModel, resolveConnectorFeatureChains } from './langium/map-to-model';
+import { holdsBackVerdicts } from './langium/diagnostic-codes';
 import { tokenStarts } from './langium/module';
 import { serializeElement } from './serializer';
 
@@ -253,7 +254,7 @@ export function measureTextHealth(text: string, mergeLibrary: (model: Model) => 
     console.error('parse failed', err);
     return { parseErrors: 1, validationErrors: 0, rewritten: null };
   }
-  const parseErrors = parsed.diagnostics.filter((d) => d.severity === 'error').length;
+  const parseErrors = parsed.diagnostics.filter(holdsBackVerdicts).length;
   const model = parsed.model;
   const mine = new Set(model.all().map((el) => el.id)); // before the library goes in
   let validationErrors = 0;

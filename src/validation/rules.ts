@@ -64,7 +64,7 @@ import {
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
-import { referencedVariant } from '../semantics/bind';
+import { borrowedGenerals, inheritsNamed, namesPayload } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
@@ -259,6 +259,9 @@ const duplicateName: ValidationRule = {
       // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
       // `accept Go;` and `send Sig;` likewise carry their payload's type (§7.17.8).
       if (isStatementLabel(el)) continue;
+      // `assert c { … }`, `verify r;`: the word names a constraint or requirement written elsewhere, perhaps beside it (§7.20.2).
+      const role = el.attrs.requirementRole;
+      if ((role === 'assert' || role === 'assume' || role === 'require' || role === 'verify' || role === 'frame') && el.attrs.declares === undefined) continue;
       const name = el.declaredName;
       if (name === undefined || name.trim() === '') continue;
       const ownerKey = el.ownerId ?? '\0root';
@@ -372,6 +375,7 @@ function referenceResolves(
       ? resolveRedefinedFeature(model, ref, el.id, el.ownerId)
       : resolveFullName(model, ref, el.ownerId, { exclude: el.id });
   if (scoped) return true;
+  if (key === 'redefines' && inheritsNamed(model, el, ref)) return true;
   // Library fallbacks, but only for a NON-FEATURE library element.
   // `findLibraryType` matches an unqualified name against every library
   // element, so short names hit function parameters and unit symbols — `w` resolves to
@@ -435,6 +439,21 @@ function scopeMembersIncomplete(model: Model, el: ElementRecord): boolean {
     scope = scopeEl.ownerId;
   }
   return false;
+}
+
+/**
+ * The ends of a connector that are written, name something, and are bound to nothing: a feature every flow or action has from
+ * the library (`first call.start then ack.done;`), or the payload of an accept (`flow from trigger.cmd to run.cmd;`). The
+ * connector has them, as the standard counts; no check follows them.
+ */
+function textualEnds(model: Model, el: ElementRecord): number {
+  let n = 0;
+  for (const [key, slot] of [['sourceRef', el.source], ['targetRef', el.target]] as const) {
+    const ref = asString(el.attrs[key]);
+    if (ref === undefined || (slot ?? []).some((id) => model.has(id))) continue;
+    if (resolveFullName(model, ref, el.ownerId, { exclude: el.id, current: true }) !== undefined || namesPayload(model, el, ref)) n++;
+  }
+  return n;
 }
 
 /** (4) Unresolved type/specialization references (attrs.typeRef + node-level
@@ -569,6 +588,10 @@ const splitDeclaration: ValidationRule = {
         // `entry;` (and `do;`, `exit;`) is the spec's EMPTY state action (SysML v2 §7.18.2, BNF `StateActionUsage`:
         // `EmptyActionUsage ';'`), the source an initial-state `then` succession leaves from — written on purpose.
         attrs.stateSubaction !== undefined ||
+        // So are `subject;` and `objective;` (§7.21.2, the one inherited), `terminate;` (§7.17.10) and a `return` with no name.
+        attrs.requirementRole !== undefined ||
+        attrs.actionKind !== undefined ||
+        attrs.featureRole !== undefined ||
         attrs.type !== undefined ||
         attrs.typeRef !== undefined ||
         attrs.value !== undefined ||
@@ -661,7 +684,7 @@ const connectorEndpoints: ValidationRule = {
       if (el.attrs.isAbstract === true) continue;
       // `connection c : L { end part hub references h; end part dev references d; }` (§8.2.2.13): the ends are
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
-      const count = Math.max(endpointCount(el), relatedOwnedEnds(model, el.id));
+      const count = Math.max(endpointCount(el) + textualEnds(model, el), relatedOwnedEnds(model, el.id));
       if (count < 2) {
         // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
         // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
@@ -953,14 +976,17 @@ const specializationCycle: ValidationRule = {
       const self = next.indexOf(start.id);
       const back = next.findIndex((t) => t !== start.id && component.get(t) === mine);
       if (self < 0 && back < 0) continue;
-      out.push(
-        mk(
-          self >= 0 && (back < 0 || self < back)
-            ? `Element ${label(model, start)} specializes itself.`
-            : `Specialization cycle through ${label(model, start)}.`,
-          start.id,
-        ),
+      const found = mk(
+        self >= 0 && (back < 0 || self < back)
+          ? `Element ${label(model, start)} specializes itself.`
+          : `Specialization cycle through ${label(model, start)}.`,
+        start.id,
       );
+      // Features that subset one another in a ring are legal: each has the same values as the next (KerML §7.3.2.3). It is
+      // rarely meant, and says nothing that `part p1; part p2 :> p1;` does not.
+      const round = model.relationshipsFrom(start.id).filter((r) => (r.target ?? []).some((t) => component.get(t) === mine));
+      const legal = isUsage(start.eClass) && round.every((r) => r.eClass === 'Subsetting' && (r.target ?? []).every((t) => isUsage(model.get(t)?.eClass ?? '')));
+      out.push(legal ? { ...found, severity: 'warning', message: `${found.message} The features of such a ring have the same values (KerML §7.3.2.3): legal, and rarely meant.` } : found);
     }
     return out;
   },
@@ -1150,6 +1176,9 @@ const usageTypingKind: ValidationRule = {
     for (const el of model.all()) {
       const rule = USAGE_TYPING_ALLOWED[el.eClass];
       if (!rule || isLibraryElement(el) || el.attrs.implicit === true) continue;
+      // `actor a : Person;`, `stakeholder s : Engineer;` are part usages (§7.21.3, §7.25): held as clauses here, typed as parts.
+      const role = el.attrs.requirementRole;
+      if (role === 'actor' || role === 'stakeholder') continue;
       for (const r of model.relationshipsFrom(el.id)) {
         if (r.eClass !== 'FeatureTyping') continue;
         for (const t of r.target ?? []) {
@@ -1530,7 +1559,7 @@ const redefinitionNotInherited: ValidationRule = {
       if (ownerId === null || ownerId === target.ownerId) continue; // own sibling: rule 14b
       const owner = model.get(ownerId);
       if (owner === undefined || !(isUsage(owner.eClass) || owner.eClass.endsWith('Definition'))) continue;
-      if ([...generalizationsOf(model, ownerId), ...referencedVariant(model, ownerId)].some((g) => g.id === target.ownerId)) continue;
+      if ([...generalizationsOf(model, ownerId), ...borrowedGenerals(model, ownerId)].some((g) => g.id === target.ownerId)) continue;
       const ownerName = owner.declaredName ?? owner.declaredShortName ?? label(model, owner);
       const targetOwner = model.get(target.ownerId);
       out.push(

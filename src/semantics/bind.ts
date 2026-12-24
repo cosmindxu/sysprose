@@ -38,7 +38,7 @@
  * stopped resolving, and nothing they reach can shadow a spec-correct answer.
  */
 
-import { isStatementLabel } from '@core/index';
+import { findLibraryType, isStatementLabel } from '@core/index';
 import {
   isDefinition,
   isRelationship,
@@ -50,7 +50,7 @@ import {
 } from '@core/index';
 import { generalizationsWithImplicit } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
-import { isPublic, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
+import { isPublic, referencedFeatures, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
 export interface ResolveFullNameOptions {
@@ -95,6 +95,12 @@ function currentFeature(
   hit: ElementRecord | undefined,
   exclude: ElementId | undefined,
 ): ElementRecord | undefined {
+  // The copy a binding or a connector made of an inherited feature stands for that feature: what redefines it is asked of that.
+  if (hit?.attrs.implicit === true) {
+    const from = redefinedBy(model, hit)[0];
+    const own = from === undefined ? undefined : currentFeature(model, contextId, from, exclude);
+    if (own !== undefined && own.id !== from!.id && own.attrs.implicit !== true) return own;
+  }
   if (hit === undefined || !isUsage(hit.eClass) || redefinerIds(model, hit.id).length === 0) return hit;
   const owners = new Set<ElementId>([contextId, ...redefinitionGenerals(model, contextId).map((g) => g.id)]);
   // The context's OWN member of the name is the one the name finds; only an inherited one gives way.
@@ -234,7 +240,8 @@ export function resolveFullName(
 
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {
-    const local = resolveName(model, scope, head, allowNonPublicImports);
+    // `call.start`, of `flow call from a.o to b.i;` beside it: a flow with its ends is a relationship here, and has a flow's features.
+    const local = resolveName(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
     const hit = fromAnchor(opts.current === true && scope !== null ? currentFeature(model, scope, local, exclude) : local);
     if (hit) return hit;
   }
@@ -622,7 +629,74 @@ function resolveWithoutCopies(model: Model, general: ElementId, head: string): E
 
 /** The types whose features `:>>` is read against in `owningType`: its explicit generals, then the full closure. */
 function redefinitionGenerals(model: Model, owningType: ElementId): ElementRecord[] {
-  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType), ...referencedVariant(model, owningType)];
+  return [...annotationDefinition(model, owningType), ...model.typesOf(owningType), ...generalizationsWithImplicit(model, owningType), ...borrowedGenerals(model, owningType)];
+}
+
+/**
+ * The generals an element has for the names in its body that no typing or subsetting of it states: what it refers to
+ * (`perform a.b { in :>> x; }`, `requirement references r { … }`, a variant), what a requirement clause names (`require r {
+ * :>> actual = m; }`), the objective an objective stands for in a more general case, and the feature a user-defined keyword
+ * gives (`#cause c { :>> probability = 0.1; }`, SysML v2 §7.27.4). Names only: no value is read through them.
+ */
+export function borrowedGenerals(model: Model, id: ElementId): ElementRecord[] {
+  const el = model.get(id);
+  if (el === undefined) return [];
+  const direct: ElementRecord[] = [...referencedFeatures(model, id)];
+  const role = el.attrs.requirementRole;
+  if (typeof role === 'string' && el.attrs.declares === undefined && el.declaredName !== undefined && role !== 'subject' && role !== 'actor' && role !== 'objective') {
+    const named = resolveFullName(model, el.declaredName, el.ownerId, { exclude: id });
+    if (named) direct.push(named);
+  }
+  // `include 'add fuel' { … }`, `render asTable { … }`: the word after the keyword names what is included or rendered.
+  if ((el.eClass === 'IncludeUseCaseUsage' || el.eClass === 'RenderingUsage') && el.declaredName !== undefined) {
+    const named = resolveFullName(model, el.declaredName, el.ownerId, { exclude: id }) ?? (model.hasLibrary ? findLibraryType(model, el.declaredName) : undefined);
+    if (named) direct.push(named);
+  }
+  if ((role === 'objective' || role === 'subject') && el.ownerId !== null) {
+    for (const g of generalizationsWithImplicit(model, el.ownerId)) direct.push(...model.children(g.id).filter((c) => c.attrs.requirementRole === role));
+  }
+  direct.push(...keywordFeatures(model, id));
+  const out = new Map<ElementId, ElementRecord>();
+  for (const g of direct) for (const x of [g, ...generalizationsWithImplicit(model, g.id)]) if (x.id !== id && !out.has(x.id)) out.set(x.id, x);
+  return [...out.values()];
+}
+
+/** Does a general of `el`'s owner have a feature that is `ref` by what it redefines (`attribute :>> length [1];`, with no name of its own)? */
+export function inheritsNamed(model: Model, el: ElementRecord, ref: string): boolean {
+  if (el.ownerId === null || /[.:]/.test(ref)) return false;
+  const redefines = (c: ElementRecord): boolean => (Array.isArray(c.attrs.redefines) ? c.attrs.redefines.includes(ref) : c.attrs.redefines === ref);
+  const generals = [...generalizationsWithImplicit(model, el.ownerId), ...borrowedGenerals(model, el.ownerId)];
+  return generals.some((g) => model.children(g.id).some((c) => c.id !== el.id && c.declaredName === undefined && (effectiveNameOf(model, c) === ref || redefines(c))));
+}
+
+/** Does `ref` name what an accept action receives: `trigger.cmd`, for `action trigger accept cmd : Cmd;`? */
+export function namesPayload(model: Model, el: ElementRecord, ref: string): boolean {
+  const segs = refSegments(ref);
+  if (segs.length < 2) return false;
+  const act = resolveFullName(model, segs.slice(0, -1).join('.'), el.ownerId, { exclude: el.id });
+  return act?.eClass === 'AcceptActionUsage' && (act.attrs.payload === segs.at(-1) || act.attrs.payloadName === segs.at(-1));
+}
+
+/** The features the user-defined keywords of `id` make it a kind of (`#cause`, `#systemdd`; SysML v2 §7.27.4). */
+export function keywordFeatures(model: Model, id: ElementId): ElementRecord[] {
+  const el = model.get(id);
+  const words = el?.attrs.metadata;
+  if (el === undefined || !Array.isArray(words)) return [];
+  return words.map((w) => keywordBase(model, String(w), el.ownerId)).filter((b): b is ElementRecord => b !== undefined && b.id !== id);
+}
+
+/** The feature `#word` makes an element a kind of: the `baseType` of its metadata definition, `:>> baseType = causes meta SysML::Usage;`. */
+function keywordBase(model: Model, word: string, scope: ElementId | null): ElementRecord | undefined {
+  const def = resolveFullName(model, word, scope, { accept: (e) => e.eClass === 'MetadataDefinition' });
+  if (def === undefined) return undefined;
+  for (const d of [def, ...generalizationsWithImplicit(model, def.id)]) {
+    for (const c of model.children(d.id)) {
+      const names = [c.declaredName, ...model.relationshipsFrom(c.id).filter((r) => r.eClass === 'Redefinition').flatMap((r) => (r.target ?? []).map((t) => model.get(t)?.declaredName)), ...(Array.isArray(c.attrs.redefines) ? c.attrs.redefines : [c.attrs.redefines])];
+      const m = typeof c.attrs.value === 'string' && names.includes('baseType') ? /^\s*(.+?)\s+(?:meta|as)\s/.exec(c.attrs.value) : null;
+      if (m) return resolveFullName(model, m[1]!, d.id, { exclude: c.id });
+    }
+  }
+  return undefined;
 }
 
 /**

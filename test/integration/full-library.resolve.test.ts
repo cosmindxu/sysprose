@@ -117,11 +117,10 @@ describe('full library — findLibraryType resolves the well-known names', () =>
     ]);
     // And the inherited library member the tower carries still resolves: with
     // the library shadowed away, `:>> timeSlices` had nothing to redefine and
-    // the run raised a validation ERROR. (The `ref/unresolved-specialization`
-    // warning on the same line is unrelated — the reference reporter does not
-    // follow inherited members, and it is raised with or without the shadow.)
+    // the run raised a validation ERROR. The parse's own warning, raised before the
+    // library was there, is taken back now that the name is found.
     expect(report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-    expect(report.diagnostics.map((d) => d.code)).toEqual(['ref/unresolved-specialization']);
+    expect(report.diagnostics.map((d) => d.code)).toEqual([]);
   }, 60_000);
 });
 

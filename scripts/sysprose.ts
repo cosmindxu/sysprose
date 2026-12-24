@@ -185,6 +185,7 @@ import {
   type WriteVerdictReport,
   generalizationsOf,
 } from '../src/semantics/index';
+import { holdsBackVerdicts } from '../src/text/langium/diagnostic-codes';
 import { requirementForms } from '../src/semantics/contracts';
 import { isAsserted } from '../src/semantics/defining-equation';
 import {
@@ -4143,7 +4144,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     process.stderr.write(`sysprose ${cmd.name}: nothing loaded from ${name} — no report\n`);
     return 2;
   }
-  const degraded = !report.ok;
+  const degraded = !report.ok || report.diagnostics.some(holdsBackVerdicts);
   if (!degraded && model.all().filter((el) => isUserElement(model, el)).length === 0) {
     // "0 elements, everything is fine" is the answer a mistyped path deserves
     // least: it is indistinguishable from a real report on a real model.

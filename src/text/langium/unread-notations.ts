@@ -11,24 +11,12 @@ export interface UnreadNotation {
   readonly why: string;
 }
 
-const NAME = String.raw`(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)`;
-const PATH = `${NAME}(?:\\s*(?:\\.|::)\\s*${NAME})*`;
-
-const NOTATIONS: readonly { pattern: RegExp; why: string }[] = [
-  {
-    pattern: new RegExp(`=\\s*all\\s+${PATH}`, 'g'),
-    why: 'every instance of a type as a value (a KerML extent expression). No check reads one',
-  },
-];
 
 /**
  * Notations named only where the parser has stopped inside one: each pattern is wider than the notation it names, and a
  * text that was read is never refused for matching it.
  */
 const WHERE_STOPPED: readonly { pattern: RegExp; why: string }[] = [
-  { pattern: /\bindividual\s+def\b[^;{}]*[;{]?/g, why: 'an individual definition with `def` alone (SysML v2 §7.9.4). Name the kind: `individual part def x;`' },
-  { pattern: /\bexpose\b[^;{}]*;?/g, why: 'what a view exposes (§7.26). No check reads a view, so no verdict depends on it' },
-  { pattern: /\bfilter\b[^;{}]*;?/g, why: 'a filter condition on the members of a package or a view (§8.2.2.5). No check applies one' },
   { pattern: /\bimport\b[^;{}]*(?:\{[^{}]*\}\s*\w*|[;{])?/g, why: 'an import with a filter condition or a body in this form (§8.2.2.5). Import the names without it' },
   { pattern: /\bif\b[^;{}]*\bthen\b[^;{}]*;?/g, why: 'a conditional succession (§7.17.5) in this form. Write `transition first d if c then a;`' },
   { pattern: /\belse\b[^;{}]*[;{]?/g, why: 'the `else` of a decision or of an `if` action (§7.17.5). Write its condition out on a succession of its own' },
@@ -41,9 +29,7 @@ const WHERE_STOPPED: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /\bevent\b[^;{}]*;?/g, why: 'an event occurrence given by a path or a redefinition (§7.9.5). No check reads the order of events' },
   { pattern: /\bmessage\b[^;{}]*;?/g, why: 'a message whose payload has a value (§7.16). Write the payload without it' },
   { pattern: /\ballocat(?:e|ion)\b[^;{}]*[;{]?/g, why: 'an allocation with named ends or a list of ends (§7.15). Write `allocate a to b;`' },
-  { pattern: /\bnot\s+satisfy\b[^;{}]*[;{]?/g, why: 'a negated satisfaction (§7.21.4). No check decides that a requirement is not satisfied by design' },
   { pattern: /\bsuccession\b[^;{}]*[;{]?/g, why: 'a succession in this form (§7.13.5). Write `first a then b;`, or `succession s : T first a then b;`' },
-  { pattern: /\blocale\b\s*/g, why: 'a language tag on a comment without the word `comment` (§8.2.2.4.2). Write `comment locale "…" /* … */`' },
   { pattern: /[;{}]\s*=\s*[^;{}]*;/g, why: 'an enumerated value with no name (§7.8.2). Name it: `enum small = 60.0;`' },
 ];
 
@@ -70,15 +56,4 @@ function code(text: string): string {
   return text.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\/\/\*[\s\S]*?\*\/|\/\*[\s\S]*?\*\/|\/\/[^\n\r]*/g, (m) =>
     m.startsWith("'") ? m : m.replace(/[^\n\r]/g, ' '),
   );
-}
-
-/** Every such notation in `text`, in order. */
-export function unreadNotations(text: string): UnreadNotation[] {
-  if (!/\ball\b/.test(text)) return [];
-  const src = code(text);
-  const out: UnreadNotation[] = [];
-  for (const { pattern, why } of NOTATIONS) {
-    for (const m of src.matchAll(pattern)) out.push({ offset: m.index, length: m[0].length, found: m[0].replace(/\s+/g, ' '), why });
-  }
-  return out.sort((a, b) => a.offset - b.offset);
 }

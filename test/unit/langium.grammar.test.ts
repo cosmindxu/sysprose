@@ -770,9 +770,13 @@ describe('Langium SysML grammar — the §7.18 state examples, verbatim (SysML v
     expect(model.qualifiedName(succ.target![0])).toBe('P::OperationalStates::off');
   });
 
-  it('keeps a `then` that does not follow the entry action an ordinary chained succession, or a dangling one', () => {
-    const { diagnostics } = parseModel(`package P { state def M { entry; state a; then a; } }`);
-    expect(diagnostics.map((d) => d.code)).toEqual(['parse/dangling-then']);
+  it('a `then` after a state is a transition out of it, with no trigger (§7.18.3); one with no state before it is dangling', () => {
+    const { diagnostics, model } = parseModel(`package P { state def M { entry; then a; state a; then b; state b; } }`);
+    expect(diagnostics).toEqual([]);
+    const [t] = model.all().filter((e) => e.eClass === 'TransitionUsage');
+    expect([t.source, t.target].map((x) => model.get(x![0])?.declaredName)).toEqual(['a', 'b']);
+    expect([t.attrs.trigger, t.attrs.guard]).toEqual([undefined, undefined]);
+    expect(parseModel(`package P { state def M { entry; attribute n; then a; state a; } }`).diagnostics.map((d) => d.code)).toEqual(['parse/dangling-then']);
   });
 });
 
