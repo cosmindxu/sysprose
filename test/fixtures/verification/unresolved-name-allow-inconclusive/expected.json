@@ -28,7 +28,7 @@
       "forgiven": false,
       "tautology": false,
       "witnessSymbols": [],
-      "detail": "not evaluable at the model's values — the relation itself cannot be read (unresolved-name): `chassis.masss` names nothing this tool can resolve in the scope of the relation, so there is no variable to encode. This is a defect in the relation, not a construct outside the fragment, so `--allow-inconclusive` does not forgive it",
+      "detail": "not evaluable at the model's values — the relation itself cannot be read (unresolved-name): `chassis.masss` names nothing this tool can resolve in the scope of the relation, so there is no variable to encode. Either the name is not declared where the relation is written, or this tool does not read it: nothing was decided, so `--allow-inconclusive` does not forgive it",
       "premises": []
     }
   ]

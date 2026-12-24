@@ -10290,7 +10290,9 @@ describe('a per-instance reading that throws is reported, never thrown (A.2.9)',
     // Its head does not say it reads a value: a parameter may state none.
     expect(refusalHead('unread-definition', shadowed)).toBe('the body of the relation is over a name its own element declares, which this tool does not read');
     expect(refusalHead('unread-definition', 'T2::P::c is not read in T2::q3::p: why')).toBe('the relation reads a value this tool does not read');
-    expect(refusalTail('unresolved-name', 'x')).toContain('This is a defect in the relation');
+    expect(refusalTail('dimension-clash', 'x')).toContain('This is a defect in the relation');
+    // A name not found, or an expression not read, may be the tool's lack as well as the model's.
+    for (const r of ['unresolved-name', 'unparseable'] as const) expect(refusalTail(r, 'x')).toMatch(/^Either .*, or this tool does not read it/);
   });
 
   // The instance index's own calls (the seam, A.2.9): armed before the model loads, since the load's validation

@@ -228,6 +228,12 @@ export function refusalTail(reason: RefusalReason, detail = ''): string {
   if (reason === 'unread-binding' && /is a reference subsetting \(`::>`\) of /.test(detail)) {
     return 'This is a limit of this tool, not a defect in the relation: a `::>` is not read as a feature of what it subsets, so `--allow-inconclusive` does not forgive it';
   }
+  // A name that is not found may be the model's slip or a way of reaching it this tool does not follow, and an expression it
+  // cannot parse may be a good one: neither is called a defect of the model.
+  if (reason === 'unresolved-name' || reason === 'unparseable') {
+    return `${reason === 'unparseable' ? 'Either the expression is not well formed' : 'Either the name is not declared where the relation is written'}, or this tool does not read it: ` +
+      'nothing was decided, so `--allow-inconclusive` does not forgive it';
+  }
   return reason === 'unread-binding'
     ? 'This is a limit of this tool, not a defect in the relation: the model gives it a value, so ' +
         '`--allow-inconclusive` does not forgive it'

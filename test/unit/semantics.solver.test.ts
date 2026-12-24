@@ -1849,18 +1849,18 @@ describe('solve — the order of the text decides no design equation', () => {
   });
 
   it('does not read the symbol of a unit, or a string, in an asserted body that does not parse as a feature', async () => {
-    // `M ** 2.0 == 4.0 [m]` constrains M, and the `m` is a metre: read as the feature `m` it held p's m as one the assert constrains,
+    // `M ?? 2.0 == 4.0 [m]` constrains M, and the `m` is a metre: read as the feature `m` it held p's m as one the assert constrains,
     // and `t1 { p.m == 3.0 }` was not solved for. A name written outside the brackets is still read.
     const P = (e: string) => `package US { part def P { attribute L : ScalarValues::Real; attribute m : ScalarValues::Real; attribute M : ScalarValues::Real;
       assert constraint e { ${e} } } part p : P; constraint t1 { p.m == 3.0 } constraint t2 { p.M == 1.0 } }`;
-    for (const e of ['M ** 2.0 == 4.0 [m]', 'M == max(L, 4.0 [m])', 'M ** 2.0 == 4.0 and "m" != "n"', 'M ** 2.0 == 4.0 [m] + 2.0 [m]']) {
+    for (const e of ['M ?? 2.0 == 4.0 [m]', 'M == max(L, 4.0 [m])', 'M ?? 2.0 == 4.0 and "m" != "n"', 'M ?? 2.0 == 4.0 [m] + 2.0 [m]']) {
       const r = await rows(P(e));
       expect([r.get('t1')!.result, r.get('t1')!.imposed], e).toEqual(['satisfied', true]);
       expect([r.get('t2')!.result, r.get('t2')!.imposed], e).toEqual(['unknown', undefined]);
       expect(r.get('t2')!.reason, e).toContain('an assert constrains it in a form the numeric solve does not read');
     }
     // A single quote opens a NAME, not a string: `'m'` is the feature m, which the assert then constrains.
-    for (const e of ['m ** 2.0 == 4.0 [m]', 'M ** 2.0 == m', "M ** 2.0 == 4.0 and 'm' != 'n'"]) {
+    for (const e of ['m ?? 2.0 == 4.0 [m]', 'M ?? 2.0 == m', "M ?? 2.0 == 4.0 and 'm' != 'n'"]) {
       const r = await rows(P(e));
       expect([r.get('t1')!.result, r.get('t1')!.imposed], e).toEqual(['unknown', undefined]);
     }
@@ -1868,7 +1868,7 @@ describe('solve — the order of the text decides no design equation', () => {
 
   it('holds the names an asserted relation that does not parse writes, as one it reads no equation from', async () => {
     // `e` is a parse error, and still constrains M and L (M = max(L, 20.0) >= 20): `t1 { p.M == 3.0 }` was imposed by the solve.
-    for (const e of ['M == max(L, 20.0)', 'M == L ** 2.0']) {
+    for (const e of ['M == max(L, 20.0)', 'M == L ?? 2.0']) {
       const r = await rows(`package UP {
         part def P { attribute M : ScalarValues::Real; attribute L : ScalarValues::Real;
           assert constraint e { ${e} } assert constraint g { L >= 5.0 and L <= 100.0 } }
