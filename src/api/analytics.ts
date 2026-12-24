@@ -9,7 +9,7 @@
  * inventory, and connectivity checks.
  */
 
-import {
+import { isUsage,
   REQUIREMENT_KINDS,
   type ElementId,
   type ElementRecord,
@@ -56,7 +56,7 @@ import { resolveDeclaredTypeName } from '@library/resolve';
 import { portFacets } from '@validation/rules-connection';
 import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@semantics/units';
 import { evaluateFeatureValue } from '@semantics/evaluate-model';
-import { propagateValues } from '@semantics/connectors';
+import { propagatedValue, propagateValues } from '@semantics/connectors';
 import { pathValuesNested } from '@semantics/path-values';
 import { afterDuration, dwellTicks } from '@semantics/mc/config';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
@@ -2310,6 +2310,9 @@ export interface UnitReport {
   inconsistent: number;
 }
 
+/** The kinds of feature an equation, a binding or an item flow gives a number. */
+const GIVEN_VALUES: ReadonlySet<string> = new Set(['AttributeUsage', 'ReferenceUsage', 'CalculationUsage']);
+
 /**
  * The value of a feature with its dimension and unit, literal or worked out: the number every surface gives
  * ({@link evaluateFeatureValue}, else what a binding or an item flow carries to it, {@link propagateValues}), in the
@@ -2317,8 +2320,12 @@ export interface UnitReport {
  * `undefined` where the feature has no numeric value, or states one that is not read.
  */
 export function featureQuantity(model: Model, featureId: ElementId, memo: DerivationMemo = new Map()): Quantity | undefined {
+  const el = model.get(featureId);
+  // Only a feature that writes a value, or of a kind that may be given one, has a number to look for: a part has none, and
+  // the look costs a walk of the model's equations after an edit.
+  if (!el || !isUsage(el.eClass) || (el.attrs.value === undefined && el.attrs.expression === undefined && !GIVEN_VALUES.has(el.eClass))) return undefined;
   const own = evaluateFeatureValue(model, featureId);
-  return quantityOfValue(model, featureId, 'value' in own ? own.value : propagateValues(model).get(featureId), memo);
+  return quantityOfValue(model, featureId, 'value' in own ? own.value : propagatedValue(model, featureId), memo);
 }
 
 /** {@link featureQuantity} of a feature whose value `propagateValues` gave. */

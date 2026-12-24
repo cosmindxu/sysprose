@@ -335,14 +335,45 @@ export function propagateValues(model: Model, opts: { flows?: boolean } = {}): M
 /** {@link propagateValues}' tables of a revision, with item flows and without. */
 const TABLES = new WeakMap<Model, { rev: number; byFlow: Map<boolean, Map<ElementId, unknown>> }>();
 
-function valueTable(model: Model, flowing: boolean): Map<ElementId, unknown> {
+/**
+ * What {@link propagateValues} has for one feature, without the values of the rest of the model: a panel asks for it after
+ * every edit. A value is carried along bindings and flows only, so the features those join to it are all it can rest on.
+ */
+export function propagatedValue(model: Model, id: ElementId, opts: { flows?: boolean } = {}): unknown {
+  const flowing = opts.flows !== false;
+  const hit = TABLES.get(model);
+  const table = hit !== undefined && hit.rev === model.rev ? hit.byFlow.get(flowing) : undefined;
+  return table !== undefined ? table.get(id) : valueTable(model, flowing, id).get(id);
+}
+
+/** The features bindings, and item flows where `flows` has them, join to `id`; itself among them. */
+function joinedTo(id: ElementId, classes: readonly ElementId[][], flows: ReturnType<typeof itemFlowsOf>): Set<ElementId> {
+  const links = [...classes, ...flows.flatMap((f) => (f.source === undefined || f.target === undefined ? [] : [[f.source, f.target]]))];
+  const joined = new Set([id]);
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const link of links) {
+      if (!link.some((x) => joined.has(x)) || link.every((x) => joined.has(x))) continue;
+      for (const x of link) joined.add(x);
+      grown = true;
+    }
+  }
+  return joined;
+}
+
+function valueTable(model: Model, flowing: boolean, only?: ElementId): Map<ElementId, unknown> {
   const read = pathValuesNested(model);
+  const allClasses = bindingEquivalenceClasses(read);
+  const allFlows = flowing ? itemFlowsOf(read) : [];
+  const joined = only === undefined ? undefined : joinedTo(only, allClasses, allFlows);
   const known = evaluateFeatureValues(
     read,
-    read.all().filter((e) => e.attrs.isLibrary !== true && isUsage(e.eClass) && model.has(e.id)).map((e) => e.id),
+    (joined === undefined ? read.all() : [...joined].flatMap((id) => read.get(id) ?? []))
+      .filter((e) => e.attrs.isLibrary !== true && isUsage(e.eClass) && model.has(e.id))
+      .map((e) => e.id),
   );
-  const classes = bindingEquivalenceClasses(read);
-  const flows = flowing ? itemFlowsOf(read) : [];
+  const classes = joined === undefined ? allClasses : allClasses.filter((c) => joined.has(c[0]!));
+  const flows = joined === undefined ? allFlows : allFlows.filter((f) => f.source !== undefined && joined.has(f.source));
   const memo: DerivationMemo = new Map();
   for (let changed = true; changed; ) {
     changed = carryBindings(read, known, classes, memo);

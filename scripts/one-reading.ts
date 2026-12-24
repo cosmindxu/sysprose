@@ -24,7 +24,7 @@ import { solve, evaluateMoEs, checkConstraintsNumeric } from '../src/semantics/s
 import { boundApart, evaluateQuantity, quantityRefsIn, declaredFacetsOf } from '../src/semantics/units-eval';
 import { defaultGivesWay, readsContradictedDefinition } from '../src/semantics/defining-equation';
 import { unitReport } from '../src/api/analytics';
-import { propagateValues } from '../src/semantics/connectors';
+import { propagatedValue, propagateValues } from '../src/semantics/connectors';
 import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '../src/semantics/inheritance';
 import { combinedScope, regionScope, seedStore, evalStr, machineRegion } from '../src/semantics/mc/config';
 import { fmiVariablesOf } from '../src/interop/fmi/model-description';
@@ -53,7 +53,7 @@ const deps = (f: string, seen = new Set<string>([f])): Set<string> => {
 const P = Number(process.env.PART ?? 0), OF = Number(process.env.OF ?? 1);
 interface Difference { f: string; n: string; q: string; got: string; ref: string; w: string; skip?: boolean }
 const out: Difference[] = [];
-const faults: { f: string; n: string; e?: string; slow?: number; gb?: string }[] = [];
+const faults: { f: string; n: string; e?: string; slow?: number }[] = [];
 let oneSided = 0, found = 0;
 const time = new Map<string, number>();
 const count = { models: 0, features: 0, valued: 0, compared: new Map<string, number>(), missing: new Map<string, number>(), constraints: 0, verdicts: 0, decided: 0, behaviours: 0, names: 0, blocks: 0, variants: 0, variantRows: 0, variantFiles: new Set<string>() };
@@ -71,8 +71,7 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
   const values: Row[] = [];
   const done = (n: string, t: number) => {
     const d = performance.now() - t; bump(time, n, d);
-    const gb = process.memoryUsage().rss / 2 ** 30;
-    if (d > 60000 || gb > 2) faults.push({ f: short(f), n, slow: Math.round(d), gb: gb.toFixed(1) });
+    if (d > 60000) faults.push({ f: short(f), n, slow: Math.round(d) });
   };
   const T = <X,>(n: string, g: () => X, none: X): X => {
     const t = performance.now();
@@ -91,6 +90,8 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
   const readers: [string, () => Iterable<readonly [string, unknown]>][] = [
     ['reference', () => feats.map((e) => [e.id, ref(e.id)] as const).filter(([, v]) => v !== undefined)],
     ['feature-as-written', () => feats.flatMap((e) => { const r = evaluateFeatureValue(m, e.id); return 'value' in r ? [[e.id, r.value] as const] : []; })],
+    // Asked before any table of this model is made, or it would answer from that.
+    ['propagatedValue', () => feats.map((e) => [e.id, propagatedValue(m, e.id)] as const).filter(([, v]) => v !== undefined)],
     ['evaluateModel', () => evaluateModel(m).values],
     ['executeModel', () => executeModel(m).values],
     ['propagateValues', () => propagateValues(m)],
@@ -285,7 +286,7 @@ console.log(`values compared: ${[...count.compared].filter(([n]) => n !== 'refer
 console.log(`nested against path: ${count.variants} pairs of ${count.variantFiles.size} models, ${count.variantRows} answers`);
 console.log(`one engine decides and another cannot: ${oneSided}; values the solver finds for open features: ${found}`);
 for (const d of wrong) console.log(`DIFFERS ${d.f} | ${d.q} | ${d.n} ${d.got} | ${d.ref} | ${d.w}`);
-for (const f of faults) console.log(`FAULT ${f.f} | ${f.n} | ${f.e ?? `${f.slow} ms, ${f.gb} GB`}`);
+for (const f of faults) console.log(`FAULT ${f.f} | ${f.n} | ${f.e ?? `${f.slow} ms`}`);
 console.log(`${wrong.length} differences, ${faults.length} faults`);
 // How long a model takes is said, not failed: it is the machine's too.
 process.exit(wrong.length > 0 || faults.some((f) => f.e !== undefined) ? 1 : 0);
