@@ -3874,7 +3874,8 @@ class Mapper {
       const terminated = node.$cstNode !== undefined && /[;{]/.test(node.$cstNode.text);
       this.create('ConstraintUsage', {
         ownerId: ownerId ?? undefined,
-        declaredName: terminated ? name : undefined,
+        // `assert not lim { … }` refers to a `lim`, and only `assert not constraint lim { … }` declares one (§8.2.2.20).
+        declaredName: terminated && node.declares !== undefined ? name : undefined,
         attrs: {
           requirementRole: node.kind,
           negated: true,
