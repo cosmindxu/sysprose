@@ -35,6 +35,12 @@ const FORMS: readonly [name: string, body: string, written: string][] = [
   ['a succession typed and not named (§7.13.5)', 'occurrence def Soon; part v { event occurrence a; event occurrence b; succession : Soon first a then b; }', 'succession : Soon first a then b;'],
   ['a payload with a value (§7.16.3)', 'item def C; part a { out item o : C; } part b { in item i : C; } message m of c : C = a.o from a to b;', 'of c : C = a.o from a to b;'],
   ['an import of everything (KerML §7.2.5.4)', 'package Q { private part def H; } package R { private import all Q::*; part h : H; }', 'private import all Q::*;'],
+  ['an end with its multiplicity before `ref` (§8.2.2.7)', 'occurrence def Ev; connection def Leads { end [*] ref cause : Ev; end [1] ref effect : Ev; }', 'end [*] ref cause : Ev;'],
+  ['a flow that redefines another', 'part a { out item o; } part b { in item i; } part def V { flow f from a.o to b.i; } part v : V { flow :>> f from a.o to b.i; }', 'flow :>> f from'],
+  ['a payload with a count (§7.16.3)', 'item def C; part a { event occurrence s; } part b { event occurrence t; } part v { message m of C[1] from a.s to b.t; message k of C[2]; }', 'of C[2];'],
+  ['a succession with a visibility', 'action M { action a; action b; private succession s first a then b; }', 'private succession s first a then b;'],
+  ['a dependency with a keyword (§7.27.4)', 'metadata def refinement; part a; part b; #refinement dependency a to b;', '#refinement dependency a to b;'],
+  ['a satisfaction with a body (§7.21.4)', 'requirement def R { attribute lim; } requirement r : R; part car; satisfy r by car { attribute :>> lim = 3; }', 'satisfy r by car {'],
   ['a transition with a note in its body', 'item def E; state def S { state a; state b; transition t first a accept E then b { /* why */ } }', '/* why */'],
 ];
 
@@ -42,6 +48,8 @@ describe('notation of the standard, read and written back', () => {
   it.each(FORMS)('%s', async (_name, body, written) => {
     const { m, d, saved } = await load(body);
     expect(d.filter((x) => x.severity === 'error').map((x) => x.message)).toEqual([]);
+    // The save is compared with what was read, so what was not read has to be none.
+    expect(d.filter((x) => x.code === 'mapper/parsed-detail-unread').map((x) => x.message)).toEqual([]);
     expect(saved().replace(/\s+/g, ' ')).toContain(written);
     expect(await saveRoundTripLosses(m)).toEqual([]);
   });
@@ -130,5 +138,28 @@ describe('names a general has are found through every way of being one', () => {
     const cycle = async (body: string) => [...new Set((await load(body)).d.filter((x) => x.code === 'validation/specialization-cycle').map((x) => x.severity))];
     expect(await cycle('part p1 :> p2; part p2 :> p1;')).toEqual(['warning']);
     expect(await cycle('part def A :> B; part def B :> A;')).toEqual(['error']);
+  });
+});
+
+describe('what the standard allows is no warning, and what is wrong still is one', () => {
+  const warned = async (body: string) => (await load(body)).d.filter((x) => x.severity !== 'info' && x.code !== 'validation/requirement-subject').map((x) => x.code);
+  it.each([
+    ['a type redefines a usage of its package', 'part wheel; part def Car { part :>> wheel; }', ''],
+    ['a parameter with no name', 'action def A { in item; }', ''],
+    ['a frame in a bracket', 'attribute frame; attribute def At { attribute p; } attribute at : At { :>> p = (0, 1, 2) [frame]; }', ''],
+    ['a vector whose numbers repeat', 'attribute frame; attribute p = (0, 0, 0) [frame];', ''],
+    ['a guard over what the transition accepts', 'attribute def Msg { attribute n : ScalarValues::Integer; } state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if msg.n == 1 then b; }', ''],
+    ['an actor typed by a part', 'part def Person; use case u { actor driver : Person; }', ''],
+    ['an actor of a use case under its name again', 'action def A { return x; } action a : A { return x; }', ''],
+    // The same rules, over what they are for.
+    ['a type redefines a feature of another type', 'part def Van { part wheel; } part def Car { part :>> Van::wheel; }', 'validation/redefinition-not-inherited'],
+    ['a unit nobody declares', 'attribute m = 3 [nosuchunit];', 'validation/unknown-unit'],
+    ['a list whose numbers repeat', 'attribute p [3] = (0, 0, 1);', 'validation/unique-value-repeated'],
+    ['a guard over nothing', 'item def Msg; state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if other.n == 1 then b; }', 'validation/guard-not-boolean'],
+    ['a constraint typed by a part', 'part def Person; constraint c : Person;', 'validation/usage-typing-kind'],
+  ])('%s', async (_name, body, code) => {
+    const got = await warned(body);
+    if (code === '') expect(got).toEqual([]);
+    else expect(got).toContain(code);
   });
 });

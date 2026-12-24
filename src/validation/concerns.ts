@@ -69,6 +69,8 @@ export function concernOf(d: Pick<Diagnostic, 'ruleId' | 'severity'> & { code?: 
   if (d.severity === 'info' && (rule === 'constraint-violation' || rule === 'connector-endpoints' || rule === 'connection-compatibility')) return 'tool';
   // `[n]`, `[1..n]`: legal, and read by nothing; a malformed one is an error.
   if (rule === 'malformed-multiplicity' && d.severity !== 'error') return 'tool';
+  // `[Da]`, `[frame]`: written right, and no conversion is held here.
+  if (rule === 'unknown-unit' && d.severity === 'info') return 'tool';
   return RULE_CONCERN[rule] ?? 'language';
 }
 

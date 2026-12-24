@@ -230,7 +230,7 @@ def shape():
         kw=random.choice(['flow','message']); t.append(f'{kw} f{k};'); want.add(f'connector-endpoints info G::f{k}')
     for k in range(4):
         m=random.choice(['2','0..1','1..*','*','n','1..n','n..4','1.5','*..2']); t.append(f'part q{k} : B [{m}];')
-        if 'n' in m: want.add(f'malformed-multiplicity warning G::q{k}')
+        if 'n' in m: want.add(f'malformed-multiplicity info G::q{k}')
         elif m in ('1.5','*..2'): want.add(f'malformed-multiplicity error G::q{k}')
     t.append('attribute n : ScalarValues::Integer = 2; attribute w : ScalarValues::Real = 5.0;')
     for k in range(4):

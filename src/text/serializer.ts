@@ -655,7 +655,8 @@ function header(model: Model, el: ElementRecord): string {
   if (typeof el.attrs.ofPayload === 'string') {
     parts.push('of');
     if (typeof el.attrs.payloadName === 'string') parts.push(quoteName(el.attrs.payloadName), ':');
-    parts.push(el.attrs.ofPayload);
+    parts.push(typeof el.attrs.payloadMult === 'string' ? `${el.attrs.ofPayload}[${el.attrs.payloadMult}]` : el.attrs.ofPayload);
+    if (typeof el.attrs.payloadValue === 'string') parts.push(typeof el.attrs.payloadValueOp === 'string' ? el.attrs.payloadValueOp : '=', el.attrs.payloadValue);
   }
   if (typeof el.attrs.sendTarget === 'string') parts.push('to', el.attrs.sendTarget);
 
@@ -1575,6 +1576,13 @@ function requirementOnlyLine(
 }
 
 function satisfyLine(model: Model, el: ElementRecord, pad: string): string {
+  const bare = satisfyHead(model, el, pad);
+  // A body (`satisfy r by p { … }`) belongs to the one statement written.
+  if (bodyMembers(model, el).length === 0 || bare === '' || bare.includes('\n')) return bare;
+  return renderWithBody(model, el, Math.floor(pad.length / INDENT.length), bare.trim().replace(/;$/, ''));
+}
+
+function satisfyHead(model: Model, el: ElementRecord, pad: string): string {
   // `satisfy r;` in a part or a view (§7.21.4) names no `by`: what holds it satisfies r.
   if ((el.source ?? []).length === 0 && el.attrs.sourceRef === undefined) return requirementOnlyLine(model, el, pad, el.attrs.asserted === true ? 'assert satisfy' : 'satisfy');
   return requirementRelLine(model, el, pad, el.attrs.asserted === true ? 'assert satisfy' : 'satisfy', 'by');
@@ -1645,7 +1653,7 @@ function successionLine(model: Model, el: ElementRecord, indent: number): string
   if (leadsFromNearest(model, el)) return renderWithBody(model, el, indent, `then ${word('target')}`);
   const decl = [...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : []), ...specializationFragments(model, el)];
   const named = decl.length > 0 ? `${decl.join(' ')} ` : '';
-  return renderWithBody(model, el, indent, `succession ${named}first ${word('source')} then ${word('target')}`);
+  return renderWithBody(model, el, indent, `${visibilityPrefix(el).map((v) => `${v} `).join('')}succession ${named}first ${word('source')} then ${word('target')}`);
 }
 
 /**
@@ -1681,7 +1689,8 @@ function dependencyLine(model: Model, el: ElementRecord, pad: string): string {
   if (el.declaredShortName !== undefined) id.push(`<${quoteName(el.declaredShortName)}>`);
   if (el.declaredName !== undefined) id.push(quoteName(el.declaredName));
   const named = id.length ? `${id.join(' ')} from ` : '';
-  return `${pad}dependency ${named}${clients} to ${suppliers};`;
+  const words = Array.isArray(el.attrs.metadata) ? el.attrs.metadata.map((m) => `#${String(m)} `).join('') : '';
+  return `${pad}${words}dependency ${named}${clients} to ${suppliers};`;
 }
 
 function flowLine(model: Model, el: ElementRecord, indent: number): string {
@@ -1689,10 +1698,12 @@ function flowLine(model: Model, el: ElementRecord, indent: number): string {
   // (Without `from`/`to` the parser would not rebuild a Flow relationship.)
   const named = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
   const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
-  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}${typeof el.attrs.payloadValue === 'string' ? ` = ${el.attrs.payloadValue}` : ''}` : '';
+  const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}${typeof el.attrs.payloadMult === 'string' ? `[${el.attrs.payloadMult}]` : ''}${typeof el.attrs.payloadValue === 'string' ? ` ${typeof el.attrs.payloadValueOp === 'string' ? el.attrs.payloadValueOp : '='} ${el.attrs.payloadValue}` : ''}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
   const word = el.attrs.isMessage === true ? 'message' : el.attrs.successionFlow === true ? 'succession flow' : 'flow';
-  return renderWithBody(model, el, indent, `${word}${named}${definedBy}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
+  const also = Array.isArray(el.attrs.alsoOf) ? ` ${el.attrs.alsoOf.map(String).join(' ')}` : '';
+  const lead = [...visibilityPrefix(el), ...successionPrefix(model, el)].map((w) => `${w} `).join('');
+  return renderWithBody(model, el, indent, `${lead}${word}${named}${definedBy}${also}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {
@@ -1786,7 +1797,7 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
   // `else` follows the guarded successions it is the rest of; anywhere else its own guard says the same.
   if (leadsFromNearest(model, el) && above?.eClass === 'TransitionUsage' && above.source?.[0] === el.source?.[0]) return `${pad}else ${endWord(model, el, 'target')};`;
   if (leadsFromNearest(model, el)) return `${pad}if ${String(el.attrs.guard)} then ${endWord(model, el, 'target')};`;
-  const parts = ['transition'];
+  const parts = [...visibilityPrefix(el), 'transition'];
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
   // `transition t2 :>> t1 first …`: a transition that redefines an inherited one (the Redefinition child).
   parts.push(...specializationFragments(model, el));

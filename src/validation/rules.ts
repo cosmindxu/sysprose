@@ -592,6 +592,9 @@ const splitDeclaration: ValidationRule = {
         attrs.requirementRole !== undefined ||
         attrs.actionKind !== undefined ||
         attrs.featureRole !== undefined ||
+        // `in item;` is a parameter with no name (§7.17.2), `requirement;` in a requirement one with nothing said of it yet.
+        attrs.direction !== undefined ||
+        (isRequirement(el.eClass) && el.ownerId !== null && isRequirement(model.get(el.ownerId)?.eClass ?? '')) ||
         attrs.type !== undefined ||
         attrs.typeRef !== undefined ||
         attrs.value !== undefined ||
@@ -656,7 +659,7 @@ const malformedMultiplicity: ValidationRule = {
       if (new RegExp(`^${bound}(?:\\.\\.${bound})?$`).test(m) && !m.startsWith('*..')) {
         out.push({
           ...mk(`The multiplicity [${m}] of ${label(model, el)} is given by a name (legal, §7.6.3), and this tool reads numbers only: no check counts by it.`, el.id),
-          severity: 'warning',
+          severity: 'info',
         });
         continue;
       }
@@ -1073,6 +1076,8 @@ const orphanRelationship: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
+      // An import at the head of a file is the root namespace's (KerML §8.2.3.5.4), which is no element.
+      if (el.eClass === 'NamespaceImport' || el.eClass === 'MembershipImport') continue;
       if (isRelationship(el.eClass) && el.ownerId === null) {
         out.push(mk(`Orphan «${el.eClass}» relationship is not owned.`, el.id));
       }
@@ -1346,6 +1351,8 @@ const uniqueValueRepeated: ValidationRule = {
       if (isLibraryElement(el) || el.attrs.implicit === true || !isKindOf(el.eClass, 'Usage')) continue;
       const v = el.attrs.value;
       if (typeof v !== 'string') continue;
+      // `(0, 0, 0) [frame]` is one vector quantity, and the elements of an array are a sequence the library lets repeat.
+      if (typeof el.attrs.unit === 'string' || textualRefsOf(el).some((t) => t.key === 'redefines' && t.ref === 'elements')) continue;
       const mods = el.attrs.modifiers;
       if (Array.isArray(mods) && mods.includes('nonunique')) continue;
       const m = /^\s*\((.*)\)\s*$/s.exec(v);
@@ -1555,6 +1562,10 @@ const redefinitionNotInherited: ValidationRule = {
       if (!redefiningId || !redefinedId || redefiningId === redefinedId || !model.has(redefiningId) || !model.has(redefinedId)) continue;
       const target = model.require(redefinedId);
       if (target.attrs.isLibrary === true || target.ownerId === null) continue;
+      // A usage written in a package belongs to no type, so it is a feature of everything (KerML §7.3.4.2) and any type may
+      // redefine it: `part def A { part :>> p; }` over a `part p;` beside A. And a path says which feature it means.
+      const home = model.get(target.ownerId)?.eClass;
+      if (home === 'Package' || home === 'LibraryPackage' || typeof el.attrs.chain === 'string') continue;
       const ownerId = model.require(redefiningId).ownerId;
       if (ownerId === null || ownerId === target.ownerId) continue; // own sibling: rule 14b
       const owner = model.get(ownerId);
@@ -1772,6 +1783,23 @@ function takeSweep(model: Model): Sweep {
  * {@link dimensionOf}); flagged only when BOTH are known and differ.
  */
 /**
+ * A bracket whose names are all elements of the model or the library: a coordinate frame (`(0, 0, 1) [frame]`), or a unit the
+ * registry holds no conversion for (`55.8 [Da]`, `35 [mi / gal]`). It is written right, and no value of it is worked out.
+ */
+function namesElement(model: Model, el: ElementRecord, unit: string): Diagnostic | undefined {
+  const names = unit.match(/'(?:[^'\\]|\\.)+'|[A-Za-zµ°][\w°]*(?:::[A-Za-z]\w*)*/g) ?? [];
+  const known = (n: string): boolean => resolveFullName(model, n, el.id) !== undefined || (model.hasLibrary && findLibraryType(model, n.replace(/^'|'$/g, '')) !== undefined);
+  if (names.length === 0 || !names.every(known)) return undefined;
+  return {
+    id: `unknown-unit#${el.id} ${unit}`,
+    ruleId: 'unknown-unit',
+    severity: 'info',
+    message: `${label(model, el)}: \`[${unit}]\` names an element of the model or the library that this tool holds no conversion for, so the value takes part in no calculation.`,
+    elementId: el.id,
+  };
+}
+
+/**
  * A value whose `[unit]` the registry cannot resolve.
  *
  * `dimensional-consistency` skips a feature whose unit dimension is unknown, so
@@ -1798,7 +1826,9 @@ const unknownUnit: ValidationRule = {
       const facets = dimensionalFacets(model, el.id);
       if (facets.unit && !facets.unitDimension) {
         reported.add(facets.unit);
-        out.push(
+        const held = namesElement(model, el, facets.unit);
+        if (held) out.push(held);
+        else out.push(
           mk(
             `${label(model, el)} has value unit "${facets.unit}", which the unit registry does not know; no dimensional check or conversion can be applied to it.`,
             el.id,
@@ -1830,7 +1860,9 @@ const unknownUnit: ValidationRule = {
         for (const unit of unitRefsIn(text)) {
           if (reported.has(unit) || resolveUnitRef(unit)) continue;
           reported.add(unit);
-          out.push(
+          const held = namesElement(model, el, unit);
+          if (held) out.push(held);
+          else out.push(
             mk(
               `${label(model, el)} uses unit "[${unit}]" in its expression, which the unit registry does not know; the expression cannot be evaluated.`,
               el.id,
@@ -1954,7 +1986,7 @@ const unresolvedImport: ValidationRule = {
       // which the binder (correctly) refuses to import, so the import silently
       // did nothing after the SH1 visibility boundary landed (2026-12-07).
       if ((el.target ?? []).length > 0) continue;
-      const target = raw.replace(/::\*+\s*$/, '').trim();
+      const target = raw.replace(/(?:::\*+)+\s*$/, '').trim();
       if (target === '') continue;
       if (resolveFullName(model, target, el.ownerId, { exclude: el.id, accept: (hit) => !isRelationship(hit.eClass) })) continue;
       if (findLibraryType(model, target)) continue;

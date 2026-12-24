@@ -44,7 +44,7 @@ import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } fro
 import { conforms } from '../semantics/conformance';
 import { definitionEndsOf, directedFeaturesOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
-import { childNamed, findTypeFeature, resolveFullName } from '../semantics/bind';
+import { childNamed, findTypeFeature, namesPayload, resolveFullName } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
@@ -1044,7 +1044,7 @@ export const valueMultiplicityMismatch: ValidationRule = {
       if (!isUserElement(el) || el.attrs.value === undefined || !isKindOf(el.eClass, 'Usage')) continue;
       const held = heldRange(model, el, memo);
       // `(1.0, 2.0, 3.0) [m]` is one vector quantity: `[` takes the numbers and the unit and gives one value.
-      if (held?.implicit === true && typeof el.attrs.unit === 'string') continue;
+      if (typeof el.attrs.unit === 'string' && (held?.implicit === true || held?.range.hi === 1)) continue;
       const range = held?.range;
       const vc = valueCount(model, el, memo);
       if (!range || !vc || range.lo > range.hi) continue;
@@ -1199,6 +1199,8 @@ export const unresolvedValueChain: ValidationRule = {
       const segs = [chain.head, ...chain.rest];
       let cur = resolveFullName(model, chain.head, el.ownerId, { exclude: el.id });
       if (!cur || cur.attrs.isLibrary === true || !isKindOf(cur.eClass, 'Usage')) continue;
+      // `trigger.scene`, of `action trigger accept scene : Scene;`: what it receives is a feature of the accept.
+      if (segs.some((_, i) => i > 0 && namesPayload(model, el, segs.slice(0, i + 1).join('.')))) continue;
       for (let i = 1; i < segs.length && cur; i++) {
         const seg = segs[i]!;
         const next: ElementRecord | undefined = childNamed(model, cur.id, seg) ?? findTypeFeature(model, cur, seg);
@@ -1631,6 +1633,8 @@ export const referentialFeatures: ValidationRule = {
     for (const el of model.all()) {
       if (el.attrs.isLibrary === true || el.attrs.implicit === true || !COMPOSITE_BY_DEFAULT.has(el.eClass)) continue;
       if (el.attrs.isRef === true || el.attrs.isEnd === true || typeof el.attrs.direction === 'string') continue;
+      // An event occurrence is a reference by rule (validateEventOccurrenceUsageIsReference, §8.3.9).
+      if (el.attrs.isEvent === true) continue;
       const owner = el.ownerId !== null ? model.get(el.ownerId) : undefined;
       if (owner === undefined || owner.attrs.isLibrary === true) continue;
       const attributeOwner = isKindOf(owner.eClass, 'AttributeDefinition') || isKindOf(owner.eClass, 'AttributeUsage');
@@ -1831,6 +1835,9 @@ export const inheritedNameConflict: ValidationRule = {
         const name = f.declaredName ?? effectiveNameOf(model, f);
         if (name === undefined) continue;
         if (behavioural && typeof f.attrs.direction === 'string') continue;
+        // So does its result (`return x;`), which there is one of; and an end under the name of an inherited end is that end.
+        if (f.attrs.featureRole === 'return') continue;
+        if (f.attrs.isEnd === true && [...inherited.values()].some((g) => g.attrs.isEnd === true && nameHeld(g) === name)) continue;
         // A requirement's or case's `subject`, actors and stakeholders redefine the general's of that role (§7.20.2).
         if (typeof f.attrs.requirementRole === 'string') continue;
         // A connection's end redefines the end of its definition at the same position implicitly (KerML
