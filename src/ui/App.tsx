@@ -31,6 +31,7 @@ import { Palette, viewHasPalette } from './panels/Palette';
 import { Properties } from './panels/Properties';
 import { BottomPanel } from './panels/BottomPanel';
 import { LinkedModelBanner } from './panels/LinkedModelBanner';
+import { CollabInvite } from './panels/CollabInvite';
 import { DriveLinkGate, DriveStrip, driveLinkHolds } from './panels/DriveStrip';
 import { modelFileName } from './linked-model';
 
@@ -219,6 +220,7 @@ export function App(): JSX.Element {
     <div className="app">
       <Toolbar />
       <LinkedModelBanner />
+      <CollabInvite />
       <DriveStrip />
       <div className="app-body">
         {explorerCollapsed ? (

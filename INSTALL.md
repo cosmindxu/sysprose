@@ -1,8 +1,7 @@
 # Installing and hosting Sysprose
 
 Sysprose is a web page. It needs no server. Models stay in your browser unless you export one, save it to Google Drive or join a
-collaboration room. **A link with `room=` in it joins a room as soon as it opens, and shares the model you then work on: open only
-those you trust.**
+collaboration room. A link can ask you to join one: the page then names the room and the relay, and joins only if you say so.
 
 Pick what you want to do:
 

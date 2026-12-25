@@ -2,7 +2,7 @@
  * Scenario — real-time multi-user collaboration (Yjs CRDT + presence).
  *
  * Opens TWO independent browser contexts at the SAME room (via
- * `?room=<r>&collabUrl=ws://localhost:1234`, both auto-connecting on load) and
+ * `?room=<r>&collabUrl=ws://localhost:1234`, each asked on load whether to join) and
  * verifies genuine cross-client behaviour over the live y-websocket relay
  * (`npm run collab`, started by playwright.config.ts's webServer array):
  *
@@ -55,7 +55,7 @@ const MIB = 1024 * 1024;
 /** The relay's cap on one message (`scripts/collab-server.ts`). */
 const RELAY_CAP = 64 * MIB;
 
-/** Navigate a page to the app joined to `room`, waiting for boot + auto-connect. */
+/** Navigate a page to the app joined to `room`, waiting for boot, and answering the link's question. */
 async function gotoRoom(page: Page, room: string): Promise<void> {
   await page.goto(`/?room=${encodeURIComponent(room)}&collabUrl=ws://localhost:1234`, {
     waitUntil: 'domcontentloaded',
@@ -63,7 +63,28 @@ async function gotoRoom(page: Page, room: string): Promise<void> {
   await expect(page.getByTestId('explorer')).toBeVisible();
   await page.locator('.react-flow__node').first().waitFor({ state: 'visible' });
   await page.waitForFunction(() => !!(window as unknown as { sysml?: unknown }).sysml);
+  await expect(page.getByTestId('collab-invite')).toContainText(`${room} on ws://localhost:1234`);
+  await page.getByTestId('collab-invite-join').click();
+  await expect(page.getByTestId('collab-invite')).toHaveCount(0);
 }
+
+test('a link to a room joins nothing until the user says so, and names the relay', async ({ page }) => {
+  const sockets: string[] = [];
+  page.on('websocket', (ws) => sockets.push(ws.url()));
+  await page.goto(`/?room=${encodeURIComponent('x?token=s3cret')}&collabUrl=${encodeURIComponent('ws://localhost:1234@127.0.0.1:1234/a')}`, { waitUntil: 'domcontentloaded' });
+  const ask = page.getByTestId('collab-invite');
+  await expect(ask).toContainText('x on ws://127.0.0.1:1234');
+  await expect(ask).not.toContainText('s3cret');
+  await page.waitForTimeout(1500);
+  expect(sockets.filter((u) => u.includes(':1234'))).toEqual([]);
+  await page.getByTestId('collab-invite-decline').click();
+  await expect(ask).toHaveCount(0);
+  // The link's relay is still the one Connect would use: the panel says whose it is.
+  await page.getByTestId('tb-collab').click();
+  await expect(page.getByTestId('collab-relay')).toHaveText('Relay: ws://127.0.0.1:1234');
+  await expect(page.getByTestId('collab-status')).toHaveAttribute('data-connected', 'false');
+  expect(sockets.filter((u) => u.includes(':1234'))).toEqual([]);
+});
 
 /** Open the Collaborate popover and wait for the status line to read "Connected". */
 async function openCollabConnected(page: Page): Promise<void> {

@@ -257,6 +257,8 @@ export interface CollabState {
   self: { name: string; color: string };
   /** Remote peers currently present in the room (excludes self). */
   peers: CollabPeer[];
+  /** The room a link asks to join (`?room=`), until the user answers: joining shares the model, so a link does not do it. */
+  invite?: { room: string; url: string } | null;
 }
 
 /* ───────────────────────── Google Drive (optional) ──────────────────────── */
@@ -1763,7 +1765,20 @@ function treeExpansion(
   return open;
 }
 
-/** Read the default collab URL (`collabUrl=`) and auto-connect room (`room=`) from the page URL. */
+/** The relay an address leads to, as `wss://host`: what it is, not what a long address looks like. `null` where it is none. */
+export function relayOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'ws:' || u.protocol === 'wss:') && u.host !== '' ? `${u.protocol}//${u.host}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A room's name without the secret that may follow it (`my-room?token=…`). */
+export const roomName = (room: string): string => room.split('?')[0]!;
+
+/** Read the default collab URL (`collabUrl=`) and the room a link asks to join (`room=`) from the page URL. */
 function collabDefaultsFromUrl(): { url: string; room: string | null } {
   let url = 'ws://localhost:1234';
   let room: string | null = null;
@@ -4151,6 +4166,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().disconnectCollab();
       const trimmed = room.trim();
       if (!trimmed) return;
+      set((s) => ({ collab: { ...s.collab, invite: null } }));
 
       const { model, collab } = get();
       const useUrl = (url && url.trim()) || collab.url || 'ws://localhost:1234';
@@ -4467,19 +4483,12 @@ useAppStore.subscribe((state) => {
   }
 });
 
-// Auto-connect when the page URL carries a `room=` (used by the E2E two-user
-// test and by anyone opening a shared-room link). Deferred a tick so the store
-// is fully initialized first. No-op under unit tests (no `room=` query).
+// A page URL with a `room=` asks to join it (`CollabInvite`). It used to join at once: a link sent to someone then shared the
+// model they opened next with whoever had made the link, at a relay it named.
 {
-  const { room: autoRoom, url: autoUrl } = collabDefaultsFromUrl();
-  if (autoRoom) {
-    void Promise.resolve().then(() => {
-      try {
-        useAppStore.getState().connectCollab(autoRoom, autoUrl);
-      } catch (err) {
-        console.error('collab auto-connect failed', err);
-      }
-    });
+  const { room, url } = collabDefaultsFromUrl();
+  if (room !== null && room.trim() !== '' && relayOf(url) !== null) {
+    useAppStore.setState((s) => ({ collab: { ...s.collab, invite: { room, url } } }));
   }
 }
 
