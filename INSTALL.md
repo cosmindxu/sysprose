@@ -1,6 +1,9 @@
 # Installing and hosting Sysprose
 
-Sysprose is a web page. It needs no server: models stay in your browser unless you save, export or sign in to Google Drive.
+Sysprose is a web page. It needs no server. Models stay in your browser unless you export one, save it to Google Drive or join a
+collaboration room. **A link with `room=` in it joins a room as soon as it opens, and shares the model you then work on: open only
+those you trust.**
+
 Pick what you want to do:
 
 | You want to | Go to |
@@ -18,7 +21,7 @@ Open <https://cosmindxu.github.io/sysprose/> in a current browser.
 
 ## 2. Run it on your computer
 
-You need [Git](https://git-scm.com/) and [Node.js](https://nodejs.org/) 22 or later, with about 400 MB of free disk.
+You need [Git](https://git-scm.com/) and [Node.js](https://nodejs.org/) 22 or 24 (others are not tested), with about 400 MB of free disk.
 
 ```bash
 git clone https://github.com/cosmindxu/sysprose.git
@@ -37,6 +40,9 @@ there ([4](#4-check-models-from-the-command-line)).
 
 **Update:** `git pull && npm ci`.
 
+**On Windows**, a line such as `NAME=value npm run serve` is written `$env:NAME='value'; npm run serve` in PowerShell, `python3` is
+usually `py`, and two commands joined by `&&` go on two lines. This guide was tried on Linux only.
+
 ## 3. Host it
 
 ### The app
@@ -49,16 +55,19 @@ npm run build
 Put the contents of `dist/` (about 50 MB) on any static web host, in any folder. To try it first:
 
 ```bash
-cd dist && python3 -m http.server 8080     # http://localhost:8080
+cd dist && python3 -m http.server 8080 --bind 127.0.0.1     # http://localhost:8080
 ```
 
 On **GitHub Pages**: fork the repository and choose Settings → Pages → Source: GitHub Actions. The workflow
 `deploy-pages.yml` publishes each push to `main`.
 
-The app has no accounts. Whoever can reach the page can use it, and nobody sees another person's model. To limit who can
-open it, protect the address at your web host.
+In a fork, GitHub may first ask you to enable workflows in the **Actions** tab; then push, or run the workflow there.
 
-To open a model from a link, put the file beside `index.html` and share `?model=my-model.sysml`.
+The app has no accounts. Whoever can reach the page can use it. People do not see each other's models, unless they share a
+browser profile or join the same collaboration room. To limit who can open the page, protect the address at your web host.
+
+To open a model from a link, put the file beside `index.html` and share `?model=my-model.sysml`. **Anyone who can reach the site
+can download that file.** On GitHub Pages, commit it to the folder `public/`; the build copies it.
 
 ### The API server (optional)
 
@@ -82,15 +91,29 @@ curl http://localhost:5178/health
 curl -H "Authorization: Bearer choose-a-secret" http://localhost:5178/openapi.json
 ```
 
-- **Without `SYSML_API_TOKEN` anyone who reaches the port can read, change and delete.** Outside Docker the server
-  answers this computer only, until you set `HOST=0.0.0.0`.
+- **Without `SYSML_API_TOKEN` anyone who reaches the port can read, change and delete.** Outside Docker other computers cannot
+  reach it until you set `HOST=0.0.0.0`, but a web page you visit on this computer may. Set a token there too.
+- With Docker, keep `127.0.0.1:` in `-p`; without it the port is open to your network.
 - There is one token for everyone, and no HTTPS. For use over a network, put it behind a reverse proxy that adds HTTPS.
 - It keeps its data in memory: a restart empties it.
 
 ### The collaboration relay (optional)
 
-For editing one model together: `COLLAB_TOKEN=choose-a-secret npm run collab` starts it on `ws://127.0.0.1:1234`. It passes
-changes between open pages and stores nothing. The same advice on tokens, HTTPS and `HOST` applies.
+For editing one model together. It passes changes between open pages and stores nothing.
+
+```bash
+npm run collab     # ws://127.0.0.1:1234
+```
+
+In an app on the same computer, choose **Collaborate**, enter a room name and connect. For a relay elsewhere, open the app with its
+address: `?collabUrl=wss://relay.example.org`. A page opened over `https` needs `wss://`, so put a reverse proxy with HTTPS
+before the relay.
+
+Before others can reach it (`HOST=0.0.0.0`), set both:
+
+- `COLLAB_TOKEN=choose-a-secret`. The app has no field for it: everyone adds it to the room name, `my-room?token=choose-a-secret`.
+  It can show in links and in the logs of a proxy, so use it for nothing else.
+- `COLLAB_ALLOW_ORIGIN=https://your-site.example`, the address of your copy of the app.
 
 ## 4. Check models from the command line
 
@@ -106,7 +129,7 @@ npm run sysprose -- --help                           # everything else
 |---|---|---|
 | 0 | no errors | every requirement was shown to hold |
 | 1 | the model has errors | a requirement does not hold |
-| 2 | the file could not be read, or the command is wrong | something could not be decided, or the command is wrong |
+| 2 | the file could not be read, or the command is wrong | something could not be decided, the model did not load cleanly, or the command is wrong |
 
 Other commands differ in places: see the [command reference](docs/CLI-REFERENCE.md).
 
@@ -117,14 +140,16 @@ In **GitHub Actions**, in the repository that holds your model:
 
 ```yaml
 on: push
+permissions:
+  contents: read
 jobs:
   model:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { path: model }
+        with: { path: model, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { repository: cosmindxu/sysprose, path: sysprose }
+        with: { repository: cosmindxu/sysprose, path: sysprose, ref: main, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
@@ -133,7 +158,7 @@ jobs:
         working-directory: sysprose
 ```
 
-Add `ref: <a commit>` to the second checkout to stay on one version.
+Replace `main` with the full id of a commit you have looked at: the job then runs that version and no other.
 
 ## 5. Google Drive
 
@@ -146,7 +171,8 @@ Off unless you turn it on. Each site needs a Google project of its own, because 
    a path (`https://example.org`). It needs no redirect address.
 4. For **Browse Drive…**, also create an **API key**, restricted to the Picker API and to the websites `https://example.org/*` and
    `https://docs.google.com/*`.
-5. Replace `drive.json` beside `index.html` on your site. A new build writes the empty one again, so do this after each build:
+5. Fill in `public/drive.json` before you build, and commit it if GitHub Pages builds your site. Or replace `drive.json` beside
+   `index.html` after each build:
 
 ```json
 {
@@ -157,16 +183,19 @@ Off unless you turn it on. Each site needs a Google project of its own, because 
 }
 ```
 
-`clientId` and `privacyUrl` (https) are required. `apiKey` and `appId` (the project number) come together or not at all. These
+While the consent screen is in *testing*, only the people you list there can sign in.
+
+`clientId` and `privacyUrl` (https) are required; `supportUrl` (https) is optional. `apiKey` and `appId` (the project number) come together or not at all. These
 values are public by design; never put an OAuth client *secret* in the file.
 
-Reload the page: a **Drive ▾** button appears. To try it on your own computer, add `http://localhost:8080` to the origins and
-serve `dist/` with `python3 -m http.server 8080`. `npm run dev` and `npm run preview` send headers that break Google's sign-in
+Reload the page: a **Drive ▾** button appears. To try it on your own computer, add `http://localhost:8080` to the origins, and
+`http://localhost:8080/*` to the websites of the API key, and serve `dist/` as in [3](#3-host-it). `npm run dev` and `npm run preview` send headers that break Google's sign-in
 window; `SYSPROSE_NO_ISOLATION=1` before the command turns them off.
 
 ## 6. Settings
 
-The hosted app has no settings but `drive.json`. The rest are environment variables.
+The hosted app reads `drive.json` and these parts of its address: `model`, `source` (a "Propose a change" link beside the model),
+`room` and `collabUrl`. The rest are environment variables.
 
 | Variable | For | Default | Meaning |
 |---|---|---|---|
@@ -176,7 +205,7 @@ The hosted app has no settings but `drive.json`. The rest are environment variab
 | `SYSML_API_TOKEN` | `serve` | none: open | the token every request must carry, except `/health` |
 | `CORS_ORIGINS` | `serve` | any page | web addresses that may call the API, separated by commas |
 | `HOST`, `PORT` | `collab` | `127.0.0.1`, `1234` | where the relay listens |
-| `COLLAB_TOKEN` | `collab` | none: open | the secret clients connect with |
+| `COLLAB_TOKEN` | `collab` | none: open | the secret, given with the room name ([3](#3-host-it)) |
 | `COLLAB_ALLOW_ORIGIN` | `collab` | any page | web addresses that may connect, separated by commas |
 | `COLLAB_MAX_ROOMS`, `COLLAB_MAX_CONNS_PER_ROOM` | `collab` | `512`, `256` | limits on load |
 
@@ -184,12 +213,12 @@ The hosted app has no settings but `drive.json`. The rest are environment variab
 
 | What you see | Try |
 |---|---|
-| `Port 5173 is already in use` (or 4173) | Another copy is running. Stop it, or `npx vite --port 5200` |
+| `Port 5173 is already in use` (or 4173) | Another copy is running. Stop it, or use another port: `npx vite --port 5200` for `dev`, `npx vite preview --port 5200` for `preview` |
 | A blank page after opening `dist/index.html` from the disk | Serve the folder with a web server, as in [3](#3-host-it) |
-| An old version after an update | Reload the page twice, or clear the site's data in the browser |
+| An old version after an update | Reload the page twice. **Do not clear the site's data** before you have exported your models: it deletes those saved in the browser |
 | No **Drive ▾** button | `drive.json` must hold a `clientId` and be served as JSON. The browser console says what is wrong with a file it could read |
 | Google says the origin is not allowed | The address in the browser must be one of the *Authorized JavaScript origins*, with the same `http` or `https` and port |
-| `verify` says `solver absent` | Run `npm ci` again and check that `SYSPROSE_NO_Z3` is not set |
+| `verify` says `solver absent` | Check that `SYSPROSE_NO_Z3` is not set, then run `npm ci` again |
 
 What each part of the app does is in the [user guide](docs/USER-GUIDE.md). The licence is MIT; the bundled OMG library has its own
 ([LICENSES.md](docs/LICENSES.md)).
