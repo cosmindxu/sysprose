@@ -72,3 +72,29 @@ export function refSegments(ref: string): string[] {
     .map((s) => unquoteName(s.trim()) ?? '')
     .filter(Boolean);
 }
+
+/** What follows a leading `$::` (KerML BNF QualifiedName: the name is read from the global namespace), or undefined without one. */
+export function globalName(ref: string): string | undefined {
+  return /^\s*\$\s*::([^]*)$/.exec(ref)?.[1];
+}
+
+/**
+ * The last step of a feature chain written by a global name: `sensor.$::A::Sensor::rate` steps to the feature
+ * `A::Sensor::rate`, which the chain knows as `sensor.rate`. `before` is the chain so far, `feature` the global name,
+ * `name` its last segment and `after` what the chain goes on with (`.x.y`, or nothing). Undefined where no step is one.
+ */
+export function globalStep(ref: string): { before: string; feature: string; name: string; after: string } | undefined {
+  if (!ref.includes('$')) return undefined;
+  let at = -1;
+  for (const m of ref.matchAll(/'(?:\\.|[^'\\])*'|\.\s*\$\s*::/g)) if (m[0][0] === '.') at = m.index;
+  if (at < 0) return undefined;
+  const tail = globalName(ref.slice(at + 1))!;
+  const feature = /^(?:'(?:\\.|[^'\\])*'|[^'.])*/.exec(tail)![0].trim();
+  return { before: ref.slice(0, at), feature: `$::${feature}`, name: /(?:'(?:\\.|[^'\\])*'|[^':])*$/.exec(feature)![0].trim(), after: tail.slice(/^(?:'(?:\\.|[^'\\])*'|[^'.])*/.exec(tail)![0].length) };
+}
+
+/** A feature chain with each step written by a global name spelled by the step's own name (`sensor.rate`): how a chain is kept and saved. */
+export function plainChain(ref: string): string {
+  for (let step = globalStep(ref); step !== undefined; step = globalStep(ref)) ref = `${step.before}.${step.name}${step.after}`;
+  return ref;
+}

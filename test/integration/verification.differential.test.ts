@@ -8358,7 +8358,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'SG2F::P::ca': ['?/-/F/-', 'F'],
       'SG2F::P::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
       'SG2F::t1': ['?/?/?/X', null],
-      'SG2F::t50': ['?/?/F/X', null],
+      'SG2F::t50': ['?/?/?/X', null],
       'SG2F::u1': ['T/X/T/X', null],
     }),
     ...standing('stand-g3b', `package SG3 {
@@ -10314,8 +10314,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'SRU::Q::«BindingConnectorAsUsage» in SRU::q2#bind': ['F/-/F/-', 'F'],
       'SRU::kL1': ['T/X/T/X', null],
-      'SRU::kp1': ['?/?/T/X', null],
-      'SRU::kp50': ['?/?/F/X', null],
+      'SRU::kp1': ['?/?/?/X', null],
+      'SRU::kp50': ['?/?/?/X', null],
       'SRU::q2::«PartUsage»::a2': ['?/-/F/-', 'F'],
     }),
     ...standing('stand-redef-spec', `package SRS {
@@ -10328,8 +10328,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'SRS::Q2::«PartUsage»::a2': ['?/-/F/-', 'F'],
       'SRS::Q::«BindingConnectorAsUsage» in SRS::Q2#bind': ['F/-/F/-', 'F'],
-      'SRS::kp1': ['?/?/T/X', null],
-      'SRS::kp50': ['?/?/F/X', null],
+      'SRS::kp1': ['?/?/?/X', null],
+      'SRS::kp50': ['?/?/?/X', null],
     }),
     // HLX (h5bL): q2's `part :>> p { assert constraint a1 { extra == 2.0 * load } }` reads p's load, which Q's `bind
     // p.load = L` makes q2's L of 5, against extra's 0 — a `default`, or `= 0.0` in `-eqx` — and is violated (the
@@ -10549,7 +10549,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'RBL2::P::c in RBL2::q::p': ['?/?/?/X', null],
       'RBL2::q::p::tie': ['?/-/F/-', null],
       'RBL2::q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
-      'RBL2::top': ['?/?/F/X', null],
+      'RBL2::top': ['?/?/?/X', null],
     }),
     // U7's local shape (F's section 2.8: Q4): a package's `assert constraint eq { L == K }` over two defaults.
     // Both give way and neither has a value; the check and the literal engine say so in a sentence of their own
@@ -10585,7 +10585,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'RBB::P::tie': ['T/-/?/-', null],
       'RBB::P::tie in RBB::q::p': ['?/-/?/-', null],
       'RBB::q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
-      'RBB::top': ['?/?/T/X', null],
+      'RBB::top': ['?/?/?/X', null],
       'RBB::top2': ['T/T/?/X', 'T'],
     }),
     // P’s tie is read in the instances of its usage group (q’s p, Q’s p): the group is filed at the context with fewer usages
@@ -10600,11 +10600,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'RBC::P::tie': ['T/-/?/-', null],
       'RBC::P::tie in RBC::Q::p': ['?/-/?/-', null],
-      'RBC::Q::dc': ['?/?/T/X', null],
+      'RBC::Q::dc': ['?/?/?/X', null],
       'RBC::Q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
-      'RBC::q::qc': ['?/?/T/X', null],
+      'RBC::q::qc': ['?/?/?/X', null],
       'RBC::q::«BindingConnectorAsUsage»#bind': ['F/-/F/-', 'F'],
-      'RBC::top': ['?/?/T/X', null],
+      'RBC::top': ['?/?/?/X', null],
       'RBC::topq': ['?/?/?/X', null],
     }),
     // RBL2 with the assert written in an instance's own redefinition of p (q1's `part :>> p { … }`) under Q's
@@ -10624,7 +10624,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'RBL4::P::c in RBL4::q1::«PartUsage»': ['?/-/?/-', null],
       'RBL4::Q::«BindingConnectorAsUsage» in RBL4::q1#bind': ['F/-/F/-', 'F'],
       'RBL4::q1::«PartUsage»::tie': ['?/-/F/-', null],
-      'RBL4::t1': ['?/?/F/X', null],
+      'RBL4::t1': ['?/?/?/X', null],
       'RBL4::t2': ['F/X/F/X', null],
     }),
     // A default that gives way to Q's asserted `L == 5.0`, bound to p's load, which q2 writes `= 2.0` (the S2
@@ -20388,29 +20388,18 @@ assert constraint t0 { x - x == 0.0 }
           'Q’s asserted equation reaches x through a reference, or a part redefined with a value, and is checked against the default 2 of the x it names, which no assertion replaces (decision 14 amended 2026-10-22): the model contradicts itself, which the SMT engine reports, while every x reads its 2 (O9 S2’s abstention, under decision 14, is gone)',
         ] as const,
     ),
-    [
-      'h5-rbloc2 | RBL2::top',
-      'p’s asserted `x == 3.0` against q’s plain `L = 4.0`, bound to p.x: the contradiction of decision 1, as RB; the check and the literal engine read neither value there, the numeric surface the binding’s 4',
-    ],
-    ...['RBB::P::c', 'RBB::top', 'RBB::top2'].map(
+    ...['RBB::P::c', 'RBB::top2'].map(
       (row) =>
         [
           `h5-rbb | ${row}`,
-          'P’s asserted `x == 3.0` against q’s plain `L = 4.0`, bound to q’s p’s x: the contradiction of decision 1, as RBL2; the check and the literal engine read neither value at q’s p, the numeric surface P’s 3 there; P’s own x and q2’s p’s, which nothing binds, are P’s 3, true there on the check and the numeric surface (the literal engine reports the axioms inconsistent on P’s own c too, which stands for q’s p, D1: the binding the check reports violated joins the x they share a symbol with; q2’s top2, read where no axiom carries that contradiction, it reads at P’s 3, literal-reach)',
+          'P’s asserted `x == 3.0` against q’s plain `L = 4.0`, bound to q’s p’s x: the contradiction of decision 1, as RBL2; no surface decides a row over q’s p; P’s own x and q2’s p’s, which nothing binds, are P’s 3, true there on the check and the numeric surface (the literal engine reports the axioms inconsistent on P’s own c too, which stands for q’s p, D1: the binding the check reports violated joins the x they share a symbol with; q2’s top2, read where no axiom carries that contradiction, it reads at P’s 3, literal-reach)',
         ] as const,
     ),
-    ...['RBC::Q::dc', 'RBC::q::qc', 'RBC::top'].map(
-      (row) =>
-        [
-          `h5-rbc | ${row}`,
-          'P’s asserted `x == 3.0` against the plain `L = 4.0` q and Q bind to p’s x: the contradiction of decision 1, as RBB; the check and the literal engine read neither value at the bound p, the numeric surface P’s 3 there',
-        ] as const,
-    ),
-    ...['RBL4::t1', 'RBL4::t2', 'RBL4::P::c in RBL4::Q::p'].map(
+    ...['RBL4::t2', 'RBL4::P::c in RBL4::Q::p'].map(
       (row) =>
         [
           `h5-rbl4 | ${row}`,
-          'q1’s p’s own asserted `x == 3.0` against Q’s plain `L = 4.0`, bound to p’s x: the contradiction of decision 1, as RBL2; the check and the literal engine read neither value at q1’s p, the numeric surface the binding’s 4; q2’s p, which no assert holds, is the binding’s 4 on the check and the numeric surface, and the literal engine reports the axioms inconsistent on it (D1: the binding the check reports violated in q1 joins the x q2’s p shares a symbol with)',
+          'q1’s p’s own asserted `x == 3.0` against Q’s plain `L = 4.0`, bound to p’s x: the contradiction of decision 1, as RBL2; no surface decides a row over q1’s p; q2’s p, which no assert holds, is the binding’s 4 on the check and the numeric surface, and the literal engine reports the axioms inconsistent on it (D1: the binding the check reports violated in q1 joins the x q2’s p shares a symbol with)',
         ] as const,
     ),
     [
@@ -20515,9 +20504,7 @@ assert constraint t0 { x - x == 0.0 }
             'stand-g2-eq | SG2::t1',
             'stand-g2-eq | SG2::t50',
             'stand-g2-eq | SG2::u50',
-            'stand-g2f | SG2F::t50',
             'stand-g2f | SG2F::u1',
-            'stand-g2f-eq | SG2F::t50',
             'stand-g2f-eq | SG2F::u1',
           ],
         ],
@@ -20952,10 +20939,7 @@ assert constraint t0 { x - x == 0.0 }
       ),
     ),
     ...['stand-redef-use', 'stand-redef-use-eq'].flatMap((probe) =>
-      ['SRU::kL1', 'SRU::kp1', 'SRU::kp50'].map((row) => [`${probe} | ${row}`, REDEF_ASSERT] as const),
-    ),
-    ...['stand-redef-spec', 'stand-redef-spec-eq'].flatMap((probe) =>
-      ['SRS::kp1', 'SRS::kp50'].map((row) => [`${probe} | ${row}`, REDEF_ASSERT] as const),
+      ['SRU::kL1'].map((row) => [`${probe} | ${row}`, REDEF_ASSERT] as const),
     ),
     ...['stand-hlx', 'stand-hlx-eqx'].flatMap((probe) =>
       ['HLX::P::c', 'HLX::P::c in HLX::Q::p', 'HLX::P::c in HLX::q1::p', 'HLX::P::c in HLX::q2::p', 'HLX::k'].map(

@@ -209,3 +209,16 @@ describe('validation — variability spec fences (warnings)', () => {
     expect(run(EXAMPLES.a12, 'variation-usage-typed-by-variation')).toHaveLength(1);
   });
 });
+
+describe('what is no alternative of a variation, and a variation with no kind keyword', () => {
+  const D = 'part def R; part def A :> R; action def Ac; metadata def Why { attribute text; }';
+  it('an annotation in a variation is no member that must be a variant (validateUsageVariationOwnedFeatureMembership)', () => {
+    expect(run(`package P { ${D} part def V { variation part r : R { @Why { text = "x"; } variant part a : A; } } }`, 'variation-member-not-variant')).toEqual([]);
+    expect(run(`package P { ${D} part def V { variation part r : R { @Why { text = "x"; } part a : A; } } }`, 'variation-member-not-variant')).toHaveLength(1);
+  });
+  it('`variation roof : R` has the kind its type says, or none', () => {
+    expect(run(`package P { ${D} part def V { variation roof : R { variant part a : A; } variation any { variant part b : A; variant action c; } } }`, 'variation-variant-kind')).toEqual([]);
+    expect(run(`package P { ${D} part def V { variation roof : R { variant action q : Ac; } } }`, 'variation-variant-kind')).toHaveLength(1);
+    expect(run(`package P { ${D} part def V { variation part roof : R { variant action q : Ac; } } }`, 'variation-variant-kind')).toHaveLength(1);
+  });
+});

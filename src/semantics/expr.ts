@@ -782,7 +782,7 @@ function evalBinary(
     case '/':
       return numeric(a, b, (x, y) => x / y);
     case '%':
-      return numeric(a, b, (x, y) => x % y);
+      return numeric(a, b, remainderOf);
     case '^':
       return numeric(a, b, (x, y) => x ** y);
     case '<':
@@ -792,6 +792,32 @@ function evalBinary(
       return compare(op, a, b);
   }
   return UNKNOWN;
+}
+
+/**
+ * `x % y` of the decimals the two numbers print as, the sign of the dividend kept; NaN for a zero divisor.
+ *
+ * On doubles a remainder is not off in its last digits alone but by a whole divisor: `7.0 % 0.0025` is 0, and 0.0025 less
+ * a little in binary64, whose 0.0025 goes into 7 a little less than 2800 times. An operand that is itself computed
+ * (`(0.1 + 0.2) % 0.1`), told by its more than fifteen digits, is off by as much before it gets here: where it is even
+ * within its own rounding, the remainder is 0.
+ */
+export function remainderOf(x: number, y: number): number {
+  if (y === 0 || !Number.isFinite(x) || !Number.isFinite(y)) return Number.NaN;
+  if (Number.isSafeInteger(x) && Number.isSafeInteger(y)) return x % y;
+  const decimal = (v: number): { digits: bigint; power: number } => {
+    const [mantissa, power = '0'] = v.toString().split('e');
+    const [whole, part = ''] = mantissa!.split('.');
+    return { digits: BigInt(whole! + part), power: Number(power) - part.length };
+  };
+  const [a, b] = [decimal(x), decimal(y)];
+  const power = Math.min(a.power, b.power);
+  const of = (d: typeof a): bigint => d.digits * 10n ** BigInt(d.power - power);
+  const left = Number(`${of(a) % of(b)}e${power}`);
+  const written = 10n ** 15n;
+  if ([a, b].every((d) => d.digits < written && d.digits > -written)) return left;
+  const rounding = 1e-14 * Math.max(Math.abs(x), Math.abs(y));
+  return Math.abs(left) <= rounding || Math.abs(y) - Math.abs(left) <= rounding ? 0 : left;
 }
 
 function numeric(a: unknown, b: unknown, f: (x: number, y: number) => number): EvalResult {

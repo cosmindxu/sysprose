@@ -183,10 +183,10 @@ export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFea
   for (const f of effectiveFeatures(model, portId)) {
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
     // A nested port is its own pair; a keyword-less `out x : T;` is a ReferenceUsage, a directed feature of this port.
-    if (f.eClass === 'PortUsage') continue;
+    if (isNestedPort(model, f)) continue;
     const direction = directionFrom(model, portId, f.id);
     if (direction === undefined) continue;
-    out.push({ el: f, name: f.declaredName ?? `«${f.eClass}»`, direction });
+    out.push({ el: f, name: f.declaredName ?? effectiveNameOf(model, f) ?? `«${f.eClass}»`, direction });
   }
   return out;
 }
@@ -243,15 +243,21 @@ interface PortFeatures {
   nested: { el: ElementRecord; name: string }[];
 }
 
+/** A nested port, `:>> n { … }` over one, written with no keyword, too. */
+function isNestedPort(model: Model, f: ElementRecord): boolean {
+  return f.eClass === 'PortUsage' || (f.eClass === 'ReferenceUsage' && redefinedClosure(model, f).some((g) => g.eClass === 'PortUsage'));
+}
+
 /** The features of a port by kind; directions carry the net conjugation `acc` (of the ancestors) composed with the port's own. */
 function featuresByKind(model: Model, portId: ElementId, acc: boolean): PortFeatures {
   const out: PortFeatures = { directed: [], undirected: [], nested: [] };
   const seen = new Set<string>();
   for (const f of effectiveFeatures(model, portId)) {
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
-    const name = f.declaredName ?? undefined;
+    // `port p : ~Power { :>> maxCurrent = 2 [A]; }` writes no name: the feature has the one it redefines.
+    const name = f.declaredName ?? effectiveNameOf(model, f);
     const d = directionFrom(model, portId, f.id, acc);
-    if (f.eClass === 'PortUsage') {
+    if (isNestedPort(model, f)) {
       if (name !== undefined && !seen.has(`p:${name}`)) {
         seen.add(`p:${name}`);
         out.nested.push({ el: f, name });
@@ -431,6 +437,21 @@ export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
 /** The end features of an interface definition (`defId`), in declaration order. */
 export function definitionEndsFor(model: Model, defId: ElementId): ElementRecord[] {
   return effectiveFeatures(model, defId).filter((f) => f.attrs.isEnd === true);
+}
+
+/**
+ * Does `id` inherit two ends from a connection definition of the library? The library's copy here does not mark its ends, but
+ * "unless it is abstract, a connection definition or usage must have at least two end features" (SysML v2 §7.13.2), so one that
+ * is not abstract (`CausationConnections::Causation`) has them, and of the abstract ones the two that are binary by name.
+ * `Connections::Connection`, which every connection is, has none.
+ */
+export function hasLibraryEnds(model: Model, id: ElementId): boolean {
+  return generalizationsOf(model, id).some(
+    (g) =>
+      g.attrs.isLibrary === true &&
+      ['ConnectionDefinition', 'InterfaceDefinition', 'AllocationDefinition'].includes(g.eClass) &&
+      (g.attrs.isAbstract !== true || ['Connections::BinaryConnection', 'Interfaces::BinaryInterface'].includes(model.qualifiedName(g.id))),
+  );
 }
 
 /** The name a feature is known by, for pairing a written connector end. */

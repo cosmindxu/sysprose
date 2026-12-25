@@ -1641,6 +1641,9 @@ function reachOfEncoded(e: EncodedRow): RefusalReach {
   return reachOfRow(e.row, e.vars.map((v) => v.qualifiedName));
 }
 
+/** The feature a row of a written value gives it to. */
+const valueFeature = (e: EncodedRow): ElementId => e.row.instance?.featureId ?? e.row.element.id;
+
 /** What this obligation's asserted context reads: the goal, the premises, the encoded axioms kept. */
 function contextReach(
   row: EncodedRow,
@@ -1696,9 +1699,15 @@ function partialAntecedent(
   freed: boolean,
 ): Pick<SmtJudgement, 'outcome' | 'detail' | 'boundKind' | 'boundDetail'> | undefined {
   const reachedSet = contextReach(row, axioms, input.premises, reached);
+  // A binding names the feature of a part's definition where the goal reads the part's own (`P::D0::q`, `P::k::e::q`), so it is
+  // not among the axioms reached; the value written for its other end is one of the feature all the same.
+  const joining = input.axioms.filter((e) => e.row.source === 'bind' && e.encoded !== undefined && !axioms.includes(e) && e.row.vars.some((v) => reachedSet.features.has(v.featureId)));
+  const joined = new Set(joining.flatMap((e) => e.row.vars.map((v) => v.featureId)));
   const dropped = [
     ...input.premises.filter((p) => p.encoded === undefined),
-    ...axioms.filter((a) => a.encoded === undefined && refusalReaches(reachOfEncoded(a), reachedSet)),
+    ...axioms.filter(
+      (a) => a.encoded === undefined && (refusalReaches(reachOfEncoded(a), reachedSet) || (a.row.source === 'feature-value' && joined.has(valueFeature(a)))),
+    ),
   ];
   if (dropped.length === 0) return undefined;
   const named = dropped.map((d) => `${d.row.element.qualifiedName}: ${d.refusal?.reason ?? 'refused'}`).join('; ');
@@ -1717,7 +1726,7 @@ function partialAntecedent(
     };
   }
 
-  const asserted = [...axioms, ...input.premises].filter((e) => e.encoded !== undefined);
+  const asserted = [...axioms, ...joining, ...input.premises].filter((e) => e.encoded !== undefined);
   const pinned = pinnedSymbols(model, asserted);
   const valued = new Map<ElementId, boolean>();
   const hasValue = (id: ElementId): boolean => {
@@ -1728,13 +1737,16 @@ function partialAntecedent(
     }
     return v;
   };
+  // A value a gate refused, of a feature the rest of the context pins all the same: `q = if v >= 3 [°C] ? 500 [kg] else 1000 [kg]`
+  // beside `bind q = e.q` and e's `assert q == 5000 [kg]`. That it has a value does not say the two agree.
+  const twice = new Set(dropped.filter((e) => e.row.source === 'feature-value').map(valueFeature));
   // Where the solver's point may differ from the model's: a symbol of its own,
   // or a feature the model gives a value the encoding leaves free.
   const open = [
     ...dropped,
     ...asserted.filter((e) =>
       e.row.vars.some(
-        (v) => v.symbol !== undefined || (!pinned.has(v.qualifiedName) && hasValue(v.featureId)),
+        (v) => v.symbol !== undefined || twice.has(v.featureId) || (!pinned.has(v.qualifiedName) && hasValue(v.featureId)),
       ),
     ),
   ];

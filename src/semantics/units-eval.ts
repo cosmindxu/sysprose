@@ -90,7 +90,7 @@ import {
 } from './defining-equation';
 import { isBindingEdge } from './connectors';
 import { redefinedClosure } from './inheritance';
-import { connective, DOUBLE_DIGITS, keySegment, readQuotedName, refText, significantDigitsOf, type ExprNode, type Tri } from './expr';
+import { connective, DOUBLE_DIGITS, keySegment, readQuotedName, refText, remainderOf, significantDigitsOf, type ExprNode, type Tri } from './expr';
 import {
   addRationals,
   compareRationals,
@@ -99,6 +99,7 @@ import {
   multiplyRationals,
   negateRational,
   powerRational,
+  rationalValue,
   remainderRational,
   siRational,
   statedRational,
@@ -1354,12 +1355,12 @@ function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
       if (sa === undefined) return unknownQ('unit', a.unit);
       if (sb === undefined) return unknownQ('unit', b.unit);
       if (!dimEqual(a.dimension, b.dimension)) return dimensionRefusal(a, b);
-      return {
-        q: exactQ(
-          { magnitude: sa % sb, dimension: a.dimension, ...convertedOf(sumPower, a, b) },
-          both(a, b, remainderRational),
-        ),
-      };
+      // A remainder by zero divides by zero too. NaN in binary64, it was unequal to every number and neither above nor
+      // below one, so `q < 5.0` was violated and `q != 5.0` satisfied over a q that has no value.
+      if (sb === 0) return unknownQ('division-by-zero');
+      const exact = both(a, b, remainderRational);
+      const magnitude = exact === undefined ? remainderOf(sa, sb) : rationalValue(exact);
+      return { q: exactQ({ magnitude, dimension: a.dimension, ...convertedOf(sumPower, a, b) }, exact) };
     }
     case '^': {
       if (a.absolute || b.absolute) return unknownQ('offset', a.absolute ? a.unit : b.unit);
@@ -1376,6 +1377,8 @@ function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
       // A negative power of zero divides by zero, as `/` does: `0.0 ^ -1` is Infinity in binary64, and
       // `x * y ^ -1 >= 1.0` at y = 0 read T on the check, literal and numeric surfaces (a5 F4a).
       if (sa === 0 && exp < 0) return unknownQ('division-by-zero');
+      // No real number is a root of a negative one (`(-2.0) ^ 0.5`), nor is NaN, which every comparison then decided.
+      if (sa < 0 && Number.isFinite(exp) && !Number.isInteger(exp)) return unknownQ('not-quantity', undefined, 'a root of a negative number is no real number');
       // A power of the base's conversion, by the exponent's NUMBER — which has
       // to be a number: `2.0 ^ cap` is 2^(2^34) in bits and 2^(2^31) in bytes.
       const power = (pa: number, pb: number): number => (pb !== 0 ? Number.NaN : pa * exp);
@@ -1613,7 +1616,10 @@ function quantityScopeFor(
       const viaPackage = (): QEval | undefined => {
         if (!name.includes('.') || definitions.lexicalRefusal(contextId, name) !== undefined) return undefined;
         const pkg = lexicalPackageOf(model, contextId, name);
-        return pkg !== undefined && pkg !== contextId ? quantityScopeFor(model, pkg, inFlight, memo, reads)(name) : undefined;
+        if (pkg === undefined || pkg === contextId) return undefined;
+        // In the package's own instance where the reading is one of an instance: a binding there may join the feature to
+        // another value (`bind pp.w = z` beside `part pp { :>> w = 3; }`), and then it has neither.
+        return quantityScopeFor(model, pkg, inFlight, memo, reads, inst === undefined ? undefined : definitions.instanceNameOf(pkg))(name);
       };
       if (!reads) return viaPackage();
       const defined = definedQuantity(model, contextId, name, inFlight, memo, reads, inst);
@@ -1632,6 +1638,13 @@ function quantityScopeFor(
           )
         : undefined;
     const d = deriveFeature(model, id, inFlight, memo, definitions.readAt(contextId, name), child);
+    // A redefinition that states nothing (`attribute :>> u;`) of a feature an asserted equation fixes is listed for its
+    // name and has no value of its own: the equation's is read, as the scalar twin reads it. Left out here, the caller
+    // took the scalar's number for it, in no unit: `e.u <= m` over 1000 [kg] and 5000 [g] compared 1000 with 5000.
+    if (reads && !answered(d) && d.reason === 'unresolved' && d.contact === undefined && !hasStatedValue(model, model.require(id))) {
+      const defined = definedQuantity(model, contextId, name, inFlight, memo, reads, inst);
+      if (defined !== undefined) return defined;
+    }
     if (reads) note(reads, d);
     return derivationEval(d, name);
   };
@@ -1758,13 +1771,16 @@ export type DerivationMemo = Map<ElementId, FeatureDerivation> & {
    * ({@link replayLookups}).
    */
   asked?: Map<string, readonly InstanceLookup[]>;
+  /**
+   * The features whose binding class is being read ({@link boundDerivation}), and the instance symbols whose bound source is
+   * ({@link boundInInstanceQ}): one met again is a loop.
+   */
+  binding?: Set<ElementId>;
 };
 
 /** What one pass reads of the model once: the defining equations of each context, and its scope's names. */
 export interface DerivationPass {
   definitions: DefiningEquations;
-  /** Feature id → the other features a binding connector holds to its value, built on first use. */
-  bound?: Map<ElementId, ElementId[]>;
 }
 
 function passOf(model: Model, memo: DerivationMemo): DerivationPass {
@@ -2522,6 +2538,11 @@ function boundInInstanceQ(
   const ownName = sep >= 0 ? name.slice(sep + 1) : name;
   const child = d ? rebaseInstance(definitions, contextId, inst, d.instance) : `${inst}::${ownName}`;
   const symbol = `${child}::${ownName}`;
+  // The source is read with a stack of its own, so one that reads the name back (`bind v = u` over `u = v / q`) meets no
+  // feature in flight: it went round until the engine's stack ran out, at every level again.
+  const binding = (memo.binding ??= new Set());
+  if (binding.has(symbol)) return undefined;
+  binding.add(symbol);
   try {
     const src: BoundSource | undefined = boundSourceIn(model, symbol);
     if (!src || 'abstain' in src) return undefined;
@@ -2529,6 +2550,8 @@ function boundInInstanceQ(
   } catch (e) {
     const sentence = failedReadingSentence(ownName, child, e);
     return unknownQ('internal', sentence, sentence);
+  } finally {
+    binding.delete(symbol);
   }
 }
 
@@ -2838,6 +2861,11 @@ export function operandDerivation(
  * beside the asserted `L == 50.0` and L0's `default = 1.0` read M at the
  * assert's 50 (the literal skipped) on the check and the literal engine, where
  * the numeric surface reads L0's 1; so did the `=` twin.
+ *
+ * A member may read the feature back: `attribute w default = 5.0; attribute u = w; bind w = u;` holds w to a value that
+ * is w. Each member is derived with a stack of its own, so the loop shows in none of them; `memo.binding` keeps the
+ * features whose class is being read, and one met again has no value there. Its contact keeps what was derived from that
+ * out of the memo: asked by itself, a feature further along may have a value.
  */
 export function boundDerivation(
   model: Model,
@@ -2846,6 +2874,22 @@ export function boundDerivation(
 ): FeatureDerivation | undefined {
   const feat = model.get(featureId);
   if (!feat || hasStatedValue(model, feat)) return undefined;
+  const binding = (memo.binding ??= new Set());
+  if (binding.has(featureId)) {
+    const contact: Contact = { loops: new Set([featureId]), echoes: new Set(), guard: false };
+    return { ...claimOnly('unknown', 'unresolved'), contact, cause: contact };
+  }
+  binding.add(featureId);
+  try {
+    return boundWithin(model, feat, memo);
+  } finally {
+    binding.delete(featureId);
+  }
+}
+
+/** {@link boundDerivation} of `feat`, whose class is being read. */
+function boundWithin(model: Model, feat: ElementRecord, memo: DerivationMemo): FeatureDerivation | undefined {
+  const featureId = feat.id;
   const members: Array<{ p: ElementRecord; d: FeatureDerivation | undefined; stated: boolean }> = [];
   for (const partner of boundTo(model, featureId, memo)) {
     const p = model.get(partner);
@@ -2853,6 +2897,9 @@ export function boundDerivation(
     const stated = hasStatedValue(model, p) || passOf(model, memo).definitions.redefinedValueOf(p) !== undefined;
     members.push({ p, d: stated ? deriveFeature(model, partner, new Map(), memo) : definitionDerivation(model, partner, memo), stated });
   }
+  // What the members met of the features in flight, so that no answer resting on it is kept.
+  const contact = members.reduce<Contact | undefined>((met, { d }) => mergeContact(met, d?.contact), undefined);
+  const met = contact === undefined ? {} : { contact };
   const valued = (d: FeatureDerivation | undefined): d is FeatureDerivation => d !== undefined && (d.q !== undefined || d.b !== undefined);
   const defined = members.find((m) => !m.stated && valued(m.d));
   if (defined) {
@@ -2860,17 +2907,17 @@ export function boundDerivation(
       if (!m.stated || !valued(m.d)) continue;
       const verdict = sameBoundValue(defined.d!, m.d);
       if (verdict === 'same') continue;
-      return claimOnly('unknown', 'contradiction', boundAgainstAssertSentence(model, feat, defined.p, m.p, defined.d!.definedBy, verdict));
+      return { ...claimOnly('unknown', 'contradiction', boundAgainstAssertSentence(model, feat, defined.p, m.p, defined.d!.definedBy, verdict)), ...met };
     }
   }
   for (const { d } of members) {
     if (!d || d.claim === 'literal') continue;
-    if (d.q && d.derived) return { ...judgeDerivation(model, featureId, d.q), ...(d.depth ? { depth: d.depth } : {}) };
+    if (d.q && d.derived) return { ...judgeDerivation(model, featureId, d.q), ...(d.depth ? { depth: d.depth } : {}), ...met };
     if (d.q || d.b !== undefined) continue;
     // A partner whose own derivation is refused: so is this reading of it.
-    if (isRefusalReason(d.reason)) return { ...claimOnly('unknown', d.reason, d.detail, d.message) };
+    if (isRefusalReason(d.reason)) return { ...claimOnly('unknown', d.reason, d.detail, d.message), ...met };
   }
-  return undefined;
+  return contact === undefined ? undefined : { ...claimOnly('unknown', 'unresolved'), contact, cause: contact };
 }
 
 /**
@@ -2883,6 +2930,9 @@ export function boundApart(model: Model, featureId: ElementId, memo: DerivationM
   if (partners.length === 0) return false;
   const { definitions } = passOf(model, memo);
   let first: FeatureDerivation | undefined;
+  let unread = false;
+  let standing = false;
+  let equation = false;
   for (const id of [featureId, ...partners]) {
     const f = model.get(id);
     if (f === undefined) continue;
@@ -2898,11 +2948,17 @@ export function boundApart(model: Model, featureId: ElementId, memo: DerivationM
         : definitionDerivation(model, id, memo);
     // One end is refused for it already, in the binding's own finding.
     if (d?.reason === 'contradiction') return true;
-    if (d === undefined || (d.q === undefined && d.b === undefined)) continue;
+    if (d === undefined || (d.q === undefined && d.b === undefined)) {
+      // A value the text gives one end and nothing reads (`:>> e.q = 1 / 100`): what gives another end one may contradict it.
+      // A default stands against an equation, and gives way to a value.
+      if (hasStatedValue(model, written)) written.attrs.defaultValue === true ? (standing = true) : (unread = true);
+      continue;
+    }
+    equation ||= !moved && !hasStatedValue(model, written);
     if (first === undefined) first = d;
     else if (sameBoundValue(first, d) === 'differs') return true;
   }
-  return false;
+  return (unread && first !== undefined) || (standing && equation);
 }
 
 /**
@@ -2916,13 +2972,16 @@ function sameBoundValue(a: FeatureDerivation, b: FeatureDerivation): 'same' | 'd
   const x = siExact(a.q);
   const y = siExact(b.q);
   if (x !== undefined && y !== undefined) return compareRationals(x, y) === 0 ? 'same' : 'differs';
+  // One without an exact reading (`100.0 ** 3`) is still not a number far from it.
+  const [m, n] = [quantityIn(a.q, undefined)?.magnitude, quantityIn(b.q, undefined)?.magnitude];
+  if (m !== undefined && n !== undefined && Math.abs(m - n) > 1e-6 * Math.max(Math.abs(m), Math.abs(n))) return 'differs';
   return 'undecided';
 }
 
 /** The other members of `featureId`'s binding class, in the order the model states them. */
-export function boundTo(model: Model, featureId: ElementId, memo: DerivationMemo): ElementId[] {
-  const pass = passOf(model, memo);
-  if (!pass.bound) {
+export function boundTo(model: Model, featureId: ElementId, _memo: DerivationMemo): ElementId[] {
+  let kept = BOUND_TO.get(model);
+  if (kept === undefined || kept.rev !== model.rev) {
     const bound = new Map<ElementId, ElementId[]>();
     const join = (a: ElementId, b: ElementId) => {
       const list = bound.get(a);
@@ -2952,10 +3011,14 @@ export function boundTo(model: Model, featureId: ElementId, memo: DerivationMemo
       }
       bound.set(id, all);
     }
-    pass.bound = bound;
+    kept = { rev: model.rev, bound };
+    BOUND_TO.set(model, kept);
   }
-  return pass.bound.get(featureId) ?? [];
+  return kept.bound.get(featureId) ?? [];
 }
+
+/** {@link boundTo}'s table of a revision: every feature read asks it, each in a pass of its own. */
+const BOUND_TO = new WeakMap<Model, { rev: number; bound: Map<ElementId, ElementId[]> }>();
 
 /**
  * The sentence an operand whose derivation is REFUSED makes a relation that
@@ -3060,10 +3123,13 @@ export type Reading = { q: Quantity } | { b: boolean } | { refused: QReason };
 
 const readingOf = (r: QEval): Reading => (isQUnknown(r) ? { refused: r.reason } : r);
 
-/** What each name reads as in `contextId`, as a check written there reads it. */
-export function readingsIn(model: Model, contextId: ElementId, memo: DerivationMemo = new Map()): (name: string) => Reading | undefined {
+/**
+ * What each name reads as in `contextId`, as a check written there reads it. A check has the names an equation fixes bound
+ * for it; `defined` reads those too, in the instance the name is of, as a value written there does.
+ */
+export function readingsIn(model: Model, contextId: ElementId, memo: DerivationMemo = new Map(), defined = false): (name: string) => Reading | undefined {
   const inst = passOf(model, memo).definitions.instanceNameOf(contextId);
-  const scope = quantityScopeFor(model, contextId, new Map(), memo, undefined, inst);
+  const scope = quantityScopeFor(model, contextId, new Map(), memo, defined ? { depth: 0 } : undefined, inst);
   return (name) => {
     const r = scope(name);
     return r === undefined ? undefined : readingOf(r);

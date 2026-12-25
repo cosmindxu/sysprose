@@ -48,7 +48,7 @@
  * given, and nothing writes to a file. The tool tells, the agent edits.
  */
 
-import { pathValuesNested } from '@semantics/path-values';
+import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { TextRange } from '@validation/types';
 import { promptsFor, type ApplicablePrompt } from './analytics';
@@ -60,6 +60,7 @@ import {
   type ContractSubject,
   type RelationReading,
 } from '../semantics/contracts';
+import { sharedDefinitions } from '../semantics/defining-equation';
 import { featureIdsFor } from '../semantics/evaluate-model';
 import { constructText, refText, type ExprNode } from '../semantics/expr';
 import { parseRelationBody, type LoweredLiteral } from '../semantics/relations';
@@ -405,7 +406,7 @@ function dictionaryFor(
       unit: facets.unit ?? null,
       dimension: dimension ? dimToString(dimension) : null,
       claim: derivation.claim,
-      value: valueAsWritten(el),
+      value: valueAsWritten(model, el),
       // `mismatch` is a feature the quantity scopes EXCLUDE, and `unknown` is
       // one nothing could evaluate; either way a clause that compared it would
       // be refused at gate 3, so the dictionary says so before it is written.
@@ -420,9 +421,13 @@ function dictionaryFor(
   );
 }
 
-/** A feature's value as the file writes it — the author's digits, not a re-render. */
-function valueAsWritten(el: ElementRecord): string | null {
+/**
+ * A feature's value as the file writes it — the author's digits, not a re-render. `null` where the reading of a value
+ * given by a path puts one no check reads ({@link pathValuesNested}): the file writes no such text for the feature.
+ */
+function valueAsWritten(model: Model, el: ElementRecord): string | null {
   const raw = el.attrs.value;
+  if (writtenModel(model).get(el.id)?.attrs.value !== raw) return null;
   if (raw === undefined || raw === null) return null;
   if (typeof el.attrs.valueText === 'string') return el.attrs.valueText;
   return typeof raw === 'string' ? raw : String(raw);
@@ -1180,7 +1185,15 @@ export async function propertyCheck(
   const dictionary = dictionaryFor(model, requirementId, subject);
   const legal = new Map(dictionary.map((d) => [d.name, d]));
   const names = pathsOf(body.node).filter((p) => !body.literals.has(p));
-  const unresolved = names.filter((p) => !legal.has(p));
+  // The dictionary offers the features whose value is stated there. One a binding or an asserted equation gives its value,
+  // or that has none yet, is as much a name of the subject, and `verify` reads it.
+  const unvalued = new Map<string, ElementId>();
+  for (const name of names) {
+    if (legal.has(name) || (subject?.name ? !name.startsWith(`${subject.name}.`) : !name.includes('.'))) continue;
+    const id = sharedDefinitions(model).scope(requirementId, 'all').get(name);
+    if (id !== undefined && model.get(id)?.eClass === 'AttributeUsage') unvalued.set(name, id);
+  }
+  const unresolved = names.filter((p) => !legal.has(p) && !unvalued.has(p));
   if (unresolved.length > 0) {
     const suggested = unresolved.flatMap((n) => nearest(n, [...legal.keys()]));
     const expected = suggested.filter((s, i) => suggested.indexOf(s) === i).slice(0, 3);
@@ -1197,7 +1210,7 @@ export async function propertyCheck(
   }
   const reads = names.map((name) => ({
     name,
-    qualifiedName: legal.get(name)?.qualifiedName ?? name,
+    qualifiedName: legal.get(name)?.qualifiedName ?? model.qualifiedName(unvalued.get(name)!),
   }));
   gates.push(
     passed(2, `resolves ${names.length}/${names.length} name(s) in the scope of \`${component}\``),

@@ -42,7 +42,7 @@
  * factors are logarithms) is that double's own rational.
  */
 
-import { connective, exprEqual, refText, type ExprNode, type Tri } from './expr';
+import { connective, exprEqual, refText, remainderOf, type ExprNode, type Tri } from './expr';
 import { decimalRational, numeralRational, scaleRational, type Rational } from './smt/encode';
 import { resolveUnit, type FactorTerm } from './units';
 
@@ -224,6 +224,11 @@ export function powerRational(base: Rational, exponent: Rational): Rational | un
     if (e > 1n) square = multiplyRationals(square, square);
   }
   return result && square ? result : undefined;
+}
+
+/** The double nearest a rational, or as good as: NaN for one of parts too long for a double each. */
+export function rationalValue(r: Rational): number {
+  return Number(r.num) / Number(r.den);
 }
 
 /** The sign of `a − b`. */
@@ -539,7 +544,7 @@ function foldBinary(
     case '/':
       return arithmetic(a, b, l.exact, r.exact, (x, y) => x / y, divideRationals);
     case '%':
-      return arithmetic(a, b, l.exact, r.exact, (x, y) => x % y, remainderRational);
+      return arithmetic(a, b, l.exact, r.exact, remainderOf, remainderRational);
     case '^':
       return arithmetic(a, b, l.exact, r.exact, (x, y) => x ** y, powerRational);
   }
@@ -575,9 +580,10 @@ function arithmetic(
 ): Folded {
   if (typeof a !== 'number' || typeof b !== 'number') return UNKNOWN;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return UNKNOWN;
-  const value = f(a, b);
-  if (!Number.isFinite(value)) return UNKNOWN;
   const e = ea !== undefined && eb !== undefined ? g(ea, eb) : undefined;
+  // A remainder of rounded operands may be a whole divisor off ({@link remainderOf}): the exact one is taken where there is one.
+  const value = f === remainderOf && e !== undefined ? rationalValue(e) : f(a, b);
+  if (!Number.isFinite(value)) return UNKNOWN;
   return e ? { value, exact: e } : { value };
 }
 

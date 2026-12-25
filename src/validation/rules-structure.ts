@@ -44,7 +44,7 @@ import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } fro
 import { conforms } from '../semantics/conformance';
 import { definitionEndsOf, directedFeaturesOf, endPairs, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
-import { childNamed, findTypeFeature, namedInContext, namesPayload, namesStatementLocal, resolveFullName } from '../semantics/bind';
+import { childNamed, findTypeFeature, keywordFeatures, namedInContext, namesPayload, namesStatementLocal, resolveFullName, specialisesImplied } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
@@ -406,6 +406,10 @@ export const subsetTypeConformance: ValidationRule = {
       if (subTypes.some((t) => conforms(model, supType, t))) continue;
       // Every item definition is an Item without saying so (checkItemDefinitionSpecialization), one of the library's too.
       if (model.qualifiedName(supType) === 'Items::Item' && subTypes.some((t) => isKindOf(model.get(t)?.eClass ?? '', 'ItemDefinition'))) continue;
+      // So is every definition of a kind one of the library type its kind has: `verification t : V :> verificationCases;`.
+      // Anything, and what a semantic keyword (`#role part def Boss`, or `#role` on the subsetting usage itself) makes the type.
+      if (subTypes.some((t) => specialisesImplied(model, t, supType))) continue;
+      if (keywordFeatures(model, subId).some((k) => specialisesImplied(model, k.id, supType))) continue;
       const name = (id: ElementId): string => model.get(id)?.declaredName ?? id;
       const things = [...subTypes, supType].every((t) => isKindOf(model.get(t)?.eClass ?? '', 'OccurrenceDefinition'));
       out.push({
@@ -1737,7 +1741,9 @@ export const enumerationMembers: ValidationRule = {
       if (!isUserElement(def)) continue;
       const dn = qualifiedLabel(model, def);
       for (const c of model.children(def.id)) {
-        if (!isUserElement(c) || isRelationship(c.eClass) || !isKindOf(c.eClass, 'Usage')) continue;
+        // An annotation is no value: the notation takes one beside the values, a comment, a `doc` or a `@M { … }`
+        // (EnumerationBody: `AnnotatingMember | EnumerationUsageMember`).
+        if (!isUserElement(c) || isRelationship(c.eClass) || !isKindOf(c.eClass, 'Usage') || c.eClass === 'MetadataUsage') continue;
         const literal = c.eClass === 'EnumerationUsage' || (c.eClass === 'ReferenceUsage' && typeof c.attrs.unparsedText !== 'string');
         if (!literal) {
           mk(`Enumeration definition "${dn}" owns ${qualifiedLabel(model, c)}, a ${c.eClass.replace(/Usage$/, '').toLowerCase()} usage; every owned member of an enumeration definition is an enumerated value (SysML v2 §7.8.2).`, c.id);

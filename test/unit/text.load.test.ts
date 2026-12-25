@@ -188,6 +188,7 @@ describe('a web of part definitions that type parts of each other loads', () => 
     'package G {\n' +
     edges.map((to, i) => `  part def A${i} { attribute load default = 1.0; ${to.map((j) => `part x${j} : A${j};`).join(' ')} }\n`).join('') +
     '  part a : A0;\n  constraint kT { a.load <= 5.0 }\n  constraint kF { a.load >= 5.0 }\n' +
+    '  constraint nT { a.x1.load <= 5.0 }\n  constraint nF { a.x1.load >= 5.0 }\n' +
     '  constraint dT { a.x1.x3.load <= 5.0 }\n  constraint dF { a.x1.x3.load >= 5.0 }\n}\n';
   const WEBS: Record<string, number[][]> = {
     'five fully typed definitions': [1, 2, 3, 4, 0].map((_, i) => [0, 1, 2, 3, 4].filter((j) => j !== i)),
@@ -201,12 +202,25 @@ describe('a web of part definitions that type parts of each other loads', () => 
       expect(performance.now() - t0).toBeLessThan(120_000);
       expect(checks['G::kT']!.result).toBe('satisfied');
       expect(checks['G::kF']!.result).toBe('violated');
+      expect(checks['G::nT']!.result).toBe('satisfied');
+      expect(checks['G::nF']!.result).toBe('violated');
       for (const k of ['G::dT', 'G::dF']) {
         expect(checks[k]!.result, k).toBe('unknown');
         expect(checks[k]!.message, k).toContain('are not all read');
       }
     }, 300_000);
   }
+
+  // Three hundred contexts, each above the same web: a walk that lists the routes of the web for each one never ends.
+  it('loads three hundred definitions of nine parts each in seconds', async () => {
+    const edges = Array.from({ length: 300 }, (_, i) => [1, 3, 7, 20, 45, 90, 131, 200, 271].map((d) => (i + d) % 300));
+    const t0 = performance.now();
+    const { model: m } = await loadModelText(web(edges), { fileName: 'g.sysml' });
+    expect(performance.now() - t0).toBeLessThan(60_000);
+    const checks = Object.fromEntries(checkConstraints(m!).map((c) => [m!.qualifiedName(c.id), c.result]));
+    expect(checks['G::kT']).toBe('satisfied');
+    expect(checks['G::kF']).toBe('violated');
+  }, 120_000);
 });
 
 describe('the loader and the UI store bind a model the same way', () => {

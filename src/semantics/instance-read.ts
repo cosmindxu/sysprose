@@ -149,7 +149,8 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   }
   if (typeof raw === 'boolean') return { value: raw };
   // No unit asked for: the unit the feature is declared in, at the root of what it redefines.
-  if (unit === '') {
+  const asked = unit !== '';
+  if (!asked) {
     const root = [...redefinedClosure(model, f)].reverse().find((g) => (cellText(g.attrs.unit)?.trim() ?? '') !== '');
     unit = cellText(root?.attrs.unit)?.trim() ?? cellText(holder.attrs.unit)?.trim() ?? '';
   }
@@ -160,7 +161,11 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
       const kind = declaredFacetsOf(model, f.id).kindDimension;
       return kind === undefined || dimEqual(kind, DIMENSIONLESS) ? { value: lit } : { value: lit, dim: kind, written: { value: lit } };
     }
-    if (from === '' || from === unit) return { value: lit, unit, written: { value: lit, unit } };
+    if (from === '') {
+      // A bare number that redefines one stated in a unit does not say it is in that unit: a check reads it as plain.
+      return asked ? { refusal: `${q(model, holder.id)} is stated without a unit, and the feature it redefines is stated in ${unit}` } : { value: lit, written: { value: lit } };
+    }
+    if (from === unit) return { value: lit, unit, written: { value: lit, unit } };
     const a = resolveUnit(from);
     const b = unit === '' ? undefined : resolveUnit(unit);
     if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) {

@@ -434,6 +434,24 @@ describe('interface automata — check-behaviour --interfaces', () => {
     expect(f.witness.at(-1)!.label).toContain('B: send rs via s; A: no transition accepting rs');
   });
 
+  it('an effect that sends inside an `if` or a loop has no verdict: how often it sends is not said', async () => {
+    const server = `
+  part def Server { port s : ServerP;
+    exhibit state m { entry; then idle; state idle; state busy { entry action r { send new Resp() via s; } }
+      transition t1 first idle accept Req via s then busy; } }
+  ${SYS}`;
+    const client = (ask: string) => `
+  part def Client { port c : ClientP; ${ask}
+    exhibit state m { entry; then idle; state idle; state wait; state fin;
+      transition t1 first idle do ask then wait; transition t2 first wait accept Resp via c then fin; } }`;
+    expect((await run(`${client('action ask { send new Req() via c; }')} ${server}`)).out.kind).toBe('compatible');
+    for (const ask of ['action ask { if true { send new Req() via c; } }', 'action ask loop { send new Req() via c; } until true;']) {
+      const { out } = await run(`${client(ask)} ${server}`);
+      expect(out.kind, ask).toBe('no-verdict');
+      if (out.kind === 'no-verdict') expect(out.reason, ask).toContain('sends inside an `if` or a loop');
+    }
+  });
+
   it('an exit action and an effect that send, in order: the first output meets a receiver that cannot take it', async () => {
     const server = (body: string) => `${TWO}
   part def Server { port s : SP2;

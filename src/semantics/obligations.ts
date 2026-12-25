@@ -1164,6 +1164,8 @@ function featureValueAxiom(
   if (name === undefined || name === '') return undefined;
   if (raw === undefined || raw === null) return undefined;
   if (RELATION_KINDS.has(el.eClass)) return undefined;
+  // `assign got := 1;` says what got becomes when the step runs: beside `got := 0` it is no contradiction, and no fact.
+  if (el.eClass === 'AssignmentActionUsage') return undefined;
   if (underMetadata(model, el)) return undefined;
   // A `default` a binding overrides is no fact: the binding's axiom is.
   if (defaultGivesWay(model, el)) return undefined;
@@ -2717,7 +2719,11 @@ function instanceValueRow(
     }
   }
   const reading = readRelation(model, { ...valueSource, id: target.id, ownerId: context.id }, text.trim(), memo, name, valueSource, path);
-  const encodable = unreadAxiom('axiom', reading.encodable, reading.unread);
+  // A value reading a name the instance declares anew without `:>>` (`part e : D { attribute u = 9.0; }` over D's `u default
+  // = 5.0; v = u * 2.0`): refused with the asserts and bindings that do. By name v is 18 there, by D's own u it is 10, and
+  // the SMT engine proved `e.v > 15.0` where the check reads neither.
+  const hidden = valueSource.ownerId != null ? hiddenReadSentence(model, text.trim(), valueSource.ownerId, context.id, relationNamesOf(text)) : undefined;
+  const encodable: Encodable = hidden !== undefined ? { reason: 'unread-definition', detail: hidden } : unreadAxiom('axiom', reading.encodable, reading.unread);
   return {
     requirement: null,
     shortId: '',
@@ -2726,7 +2732,7 @@ function instanceValueRow(
     source: 'feature-value',
     element: instanceElement(model, target, path),
     expression: reading.expression,
-    node: reading.node,
+    node: hidden !== undefined ? null : reading.node,
     vars: reading.variables,
     sortPerVar: reading.sortPerVar,
     scaled: reading.scale !== undefined,

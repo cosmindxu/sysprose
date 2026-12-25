@@ -481,7 +481,7 @@ function cacheFor(model: Model): RegionCache {
   return fresh;
 }
 
-const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), written: () => undefined, isA: () => false, single: () => false, facetsOf: () => ({}) });
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, written: () => undefined, isA: () => false, single: () => false, facetsOf: () => ({}) });
 
 /** The value scope a region's guards and effects are evaluated in. */
 export function regionScope(model: Model, regionId: ElementId): RunScope {
@@ -1933,6 +1933,8 @@ function performSteps(p: Performance, owner: ElementRecord, members: readonly El
   const steps = members.filter((c) => isActionStep(c) && !(top && c.eClass === 'SendActionUsage') && mayAct(model, c));
   const edges = members.filter((c) => SUCCESSION_KINDS.has(c.eClass) || c.eClass === 'TransitionUsage' || c.attrs.successionFlow === true);
   const nodes = members.find((c) => ['DecisionNode', 'ForkNode', 'JoinNode', 'MergeNode'].includes(c.eClass));
+  const stray = members.find((c) => LOOPS.has(c.eClass) && loopUnread(model, c) !== undefined);
+  if (stray !== undefined) p.refuse(`${quotedName(model, stray)}: ${loopUnread(model, stray)}`);
   if (steps.length > 0 && nodes !== undefined) p.refuse(`${quotedName(model, owner)} holds a ${nodes.eClass === 'DecisionNode' ? 'decision' : 'fork, join or merge'}`);
   if (steps.length > 0 && edges.length > 0) {
     if (edges.some((e) => e.eClass === 'TransitionUsage' || strAttr(e, 'guard') !== undefined)) p.refuse(`${quotedName(model, owner)} orders its steps with a condition`);
@@ -1986,10 +1988,33 @@ const spend = (p: Performance, x: ElementRecord): void => {
   if (--p.budget.left < 0) p.refuse(`${quotedName(p.model, x)} was still running after ${PERFORM_BUDGET} passes`);
 };
 
+const LOOPS = new Set(['WhileLoopActionUsage', 'ForLoopActionUsage']);
+
+/** A model stored by an earlier version holds a loop with a name as a plain action, whose body would be taken once. */
+export const isStoredLoop = (el: ElementRecord): boolean => el.eClass === 'ActionUsage' && strAttr(el, 'loopKind') !== undefined;
+export const STORED_LOOP = 'an earlier version stored this loop as a plain action; open its text again to have it read as a loop';
+
+/** Why the body of `loop` cannot be gone round as written, or `undefined`; asked by the run of an action and of a state behaviour. */
+export function loopUnread(model: Model, loop: ElementRecord): string | undefined {
+  const kids = model.children(loop.id);
+  if (loop.attrs.loopKind === 'until' && strAttr(loop, 'body') === undefined && !kids.some((c) => isActionStep(c))) return 'it is an `until` with no loop before it (SysML v2 §7.17.6)';
+  const from = inheritedActions(model, loop).find((g) => mayAct(model, g));
+  if (from !== undefined) return `it is a loop that also has the steps of ${quotedName(model, from)}, and nothing says when they are performed`;
+  // `loop action a { attribute k; … } until a.k > 3;`: values are kept by name, and one a pass gives `k` is not under `a.k`.
+  const names = new Set([loop.declaredName, ...kids.filter((c) => c.attrs.asBody === true).map((c) => c.declaredName)]);
+  for (const text of [strAttr(loop, 'until'), strAttr(loop, 'condition')]) {
+    const head = (headsReadIn(text) ?? []).find((h) => names.has(h));
+    if (head !== undefined) return `its condition \`${text}\` reads a feature of \`${head}\`, the body it goes round, by a path`;
+  }
+  return undefined;
+}
+
 /** Perform one step of a body. */
 function performStep(p: Performance, x: ElementRecord): void {
   const { model } = p;
   const kids = model.children(x.id);
+  const untold = LOOPS.has(x.eClass) ? loopUnread(model, x) : undefined;
+  if (untold !== undefined) return p.refuse(`${quotedName(model, x)}: ${untold}`);
   switch (x.eClass) {
     case 'AssignmentActionUsage':
       return performAssignment(p, x);
@@ -2005,7 +2030,7 @@ function performStep(p: Performance, x: ElementRecord): void {
     }
     case 'WhileLoopActionUsage': {
       const until = strAttr(x, 'until') ?? (strAttr(x, 'loopKind') === 'until' ? strAttr(x, 'condition') : undefined);
-      const cond = until === undefined ? strAttr(x, 'condition') : undefined;
+      const cond = strAttr(x, 'loopKind') === 'until' ? undefined : strAttr(x, 'condition');
       if (until === undefined && cond === undefined) return p.refuse(`${quotedName(model, x)} is a loop with no condition`);
       while (cond === undefined || conditionOf(p, x, cond)) {
         spend(p, x);
@@ -2045,6 +2070,9 @@ function performAction(p: Performance, x: ElementRecord): void {
   if (p.stack.includes(x.id)) return p.refuse(`${quotedName(model, x)} performs itself`);
   if (p.stack.length > 0 && x.attrs.stateSubaction !== undefined) return p.refuse(`${quotedName(model, x)} is itself a state behaviour, so the reference would chain or loop`);
   const q: Performance = { ...p, stack: [...p.stack, x.id] };
+  if (isStoredLoop(x)) return p.refuse(`${quotedName(model, x)}: ${STORED_LOOP}`);
+  // `entry a;`, `perform a;` of `action a loop { … }`: what is performed goes round, and is no list of steps.
+  if (LOOPS.has(x.eClass) || x.eClass === 'IfActionUsage') return performStep(q, x);
   const from = inheritedActions(model, x).filter((g) => mayAct(model, g));
   const steps = model.children(x.id).filter((c) => isActionStep(c));
   const own = steps.some((c) => c.eClass !== 'SendActionUsage' && mayAct(model, c)) || strAttr(x, 'effect') !== undefined || strAttr(x, 'target') !== undefined;
@@ -2308,7 +2336,7 @@ const NAME_EFFECT = /^(?:[A-Za-z_][A-Za-z0-9_]*|'[^']*')(?:::(?:[A-Za-z_][A-Za-z
 
 /** The actions a bare name denotes from `from`'s scope: the nearest enclosing namespace that has one, else a qualified name. */
 export function actionsNamed(model: Model, from: ElementRecord, text: string): ElementRecord[] {
-  const isAct = (e: ElementRecord): boolean => e.eClass === 'ActionUsage' || e.eClass === 'ActionDefinition';
+  const isAct = (e: ElementRecord): boolean => e.eClass === 'ActionUsage' || e.eClass === 'ActionDefinition' || LOOPS.has(e.eClass);
   const simple = text.replace(/'/g, '');
   for (let o = from.ownerId != null ? model.get(from.ownerId) : undefined; o; o = o.ownerId != null ? model.get(o.ownerId) : undefined) {
     const hit = model.children(o.id).filter((c) => isAct(c) && c.declaredName === simple);

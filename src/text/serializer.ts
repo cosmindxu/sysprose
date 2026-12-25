@@ -29,7 +29,7 @@ import {
   type ElementId,
   type ElementRecord,
 } from '@core/index';
-import { childNamed, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
+import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from '@semantics/inheritance';
 import { isKindOf } from '@semantics/metaclasses';
@@ -393,7 +393,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   if (el.eClass === 'Succession' || el.eClass === 'SuccessionFlow') return successionLine(model, el, indent);
   if (el.eClass === 'TransitionUsage' || el.eClass === 'TransitionFeature')
     return transitionLine(model, el, pad);
-  if (el.eClass === 'Dependency') return dependencyLine(model, el, pad);
+  if (el.eClass === 'Dependency') return dependencyLine(model, el, indent);
   if ((el.eClass === 'Flow' || el.eClass === 'FlowUsage') && hasEndpoints(el))
     return flowLine(model, el, indent);
   if (el.eClass === 'BindingConnectorAsUsage') return bindLine(model, el, indent);
@@ -413,7 +413,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   // these kinds otherwise fall through to the generic path, which would emit
   // their raw eClass (e.g. `AcceptActionUsage`) as a keyword — unparseable.
   if (el.attrs.actionKind !== undefined) return behaviorLine(model, el, indent);
-  if (el.eClass === 'WhileLoopActionUsage' || el.eClass === 'ForLoopActionUsage')
+  if (LOOPS.has(el.eClass) && !isDeclaredLoop(el))
     return loopLine(model, el, indent);
   if (el.eClass === 'IfActionUsage') return ifLine(model, el, indent);
   if (el.attrs.featureRole === 'return') return returnLine(model, el, indent);
@@ -428,7 +428,14 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
 
 /* ────────────────────────────── headers ───────────────────────────────── */
 
+const LOOPS = new Set(['WhileLoopActionUsage', 'ForLoopActionUsage']);
+
+/** Is the loop written with the declaration of an action before it (`action a : T loop { … }`)? */
+const isDeclaredLoop = (el: ElementRecord): boolean => LOOPS.has(el.eClass) && (el.declaredName !== undefined || el.declaredShortName !== undefined || el.attrs.loopDeclared === true);
+
 function keywordOf(el: ElementRecord): string {
+  // `action a loop { … }`: a loop with a declaration of its own is written as the action it is.
+  if (LOOPS.has(el.eClass)) return 'action';
   return TEXTUAL_KEYWORD[el.eClass] ?? el.eClass;
 }
 
@@ -588,11 +595,11 @@ function header(model: Model, el: ElementRecord): string {
   // keyword-less so the reparse does not add a spurious isRef flag.
   // A variant reference (`variant smallEngine;`, SysML v2 §7.6.7) has no keyword: its name is the subsetting's target.
   // So has an event given by a path (`event a.b;`, §7.9.5).
-  const variantRef = el.attrs.variantRef === true && (el.attrs.isVariant === true || el.attrs.isEvent === true) && el.declaredName === undefined;
+  const variantRef = el.attrs.variantRef === true && (el.attrs.isVariant === true || el.attrs.isEvent === true || el.attrs.viewRendering === 'render') && el.declaredName === undefined;
   // `end #cause x : T;` has no kind keyword, and `ref` there would be read back as one written.
   // Nor is it written on any other end that had none: `end p1 : P;` of an interface is a port (BNF DefaultInterfaceEnd).
   const taggedEnd = el.eClass === 'ReferenceUsage' && el.attrs.isEnd === true && el.attrs.isRef !== true;
-  if (!variantRef && !taggedEnd && !kindlessOccurrence && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
+  if ((!variantRef || el.attrs.viewRendering === 'render') && !taggedEnd && !kindlessOccurrence && !((el.eClass === 'ReferenceUsage' || el.eClass === 'EnumerationUsage') && el.attrs.keywordless === true)) {
     parts.push(el.attrs.noKeyword === true ? 'def' : typeof el.attrs.viewRendering === 'string' ? el.attrs.viewRendering : keywordOf(el));
   }
   // `all` (sufficient, KerML §7.3.2) stands after the keyword, before the name (BNF DeclarationTail).
@@ -639,7 +646,7 @@ function header(model: Model, el: ElementRecord): string {
     if (at >= 0) {
       const ref = specFrags.splice(at, 1)[0].slice(4);
       // `event a.b;` refers by its path; the last name alone would declare an event of that name.
-      const id = el.attrs.isEvent === true && !/[.:]/.test(ref) ? model.relationshipsFrom(el.id).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
+      const id = (el.attrs.isEvent === true || el.attrs.viewRendering === 'render') && !/[.:]/.test(ref) ? model.relationshipsFrom(el.id).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0] : undefined;
       parts.push(id === undefined ? ref : qualifiedRef(model, id));
     }
   }
@@ -890,7 +897,26 @@ function operatorFor(eClass: string): string {
 /* ────────────────────────────── bodies ────────────────────────────────── */
 
 function nodeWithBody(model: Model, el: ElementRecord, indent: number): string {
-  return renderWithBody(model, el, indent, header(model, el));
+  return withUntil(el, renderActionBody(model, el, indent, header(model, el)));
+}
+
+/** The body of a loop or of a branch where it is one action with a declaration of its own (`loop action a { … }`), as text. */
+function namedBody(model: Model, members: readonly ElementRecord[], indent: number): string | undefined {
+  if (members.length !== 1 || members[0]!.attrs.asBody !== true) return undefined;
+  return serializeElement(model, members[0]!.id, indent).trimStart().replace(/;$/, ' { }');
+}
+
+/** {@link renderWithBody}, or for a loop the named action that is its body. */
+function renderActionBody(model: Model, el: ElementRecord, indent: number, head: string): string {
+  if (!LOOPS.has(el.eClass)) return renderWithBody(model, el, indent, head);
+  const body = namedBody(model, bodyMembers(model, el), indent);
+  // A loop has a body, be it an empty one (BNF ActionBodyParameter).
+  return body === undefined ? renderWithBody(model, el, indent, head).replace(/;$/, ' { }') : `${INDENT.repeat(indent)}${head} ${body}`;
+}
+
+/** `loop { … } until c;` and `action a loop { … } until c;` (SysML v2 §7.17.6): the `until` the mapper keeps on the loop. */
+function withUntil(el: ElementRecord, line: string): string {
+  return typeof el.attrs.until === 'string' && el.attrs.until !== '' ? `${line.replace(/;$/, '')} until ${el.attrs.until};` : line;
 }
 
 /**
@@ -1081,6 +1107,7 @@ export function unitLexeme(unit: string): string {
 
 /** What a statement names, as written: `new Req(…)`, a path (`getReading.reading`), or a name. */
 function sentText(el: ElementRecord, subject: string): string {
+  if (typeof el.attrs.payloadText === 'string') return el.attrs.payloadText;
   const made = el.attrs.payloadNew;
   if (made !== undefined) return `new ${/['.:]/.test(subject) ? subject : quoteName(subject)}(${typeof made === 'string' ? made : ''})`;
   return (el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate') && /[.:]/.test(subject) ? subject : quoteName(subject);
@@ -1098,7 +1125,8 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
     const subject = statementSubject({ ...el, declaredName: undefined });
     parts.splice(parts.length - 1, 0, 'action', ...own);
     if (typeof el.attrs.visibility === 'string') parts.unshift(el.attrs.visibility);
-    if (subject !== undefined) parts.push(sentText(el, subject));
+    if (subject !== undefined || typeof el.attrs.payloadText === 'string') parts.push(sentText(el, subject ?? ''));
+    if (typeof el.attrs.waitsFor === 'string') parts.push(...(typeof el.attrs.payloadName === 'string' ? [quoteName(el.attrs.payloadName)] : []), el.attrs.waitsFor);
     parts.push(...specializationFragments(model, el), ...multFragment(el));
     if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
     if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
@@ -1121,7 +1149,8 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
     : -1;
   if (WORD_AFTER[kind] !== undefined && (el.declaredName === undefined ? refers < 0 : kind !== 'perform' && el.attrs.byName !== true)) parts.push(WORD_AFTER[kind]!);
   if (el.declaredShortName !== undefined) parts.push(`<${quoteName(el.declaredShortName)}>`);
-  if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
+  if (typeof el.attrs.payloadText === 'string') parts.push(el.attrs.payloadText);
+  else if (el.declaredName !== undefined) parts.push(el.attrs.actionKind === 'send' || el.attrs.assignsPath === true || el.attrs.actionKind === 'terminate' ? sentText(el, el.declaredName) : stateDeclName(el, el.declaredShortName));
   if (refers >= 0) parts.push(frags.splice(refers, 1)[0]!.slice(4));
   parts.push(...frags);
   if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
@@ -1148,10 +1177,7 @@ function loopClause(el: ElementRecord): string[] {
 
 /** `while c`, `until c`, `for x : T in coll`, `loop` (standalone statement). */
 function loopLine(model: Model, el: ElementRecord, indent: number): string {
-  const line = renderWithBody(model, el, indent, [...successionPrefix(model, el), ...loopClause(el)].join(' '));
-  // `loop { … } until c;` — the `until` after the body (the mapper keeps it on the loop as `attrs.until`).
-  if (typeof el.attrs.until === 'string' && el.attrs.until !== '') return `${line.replace(/;$/, '')} until ${el.attrs.until};`;
-  return line;
+  return withUntil(el, renderActionBody(model, el, indent, [...successionPrefix(model, el), ...loopClause(el)].join(' ')));
 }
 
 /** `if c { … }` / `if c target;`, optional `else { … }` / `else target`. */
@@ -1173,6 +1199,8 @@ function ifLine(model: Model, el: ElementRecord, indent: number): string {
   // built without the tag keeps the old reading: every member in the one block.
   const all = bodyMembers(model, el);
   const block = (cs: ElementRecord[]): string => {
+    const named = namedBody(model, cs, indent);
+    if (named !== undefined) return ` ${named}`;
     const lines = cs.map((c) => serializeElement(model, c.id, indent + 1)).filter((s) => s !== '');
     return lines.length ? ` {\n${lines.join('\n')}\n${pad}}` : ' { }';
   };
@@ -1181,10 +1209,8 @@ function ifLine(model: Model, el: ElementRecord, indent: number): string {
     const thenMembers = all.filter((c) => c.attrs.ifBranch !== 'else');
     return `${pad}${head}${block(thenMembers)} else${block(elseMembers)}`;
   }
-  const members = all
-    .map((c) => serializeElement(model, c.id, indent + 1))
-    .filter((s) => s !== '');
-  const memberBlock = members.length ? ` {\n${members.join('\n')}\n${pad}}` : ' { }';
+  const members = all;
+  const memberBlock = block(all);
 
   let thenPart: string;
   let elsePart: string;
@@ -1219,6 +1245,8 @@ function ifLine(model: Model, el: ElementRecord, indent: number): string {
 
 /** `return name (= value)?`. */
 function returnLine(model: Model, el: ElementRecord, indent: number): string {
+  // `return attribute r : Real = e;` (BNF ReturnParameterMember): a usage of any other kind is written as that kind is.
+  if (el.eClass !== 'ReferenceUsage') return renderWithBody(model, el, indent, `return ${header(model, el)}`);
   const parts = ['return'];
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
   parts.push(...specializationFragments(model, el), ...multFragment(el), ...valueClause(el));
@@ -1413,7 +1441,9 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
     ) return chain;
     let ref: string;
     try {
-      ref = refTo(model, id, el.ownerId, undefined, CHAIN_STATEMENT_CLASSES.has(el.eClass) ? 'chain' : 'name');
+      // `alias W for Lib::W;`: the name of the alias is no spelling of what it stands for, for it would read as the alias itself.
+      const byAlias = el.eClass === 'Membership' ? (r: string, scope: ElementId | null) => (r === el.declaredName || r === el.declaredShortName ? undefined : resolveFullName(model, r, scope)) : undefined;
+      ref = refTo(model, id, el.ownerId, byAlias, CHAIN_STATEMENT_CLASSES.has(el.eClass) ? 'chain' : 'name');
     } catch (err) {
       if (!(err instanceof EarlierMemberOfName)) throw err;
       if (skipped) return err.ref;
@@ -1609,7 +1639,10 @@ function requirementOnlyLine(
 }
 
 function satisfyLine(model: Model, el: ElementRecord, pad: string): string {
-  const bare = satisfyHead(model, el, pad);
+  // `#check satisfy r by p;`: the keywords of the user it is led by.
+  const words = Array.isArray(el.attrs.metadata) ? el.attrs.metadata.map((m) => `#${String(m)} `).join('') : '';
+  const plain = satisfyHead(model, el, pad);
+  const bare = plain === '' ? plain : plain.split('\n').map((l) => `${pad}${words}${l.slice(pad.length)}`).join('\n');
   // A body (`satisfy r by p { … }`) belongs to the one statement written.
   if (bodyMembers(model, el).length === 0 || bare === '' || bare.includes('\n')) return bare;
   return renderWithBody(model, el, Math.floor(pad.length / INDENT.length), bare.trim().replace(/;$/, ''));
@@ -1645,7 +1678,8 @@ function deriveLine(model: Model, el: ElementRecord, pad: string): string {
 
 function allocateLine(model: Model, el: ElementRecord, indent: number): string {
   const typed = typeof el.attrs.definedBy === 'string' ? `: ${el.attrs.definedBy} ` : '';
-  const named = el.declaredName !== undefined ? `allocation ${quoteName(el.declaredName)} ${typed}` : '';
+  const beside = typeof el.attrs.declaredBeside === 'string' ? `${el.attrs.declaredBeside} ` : '';
+  const named = el.declaredName !== undefined || beside !== '' ? `allocation ${el.declaredName !== undefined ? `${quoteName(el.declaredName)} ` : ''}${typed}${beside}` : '';
   const end = (side: 'source' | 'target'): string => {
     const name = el.attrs[side === 'source' ? 'sourceEndName' : 'targetEndName'];
     return `${typeof name === 'string' ? `${name} ::> ` : ''}${endpoint(model, el, side)}`;
@@ -1682,7 +1716,10 @@ function successionLine(model: Model, el: ElementRecord, indent: number): string
     const g = typeof el.attrs.guard === 'string' && el.attrs.guard ? el.attrs.guard : undefined;
     return `${pad}${g !== undefined ? `if ${g} ` : ''}then ${endpoint(model, el, 'target')};`;
   }
-  const word = (side: 'source' | 'target'): string => endWord(model, el, side);
+  const word = (side: 'source' | 'target'): string => {
+    const mult = side === 'source' ? el.attrs.sourceMult : el.attrs.targetMult;
+    return `${typeof mult === 'string' ? `${mult} ` : ''}${endWord(model, el, side)}`;
+  };
   if (leadsFromNearest(model, el)) return renderWithBody(model, el, indent, `then ${word('target')}`);
   const decl = [...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : []), ...specializationFragments(model, el)];
   const named = decl.length > 0 ? `${decl.join(' ')} ` : '';
@@ -1709,7 +1746,7 @@ function isEntryThen(model: Model, el: ElementRecord): boolean {
   return false;
 }
 
-function dependencyLine(model: Model, el: ElementRecord, pad: string): string {
+function dependencyLine(model: Model, el: ElementRecord, indent: number): string {
   // Multiple clients/suppliers are stored as attr lists (the mapper keeps them
   // only when >1); a single one lives on the source/target endpoint.
   const clients = Array.isArray(el.attrs.clients)
@@ -1723,7 +1760,7 @@ function dependencyLine(model: Model, el: ElementRecord, pad: string): string {
   if (el.declaredName !== undefined) id.push(quoteName(el.declaredName));
   const named = id.length ? `${id.join(' ')} from ` : '';
   const words = Array.isArray(el.attrs.metadata) ? el.attrs.metadata.map((m) => `#${String(m)} `).join('') : '';
-  return `${pad}${words}dependency ${named}${clients} to ${suppliers};`;
+  return renderWithBody(model, el, indent, `${words}dependency ${named}${clients} to ${suppliers}`);
 }
 
 function flowLine(model: Model, el: ElementRecord, indent: number): string {
@@ -1866,7 +1903,7 @@ function transitionLine(model: Model, el: ElementRecord, pad: string): string {
     if (typeof c.attrs.via === 'string') parts.push('via', c.attrs.via);
     if (typeof c.attrs.actionTarget === 'string') parts.push('to', c.attrs.actionTarget);
   }
-  for (const c of model.children(el.id)) if (c.attrs.effectAction === true) parts.push('do', renderWithBody(model, c, Math.floor(pad.length / INDENT.length), 'action').trim().replace(/;$/, ' { }'));
+  for (const c of model.children(el.id)) if (c.attrs.effectAction === true) parts.push('do', renderWithBody(model, c, Math.floor(pad.length / INDENT.length), ['action', ...(c.declaredName !== undefined ? [quoteName(c.declaredName)] : []), ...specializationFragments(model, c)].join(' ')).trim().replace(/;$/, ' { }'));
   // A nameless `done` control node is what `then done;` binds to (SysML v2 §7.18.3).
   const tgt = model.get((el.target ?? [])[0] ?? '');
   parts.push('then', tgt?.eClass === 'DoneNode' && tgt.declaredName === undefined ? 'done' : endWord(model, el, 'target'));
@@ -1921,7 +1958,11 @@ function specResolver(model: Model, relClass: string, sourceId: ElementId): RefR
   const op = operatorFor(relClass);
   const exclude = op === ':' || op === '::>' ? { exclude: sourceId } : {};
   const current = op === ':' ? {} : { current: true };
-  return (simple, scope) => resolveFullName(model, simple, scope, { ...exclude, ...current });
+  const types = relClass === 'FeatureTyping' || relClass === 'Subclassification';
+  return (simple, scope) => {
+    const hit = resolveFullName(model, simple, scope, { ...exclude, ...current });
+    return types ? definitionNotPackage(model, simple, scope, hit) : hit;
+  };
 }
 
 /**
@@ -1975,6 +2016,8 @@ function refTo(
   const qn = qualifiedRef(model, targetId);
   if (!qn.includes('«')) {
     if (reads) assertFirstOfName(model, targetId, qn, reads);
+    // A nearer namespace that bears the name of the path's root hides it: the path is then written from the global one.
+    if (scopeOwnerId !== null && answer(qn, scopeOwnerId)?.id !== targetId && answer(`$::${qn}`, scopeOwnerId)?.id === targetId) return `$::${qn}`;
     return qn;
   }
   // An unnamed redefinition on the path (`p.load` for `attribute :>> load = 30.0;` in `p`) is spelled

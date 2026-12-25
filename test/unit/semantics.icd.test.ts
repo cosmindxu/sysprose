@@ -467,7 +467,7 @@ describe('link budgets', () => {
     expect(r.rows).toHaveLength(2);
     const row = r.rows.find((x) => x.link.endsWith('::l'))!;
     expect(row.capacity).toBe(100);
-    expect(row.demands).toEqual([{ exchange: expect.stringMatching(/::f$/), value: 4000, unit: 'MB/s' }]);
+    expect(row.demands).toEqual([{ exchange: expect.stringMatching(/::f$/), value: 4000, unit: 'kB/s' }]);
     expect(row.sum).toBe(4000);
     expect(r.rows.find((x) => x.link.endsWith('::plain'))!.verdict).toBe('no-budget');
   });

@@ -254,6 +254,20 @@ describe('connection-compatibility', () => {
   });
 });
 
+describe('a feature of a port that writes no name has the one it redefines (§7.12.1, §7.6.3)', () => {
+  const say = async (b: string) => (await loadModelText(`package P { item def W; port def Pw { attribute mc; out item w : W; port n { out item z : W; } }
+    part def A { port o : Pw; port o2 : Pw { :>> mc = 3; } } part def B { ${b} } part def S { part a : A; part b : B; connect a.o to b.i; connect a.o2 to b.i; } }`)).report.diagnostics.filter((d) => d.code === 'validation/connection-compatibility').map((d) => d.message);
+  it('`port i : ~Pw { :>> mc = 1; }` still has `mc`, a redefined item and a redefined nested port', async () => {
+    expect(await say('port i : ~Pw { :>> mc = 1; }')).toEqual([]);
+    expect(await say('port i : ~Pw { attribute :>> mc = 1; in item :>> w; :>> n { } }')).toEqual([]);
+  });
+  it('a port that lacks one is still reported', async () => {
+    const f = await say('port i { attribute other; in item w : W; port n { in item z : W; } }');
+    expect(f).toHaveLength(2);
+    expect(f[0]).toMatch(/`undirected mc` of P::S::a::o has no same-named feature/);
+  });
+});
+
 describe('connection-compatibility through a chain: only a port\'s own `~` conjugates it (§7.12.3, §8.4.8.1)', () => {
   const PD = 'attribute def Fuel; port def PD { out item x : Fuel; }';
   const codes = async (body: string) =>
@@ -280,5 +294,38 @@ describe('connection-compatibility through a chain: only a port\'s own `~` conju
   it('still reports two nested ends on the same side', async () => {
     expect(await codes(S('Outer', 'Outer'))).toEqual(['validation/connection-compatibility']);
     expect(await codes(S('~Outer', '~Outer'))).toEqual(['validation/connection-compatibility']);
+  });
+});
+
+describe('a port passed on to a part inside (delegation)', () => {
+  const DEFS = `item def W; item def X; port def D { in item w : W; out item x : X; } port def E { in item w : W; in item x : X; } port def G { in item w : W; }
+    part def A { port d : D; port e : E; port g : G; port cd : ~D; in port q : G; port n : N; } port def N { port d : D; }
+    part def Base { port d : D; in port q : G; port n : N; }`;
+  const say = async (body: string) => (await loadModelText(`package P { ${DEFS} ${body} }`)).report.diagnostics.filter((d) => d.code === 'validation/connection-compatibility' && d.severity === 'warning').map((d) => d.message);
+
+  it('is the same way round as the port of the part: no finding, an inherited port and a nested one too', async () => {
+    expect(await say('part def S { port d : D; in port q : G; part a : A; connect d to a.d; connect a.d to d; connect q to a.q; interface connect d to a.d; }')).toEqual([]);
+    expect(await say('part def S :> Base { part a : A; connect d to a.d; connect n.d to a.n.d; part mid { part a2 : A; } connect d to mid.a2.d; }')).toEqual([]);
+    expect(await say('part s : Base { part a : A; connect d to a.d; } connect s.d to s.a.d;')).toEqual([]);
+    // the part inside has no name of its own here: it redefines the one of the general
+    expect(await say('part def S0 { port d : D; part a; } part def S :> S0 { part :>> a : A; connect d to a.d; }')).toEqual([]);
+  });
+
+  it('still reports the same two ports between parts side by side, in a part or a package', async () => {
+    expect(await say('part def S { part a : A; part b : A; connect a.d to b.d; connect a.q to b.q; }')).toHaveLength(3);
+    expect(await say('port d : D; part a : A; connect d to a.d;')).toHaveLength(1);
+    expect(await say('part s : Base { part a : A; } part t : Base; connect t.d to s.a.d;')).toHaveLength(1);
+  });
+
+  it('still reports a port passed on to one that does not fit, with the directions as written', async () => {
+    const [mixed, missing] = [await say('part def S { port d : D; part a : A; connect d to a.e; }'), await say('part def S { port d : D; part a : A; connect d to a.g; }')];
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]).toMatch(/`x` of P::S::d and `x` on P::S::a::e go opposite ways/);
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toMatch(/`out x : X` of P::S::d has no feature of a conforming definition on P::S::a::g/);
+  });
+
+  it('leaves two conjugates alone, as the letter of §7.12.1 does', async () => {
+    expect(await say('part def S { port d : D; part a : A; connect d to a.cd; }')).toEqual([]);
   });
 });

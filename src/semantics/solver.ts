@@ -83,6 +83,8 @@ import {
   undecidedPartnersRead,
   unreadValuesOf,
   type ConstraintCheck,
+  checkedRead,
+  twoValuesIn,
 } from './evaluate-model';
 import {
   assertConjuncts,
@@ -165,6 +167,8 @@ import {
   dimensionalFacets,
   evaluateConstraintQuantityDetailed,
   boundApart,
+  boundTo,
+  quantityIn,
   valueDerivation,
   evaluateQuantity,
   expressionValueUnitOf,
@@ -2236,13 +2240,37 @@ export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
   model = pathValuesNested(model);
   const core = solveCore(model, opts);
   const values = determinedValues(core);
-  // Nor is the end of a binding whose other end the model gives another value: the solve stopped at one of the two.
+  // Nor is the end of a binding whose other end the model gives another value: the solve stopped at one of the two. Nor
+  // one read from a feature two asserted equations define, or from one a binding and an equation give two values
+  // (`x = e.u * 2.0` under `bind e.u = e.r` and D's `u == -r`): the solve took one of them, the tables take neither. Nor one
+  // a feature's own value does not come to: an expression this lane does not read (`u = if q < 2 [°C] ? 0.5 else v`) left u
+  // open to an `assert constraint { u == 100.0 }` that only checks it.
   if (opts.fixed === undefined) {
     const memo: DerivationMemo = new Map();
+    const withheld = new Set<ElementId>();
     for (const id of values.keys()) {
       const f = model.get(id);
-      if (f !== undefined && !hasStatedValue(model, f) && boundApart(model, id, memo)) values.delete(id);
+      if (f === undefined) continue;
+      const apart = !hasStatedValue(model, f) && boundApart(model, id, memo);
+      const contradicted = typeof f.attrs.value !== 'number' && readsContradictedDefinition(model, id);
+      const computed = typeof f.attrs.value === 'string';
+      const read = computed || boundTo(model, id, memo).length > 0 ? valueDerivation(model, id, memo) : undefined;
+      const own = computed && read?.q !== undefined ? quantityIn(read.q, declaredFacetsOf(model, id).unit)?.magnitude : undefined;
+      const other = own !== undefined && Math.abs(own - values.get(id)!) > 1e-6 * Math.max(1, Math.abs(own));
+      if (apart || contradicted || other || read?.reason === 'contradiction' || (computed && own === undefined && readsTwoValues(model, f))) withheld.add(id);
     }
+    // And with each, what is computed from it: the solve moved the one to a number nothing states.
+    for (let grown = withheld.size > 0; grown; ) {
+      grown = false;
+      for (const id of values.keys()) {
+        const f = withheld.has(id) ? undefined : model.get(id);
+        if (typeof f?.attrs.value !== 'string') continue;
+        if (![...mergedScope(model, f.ownerId ?? undefined, id, f.attrs.value).values()].some((v) => withheld.has(v))) continue;
+        withheld.add(id);
+        grown = true;
+      }
+    }
+    for (const id of withheld) values.delete(id);
   }
   return {
     values,
@@ -2252,6 +2280,17 @@ export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
     free: [...core.free],
   };
 }
+
+/**
+ * Does the value `f` is written as read a name the checks refuse there (`e.r` under `bind e.r = e.u`, which D gives two values),
+ * or one a part has a value of its own for, where the solve reads the definition's and may have moved it?
+ */
+const readsTwoValues = (model: Model, f: ElementRecord): boolean =>
+  f.ownerId !== null &&
+  (quantityRefsIn(String(f.attrs.value)) ?? []).some((n) => {
+    const { refused, si } = checkedRead(model, f.ownerId!, n);
+    return refused || (n.includes('.') && si !== undefined);
+  });
 
 /** {@link solve} before the values the equations leave free are withheld. */
 interface SolveCore {
@@ -6881,7 +6920,21 @@ export function checkConstraintsNumeric(
   model = pathValuesNested(model);
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = solveCore(model, opts);
-  return numericRows(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  const rows = numericRows(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  return opts.fixed !== undefined ? rows : rows.map((r) => withoutTwoValues(model, r));
+}
+
+/**
+ * `row`, undecided where the model gives a name it reads two values: the solve moved it to one of them
+ * (`e.w` under D's `w == 3 [kg]` and `bind e.w = v` over 5000 [g]), and that is no reading of the model.
+ */
+function withoutTwoValues(model: Model, row: NumericConstraintResult): NumericConstraintResult {
+  if (row.result === 'unknown') return row;
+  const el = model.get(row.id);
+  // An asserted relation that the bound value breaks is false whichever of the two is meant: it is one of them.
+  if (el !== undefined && row.result === 'violated' && isAsserted(el)) return row;
+  const why = el?.ownerId == null || typeof el.attrs.expression !== 'string' ? undefined : twoValuesIn(model, el.ownerId, el.attrs.expression);
+  return why === undefined ? row : { ...row, result: 'unknown', slack: null, amount: 0, reason: why };
 }
 
 /** The keys a caller holds at a finite value ({@link SolveOptions.fixed}) — those the point has. */

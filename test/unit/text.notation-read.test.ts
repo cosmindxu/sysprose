@@ -8,7 +8,7 @@ import { serializeElement } from '@text/serializer';
 import { saveRoundTripLosses } from '@text/save-roundtrip';
 import { holdsBackVerdicts } from '@text/langium/diagnostic-codes';
 import { reachReport } from '@semantics/mc/explore';
-import { runActionFlow } from '@semantics/execute';
+import { runActionFlow, runStateMachine } from '@semantics/execute';
 import { checkConstraints } from '@semantics/evaluate-model';
 import { checkConstraintsNumeric } from '@semantics/solver';
 import { loadZ3 } from '@semantics/smt/z3-bridge';
@@ -25,6 +25,21 @@ const named = (own: ElementRecord[], n: string) => own.find((e) => e.declaredNam
 
 /** Read with no error, and nothing lost on a save; the text the save must hold. */
 const FORMS: readonly [name: string, body: string, written: string][] = [
+  ['a transition whose effect is written out, before its target (§7.18.3)', 'part v { attribute n := 0; state s { entry; then a; state a; state b; transition t first a accept go do action u { assign n := 1; } then b; } }', 'transition t first a accept go do action u { assign n := 1; } then b;'],
+  ['the same, typed and in the short form', 'action def U { in c; } part v { port p; state s { entry; then a; state a; accept go via p do action u : U { in c = 1; } then b; state b; } }', 'accept go via p do action u : U { in c = 1; } then b;'],
+  ['a text that is sent (§7.17.7)', 'action def A { ref c; first start; then send "Command" via c; }', 'send "Command" via c;'],
+  ['a succession whose ends take a multiplicity (§7.13.2)', 'action def A { action x; action y; first [0..1] x then [0..1] y; }', 'first [0..1] x then [0..1] y;'],
+  ['a machine that opens in a state named initial', 'state def S { entry; then initial; state initial; }', "then 'initial'; state 'initial';"],
+  ['a rendering named by a path (§7.26)', 'view v { render Views::asElementTable; }', 'render Views::asElementTable;'],
+  ['names that are words of KerML', 'part def C; part def P { in ref type : C; classifier : ScalarValues::String; } metadata def F { attribute step : ScalarValues::Real; } part p { @F { step = 1.0; } }', ''],
+  ['a keyword of the user, with a short name', 'metadata def goal; #goal <\'O-1\'> \'Market Leader\' { doc /* x */ }', "#goal <'O-1'> 'Market Leader'"],
+  ['a keyword of the user before satisfy (§7.21.4)', 'metadata def ag; requirement r; part p; #ag satisfy r by p;', '#ag satisfy r by p;'],
+  ['else behind a source given by its name (§7.17.5)', 'action def A { attribute n = 1; decide d; action x; action y; first d; if n > 0 then x; else y; }', 'first d if not (n > 0) then y;'],
+  ['an allocation with a multiplicity (§7.15)', 'part a; part b; part p { allocation f2l [0..1] allocate a to b { doc /* why */ } abstract ref allocation g[0..1] { doc /* x */ } }', 'allocation f2l [0..1] allocate a to b {'],
+  ['an allocation that redefines another', 'part a; part b; allocation :>> f allocate x ::> a to y ::> b;', 'allocation :>> f allocate x ::> a to y ::> b;'],
+  ['a state declared, then exhibited by its name (§7.18.4)', 'state def M { entry; then i; state i; } part p { state m : M; exhibit m; }', 'state m : M; exhibit m;'],
+  ['an enumerated value named initial', 'enum def L { initial { doc /* x */ } managed; }', "'initial' { doc /* x */ } managed;"],
+  ['a text over two lines (KerML §8.2.2.4)', 'part p { attribute s : ScalarValues::String = "one\ntwo"; attribute t = 1; }', '"one two"'],
   ['an individual definition (§7.9.4)', 'part def Car; individual def Car1 :> Car;', 'individual def Car1 :> Car;'],
   ['a definition led by a keyword of the user (§7.27.4)', 'metadata def hazard; #hazard def Fire { attribute heat = 3; }', '#hazard def Fire {'],
   ['an event given by a path (§7.9.5)', 'part def D { event occurrence sent; } part d : D; part q { event d.sent; }', 'event d.sent;'],
@@ -86,6 +101,16 @@ describe('notation of the standard, read and written back', () => {
     expect(d.filter((x) => x.code === 'mapper/parsed-detail-unread').map((x) => x.message)).toEqual([]);
     expect(saved().replace(/\s+/g, ' ')).toContain(written);
     expect(await saveRoundTripLosses(m)).toEqual([]);
+  });
+
+  it('an effect written out with a name is performed, in both forms of a transition (§7.18.3)', async () => {
+    for (const t of ['transition first a accept go do action u { assign n := 1; } then b;', 'accept go do action u { assign n := 1; } then b;', 'accept go do action u : U { } then b;']) {
+      const { m, own, d } = await load(`action def U { } part v { attribute n := 0; exhibit state s { entry; then a; state a; ${t} state b; } }`);
+      expect(d.filter((x) => x.severity === 'error'), t).toEqual([]);
+      const r = runStateMachine(m, named(own, 's').id, ['go']);
+      expect(r.visited.map((id) => m.get(id)?.declaredName), t).toContain('b');
+      expect(r.valueStore.get('n'), t).toBe(t.includes('assign') ? 1 : undefined);
+    }
   });
 
   it('guarded successions in every spelling are taken only where the guard holds (§7.17.5)', async () => {

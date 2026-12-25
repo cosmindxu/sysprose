@@ -41,6 +41,10 @@ function memberLists(node: AstNode): { members: AstNode[]; from: number; to: num
       // The brace that opens the list is the last one before the first member; `require constraint { … }` lists its own.
       const at = first === undefined ? open : node.$cstNode.text.lastIndexOf('{', first.offset - node.$cstNode.offset);
       if (at >= 0) out.push({ members: value as AstNode[], from: node.$cstNode.offset + at + 1, to: node.$cstNode.end });
+    } else if (['named', 'ctrlNamed', 'thenNamed', 'elseNamed'].includes(key)) {
+      // `loop action a { … }`: the body is one action, a member of the loop.
+      const cst = (value as AstNode | undefined)?.$cstNode;
+      if (cst !== undefined) out.push({ members: [value as AstNode], from: cst.offset, to: cst.end });
     } else if ((key === 'body' || key === 'elseBody') && value !== null && typeof value === 'object' && '$type' in value) {
       const cst = (value as AstNode).$cstNode;
       if (cst !== undefined) out.push({ members: ((value as { members?: AstNode[] }).members ?? []) as AstNode[], from: cst.offset + 1, to: cst.end });

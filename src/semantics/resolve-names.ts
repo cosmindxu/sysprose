@@ -51,7 +51,7 @@
  * Memberships, Imports & name resolution).
  */
 
-import { isStatementLabel } from '@core/index';
+import { globalName, isStatementLabel } from '@core/index';
 import { type ElementId, type ElementRecord, type Model, isRelationship, isUsage } from '@core/index';
 import { findLibraryType } from '@core/index';
 import { keywordFeatures } from './bind';
@@ -281,12 +281,14 @@ function resolveVariantReference(
 /**
  * Resolve `name` among the members INHERITED by `scopeId` — the public owned
  * members of each of its general types (explicit generals + implicit library
- * base). Cycle-safe via {@link generalizationsWithImplicit} (itself memoised).
+ * base), and what those types import publicly. Cycle-safe via {@link generalizationsWithImplicit} (itself memoised) and,
+ * over the imports, `visited`.
  */
 export function resolveInherited(
   model: Model,
   scopeId: ElementId,
   name: string,
+  visited: Set<string> = new Set<string>(),
 ): ElementRecord | undefined {
   // `t.effect` is the effect a transition is written with (`do send …`, `do action { … }`; Actions::TransitionAction::effect).
   if (name === 'effect' && model.get(scopeId)?.eClass === 'TransitionUsage') {
@@ -297,6 +299,16 @@ export function resolveInherited(
     const hit = resolveOwned(model, general.id, name, /* publicOnly */ true);
     if (hit) return hit;
   }
+  // What a general type imports with `public import` or `protected import` is inherited with its own members (KerML
+  // Type::nonPrivateMemberships over Namespace::membershipsOfVisibility, §8.3.3.1.10): `part def D { public import Q::C; }`
+  // makes `C` a name of every `D`. What it imports privately, the default, stays its own.
+  for (const general of generalizationsWithImplicit(model, scopeId)) {
+    for (const rel of model.children(general.id)) {
+      if (!isImportLike(rel) || (rel.attrs.visibility !== 'public' && rel.attrs.visibility !== 'protected')) continue;
+      const hit = resolveViaImports(model, general.id, name, visited, /* publicOnly */ false, rel);
+      if (hit) return hit;
+    }
+  }
   // What a usage refers to by a reference subsetting is a general of it like any other (KerML §7.3.4.5), so its members are
   // inherited: with `perform action takePhoto references takePicture;`, `takePhoto.focus` is takePicture's. Asked last:
   // `generalizationsOf` leaves these out, because what is read of a type is not read of a reference.
@@ -305,7 +317,9 @@ export function resolveInherited(
     const flow = model.children(general.id).find((c) => c.eClass === 'Flow' && c.declaredName === name && isPublic(c));
     if (flow) return flow;
   }
-  for (const general of [...referencedFeatures(model, scopeId), ...keywordFeatures(model, scopeId)]) {
+  // A semantic keyword on a general type (`#project occurrence def P`, `occurrence p : P`) gives its features to what P types too.
+  const keyed = generalizationsWithImplicit(model, scopeId).filter((g) => g.attrs.isLibrary !== true).flatMap((g) => keywordFeatures(model, g.id));
+  for (const general of [...referencedFeatures(model, scopeId), ...keywordFeatures(model, scopeId), ...keyed]) {
     const hit = resolveOwned(model, general.id, name, true) ?? generalizationsWithImplicit(model, general.id).map((g) => resolveOwned(model, g.id, name, true)).find((h) => h !== undefined);
     if (hit) return hit;
   }
@@ -381,7 +395,7 @@ function resolveImportedFrom(
   // Public owned + inherited members of the imported namespace.
   const owned = resolveOwned(model, nsId, name, /* publicOnly */ true);
   if (owned) return owned;
-  const inherited = resolveInherited(model, nsId, name);
+  const inherited = resolveInherited(model, nsId, name, visited);
   if (inherited) return inherited;
 
   // Re-exported public imports of the imported namespace, and (when recursive)
@@ -649,7 +663,7 @@ export function resolveQualifiedNameFull(
   const cache = cacheFor(qnameCache, model);
   if (cache.has(query)) return cache.get(query);
 
-  const segs = query.split('::').map((s) => s.trim()).filter(Boolean);
+  const segs = (globalName(query) ?? query).split('::').map((s) => s.trim()).filter(Boolean);
   let cur: ElementRecord | undefined;
   if (segs.length > 0) {
     cur = resolveName(model, null, segs[0]);

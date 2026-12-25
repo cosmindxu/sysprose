@@ -351,3 +351,18 @@ describe('semantics — feature chaining & inverse', () => {
     expect(inverseOf(m, lonely.id)).toBeUndefined();
   });
 });
+
+describe('names a type gives by its imports (KerML Type::nonPrivateMemberships)', () => {
+  const values = (visibility: string, more = '') => checkText(`package P { package D { part def C; } part def T { ${visibility} import D::*; } part def U :> T { part c : C; ${more} } }`)
+    .then((r) => r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code));
+  it('public and protected imports are inherited, a private or a bare one is not', async () => {
+    expect(await values('public')).toEqual([]);
+    expect(await values('protected')).toEqual([]);
+    expect(await values('private')).toEqual(['validation/unresolved-type-ref']);
+    expect(await values('')).toEqual(['validation/unresolved-type-ref']);
+  });
+  it('ends where a type imports what specialises it', async () => {
+    const r = await checkText('package P { part def T { public import U::*; } part def U :> T { public import T::*; part c : Nope; } }');
+    expect(r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code)).toEqual(['validation/unresolved-type-ref']);
+  });
+});

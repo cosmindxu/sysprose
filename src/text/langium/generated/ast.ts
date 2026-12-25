@@ -298,6 +298,12 @@ export function isKeywordName(item: unknown): item is KeywordName {
     return item === 'type' || item === 'classifier' || item === 'behavior' || item === 'interaction' || item === 'function' || item === 'predicate' || item === 'metaclass' || item === 'feature' || item === 'step' || item === 'multiplicity' || item === 'connector' || item === 'association' || item === 'member' || item === 'part' || item === 'item' || item === 'port' || item === 'flow' || item === 'action' || item === 'state' || item === 'metadata' || item === 'occurrence' || item === 'event' || item === 'snapshot' || item === 'individual' || item === 'succession' || item === 'transition' || item === 'accept' || item === 'send' || item === 'do' || item === 'entry' || item === 'exit' || item === 'end' || item === 'frame' || item === 'done' || item === 'parallel' || item === 'when' || item === 'at';
 }
 
+export type LocalName = string;
+
+export function isLocalName(item: unknown): item is LocalName {
+    return typeof item === 'string';
+}
+
 export type Member = Alias | Allocate | Annotation | BehaviorStmt | Bind | Comment | Connect | ControlNode | Definition | Dependency | Derive | Doc | ElseThen | Filter | FirstThen | IfStmt | Import | LoopStmt | Refine | RelationshipStmt | RequirementClause | ReturnStmt | Satisfy | StateBehavior | Succession | TextualRep | Trace | Transition | Verify;
 
 export const Member = 'Member';
@@ -425,6 +431,7 @@ export interface Allocate extends langium.AstNode {
     readonly $type: 'Allocate';
     body?: Body;
     moreEnds: Array<NaryEnd>;
+    multiplicity: Array<Multiplicity>;
     name?: PlainRefName;
     source?: QualifiedName;
     specializations: Array<Specialization>;
@@ -693,11 +700,11 @@ export function isControlNode(item: unknown): item is ControlNode {
 }
 
 export interface Definition extends langium.AstNode {
-    readonly $container: Body | Namespace | RequirementClause;
+    readonly $container: Body | Definition | IfStmt | LoopStmt | Namespace | RequirementClause;
     readonly $type: 'Definition';
     body?: Body;
-    connectSource: QualifiedName;
-    connectTarget: QualifiedName;
+    connectSource?: QualifiedName;
+    connectTarget?: QualifiedName;
     connMore: Array<NaryEnd>;
     connSrcEnd?: Name;
     connSrcMult: Array<Multiplicity>;
@@ -706,6 +713,7 @@ export interface Definition extends langium.AstNode {
     ctrl?: 'for' | 'loop' | 'until' | 'while';
     ctrlColl?: Expression;
     ctrlCond?: Expression;
+    ctrlNamed?: Definition;
     ctrlType?: QualifiedName;
     ctrlVar?: Name;
     endMult: Array<Multiplicity>;
@@ -716,8 +724,9 @@ export interface Definition extends langium.AstNode {
     isDef: boolean;
     isParallel: boolean;
     isRendering: boolean;
+    isReturn: boolean;
     isSufficient: boolean;
-    keyword: 'connect' | 'render' | 'state' | BaseKeyword;
+    keyword: 'action' | 'connect' | 'render' | 'state' | BaseKeyword;
     modifiers: Array<FeatureModifier>;
     multiplicity: Array<Multiplicity>;
     name?: InitialRef | Name | PlainRefName | RefName | VariantRefPath;
@@ -872,7 +881,9 @@ export interface FirstThen extends langium.AstNode {
     body?: Body;
     guard?: Expression;
     source?: InitialRef | QualifiedName;
-    target: QualifiedName;
+    srcMult: Array<Multiplicity>;
+    target: InitialRef | QualifiedName;
+    tgtMult: Array<Multiplicity>;
     visibility?: Visibility;
 }
 
@@ -902,9 +913,11 @@ export interface IfStmt extends langium.AstNode {
     cond: Expression;
     elseBody?: Body;
     elseIf?: IfStmt;
+    elseNamed?: Definition;
     elseTarget?: QualifiedName;
     succession?: 'first' | 'then';
     target?: QualifiedName;
+    thenNamed?: Definition;
     thenTarget?: QualifiedName;
 }
 
@@ -964,6 +977,7 @@ export interface LoopStmt extends langium.AstNode {
     coll?: Expression;
     cond?: Expression;
     kind: 'for' | 'loop' | 'until' | 'while';
+    named?: Definition;
     succession?: 'first' | 'then';
     var?: Name;
     varType?: QualifiedName;
@@ -988,7 +1002,7 @@ export function isMetadataAccessExpr(item: unknown): item is MetadataAccessExpr 
 }
 
 export interface Multiplicity extends langium.AstNode {
-    readonly $container: BehaviorStmt | Bind | Definition | NaryEnd | RequirementClause | ReturnStmt | StateBehavior | Succession;
+    readonly $container: Allocate | BehaviorStmt | Bind | Definition | FirstThen | NaryEnd | RequirementClause | ReturnStmt | StateBehavior | Succession;
     readonly $type: 'Multiplicity';
     lower: MultTerm;
     upper?: MultTerm;
@@ -1065,7 +1079,7 @@ export function isNumberLiteral(item: unknown): item is NumberLiteral {
 }
 
 export interface PrefixMetadata extends langium.AstNode {
-    readonly $container: Definition | Dependency | RequirementClause;
+    readonly $container: Definition | Dependency | RequirementClause | Satisfy;
     readonly $type: 'PrefixMetadata';
     type: DeriveRef | QualifiedName;
 }
@@ -1079,7 +1093,7 @@ export function isPrefixMetadata(item: unknown): item is PrefixMetadata {
 export interface RefExpr extends langium.AstNode {
     readonly $container: AcceptClause | Argument | BehaviorStmt | BinaryExpr | Body | BracketExpr | CollectExpr | ConditionalExpr | Definition | EffectClause | FeatureChainExpr | Filter | FirstThen | GuardClause | IfStmt | Import | IndexExpr | InvocationExpr | LoopStmt | NavExpr | RequirementClause | ReturnStmt | SelectExpr | SequenceExpr | StateBehavior | Succession | UnaryExpr;
     readonly $type: 'RefExpr';
-    ref: DelayName | InitialRef | QualifiedName;
+    ref: DelayName | InitialRef | LocalName;
 }
 
 export const RefExpr = 'RefExpr';
@@ -1168,7 +1182,9 @@ export interface Satisfy extends langium.AstNode {
     body?: Body;
     declName?: Name;
     isAsserted: boolean;
+    isDeclared: boolean;
     negated: boolean;
+    prefixMeta: Array<PrefixMetadata>;
     requirement?: QualifiedName;
     satisfier?: QualifiedName;
     specializations: Array<Specialization>;
@@ -1546,6 +1562,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'body' },
                         { name: 'moreEnds', defaultValue: [] },
+                        { name: 'multiplicity', defaultValue: [] },
                         { name: 'name' },
                         { name: 'source' },
                         { name: 'specializations', defaultValue: [] },
@@ -1763,6 +1780,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'ctrl' },
                         { name: 'ctrlColl' },
                         { name: 'ctrlCond' },
+                        { name: 'ctrlNamed' },
                         { name: 'ctrlType' },
                         { name: 'ctrlVar' },
                         { name: 'endMult', defaultValue: [] },
@@ -1773,6 +1791,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'isDef', defaultValue: false },
                         { name: 'isParallel', defaultValue: false },
                         { name: 'isRendering', defaultValue: false },
+                        { name: 'isReturn', defaultValue: false },
                         { name: 'isSufficient', defaultValue: false },
                         { name: 'keyword' },
                         { name: 'modifiers', defaultValue: [] },
@@ -1893,7 +1912,9 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'body' },
                         { name: 'guard' },
                         { name: 'source' },
+                        { name: 'srcMult', defaultValue: [] },
                         { name: 'target' },
+                        { name: 'tgtMult', defaultValue: [] },
                         { name: 'visibility' }
                     ]
                 };
@@ -1915,9 +1936,11 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'cond' },
                         { name: 'elseBody' },
                         { name: 'elseIf' },
+                        { name: 'elseNamed' },
                         { name: 'elseTarget' },
                         { name: 'succession' },
                         { name: 'target' },
+                        { name: 'thenNamed' },
                         { name: 'thenTarget' }
                     ]
                 };
@@ -1961,6 +1984,7 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'coll' },
                         { name: 'cond' },
                         { name: 'kind' },
+                        { name: 'named' },
                         { name: 'succession' },
                         { name: 'var' },
                         { name: 'varType' }
@@ -2103,7 +2127,9 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'body' },
                         { name: 'declName' },
                         { name: 'isAsserted', defaultValue: false },
+                        { name: 'isDeclared', defaultValue: false },
                         { name: 'negated', defaultValue: false },
+                        { name: 'prefixMeta', defaultValue: [] },
                         { name: 'requirement' },
                         { name: 'satisfier' },
                         { name: 'specializations', defaultValue: [] },

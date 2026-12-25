@@ -129,7 +129,7 @@ const CODES = [
     code: 'mapper/notation-not-read',
     source: 'mapper',
     severity: 'error',
-    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, every instance of a type as a value (`= all x`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
+    when: 'The text uses a SysML v2 notation this tool does not read: a source alone (`first start;`) that no `then` follows, every instance of a type as a value (`= all x`), an `until` with no `loop` or `while` straight before it, a loop with no body or on something that is no action (`part p loop { … }`), or, where the parser stopped inside one, a notation such as `filter`, `expose`, `individual def`, an `else`, or an `event` given by a path. The message names the clause and the form to write instead; a parse error at the same place is this notation too.',
     hint: 'Write {found} in the form the message gives. No check has read it.',
   },
   {
@@ -155,6 +155,13 @@ const CODES = [
     hint: 'Nothing has to change. No verdict rests on {found}: read the results as if the statement were not there.',
   },
 
+  {
+    code: 'mapper/satisfy-declares',
+    source: 'mapper',
+    severity: 'warning',
+    when: 'A `satisfy requirement r …` with no type is likely meant as a reference: `requirement` makes the statement declare a new requirement r (SysML v2 §7.21.4), and it states nothing, or one of that name stands around it, or beside it. Beside it no second one can be declared, so there the statement is read as `satisfy r;`, and the message says so.',
+    hint: 'Write `satisfy {found};` to satisfy a requirement declared elsewhere, or give the new requirement a type or a body, and a name of its own.',
+  },
   {
     code: 'mapper/transition-arrow',
     source: 'mapper',
@@ -467,7 +474,7 @@ const CODES = [
     code: 'validation/connection-compatibility',
     source: 'validation',
     severity: 'warning',
-    when: 'A connection joins two `out` (or two `in`) ports; or ports with directed features that do not conform (SysML v2 §7.12.1: each directed feature needs a feature of a conforming definition with the conjugate direction on the other port); or, where neither port has a directed feature, two ports whose port definitions share no ancestor. The comparison also covers undirected features of every usage kind a port may own (attributes, items, parts, references, occurrences, connections, flows, actions, calculations, states, constraints, requirements, cases, views; not metadata or behaviour steps) (a same-named feature of a conforming definition must exist on the other port) and nested ports (the same-named nested port must exist, compared recursively with the conjugation of each port along the path composed; a nested port with nothing in it is not required). A connection or interface of three or more ends is judged pair by pair (each pair of ends that both resolve to ports, once); a same-direction pair (out/out, in/in) is not a finding there, since fan-out and fan-in are legal, and a pair with an unresolved end is not judged.',
+    when: 'A connection joins two `out` (or two `in`) ports; or ports with directed features that do not conform (SysML v2 §7.12.1: each directed feature needs a feature of a conforming definition with the conjugate direction on the other port); or, where neither port has a directed feature, two ports whose port definitions share no ancestor. The comparison also covers undirected features of every usage kind a port may own (attributes, items, parts, references, occurrences, connections, flows, actions, calculations, states, constraints, requirements, cases, views; not metadata or behaviour steps) (a same-named feature of a conforming definition must exist on the other port) and nested ports (the same-named nested port must exist, compared recursively with the conjugation of each port along the path composed; a nested port with nothing in it is not required). A connection or interface of three or more ends is judged pair by pair (each pair of ends that both resolve to ports, once); a same-direction pair (out/out, in/in) is not a finding there, since fan-out and fan-in are legal, and a pair with an unresolved end is not judged. A port passed on to a part inside the thing it belongs to (`port p : In; part a : A; connect p to a.p;`) keeps its directions, so there the two are compared the same way round: only a feature that turns about, or that the other port lacks, is a finding.',
     hint: 'Wire an `out` port to an `in` port (or use `inout`), and give both ends the same port definition — or a conjugated one (`~PortDef`) on the receiving side.',
   },
   {
@@ -803,7 +810,7 @@ const CODES = [
     code: 'validation/requirement-subject',
     source: 'validation',
     severity: 'warning',
-    when: 'A requirement has no subject: none declared, none inherited from its definition, and no `satisfy`/`verify` naming one.',
+    when: 'A requirement has no subject: none declared, none inherited from its definition, none in the requirement it is a part of (a subrequirement has the subject of the one that contains it, SysML v2 §7.21.2), and no `satisfy`/`verify` naming one (`satisfy r;` in a part names the part, §7.21.4). Legal: the standard then leaves the subject open.',
     hint: 'Add a `subject` to the requirement, or a `satisfy … by …` statement naming what satisfies it.',
   },
   {

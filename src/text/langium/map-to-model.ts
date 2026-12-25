@@ -38,6 +38,8 @@ import {
   isRequirement as isRequirementKind,
   isRelationship,
   isSpecialization,
+  globalName,
+  plainChain,
   refSegments,
   TEXTUAL_KEYWORD,
   unquoteName,
@@ -52,7 +54,9 @@ import {
   inheritsNamed,
   leavesOutOverride,
   namesPayload,
+  definitionNotPackage,
   resolveFullName,
+  resolveGlobalStep,
   resolveImportTargets,
   resolveRedefinedFeature,
 } from '@semantics/bind';
@@ -139,6 +143,12 @@ KEYWORD_TO_ECLASS.set('metadata', 'MetadataUsage');
 KEYWORD_TO_ECLASS.set('metadatadef', 'MetadataDefinition');
 // The grammar also accepts the `render` alias for rendering usages.
 KEYWORD_TO_ECLASS.set('render', 'RenderingUsage');
+
+/** The words KerML reserves and SysML does not (SysML v2 §8.2.2.1.2), which this grammar reads at the start of a declaration. */
+const KERML_WORDS: ReadonlySet<string> = new Set(['type', 'classifier', 'class', 'datatype', 'struct', 'behavior', 'interaction', 'function', 'predicate', 'metaclass', 'feature', 'step', 'expr', 'bool', 'inv', 'connector', 'association', 'multiplicity', 'namespace']);
+
+/** The members that annotate what holds them (SysML v2 §8.2.2.4 AnnotatingElement). */
+const ANNOTATING_NODES: ReadonlySet<string> = new Set(['Doc', 'Comment', 'TextualRep', 'Annotation']);
 
 const DIRECTIONS = new Set(['in', 'out', 'inout']);
 
@@ -351,6 +361,8 @@ function kindTriggerAttrs(kind: 'when' | 'at', c: Expression): Record<string, At
 
 /** The clause of a transition's effect that sends, in either form of a transition. */
 type SentEffect = { sendPayload?: Expression; sendName?: string; sendVia?: string; sendTo?: string };
+/** The clause of a transition's effect that is an action written out. */
+type WrittenEffect = { effect?: string; effectType?: string; effectBody?: Body; isEffectAction?: boolean };
 
 /** The segments of a path the grammar gives apart, joined as written: `perform b2.act;` is b2's, `perform B::act;` B's. */
 function writtenPath(node: AstNode, segments: readonly string[]): string {
@@ -367,7 +379,7 @@ function writtenPath(node: AstNode, segments: readonly string[]): string {
 }
 
 /** A satisfier written as a feature chain: two or more segments, each a plain name or a single-quoted unrestricted name. */
-const SATISFIER_CHAIN = /^(?:[A-Za-z_]\w*::)*(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*')(?:\.(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*'))+$/;
+const SATISFIER_CHAIN = /^(?:\$::)?(?:[A-Za-z_]\w*::)*(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*')(?:\.(?:[A-Za-z_]\w*|'(?:\\.|[^'\\])*'))+$/;
 
 /** Verbatim source text of an expression node (trimmed), for free-form fragments. */
 function cstText(n: AstNode | undefined): string {
@@ -579,9 +591,12 @@ function resolveChainEnd(
   scopeOwnerId: ElementId | null,
   unsettled?: { copy: boolean },
 ): ElementRecord | undefined {
-  const segs = refSegments(ref);
+  const byStep = resolveGlobalStep(model, ref, scopeOwnerId, (r) => resolveChainEnd(model, r, scopeOwnerId, unsettled));
+  if (byStep !== undefined) return byStep.hit;
+  const global = globalName(ref);
+  const segs = refSegments(global ?? ref);
   if (segs.length === 0) return undefined;
-  const scopes = scopeChain(model, scopeOwnerId);
+  const scopes = global === undefined ? scopeChain(model, scopeOwnerId) : [null];
 
   const [head, ...rest] = segs;
   const tryAnchor = (anchor: ElementRecord): ElementRecord | undefined => {
@@ -1100,7 +1115,7 @@ class Mapper {
   }
 
   /** A TransitionUsage from a target-transition shorthand: the long form `transition first S accept … then T;`. */
-  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>, sends?: SentEffect, body?: Body): void {
+  private createTargetTransition(node: AstNode, ownerId: ElementId | null, srcRef: string, tgtRef: string, attrs: Record<string, AttrValue>, sends?: SentEffect, body?: WrittenEffect): void {
     const el = this.create('TransitionUsage', {
       ownerId: ownerId ?? undefined,
       source: [],
@@ -1117,14 +1132,16 @@ class Mapper {
       (r) => `Unresolved transition source '${r}'`,
     );
     if (sends !== undefined) this.effectSend(sends, el.id);
-    if (body !== undefined) this.effectAction(body, el.id);
+    if (body?.effectBody !== undefined) this.effectAction(body, el.id);
     this.shorthandNodes.add(node);
   }
 
-  /** `do action { … }` as a transition's effect (§7.18.3): an action of its own, which no walk or run performs. */
-  private effectAction(body: Body, transitionId: ElementId): void {
-    const act = this.create('ActionUsage', { ownerId: transitionId, attrs: { effectAction: true } });
-    for (const m of body.members) this.mapMember(m, act.id);
+  /** `do action u : U { … }` as a transition's effect (§7.18.3): an action of its own, with the name and the type written. */
+  private effectAction(c: WrittenEffect, transitionId: ElementId): void {
+    void c.isEffectAction; // `do u { … }` and `do action u { … }` both declare it
+    const act = this.create('ActionUsage', { ownerId: transitionId, declaredName: unquoteName(c.effect), attrs: { effectAction: true } });
+    if (c.effectType !== undefined) this.deferredSpecs.push({ elementId: act.id, op: ':', ref: c.effectType, node: c as unknown as AstNode });
+    for (const m of c.effectBody!.members) this.mapMember(m, act.id);
   }
 
   /**
@@ -1141,6 +1158,7 @@ class Mapper {
         actionKind: 'send',
         effectSend: true,
         ...(made !== undefined ? { payloadNew: made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true } : {}),
+        ...(c.sendPayload?.$type === 'StringLiteral' ? { payloadText: exprText(c.sendPayload) } : {}),
         ...(c.sendVia ? { via: c.sendVia } : {}),
         ...(c.sendTo ? { actionTarget: c.sendTo } : {}),
       },
@@ -1310,6 +1328,17 @@ class Mapper {
     }
   }
 
+  /** `first [0..1] a then [0..1] b;`: the multiplicities of a succession's ends, kept and written back; no walk or run reads them. */
+  private keepEndMultiplicities(edgeId: ElementId, node: AstNode, src: Multiplicity[] = [], tgt: Multiplicity[] = []): void {
+    if (src.length === 0 && tgt.length === 0) return;
+    const text = (m: Multiplicity[]): string | undefined => {
+      const one = readableMultiplicities(m)[0];
+      return one === undefined ? undefined : `[${one}]`;
+    };
+    this.model.setAttrs(edgeId, { sourceMult: text(src), targetMult: text(tgt) });
+    this.sayKept(node, [text(src), text(tgt)].filter((x) => x !== undefined).join(' and '), 'how often each end takes part in the succession (SysML v2 §7.13.2) is read by no walk or run, which take it as once');
+  }
+
   /**
    * A detail the grammar reads on a connector-like statement and nothing downstream does: end multiplicities on a
    * succession, binding or flow, `:>` on a flow end, `all` on a succession. Said, so that no verdict is read as having
@@ -1440,6 +1469,12 @@ class Mapper {
     return resolveFullName(this.model, ref, scopeOwnerId, opts) ?? (/[.:]/.test(ref) ? resolveFullName(this.model, ref, scopeOwnerId, { ...opts, current: true }) : undefined);
   }
 
+  /** The path a reference to `r` was written by, where it says more than `r` does (which usage's feature), as the element keeps it. */
+  private chainKept(r: ElementRecord, ref: string, scope: ElementId | null, always = false): string | undefined {
+    const written = plainChain(ref.trim());
+    return SATISFIER_CHAIN.test(written) && (always || chainBeyondOwnership(this.model, r, written, scope)) ? written : undefined;
+  }
+
   /**
    * Is this deferred reference refused ONLY because import visibility withholds
    * the name it spells?
@@ -1496,6 +1531,7 @@ class Mapper {
       }
       this.resolveDeferredRefs();
       this.sayUsagePaths();
+      this.sayPlainSatisfied();
       this.emitPendingWarnings();
       this.keepLineComments(members, fault !== undefined);
     });
@@ -1822,11 +1858,15 @@ class Mapper {
       if (typeof ref !== 'string') continue;
       const [head] = refSegments(ref);
       const path = /^(?:'(?:\\.|[^'\\])*'|[^.:']+)\s*\.\s*(.+)$/.exec(ref)?.[1];
-      const end = (['source', 'target'] as const).find((s) => around.attrs[`${s}EndName`] === head);
+      const end = (['source', 'target'] as const).find((s) => {
+        const name = around.attrs[`${s}EndName`];
+        return typeof name === 'string' && unquoteName(name) === head;
+      });
       if (end === undefined || path === undefined || resolveFullName(this.model, ref, scope, { exclude: flow.id }) !== undefined) continue;
       // From the port the end is bound to, where it is: the path to it may step through a redefinition with no name.
       if (CHAIN_CONNECTOR_CLASSES.has(around.eClass) && (around[end]?.length ?? 0) === 0) resolveChainEndpointsOf(this.model, around);
-      const port = this.model.get(around.id)?.[end]?.[0];
+      // An allocation names the feature by its path from outside (`f.x`), which says whose x it is; it is read as `allocate f.x` is.
+      const port = flow.eClass === 'Allocation' ? undefined : this.model.get(around.id)?.[end]?.[0];
       const hit = port === undefined ? undefined : resolveChainEnd(this.model, path, port, { copy: false });
       if (hit !== undefined && hit.id !== flow.id) {
         this.model.update(flow.id, { [side]: [hit.id] });
@@ -1834,7 +1874,12 @@ class Mapper {
         continue;
       }
       const text = this.connectEndTexts.get(around.id)?.[end];
-      if (text !== undefined) this.model.setAttrs(flow.id, { [`${side}Ref`]: `${text}.${path}`, [`${side}ByEnd`]: ref });
+      if (text === undefined) continue;
+      // Where nothing is found so, an allocation keeps the text written, and its warning.
+      if (flow.eClass === 'Allocation' && this.resolveRef(`${text}.${path}`, scope, flow.id) === undefined) continue;
+      this.model.setAttrs(flow.id, { [`${side}Ref`]: `${text}.${path}`, [`${side}ByEnd`]: ref });
+      const own = this.connectEndTexts.get(flow.id);
+      if (own !== undefined) own[side] = `${text}.${path}`;
     }
   }
 
@@ -2081,8 +2126,8 @@ class Mapper {
           const cross: Record<string, string> = req.op === '=>' ? { crossForm: (req.node as Specialization).op === '=>' ? '=>' : 'crosses' } : {};
           // So does a redefinition whose path steps through a type (`:>> cmd.lv = 4;`): its target, C's `lv`, is every C's.
           const landed = req.op === ':>>' && req.ref.includes('.') ? this.model.get(targetId) : undefined;
-          const through = landed !== undefined && chainBeyondOwnership(this.model, landed, req.ref.trim(), el.ownerId);
-          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: req.ref.trim() } : undefined;
+          const through = landed !== undefined && chainBeyondOwnership(this.model, landed, plainChain(req.ref.trim()), el.ownerId);
+          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
             { ownerId: el.id, source: [el.id], target: [targetId], ...(chain || req.op === '=>' ? { attrs: { ...chain, ...cross } } : {}) },
@@ -2216,8 +2261,8 @@ class Mapper {
       const r = this.resolveRef(ref, el.ownerId, el.id);
       if (!r || r.id === el.id) continue;
       this.model.update(el.id, { target: [r.id] });
-      const chain = SATISFIER_CHAIN.test(ref.trim()) && chainBeyondOwnership(this.model, r, ref.trim(), el.ownerId);
-      this.model.setAttrs(el.id, { aliasFor: undefined, ...(chain ? { targetChain: ref.trim() } : {}) });
+      const targetChain = this.chainKept(r, ref, el.ownerId);
+      this.model.setAttrs(el.id, { aliasFor: undefined, ...(targetChain ? { targetChain } : {}) });
       bound++;
     }
     return bound;
@@ -2237,12 +2282,13 @@ class Mapper {
     // denotes ITSELF, the name shadowing any outer one, and the specialization
     // cycle it makes is the rule's to report. `:>>` keeps its own rule above,
     // and `:`/`::>` still exclude the element they type.
-    return req.op === ':>>'
-      ? resolveRedefinedFeature(this.model, req.ref, el.id, scope)
-      : resolveFullName(this.model, req.ref, scope, {
-          ...(req.op === ':>' ? {} : { exclude: el.id }),
-          ...(req.op === ':' ? {} : { current: true }),
-        });
+    if (req.op === ':>>') return resolveRedefinedFeature(this.model, req.ref, el.id, scope);
+    const hit = resolveFullName(this.model, req.ref, scope, {
+      ...(req.op === ':>' ? {} : { exclude: el.id }),
+      ...(req.op === ':' ? {} : { current: true }),
+    });
+    // A package types nothing: where one was found, a definition of the name that an import exposes is what is meant.
+    return req.op === ':' || (req.op === ':>' && isDefinition(el.eClass)) ? definitionNotPackage(this.model, req.ref, scope, hit) : hit;
   }
 
   /**
@@ -2385,7 +2431,7 @@ class Mapper {
       // onto the definition). The chain resolver owns EVERY segment of a
       // connector end, so it runs FIRST for these classes; the plain resolver
       // below only sees what it could not bind (a qualified cross-package name).
-      if (el.eClass === 'Flow' || CHAIN_CONNECTOR_CLASSES.has(el.eClass)) this.bindThroughNamedEnds(el, scope);
+      if (el.eClass === 'Flow' || el.eClass === 'Allocation' || CHAIN_CONNECTOR_CLASSES.has(el.eClass)) this.bindThroughNamedEnds(el, scope);
       if (CHAIN_CONNECTOR_CLASSES.has(el.eClass)) resolveChainEndpointsOf(this.model, el);
 
       // Endpoint source. For a specialization relationship owned by its source
@@ -2402,8 +2448,8 @@ class Mapper {
           // kept for the verification lane, which reads R at that instance.
           // So is an end of any other relation (`allocate f0.o to c1.p`, `first x.k then y.k`, `dependency from b1.f to b2.f`):
           // the feature is the type's, which every usage shares, and the save wrote that.
-          const chain = SATISFIER_CHAIN.test(sref.trim()) && (el.eClass === 'Satisfy' || chainBeyondOwnership(this.model, r, sref.trim(), scope));
-          this.model.setAttrs(el.id, { sourceRef: undefined, ...(chain ? { sourceChain: sref.trim() } : {}) });
+          const sourceChain = this.chainKept(r, sref, scope, el.eClass === 'Satisfy');
+          this.model.setAttrs(el.id, { sourceRef: undefined, ...(sourceChain ? { sourceChain } : {}) });
           sourceResolved = true;
           // A `:>`-family relationship built while its source name was still
           // unbound defaulted to Subsetting (mapRelationshipStmt). Now that the
@@ -2438,8 +2484,8 @@ class Mapper {
             : this.resolveRef(tref, scope, el.id);
         if (r && r.id !== el.id && this.mayBindVerifyTarget(el, r)) {
           this.model.update(el.id, { target: [r.id] });
-          const chain = SATISFIER_CHAIN.test(tref.trim()) && chainBeyondOwnership(this.model, r, tref.trim(), scope);
-          this.model.setAttrs(el.id, { targetRef: undefined, ...(chain ? { targetChain: tref.trim() } : {}) });
+          const targetChain = this.chainKept(r, tref, scope);
+          this.model.setAttrs(el.id, { targetRef: undefined, ...(targetChain ? { targetChain } : {}) });
         }
       }
 
@@ -2452,9 +2498,8 @@ class Mapper {
         const r = this.resolveRef(el.attrs.aliasFor, scope, el.id);
         if (r && r.id !== el.id) {
           this.model.update(el.id, { target: [r.id] });
-          const written = el.attrs.aliasFor.trim();
-          const chain = SATISFIER_CHAIN.test(written) && chainBeyondOwnership(this.model, r, written, scope);
-          this.model.setAttrs(el.id, { aliasFor: undefined, ...(chain ? { targetChain: written } : {}) });
+          const targetChain = this.chainKept(r, el.attrs.aliasFor, scope);
+          this.model.setAttrs(el.id, { aliasFor: undefined, ...(targetChain ? { targetChain } : {}) });
         }
       }
     }
@@ -2518,7 +2563,8 @@ class Mapper {
       if (r) {
         endpoints.source = [r.id];
         clears.sourceRef = undefined;
-        if (SATISFIER_CHAIN.test(el.attrs.sourceRef.trim()) && chainBeyondOwnership(this.model, r, el.attrs.sourceRef.trim(), scope)) clears.sourceChain = el.attrs.sourceRef.trim();
+        const kept = this.chainKept(r, el.attrs.sourceRef, scope);
+        if (kept !== undefined) clears.sourceChain = kept;
       }
     }
 
@@ -2531,7 +2577,8 @@ class Mapper {
       if (r) {
         endpoints.target = [r.id];
         clears.targetRef = undefined;
-        if (SATISFIER_CHAIN.test(el.attrs.targetRef.trim()) && chainBeyondOwnership(this.model, r, el.attrs.targetRef.trim(), scope)) clears.targetChain = el.attrs.targetRef.trim();
+        const kept = this.chainKept(r, el.attrs.targetRef, scope);
+        if (kept !== undefined) clears.targetChain = kept;
       }
     }
 
@@ -2558,9 +2605,11 @@ class Mapper {
           const near = this.thenSource.get(ownerId);
           if (near?.ref !== undefined && step.attrs.succession === 'then' && this.isActionOwner(ownerId)) {
             // `first start; then action b;` — the source is the one `first` names, not a member before it.
+            // It is written where its `first` is; without a node here it would take the range of the action around it, and
+            // `rehomeAfterFault` would then give it that action's body.
             const lead = this.leadVisibility(near);
             near.used = true;
-            const edge = this.create('Succession', { ownerId: ownerId ?? undefined, source: [], target: [step.id], attrs: { sourceRef: near.ref, thenPrefix: true, afterFirst: true, ...lead } });
+            const edge = this.create('Succession', { ownerId: ownerId ?? undefined, source: [], target: [step.id], attrs: { sourceRef: near.ref, thenPrefix: true, afterFirst: true, ...lead } }, near.node ?? node);
             this.deferEnds(edge.id, near.ref, undefined, node, 'ref/unresolved-reference', (r) => `Unresolved reference '${r}'`);
           }
           this.thenSource.set(ownerId, { id: step.id, beside: true });
@@ -2679,9 +2728,11 @@ class Mapper {
         if (sName !== undefined) this.model.update(edge.id, { declaredName: sName });
         for (const spec of s.specializations ?? []) this.applySpecialization(edge, spec);
         if (s.body) for (const m of s.body.members) this.mapMember(m, edge.id);
+        if (!s.guard) this.keepEndMultiplicities(edge.id, node, s.srcMult, s.t2Mult);
         this.refuseEndDetail(node, 'succession', [
+          ...(s.guard ? [...(s.srcMult ?? []), ...(s.t2Mult ?? [])] : []).map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
           ['`all`', s.isSufficient === true],
-          ...[...(s.succMult ?? []), ...(s.srcMult ?? []), ...(s.tgtMult ?? []), ...(s.t2Mult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
+          ...[...(s.succMult ?? []), ...(s.tgtMult ?? [])].map((m): [string, boolean] => [`end multiplicity \`${cstText(m)}\``, true]),
         ]);
         return;
       }
@@ -2751,6 +2802,7 @@ class Mapper {
           return;
         }
         const edge = this.makeEdge('Succession', ownerId, source, ft.target, node);
+        this.keepEndMultiplicities(edge.id, node, ft.srcMult, ft.tgtMult);
         if (ft.body) for (const m of ft.body.members) this.mapMember(m, edge.id);
         this.lastSuccessionTarget.set(ownerId, ft.target);
         return;
@@ -2760,15 +2812,18 @@ class Mapper {
         // "the guards evaluate to false on all of an immediately preceding set of conditional successions" (§7.17.5).
         const guards: string[] = [];
         const kids = ownerId === null ? [] : this.model.children(ownerId);
-        const src = this.thenSource.get(ownerId)?.id;
-        for (let i = kids.length - 1; i >= 0 && src !== undefined; i--) {
+        const near = this.thenSource.get(ownerId);
+        // `first gate; if c then a; else b;`: led by the name the `first` gives.
+        const from = (k: ElementRecord): boolean => (near?.id !== undefined ? k.source?.[0] === near.id : near?.ref !== undefined && k.attrs.sourceRef === near.ref);
+        for (let i = kids.length - 1; i >= 0 && near !== undefined; i--) {
           const k = kids[i]!;
-          if (k.eClass !== 'TransitionUsage' || k.source?.[0] !== src || typeof k.attrs.guard !== 'string' || k.attrs.isElse === true) break;
+          if (k.eClass !== 'TransitionUsage' || !from(k) || typeof k.attrs.guard !== 'string' || k.attrs.isElse === true) break;
           guards.unshift(k.attrs.guard);
         }
         if (guards.length > 0 && this.isActionOwner(ownerId)) {
-          const edge = this.edgeFromNearest('TransitionUsage', ownerId, et.target, node, { guard: guards.map((g) => `not (${g})`).join(' and '), isElse: true });
-          if (edge !== undefined) this.model.setAttrs(edge.id, { thenShort: true });
+          const edge = this.edgeFromNearest('TransitionUsage', ownerId, et.target, node, { guard: guards.map((g) => `not (${g})`).join(' and '), ...(near?.id !== undefined ? { isElse: true } : {}) });
+          // Behind a source given by its name each succession is written with that name, and this one with its guard.
+          if (edge !== undefined && near?.id !== undefined) this.model.setAttrs(edge.id, { thenShort: true });
           return;
         }
         this.refuseStateForm(node, `\`else ${et.target}\` with no \`if c then x;\` straight before it`);
@@ -2963,6 +3018,10 @@ class Mapper {
       target: [],
       attrs,
     });
+    // Its body holds annotations and nothing else (BNF RelationshipBody): anything else there is left unread, and said so.
+    for (const m of node.body?.members ?? []) {
+      if (ANNOTATING_NODES.has(m.$type) || (m.$type === 'Definition' && m.keyword === 'metadata' && !m.isDef)) this.mapMember(m, el.id);
+    }
     // A multi-endpoint dependency keeps only its FIRST name in sourceRef /
     // targetRef, so the slot cannot say which of `a, missing` failed — tested
     // against the slot it named `a`, the one that resolved. Each name therefore
@@ -3059,20 +3118,25 @@ class Mapper {
       // drifting to `=` on re-emission.
       this.recordValueOperator(el, node.valueOp);
     }
+    // `return r { attribute limit; }` (SysML v2 ReturnParameterMember takes a usage, and a usage has a body).
+    if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
   }
 
   /** `while/until c { … }`, `for x : T in coll { … }`, `loop { … }`. */
   private mapLoopStmt(node: LoopStmt, ownerId: ElementId | null): void {
-    // `loop { … } until c;` (SysML v2 §7.17.6 WhileLoopNode): the grammar reads the trailing `until c;` as a statement
-    // of its own; it is the `until` of the loop just before it, and is kept on that loop.
-    if (node.kind === 'until' && node.body === undefined && node.cond !== undefined) {
-      const siblings = ownerId === null ? this.model.roots() : this.model.children(ownerId);
-      const prev = siblings[siblings.length - 1];
-      if (prev !== undefined && prev.attrs.loopKind === 'loop' && prev.attrs.until === undefined) {
+    // `loop { … } until c;`, `while b { … } until c;` (SysML v2 §7.17.6 WhileLoopNode), with a name or without: the grammar
+    // reads the trailing `until c;` as a statement of its own; it is the `until` of the loop just before it, kept on that loop.
+    if (node.kind === 'until' && node.body === undefined && node.named === undefined && node.cond !== undefined) {
+      const members = (node.$container as { members?: AstNode[] } | undefined)?.members ?? [];
+      const before = members.slice(0, node.$containerIndex ?? 0).reverse().find((m) => m.$type !== 'TextualRep' && m.$type !== 'Comment');
+      const prev = before === undefined ? undefined : this.model.get(this.memberElement.get(before) ?? '');
+      if (prev?.eClass === 'WhileLoopActionUsage' && prev.attrs.loopKind !== 'until' && prev.attrs.until === undefined) {
         this.model.setAttrs(prev.id, { until: exprText(node.cond) });
         return;
       }
+      this.refuseNotation(node, cstText(node), 'an `until` with no `loop` or `while` straight before it (§7.17.6)');
     }
+    if (node.body === undefined && node.named === undefined) this.sayNoBody(node, node.kind);
     const eClass = LOOP_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { loopKind: node.kind };
     if (node.cond) attrs.condition = exprText(node.cond);
@@ -3082,7 +3146,37 @@ class Mapper {
     if (node.varType) attrs.loopVarType = node.varType;
     if (node.succession) attrs.succession = node.succession;
     const el = this.create(eClass, { ownerId: ownerId ?? undefined, attrs });
+    if (node.named) this.mapNamedBody(node.named, el.id);
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
+  }
+
+  /** A loop that ends in neither `;` nor a body: what follows it is read beside it, and may be meant as its body. */
+  private sayNoBody(node: AstNode, kind: string): void {
+    const text = (node.$cstNode?.text ?? ';').trimEnd();
+    if (!text.endsWith(';') && kind !== 'until') this.refuseNotation(node, text, 'a loop with no body straight after it (§7.17.6). Write `{ … }` after it');
+  }
+
+  /** `loop action a { … }`, `if c action b { … }` (BNF ActionBodyParameter): the body is an action declared there, the one member. */
+  private mapNamedBody(node: Definition, ownerId: ElementId): void {
+    this.mapMember(node, ownerId);
+    const id = this.memberElement.get(node);
+    if (id !== undefined) this.model.setAttrs(id, { asBody: true });
+  }
+
+  /** Report a notation that is not SysML v2, or that nothing here reads, by its name and its clause (`mapper/notation-not-read`). */
+  private refuseNotation(node: AstNode, found: string, why: string): void {
+    const code = 'mapper/notation-not-read';
+    const text = found.replace(/\s+/g, ' ').trim().slice(0, 80);
+    this.diagnostics.push({
+      message: `\`${text}\` is not read: ${why}.`,
+      ...posOf(node),
+      severity: 'error',
+      source: 'mapper',
+      code,
+      found: text,
+      hint: renderHint(code, { found: text }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
   }
 
   /** `if c { … } (else { … })?` → an IfActionUsage with a guard condition. */
@@ -3123,15 +3217,17 @@ class Mapper {
     const attrs: Record<string, AttrValue> = { condition: exprText(node.cond) };
     if (node.target) attrs.thenTarget = node.target;
     if (node.elseTarget) attrs.elseTarget = node.elseTarget;
-    if (node.elseBody || node.elseIf) attrs.hasElse = true;
+    if (node.elseBody || node.elseNamed || node.elseIf) attrs.hasElse = true;
     if (node.succession) attrs.succession = node.succession;
     const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs });
+    if (node.thenNamed) this.mapNamedBody(node.thenNamed, el.id);
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
     // The else-branch members are tagged, so that the then/else split survives: Save writes them back in their
     // branch, and the interpreter runs the branch the condition picks.
-    if (node.elseBody) {
+    if (node.elseBody || node.elseNamed) {
       const before = new Set(this.model.children(el.id).map((c) => c.id));
-      for (const m of node.elseBody.members) this.mapMember(m, el.id);
+      if (node.elseNamed) this.mapNamedBody(node.elseNamed, el.id);
+      for (const m of node.elseBody?.members ?? []) this.mapMember(m, el.id);
       for (const c of this.model.children(el.id)) if (!before.has(c.id)) this.model.setAttrs(c.id, { ifBranch: 'else' });
     }
     if (node.elseIf) {
@@ -3163,7 +3259,7 @@ class Mapper {
 
   private mapBehaviorStmt(node: BehaviorStmt, ownerId: ElementId | null, declared?: Definition): void {
     if (declared === undefined && this.namedStatements.has(node)) return;
-    if (node.kind === 'accept' && (node.delay || node.isChange || node.isInstant || node.guard || node.effect || node.effectBody || node.assignTarget || node.isSend) && !(node.succession === undefined && this.isStateOwner(ownerId))) {
+    if (node.kind === 'accept' && (node.delay || node.isChange || node.isInstant || node.guard || node.effect || node.effectBody || node.assignTarget || node.isSend) && !(declared === undefined && node.succession === undefined && this.isStateOwner(ownerId))) {
       // `action def A { accept at 10[s]; }`: an `at`/`when` accepter outside a state body names the same trigger
       // kind this tool does not read, so it earns the same code at every accepter position (Decision 4). A `do send`
       // effect is refused on its own too, as the long form refuses its accepter and its send-effect clause: both codes.
@@ -3172,7 +3268,20 @@ class Mapper {
       const signal = node.delayWord === 'after' ? unquoteName(node.name) : undefined;
       if (waits !== undefined && !node.guard && !node.effect && !node.assignTarget && !node.isSend && node.via === undefined) {
         // An accept action that waits for a time or for a change (§7.17.8): a step like any other, which a run says it cannot take.
-        this.create('AcceptActionUsage', { ownerId: ownerId ?? undefined, attrs: { actionKind: 'accept', waitsFor: waits, ...(signal !== undefined ? { payloadName: signal } : {}), ...(node.succession ? { succession: node.succession } : {}) } });
+        // `action w accept after 5[s];`: the name, the order and the visibility stand in the declaration before it.
+        const succession = declared?.succession ?? node.succession;
+        const el = this.create('AcceptActionUsage', {
+          ownerId: ownerId ?? undefined,
+          ...(declared !== undefined ? { declaredName: unquoteName(declared.name), declaredShortName: unquoteName(declared.shortName) } : {}),
+          attrs: {
+            actionKind: 'accept', waitsFor: waits,
+            ...(declared !== undefined ? { statementNamed: true } : {}),
+            ...(declared?.visibility ? { visibility: declared.visibility } : {}),
+            ...(signal !== undefined ? { payloadName: signal } : {}),
+            ...(succession ? { succession } : {}),
+          },
+        });
+        if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
         return;
       }
       if (kind !== undefined) this.refuseTriggerKind(node, kind);
@@ -3228,15 +3337,15 @@ class Mapper {
       else attrs.trigger = node.name!; // as written, quotes and all, as the long form keeps it: one event has one spelling
       if (node.guard) attrs.guard = exprText(node.guard);
       else if (bracketGuard !== undefined) attrs.guard = bracketGuard;
-      const eff = effectTextOf(node);
+      const eff = node.effectBody ? undefined : effectTextOf(node);
       if (eff) attrs.effect = eff;
-      if (node.effectType) attrs.effectType = node.effectType;
+      if (node.effectType && !node.effectBody) attrs.effectType = node.effectType;
         // `do X` (no `action` keyword) is a REFERENCE to the action X (SysML v2 §7.18.2/§7.18.3, like `entry X;`); `do action X`
         // DECLARES a new effect action named X (OnOff4: `do action powerUp : PowerUp;`) and refers to nothing.
         if (eff && node.effect && !node.isEffectAction && !node.assignTarget) attrs.effectRef = true;
       if (node.via && !timed) attrs.via = node.via;
       this.consumedThen.add(then);
-      this.createTargetTransition(node, ownerId, src, then.target!, attrs, node.isSend ? node : undefined, node.effectBody);
+      this.createTargetTransition(node, ownerId, src, then.target!, attrs, node.isSend ? node : undefined, node);
       return;
     }
     // `send new Req(…) via p;` (§7.17.7): the payload is a new value of the type named. The element is the one `send Req`
@@ -3257,6 +3366,7 @@ class Mapper {
     const eClass = BEHAVIOR_ECLASS[node.kind] ?? 'ActionUsage';
     const attrs: Record<string, AttrValue> = { actionKind: node.kind };
     if (made !== undefined) attrs.payloadNew = made.args.length > 0 ? made.args.map((a) => cstText(a)).join(', ') : true;
+    if (node.sendPayload?.$type === 'StringLiteral') attrs.payloadText = exprText(node.sendPayload);
     if (node.isAbstract) attrs.isAbstract = true;
     // `action stop terminate;` declares `stop`; `terminate stop;` names what ends (§7.17.10).
     if (node.kind === 'terminate' && node.name !== undefined && /^(?:(?:first|then)\s+)?action\b/.test(node.$cstNode?.text ?? '')) attrs.statementNamed = true;
@@ -3385,8 +3495,48 @@ class Mapper {
     if (tgtRef) this.defer(elementId, 'targetRef', tgtRef, message(tgtRef), code, node);
   }
 
+  /** The requirements declared by a `satisfy requirement r …` with no type ({@link sayPlainSatisfied}). */
+  private readonly plainSatisfied: { node: Satisfy; id: ElementId }[] = [];
+
+  /** Is a requirement of this name declared beside the statement, or by an earlier `satisfy requirement` there? */
+  private requirementBeside(node: Satisfy, name: string): boolean {
+    const members = ((node.$container as { members?: AstNode[] } | undefined)?.members ?? []) as AstNode[];
+    const at = members.indexOf(node);
+    return members.some((m, i) => {
+      if (m.$type === 'Definition') return unquoteName((m as Definition).name) === name && (m as Definition).keyword === 'requirement';
+      return i < at && m.$type === 'Satisfy' && unquoteName((m as Satisfy).declName ?? ((m as Satisfy).isDeclared ? (m as Satisfy).requirement : undefined)) === name;
+    });
+  }
+
+  private saySatisfyDeclares(node: Satisfy, how: string): void {
+    const code = 'mapper/satisfy-declares';
+    const found = node.requirement ?? '';
+    this.diagnostics.push({
+      message: `\`satisfy requirement ${found}\` declares a requirement (SysML v2 §7.21.4) and refers to none; ${how}.`,
+      ...posOf(node),
+      severity: 'warning',
+      source: 'mapper',
+      code,
+      found,
+      hint: renderHint(code, { found }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
+
+  /** Say where a requirement so declared was most likely meant as a reference: it states nothing, or hides one of its name. */
+  private sayPlainSatisfied(): void {
+    for (const { node, id } of this.plainSatisfied) {
+      const el = this.model.get(id);
+      if (el === undefined) continue;
+      const outer = el.ownerId === null ? undefined : resolveFullName(this.model, node.requirement!, this.model.get(el.ownerId)?.ownerId ?? null, { exclude: id, accept: (r) => r.eClass === 'RequirementUsage' || r.eClass === 'RequirementDefinition' });
+      if (outer !== undefined) this.saySatisfyDeclares(node, 'the one of that name outside is another requirement, which this does not satisfy');
+      else if ((node.body?.members.length ?? 0) === 0) this.saySatisfyDeclares(node, 'the one it declares states nothing to satisfy');
+    }
+  }
+
   private mapSatisfy(node: Satisfy, ownerId: ElementId | null): void {
     if (node.negated) {
+      void node.isDeclared; // `requirement` stands in the text kept below
       // `not satisfy r by p;` is `assert not satisfy r by p;` with the word left out (§7.21.4), and held back the same way.
       const code = 'mapper/negated-assert-unread';
       const written = `${node.isAsserted ? 'assert ' : ''}not satisfy ${node.requirement ?? ''}${node.satisfier ? ` by ${node.satisfier}` : ''}`;
@@ -3404,15 +3554,22 @@ class Mapper {
       return;
     }
     let reqRef = node.requirement;
-    if (node.specializations.length > 0) {
+    // `satisfy requirement r { … }` with no type declares r all the same (§7.21.4). A path is no name of a declaration, and a
+    // second r beside a first cannot be declared: both are read as the reference they spell, and said.
+    const declares = node.isDeclared && reqRef !== undefined && refSegments(reqRef).length === 1;
+    const beside = declares && this.requirementBeside(node, unquoteName(reqRef)!);
+    if (node.isDeclared && (!declares || beside)) this.saySatisfyDeclares(node, `it is read as \`satisfy ${reqRef};\`, a reference to the requirement ${beside ? 'declared beside it' : 'at that path'}`);
+    const declaresPlain = declares && !beside;
+    if (node.specializations.length > 0 || declaresPlain) {
       // `satisfy requirement r : R by p;` (§7.21.4) declares r where it is satisfied: a requirement usage, and its satisfaction.
-      const name = unquoteName(node.declName) ?? `satisfied${this.model.all().filter((e) => e.eClass === 'Satisfy').length + 1}`;
+      const name = unquoteName(node.declName ?? (declaresPlain ? reqRef : undefined)) ?? `satisfied${this.model.all().filter((e) => e.eClass === 'Satisfy').length + 1}`;
       const req = this.create('RequirementUsage', { ownerId: ownerId ?? undefined, declaredName: name });
       for (const spec of node.specializations) this.applySpecialization(req, spec);
       if (node.body) for (const m of node.body.members) this.mapMember(m, req.id);
-      reqRef = node.declName ?? name;
+      if (declaresPlain) this.plainSatisfied.push({ node, id: req.id });
+      else reqRef = node.declName ?? name;
     }
-    const heldBody = node.specializations.length === 0 ? node.body : undefined;
+    const heldBody = node.specializations.length === 0 && !declaresPlain ? node.body : undefined;
     const satRef = node.satisfier;
     const el = this.create('Satisfy', {
       ownerId: ownerId ?? undefined,
@@ -3421,6 +3578,7 @@ class Mapper {
       attrs: {
         // `assert satisfy r by p;` (§7.21.4) is `satisfy r by p;` with the word it leaves out.
         ...(node.isAsserted ? { asserted: true } : {}),
+        ...((node.prefixMeta ?? []).length > 0 ? { metadata: node.prefixMeta.map((p) => p.type) } : {}),
         ...(node.visibility ? { visibility: node.visibility } : {}),
         ...(reqRef ? { targetRef: reqRef } : {}),
         ...(satRef ? { sourceRef: satRef } : {}),
@@ -3485,6 +3643,7 @@ class Mapper {
       return;
     }
     const definedBy = node.specializations.filter((sp) => sp.op === ':').flatMap((sp) => sp.types);
+    const beside = [...readableMultiplicities(node.multiplicity).map((m) => `[${m}]`), ...node.specializations.filter((sp) => sp.op !== ':').map((sp) => `${sp.op} ${sp.types.join(', ')}`)];
     const srcRef = node.source;
     const tgtRef = node.target;
     // An unresolved end is KEPT as its textual ref. The legacy parser stored
@@ -3501,10 +3660,13 @@ class Mapper {
         // `allocation a : D allocate logical ::> x to physical ::> y;` (§7.15): a relationship here and no feature, so its
         // typing and the definition's ends it redefines are kept as the names written, as a flow's are.
         ...(definedBy.length > 0 ? { definedBy: definedBy.join(', ') } : {}),
+        // What else its declaration says (`[0..1]`, `:>> f2l`) is kept as written, for the same reason.
+        ...(beside.length > 0 ? { declaredBeside: beside.join(' ') } : {}),
         ...(node.srcEnd ? { sourceEndName: node.srcEnd } : {}),
         ...(node.tgtEnd ? { targetEndName: node.tgtEnd } : {}),
       },
     });
+    if (node.srcEnd || node.tgtEnd) this.connectEndTexts.set(el.id, { source: srcRef, target: tgtRef });
     this.deferEnds(
       el.id,
       srcRef,
@@ -3579,7 +3741,7 @@ class Mapper {
     let refusedAccept = false;
     let refusedAcceptCode: string | undefined;
     let change: Expression | undefined;
-    let effectBody: Body | undefined;
+    let effectBody: WrittenEffect | undefined;
     let changeKind: 'when' | 'at' = 'when';
     for (const c of node.clauses) {
       if (c.$type === 'AcceptClause') {
@@ -3618,7 +3780,10 @@ class Mapper {
       }
       else if (c.$type === 'EffectClause') {
         if (c.isSend) sendEffect = c;
-        if (c.effectBody) effectBody = c.effectBody;
+        if (c.effectBody) {
+          effectBody = c;
+          continue;
+        }
         effect = effectTextOf(c);
         if (c.effectType) effectType = c.effectType;
         // `do X` is a reference to the action X; `do action X` declares a new one (SysML v2 §7.18.3).
@@ -3686,6 +3851,14 @@ class Mapper {
 
   /** `entry` / `do` / `exit` (action)? (name)? (: T)? (= value)? (body)? — kept like any behaviour statement's. */
   private mapStateBehavior(node: StateBehavior, ownerId: ElementId | null): void {
+    // `entry action e loop { … }`: an entry, do or exit action has a body and no loop of its own (BNF StateActionUsage), and the
+    // loop after it would stand in the state, where nothing runs it.
+    const after = ((node.$container as { members?: AstNode[] } | undefined)?.members ?? [])[(node.$containerIndex ?? -2) + 1];
+    if (after?.$type === 'LoopStmt' && node.body === undefined && node.inline === undefined && !(node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) {
+      this.refuseStateForm(node, `\`${(node.$cstNode?.text ?? node.kind).trim()} ${(after as LoopStmt).kind} …\`, a loop in place of the body (write \`${node.kind} action { ${(after as LoopStmt).kind} … }\`)`);
+      this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
+      return;
+    }
     // `entry state off;`: the word ends nothing, and the grammar reads an empty behaviour before the next declaration.
     if (node.inline === undefined && node.body === undefined && !(node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) {
       this.sayNotation(node, 'mapper/notation-beyond-grammar', node.kind,
@@ -3760,6 +3933,16 @@ class Mapper {
   }
 
   private mapControlNode(node: ControlNode, ownerId: ElementId | null): void {
+    // `enum def Level { initial { … } managed; }`: a name as an enumerated value, and where it has a type or a body and no action
+    // runs. A bare `initial;` anywhere else is the control node.
+    const literal = ownerId !== null && this.model.get(ownerId)?.eClass === 'EnumerationDefinition';
+    const declares = node.specializations.length > 0 || (node.body?.members.length ?? 0) > 0;
+    if (node.kind === 'initial' && node.name === undefined && node.succession === undefined && ownerId !== null && (literal || (declares && !this.isActionOwner(ownerId) && !this.isStateOwner(ownerId)))) {
+      const el = this.create(literal ? 'EnumerationUsage' : 'ReferenceUsage', { ownerId, declaredName: 'initial', attrs: { keywordless: true } });
+      for (const spec of node.specializations) this.applySpecialization(el, spec);
+      if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
+      return;
+    }
     const eClass = CONTROL_NODE_ECLASS[node.kind] ?? node.kind;
     if (node.kind === 'done' || node.kind === 'initial') {
       // `fork`, `join`, `merge` and `decide` are the control nodes of the notation (§8.2.2.17.3); an action starts at
@@ -4064,9 +4247,34 @@ class Mapper {
     return undefined;
   }
 
+  /**
+   * `in ref type : T;`, `step = 1.0;`: a word KerML keeps and SysML does not (§8.2.2.1.2), used as a name. It is one as an
+   * enumerated value, after `ref`, and where a type, a value or a direction is given and nothing else is. Any other form
+   * (`namespace { … }`, `feature;`, `connector from a to b;`) is a KerML declaration with no name, which is refused.
+   */
+  private isNamedByKermlWord(node: Definition, ownerId: ElementId | null): boolean {
+    if (node.keyword === undefined || !KERML_WORDS.has(node.keyword)) return false;
+    if (node.name !== undefined || node.shortName !== undefined || node.isDef || node.isSufficient) return false;
+    if (node.flowFrom !== undefined || node.connectSource !== undefined || node.sendTarget !== undefined || node.ofPayload !== undefined || node.via !== undefined || node.ctrl !== undefined) return false;
+    const prefixes = node.prefixes ?? [];
+    if (prefixes.includes('ref')) return true;
+    if (prefixes.length === 0 && ownerId !== null && this.model.get(ownerId)?.eClass === 'EnumerationDefinition') return true;
+    if (node.body !== undefined) return false;
+    return node.valueOp !== undefined || node.specializations.some((s) => s.op === ':') || prefixes.some((p) => DIRECTIONS.has(p));
+  }
+
   private mapDefinition(node: Definition, ownerId: ElementId | null): void {
     // `connect [0..1] a to [1] b;` is a connection usage with its declaration left out.
     if (node.keyword === 'connect') (node as { keyword: string }).keyword = 'connection';
+    // `abstract ref allocation f2l [0..1] { … }`: declared, and given its ends elsewhere.
+    if (node.keyword === 'allocation' && !node.isDef) {
+      this.keepAsWritten(node, ownerId, 'allocation', 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here');
+      return;
+    }
+    if (this.isNamedByKermlWord(node, ownerId)) {
+      (node as { name?: string }).name = node.keyword;
+      (node as { keyword?: string }).keyword = undefined;
+    }
     // `succession flow a.o to b.i;` (SysML v2 §7.16.1): a flow, and the source ends before the target starts. Without its
     // two ends (`succession flow f : F;`) it is refused below, by its own keyword.
     const successionFlow = node.keyword === 'successionflow' && !node.isDef && (node.flowFrom !== undefined || node.sendTarget !== undefined);
@@ -4336,8 +4544,16 @@ class Mapper {
     if (node.prefixMeta && node.prefixMeta.length) {
       attrs.metadata = node.prefixMeta.map((p) => p.type);
     }
+    if (node.isReturn) attrs.featureRole = 'return';
     if (node.ctrl) {
+      // `action a loop { … } until c;` (BNF WhileLoopNode, ForLoopNode: an ActionNodePrefix, then the loop): the loop the unnamed
+      // form is, with a name.
+      if (eClass === 'ActionUsage') {
+        eClass = LOOP_ECLASS[node.ctrl]!;
+        if (node.name === undefined && node.shortName === undefined) attrs.loopDeclared = true;
+      } else this.refuseNotation(node, `${node.keyword ?? ''}${node.isDef ? ' def' : ''} ${node.name ?? ''} ${node.ctrl}`, 'a loop is an action usage (§7.17.6). Write `action a loop { … } until c;`');
       attrs.loopKind = node.ctrl;
+      if (node.body === undefined && node.ctrlNamed === undefined) this.sayNoBody(node, node.ctrl);
       if (node.ctrlCond) attrs.condition = exprText(node.ctrlCond);
       if (node.ctrlColl) attrs.collection = exprText(node.ctrlColl);
       if (node.ctrlVar) attrs.loopVar = unquoteName(node.ctrlVar) ?? node.ctrlVar;
@@ -4350,7 +4566,8 @@ class Mapper {
     // (SysML v2 §7.6.7, BNF VariantReference): the variant is a nameless usage whose reference subsetting names it,
     // never a fresh feature that happens to share the name. `attrs.variantRef` lets the serializer write it back so.
     const variantRefName =
-      !node.keyword && !node.isDef && (prefixes[0] === 'variant' || (prefixes[0] === 'event' && refSegments(node.name ?? '').length > 1)) && prefixes.length === 1 &&
+      // `render Views::asElementTable;`: the rendering a view uses, given by a path (§7.26).
+      !node.isDef && (node.keyword === 'render' ? !node.isRendering && refSegments(node.name ?? '').length > 1 : !node.keyword && (prefixes[0] === 'variant' || (prefixes[0] === 'event' && refSegments(node.name ?? '').length > 1)) && prefixes.length === 1) &&
       node.name !== undefined && node.shortName === undefined && !node.preMult?.length && !node.valueOp &&
       !node.isSufficient
         ? (refSegments(node.name).length > 1 ? node.name : unquoteName(node.name))
@@ -4462,6 +4679,7 @@ class Mapper {
       this.deferEnds(el.id, srcRef, tgtRef, node, 'ref/unresolved-connection-end', (r) => `Unresolved connection end '${r}'`);
     }
 
+    if (node.ctrlNamed) this.mapNamedBody(node.ctrlNamed, el.id);
     // Body members (walked in document order → single-pass resolution).
     if (node.body) {
       for (const m of node.body.members) this.mapMember(m, el.id);

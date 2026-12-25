@@ -6,7 +6,7 @@ export type { ChangeEvent, ChangeListener, CreateElementOptions, RemovalPlanner 
 export { ModelFactory, buildSampleModel } from './factory';
 export { duplicateSubtree } from './duplicate';
 export { resolveTypeInScopeChain, findLibraryType } from './scope';
-export { unquoteName, splitQualified, refSegments } from './names';
+export { unquoteName, splitQualified, refSegments, globalName, globalStep, plainChain } from './names';
 export { isStatementLabel, statementSubject } from './statement-name';
 export { collectSubtrees, pasteSubtrees } from './paste';
 export type { ClipboardPayload } from './paste';

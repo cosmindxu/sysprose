@@ -40,6 +40,8 @@
 
 import { findLibraryType, isStatementLabel } from '@core/index';
 import {
+  globalName,
+  globalStep,
   isDefinition,
   isRelationship,
   isUsage,
@@ -48,9 +50,9 @@ import {
   type ElementRecord,
   type Model,
 } from '@core/index';
-import { generalizationsWithImplicit } from './featuring';
+import { generalizationsWithImplicit, kindBaseOf } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
-import { isPublic, referencedFeatures, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
+import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
 export interface ResolveFullNameOptions {
@@ -101,7 +103,10 @@ function currentFeature(
     const own = from === undefined ? undefined : currentFeature(model, contextId, from, exclude);
     if (own !== undefined && own.id !== from!.id && own.attrs.implicit !== true) return own;
   }
-  if (hit === undefined || !isUsage(hit.eClass) || redefinerIds(model, hit.id).length === 0) return hit;
+  if (hit === undefined || !isUsage(hit.eClass)) return hit;
+  const byKeyword = keywordRedefiner(model, contextId, hit, exclude);
+  if (byKeyword !== undefined) return byKeyword;
+  if (redefinerIds(model, hit.id).length === 0) return hit;
   const owners = new Set<ElementId>([contextId, ...redefinitionGenerals(model, contextId).map((g) => g.id)]);
   // The context's OWN member of the name is the one the name finds; only an inherited one gives way.
   if (hit.ownerId === null || hit.ownerId === contextId || !owners.has(hit.ownerId)) return hit;
@@ -113,6 +118,22 @@ function currentFeature(
   }
   const most = [...found].filter((id) => !redefinedByOneOf(model, id, found));
   return most.length === 1 ? model.get(most[0]!) : hit;
+}
+
+/**
+ * The feature of `contextId`, or of its nearest general, that redefines `hit` where `hit` comes from a semantic keyword:
+ * `#project occurrence def P { requirement :>> needs { requirement low; } … needs.low … }`, with `needs` a feature of the
+ * keyword's base type. What the keyword gives is read as names only ({@link borrowedGenerals}), so such a `:>>` has no edge
+ * and stands as text; the name is still the redefining feature's (§7.6.2).
+ */
+function keywordRedefiner(model: Model, contextId: ElementId, hit: ElementRecord, exclude: ElementId | undefined): ElementRecord | undefined {
+  for (const id of [contextId, ...generalizationsWithImplicit(model, contextId).map((g) => g.id)]) {
+    if (id === hit.ownerId) return undefined;
+    if (!keywordFeatures(model, id).some((k) => k.id === hit.ownerId || generalizationsWithImplicit(model, k.id).some((g) => g.id === hit.ownerId))) continue;
+    const own = model.children(id).find((c) => c.id !== exclude && c.declaredName === undefined && Array.isArray(c.attrs.redefines) && c.attrs.redefines.some((r) => named(hit, String(r).replace(/^'(.*)'$/, '$1'))));
+    if (own !== undefined) return own;
+  }
+  return undefined;
 }
 
 /** Does this element answer to `seg`, by declared name or short name? */
@@ -216,7 +237,11 @@ export function resolveFullName(
   scopeId: ElementId | null,
   opts: ResolveFullNameOptions = {},
 ): ElementRecord | undefined {
-  const segs = refSegments(ref);
+  const byStep = resolveGlobalStep(model, ref, scopeId, (r) => resolveFullName(model, r, scopeId, opts));
+  if (byStep !== undefined) return byStep.hit;
+  // `$::A::B` (KerML BNF QualifiedName): `A` is a root, and no nearer `A` hides it.
+  const global = globalName(ref);
+  const segs = refSegments(global ?? ref);
   if (segs.length === 0) return undefined;
   const head = segs[0];
   const rest = segs.slice(1);
@@ -225,14 +250,15 @@ export function resolveFullName(
   const allowNonPublicImports = opts.allowNonPublicImports === true;
   const ok = (el: ElementRecord | undefined): ElementRecord | undefined =>
     el && el.id !== exclude && (accept === undefined || accept(el)) ? el : undefined;
-  const scopes = scopeChain(model, scopeId);
+  const written = scopeChain(model, scopeId);
+  const scopes = global === undefined ? written : [null];
   /**
    * The scopes the reference is WRITTEN inside. A qualified name reads its
    * first segment from one of them, and `Q::R::x` written in `Q` may read `Q`'s
    * private members while it walks back through it; every other namespace the
    * path enters is entered from outside ({@link descendFrom}).
    */
-  const insider = new Set<ElementId>(scopes.filter((s): s is ElementId => s !== null));
+  const insider = new Set<ElementId>(written.filter((s): s is ElementId => s !== null));
   const fromAnchor = (anchor: ElementRecord | undefined): ElementRecord | undefined =>
     anchor === undefined
       ? undefined
@@ -250,6 +276,7 @@ export function resolveFullName(
   //     because the root "namespace" is a set of roots, not an element.
   for (const root of model.roots()) {
     if (root.eClass !== 'NamespaceImport' && root.eClass !== 'MembershipImport') continue;
+    if (global !== undefined && root.attrs.visibility !== 'public') continue;
     const nsId = (root.target ?? [])[0];
     if (!nsId) continue;
     const ns = model.get(nsId);
@@ -275,6 +302,55 @@ export function resolveFullName(
   //     library layer's fallback rule cites. The visibility boundary applies
   //     to it like any other hop.
   return ok(descendMatchIn(model, segs, null, insider));
+}
+
+/** The classes of a package, which holds types and is none. */
+const PACKAGE_CLASSES: ReadonlySet<string> = new Set(['Package', 'LibraryPackage']);
+
+/**
+ * `part d : Drone;` under `import Sup::**;`, where the package `Sup::Drone` holds a definition `Drone`: a typing takes an
+ * element of the metaclass it asks for (KerML §8.2.3.5), which the package is not. The definition that an import of the
+ * nearest scope exposes under that name, where there is one and no second. Every other `hit`, what {@link resolveFullName}
+ * read the name as, is the answer itself; so is a package of a scope the reference is written in, which hides the imports.
+ */
+export function definitionNotPackage(model: Model, name: string, scopeId: ElementId | null, hit: ElementRecord | undefined): ElementRecord | undefined {
+  if (hit === undefined || !PACKAGE_CLASSES.has(hit.eClass) || refSegments(name).length !== 1 || globalName(name) !== undefined) return hit;
+  const seg = refSegments(name)[0]!;
+  const accept = (e: ElementRecord): boolean => isDefinition(e.eClass) && !PACKAGE_CLASSES.has(e.eClass);
+  for (const scope of scopeChain(model, scopeId)) {
+    if (hit.ownerId === scope) return hit;
+    const found = new Map<ElementId, ElementRecord>();
+    for (const e of importedAnswers(model, scope, seg, accept) ?? []) found.set(e.id, e);
+    for (const rel of scope === null ? model.roots() : model.children(scope)) {
+      if (rel.eClass !== 'NamespaceImport' || rel.attrs.isRecursive !== true) continue;
+      const seen = new Set<ElementId>();
+      const walk = (ns: ElementId | undefined): void => {
+        if (ns === undefined || seen.has(ns)) return;
+        seen.add(ns);
+        const e = resolveExportedMember(model, ns, seg);
+        if (e !== undefined && accept(e)) found.set(e.id, e);
+        for (const c of model.children(ns)) if (!isRelationship(c.eClass) && isPublic(c)) walk(c.id);
+      };
+      walk((rel.target ?? [])[0]);
+    }
+    if (found.size > 0) return found.size === 1 ? [...found.values()][0] : hit;
+  }
+  return hit;
+}
+
+/**
+ * A feature chain with a step written by a global name (`sensor.$::A::Sensor::rate`), read by `resolve` as the chain that
+ * steps by the feature's own name (`sensor.rate`) — and only where that step is the feature named, or what the chain has
+ * for it (a redefinition of it, or a copy). Undefined where no step is written so; `hit` is undefined where it is not.
+ */
+export function resolveGlobalStep(model: Model, ref: string, scopeId: ElementId | null, resolve: (ref: string) => ElementRecord | undefined): { hit?: ElementRecord } | undefined {
+  const step = globalStep(ref);
+  if (step === undefined) return undefined;
+  const feature = resolveFullName(model, step.feature, scopeId);
+  const met = feature && resolve(`${step.before}.${step.name}`);
+  if (met === undefined || (met.id !== feature!.id && !generalizationsWithImplicit(model, met.id).some((g) => g.id === feature!.id))) return {};
+  const hit = step.after === '' ? met : resolve(`${step.before}.${step.name}${step.after}`);
+  return hit === undefined ? {} : { hit };
 }
 
 /**
@@ -308,6 +384,9 @@ export function resolveRedefinedFeature(
   featureId: ElementId,
   scopeId: ElementId | null,
 ): ElementRecord | undefined {
+  const byStep = resolveGlobalStep(model, ref, scopeId, (r) => resolveRedefinedFeature(model, r, featureId, scopeId));
+  if (byStep !== undefined) return byStep.hit;
+  if (globalName(ref) !== undefined) return redefinitionFallback(model, ref, featureId, scopeId);
   return redefinitionHits(model, ref, featureId, scopeId, false).first ?? redefinitionFallback(model, ref, featureId, scopeId);
 }
 
@@ -346,6 +425,8 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
   };
   for (const e of model.all()) {
     if (!typed(e.ownerId) || e.attrs.isLibrary === true || e.attrs.implicit === true || isRelationship(e.eClass)) continue;
+    // `assign got := 1;` is held under the name it sets, and declares no second `got`.
+    if (e.eClass === 'AssignmentActionUsage') continue;
     let seen = names.get(e.ownerId);
     for (const n of new Set([e.declaredName, e.declaredShortName])) {
       if (n === undefined || n === '') continue;
@@ -387,7 +468,7 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
  * specialisation count too, unless the specific feature masks the general one's.
  */
 function orderDependentOwners(model: Model, out: Map<ElementId, UnreadScope>): void {
-  const user = (f: ElementRecord): boolean => f.attrs.isLibrary !== true && f.attrs.implicit !== true;
+  const user = (f: ElementRecord): boolean => f.attrs.isLibrary !== true && f.attrs.implicit !== true && f.eClass !== 'AssignmentActionUsage';
   // Only an owner with two general types that own features can be asked twice (most models hold none).
   const holders = new Set<ElementId>();
   for (const f of model.all()) if (f.ownerId !== null && isUsage(f.eClass) && user(f)) holders.add(f.ownerId);
@@ -774,6 +855,35 @@ function keywordBase(model: Model, word: string, scope: ElementId | null): Eleme
     }
   }
   return undefined;
+}
+
+/**
+ * Is every value of the type `specific` one of `general`, counting what the standard adds without a word in the text:
+ *  - everything is a `Base::Anything` (KerML §8.4.3.2: a type with no other general specialises it);
+ *  - an element is of the library type its kind has, and so is the library's own `constraint def` or `requirement def` that
+ *    names no general (`Requirements::RequirementConstraintCheck` is a `Constraints::ConstraintCheck`, thus a performance);
+ *  - a definition written with a semantic keyword specialises the base type of the keyword, or each type of it where that is a
+ *    feature: `#role part def Boss` is a `Role` when `role` has `:>> baseType = roles meta SysML::Type;` and `roles : Role`
+ *    (KerML §7.4.13, checkMetadataFeatureSemanticSpecialization).
+ */
+export function specialisesImplied(model: Model, specific: ElementId, general: ElementId): boolean {
+  if (specific === general || model.qualifiedName(general) === 'Base::Anything') return true;
+  const seen = new Set<ElementId>([specific]);
+  const queue = [specific];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const el = model.get(cur);
+    if (el === undefined) continue;
+    const explicit = model.typesOf(cur);
+    const base = el.attrs.isLibrary === true && explicit.length > 0 ? undefined : kindBaseOf(model, el.eClass);
+    for (const g of [...explicit, ...(base ? [base] : []), ...keywordFeatures(model, cur)]) {
+      if (g.id === general) return true;
+      if (seen.has(g.id)) continue;
+      seen.add(g.id);
+      queue.push(g.id);
+    }
+  }
+  return false;
 }
 
 /**

@@ -11,7 +11,7 @@ import { loadModelText } from './load';
 import { serializeUserModelSignals } from './health';
 
 /** Attributes that record spelling, not meaning; the endpoints they describe are compared themselves. */
-const SPELLING = new Set(['implicit', 'sourceChain', 'targetChain', 'stateBareName', 'redefines']);
+const SPELLING = new Set(['implicit', 'sourceChain', 'targetChain', 'stateBareName', 'redefines', 'unimportedNames']);
 
 function signature(m: Model): Map<string, number> {
   const q = (id: string): string => {

@@ -186,6 +186,12 @@ export function implicitBaseTypesOf(model: Model, elementId: ElementId): Element
   return result;
 }
 
+/** The library type an element of `eClass` specialises without saying so (`Parts::Part` for a part definition), a library element's kind too. */
+export function kindBaseOf(model: Model, eClass: string): ElementRecord | undefined {
+  const qname = IMPLICIT_BASE_TYPE[eClass];
+  return qname === undefined ? undefined : findLibraryType(model, qname);
+}
+
 /**
  * All general types of `id` — the transitive closure over BOTH explicit
  * specialization edges (see {@link generalizationsOf}) AND implicit library

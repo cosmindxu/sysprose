@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { parseModel, resolveConnectorFeatureChains, serializeModel } from '@text/index';
+import { loadModelText } from '@text/load';
 import { preloadFullLibrary, loadFullStandardLibrary } from '../../src/library/full-library';
 import { resolveTypeReferences } from '../../src/library/resolve';
 import {
@@ -376,5 +377,20 @@ describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succ
     // either the inherited ends are located and judged clean, or each unlocated end is said
     expect(judged).toEqual([]);
     expect(unread.every((d) => d.severity === 'info' && /is not judged/.test(d.message))).toBe(true);
+  });
+});
+
+describe('the ends a connection has from the library', () => {
+  const say = async (body: string, rule: string) => {
+    const r = await loadModelText(`package P { private import CauseAndEffect::*; private import Connections::*; ${body} }`);
+    return r.report.diagnostics.filter((d) => d.code === `validation/${rule}` && d.severity !== 'info').map((d) => d.message.replace(/ has .*/, ''));
+  };
+  it('a usage of a library connection definition that is not abstract, or of a binary one, has two', async () => {
+    expect(await say('occurrence def S { connection cs : Causation [*]; connection b : BinaryConnection; }', 'connector-endpoints')).toEqual([]);
+    expect(await say('connection def K :> Causation; interface def I :> Interfaces::BinaryInterface;', 'connection-definition-ends')).toEqual([]);
+  });
+  it('`Connection` itself has none, and neither has a definition that writes none', async () => {
+    expect(await say('connection def N; connection c : Connection; connection n : N; connection u;', 'connector-endpoints')).toEqual(['Connector "P::c"', 'Connector "P::n"', 'Connector "P::u"']);
+    expect(await say('connection def K :> Connection; interface def I;', 'connection-definition-ends')).toEqual(['Connection definition "P::K"', 'Interface definition "P::I"']);
   });
 });
