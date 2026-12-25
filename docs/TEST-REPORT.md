@@ -45,8 +45,8 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 51 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
 | &nbsp;&nbsp;— campaign (L6–L8) | 571 passed across 5 files |
-| **E2E scenarios** | **240 passed / 0 failed / 0 flaky / 0 skipped** across **85 spec files** |
-| **Grand total** | **7812 automated checks passed / 0 failed** |
+| **E2E scenarios** | **241 passed / 0 failed / 0 flaky / 0 skipped** across **85 spec files** |
+| **Grand total** | **7813 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -650,7 +650,7 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 
 Playwright, headless Chromium, against the built app at `:4173`
 (`test-results/e2e-results.json`; HTML at `playwright-report/index.html`). All
-**240** scenarios across **85** spec files passed (0 flaky, 0 skipped). (The
+**241** scenarios across **85** spec files passed (0 flaky, 0 skipped). (The
 per-row table below is hand-authored and lags the authoritative total; the
 regroup-workbench rows are appended at the end, followed by the
 model-manipulation rows 53–61, the untouched-affordance rows 62–70, the
@@ -1009,9 +1009,9 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **7812 green automated
+SysML v2 standard family — all six read **Covered** — with **7813 green automated
 checks** (**7572** unit/integration/conformance/server/interop/campaign across **211 files**,
-**0 skips**, + **240 E2E** across **85 spec files**) and no failures. The report now
+**0 skips**, + **241 E2E** across **85 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
 interaction surface, every Properties field with unit conversion, palette
@@ -1030,7 +1030,7 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 ---
 
 *End of report. Counts and verdicts derived from a live `vitest run` (7572 passed /
-0 skipped across 211 files) and Playwright (240/240 across 85 spec files), plus
+0 skipped across 211 files) and Playwright (241/241 across 85 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
 verdict-bearing write probe — see `docs/CONFORMANCE.md` §6.1) and

@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAppStore } from '../store';
+import { relayOf, roomName, useAppStore } from '../store';
 import { Popover, isInside } from './Popover';
 
 export function Collaborate(): JSX.Element {
@@ -28,7 +28,7 @@ export function Collaborate(): JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // Keep the input in sync when the store's room changes (e.g. URL auto-connect).
+  // Keep the input in sync when the store's room changes (e.g. a link's room, joined).
   useEffect(() => {
     if (collab.room) setRoom(collab.room);
   }, [collab.room]);
@@ -90,6 +90,11 @@ export function Collaborate(): JSX.Element {
             />
           </label>
 
+          {/* A link can name another relay (`?collabUrl=`): whoever runs it gets the model. */}
+          <div className="collab-status" data-testid="collab-relay">
+            Relay: {relayOf(collab.url) ?? `${collab.url} (not a relay address)`}
+          </div>
+
           <div className="collab-actions">
             <button
               data-testid="collab-connect"
@@ -115,7 +120,7 @@ export function Collaborate(): JSX.Element {
             data-connected={collab.connected}
             data-room={collab.connected ? collab.room : ''}
           >
-            {collab.connected ? `Connected to "${collab.room}"` : 'Disconnected'}
+            {collab.connected ? `Connected to "${roomName(collab.room)}"` : 'Disconnected'}
           </div>
 
           <div className="collab-presence">

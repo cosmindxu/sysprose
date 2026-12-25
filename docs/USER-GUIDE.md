@@ -154,7 +154,7 @@ examples/uav-isr.sysml: 113 element(s) — 82 node(s), 31 relationship(s), 1 roo
     ...
 ```
 
-**Source of truth:** `src/ui/App.tsx:163-285`, `src/ui/panels/Toolbar.tsx:524-660`,
+**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:524-660`,
 `src/core/factory.ts:194` (the boot sample), `scripts/sysprose.ts`.
 
 ---
@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:327-340` (`diagramRootId`, the diagram
-scope), `1573-1747` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `2805-2822` (`pinNodePositions`: the move itself), `2398-2457`
+(the grouping); `src/ui/store.ts:329-342` (`diagramRootId`, the diagram
+scope), `1575-1749` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `2820-2837` (`pinNodePositions`: the move itself), `2413-2472`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4550-4592` (`openText`: a file opened as text starts afresh).
+`4559-4601` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -721,16 +721,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1789-1925` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2163-2305` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2085-2136` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2314-2499` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1804-1940` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2178-2320` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2100-2151` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2329-2514` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `912-969` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3100-3131`
-(`createElement`: a new element), `3423-3491` (`reparent`, `reparentMany`: a
-move), `5288-5349` (`libraryNote`: the note that says so), `3933-3946`
-(`applyText`), `4393-4447` (`undo`, `redo`), `5377-5435`
+field's change over typed text), `914-971` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3115-3146`
+(`createElement`: a new element), `3438-3506` (`reparent`, `reparentMany`: a
+move), `5297-5358` (`libraryNote`: the note that says so), `3948-3961`
+(`applyText`), `4409-4463` (`undo`, `redo`), `5386-5444`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -5845,9 +5845,9 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3616-3798` (`runValidation`,
-`solveParametric`: the four buttons), `2307-2499` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2469-2476` (`feasible`), `src/ui/App.tsx:46-94`
+**Source of truth:** `src/ui/store.ts:3631-3813` (`runValidation`,
+`solveParametric`: the four buttons), `2322-2514` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2469-2476` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6279,17 +6279,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:830-848` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `3950-4047` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4295-4364` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5171-5181` (`mergeLoads`: a merge that loads),
-`5183-5349` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:832-850` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `3965-4062` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4311-4380` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5180-5190` (`mergeLoads`: a merge that loads),
+`5192-5358` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
-`src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:181-191` (the page's listener),
-`src/ui/store.ts:5161-5169` (`askBeforeLeaving`),
+`src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
+`src/ui/store.ts:5170-5178` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6550,8 +6550,8 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
 **Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:238`
-(`UNDO_LIMIT`: undo is bounded), `1789-1819` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5522-5645` (`mergeLibrary`, `loadStandardLibraryAsync`:
+(`UNDO_LIMIT`: undo is bounded), `1804-1834` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5531-5654` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
 `src/api/analytics.ts:2469-2476` (`feasible`), `src/ui/commands.ts:207-319`.
 
@@ -6610,7 +6610,7 @@ quietly go stale.
 | Drive → Save to Drive | Writes the model's text — what the Text view shows — to the attached Drive file; `Ctrl/⌘ + Shift + S` does the same, from a field too. Disabled when there is nothing to save, with the reason in its tooltip — and the key then sends nothing either | `tb-drive-save` |
 | Drive → Save to Drive as… | Writes the model to a new `.sysml` file in the root of My Drive, and attaches it | `tb-drive-save-as` |
 | Drive → Sign out | Asks Google to revoke this app's access, and forgets the session, the Recent list and the attached file | `tb-drive-signout` |
-| Collaborate | Room name, connect/disconnect and the participant roster. Joining a room asks first when the model has work no save holds, or unsaved changes to an attached Drive file | `tb-collab` |
+| Collaborate | Room name, the relay it is on, connect/disconnect and the participant roster. A link to a room asks before it joins, and says whose relay it names. Joining a room asks first when the model has work no save holds, or unsaved changes to an attached Drive file | `tb-collab`, `collab-relay`, `collab-invite`, `collab-invite-join`, `collab-invite-decline` |
 | Undo / Redo | Snapshot undo and redo; the depth is in [§5](#5-authoring-and-the-one-dangerous-button) | `tb-undo`, `tb-redo` |
 | Theme | Light/dark, remembered | `tb-theme` |
 
@@ -6758,5 +6758,5 @@ over the field's change, which one Undo brings back.
 
 There is no `Ctrl+N`; **New** is a button only.
 
-**Source of truth:** `src/ui/commands.ts:40-113`, `207-442`, `src/ui/App.tsx:143-148`,
+**Source of truth:** `src/ui/commands.ts:40-113`, `207-442`, `src/ui/App.tsx:144-149`,
 `src/ui/panels/RequirementsTable.tsx:575-651` (the reference picker).
