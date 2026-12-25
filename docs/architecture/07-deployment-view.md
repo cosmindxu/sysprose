@@ -48,7 +48,7 @@ npm run serve               # src/server/index.ts, default port 5178
 
 # Containerized
 docker build -t sysmlv2-api .
-docker run -p 5178:5178 sysmlv2-api
+docker run -p 127.0.0.1:5178:5178 -e SYSML_API_TOKEN=<secret> sysmlv2-api
 # OpenAPI at http://localhost:5178/openapi.json
 # Docs    at http://localhost:5178/docs
 ```
@@ -56,7 +56,7 @@ docker run -p 5178:5178 sysmlv2-api
 **Caveats (see `08 §I`):**
 
 - The server binds to `127.0.0.1` (loopback) by default (set `HOST=0.0.0.0`, as the `Dockerfile` does, to expose it) and has **no authentication layer**.
-- CORS defaults to wildcard (`*`) but is a configurable allowlist via `CORS_ORIGINS` (comma-separated; a matching request `Origin` is then reflected instead of `*`).
+- Without a token the server refuses requests from pages of other sites (403); with one it answers any page (`*`). `CORS_ORIGINS` (comma-separated) lists the origins allowed in either case; a matching request `Origin` is then reflected.
 - The `Dockerfile` drops privileges to the image's non-root `node` user (`USER node`).
 - Baseline hardening headers are set (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`), though no `helmet`/CSP.
 

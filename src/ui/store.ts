@@ -259,6 +259,8 @@ export interface CollabState {
   peers: CollabPeer[];
   /** The room a link asks to join (`?room=`), until the user answers: joining shares the model, so a link does not do it. */
   invite?: { room: string; url: string } | null;
+  /** The relay turned the last connection away: its secret is missing or another one. */
+  refused?: boolean;
 }
 
 /* ───────────────────────── Google Drive (optional) ──────────────────────── */
@@ -715,7 +717,8 @@ export interface AppState extends DriveActions {
    * `ws://localhost:1234`). Idempotent — reconnecting first tears down any prior
    * session.
    */
-  connectCollab(room: string, url?: string): void;
+  /** Join `room`; `token` is the relay's secret, which may also stand in the room's name (`my-room?token=…`). */
+  connectCollab(room: string, url?: string, token?: string): void;
   /** Leave the current room and tear down the doc/binding/transport. */
   disconnectCollab(): void;
 
@@ -4161,12 +4164,13 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /* ─────────────────────────── Collaboration ────────────────────────── */
 
-    connectCollab(room, url) {
+    connectCollab(room, url, token) {
       // Reconnecting: always tear down any prior session first (idempotent).
       get().disconnectCollab();
-      const trimmed = room.trim();
+      const trimmed = roomName(room).trim();
       if (!trimmed) return;
-      set((s) => ({ collab: { ...s.collab, invite: null } }));
+      const secret = token?.trim() || (new URLSearchParams(room.split('?')[1] ?? '').get('token') ?? '');
+      set((s) => ({ collab: { ...s.collab, invite: null, refused: false } }));
 
       const { model, collab } = get();
       const useUrl = (url && url.trim()) || collab.url || 'ws://localhost:1234';
@@ -4178,7 +4182,7 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         doc = new Y.Doc();
         binding = bindModelToDoc(model, doc);
-        conn = collabConnect(doc, { url: useUrl, room: trimmed, user: self });
+        conn = collabConnect(doc, { url: useUrl, room: trimmed, user: self, ...(secret ? { token: secret } : {}) });
       } catch (err) {
         console.error('connectCollab failed', err);
         return;
@@ -4204,6 +4208,12 @@ export const useAppStore = create<AppState>((set, get) => {
         if (connected) get().driveDetach();
       };
       conn.provider.on('status', onStatus);
+      // 1008: the relay does not know the secret. Asking again every few seconds would not change that.
+      conn.provider.on('connection-close', (e: { code?: number } | null) => {
+        if (e?.code !== 1008) return;
+        conn.provider.disconnect();
+        set((s) => ({ collab: { ...s.collab, connected: false, refused: true } }));
+      });
 
       // Remote CRDT applies mutate the shared Model directly (via the doc→model
       // observer inside bindModelToDoc) WITHOUT going through a store command, so

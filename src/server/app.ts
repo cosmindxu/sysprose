@@ -53,6 +53,15 @@ export interface SysmlServerLocals {
   basePath: string;
 }
 
+/** Is `origin` the address the request itself was sent to (this server's own `/docs` page)? */
+function isOwnOrigin(origin: string, host: string | undefined): boolean {
+  try {
+    return host !== undefined && new URL(origin).host === host.toLowerCase();
+  } catch {
+    return false; // `null`: a sandboxed frame, a file
+  }
+}
+
 /**
  * Build (but do not start) the Express app. Call `.listen(port)` on the result.
  * The bound {@link SysmlApiServer} and {@link OslcServer} are exposed on
@@ -83,16 +92,18 @@ export function createServer(opts: CreateServerOptions = {}): Express {
 
   // CORS — configurable allowlist. `CORS_ORIGINS` is a comma-separated list of
   // allowed origins; when set, only a matching request Origin is reflected.
-  // Unset preserves the permissive `*` default for the local/dev serverless app.
+  // Unset, a server with a token answers any page (`*`: the token is what guards it), and one without a token answers no page
+  // but its own: any site open in a browser on this computer could otherwise read and change the projects of a local server.
   const corsAllow = (process.env.CORS_ORIGINS ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   app.use((req: Request, res: Response, next) => {
     const origin = req.headers.origin;
-    if (corsAllow.length === 0) {
+    const listed = origin !== undefined && corsAllow.includes(origin);
+    if (corsAllow.length === 0 && apiToken) {
       res.setHeader('Access-Control-Allow-Origin', '*');
-    } else if (origin && corsAllow.includes(origin)) {
+    } else if (origin && listed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
@@ -110,6 +121,12 @@ export function createServer(opts: CreateServerOptions = {}): Express {
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization');
     res.setHeader('Access-Control-Max-Age', '86400');
+    // A browser sends some requests of another site without asking first, so leaving the header out is not enough: refuse them.
+    // What is no browser sends no `Origin`.
+    if (!apiToken && origin !== undefined && !listed && !isOwnOrigin(origin, req.headers.host)) {
+      res.status(403).json({ error: 'a page of another site may not call this server: list its origin in CORS_ORIGINS, or set SYSML_API_TOKEN' });
+      return;
+    }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;

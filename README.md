@@ -366,6 +366,8 @@ npm run sysprose -- <subcommand> <file.sysml|-> [--json]   # report on a model
 
 ## Deploy
 
+[INSTALL.md](INSTALL.md) goes through running and hosting it step by step.
+
 Sysprose is a pure static SPA — no backend needed. `vite.config.ts` uses `base: './'`, so the build runs on any host path.
 
 - **GitHub Pages:** enable Pages (Settings → Pages → GitHub Actions); `.github/workflows/deploy-pages.yml` builds and deploys on push to `main`.
@@ -373,7 +375,7 @@ Sysprose is a pure static SPA — no backend needed. `vite.config.ts` uses `base
 - **Open a model from a link:** `?model=<url>` fetches a `.sysml` (or model JSON) file and opens it in place of the sample; `?source=<url>` adds a "Propose a change" link beside it. A path relative to the page is fetched same-origin — deploy `dist/` with your model next to it (`?model=model/My.sysml`) for a one-link view of your project. Absolute URLs must be http(s) and allowed by the CSP `connect-src` in `index.html`, which admits `https://raw.githubusercontent.com` for models; the Google hosts beside it are there for the optional Google Drive feature (below), and a `?model=` URL on one of them is fetched too. Nothing is persisted: each visit fetches the file again, and edits stay in the browser until saved or exported (`src/ui/linked-model.ts`).
 - **Optional OMG API server (REST + OSLC):** `npm run serve`, or containerized:
   ```bash
-  docker build -t sysprose-api . && docker run -p 5178:5178 sysprose-api   # OpenAPI at :5178/openapi.json
+  docker build -t sysprose-api . && docker run -p 127.0.0.1:5178:5178 -e SYSML_API_TOKEN=<secret> sysprose-api   # OpenAPI at :5178/openapi.json
   ```
   Auth is **off by default** (local-first, bind loopback). Before exposing it, set `SYSML_API_TOKEN=<secret>` to require `Authorization: Bearer <secret>` on every request (`GET /health` stays open); a strict `Content-Security-Policy` is always sent, and `CORS_ORIGINS` restricts the browser allowlist.
 - **Optional collaboration relay (real-time editing via Yjs):** `npm run collab` starts a WebSocket relay (default `ws://127.0.0.1:1234`). It binds loopback-only by default (`HOST`); set an Origin allowlist with `COLLAB_ALLOW_ORIGIN`, a shared secret with `COLLAB_TOKEN=<secret>` (clients then connect with `?token=<secret>`), and bound load with `COLLAB_MAX_ROOMS` (default 512) / `COLLAB_MAX_CONNS_PER_ROOM` (default 256) before exposing it.

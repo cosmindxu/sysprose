@@ -25,6 +25,7 @@ export function Collaborate(): JSX.Element {
 
   const [open, setOpen] = useState(false);
   const [room, setRoom] = useState(collab.room || 'room-1');
+  const [secret, setSecret] = useState('');
   const wrapRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -48,8 +49,8 @@ export function Collaborate(): JSX.Element {
   // attached Google Drive file — the strip under the toolbar asks first.
   const onConnect = useCallback(() => {
     const target = room.trim() || 'room-1';
-    driveGuard('Join room', 'dirty', () => connectCollab(target));
-  }, [connectCollab, driveGuard, room]);
+    driveGuard('Join room', 'dirty', () => (secret.trim() ? connectCollab(target, undefined, secret) : connectCollab(target)));
+  }, [connectCollab, driveGuard, room, secret]);
 
   // Total participants = self + remote peers (drives the "N present" badge).
   const participants = collab.peers.length + 1;
@@ -90,6 +91,23 @@ export function Collaborate(): JSX.Element {
             />
           </label>
 
+          <label className="collab-field">
+            <span>Secret</span>
+            <input
+              data-testid="collab-secret"
+              className="collab-room-input"
+              type="password"
+              autoComplete="off"
+              value={secret}
+              placeholder="only if the relay has one"
+              disabled={collab.connected}
+              onChange={(e) => setSecret(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !collab.connected) onConnect();
+              }}
+            />
+          </label>
+
           {/* A link can name another relay (`?collabUrl=`): whoever runs it gets the model. */}
           <div className="collab-status" data-testid="collab-relay">
             Relay: {relayOf(collab.url) ?? `${collab.url} (not a relay address)`}
@@ -120,7 +138,7 @@ export function Collaborate(): JSX.Element {
             data-connected={collab.connected}
             data-room={collab.connected ? collab.room : ''}
           >
-            {collab.connected ? `Connected to "${roomName(collab.room)}"` : 'Disconnected'}
+            {collab.connected ? `Connected to "${roomName(collab.room)}"` : collab.refused === true ? 'The relay refused: its secret is missing or wrong' : 'Disconnected'}
           </div>
 
           <div className="collab-presence">

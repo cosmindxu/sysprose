@@ -2478,6 +2478,15 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **A large model is slow**: 29 s to load the largest (33 files of one project as one text), 42 s before, on the same busy machine.
       Reading only the names a relation asks for would save more; the order names are asked in matters to `carrier` today.
 
+## Collaboration and the API server (security review, 2026-12-25)
+
+- [x] A link to a room joined it at once and shared the model; any page could read and change a local API server's projects; the app
+      had no field for a relay's secret.
+- [ ] **The offline copy of a room is kept under the room's name alone**, not the relay's: a room of the same name on another relay
+      starts from it. Keep them apart without losing the copies people have.
+- [ ] **A request with malformed JSON is answered with a stack trace** that names paths of the server.
+- [ ] A site that points its own name at 127.0.0.1 (DNS rebinding) can still read a local server without a token: check `Host` too.
+
 ## Requirements in words (req-words, 2026-12-23)
 
 SysML v2 §7.21.1 lets a requirement's constraints be text statements, constraint expressions, or both. These are the places

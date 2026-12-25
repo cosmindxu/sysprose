@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer choose-a-secret" http://localhost:5178/openapi.js
 ```
 
 - **Without `SYSML_API_TOKEN` anyone who reaches the port can read, change and delete.** Outside Docker other computers cannot
-  reach it until you set `HOST=0.0.0.0`, but a web page you visit on this computer may. Set a token there too.
+  reach it until you set `HOST=0.0.0.0`. It then refuses calls from web pages, except those listed in `CORS_ORIGINS`.
 - With Docker, keep `127.0.0.1:` in `-p`; without it the port is open to your network.
 - There is one token for everyone, and no HTTPS. For use over a network, put it behind a reverse proxy that adds HTTPS.
 - It keeps its data in memory: a restart empties it.
@@ -110,8 +110,8 @@ before the relay.
 
 Before others can reach it (`HOST=0.0.0.0`), set both:
 
-- `COLLAB_TOKEN=choose-a-secret`. The app has no field for it: everyone adds it to the room name, `my-room?token=choose-a-secret`.
-  It can show in links and in the logs of a proxy, so use it for nothing else.
+- `COLLAB_TOKEN=choose-a-secret`. Everyone enters it as **Secret** in the Collaborate panel. It can show in the logs of a
+  proxy, so use it for nothing else.
 - `COLLAB_ALLOW_ORIGIN=https://your-site.example`, the address of your copy of the app.
 
 ## 4. Check models from the command line
@@ -202,9 +202,9 @@ The hosted app reads `drive.json` and these parts of its address: `model`, `sour
 | `SYSPROSE_NO_Z3` | command line | off | `1`: behave as if z3 were not installed |
 | `HOST`, `PORT` | `serve` | `127.0.0.1`, `5178` | where the API server listens |
 | `SYSML_API_TOKEN` | `serve` | none: open | the token every request must carry, except `/health` |
-| `CORS_ORIGINS` | `serve` | any page | web addresses that may call the API, separated by commas |
+| `CORS_ORIGINS` | `serve` | no page without a token, any page with one | web addresses that may call the API, separated by commas |
 | `HOST`, `PORT` | `collab` | `127.0.0.1`, `1234` | where the relay listens |
-| `COLLAB_TOKEN` | `collab` | none: open | the secret, given with the room name ([3](#3-host-it)) |
+| `COLLAB_TOKEN` | `collab` | none: open | the secret people enter in the Collaborate panel |
 | `COLLAB_ALLOW_ORIGIN` | `collab` | any page | web addresses that may connect, separated by commas |
 | `COLLAB_MAX_ROOMS`, `COLLAB_MAX_CONNS_PER_ROOM` | `collab` | `512`, `256` | limits on load |
 
