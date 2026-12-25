@@ -27,6 +27,7 @@
  * single-page connect + self-presence assertions below still hold.
  */
 
+import { spawn } from 'node:child_process';
 import { test, expect, type Page, type BrowserContext } from '@playwright/test';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
@@ -94,6 +95,31 @@ async function openCollabConnected(page: Page): Promise<void> {
     timeout: SYNC,
   });
 }
+
+test('a relay with a secret: refused without it, joined with it, and the secret is no part of the room', async ({ page }) => {
+  test.setTimeout(90_000);
+  const relay = spawn('npx', ['tsx', 'scripts/collab-server.ts'], { env: { ...process.env, PORT: '1236', COLLAB_TOKEN: 's3cret' }, detached: true });
+  try {
+    await new Promise<void>((up) => relay.stdout.on('data', (d) => String(d).includes('listening') && up()));
+    await page.goto(`/?collabUrl=${encodeURIComponent('ws://localhost:1236')}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('explorer')).toBeVisible();
+    await page.getByTestId('tb-collab').click();
+    const status = page.getByTestId('collab-status');
+    await page.getByTestId('collab-room').fill('guarded');
+    for (const wrong of ['', 'guess']) {
+      await page.getByTestId('collab-secret').fill(wrong);
+      await page.getByTestId('collab-connect').click();
+      await expect(status).toHaveText('The relay refused: its secret is missing or wrong', { timeout: SYNC });
+    }
+    await page.getByTestId('collab-secret').fill('s3cret');
+    await page.getByTestId('collab-connect').click();
+    await expect(status).toHaveText('Connected to "guarded"', { timeout: SYNC });
+    await page.waitForTimeout(500);
+    await expect(status).toHaveAttribute('data-room', 'guarded');
+  } finally {
+    process.kill(-relay.pid!);
+  }
+});
 
 test('two users collaborate: presence + element convergence + remote-selection highlight', async ({
   browser,

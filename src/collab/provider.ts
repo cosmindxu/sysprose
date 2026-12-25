@@ -31,6 +31,8 @@ export interface ConnectOptions {
   room: string;
   /** The local user's presence identity. */
   user: CollabUser;
+  /** The relay's shared secret (`COLLAB_TOKEN`), where it has one. */
+  token?: string;
 }
 
 /** Live connection handle returned by {@link connect}. */
@@ -71,6 +73,7 @@ export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
   const provider = new WebsocketProvider(opts.url, opts.room, doc, {
     awareness,
     connect: true,
+    ...(opts.token ? { params: { token: opts.token } } : {}),
   });
 
   let persistence: IndexeddbPersistence | null = null;

@@ -70,9 +70,45 @@ describe('server: discovery + health', () => {
     expect(await res.text()).toMatch(/openapi\.json/);
   });
 
-  it('sets permissive CORS headers', async () => {
-    const res = await fetch(`${base}/health`);
-    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+  it('without a token refuses a page of another site, what it would change included, and serves its own page and what is no browser', async () => {
+    const count = async (): Promise<number> => (await api('GET', '/api/projects')).json.length;
+    const before = await count();
+    for (const Origin of ['https://evil.example', 'http://127.0.0.1:1', 'null']) {
+      // `text/plain` is what a browser sends across sites without asking first.
+      for (const [method, type] of [['GET', undefined], ['OPTIONS', undefined], ['POST', 'text/plain'], ['POST', 'application/json']] as const) {
+        const res = await fetch(`${base}/api/projects`, { method, headers: { Origin, ...(type ? { 'Content-Type': type } : {}) }, ...(type ? { body: '{"name":"x"}' } : {}) });
+        expect([res.status, res.headers.get('access-control-allow-origin')], `${method} from ${Origin}`).toEqual([403, null]);
+      }
+    }
+    expect(await count()).toBe(before);
+    expect((await fetch(`${base}/api/projects`, { headers: { Origin: base } })).status).toBe(200);
+  });
+
+  it('answers a page listed in CORS_ORIGINS, and that one alone', async () => {
+    process.env.CORS_ORIGINS = 'https://app.example';
+    const s = await new Promise<Server>((r) => { const x = createServer().listen(0, () => r(x)); });
+    delete process.env.CORS_ORIGINS;
+    try {
+      const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/projects`;
+      const ok = await fetch(at, { headers: { Origin: 'https://app.example' } });
+      expect([ok.status, ok.headers.get('access-control-allow-origin')]).toEqual([200, 'https://app.example']);
+      expect((await fetch(at, { headers: { Origin: 'https://other.example' } })).status).toBe(403);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
+  it('with a token answers any page that has it', async () => {
+    const s = await new Promise<Server>((r) => { const x = createServer({ token: 't0' }).listen(0, () => r(x)); });
+    try {
+      const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/projects`;
+      const Origin = 'https://any.example';
+      expect((await fetch(at, { headers: { Origin } })).status).toBe(401);
+      const ok = await fetch(at, { headers: { Origin, Authorization: 'Bearer t0' } });
+      expect([ok.status, ok.headers.get('access-control-allow-origin')]).toEqual([200, '*']);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
   });
 });
 

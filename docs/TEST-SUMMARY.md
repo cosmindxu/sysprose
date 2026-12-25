@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 211
-- **Tests:** 7572 total — 7572 passed, 0 failed, 0 skipped
+- **Tests:** 7574 total — 7574 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -43,7 +43,7 @@
 | test/integration/units.integration.test.ts | 14 | 0 | 0 |
 | test/integration/verification.differential.test.ts | 232 | 0 | 0 |
 | test/interop/self-roundtrip.test.ts | 10 | 0 | 0 |
-| test/server/api-server.test.ts | 10 | 0 | 0 |
+| test/server/api-server.test.ts | 12 | 0 | 0 |
 | test/server/auth-headers.test.ts | 6 | 0 | 0 |
 | test/server/concurrency-full.test.ts | 5 | 0 | 0 |
 | test/server/concurrency.test.ts | 5 | 0 | 0 |
