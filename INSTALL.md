@@ -108,7 +108,7 @@ npm run sysprose -- --help                           # everything else
 | 1 | the model has errors | a requirement does not hold |
 | 2 | the file could not be read, or the command is wrong | something could not be decided, or the command is wrong |
 
-Other commands differ in places: see the [command reference](CLI-REFERENCE.md).
+Other commands differ in places: see the [command reference](docs/CLI-REFERENCE.md).
 
 `verify` uses the z3 solver, which `npm ci` installs. Without it, `verify` exits 2; `--engine literal` still judges the
 requirements at the model's own values, which is no proof.
@@ -191,5 +191,5 @@ The hosted app has no settings but `drive.json`. The rest are environment variab
 | Google says the origin is not allowed | The address in the browser must be one of the *Authorized JavaScript origins*, with the same `http` or `https` and port |
 | `verify` says `solver absent` | Run `npm ci` again and check that `SYSPROSE_NO_Z3` is not set |
 
-What each part of the app does is in the [user guide](USER-GUIDE.md). The licence is MIT; the bundled OMG library has its own
-([LICENSES.md](LICENSES.md)).
+What each part of the app does is in the [user guide](docs/USER-GUIDE.md). The licence is MIT; the bundled OMG library has its own
+([LICENSES.md](docs/LICENSES.md)).
