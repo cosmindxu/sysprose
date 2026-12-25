@@ -92,6 +92,7 @@ import {
   isCalculationValue,
   mergeContact,
   namesDefinedBy,
+  valueSourceOf,
   relationNamesOf,
   standingDefaultSentence,
   replaceableDefaults,
@@ -145,6 +146,7 @@ import {
 import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, type Dimension } from './units';
 import {
   boundDerivation,
+  boundTo,
   boundSourceQuantity,
   declaredFacetsOf,
   definedAgainstBoundAt,
@@ -529,7 +531,7 @@ function answerFor(
     // A dotted path to a package's usage (`q2.p.x` in q1's body) is read in the package, as every surface reads it
     // (`lexicalPackageOf` of ./relations): one feature, not one per instance of the context.
     const pkg = answer === undefined ? lexicalPackageOf(model, contextId, name) : undefined;
-    if (pkg !== undefined) return answerFor(model, pkg, name, pass);
+    if (pkg !== undefined) return answerFor(model, pkg, name, pass, inst === undefined ? undefined : pass.definitions.instanceNameOf(pkg));
   }
   // A decided answer is never replaced. Only a valueless one is read through
   // the binding the name meets in the instance (A.2.1) — never one two values
@@ -1383,7 +1385,33 @@ function publishedValue(model: Model, id: ElementId, pass: ScalarPass): unknown 
     const amount = foreignAmountOf(model, id, pass.memo);
     if (typeof amount === 'string' && amount !== 'number') return undefined;
   }
+  // The scalar reading compares and adds the numbers as written. Where one of them is a quantity's and the unit-aware
+  // reading has no answer, that is a guess: 1000 [kg] is not less than 5000 [g].
+  if (typeof plain !== 'string' && d.reason !== 'unit' && restsOnQuantity(model, id, pass.memo)) return undefined;
   return held(plain);
+}
+
+/**
+ * Is a quantity among the features the value of `id` is computed from: through values, asserted equations and bindings
+ * alike? `id` itself is not asked.
+ */
+function restsOnQuantity(model: Model, id: ElementId, memo: DerivationMemo, seen = new Set<ElementId>()): boolean {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const el = model.get(id);
+  if (el?.ownerId == null) return false;
+  const definitions = sharedDefinitions(model);
+  const own = definitions.nameOf(el);
+  const stated = statedValueOf(model, el);
+  const asserted = stated !== undefined || own === undefined ? [] : definitions.of(el.ownerId, own);
+  if (asserted.some((eq) => eq.literals.size > 0)) return true;
+  const names = typeof stated === 'string' ? (quantityRefsIn(stated) ?? []) : asserted.flatMap((eq) => relationNamesOf(equationText(eq)));
+  const among = definitions.denote(el.ownerId);
+  const read = names.filter((n) => n !== own).flatMap((n) => among.get(n)?.feature.id ?? []);
+  return [...read, ...(stated === undefined ? boundTo(model, id, memo) : [])].some((f) => {
+    const { unit, kindDimension } = declaredFacetsOf(model, f);
+    return unit !== undefined || kindDimension !== undefined || restsOnQuantity(model, f, memo, seen);
+  });
 }
 
 /**
@@ -3064,6 +3092,19 @@ function bindingConflicts(model: Model, pass: ScalarPass): ConstraintCheck[] {
 
 
 /**
+ * The instance symbol of a feature the asserted equation `assertion` says the value of, where that feature has a value
+ * written with `=` as the context `context` reads it; `undefined` where it has none.
+ */
+function writtenAt(model: Model, assertion: ElementRecord, context: ElementId, pass: ScalarPass): string | undefined {
+  for (const name of namesDefinedBy(model, assertion)) {
+    const den = pass.definitions.denote(context).get(name);
+    const source = den === undefined ? undefined : valueSourceOf(model, den.feature);
+    if (source !== undefined && source.attrs.defaultValue !== true) return `${den!.instance}::${name.slice(name.lastIndexOf('.') + 1)}`;
+  }
+  return undefined;
+}
+
+/**
  * Why a relation of `ownerId` that abstains in the context `contextId` is not
  * read there, where a name it reads is a feature a binding joins that the
  * context redefines under a name of its own (R38's `q2 : Q { attribute ld :>>
@@ -3244,12 +3285,21 @@ function readInContexts(
     let judged: Judgement = why !== undefined
       ? { result: 'unknown', message: `Could not evaluate: ${why}`, gap: false, ...(cap ? { abstention: 'past-cap' as const } : {}) }
       : judgeConstraint(model, reading, text, pass);
+    // An asserted equation is checked against the value the context writes, whatever else a binding joins that value to: Q5's
+    // `L = 7.0` breaks Q's `L == 50.0`, though beside `bind p.load = L` over a load of 1 no reading of L is given.
+    const written = why === undefined && judged.result === 'unknown' && isAsserted(el) ? writtenAt(model, el, x.id, pass) : undefined;
+    let using = pass;
+    if (written !== undefined) {
+      const asWritten = statedPass(model, new Set([written]));
+      const strict = judgeConstraint(model, reading, text, asWritten);
+      if (strict.result !== 'unknown') [judged, using] = [strict, asWritten];
+    }
     // Unread where the context renames a bound feature the relation reads: said so.
     if (judged.result === 'unknown' && why === undefined && judged.abstention === undefined && renamed !== undefined) {
       judged = { ...judged, message: `Could not evaluate: ${renamed.sentence}` };
     }
     const ids = pass.definitions.scope(x.id, 'all');
-    const scope = combinedScope(model, reading, pass);
+    const scope = combinedScope(model, reading, using);
     // What the context reads differently: the measures with no value where the
     // constraint is written, else every name it reads through another feature
     // — or reads IN the context, as the context's own value (`readAt`).
@@ -3696,6 +3746,73 @@ function judgeConstraint(
   const defines = definitionMessage(model, el, local.bindings, pass);
   return defines ? { ...withReads, message: defines } : withReads;
 }
+
+type Checked = { rev: number; pass: ScalarPass; of: Map<string, CheckedRead> };
+function checkedOf(model: Model): Checked {
+  let kept = CHECKED.get(model);
+  if (kept === undefined || kept.rev !== model.rev) CHECKED.set(model, (kept = { rev: model.rev, pass: newPass(model), of: new Map() }));
+  return kept;
+}
+
+/**
+ * How the check reads `name` in `contextId`, as `name == name` there: `refused` where that is undecided, and not for want of a
+ * value in the text ({@link Judgement.gap}); `si`, the number it has in the part the name is of, where a binding gives it one
+ * there. What runs a behaviour reads values by the same names, gives none the check refuses and no other number.
+ */
+export function checkedRead(model: Model, contextId: ElementId, name: string): CheckedRead {
+  const kept = checkedOf(model);
+  const key = `${contextId} ${name}`;
+  let hit = kept.of.get(key);
+  if (hit === undefined) {
+    const expression = `${name} == ${name}`;
+    const el: ElementRecord = { id: `${contextId}~read`, eClass: 'ConstraintUsage', ownerId: contextId, attrs: { expression } };
+    if (usageOwnedRefusal(model, el, [name]) !== undefined) hit = { refused: true };
+    else {
+      const judged = judgeConstraint(model, el, expression, kept.pass);
+      const si = judged.reads?.find((r) => r.path === name)?.value;
+      // A temperature in [°C] has no `==`, and is ordered all the same.
+      const ordered = `${name} <= ${name}`;
+      const refused =
+        judged.result === 'unknown' && !judged.gap && judgeConstraint(model, { ...el, attrs: { expression: ordered } }, ordered, kept.pass).result === 'unknown';
+      hit = { refused, ...(typeof si === 'number' ? { si } : {}) };
+      const itself = { ...el, attrs: { expression: name } };
+      if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, name, kept.pass).result);
+    }
+    kept.of.set(key, hit);
+  }
+  return hit;
+}
+interface CheckedRead {
+  refused: boolean;
+  /** For a name of a true or false: which it is there, where the check says. */
+  holds?: () => boolean | undefined;
+  si?: number;
+}
+/**
+ * Why a name `expression` reads in `contextId` has no value: the model gives it two there, by an equation and by a binding
+ * ({@link definedAgainstHere}), or gives them to one its value is computed from. `undefined` where no name does.
+ */
+export function twoValuesIn(model: Model, contextId: ElementId, expression: string): string | undefined {
+  if (!hasUserBindings(model)) return undefined;
+  const { pass } = checkedOf(model);
+  const names = pass.definitions.denote(contextId);
+  const seen = new Set<string>();
+  const queue = [...relationNamesOf(expression)];
+  while (queue.length > 0) {
+    const n = queue.pop()!;
+    if (seen.has(n)) continue;
+    seen.add(n);
+    const f = names.get(n)?.feature;
+    if (f === undefined) continue;
+    const against = definedAgainstHere(model, contextId, n, pass);
+    if (against !== undefined) return against.abstention?.sentence ?? `${n} is given two values`;
+    const text = statedValueOf(model, f);
+    const within = n.includes('.') ? n.slice(0, n.lastIndexOf('.') + 1) : '';
+    if (typeof text === 'string') queue.push(...(quantityRefsIn(text) ?? []).map((m) => within + m));
+  }
+  return undefined;
+}
+const CHECKED = new WeakMap<Model, Checked>();
 
 /** The pipeline of {@link judgeConstraint} over one set of bindings. */
 function judgeBound(

@@ -79,6 +79,7 @@
  * rather than a fallback to anything.
  */
 
+import { twoValuesIn } from './evaluate-model';
 import { type ElementId, type Model } from '@core/index';
 import {
   contractsOf,
@@ -707,7 +708,10 @@ export function prepareBounds(
   const read = free.has(measureName) ? undefined : operandDerivation(model, opts.measureId);
   const equated =
     equatedPartsMeasureRefusal(model, opts.measureId, measureName, opts.measureSpelling) ??
-    (read !== undefined ? refusalSentence(read.derivation, measureName, read.byDefinition) : undefined);
+    (read !== undefined ? refusalSentence(read.derivation, measureName, read.byDefinition) : undefined) ??
+    // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
+    // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
+    (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
   return {
     measure,
     assertions: kept,
@@ -723,6 +727,15 @@ export function prepareBounds(
     nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
     syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
   };
+}
+
+function twoValuesAmong(model: Model, rows: readonly EncodedRow[]): string | undefined {
+  for (const { row } of rows) {
+    const el = row.source === 'assert' ? model.get(row.element.id) : undefined;
+    const why = el?.ownerId == null || typeof el.attrs.expression !== 'string' ? undefined : twoValuesIn(model, el.ownerId, el.attrs.expression);
+    if (why !== undefined) return why;
+  }
+  return undefined;
 }
 
 /** The senses one run asks for, in a fixed order so two runs print alike. */

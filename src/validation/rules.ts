@@ -65,8 +65,8 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { hasDirectedFeatureDeep } from '../semantics/port-conformance';
-import { borrowedGenerals, inheritsNamed, namesPayload } from '../semantics/bind';
+import { hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
+import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   bindingConformance,
@@ -261,6 +261,8 @@ const duplicateName: ValidationRule = {
       // `assign w := 1;` carries the name of the feature it assigns (its referent, §7.17.5), not a declaration of its own.
       // `accept Go;` and `send Sig;` likewise carry their payload's type (§7.17.8).
       if (isStatementLabel(el)) continue;
+      // `state m : M; exhibit m;`: the second names the first (§7.18.4).
+      if (el.attrs.byName === true) continue;
       // `assert c { … }`, `verify r;`: the word names a constraint or requirement written elsewhere, perhaps beside it (§7.20.2).
       const role = el.attrs.requirementRole;
       if ((role === 'assert' || role === 'assume' || role === 'require' || role === 'verify' || role === 'frame') && el.attrs.declares === undefined) continue;
@@ -377,6 +379,8 @@ function referenceResolves(
       ? resolveRedefinedFeature(model, ref, el.id, el.ownerId)
       : resolveFullName(model, ref, el.ownerId, { exclude: el.id });
   if (scoped) return true;
+  // The binder reads an inherited name as the feature that redefines it here (`needs.low`, `low` declared in `:>> needs { … }`).
+  if (key !== 'redefines' && resolveFullName(model, ref, el.ownerId, { exclude: el.id, current: true })) return true;
   if (key === 'redefines' && inheritsNamed(model, el, ref)) return true;
   // Library fallbacks, but only for a NON-FEATURE library element.
   // `findLibraryType` matches an unqualified name against every library
@@ -693,7 +697,8 @@ const connectorEndpoints: ValidationRule = {
       if (count < 2) {
         // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
         // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
-        const inherited = effectiveFeatures(model, el.id).filter((f) => f.attrs.isEnd === true).length;
+        // The library's too (`connection causes : Causation [*];`).
+        const inherited = Math.max(effectiveFeatures(model, el.id).filter((f) => f.attrs.isEnd === true).length, hasLibraryEnds(model, el.id) ? 2 : 0);
         const flow = count === 0 && ['Flow', 'FlowUsage', 'MessageUsage'].includes(el.eClass);
         if (inherited >= 2 || flow) {
           out.push({
@@ -816,23 +821,29 @@ function isSubjectFeature(c: ElementRecord): boolean {
  *    and unless it is a subject itself the requirement has no subject. That is
  *    the inheritance semantics the whole codebase shares, recorded here.
  */
-function hasSubject(model: Model, req: ElementRecord): boolean {
+function hasSubject(model: Model, req: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): boolean {
   const subj = req.attrs.subject;
   if (subj !== undefined && subj !== null && subj !== '') return true;
   if (model.children(req.id).some(isSubjectFeature)) return true;
   if (effectiveFeatures(model, req.id).some(isSubjectFeature)) return true;
   // A `satisfy R by X;` / `verify R by X;` names the thing being checked against
-  // the requirement, which is the subject in all but name. A SOURCE-LESS one
+  // the requirement, which is the subject in all but name. A SOURCE-LESS verify
   // does not: the bare `verify R;` clause inside a case objective says only
   // WHICH requirement the case checks, never who or what it checks it on, so it
-  // must not silence a requirement that still has no subject.
-  return model
-    .relationshipsTo(req.id)
-    .some(
-      (r) =>
-        (r.eClass === 'Satisfy' || r.eClass === 'Verify') &&
-        ((r.source ?? []).length > 0 || typeof r.attrs.sourceRef === 'string'),
-    );
+  // must not silence a requirement that still has no subject. A source-less
+  // `satisfy R;` in a definition or a usage does: "the satisfying feature is
+  // considered to be given by the containing definition or usage" (§7.21.4).
+  const named = model.relationshipsTo(req.id).some((r) => {
+    if (r.eClass !== 'Satisfy' && r.eClass !== 'Verify') return false;
+    if ((r.source ?? []).length > 0 || typeof r.attrs.sourceRef === 'string') return true;
+    const holder = r.eClass === 'Satisfy' && r.ownerId !== null ? model.get(r.ownerId) : undefined;
+    return holder !== undefined && isDefOrUsage(holder.eClass);
+  });
+  if (named) return true;
+  // §7.21.2: a composite requirement usage in a requirement is a subrequirement, and "if a subject parameter is not explicitly
+  // declared for a subrequirement, it is assumed to have the same subject as its containing requirement". A `ref` is none.
+  const container = req.eClass === 'RequirementUsage' && req.attrs.isRef !== true && req.ownerId !== null ? model.get(req.ownerId) : undefined;
+  return container !== undefined && REQUIREMENT_KINDS.has(container.eClass) && !seen.has(container.id) && hasSubject(model, container, new Set([...seen, req.id]));
 }
 
 /** (9) A redefinition/subsetting whose target is missing or unresolved. */
@@ -1396,6 +1407,9 @@ export function listedEnds(model: Model, connectorId: ElementId): ElementId[] {
     .flatMap((c) => model.relationshipsFrom(c.id).filter((r) => r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? []));
 }
 
+/** Usages of the standard that this model holds as relationships when they are written with their ends: each is a Feature (KerML §8.3.4.5, SysML v2 §8.3.13-16). */
+const USAGES_HELD_AS_EDGES = new Set(['Allocation', 'Flow', 'Succession', 'BindingConnector', 'Satisfy']);
+
 /**
  * (12b) A connector / binding-connector endpoint that is not a `Feature`.
  *
@@ -1421,7 +1435,8 @@ const connectorEndNotFeature: ValidationRule = {
       if (ends.length === 0) ends.push(...listedEnds(model, el.id));
       for (const end of ends) {
         const target = model.get(end);
-        if (target && !isLibraryElement(target) && !isKindOf(target.eClass, 'Feature')) {
+        // `allocation al allocate x to y;`, a flow, a succession, a satisfy: usages in the standard, held as relationships here.
+        if (target && !isLibraryElement(target) && !isKindOf(target.eClass, 'Feature') && !USAGES_HELD_AS_EDGES.has(target.eClass)) {
           out.push(
             mk(
               `Connector "${label(model, el)}" end «${target.eClass}» ${label(model, target)} is not a Feature.`,
@@ -1479,6 +1494,11 @@ const redefinitionConformance: ValidationRule = {
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
+    // Two definitions of one name in two packages are told apart by the whole of it.
+    const ofTwo = (id: ElementId, other: ElementId): string => {
+      const n = model.get(id)?.declaredName;
+      return n === undefined ? id : n === model.get(other)?.declaredName ? model.qualifiedName(id) : n;
+    };
     for (const el of model.ofKind('Redefinition')) {
       if (isLibraryElement(el)) continue;
       const redefiningId = el.source?.[0];
@@ -1490,14 +1510,10 @@ const redefinitionConformance: ValidationRule = {
       const redefinedType = declaredTypeElementId(model, redefinedId);
       // Only judge when both feature types are known.
       if (!redefiningType || !redefinedType) continue;
-      if (conforms(model, redefiningType, redefinedType)) continue;
+      if (conforms(model, redefiningType, redefinedType) || specialisesImplied(model, redefiningType, redefinedType)) continue;
       out.push(
         mk(
-          `Redefining feature ${label(model, model.require(redefiningId))} has type "${
-            model.get(redefiningType)?.declaredName ?? redefiningType
-          }" which does not conform to the redefined feature's type "${
-            model.get(redefinedType)?.declaredName ?? redefinedType
-          }".`,
+          `Redefining feature ${label(model, model.require(redefiningId))} has type "${ofTwo(redefiningType, redefinedType)}" which does not conform to the redefined feature's type "${ofTwo(redefinedType, redefiningType)}".`,
           redefiningId,
         ),
       );
@@ -1798,9 +1814,12 @@ function takeSweep(model: Model): Sweep {
  * registry holds no conversion for (`55.8 [Da]`, `35 [mi / gal]`). It is written right, and no value of it is worked out.
  */
 function namesElement(model: Model, el: ElementRecord, unit: string): Diagnostic | undefined {
-  const names = unit.match(/'(?:[^'\\]|\\.)+'|[A-Za-zµ°][\w°]*(?:::[A-Za-z]\w*)*/g) ?? [];
-  const known = (n: string): boolean => resolveFullName(model, n, el.id) !== undefined || (model.hasLibrary && findLibraryType(model, n.replace(/^'|'$/g, '')) !== undefined);
-  if (names.length === 0 || !names.every(known)) return undefined;
+  const known = (n: string): boolean => resolveFullName(model, n, el.id) !== undefined || (model.hasLibrary && findLibraryType(model, n.replace(/'/g, '')) !== undefined);
+  // A lone unit is held without the quotes it was written in (`5 ['%']`, `3 ['pound-force per square inch (psi)']`), so each
+  // step gets them back; it is asked whole first, as its name may hold a `/`, then the factors of a product or a quotient.
+  const quoted = (n: string): string => n.split('::').map((s) => (/^(?:'.*'|[\p{L}_°][\p{L}\p{N}_°]*)$/u.test(s.trim()) ? s.trim() : `'${s.trim()}'`)).join('::');
+  const factors = (unit.match(/'(?:[^'\\]|\\.)+'(?:::'(?:[^'\\]|\\.)+')*|[^*/^·⋅(),]+/g) ?? []).map((f) => f.trim()).filter((f) => f !== '' && !/^[-+]?\d+(?:\.\d+)?$/.test(f));
+  if (!known(quoted(unit)) && (factors.length === 0 || !factors.every((f) => known(quoted(f))))) return undefined;
   return {
     id: `unknown-unit#${el.id} ${unit}`,
     ruleId: 'unknown-unit',
@@ -2206,9 +2225,9 @@ const staleEvidence: ValidationRule = {
 const isDefOrUsage = (eClass: string): boolean =>
   eClass.endsWith('Definition') || eClass.endsWith('Usage');
 
-/** The variants a variation owns (usages) or the members it wrongly owns, by element. */
+/** The variants a variation owns (usages) or the members it wrongly owns, by element. An annotation (`@Rationale { … }`) is none: a variation has no owned FEATURE membership (validateUsageVariationOwnedFeatureMembership), and what annotates it is not one. */
 function variationMembers(model: Model, v: ElementRecord): ElementRecord[] {
-  return model.children(v.id).filter((c) => !isLibraryElement(c) && isDefOrUsage(c.eClass));
+  return model.children(v.id).filter((c) => !isLibraryElement(c) && isDefOrUsage(c.eClass) && c.eClass !== 'MetadataUsage');
 }
 
 function variationBuilder(
@@ -2316,9 +2335,11 @@ const variationVariantKind = variationBuilder(
   'A variant usage has a kind inconsistent with its owning variation.',
   (model, el, mk, out) => {
     if (el.attrs.isVariation !== true || el.eClass.startsWith('Enumeration')) return;
-    const expected = el.eClass.endsWith('Definition')
-      ? el.eClass.slice(0, -'Definition'.length) + 'Usage'
-      : el.eClass;
+    // `variation roof : Roof { variant part …; }` is written with no kind keyword, so its kind is what its type says, if any.
+    const typed = el.eClass === 'ReferenceUsage' ? generalizationsOf(model, el.id).find((g) => g.eClass.endsWith('Definition') && !isLibraryElement(g)) : undefined;
+    if (el.eClass === 'ReferenceUsage' && typed === undefined) return;
+    const kind = (typed ?? el).eClass;
+    const expected = kind.endsWith('Definition') ? kind.slice(0, -'Definition'.length) + 'Usage' : kind;
     for (const m of variationMembers(model, el)) {
       // A variant that names a separately declared usage carries no kind keyword
       // (a ReferenceUsage): §7.6.7 leaves its kind to that usage.
@@ -2427,7 +2448,7 @@ const variationVariantNotSpecializing = variationBuilder(
       if (m.attrs.isVariant !== true || m.eClass === 'ReferenceUsage' || !m.eClass.endsWith('Usage')) continue;
       const t = declaredTypeElementId(model, m.id);
       if (t === undefined) continue;
-      if (bases.some((b) => conforms(model, t, b))) continue;
+      if (bases.some((b) => conforms(model, t, b) || specialisesImplied(model, t, b))) continue;
       out.push(
         mk(
           `${label(model, m)} is a variant of ${label(model, el)}, and its type ${label(model, model.require(t))} does not ` +

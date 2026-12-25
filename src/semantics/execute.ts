@@ -31,6 +31,7 @@ import {
   type ElementRecord,
   type Model,
   isControlNode,
+  isRelationship,
   isUsage,
 } from '@core/index';
 import { parseExpr, evaluate } from './expr';
@@ -55,6 +56,9 @@ import {
   applyAssignment,
   applyTransitionEffect,
   EffectNotApplied,
+  loopUnread,
+  isStoredLoop,
+  STORED_LOOP,
   evalSequence,
   stateEffectRefusal,
   combinedScope,
@@ -295,6 +299,16 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const { model, valueStore, valueById } = ctx;
   const action = model.get(actionId)!;
   if (depth > ctx.maxReachedDepth) ctx.maxReachedDepth = depth;
+  if (isStoredLoop(action)) ctx.unread.push(`${action.declaredName ?? 'a loop'}: ${STORED_LOOP}`);
+  // A loop or an `if` run by itself or by who performs it (`perform a;` of `action a loop { … }`): its body goes round, and is no
+  // list of steps to walk once.
+  if (runsItsBody(action)) {
+    ctx.stepCount++;
+    const eff = executeNode(model, action, valueStore, combinedScope(model, action), ctx.budget - ctx.stepCount);
+    ctx.iterations += eff.iterations;
+    if (eff.unread !== undefined) ctx.unread.push(eff.unread);
+    return { steps: [{ id: action.id, name: action.declaredName ?? '', kind: action.eClass, ...(depth > 0 ? { depth } : {}), ...(eff.note !== undefined ? { note: eff.note } : {}) }], edgesFired: [], complete: true };
+  }
 
   // 1. Flow nodes (declaration order), EXCLUDING nodes nested inside a loop or
   //    inside a COMPOSITE sub-action (those execute internally on recursion).
@@ -407,7 +421,10 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     if (g !== undefined) step.guard = g;
 
     // Node effect against the value store (assignment / accept / send / loop).
+    // What a loop with a name leaves in its features is read by their path (`a.k`), as any step's.
+    const leaveLoop = isLoopNode(el) && el.declaredName !== undefined && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
     const eff = executeNode(model, el, valueStore, scope, ctx.budget - ctx.stepCount);
+    leaveLoop?.();
     ctx.iterations += eff.iterations;
     if (eff.unread !== undefined) ctx.unread.push(eff.unread);
     if (eff.note !== undefined) step.note = eff.note;
@@ -520,6 +537,11 @@ function isLoopNode(el: ElementRecord): boolean {
   return el.eClass === 'WhileLoopActionUsage' || el.eClass === 'ForLoopActionUsage';
 }
 
+/** Is `el` an action whose body {@link executeNode} runs: a loop, or an `if` with a condition of its own? */
+function runsItsBody(el: ElementRecord): boolean {
+  return isLoopNode(el) || (el.eClass === 'IfActionUsage' && strAttr(el, 'condition') !== undefined);
+}
+
 /** Does a succession carry a (non-empty) guard? */
 function hasGuard(edge: ElementRecord): boolean {
   const g = edge.attrs.guard;
@@ -585,7 +607,7 @@ function executeNode(
       const v = evalStr(cond, store, scope);
       const label = el.declaredName ?? `if ${cond}`;
       if (v !== true && v !== false) return { iterations: 0, unread: `${label}: the condition \`${cond}\` did not evaluate to true or false, so neither branch was run` };
-      const branch = model.children(el.id).filter((c) => (c.attrs.ifBranch === 'else') === (v === false));
+      const branch = bodyOf(model, model.children(el.id).filter((c) => (c.attrs.ifBranch === 'else') === (v === false)));
       const left = runBody(model, el, branch, store, scope, budget);
       return { iterations: 0, note: `if ${cond} → ${v ? 'then' : 'else'}`, ...(left !== undefined ? { unread: left } : {}) };
     }
@@ -595,7 +617,7 @@ function executeNode(
       return { iterations: r.iterations, note: `loop ×${r.iterations}`, ...(r.unread !== undefined ? { unread: r.unread } : {}) };
     }
     default:
-      return { iterations: 0 };
+      return { iterations: 0, ...(isStoredLoop(el) ? { unread: `${el.declaredName ?? 'a loop'}: ${STORED_LOOP}` } : {}) };
   }
 }
 
@@ -623,6 +645,13 @@ function runLoop(
   return r;
 }
 
+/** The statements of a body, where it is one action with a declaration of its own (`loop action a { … }`) those of the action. */
+function bodyOf(model: Model, members: readonly ElementRecord[]): readonly ElementRecord[] {
+  const own = members.filter((c) => !isRelationship(c.eClass) && c.eClass !== 'Documentation' && c.eClass !== 'Comment');
+  const named = own.length === 1 && own[0]!.attrs.asBody === true ? own[0]! : undefined;
+  return named === undefined || callTargetOf(model, named) !== undefined ? members : model.children(named.id);
+}
+
 /** The iterations of {@link runLoop}. */
 function iterate(
   model: Model,
@@ -633,8 +662,10 @@ function iterate(
 ): { iterations: number; unread?: string } {
   const cap = Math.max(0, Math.min(budget, 100000));
   const label = loop.declaredName ?? `${strAttr(loop, 'loopKind') ?? 'loop'} action`;
-  const body = model.children(loop.id);
+  const body = bodyOf(model, model.children(loop.id));
   let iters = 0;
+  const untold = loopUnread(model, loop);
+  if (untold !== undefined) return { iterations: 0, unread: `${label}: ${untold}, so it was not run` };
 
   if (loop.eClass === 'ForLoopActionUsage') {
     // `for x in coll { … }` (SysML v2 §7.17.6): one iteration per element of the collection.
@@ -671,35 +702,30 @@ function iterate(
     return { iterations: iters };
   }
 
-  const until = strAttr(loop, 'until');
-  const kind = until !== undefined ? 'until' : strAttr(loop, 'loopKind');
-  const guard = until ?? strAttr(loop, 'guard') ?? strAttr(loop, 'while') ?? strAttr(loop, 'condition');
+  const written = strAttr(loop, 'guard') ?? strAttr(loop, 'while') ?? strAttr(loop, 'condition');
+  const alone = strAttr(loop, 'loopKind') === 'until';
+  const until = strAttr(loop, 'until') ?? (alone ? written : undefined);
+  const guard = alone ? undefined : written;
   const capped = (n: number) => ({ iterations: n, unread: `${label}: the loop was still running at the step budget (${cap}), so where it ends was not reached` });
-  if (guard === undefined) {
+  if (guard === undefined && until === undefined) {
     // `loop { … }` with no `until`, or a while with no condition: nothing ends it but the step budget.
     return { iterations: 0, unread: `${label}: a loop with no condition ends only at the step budget, so it was not run` };
   }
-  if (kind === 'until') {
-    // `until c` (§7.17.6): the body runs, then the loop ends once c holds.
-    while (iters < cap) {
-      const left = runBody(model, loop, body, store, scope, budget);
-      iters++;
-      if (left !== undefined) return { iterations: iters, unread: left };
-      const done = evalStr(guard, store, scope);
-      if (done === true) break;
-      if (done !== false) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
-      if (iters >= cap) return capped(iters);
-    }
-    return { iterations: iters };
-  }
-  // while c
+  // `while b { … } until c;` (§7.17.6): `b` is asked before each pass and `c` after it; either may be left out.
   while (iters < cap) {
-    const cond = evalStr(guard, store, scope);
-    if (cond === false) break;
-    if (cond !== true) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
+    if (guard !== undefined) {
+      const cond = evalStr(guard, store, scope);
+      if (cond === false) break;
+      if (cond !== true) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
+    }
     const left = runBody(model, loop, body, store, scope, budget);
     iters++;
     if (left !== undefined) return { iterations: iters, unread: left };
+    if (until !== undefined) {
+      const done = evalStr(until, store, scope);
+      if (done === true) break;
+      if (done !== false) return { iterations: iters, unread: `${label}: the condition \`${until}\` did not evaluate to true or false` };
+    }
     if (iters >= cap) return capped(iters);
   }
   return { iterations: iters };
@@ -729,6 +755,8 @@ function runBody(
     return `${here} holds a decision or a fork, and a branch or a loop is run here as a plain list of steps`;
   }
   for (const stmt of body) {
+    if (isLoopNode(stmt) && stmt.declaredName !== undefined && valuesOf(model, stmt).size > 0) return `${stmt.declaredName} in ${here} is a loop with features of its own, which this run does not keep inside a branch or a loop`;
+    if (isStoredLoop(stmt)) return `${stmt.declaredName ?? 'a loop'}: ${STORED_LOOP}`;
     if (stmt.eClass === 'ActionUsage' || stmt.eClass === 'PerformActionUsage') {
       if (subBehaviorOf(model, stmt) !== undefined) return `${stmt.declaredName ?? 'an unnamed action'} in ${here} has steps of its own, which this run does not follow inside a branch or a loop`;
       continue;
@@ -875,10 +903,10 @@ const CHANGES = new Set(['AssignmentActionUsage', 'IfActionUsage', 'SendActionUs
  * of an ActionDefinition that owns a flow) returns the referenced behavior id.
  */
 function subBehaviorOf(model: Model, node: ElementRecord): ElementId | undefined {
-  if (!isActionNode(node)) return undefined;
+  if (!isActionNode(node) || isLoopNode(node)) return undefined;
   if (ownsSubFlow(model, node)) return node.id;
   const target = callTargetOf(model, node);
-  if (target && ownsSubFlow(model, target)) return target.id;
+  if (target && (ownsSubFlow(model, target) || runsItsBody(target))) return target.id;
   return undefined;
 }
 
@@ -893,7 +921,8 @@ function callTargetOf(model: Model, node: ElementRecord): ElementRecord | undefi
     }
   }
   // `perform x;` (SysML v2 §7.17.6): the performed action is the usage's reference subsetting target.
-  if (node.eClass === 'PerformActionUsage') {
+  // So is what `action z ::> x;` refers to.
+  if (node.eClass === 'PerformActionUsage' || node.eClass === 'ActionUsage') {
     for (const r of model.relationshipsFrom(node.id)) {
       if (r.eClass !== 'ReferenceSubsetting') continue;
       for (const t of r.target ?? []) {
@@ -2297,7 +2326,7 @@ export function executeModel(model: Model): ModelExecution {
   const traces: BehaviorTrace[] = [];
   for (const el of model.all()) {
     if (!isTopLevelBehavior(model, el) && !isOutermostMachine(model, el)) continue;
-    if ((el.eClass === 'ActionDefinition' || el.eClass === 'ActionUsage') && hasFlow(model, el)) {
+    if ((el.eClass === 'ActionDefinition' || el.eClass === 'ActionUsage' || isLoopNode(el)) && hasFlow(model, el)) {
       traces.push({
         behaviorId: el.id,
         kind: 'action',
@@ -2471,6 +2500,8 @@ function isTopLevelBehavior(model: Model, el: ElementRecord): boolean {
   const BEHAVIOR = new Set([
     'ActionDefinition',
     'ActionUsage',
+    'WhileLoopActionUsage',
+    'ForLoopActionUsage',
     'StateDefinition',
     'StateUsage',
   ]);
@@ -2480,7 +2511,7 @@ function isTopLevelBehavior(model: Model, el: ElementRecord): boolean {
 
 /** Does this action contain any control/flow structure worth simulating? */
 function hasFlow(model: Model, el: ElementRecord): boolean {
-  return model
+  return isLoopNode(el) || model
     .descendants(el.id)
     .some((d) => isStepEdge(d) || isControlNode(d.eClass) || isLoopNode(d));
 }
@@ -2515,6 +2546,7 @@ function isOutermostMachine(model: Model, el: ElementRecord): boolean {
       (a) =>
         a.eClass === 'ActionDefinition' ||
         a.eClass === 'ActionUsage' ||
+        isLoopNode(a) ||
         ((a.eClass === 'StateDefinition' || a.eClass === 'StateUsage') && ownsStateMachine(model, a)),
     );
 }

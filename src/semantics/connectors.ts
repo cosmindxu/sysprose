@@ -28,6 +28,7 @@ import { evaluateFeatureValues } from './evaluate-model';
 import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { defaultGivesWay, hasStatedValue, readsContradictedDefinition } from './defining-equation';
+import { redefinedClosure } from './inheritance';
 import { parseExpr, evaluate } from './expr';
 import { boundApart, declaredFacetsOf, type DerivationMemo } from './units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, type Dimension } from './units';
@@ -214,9 +215,26 @@ function bindingUnionFind(model: Model): UnionFind {
  * of equivalence classes, each a list of feature ids that the model forces to
  * hold a common value. Singleton (unconnected) features are not included.
  */
-export function bindingEquivalenceClasses(model: Model): ElementId[][] {
-  return bindingUnionFind(model).classes();
+export function bindingEquivalenceClasses(model: Model): readonly ElementId[][] {
+  return bindingClasses(model).list;
 }
+
+/** The features bindings hold `id` equal to, itself among them; `undefined` where none does. */
+export function bindingClassOf(model: Model, id: ElementId): readonly ElementId[] | undefined {
+  return bindingClasses(model).of.get(id);
+}
+
+/** The classes of a revision: a run asks for the one of each name it reads. */
+function bindingClasses(model: Model): { list: readonly ElementId[][]; of: ReadonlyMap<ElementId, readonly ElementId[]> } {
+  const hit = BINDING_CLASSES.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit;
+  const list = bindingUnionFind(model).classes();
+  const fresh = { rev: model.rev, list, of: new Map(list.flatMap((c) => c.map((id) => [id, c] as const))) };
+  BINDING_CLASSES.set(model, fresh);
+  return fresh;
+}
+
+const BINDING_CLASSES = new WeakMap<Model, { rev: number; list: readonly ElementId[][]; of: ReadonlyMap<ElementId, readonly ElementId[]> }>();
 
 /* ───────────────────────────── item flows ────────────────────────────── */
 
@@ -258,6 +276,17 @@ export function payloadOf(el: ElementRecord): string | undefined {
  * features. Successions that carry a payload are treated as SuccessionFlows.
  */
 export function itemFlowsOf(model: Model): ItemFlowInfo[] {
+  const hit = ITEM_FLOWS.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.flows;
+  const flows = itemFlowsUncached(model);
+  ITEM_FLOWS.set(model, { rev: model.rev, flows });
+  return flows;
+}
+
+/** {@link itemFlowsOf} of a revision. */
+const ITEM_FLOWS = new WeakMap<Model, { rev: number; flows: ItemFlowInfo[] }>();
+
+function itemFlowsUncached(model: Model): ItemFlowInfo[] {
   const out: ItemFlowInfo[] = [];
   for (const el of model.all()) {
     const isFlow = ITEM_FLOW_KINDS.has(el.eClass);
@@ -348,6 +377,7 @@ export function propagatedValue(model: Model, id: ElementId, opts: { flows?: boo
 
 /** The features bindings, and item flows where `flows` has them, join to `id`; itself among them. */
 function joinedTo(id: ElementId, classes: readonly ElementId[][], flows: ReturnType<typeof itemFlowsOf>): Set<ElementId> {
+  if (!classes.some((c) => c.includes(id)) && !flows.some((f) => f.target === id || f.source === id)) return new Set([id]);
   const links = [...classes, ...flows.flatMap((f) => (f.source === undefined || f.target === undefined ? [] : [[f.source, f.target]]))];
   const joined = new Set([id]);
   for (let grown = true; grown; ) {
@@ -478,9 +508,12 @@ function storageOf(
     if (!u) return undefined;
     return { factor: u.factorToSI, offset: u.offsetSI ?? 0, dimension: u.dimension };
   }
-  const kind = facets.kindDimension;
-  if (!kind) return { factor: 1, offset: 0, dimension: DIMENSIONLESS };
-  return { factor: 1, offset: 0, dimension: kind };
+  // A redefinition that names no type (`attribute :>> q = k.q * 3.0;`) has that of the feature it redefines, and a value
+  // computed for it is in coherent SI: taken for a plain number, 15 km came into a feature in [km] as 15000 of them.
+  const f = model.get(id);
+  const inherited = f === undefined || typeof f.attrs.value === 'number' ? [] : redefinedClosure(model, f);
+  const kind = facets.kindDimension ?? inherited.map((g) => declaredFacetsOf(model, g.id).kindDimension).find((d) => d !== undefined);
+  return { factor: 1, offset: 0, dimension: kind ?? DIMENSIONLESS };
 }
 
 /**

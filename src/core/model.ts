@@ -136,8 +136,14 @@ export class Model {
    * library's), so seating leaves the parser's own models as it made them.
    */
   private _orderSeats = new Set<ElementId>();
-  /** Lazy endpoint indices (source id → edges, target id → edges), keyed by rev. */
-  private _edgeIndexRev = -1;
+  /**
+   * Endpoint indices (source id → edges, target id → edges), each list in the order of the element map. Built when first
+   * asked and then kept: a new element, new endpoints and a removal change the lists they touch, and nothing else does (a
+   * name or an attribute is no endpoint). Rebuilt at every revision, a load read the whole model again for each reference it
+   * bound. {@link _edgePlace} is `null` where they have to be built, as after a whole-map replacement.
+   */
+  private _edgePlace: Map<ElementId, number> | null = null;
+  private _nextEdgePlace = 0;
   private _sourceIndex = new Map<ElementId, ElementRecord[]>();
   private _targetIndex = new Map<ElementId, ElementRecord[]>();
   /**
@@ -244,6 +250,7 @@ export class Model {
     this.elements.set(id, el);
     this._place?.set(id, this._nextPlace++);
     this.noteReferrers(el);
+    this.indexEdge(el);
     this.indexChild(ownerId, id);
     this.emit({ type: 'add', id, element: el });
     return el;
@@ -253,7 +260,7 @@ export class Model {
   private insertRaw(el: ElementRecord): void {
     if (el.attrs.isLibrary === true) this._sawLibrary = true;
     this.elements.set(el.id, el);
-    this._referrers = this._place = null;
+    this._referrers = this._place = this._edgePlace = null;
   }
 
   /* ─────────────────────────────── Read ───────────────────────────────── */
@@ -395,28 +402,56 @@ export class Model {
   /* ───────────────────────── Relationship helpers ─────────────────────── */
 
   /**
-   * (Re)build the source/target endpoint indices when the model has changed.
+   * Build the source/target endpoint indices where they are not kept.
    * Turns the per-call O(n) scans below into O(1) lookups after a single O(n)
    * build that is reused across every call at the same revision — the hot path
    * for analytics (traceability/where-used) which query endpoints in nested
    * loops (previously O(rows × cols × n)).
    */
   private ensureEdgeIndex(): void {
-    if (this._edgeIndexRev === this._rev) return;
-    const src = new Map<ElementId, ElementRecord[]>();
-    const tgt = new Map<ElementId, ElementRecord[]>();
-    const add = (m: Map<ElementId, ElementRecord[]>, key: ElementId, el: ElementRecord): void => {
-      const list = m.get(key);
-      if (list) list.push(el);
-      else m.set(key, [el]);
+    if (this._edgePlace !== null) return;
+    this._sourceIndex = new Map();
+    this._targetIndex = new Map();
+    this._edgePlace = new Map();
+    this._nextEdgePlace = 0;
+    for (const el of this.elements.values()) this.indexEdge(el);
+  }
+
+  /** List `el` under its endpoints, at its place in the order of the element map (a new element's is the last). */
+  private indexEdge(el: ElementRecord): void {
+    const places = this._edgePlace;
+    if (places === null) return;
+    let place = places.get(el.id);
+    if (place === undefined) places.set(el.id, (place = this._nextEdgePlace++));
+    const add = (index: Map<ElementId, ElementRecord[]>, ends: readonly ElementId[] | undefined): void => {
+      for (const end of new Set(ends)) {
+        const list = index.get(end);
+        if (list === undefined) index.set(end, [el]);
+        else {
+          let at = list.length;
+          while (at > 0 && places.get(list[at - 1]!.id)! > place!) at--;
+          list.splice(at, 0, el);
+        }
+      }
     };
-    for (const el of this.elements.values()) {
-      if (el.source) for (const s of new Set(el.source)) add(src, s, el);
-      if (el.target) for (const t of new Set(el.target)) add(tgt, t, el);
-    }
-    this._sourceIndex = src;
-    this._targetIndex = tgt;
-    this._edgeIndexRev = this._rev;
+    add(this._sourceIndex, el.source);
+    add(this._targetIndex, el.target);
+  }
+
+  /** Take `el` off the lists of its endpoints (before they change, or the element goes). */
+  private unindexEdge(el: ElementRecord): void {
+    if (this._edgePlace === null) return;
+    const drop = (index: Map<ElementId, ElementRecord[]>, ends: readonly ElementId[] | undefined): void => {
+      for (const end of new Set(ends)) {
+        const list = index.get(end);
+        const at = list?.indexOf(el) ?? -1;
+        if (at < 0) continue;
+        if (list!.length === 1) index.delete(end);
+        else list!.splice(at, 1);
+      }
+    };
+    drop(this._sourceIndex, el.source);
+    drop(this._targetIndex, el.target);
   }
 
   /** Edge elements whose `source` includes `id` (any endpoint-bearing element). */
@@ -582,10 +617,16 @@ export class Model {
     // Both copies first: a patch that cannot be copied (a JS caller's null) throws before the index is touched.
     const source = patch.source !== undefined ? [...patch.source] : undefined;
     const target = patch.target !== undefined ? [...patch.target] : undefined;
-    if (source !== undefined || target !== undefined) this.dropReferrers(el);
+    if (source !== undefined || target !== undefined) {
+      this.dropReferrers(el);
+      this.unindexEdge(el);
+    }
     if (source !== undefined) el.source = source;
     if (target !== undefined) el.target = target;
-    if (patch.source !== undefined || patch.target !== undefined) this.noteReferrers(el);
+    if (patch.source !== undefined || patch.target !== undefined) {
+      this.noteReferrers(el);
+      this.indexEdge(el);
+    }
     const fields = (['eClass', 'declaredName', 'declaredShortName', 'attrs', 'source', 'target'] as const).filter(
       (k) => patch[k] !== undefined,
     );
@@ -778,7 +819,9 @@ export class Model {
         this.deindexChild(rec.ownerId, rid);
         this.childrenIndex.delete(rid);
         this.dropReferrers(rec);
+        this.unindexEdge(rec);
         this._place?.delete(rid);
+        this._edgePlace?.delete(rid);
         this.elements.delete(rid);
         removed.push(rid);
         this.emit({ type: 'remove', id: rid, element: rec });
@@ -1134,7 +1177,7 @@ export class Model {
     }
     if (!same) {
       this.elements = new Map(listed.map((el) => [el.id, el]));
-      this._referrers = this._place = null;
+      this._referrers = this._place = this._edgePlace = null;
       this._rev++;
     }
     // A seat holds an owner's children in another order: announced, as by `orderChildren`, so that a
@@ -1278,7 +1321,7 @@ export class Model {
   /** Replace all contents from another serialised model and notify once. */
   reset(data?: SerializedModel): void {
     this.elements = new Map();
-    this._referrers = this._place = null;
+    this._referrers = this._place = this._edgePlace = null;
     this.childrenIndex = new Map();
     this.childrenIndex.set(null, []);
     this._sawLibrary = false; // rebuilt from scratch below by `insertRaw`
@@ -1333,7 +1376,7 @@ export class Model {
     const keptEls = this.inSerialOrder(preserve);
 
     this.elements = new Map();
-    this._referrers = this._place = null;
+    this._referrers = this._place = this._edgePlace = null;
     this.childrenIndex = new Map();
     this.childrenIndex.set(null, []);
     this._sawLibrary = false; // rebuilt from scratch below by `insertRaw`

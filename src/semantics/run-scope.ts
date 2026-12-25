@@ -9,8 +9,8 @@
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
-import { scopeFor, type Scope } from './evaluate-model';
-import { bindingEquivalenceClasses, propagateValues } from './connectors';
+import { checkedRead, scopeFor, type Scope } from './evaluate-model';
+import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { evaluate, parseExpr } from './expr';
 import { declaredFacetsOf, isRefusalReason, quantityIn, quantityRefsIn, readText, readingsIn, unitRefsIn, valueDerivation, type DerivationMemo, type Quantity, type Reading } from './units-eval';
@@ -25,6 +25,8 @@ export interface RunScope extends Scope {
   feature(name: string): ElementRecord | undefined;
   /** The feature the name means where it is written, with what stands around it at any height: `h.x` in the machine of h. */
   around(name: string): ElementRecord | undefined;
+  /** That feature as the part the name is of has it: a binding there ends at a copy in the part, and is no binding of the feature itself. */
+  denoted(name: string): ElementRecord | undefined;
   /** The value the checks give the feature the name means `around`, where neither the machine nor its holder has one of the name. */
   outer(name: string): unknown;
   /** Is the value read for the name the one of a definition, where the walk is of an instance that gives another to what it rests on? */
@@ -34,6 +36,8 @@ export interface RunScope extends Scope {
   facets(name: string): Facets | undefined;
   /** The features the value of `f` rests on ({@link restsOn}). */
   rests(f: ElementRecord): Rests;
+  /** The features bindings hold equal to `f`, or to one it redefines; none where no binding does. */
+  joined(f: ElementRecord): ReadonlySet<ElementId>;
   /** The expression the value of `f` is written as, with the feature each name of it means where it is written. */
   written(f: ElementRecord): Written | undefined;
   /** Is `f` the feature `id`, or a redefinition of it? */
@@ -67,14 +71,14 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
   const plain = scopeFor(model, contextId);
   const memo: DerivationMemo = new Map();
   const readings = readingsIn(model, contextId, memo);
+  const defined = readingsIn(model, contextId, memo, true);
   const names = sharedDefinitions(model).scope(contextId, 'all');
   const ids = new Map<string, ElementId | undefined>();
   const idOf = (name: string): ElementId | undefined => {
     if (!ids.has(name)) {
       const id = featureIn(model, contextId, name);
-      const f = id === undefined ? undefined : model.get(id);
       // A bare name may also find a feature of a step inside: what the name means around it comes first.
-      ids.set(name, f !== undefined && !name.includes('.') && f.ownerId !== contextId && model.ancestors(f.id).some((a) => a.id === contextId) ? undefined : id);
+      ids.set(name, heldFurtherIn(model, contextId, name) ? undefined : id);
     }
     return ids.get(name);
   };
@@ -107,12 +111,23 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     const torn = f !== undefined && typeof f.attrs.value !== 'number' && typeof f.attrs.value !== 'boolean' && readsContradictedDefinition(model, f.id);
     // The checks' own reader finds the assignment under the name, where there is one.
     let r = torn ? ({ refused: 'contradiction' } as const) : id !== undefined && id !== names.get(name) ? undefined : readings(name);
-    // One no value is written for may have it from a binding.
-    if (!torn && f !== undefined && (r === undefined || ('refused' in r && !isRefusalReason(r.refused)))) {
+    const open = (): boolean => !torn && f !== undefined && (r === undefined || ('refused' in r && !isRefusalReason(r.refused)));
+    // One no value is written for may have it from an equation, read in the part the name is of: a binding may give that
+    // part's another value (`bind e.u = e.r` beside D's `u == -r`), and then it has none.
+    if (open() && id !== undefined && id === names.get(name)) r = defined(name) ?? r;
+    // Or from a binding.
+    const from = open();
+    if (from && f !== undefined) {
       const d = valueDerivation(model, f.id, memo);
       if (d.q !== undefined) r = { q: d.q };
       else if (d.b !== undefined) r = { b: d.b };
       else r = boundReading(model, f) ?? r;
+    }
+    if (r !== undefined && !('refused' in r) && id !== undefined && id === names.get(name)) {
+      const check = checkedRead(model, contextId, name);
+      const path = name.includes('.');
+      // A path read just above from the definition it leads into has the value of that, and in this instance it may have another.
+      if (check.refused || (path && !agrees(r, check, from))) r = { refused: 'contradiction' };
     }
     kept.set(name, r);
     return r;
@@ -122,6 +137,11 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     if (!outward.has(name)) outward.set(name, feature(name) ?? model.get(featureFrom(model, contextId, name) ?? ''));
     return outward.get(name);
   };
+  const copies = new Map<string, ElementRecord | undefined>();
+  const denoted = (name: string): ElementRecord | undefined => {
+    if (!copies.has(name)) copies.set(name, model.get(copyFrom(model, contextId, name) ?? '') ?? around(name));
+    return copies.get(name);
+  };
   const facets = (name: string): Facets | undefined => {
     const f = feature(name) ?? inside(name) ?? around(name);
     return f === undefined ? undefined : declaredFacetsOf(model, f.id);
@@ -129,10 +149,15 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
   const outer = (name: string): unknown => {
     const f = feature(name) !== undefined || inside(name) !== undefined ? undefined : around(name);
     if (f === undefined || ofArrival(name) || readsContradictedDefinition(model, f.id)) return undefined;
+    const at = name.includes('.') ? ownerWith(model, contextId, name.split('.')[0]!) : undefined;
+    if (at !== undefined && at !== contextId) return runScope(model, at)(name);
     const d = valueDerivation(model, f.id, memo);
     return d.q === undefined ? d.b : quantityIn(d.q, facets(name)?.unit)?.magnitude;
   };
   const value = (name: string): unknown => {
+    // A path that starts further out is read there ({@link outer}), in the part it is of: read from here it is no part's,
+    // and the 3 of `part e { :>> w = 3; }` stood in a machine though the h around it has `bind e.w = q` over a q of 300.
+    if (name.includes('.') && feature(name) === undefined && inside(name) === undefined && around(name) !== undefined) return undefined;
     const r = reading(name);
     if (r === undefined) return (names.has(name) && idOf(name) !== names.get(name)) || ofArrival(name) ? undefined : plain(name);
     if ('b' in r) return r.b;
@@ -143,15 +168,27 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     reading,
     feature,
     around,
+    denoted,
     outer,
     inside,
     facets,
     rests: (f: ElementRecord) => restsOn(model, f.id),
+    joined: (f: ElementRecord) => joinedTo(model, f),
     written: (f: ElementRecord) => writtenOf(model, f),
     isA: (f: ElementRecord, id: ElementId) => f.id === id || redefinedClosure(model, f).some((x) => x.id === id),
     single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
     facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
   });
+}
+
+/** Does the check read what `r` says; where it reads nothing, may `r` stand (not one taken `from` a definition)? */
+function agrees(r: Reading, check: ReturnType<typeof checkedRead>, from: boolean): boolean {
+  if ('b' in r) return !from || check.holds?.() === r.b;
+  if (!('q' in r)) return true;
+  if (check.si === undefined) return !from;
+  // The check says it in SI or in the unit the feature declares.
+  const near = (v: number | undefined): boolean => v !== undefined && Math.abs(v - check.si!) <= 1e-9 * Math.max(Math.abs(v), Math.abs(check.si!));
+  return near(quantityIn(r.q, undefined)?.magnitude) || near(r.q.magnitude);
 }
 
 /**
@@ -160,7 +197,7 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
  */
 function featureIn(model: Model, holder: ElementId, name: string): ElementId | undefined {
   const id = sharedDefinitions(model).scope(holder, 'all').get(name);
-  if (id !== undefined && model.get(id)?.eClass !== 'AssignmentActionUsage') return id;
+  if (id !== undefined && model.get(id)?.eClass !== 'AssignmentActionUsage' && !heldFurtherIn(model, holder, name)) return id;
   const dot = name.lastIndexOf('.');
   const at = dot < 0 ? holder : featureIn(model, holder, name.slice(0, dot));
   if (at === undefined) return undefined;
@@ -169,12 +206,34 @@ function featureIn(model: Model, holder: ElementId, name: string): ElementId | u
   return hits.length === 1 ? hits[0]!.id : undefined;
 }
 
+/**
+ * Is what a bare name finds in `holder` the feature of a part or a step inside it? The name does not mean it: with
+ * `part e : D; bind e.v = e.q;` in h, the v an action of h assigns is the one around h, and not `e.v`.
+ */
+function heldFurtherIn(model: Model, holder: ElementId, name: string): boolean {
+  const reader = name.includes('.') ? undefined : sharedDefinitions(model).denote(holder).get(name)?.reader;
+  return reader !== undefined && reader !== holder && !model.ancestors(holder).some((a) => a.id === reader);
+}
+
 /** The feature `name` means where it is written in `owner`: of the nearest element around that has its first name (KerML §8.2.3.5). */
 function featureFrom(model: Model, owner: ElementId, name: string): ElementId | undefined {
-  const head = name.split('.')[0]!;
-  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
-    if (featureIn(model, at, head) !== undefined) return featureIn(model, at, name);
-  }
+  const at = ownerWith(model, owner, name.split('.')[0]!);
+  return at === undefined ? undefined : featureIn(model, at, name);
+}
+
+/**
+ * For the feature {@link featureFrom} finds under a path, the one the part along it has in its place, `undefined` where that
+ * is the feature itself: `bind e.q = r` ends at a copy of q in e, and what sets r sets e's q, not D's.
+ */
+function copyFrom(model: Model, owner: ElementId, name: string): ElementId | undefined {
+  const at = name.includes('.') ? ownerWith(model, owner, name.split('.')[0]!) : undefined;
+  const id = at === undefined ? undefined : featureIn(model, at, name);
+  const own = id === undefined ? undefined : sharedDefinitions(model).denote(at!).get(name)?.feature;
+  return own !== undefined && own.id !== id && redefinedClosure(model, own).some((g) => g.id === id) ? own.id : undefined;
+}
+
+function ownerWith(model: Model, owner: ElementId, head: string): ElementId | undefined {
+  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) if (featureIn(model, at, head) !== undefined) return at;
   return undefined;
 }
 
@@ -195,13 +254,13 @@ function writtenOf(model: Model, f: ElementRecord): Written | undefined {
 }
 
 /** {@link restsOn}, and the asserted equations by the features they name, kept for one revision of the model. */
-const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]> }>();
+const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]>; joined: Map<ElementId, ReadonlySet<ElementId>> }>();
 type Named = { ids: ElementId[]; open: boolean };
 
 /** The features the names of `text` mean in `owner`. */
 function namedIn(model: Model, text: string, owner: ElementId): Named {
   const read = quantityRefsIn(text);
-  const ids = (read ?? []).map((n) => featureFrom(model, owner, n));
+  const ids = (read ?? []).map((n) => copyFrom(model, owner, n) ?? featureFrom(model, owner, n));
   return { ids: ids.filter((i) => i !== undefined), open: read === undefined || ids.includes(undefined) };
 }
 
@@ -212,9 +271,30 @@ function namedIn(model: Model, text: string, owner: ElementId): Named {
  * answer is about a model that is no longer the one at hand.
  */
 function restsOn(model: Model, id: ElementId): Rests {
+  const kept = restsOf(model);
+  const hit = kept.on.get(id);
+  if (hit !== undefined) return hit;
+  const out = restingOn(model, id, kept);
+  kept.on.set(id, out);
+  return out;
+}
+
+type Kept = NonNullable<ReturnType<typeof RESTS.get>>;
+
+const JOINED_TO_NONE: ReadonlySet<ElementId> = new Set();
+
+function joinedTo(model: Model, f: ElementRecord): ReadonlySet<ElementId> {
+  const { bound, joined } = restsOf(model);
+  if (bound.size === 0) return JOINED_TO_NONE;
+  let hit = joined.get(f.id);
+  if (hit === undefined) joined.set(f.id, (hit = new Set([f, ...redefinedClosure(model, f)].flatMap((g) => bound.get(g.id) ?? []))));
+  return hit;
+}
+
+function restsOf(model: Model): Kept {
   let kept = RESTS.get(model);
   if (kept === undefined || kept.rev !== model.rev) {
-    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map() };
+    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map(), joined: new Map() };
     for (const members of bindingEquivalenceClasses(model)) for (const m of members) kept.bound.set(m, members);
     for (const c of model.ofKind('ConstraintUsage')) {
       if (c.attrs.isLibrary === true || c.ownerId === null || typeof c.attrs.expression !== 'string' || !isAsserted(c)) continue;
@@ -223,8 +303,10 @@ function restsOn(model: Model, id: ElementId): Rests {
     }
     RESTS.set(model, kept);
   }
-  const hit = kept.on.get(id);
-  if (hit !== undefined) return hit;
+  return kept;
+}
+
+function restingOn(model: Model, id: ElementId, kept: Kept): Rests {
   const on = new Set<ElementId>();
   let open = false;
   const queue = [id];
@@ -235,9 +317,9 @@ function restsOn(model: Model, id: ElementId): Rests {
     on.add(at);
     const line = [f, ...redefinedClosure(model, f)];
     for (const g of line) on.add(g.id);
-    const from: Named[] = line.flatMap((g) => (kept!.bound.has(g.id) ? [{ ids: kept!.bound.get(g.id)!, open: false }] : []));
+    const from: Named[] = line.flatMap((g) => (kept.bound.has(g.id) ? [{ ids: kept.bound.get(g.id)!, open: false }] : []));
     const g = statedBy(model, f);
-    if (g === undefined) from.push(...line.flatMap((x) => kept!.equations.get(x.id) ?? []));
+    if (g === undefined) from.push(...line.flatMap((x) => kept.equations.get(x.id) ?? []));
     else if (typeof g.attrs.value === 'string' && g.attrs.initialValue !== true && g.ownerId !== null && !/^\s*"[^"]*"\s*$/.test(g.attrs.value)) from.push(namedIn(model, g.attrs.value, g.ownerId));
     // No value written, no binding, no equation: if it has a value all the same, where from is not known here.
     if (g === undefined && from.length === 0) open = true;
@@ -246,14 +328,12 @@ function restsOn(model: Model, id: ElementId): Rests {
       queue.push(...n.ids);
     }
   }
-  const out = { on, open };
-  kept.on.set(id, out);
-  return out;
+  return { on, open };
 }
 
 /** What a binding holds `f` to. */
 function boundReading(model: Model, f: ElementRecord): Reading | undefined {
-  const members = bindingEquivalenceClasses(model).find((c) => c.includes(f.id));
+  const members = bindingClassOf(model, f.id);
   if (members === undefined) return undefined;
   return heldReading(propagateValues(model, { flows: false }).get(f.id), declaredFacetsOf(model, f.id));
 }
@@ -266,11 +346,13 @@ export function scopeOver(first: RunScope, then: RunScope | undefined): RunScope
     reading: (name: string) => (has(name) ? first.reading(name) : then.reading(name)),
     feature: (name: string) => first.feature(name) ?? then.feature(name),
     around: (name: string) => first.feature(name) ?? then.feature(name) ?? first.around(name),
+    denoted: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.denoted(name) : first.denoted(name)),
     outer: (name: string) => (has(name) || then.feature(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
     stale: (name: string) => (has(name) ? first.stale?.(name) : then.stale?.(name)) === true,
     inside: (name: string) => first.inside(name) ?? then.inside(name),
     facets: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
     rests: first.rests,
+    joined: first.joined,
     written: first.written,
     isA: first.isA,
     single: first.single,
@@ -300,6 +382,7 @@ export function withNames(scope: RunScope, names: ReadonlyMap<string, ElementRec
     reading: (name: string) => (own(name) ? undefined : scope.reading(name)),
     feature: (name: string) => (own(name) ? names.get(name) : scope.feature(name)),
     around: (name: string) => (own(name) ? names.get(name) : scope.around(name)),
+    denoted: (name: string) => (own(name) ? names.get(name) : scope.denoted(name)),
     outer: (name: string) => (own(name) ? undefined : scope.outer(name)),
     inside: (name: string) => (own(name) ? names.get(name) : scope.inside(name)),
     facets: (name: string) => {
@@ -330,6 +413,13 @@ function heldReading(value: unknown, facets: Facets = NO_FACETS): Reading | unde
   return { q };
 }
 
+/** Do two values a run holds say one thing, a number in the unit of its feature? */
+function sameHeld(a: unknown, ofA: Facets, b: unknown, ofB: Facets): boolean {
+  if (typeof a !== 'number' || typeof b !== 'number') return a === b;
+  const [x, y] = [heldReading(a, ofA), heldReading(b, ofB)].map((r) => (r !== undefined && 'q' in r ? quantityIn(r.q, undefined)?.magnitude : undefined));
+  return x !== undefined && y !== undefined && Math.abs(x - y) <= 1e-12 * Math.max(Math.abs(x), Math.abs(y));
+}
+
 /** How deep a value is followed through the values it is written over. */
 const FOLLOW = 32;
 
@@ -356,22 +446,30 @@ interface Reader {
  * Reads names over the values a run holds. `attribute x = n * 2;` holds x to n throughout (KerML §8.4.4.11), and so do a
  * binding and an asserted equation: where the run has changed something a value rests on, the value the checks give is
  * of the model before. An expression is then read again over the values of the run, each name of it as the feature it
- * means where it is written; a value that rests on a change in any other way is not known.
+ * means where it is written; a value that rests on a change in any other way is not known. Nor is one the run holds itself
+ * where a binding joins it to another it holds, and the two differ: whichever was set last is the value of both, and the
+ * store does not say which that is (`attribute r := 2; attribute w; bind w = r;` after `assign w := 9` still had r at 2).
  */
-function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope, depth: number): Reader {
+function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader {
   const followed = new Map<string, unknown>();
   const settled = new Set<string>();
   let changed: Map<string, ElementRecord> | undefined;
   const moved = (name: string, f: ElementRecord): boolean => {
-    const { on, open } = scope.rests(f);
+    const { on, open } = scope.rests(scope.denoted(name) ?? f);
     if (on.size === 1 && !open) return false;
     changed ??= changedIn(store, scope);
     if (open && changed.size > 0) return true;
     // `e.w` of a definition is the feature `w` means beside it, and another value: the change of one is not of the other.
     return [...changed.values()].some((g) => !scope.isA(f, g.id) && [...on].some((id) => scope.isA(g, id)));
   };
+  // One reader for the whole of a reading: what each name comes to is worked out once, however many read it, and a name
+  // met again on its own way (`q = if v > q ? …` beside `v = if q > 1.0 ? …`) has no value.
+  const following = new Set<string>();
   const again = (name: string, f: ElementRecord): unknown => {
-    const w = depth < FOLLOW ? scope.written(f) : undefined;
+    // What a binding joins to a value the run changed is not what its text says any more (`r default = a / b; bind r = w;`, w set).
+    const joined = scope.joined(scope.denoted(name) ?? f);
+    if ([...(changed ?? [])].some(([, g]) => [...joined].some((id) => scope.isA(g, id)))) return undefined;
+    const w = following.size < FOLLOW && !following.has(name) ? scope.written(f) : undefined;
     if (w === undefined) return undefined;
     const dot = name.lastIndexOf('.');
     const here = new Map<string, string>();
@@ -385,11 +483,31 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope, depth: n
       if (as === undefined) return undefined;
       here.set(n, as);
     }
-    return valueInRun(w.text, store, scope, name, depth + 1, (n) => here.get(n) ?? n);
+    following.add(name);
+    try {
+      return valueInRun(w.text, store, scope, name, reader, (n) => here.get(n) ?? n);
+    } finally {
+      following.delete(name);
+    }
+  };
+  const parted = (name: string): boolean => {
+    const f = scope.feature(name) === undefined && scope.inside(name) !== undefined ? scope.inside(name) : scope.denoted(name);
+    const joined = f === undefined ? undefined : scope.joined(f);
+    if (f === undefined || joined === undefined || joined.size === 0) return false;
+    return [...store].some(([n, v]) => {
+      const g = n === name ? undefined : (scope.feature(n) ?? scope.inside(n) ?? scope.around(n));
+      if (g === undefined || scope.isA(f, g.id) || ![...joined].some((id) => scope.isA(g, id))) return false;
+      return !sameHeld(v, scope.facetsOf(g), store.get(name), scope.facetsOf(f));
+    });
   };
   const holds = (name: string): boolean => {
-    if (store.has(name) || followed.has(name)) return true;
-    if (settled.has(name)) return false;
+    if (followed.has(name)) return true;
+    if (settled.has(name)) return store.has(name);
+    if (store.has(name)) {
+      if (parted(name)) followed.set(name, undefined);
+      else settled.add(name);
+      return true;
+    }
     const f = scope.around(name);
     // `h.x` beside the `x` of h the run holds is that `x`.
     const same = f !== undefined && name.includes('.') && scope.single(f) ? [...store.keys()].find((n) => scope.around(n)?.id === f.id) : undefined;
@@ -399,7 +517,8 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope, depth: n
     else settled.add(name);
     return followed.has(name);
   };
-  return { holds, held: (name) => (store.has(name) ? store.get(name) : followed.get(name)) };
+  const reader: Reader = { holds, held: (name) => (followed.has(name) ? followed.get(name) : store.get(name)) };
+  return reader;
 }
 
 /**
@@ -407,9 +526,9 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope, depth: n
  * unit of `into`, the name it is assigned to, and one with a dimension and no such name has no value here. `as` gives
  * the name of this scope for one of the text, where it is written elsewhere.
  */
-export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, scope: RunScope, into?: string, depth = 0, as: (name: string) => string = (n) => n): unknown {
+export function valueInRun(text: string, store: ReadonlyMap<string, unknown>, scope: RunScope, into?: string, reader: Reader = readerOf(store, scope), as: (name: string) => string = (n) => n): unknown {
   const names = quantityRefsIn(text)?.map(as);
-  const { holds, held } = readerOf(store, scope, depth);
+  const { holds, held } = reader;
   const plainly = (): unknown => {
     const r = evaluate(parseExpr(text), (name) => (holds(as(name)) ? held(as(name)) : scope(as(name))));
     return 'value' in r ? r.value : undefined;

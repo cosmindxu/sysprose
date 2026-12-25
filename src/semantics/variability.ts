@@ -1624,8 +1624,28 @@ function chainRefusal(model: Model, inst: ElementRecord, segs: readonly string[]
 interface EvalScope {
   /** The simple name the expression uses for the point's selected part (`eng`, or a requirement's subject). */
   alias: Map<string, VariabilityPoint>;
-  /** Where an unqualified name is looked up (the owner, or the requirement). */
+  /** Where an unqualified name is looked up (the owner, the configuration, or the requirement). */
   holder: ElementRecord;
+  /** The usage of the model whose values are read, where one is asked and not the family as declared. */
+  cfg?: ElementRecord;
+}
+
+/**
+ * Where a path through the point `p` starts in the configuration `cfg`: the variant selected there, or the configuration's
+ * own usage where it subsets that variant (`part :>> eng :> eng::va { attribute :>> q = 5; }` has va's features and its own).
+ * A configuration that gives a feature of the point a value in any other way is refused: the variant's would be read for it.
+ */
+function pointIn(model: Model, cfg: ElementRecord, p: VariabilityPoint, variant: ElementRecord): ElementRecord | { refusal: string } {
+  const own = featureIn(model, cfg, p.name);
+  if (own !== undefined && own.id !== p.id && targets(model, own.id, 'Subsetting').some((t) => t.id === variant.id)) return own;
+  for (const c of [cfg, ...generalizationsOf(model, cfg.id)]) {
+    for (const u of model.descendants(c.id)) {
+      if (!isUsage(u) || u.id === p.id || !redefinedClosure(model, u).some((g) => g.id === p.id)) continue;
+      const given = model.descendants(u.id).find((d) => isUsage(d) && d.attrs.value !== undefined);
+      if (given !== undefined) return { refusal: `${nameOf(model, c) ?? c.id} gives ${nameOf(model, given) ?? given.id} a value of its own` };
+    }
+  }
+  return variant;
 }
 
 function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
@@ -1660,7 +1680,13 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
     const parts = name.split('.');
     const alias = sc.alias.get(parts[0]!);
     const start = alias === undefined ? sc.holder : parts.length > 1 ? model.get(alias.id) : undefined;
-    const from = start === undefined || alias === undefined ? start : asSelected(model, start, kept);
+    const selected = start === undefined || alias === undefined ? start : asSelected(model, start, kept);
+    const at = selected === undefined || alias === undefined || sc.cfg === undefined ? selected : pointIn(model, sc.cfg, alias, selected);
+    if (at !== undefined && 'refusal' in at) {
+      unread.push(`${name} (${at.refusal})`);
+      return undefined;
+    }
+    const from = at;
     // A point named alone (`variation attribute bw { variant attribute hi = 20.0; … }`) is its selected variant's value.
     const alone = alias !== undefined && parts.length === 1 ? model.get(alias.id) : undefined;
     const chosen = alone === undefined ? undefined : asSelected(model, alone, kept);
@@ -1790,6 +1816,7 @@ function evaluateFamily(
   completeCfgs: Map<string, { name: string; sel: Sel }>,
   diags: VariabilityDiagnostic[],
   ownerName: string,
+  violatedIn: Map<string, { id: string; name: string }[]>,
 ): FamilyEvaluation[] {
   const out: FamilyEvaluation[] = [];
   const unreadOther = (selfUnread: number): boolean => f.unread - selfUnread > 0;
@@ -1815,8 +1842,11 @@ function evaluateFamily(
     out.push(ev);
     emit(ev, per, row.id);
     for (const [cid, c] of completeCfgs) {
-      const r = evaluateText(model, row.text, sc, c.sel);
+      // In the configuration's own values: it may replace a default of the family.
+      const cfg = model.require(cid);
+      const r = evaluateText(model, row.text, { alias, holder: cfg, cfg }, c.sel);
       if (r.word === 'VIOLATED') {
+        if (!ev.qualified) (violatedIn.get(cid) ?? violatedIn.set(cid, []).get(cid)!).push({ id: row.id, name: ev.name });
         diags.push({ code: VARIABILITY_CODES.configurationViolates, severity: ev.qualified ? 'warning' : 'error', message: `${c.name}: the constraint ${ev.name} is VIOLATED (${r.values.join(', ')})`, elementId: cid });
       }
     }
@@ -1845,11 +1875,12 @@ function evaluateFamily(
     const subjectName = subject?.declaredName;
     const sc: EvalScope = { alias: new Map(subjectName ? [[subjectName, p]] : []), holder: req };
     const evalOne = (sel: Sel): ConfigurationEvaluation => {
+      const at = cfg === undefined ? sc : { ...sc, cfg: model.require(holderId) };
       const cfgLabel = selText(f.points, sel).join(', ');
       if (subjectName === undefined || bodies.length === 0 || texts.some((t) => t === '') || assumes.length > 0) {
         return { configuration: cfgLabel, word: 'UNDECIDED', values: [], reason: 'the requirement has no subject, no `require constraint` body, or an `assume` (not read)' };
       }
-      const rs = texts.map((t) => evaluateText(model, t, sc, sel));
+      const rs = texts.map((t) => evaluateText(model, t, at, sel));
       const bad = rs.find((r) => r.word === 'VIOLATED');
       const und = rs.find((r) => r.word === 'UNDECIDED');
       const values = [...new Set(rs.flatMap((r) => r.values))];
@@ -2417,7 +2448,15 @@ export function variabilityReport(model: Model): VariabilityReport {
     }
     const completeCfgs = new Map<string, { name: string; sel: Sel }>();
     const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs, cfgs, withheld);
-    const evaluations = evaluateFamily(model, e, f, rows, f.valid === null ? new Map() : completeCfgs, diagnostics, name);
+    const violatedIn = new Map<string, { id: string; name: string }[]>();
+    const evaluations = evaluateFamily(model, e, f, rows, f.valid === null ? new Map() : completeCfgs, diagnostics, name, violatedIn);
+    for (const rep of cfgReports) {
+      const more = violatedIn.get(rep.id);
+      if (more === undefined) continue;
+      rep.status = 'violated';
+      rep.violated = more.map((c) => c.name);
+      rep.violatedIds = more.map((c) => c.id);
+    }
     const behaviour = behaviourOf(model, e, f, name, diagnostics);
     owners.push({ id: e.id, name, status: 'read', reasons: [], points, constraints: rows, displaced, analysis, configurations: cfgReports, evaluations, behaviour });
   }

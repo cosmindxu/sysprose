@@ -85,6 +85,15 @@ export const MACHINES: RunCase[] = [
   { name: 'effect loop', holds: 'attribute x : MassValue := 1 [g];', does: 'do action { while x < 1 [kg] { assign x := x + 300 [g]; } }', relation: 'x > 1000 [g]', truth: 'T' },
   { name: 'effect if', holds: 'attribute x : MassValue := 1 [g]; attribute c : MassValue = 1 [kg];', does: 'do action { if x < c { assign x := 3 [kg]; } }', relation: 'x > 1000 [g]', truth: 'T' },
   { name: 'effect for', holds: 'attribute x : MassValue := 1 [g];', does: 'do action { for i in (1, 2, 3) { assign x := x + i * 1 [kg]; } }', relation: 'x > 5 [kg]', truth: 'T' },
+  { name: 'effect named loop', holds: 'attribute x : Real := 0.0;', does: 'do action { action a1 loop { assign x := x + 1.0; } until x == 5.0; }', relation: 'x > 4.0', truth: 'T' },
+  { name: 'effect named loop, false', holds: 'attribute x : Real := 0.0;', does: 'do action { action a1 loop { assign x := x + 1.0; } until x == 5.0; }', relation: 'x > 6.0', truth: 'F' },
+  { name: 'entry named while', holds: 'attribute x : Real := 0.0;', state: 'entry action { action a1 while x < 5.0 { assign x := x + 1.0; } }', relation: 'x > 4.0', truth: 'T' },
+  { name: 'do named for', holds: 'attribute x : Real := 0.0;', state: 'do action { action a1 for i in (1.0, 2.0, 5.0) { assign x := i; } }', relation: 'x > 4.0', truth: 'T' },
+  { name: 'entry performs a loop', holds: 'attribute x : Real := 0.0; action lp loop { assign x := x + 1.0; } until x == 5.0;', state: 'entry lp;', relation: 'x > 4.0', truth: 'T' },
+  { name: 'effect performs a loop', holds: 'attribute x : Real := 0.0; action lp loop { assign x := x + 1.0; } until x == 5.0;', does: 'do lp', relation: 'x > 4.0', truth: 'T' },
+  { name: 'effect loop of a named body', holds: 'attribute x : Real := 0.0;', does: 'do action { loop action b { assign x := x + 1.0; } until x == 5.0; }', relation: 'x > 4.0', truth: 'T' },
+  { name: 'effect while and until', holds: 'attribute x : Real := 0.0;', does: 'do action { while x < 9.0 { assign x := x + 1.0; } until x == 5.0; }', relation: 'x < 6.0', truth: 'T' },
+  { name: 'effect loop that does not end', holds: 'attribute x : Real := 0.0;', does: 'do action { action a1 loop { assign x := x + 1.0; } until x < 0.0; }', relation: 'x > 4.0', truth: '-' },
 ];
 
 export const ACTIONS: RunCase[] = [
@@ -151,4 +160,16 @@ export const ACTIONS: RunCase[] = [
   { name: 'literal and bind disagree', holds: 'attribute x : Real = 1.0; attribute y : Real = 9.0; bind x = y;', relation: 'x > 5.0', truth: '-' },
   { name: 'own literal and bind disagree', inside: 'attribute x : Real = 1.0; attribute y : Real = 9.0; bind x = y;', relation: 'x > 5.0', truth: '-' },
   { name: 'own contradiction', inside: 'attribute x : Real = 1.0; assert constraint { x == 9.0 }', relation: 'x > 5.0', truth: 'F' },
+  { name: 'named loop', holds: 'attribute x : Real := 0.0;', does: 'action a1 loop { assign x := x + 1.0; } until x == 5.0; then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'named while', holds: 'attribute x : Real := 0.0;', does: 'action a1 while x < 5.0 { assign x := x + 1.0; } then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'named for', holds: 'attribute x : Real := 0.0;', does: 'action a1 for i in (1, 2, 3) { assign x := x + i; } then', relation: 'x > 5.0', truth: 'T' },
+  { name: 'named loop in a branch', holds: 'attribute x : Real := 0.0;', does: 'if x < 1.0 { action a1 loop { assign x := x + 1.0; } until x == 5.0; } then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'loop of a named body', holds: 'attribute x : Real := 0.0;', does: 'loop action b { assign x := x + 1.0; } until x == 5.0; then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'while and until', holds: 'attribute x : Real := 0.0;', does: 'while x < 9.0 { assign x := x + 1.0; } until x == 5.0; then', relation: 'x > 6.0', truth: 'F' },
+  { name: 'while ends before until', holds: 'attribute x : Real := 0.0;', does: 'while x < 5.0 { assign x := x + 1.0; } until x == 9.0; then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'branch of a named body', holds: 'attribute x : Real := 0.0;', does: 'if x < 1.0 action b { assign x := 5.0; } else action c { assign x := 1.0; } then', relation: 'x > 4.0', truth: 'T' },
+  { name: 'performed loop', beside: 'action def L { out o : Real := 0.0; action lp loop { assign o := o + 1.0; } until o == 5.0; }', does: 'action f : L; then', relation: 'f.o > 4.0', truth: 'T' },
+  { name: 'loop read by its path', holds: 'attribute x : Real := 0.0;', does: 'action a1 loop { attribute k : Real := 0.0; assign k := 5.0; assign x := x + 1.0; } until a1.k > 4.0; then', relation: 'x > 0.5', truth: '-' },
+  { name: 'loop with steps of its type', beside: 'action def L { attribute q : Real := 0.0; assign q := 1.0; }', holds: 'attribute x : Real := 0.0;', does: 'action a1 : L loop { assign x := x + 1.0; } until x == 5.0; then', relation: 'x > 4.0', truth: '-' },
+  { name: 'loop that does not end', holds: 'attribute x : Real := 0.0;', does: 'action a1 loop { assign x := x + 1.0; } until x < 0.0; then', relation: 'x > 4.0', truth: '-' },
 ];

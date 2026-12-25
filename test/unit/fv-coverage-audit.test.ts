@@ -126,7 +126,9 @@ describe('grammar sweep: every parsed property is read or said (2026-12-21)', ()
     expect(un[0]!.message).toContain('`all`');
     const s = r.model!.all().find((e) => e.eClass === 'Succession')!;
     expect(s.declaredName).toBe('s1');
-    expect(serializeModel(r.model!)).toContain('succession s1 first x then y;');
+    // The ends keep theirs; the succession's own `[1]` is the one said to be left out.
+    expect(un[0]!.message).toContain('end multiplicity `[1]`');
+    expect(serializeModel(r.model!)).toContain('succession s1 first [1] x then [1] y;');
   });
   it('binding multiplicities and flow end multiplicities and specializations are said', async () => {
     const r = await loadModelText(`package F { item def W; part def P { part a { out item o : W; } part b { in item i : W; }

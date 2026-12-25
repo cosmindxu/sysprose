@@ -3566,7 +3566,7 @@ function ownsMachineAt(model: Model, el: ElementRecord, depth: number): boolean 
   // An action whose successions carry guards (`transition first d if c then a;`, §7.17.5) holds transitions and no state:
   // walked as a machine it read "exhaustive, 0 of 0 transitions" over steps nothing had walked.
   if (
-    (el.eClass === 'ActionUsage' || el.eClass === 'ActionDefinition') &&
+    ['ActionUsage', 'ActionDefinition', 'IfActionUsage', 'WhileLoopActionUsage', 'ForLoopActionUsage'].includes(el.eClass) &&
     !model.descendants(el.id).some((d) => d.eClass === 'StateUsage')
   ) return false;
   if (model.children(el.id).some((c) => c.eClass === 'TransitionUsage')) return true;

@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 206
-- **Tests:** 7202 total — 7202 passed, 0 failed, 0 skipped
+- **Files:** 211
+- **Tests:** 7572 total — 7572 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -25,9 +25,10 @@
 | test/integration/execution.integration.test.ts | 6 | 0 | 0 |
 | test/integration/full-library.load.test.ts | 8 | 0 | 0 |
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
+| test/integration/generated-models.integration.test.ts | 65 | 0 | 0 |
 | test/integration/library-resolve.fixpoint.test.ts | 6 | 0 | 0 |
 | test/integration/library-resolve.integration.test.ts | 5 | 0 | 0 |
-| test/integration/one-reading.integration.test.ts | 193 | 0 | 0 |
+| test/integration/one-reading.integration.test.ts | 309 | 0 | 0 |
 | test/integration/persist-api.persistence.test.ts | 21 | 0 | 0 |
 | test/integration/persist-api.rest.test.ts | 12 | 0 | 0 |
 | test/integration/persist-api.sdk.test.ts | 8 | 0 | 0 |
@@ -70,6 +71,7 @@
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
 | test/unit/construct-audit.test.ts | 5 | 0 | 0 |
 | test/unit/contracts-table.test.ts | 10 | 0 | 0 |
+| test/unit/core.edge-index.test.ts | 1 | 0 | 0 |
 | test/unit/core.model.test.ts | 33 | 0 | 0 |
 | test/unit/diagnostic-codes.test.ts | 21 | 0 | 0 |
 | test/unit/diagram.build.test.ts | 14 | 0 | 0 |
@@ -143,7 +145,7 @@
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
-| test/unit/semantics.mc.refine.test.ts | 47 | 0 | 0 |
+| test/unit/semantics.mc.refine.test.ts | 48 | 0 | 0 |
 | test/unit/semantics.mc.scc.test.ts | 28 | 0 | 0 |
 | test/unit/semantics.mc.successors.test.ts | 40 | 0 | 0 |
 | test/unit/semantics.mc.traps.test.ts | 31 | 0 | 0 |
@@ -160,7 +162,7 @@
 | test/unit/semantics.play-start.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.relations.test.ts | 19 | 0 | 0 |
 | test/unit/semantics.requirements.test.ts | 36 | 0 | 0 |
-| test/unit/semantics.resolve.test.ts | 21 | 0 | 0 |
+| test/unit/semantics.resolve.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.review-fixes.test.ts | 7 | 0 | 0 |
 | test/unit/semantics.smt-encode.test.ts | 127 | 0 | 0 |
 | test/unit/semantics.solver-ineq.test.ts | 25 | 0 | 0 |
@@ -183,11 +185,14 @@
 | test/unit/text.export-fidelity.test.ts | 3 | 0 | 0 |
 | test/unit/text.forms-7-18-rest.test.ts | 6 | 0 | 0 |
 | test/unit/text.grammar2.test.ts | 15 | 0 | 0 |
+| test/unit/text.kerml-words.test.ts | 49 | 0 | 0 |
 | test/unit/text.lexer.test.ts | 6 | 0 | 0 |
 | test/unit/text.line-comments.test.ts | 6 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
-| test/unit/text.load.test.ts | 14 | 0 | 0 |
-| test/unit/text.notation-read.test.ts | 193 | 0 | 0 |
+| test/unit/text.load.test.ts | 15 | 0 | 0 |
+| test/unit/text.notation-names.test.ts | 35 | 0 | 0 |
+| test/unit/text.notation-read-saves.test.ts | 64 | 0 | 0 |
+| test/unit/text.notation-read.test.ts | 209 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
 | test/unit/text.payload-done.test.ts | 6 | 0 | 0 |
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |
@@ -210,8 +215,8 @@
 | test/unit/ui.text-editor.test.ts | 9 | 0 | 0 |
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.concerns.test.ts | 5 | 0 | 0 |
-| test/unit/validation.connection.test.ts | 28 | 0 | 0 |
+| test/unit/validation.connection.test.ts | 34 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
-| test/unit/validation.interfaces.test.ts | 26 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 182 | 0 | 0 |
-| test/unit/validation.variability.test.ts | 21 | 0 | 0 |
+| test/unit/validation.interfaces.test.ts | 28 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 192 | 0 | 0 |
+| test/unit/validation.variability.test.ts | 23 | 0 | 0 |

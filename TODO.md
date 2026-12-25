@@ -2399,7 +2399,7 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [x] **Every part that reads a value gives the same one, or says it cannot.** A feature's value has one source
       (`evaluateFeatureValue`, `propagateValues`), in the unit the feature declares; runs, guards and assignments read names
       through `src/semantics/run-scope.ts`. Two tests hold it: `test/integration/one-reading.integration.test.ts` asks one relation
-      or number of every surface over 192 models whose answer is known, and `scripts/one-reading.ts` compares every reader over
+      or number of every surface over models whose answer is known, and `scripts/one-reading.ts` compares every reader over
       the OMG's 252 examples, each also with a number written nested and by a path (`verify examples` runs it). Found and mended
       on the way: units dropped in guards, conformance, simulation constraints, variants, qualified names and, in the check
       itself, in `m - c > 0` over [g] and [kg]; values kept after what they rest on changed; one flat table of names in an action;
@@ -2409,6 +2409,19 @@ clean load with a wrong meaning. Test: fv-coverage-audit 'semantic review (2026-
 - [ ] **Read, where it is said to be unknown today**: a feature declared in one state and read by a transition of another (a run
       answers, the check does not resolve the name); enumerations and strings beside units in a guard; `for` over quantities;
       a value a binding or an equation holds after a run set its other end.
+- [x] **What two more searches found** (2026-12-25): every report and the command line asked the same relation, and models drawn
+      at random held to a reading written apart (`test/integration/generated-models.integration.test.ts`; `EACH` and `FROM` draw
+      others). Every reader that a model shows to give another answer than the text is mended, and each is a case of that test: an `assign` was taken for a fact, so a file with `assign got := 1` proved nothing; a variant was judged by
+      its family's limit; a link's 700 [g] was over 0.7 [kg]; a binding or a path read past a value stated nearer; four forms of
+      values that read each other never loaded; and `v` in a requirement was the `v` of a part inside it where the package has one.
+- [ ] **A proof reads no value of the package by its bare name** (`attribute v = 500;` beside a requirement over `v`): it is
+      undecided, where the checks and a run read it.
+- [ ] **A default that raises to a power, bound to a feature an equation defines** (`u default = 100.0 ** 3`, `bind f.w = f.f.u`, `assert
+      w == r / r`): every reader takes the equation's 1 and none says that the model states two values. With `100.0 * 3.0` they do.
+- [ ] **Open after them**: an `exhibit state` has no report of its simulation; a feature a path and a declaration contest can be read by
+      its own path; `x = m + 5.0` over a mass is without a value where `x > 5004` is decided; a value that is infinite in a run
+      is `null` in JSON; `:>> q = 7.0` over a `default = 5 [km]` is 7 as a number and decides no relation; the bounds report
+      takes the asserts of a definition nothing uses.
 - [ ] **A binding of another package that contradicts a written value** (`part def T { attribute L = 1.0; }`, `bind top.L = x` over
       50) leaves the feature without a value, and the check still judges `top.L < 5` by the 1.0 and does not report the two.
 - [x] **Each of the 156 requirements and constraints in them is decided (1) or says rightly why not** (each kind of reason read beside
@@ -2435,6 +2448,35 @@ verification models, the dashboard probes and the review's block-diagram and sta
 agree. The 14 others: n-ary ends (3) and named accepts' payloads (3) are stored in another shape, OpenSysML writes no
 typing for an entry/do/exit action (5), `p10` is a name the scope declares itself (Sysprose's reading, §7.6.2), and two
 were units taken for a part's type, closed above.
+
+## Models from other people (2026-12-25)
+
+Twelve public SysML v2 projects that are not the OMG's, 439 files, loaded, saved and checked; none of them is in this repository.
+296 load without an error (287 at first). Of the others, 74 name only things of a library that is not in their project. Nine
+that load lose something on a save, all through a file of theirs with a syntax error of its own.
+
+- [x] **Forms they write and Sysprose refused or lost**: an action with a body as an effect, `send "text" via p`, multiplicities at the
+      ends of a succession, `then initial`, `render A::b;`, KerML's words as names, a user keyword before a short name or `satisfy`,
+      text over several lines, `else` behind `first d;`, allocations with a multiplicity or without ends, `$::P::a`, the `until` of
+      a loop with a name, an alias of the same name as what it stands for, the body of a `return`.
+- [x] **A library of elements that refer to each other in circles never loaded.** A walk of names enters two owners of such a web; a
+      path that goes further reads unknown.
+- [x] **Fourteen kinds of false warning** (818 warnings on the files that load are 673 now): ports passed on to a part inside, units
+      declared with a sign for a name, subrequirements without a subject of their own, public imports of a general type, and others.
+- [x] **A loop with a name ran its body once** and the run called itself complete (`action a loop { … } until n == 5;` gave n = 1). It is the
+      loop it is without the name, in every run; one that cannot be gone round as written says so. `while … until`, `loop action a
+      { … }` and `return attribute r` are read as one element.
+- [x] **Also read as the standard says**: the name of `action w accept after R;`, `satisfy requirement r { … }` (it declares r, with a
+      warning where a reference was likely meant), the ends an allocation's own allocations name, notes in a `dependency`, a type
+      that shares its name with an imported package.
+- [ ] **A requirement without a subject** is most of what is left (546): it is advice, and 80 were read, not each.
+- [ ] **Nested ports of one type in two ports neither of which is conjugated** are reported to clash; by SysML v2 §8.4.8.1 a nested port
+      has no direction, so by the letter they fit.
+- [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
+- [ ] **A constraint that calls a `calc def`** is undecided, whatever form its `return` has.
+- [ ] **A value written with `$::`** loads and is saved, and no check evaluates it.
+- [ ] **A large model is slow**: 29 s to load the largest (33 files of one project as one text), 42 s before, on the same busy machine.
+      Reading only the names a relation asks for would save more; the order names are asked in matters to `carrier` today.
 
 ## Requirements in words (req-words, 2026-12-23)
 

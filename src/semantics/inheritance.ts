@@ -80,10 +80,11 @@ function generalsBfs(model: Model, typeId: ElementId): ElementRecord[] {
 
 /**
  * The features directly owned by `typeId` — its owned Usages/features in
- * declaration (containment) order.
+ * declaration (containment) order. `assign x := 5;` is held under the name x and says what x becomes when the step runs:
+ * it declares no x, so it is not among them.
  */
 export function ownFeatures(model: Model, typeId: ElementId): ElementRecord[] {
-  return model.children(typeId).filter((c) => isUsage(c.eClass));
+  return model.children(typeId).filter((c) => isUsage(c.eClass) && c.eClass !== 'AssignmentActionUsage');
 }
 
 /**

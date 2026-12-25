@@ -821,6 +821,8 @@ function readableHost(eClass: string): string {
     case 'ActionDefinition':
       return 'action def';
     case 'ActionUsage':
+    case 'WhileLoopActionUsage':
+    case 'ForLoopActionUsage':
       return 'action';
     case 'StateDefinition':
       return 'state def';

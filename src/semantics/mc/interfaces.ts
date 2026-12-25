@@ -148,6 +148,9 @@ function itemOf(model: Model, port: ElementRecord, payload: string, what: string
   return pick[0];
 }
 
+/** Actions that perform their body once, more often or not at all. */
+const GOES_ROUND = new Set(['WhileLoopActionUsage', 'ForLoopActionUsage', 'IfActionUsage']);
+
 /** The sends a state's entry or exit behaviour performs (its own body, or the action it names), or a reason they cannot be read. */
 function subactionSends(model: Model, sub: ElementRecord, name: string): ElementRecord[] {
   let body: ElementRecord = sub;
@@ -159,6 +162,7 @@ function subactionSends(model: Model, sub: ElementRecord, name: string): Element
     if (model.relationshipsFrom(x.id).some((r) => ['FeatureTyping', 'Subsetting', 'Redefinition', 'Subclassification'].includes(r.eClass))) {
       return refuse(`${name} names an action defined elsewhere, whose sends this reading does not follow`);
     }
+    if (GOES_ROUND.has(x.eClass)) return refuse(`${name} names ${x.declaredName ?? 'an action'}, a loop or an \`if\`, and this reading does not say how often it sends`);
     body = x;
   } else if (spec.length > 0 || sub.attrs.performsUnread !== undefined) {
     return refuse(`${name} is typed by an action this reading does not open`);
@@ -397,6 +401,7 @@ function sendsOf(model: Model, tr: ElementRecord, name: string): ElementRecord[]
   }
   const out: ElementRecord[] = [];
   for (const d of model.descendants(x.id)) {
+    if (d.eClass === 'SendActionUsage' && (d.ownerId !== x.id || GOES_ROUND.has(x.eClass))) return refuse(`${name} performs \`${effect}\`, which sends inside an \`if\` or a loop, and this reading does not say when`);
     if (d.eClass === 'SendActionUsage') out.push(d);
     else if (['AcceptActionUsage', 'PerformActionUsage', 'ActionUsage'].includes(d.eClass)) {
       return refuse(`${name} performs \`${effect}\`, which holds a further action this reading does not follow`);

@@ -17,7 +17,8 @@
  * nested place: read past, the type's own `mass default = 300` would answer for a car whose text says 100.
  */
 import type { ElementId, ElementRecord } from '@core/index';
-import { Model } from '@core/index';
+import { isUsage, Model } from '@core/index';
+import { isBindingEdge } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, redefinedBy, redefinedClosure } from './inheritance';
 
 const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
@@ -53,6 +54,37 @@ export function pathValuesNested(model: Model): Model {
   return reading;
 }
 
+/**
+ * The feature `owner` has itself that `leaf`, a value by a path in it, redefines in a part of it; `undefined` where it has
+ * none. A part e of D with a part f of D in it: `:>> f.u = …` in e redefines D's u, which e has too, and stood there as e's
+ * own `u`. What it says is of f's, so in the reading e's is left as it was.
+ */
+function ownOf(m: Model, leaf: ElementId, owner: ElementId): ElementRecord | undefined {
+  const redefined = new Set(redefinedClosure(m, m.require(leaf)).map((g) => g.id));
+  const has = generalizationsOf(m, owner).flatMap((g) => m.children(g.id));
+  // One of another definition that has the same name is as much what `u` means in e.
+  const name = effectiveNameOf(m, m.require(leaf));
+  return has.find((f) => redefined.has(f.id)) ?? [...m.children(owner), ...has].find((f) => name !== undefined && f.declaredName === name && isUsage(f.eClass));
+}
+
+/** `bind u = z` in e, beside `:>> f.u = 5`, was taken to end at that value: it ends at `own`, the u e has itself. */
+function endAtOwn(m: Model, leaf: ElementId, owner: ElementId, own: ElementRecord): void {
+  const ends = [...m.all()].filter((e) => isBindingEdge(e) && (e.source?.includes(leaf) === true || e.target?.includes(leaf) === true));
+  if (ends.length === 0) return;
+  if (own.ownerId === owner) return moveEnds(m, ends, leaf, own.id);
+  const id = `${owner}::path::own::${own.id}`;
+  if (!m.has(id)) {
+    m.create('AttributeUsage', { id, ownerId: owner, attrs: { implicit: true }, ...(own.declaredName === undefined ? {} : { declaredName: own.declaredName }) });
+    m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [own.id] });
+  }
+  moveEnds(m, ends, leaf, id);
+}
+
+function moveEnds(m: Model, edges: Iterable<ElementRecord>, from: ElementId, to: ElementId): void {
+  const moved = (ids: readonly ElementId[] | undefined): ElementId[] | undefined => ids?.map((id) => (id === from ? to : id));
+  for (const e of edges) m.update(e.id, { source: moved(e.source), target: moved(e.target) });
+}
+
 interface PathValue {
   leaf: ElementId;
   rel: ElementId;
@@ -67,10 +99,22 @@ function read(model: Model): Model {
   if (paths.length === 0) return model;
   const copy = model.clone();
   const nested: { p: PathValue; owner: ElementId; at: ElementId }[] = [];
-  for (const p of generalsFirst(copy, paths)) {
+  // One that finds no way yet is tried again after the others: `:>> e.w` past an e whose definition still has its own `:>> f.w`,
+  // and with it two features w.
+  const queue = generalsFirst(copy, paths);
+  for (let left = queue.length; queue.length > 0; ) {
+    const p = queue.shift()!;
     const owner = copy.require(p.leaf).ownerId!;
+    const own = ownOf(copy, p.leaf, owner);
+    if (own !== undefined) endAtOwn(copy, p.leaf, owner, own);
     const at = nest(copy, p);
-    if (at !== undefined) nested.push({ p, owner, at });
+    if (at === null && --left > 0) {
+      queue.push(p);
+      continue;
+    }
+    if (at !== null) left = queue.length;
+    if (at !== undefined && at !== null) nested.push({ p, owner, at });
+    if (at !== p.leaf && own !== undefined) copy.remove(p.rel);
   }
   for (const n of nested) settle(copy, n.p, n.owner, n.at);
   return copy;
@@ -79,13 +123,30 @@ function read(model: Model): Model {
 function pathValuesOf(model: Model): PathValue[] {
   const out: PathValue[] = [];
   for (const rel of model.ofKind('Redefinition')) {
-    if (typeof rel.attrs.chain !== 'string' || rel.attrs.isLibrary === true) continue;
+    if (rel.attrs.isLibrary === true) continue;
     const leaf = model.get((rel.source ?? [])[0] ?? '');
-    const steps = segmentsOf(rel.attrs.chain);
-    if (leaf === undefined || !isLeaf(leaf) || leaf.ownerId === null || leaf.attrs.value === undefined || steps === undefined) continue;
-    out.push({ leaf: leaf.id, rel: rel.id, steps, chain: rel.attrs.chain, plain: movable(model, leaf, rel) });
+    if (leaf === undefined || !isLeaf(leaf) || leaf.ownerId === null || leaf.attrs.value === undefined) continue;
+    const steps = typeof rel.attrs.chain === 'string' ? segmentsOf(rel.attrs.chain) : stepsDown(model, leaf.ownerId, rel.target?.[0]);
+    if (steps === undefined) continue;
+    out.push({ leaf: leaf.id, rel: rel.id, steps, chain: typeof rel.attrs.chain === 'string' ? rel.attrs.chain : steps.join('.'), plain: movable(model, leaf, rel) });
   }
   return out;
+}
+
+/**
+ * The names from `owner` down to the feature `id` in a part of it, `undefined` where it is in none. A path that ends at a
+ * feature the part declares itself (`part e { attribute z; } attribute :>> e.z = 5;`) names one feature of the model, and is
+ * kept as a redefinition of that, with no chain.
+ */
+function stepsDown(model: Model, owner: ElementId, id: ElementId | undefined): string[] | undefined {
+  const steps: string[] = [];
+  let at = id === undefined ? undefined : model.get(id);
+  for (; at !== undefined && at.id !== owner; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    const name = effectiveNameOf(model, at);
+    if (name === undefined) return undefined;
+    steps.unshift(name);
+  }
+  return at !== undefined && steps.length > 1 ? steps : undefined;
 }
 
 /** A general's paths before its special's, so the special's step is found on the general's. */
@@ -124,14 +185,14 @@ function featureNamed(m: Model, scope: ElementId, name: string): ElementRecord |
   return own.length === 1 ? own[0] : hits.length === 1 ? hits[0] : undefined;
 }
 
-/** Give the feature `p` names its value in the nested place; the feature there, or `undefined` where a step is not found. */
-function nest(m: Model, p: PathValue): ElementId | undefined {
+/** Give the feature `p` names its value in the nested place; the feature there, `undefined` where that is taken, `null` where a step is not found. */
+function nest(m: Model, p: PathValue): ElementId | null | undefined {
   let scope = m.require(p.leaf).ownerId!;
   let one = true;
   const added: ElementId[] = [];
-  const giveUp = (): undefined => {
+  const giveUp = (): null => {
     for (const id of added.reverse()) m.remove(id);
-    return undefined;
+    return null;
   };
   for (const name of p.steps.slice(0, -1)) {
     const step = featureNamed(m, scope, name);
@@ -139,17 +200,28 @@ function nest(m: Model, p: PathValue): ElementId | undefined {
     // Through a step of another kind (an action, a requirement) the value is not read, nor is it read past.
     one &&= STEP_KINDS.has(step.eClass) && isOne(m, step);
     if (step.ownerId === scope) {
+      // The part a binding's end added on its way (`bind e.w = e.e.w`) is stated here: it holds a value now, which a proof reads.
+      if (step.attrs.implicit === true) m.setAttrs(step.id, { implicit: undefined });
       scope = step.id;
       continue;
     }
     const id = `${scope}::path::${step.id}`;
     m.create(STEP_KINDS.has(step.eClass) ? step.eClass : 'ReferenceUsage', { id, ownerId: scope, attrs: step.attrs.isRef === true ? { isRef: true } : {} });
     m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [step.id] });
+    land(m, id, step.id, scope);
     added.push(id);
     scope = id;
   }
-  const target = featureNamed(m, scope, p.steps[p.steps.length - 1]!);
+  let target = featureNamed(m, scope, p.steps[p.steps.length - 1]!);
   if (target === undefined || target.eClass !== 'AttributeUsage' || target.id === p.leaf) return giveUp();
+  if (p.plain && one && target.ownerId === scope) target = pastEndCopy(m, target, p.leaf) ?? target;
+  if (target.ownerId === scope && p.plain && one && ![target, ...redefinedClosure(m, target)].some((g) => g.attrs.value !== undefined)) {
+    // The part has a feature of that name and says nothing of its value (`part e { attribute z; }`): this is it.
+    const { value, valueText, unit } = m.require(p.leaf).attrs;
+    m.setAttrs(target.id, { value, ...(valueText === undefined ? {} : { valueText }), ...(unit === undefined ? {} : { unit }) });
+    m.remove(p.rel);
+    return target.id;
+  }
   if (target.ownerId === scope) {
     // The place is taken: a second value for it, whichever is written first, and neither is read.
     setUnread(m, target.id, p.chain);
@@ -159,12 +231,41 @@ function nest(m: Model, p: PathValue): ElementId | undefined {
     m.reparent(p.leaf, scope);
     m.update(p.rel, { target: [target.id] });
     m.setAttrs(p.rel, { chain: undefined });
+    land(m, p.leaf, target.id, scope);
     return p.leaf;
   }
   const id = `${scope}::path::${target.id}`;
   m.create('AttributeUsage', { id, ownerId: scope, attrs: { value: UNREAD(p.chain) } });
   m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [target.id] });
+  land(m, id, target.id, scope);
   return id;
+}
+
+/**
+ * Let what redefines `was` in a part that specialises `scope` redefine `id`, the feature now between the two, as the text
+ * would have it: `part e : V` with `bind x = e.f.w` has a copy of f's w that redefined D's, and past the `:>> f.w = 2` of V
+ * it read what D says of w.
+ */
+function land(m: Model, id: ElementId, was: ElementId, scope: ElementId): void {
+  for (const r of m.ofKind('Redefinition')) {
+    const f = r.target?.includes(was) === true ? m.get(r.source?.[0] ?? '') : undefined;
+    if (f === undefined || f.id === id || f.ownerId === null || f.ownerId === scope) continue;
+    const over = [...generalizationsOf(m, f.ownerId), ...redefinedClosure(m, m.require(f.ownerId))];
+    if (over.some((g) => g.id === scope)) m.update(r.id, { target: r.target!.map((t) => (t === was ? id : t)) });
+  }
+}
+
+/**
+ * The feature a binding's end copy stands for, with the copy gone and the binding ending at `leaf`; `undefined` where `f`
+ * is no such copy. `bind x = e.w` puts a `w` of its own in e for the binding to end at, which says nothing of e's w: a
+ * value there is no second one, and in the nested form the binding ends at the feature that has it.
+ */
+function pastEndCopy(m: Model, f: ElementRecord, leaf: ElementId): ElementRecord | undefined {
+  const general = f.attrs.implicit === true && f.attrs.value === undefined ? redefinedBy(m, f)[0] : undefined;
+  if (general === undefined) return undefined;
+  moveEnds(m, [...m.all()].filter((e) => e.ownerId !== f.id && (e.source?.includes(f.id) === true || e.target?.includes(f.id) === true)), f.id, leaf);
+  m.remove(f.id);
+  return general;
 }
 
 /** Where another value is stated for the feature `at`, above or below it, the lower one is not read. */

@@ -28,6 +28,15 @@ export interface UnterminatedDelimiter {
   found: string;
 }
 
+/** The quote that ends a text going on past the line end at `from`, where what stands behind it may follow a value. */
+function closingQuoteBelow(text: string, from: number): number | undefined {
+  for (let j = from; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '"') return /^\s*(?:[;,)\]}+*/=!<>&|?-]|and\b|or\b|then\b|$)/.test(text.slice(j + 1, j + 80)) ? j : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Scan `text` for the first unterminated block comment or string literal.
  *
@@ -110,6 +119,16 @@ export function findUnterminatedDelimiter(text: string): UnterminatedDelimiter |
           break;
         }
         j++;
+      }
+      // A text may go on over the next line (KerML §8.2.2.4 STRING_VALUE). It is a quote left open where what follows the next
+      // quote cannot follow a value: there the quote opens another text.
+      const over = !closed && quote === '"' ? closingQuoteBelow(text, j) : undefined;
+      if (over !== undefined) {
+        const lines = text.slice(i, over + 1).split('\n');
+        line += lines.length - 1;
+        col = lines[lines.length - 1]!.length + 1;
+        i = over;
+        continue;
       }
       if (!closed) {
         return {

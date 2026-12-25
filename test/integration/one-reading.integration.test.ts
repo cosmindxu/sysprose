@@ -7,7 +7,27 @@
  */
 import { describe, expect, it } from 'vitest';
 import { loadZ3 } from '../../src/semantics/smt/z3-bridge';
-import { askAction, askAfterRun, askEverywhere, askMachine, valuesOfX, type Run, type Truth, type Way } from '../support/one-reading';
+import {
+  askAction,
+  askAfterRun,
+  askBudget,
+  askClause,
+  askDesign,
+  askEverywhere,
+  askFamily,
+  askGoals,
+  askInstances,
+  askMachine,
+  askReports,
+  budgetReportOf,
+  commandLine,
+  draftOf,
+  reportedX,
+  valuesOfX,
+  type Run,
+  type Truth,
+  type Way,
+} from '../support/one-reading';
 import { ACTIONS, MACHINES } from '../support/run-cases';
 
 const VEHICLE =
@@ -88,6 +108,44 @@ const RUNS: Run[] = [
   { name: 'units that do not agree', holds: 'attribute m : MassValue := 100 [g]; attribute d : LengthValue = 3 [m];', does: 'assign m := d;', relation: 'm > 120 [g]', truth: '-' },
 ];
 
+/** Ways to give `x` 5 kg, or no value: more than 4000 [g], less than 6000 [g]. */
+const BUDGETS: { name: string; beside?: string; holds: string; x: boolean }[] = [
+  { name: 'stated', holds: 'attribute x : MassValue = 5 [kg];', x: true },
+  { name: 'in the unit of the budget', holds: 'attribute x : MassValue = 5000 [g];', x: true },
+  { name: 'with no unit, so in SI', holds: 'attribute x : MassValue = 5;', x: true },
+  { name: 'a sum of two units', holds: 'attribute y : MassValue = 2500 [g]; attribute z : MassValue = 2.5 [kg]; attribute x : MassValue = y + z;', x: true },
+  { name: 'a default a binding replaces', holds: 'attribute y : MassValue = 5000 [g]; attribute x : MassValue default = 50 [kg]; bind x = y;', x: true },
+  { name: 'an equation', holds: 'attribute x : MassValue; assert constraint { x == 5 [kg] }', x: true },
+  { name: 'by a path', beside: 'part def Q1 { attribute m : MassValue; } part def R1 { part q : Q1; }', holds: 'part r : R1 { attribute :>> q.m = 5 [kg]; } attribute x : MassValue = r.q.m;', x: true },
+  { name: 'by a path over a default', beside: 'part def Q1 { attribute m : MassValue default = 50 [kg]; } part def R1 { part q : Q1; }', holds: 'part r : R1 { attribute :>> q.m = 5 [kg]; } attribute x : MassValue = r.q.m;', x: false },
+  { name: 'bound to two values', holds: 'attribute y : MassValue = 5000 [g]; attribute z : MassValue = 50 [kg]; attribute x : MassValue; bind x = y; bind x = z;', x: false },
+  { name: 'stated, and bound to another', holds: 'attribute y : MassValue = 50 [kg]; attribute x : MassValue = 5 [kg]; bind x = y;', x: false },
+  { name: 'units that do not agree', holds: 'attribute y : LengthValue = 5 [m]; attribute x : MassValue = y;', x: false },
+];
+
+/** A family's constraint `k`, and the configurations of the model that break it by the values they give. */
+const POINT = 'variation part eng : Q { variant part va; variant part vb; } assert constraint k { eng.q <= lim }';
+const FAMILIES: { name: string; body: string; family: Truth; broken: string[]; whole?: string[] }[] = [
+  { name: 'a configuration lifts the limit', body: `part def F { attribute lim : Real default = 0.5; ${POINT} } part c : F { part :>> eng = eng::va; attribute :>> lim = 9.0; }`, family: 'F', broken: [], whole: ['c'] },
+  { name: 'a configuration lowers the limit', body: `part def F { attribute lim : Real default = 9.0; ${POINT} } part c : F { part :>> eng = eng::va; attribute :>> lim = 0.5; } part d : F { part :>> eng = eng::vb; }`, family: 'T', broken: ['c'], whole: ['d'] },
+  { name: 'a configuration gives its variant a value', body: `part def F { attribute lim : Real = 2.0; ${POINT} } part c : F { part :>> eng :> eng::va { attribute :>> q = 5.0; } } part c2 :> c;`, family: 'T', broken: ['c', 'c2'] },
+  { name: 'a value a configuration gives beside the variant it names', body: `part def F { attribute lim : Real = 0.5; ${POINT} } part c : F { part :>> eng = eng::va { attribute :>> q = 0.1; } }`, family: 'F', broken: [], whole: ['c'] },
+  { name: 'a configuration gives the limit by a path', body: `part def L { attribute lim : Real; } part def F { part l : L; ${POINT.replace('<= lim', '<= l.lim')} } part c : F { part :>> eng = eng::va; attribute :>> l.lim = 0.5; }`, family: '-', broken: ['c'] },
+  { name: 'by a path over a default', body: `part def L { attribute lim : Real default = 9.0; } part def F { part l : L; ${POINT.replace('<= lim', '<= l.lim')} } part c : F { part :>> eng = eng::va; attribute :>> l.lim = 0.5; }`, family: 'T', broken: [] },
+  { name: 'in another unit', body: 'part def F { attribute lim : MassValue default = 9 [kg]; variation part eng : Q { variant part va { attribute m : MassValue = 5000 [g]; } variant part vb { attribute m : MassValue = 5 [kg]; } } assert constraint k { eng.m <= lim } } part c : F { part :>> eng = eng::va; attribute :>> lim = 900 [g]; }', family: 'T', broken: ['c'] },
+  { name: 'a bare number over one stated in a unit', body: 'part def M { attribute m : MassValue default = 1 [g]; } part def F { variation part eng : M { variant part va { attribute :>> m = 5; } } assert constraint k { eng.m < 1 [kg] } }', family: '-', broken: [] },
+];
+
+/** What a component promises and a system owes, in units that differ: does the one give the other? */
+const DESIGNS: { name: string; system: string; component: string; owes: string; promises: string; truth: Truth }[] = [
+  { name: 'under, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4000 [g]', truth: 'T' },
+  { name: 'over, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 6000 [g]', truth: 'F' },
+  { name: 'a bare bound, in the unit the feature declares', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999', truth: 'T' },
+  // The component's own 4500 [g] would do; what it promises would not, and that is what is asked.
+  { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001', truth: 'F' },
+  { name: 'temperatures', system: 'attribute t : ThermodynamicTemperatureValue = 20 [°C];', component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: 'F' },
+];
+
 /** The surfaces that answer, and otherwise than the text. */
 const wrong = (got: Record<string, Truth>, truth: Truth): string[] => Object.entries(got).filter(([, t]) => t !== '-' && t !== truth).map(([s, t]) => `${s} ${t}`);
 
@@ -121,4 +179,98 @@ describe('one relation, every surface', () => {
     expect(other).toEqual([]);
     if (x !== undefined) expect(got.table).toBeCloseTo(x, 9);
   });
+
+  it.each(WAYS)('the reports on a value given so: $name', async (way) => {
+    const got = await askReports(way);
+    expect(wrong(got, way.truth)).toEqual([]);
+    // Each decides something of what the text does: a report that never answers is no agreement.
+    if (way.name === 'literal' || way.name === 'literal false' || way.name === 'path') expect(got).toEqual(Object.fromEntries(Object.keys(got).map((k) => [k, way.truth])));
+  }, 60_000);
+
+  it.each(NUMBERS)('the number the reports print: $name', async ({ beside, holds, x }) => {
+    const got = await reportedX({ beside, holds });
+    expect(Object.entries(got).filter(([, v]) => v !== undefined && !(typeof v === 'number' && x !== undefined && Math.abs(v - x) <= 1e-9 * Math.abs(x)))).toEqual([]);
+    if (x !== undefined) expect(got.witness).toBeCloseTo(x, 9);
+  });
+
+  it.each(BUDGETS)('a budget over a value given so: $name', async ({ beside = '', holds, x }) => {
+    const got = await askBudget(beside, holds, ['4000', '6000']);
+    expect(got).toEqual(x ? { cap4000: 'T', dem4000: 'T', cap6000: 'F', dem6000: 'F' } : { cap4000: '-', dem4000: '-', cap6000: '-', dem6000: '-' });
+  }, 60_000);
+
+  it('a budget converts exactly, and prints a demand in the unit its number is in', async () => {
+    const PORTS = 'port def PP; part a { port p1 : PP; } part b { port p2 : PP; }';
+    const { report, lines } = await budgetReportOf(`${PORTS} connection l connect a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute capacity = 0.7; attribute unit = "kg"; } }
+      flow f from a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute demand = 700; attribute unit = "g"; } } allocate f to l;`);
+    expect(report.rows[0]).toMatchObject({ verdict: 'proved', sum: 0.7, demands: [{ value: 0.7, unit: 'kg' }] });
+    expect(lines).toMatch(/demand \S+ 0\.7 kg$/m);
+  });
+
+  it.each(FAMILIES)('a family and its configurations: $name', async ({ body, family, broken, whole = [] }) => {
+    const got = await askFamily(body);
+    expect(got.family).toBe(family);
+    expect(Object.keys(got.configurations).filter((c) => got.configurations[c] === 'F')).toEqual(broken);
+    for (const c of whole) expect(got.configurations[c]).toBe('-');
+    if (broken.length > 0) expect(got.exitCode).toBe(1);
+  });
+
+  it.each(DESIGNS)('what a component promises: $name', async ({ system, component, owes, promises, truth }) => {
+    expect(await askDesign(system, component, owes, promises)).toEqual({ refine: truth, 'fault tree': truth, compose: truth });
+  }, 60_000);
+
+  it('the evidence of each instance is the same for a value given nested and by a path', async () => {
+    const body = (one: string, two: string): string => `part def Engine { attribute mass : MassValue; attribute cap : MassValue default = 200 [kg]; } part def Vehicle { part engine : Engine; }
+      part car : Vehicle { ${one} } part van : Vehicle { ${two} }
+      requirement def R { subject v : Vehicle; require constraint { v.engine.mass <= v.engine.cap } } requirement r : R; satisfy r by car; satisfy R by van;`;
+    const path = (v: string): string => `attribute :>> engine.mass = ${v};`;
+    const nested = (v: string): string => `part :>> engine { attribute :>> mass = ${v}; }`;
+    const [a, b] = await Promise.all([path, nested].map((f) => askInstances(body(f('100 [kg]'), f('300000 [g]')), body(f('101 [kg]'), f('300000 [g]')))));
+    expect(a).toEqual(b);
+    expect(a!.claims).toEqual(['P::R inconclusive', 'P::R in P::car proved', 'P::R in P::van refuted']);
+    expect(a!.readings).toEqual(['P::R in P::van', 'P::r in P::car']);
+    expect(a!.carried).toEqual(['-', 'P::r in P::car', 'P::R in P::van']);
+    expect(a!.status).toEqual(['P::R fail', 'P::r pass']);
+    expect(a!.same).toEqual([false, false, false]);
+    expect(a!.after[1]).toBe(true);
+  }, 60_000);
+
+  it.each(WAYS.filter((w) => /^x [<>=]/.test(w.relation)))('a clause may name a feature given its value so: $name', async (way) => {
+    expect(await askClause({ ...way, relation: way.relation.replace(/^x/, 'h.x') })).toEqual({ outcome: 'accepted', at: null, reads: ['P::H::x'] });
+  }, 60_000);
+
+  it('a clause that names nothing of the subject is refused, and a draft prints no value the file does not write', async () => {
+    expect(await askClause({ name: '', holds: 'attribute y : Real = 1.0;', relation: 'h.x > 1.0', truth: '-' })).toMatchObject({ outcome: 'refused', at: 2 });
+    const draft = await draftOf(`${DEFAULT} part def H { part car : Vehicle { attribute :>> engine.mass = 100.0; } } requirement k { subject h : H; }`, 'k');
+    expect(draft.dictionary.find((d) => d.name === 'h.car.engine.mass')?.value).toBeNull();
+    expect(draft.dictionary.find((d) => d.name === 'h.car.dry')?.value).toBe('900.0');
+  });
+
+  it('what a step assigns is no value of the model: no fact of a proof, and no second feature of its name', async () => {
+    // Read as facts, `got == 0` and `got == 1` made every proof of the file void; and s was 9 in the action, 1 beside it.
+    const steps = 'action ac { attribute got : Integer := 0; constraint c1 { got < 0.5 } constraint c2 { s < 5.0 } first start; then assign got := 1; then assign s := 9.0; then assign got := 2; then done; }';
+    const got = await askGoals(`part def H { attribute s : Real := 1.0; ${steps} } requirement k { subject h : H; require constraint { h.s < 5.0 } }`);
+    expect(got).toEqual({ check: ['satisfied', 'satisfied', 'satisfied'], smt: ['proved', 'proved', 'proved'], literal: ['holds-at-values', 'holds-at-values', 'holds-at-values'], consistency: ['consistent'] });
+  });
+
+  it('the command line prints the numbers and verdicts of the reports', () => {
+    const [verify, draft, links, family] = commandLine(
+      `part def Engine { attribute mass : MassValue; } part def Vehicle { part engine : Engine; attribute dry : MassValue = 900 [kg]; }
+       part def V :> Vehicle { attribute :>> engine.mass = 100000 [g]; attribute w : MassValue default = 7 [kg]; attribute y : MassValue = 500 [g]; bind w = y; }
+       requirement r1 { subject v : V; require constraint { v.engine.mass + v.dry <= 1.1 [t] } }
+       requirement r2 { subject v : V; require constraint { v.w > 5 [kg] } }
+       part def Q { attribute q : Real = 1.0; } part def F { attribute lim : Real default = 9.0; ${POINT} } part c : F { part :>> eng = eng::va; attribute :>> lim = 0.5; }
+       port def PP; part a { port p1 : PP; } part b { port p2 : PP; } connection l connect a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute capacity = 0.7; attribute unit = "kg"; } }
+       flow f from a.p1 to b.p2 { @SysproseVerification::LinkBudget { attribute demand = 700; attribute unit = "g"; } } allocate f to l;`,
+      [['verify', '--engine', 'literal'], ['property-draft', '--element', 'P::r1'], ['links', '--budget'], ['variability']],
+    );
+    expect(verify!.text).toMatch(/P::r1 .*\n\s+holds-at-values: /);
+    expect(verify!.text).toMatch(/compared as 1000 vs 1100 in M/);
+    expect(verify!.text).toMatch(/P::r2 .*\n\s+refuted: .*\(0\.5 vs 5 in M/);
+    expect(verify!.code).toBe(1);
+    expect(draft!.text).toMatch(/v\.engine\.mass\s+.*\[g\].*= 100000$/m);
+    expect(links!.text).toMatch(/PROVED\s+P::l\s+capacity 0\.7 kg, sum 0\.7 kg/);
+    expect(links!.text).toMatch(/demand P::f 0\.7 kg$/m);
+    expect(family!.text).toMatch(/P::c.*VIOLATED/);
+    expect(family!.code).toBe(1);
+  }, 120_000);
 });

@@ -58,6 +58,7 @@ Member:
     | TransitionStmt
     | StateBehavior
     | ControlNode
+    | ReturnDecl
     | ReturnStmt
     | LoopStmt
     | IfStmt
@@ -189,9 +190,10 @@ NamedBindingStmt infers Bind:
     (body=Body | ';')?;
 
 SatisfyStmt infers Satisfy:
-    (visibility=Visibility)? (isAsserted?='assert')? (negated?='not')? 'satisfy'
+    (prefixMeta+=PrefixMetadata)* (visibility=Visibility)? (isAsserted?='assert')? (negated?='not')? 'satisfy'
     ( 'requirement' (declName=Name)? (specializations+=Specialization)+
-    | ('requirement')? requirement=QualifiedName )
+      // `satisfy requirement r { … }` declares r (SysML v2 §7.21.4), `satisfy r;` refers to one.
+    | (isDeclared?='requirement')? requirement=QualifiedName )
     ('by' satisfier=QualifiedName)? (body=Body | ';')?;
 
 // Requirement cross-relationship statements (mirroring SatisfyStmt). The
@@ -217,7 +219,8 @@ DeriveStmt infers Derive:
 
 // `allocation a allocate b to c;` (SysML v2 §8.2.2.15 AllocationUsageDeclaration).
 NamedAllocateStmt infers Allocate:
-    (visibility=Visibility)? 'allocation' name=PlainRefName (specializations+=Specialization)* ('allocate' AllocateEnds)? (body=Body | ';');
+    // `allocation f2l [0..1] allocate a to b;`, `allocation :>> f2l allocate x ::> a to y ::> b;`: any usage declaration.
+    (visibility=Visibility)? 'allocation' (name=PlainRefName)? (multiplicity+=Multiplicity | specializations+=Specialization)* ('allocate' AllocateEnds)? (body=Body | ';');
 
 AllocateStmt infers Allocate:
     (visibility=Visibility)? 'allocate' AllocateEnds (body=Body | ';')?;
@@ -253,9 +256,11 @@ RelationshipStmt infers RelationshipStmt:
 // `first A then B;`  or  `then B;`
 FirstThenStmt infers FirstThen:
       // `first start;` alone names the source of the `then`s after it (SysML v2 §7.17.4).
-      (visibility=Visibility)? 'first' source=(QualifiedName | InitialRef)
-        ('then' target=QualifiedName (body=Body | ';')? | 'if' guard=Expression 'then' target=QualifiedName ';' | ';')
-    | 'then' target=QualifiedName ';'?;
+      // The ends of a succession take a multiplicity (BNF ConnectorEnd): `first [0..1] a then [0..1] b;`.
+      (visibility=Visibility)? 'first' (srcMult+=Multiplicity)? source=(QualifiedName | InitialRef)
+        ('then' (tgtMult+=Multiplicity)? target=(QualifiedName | InitialRef) (body=Body | ';')? | 'if' guard=Expression 'then' target=QualifiedName ';' | ';')
+      // `entry; then initial;` opens in a state of that name.
+    | 'then' target=(QualifiedName | InitialRef) ';'?;
 
 // ─────────────────────────── transitions ─────────────────────────────
 
@@ -310,15 +315,20 @@ EffectClause infers EffectClause:
     // `do action powerUp : PowerUp;` (OnOff4/5): the effect action declared with a type (`effectType`). `do send new T()
     // via p` (OnOff4/5) is a send action as the effect: read (`isSend`) so the mapper can refuse it, never dropped.
     'do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
-         | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+         | isSend?='send' (sendPayload=(NewPayload | TextPayload) | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
          | 'action' effectBody=Body
-         | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? )
+           // `do action u : U { in c = 1; } then b;`: named, typed or both, and written out (BNF EffectBehaviorUsage).
+         | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? (effectBody=Body)? )
     // The spec ends an effect action with its own `;` before `then on;` (OnOff4: `do action powerUp : PowerUp; then on;`).
     (';')?;
 
 // The payload of a send action: `new ReadySignal()` (SysML v2 §7.17.7). Never a general Expression right after a word.
 NewPayload infers Expression:
     {infer ConstructorExpr} 'new' type=QualifiedName '(' (args+=Argument (',' args+=Argument)*)? ')';
+
+// `send "Command" via p;`: a text sent as it is.
+TextPayload infers Expression:
+    {infer StringLiteral} value=STRING;
 
 // ─────────────────── state behaviours & control nodes ────────────────
 
@@ -361,10 +371,10 @@ BehaviorStmt infers BehaviorStmt:
         ((delayWord=ID)? delay=DelayExpr)? )
       ('if' guard=Expression)?
       ('do' ( 'assign' assignTarget=QualifiedName ':=' assignValue=Expression
-            | isSend?='send' (sendPayload=NewPayload | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
+            | isSend?='send' (sendPayload=(NewPayload | TextPayload) | sendName=QualifiedName) ('via' sendVia=QualifiedName)? ('to' sendTo=QualifiedName)?
               // `do action { … } then b;` (§7.18.3): the effect written out.
             | 'action' effectBody=Body
-            | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? ))?
+            | (isEffectAction?='action')? effect=QualifiedName (':' effectType=QualifiedName)? (effectBody=Body)? ))?
       (body=Body | ';')?
     // `perform x;` / `perform a.b;` (SysML v2 §7.17.6): no `action` keyword, the name is the performed action's
     // qualified name or feature chain, so it reaches the mapper as `name` plus `chain`.
@@ -379,7 +389,7 @@ BehaviorStmt infers BehaviorStmt:
       ('action' | 'state' | isUseCase?='use' 'case')?
       ('<' shortName=Name '>')?
       (name=Name (('::' | '.') chain+=RefName)*)?
-      (sendPayload=NewPayload)?
+      (sendPayload=(NewPayload | TextPayload))?
       BehaviorStmtRest
       (body=Body | ';')?
     // `action stop terminate;` (OnOff6, SysML v2 §7.17.10): a terminate action usage named `stop`.
@@ -387,7 +397,7 @@ BehaviorStmt infers BehaviorStmt:
     // `then action accept x : E;` / `action send S() to q;` (BNF ActionNodeUsageDeclaration: `'action' UsageDeclaration?`):
     // the word with no name before the statement.
     | 'action' kind='accept' name=Name BehaviorStmtRest (body=Body | ';')?
-    | 'action' kind='send' (name=Name (('::' | '.') chain+=RefName)* | sendPayload=NewPayload) BehaviorStmtRest (body=Body | ';')?
+    | 'action' kind='send' (name=Name (('::' | '.') chain+=RefName)* | sendPayload=(NewPayload | TextPayload)) BehaviorStmtRest (body=Body | ';')?
     // `exhibit state es parallel { … }`: BNF `ExhibitStateUsage` ends in the same
     // `StateUsageBody` as a state usage (SysML v2 §8.2.2.18.2), so `parallel` may
     // stand just before the body. As on `state` (see StateDeclarationTail), the
@@ -417,6 +427,13 @@ fragment BehaviorStmtRest:
     ('to' target=QualifiedName)?
     (valueOp=ValueOp value=Expression)?;
 
+// `return attribute r : Real = e;`, `return part p { … }` (BNF ReturnParameterMember: `'return' UsageElement`): a usage of a kind
+// of its own, read as any other of that kind. Before ReturnStmt, which would take the word alone and leave the rest a member.
+ReturnDecl infers Definition:
+    isReturn?='return' (prefixes+=Prefix)*
+    ( keyword=BaseKeyword DeclarationTail
+    | keyword='state' ( StateDeclarationTail | NamelessStateDeclarationTail ) );
+
 // `return (ref)? name (: T)? (= expr)? { … }`
 ReturnStmt infers ReturnStmt:
     'return' ('ref')? (name=Name)?
@@ -431,7 +448,14 @@ LoopStmt infers LoopStmt:
     | kind='until' cond=Expression
     | kind='for' var=Name (':' varType=QualifiedName)? 'in' coll=Expression
     | kind='loop' )
-    (body=Body | ';')?;
+    (named=BodyAction | body=Body | ';')?;
+
+// The body of a loop or of an `if` written as an action with a declaration of its own, `loop action a { … } until c;` (BNF
+// ActionBodyParameter: `( 'action' UsageDeclaration? )? '{' ActionBodyItem* '}'`).
+BodyAction infers Definition:
+    keyword='action' ('<' shortName=Name '>')? (name=Name)?
+    (specializations+=Specialization | multiplicity+=Multiplicity | modifiers+=FeatureModifier)*
+    body=Body;
 
 // `if c { … } (else { … })?`  (member-level IfActionUsage)
 IfStmt infers IfStmt:
@@ -439,12 +463,12 @@ IfStmt infers IfStmt:
     // `if c then X;` (SysML v2 §7.18.2, a guarded succession): `then` + a mandatory `;` and NO `else`, so a conditional
     // EXPRESSION (`if c then a else b`, a calc body) is never read as this statement.
     'if' cond=Expression ( 'then' thenTarget=QualifiedName ';'
-      | (body=Body | target=QualifiedName ';'?)
-        ('else' (elseBody=Body | elseIf=ElseIf | elseTarget=QualifiedName ';'?))? );
+      | (thenNamed=BodyAction | body=Body | target=QualifiedName ';'?)
+        ('else' (elseNamed=BodyAction | elseBody=Body | elseIf=ElseIf | elseTarget=QualifiedName ';'?))? );
 
 // `else if c { … }` (§7.17.7): the `if` action that is the whole of the `else`.
 ElseIf infers IfStmt:
-    'if' cond=Expression body=Body ('else' (elseBody=Body | elseIf=ElseIf))?;
+    'if' cond=Expression (thenNamed=BodyAction | body=Body) ('else' (elseNamed=BodyAction | elseBody=Body | elseIf=ElseIf))?;
 
 // `else x;` after `if c then a;` in an action (SysML v2 §7.17.5): the way on when none of those guards holds.
 ElseThenStmt infers ElseThen:
@@ -507,6 +531,8 @@ Definition infers Definition:
           // `render rendering r : T;` (SysML v2 §7.26, BNF ViewRenderingUsage): a rendering declared where it is used; `render r;`
           // refers to one.
         | keyword='render' isRendering?='rendering' DeclarationTail
+          // `render Views::asElementTable;`: a rendering named by a path.
+        | keyword='render' name=VariantRefPath DeclSpecs DeclTailRest
         | keyword=BaseKeyword (isDef?='def' | prefixes+=Direction)? DeclarationTail
       )
       // A direction may also FOLLOW the keyword (`port in a : Pt;`). Without
@@ -529,7 +555,8 @@ Definition infers Definition:
       // terminator (spec / value / body / `;`) after the name keeps this from
       // colliding with a trailing expression that merely starts with a name.
     | (visibility=Visibility)?
-      name=Name
+      // `initial = 1;` is a name with a value. A bare `initial;` is a ControlNode, which comes first in Member.
+      name=(Name | InitialRef)
       ( specializations+=Specialization DeclSpecs )?
       DeclMiddle (body=Body | ';')
       // `= 60.0;` in an enumeration definition (§7.8.2): an enumerated value with no name.
@@ -541,12 +568,14 @@ Definition infers Definition:
       (visibility=Visibility)?
       ( isDef?='def' DeclarationTail
       | specializations+=Specialization DeclSpecs DeclTailRest
-      | name=Name ( specializations+=Specialization DeclSpecs )? DeclMiddle (body=Body | ';') );
+        // `#goal <'O1'> 'Market Leader' { … }`: an identification of two names, as on any usage.
+      | ('<' shortName=Name '>')? name=Name ( specializations+=Specialization DeclSpecs )? DeclMiddle (body=Body | ';') );
 
 // Declaration tail after a consumed BaseKeyword. The name may itself be a
 // noun-like reserved word (`action behavior;`, `part step;`), so the broader
 // RefName is used here; this does NOT reintroduce keyword/keyword-less
-// ambiguity because a keyword has already been consumed.
+// ambiguity because a keyword has already been consumed. So is `initial`
+// (`attribute initial;`), a word of this tool's own elsewhere.
 fragment DeclarationTail:
     (isSufficient?='all')?
     // A connector/succession-style end multiplicity may precede the name
@@ -554,11 +583,11 @@ fragment DeclarationTail:
     // pre-name multiplicity: an anonymous `[0..1] :> x` tail is parsed with
     // the multiplicity in DeclSpecs instead, which removes the ambiguity
     // between the two placements (same language, one derivation).
-    ( preMult+=Multiplicity ('<' shortName=Name '>')? name=RefName
+    ( preMult+=Multiplicity ('<' shortName=Name '>')? name=(RefName | InitialRef)
     // `interface fuelTank.fuelingPort to engine.fuelingPort;` (SysML v2 §8.2.2.14 InterfaceUsageDeclaration: the
     // `connect` keyword may be omitted): the first end is a feature chain where a name stands, kept in `nameChain` so
     // the mapper reads it as the source end (an interface) or refuses it (any other keyword).
-    | ('<' shortName=Name '>')? (name=RefName ('.' nameChain+=RefName)*)?
+    | ('<' shortName=Name '>')? (name=(RefName | InitialRef) ('.' nameChain+=RefName)*)?
     )
     DeclSpecs
     DeclTailRest;
@@ -570,8 +599,8 @@ fragment DeclarationTail:
 // pick the ALL(*) conflict resolution already made (see the Definition rule).
 fragment PlainDeclarationTail:
     (isSufficient?='all')?
-    ( preMult+=Multiplicity ('<' shortName=Name '>')? name=PlainRefName
-    | ('<' shortName=Name '>')? (name=PlainRefName)?
+    ( preMult+=Multiplicity ('<' shortName=Name '>')? name=(PlainRefName | InitialRef)
+    | ('<' shortName=Name '>')? (name=(PlainRefName | InitialRef))?
     )
     DeclSpecs
     DeclTailRest;
@@ -645,10 +674,11 @@ fragment DeclMiddle:
           'to' (connTgtMult+=Multiplicity)? (connTgtEnd=Name ('::>' | 'references'))? connectTarget=QualifiedName ))?
     ('to' (sendMult+=Multiplicity)? sendTarget=QualifiedName)?
     (valueOp=ValueOp value=Expression)?
-    ( ctrl='while' ctrlCond=Expression
-    | ctrl='until' ctrlCond=Expression
-    | ctrl='for' ctrlVar=Name (':' ctrlType=QualifiedName)? 'in' ctrlColl=Expression
-    | ctrl='loop' )?;
+    ( ( ctrl='while' ctrlCond=Expression
+      | ctrl='until' ctrlCond=Expression
+      | ctrl='for' ctrlVar=Name (':' ctrlType=QualifiedName)? 'in' ctrlColl=Expression
+      | ctrl='loop' )
+      (ctrlNamed=BodyAction)? )?;
 
 // One further end of the list form `connect (a, b, [m] c ::> d)` (§8.2.2.13 NaryConnectorPart), the third onwards.
 NaryEnd infers NaryEnd:
@@ -832,7 +862,7 @@ PrimaryExpr infers Expression:
     | {infer ExtentExpr} 'all' type=QualifiedName
     | {infer SelfClassifyExpr} op=('@' | 'istype' | 'hastype' | 'as') type=QualifiedName
     | {infer MetadataAccessExpr} '#' ref=QualifiedName
-    | {infer RefExpr} ('$' '::')? ref=QualifiedName
+    | {infer RefExpr} ('$' '::')? ref=LocalName
     // `initial.isStarting` (SysML v2 §7.18.2): the entry action named `initial`, which is a control-node keyword.
     | {infer RefExpr} ref=InitialRef;
 
@@ -845,8 +875,13 @@ InitialRef returns string: 'initial';
 // e.g. `step`, `feature`, `do`, `entry`. These reference names are deliberately
 // NOT accepted as declaration `Name`s, so keyword-led declarations stay
 // unambiguous with keyword-less ones.
+// `$::A::B` is read from the global namespace, whatever nearer namespace is named `A` (KerML BNF QualifiedName:
+// `( '$' '::' )? ( NAME '::' )* NAME`); a step of a feature chain is a qualified name too (`sensor.$::A::Sensor::rate`).
 QualifiedName returns string:
-    RefName (('::' | '.') RefName)*;
+    ('$' '::')? LocalName;
+
+LocalName returns string:
+    RefName ('::' RefName | '.' ('$' '::')? RefName)*;
 
 RefName returns string:
     ID | UNRESTRICTED_NAME | KeywordName;

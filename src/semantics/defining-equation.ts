@@ -189,10 +189,15 @@ function equationsByName(model: Model, ownerId: ElementId): Map<string, Defining
   }
   // No asserted equation defines a name that denotes, where it is written, a feature that writes a
   // `default` (decision 14 amended 2026-10-22, {@link writesStandingDefault}): it is checked against that
-  // default, or against what a binding gives the feature, as against a value written with `=`.
+  // default, or against what a binding gives the feature, as against a value written with `=`. Nor one that denotes a
+  // feature written with `=`, or a redefinition saying nothing of such a one: it has that value. The copy `bind z = e.u;`
+  // puts in e is a redefinition like that, and beside e's `assert constraint { u == 9.0 }` it made D's `u = 5.0` read 9,
+  // and `e.u > 7.0` proved; and `v == e.r` beside `v = 5.0`, taken for v's definition, hid that `bind e.v = v` joins v to 20.
   for (const name of [...left.keys()]) {
     const f = featureNamedBelow(model, ownerId, name);
-    if (f !== undefined && writesStandingDefault(model, f)) left.delete(name);
+    if (f === undefined) continue;
+    const source = valueSourceOf(model, f);
+    if (writesStandingDefault(model, f) || (source !== undefined && source.attrs.defaultValue !== true)) left.delete(name);
   }
   return left;
 }
@@ -407,6 +412,28 @@ const OTHER_CHAIN_CONNECTORS = ['ConnectionUsage', 'Connector', 'InterfaceUsage'
 /** {@link DefiningEquations.oneStatement} for a context that states nothing as one feature. */
 const NO_STATEMENTS: ReadonlyMap<ElementId, ElementRecord> = new Map();
 
+/** A feature of an owner as every route of one name walk reads it ({@link DefiningEquations.denote}). */
+interface WalkedFeature {
+  feat: ElementRecord;
+  name: string;
+  /** `name` as a path spells it. */
+  registered: string;
+  /** `registered`, then the aliases. */
+  names: readonly string[];
+  /** The scope the page leaves unread that a binding joins the feature's value to: nothing below is set. */
+  joined?: ElementId;
+  /** The aliases that answer nothing. */
+  silent?: ReadonlySet<string>;
+  /** The feature the name denotes. */
+  feature?: ElementRecord;
+  directed?: boolean;
+  /** What the walk goes on into, set when a route first goes below the feature, with how it was found. */
+  into?: ElementRecord;
+  subject?: ElementRecord;
+  subsetted?: ElementRecord;
+  call?: boolean;
+}
+
 /**
  * The defining equations one evaluation pass reads, gathered once per context
  * — with the valueless feature of each name an equation there may define — so
@@ -436,9 +463,11 @@ export class DefiningEquations {
   private readonly pinning = new Set<string>();
   private readonly denoted = new Map<ElementId, Map<string, Denotation>>();
   private readonly carrying = new Map<string, ElementRecord>();
-  private readonly carried = new Map<string, ElementRecord>();
+  private readonly carried = new Map<ElementId, Map<ElementId, ElementRecord>>();
   private readonly contradicted = new Map<ElementId, BindingConflict | null>();
   private readonly clashes = new Map<ElementId, Map<string, NameClash>>();
+  /** {@link clash} per context and feature (`null`: none). */
+  private readonly clashOf = new Map<ElementId, Map<ElementRecord, NameClash | null>>();
   /** The clashes of a context that hold a family of features ({@link NameClash}'s `family`), per context. */
   private readonly familyClashes = new Map<ElementId, NameClash[]>();
   /** {@link oneStatement}, per context: each feature read as the one statement that gives the value of the feature it states. */
@@ -456,6 +485,8 @@ export class DefiningEquations {
   private bound?: ReadonlySet<ElementId>;
   /** The elements that own a binding the editor parted from a copy, or a scope the saved file may read otherwise ({@link partedHolder}), once asked. */
   private parted?: ReadonlyMap<ElementId, WithheldCause>;
+  /** {@link partedHolder} per element. */
+  private readonly partedHolders = new Map<ElementId, boolean>();
   /** Per context, the scopes {@link partedHolder} left unread: the path they are reached by, and their owner. */
   private readonly withheldIn = new Map<ElementId, Map<string, ElementId>>();
   /** Per context, the paths of {@link withheldIn} that are a feature's own, left unread because a binding joins its value to a scope the page leaves unread ({@link seedJoinedToUnread}). */
@@ -488,7 +519,9 @@ export class DefiningEquations {
   private readonly aboveBound = new Map<string, BoundAbove | null>();
   /** {@link valuedByBinding} per context and names. */
   private readonly valuedByBindingMemo = new Map<string, boolean>();
-  /** The contexts whose {@link denote} walk met {@link MAX_NAME_WALK_OWNERS} ({@link nameWalkCut}). */
+  /** {@link isWeb}'s answers. */
+  private readonly webs = new Map<ElementId, boolean>();
+  /** The contexts whose {@link denote} walk met {@link MAX_NAME_WALK_OWNERS} or a web ({@link nameWalkCut}). */
   private readonly cutWalks = new Set<ElementId>();
   /** {@link lexicalNames} per context. */
   private readonly lexical = new Map<
@@ -916,14 +949,36 @@ export class DefiningEquations {
     if (!hit) {
       hit = new Map();
       const readers = new Map<string, ElementId>();
-      for (const [name, d] of this.denote(contextId)) {
+      const denoted = this.denote(contextId);
+      // Ten thousand names of a scope share their first links, and denote a few hundred features: each link and each
+      // feature is asked once here.
+      const clashing = new Map<string, boolean>();
+      const clashesAlong = (path: string): boolean => {
+        let answer = clashing.get(path);
+        if (answer === undefined) {
+          const d = denoted.get(path);
+          const dot = path.lastIndexOf('.');
+          answer = (d !== undefined && this.clash(d.reader, d.feature) !== undefined) || (dot > 0 && clashesAlong(path.slice(0, dot)));
+          clashing.set(path, answer);
+        }
+        return answer;
+      };
+      const refs = new Map<ElementId, Map<ElementRecord, ValueRef | null>>();
+      const refOf = (d: Denotation): ValueRef | null => {
+        let byFeature = refs.get(d.reader);
+        if (!byFeature) refs.set(d.reader, (byFeature = new Map()));
+        let ref = byFeature.get(d.feature);
+        if (ref === undefined) byFeature.set(d.feature, (ref = this.valueRef(d) ?? null));
+        return ref;
+      };
+      for (const [name, d] of denoted) {
         if (admission === 'all') {
           hit.set(name, this.carrier(d.reader, d.feature).id);
           continue;
         }
         if (d.inCall || this.clash(d.reader, d.feature)) continue;
-        if (name.includes('.') && this.clashAlong(contextId, name) !== undefined) continue;
-        const ref = this.valueRef(d);
+        if (name.includes('.') && clashesAlong(name)) continue;
+        const ref = refOf(d);
         if (!ref) continue;
         hit.set(name, ref.target.id);
         if (ref.at !== undefined) readers.set(name, ref.at);
@@ -1010,6 +1065,31 @@ export class DefiningEquations {
       : undefined;
   }
 
+  /**
+   * Is what lies below `ownerId` a web, with more routes than {@link MAX_NAME_WALK_OWNERS}? Asked once an owner, by a count that
+   * keeps no names. A walk names the features of the first {@link MAX_WEB_STEPS} owners of a web on each route, and stops
+   * there. Each context above a web used to list ten thousand routes of it for itself, and a method library of three
+   * thousand elements that refer to each other in circles never loaded.
+   */
+  private isWeb(ownerId: ElementId): boolean {
+    const known = this.webs.get(ownerId);
+    if (known !== undefined) return known;
+    let entered = 0;
+    const onPath = new Set<ElementId>();
+    const count = (id: ElementId): boolean => {
+      if (onPath.has(id) || this.model.get(id)?.attrs.isLibrary === true) return false;
+      if (this.webs.get(id) === true) return true;
+      if (++entered > MAX_NAME_WALK_OWNERS) return true;
+      onPath.add(id);
+      const web = this.features(id).some((f) => count(f.id));
+      onPath.delete(id);
+      return web;
+    };
+    const web = count(ownerId);
+    this.webs.set(ownerId, web);
+    return web;
+  }
+
   private walk(contextId: ElementId): Map<string, Denotation> {
     const ids = new Map<string, Denotation>();
     const direct = new Set<string>();
@@ -1043,6 +1123,30 @@ export class DefiningEquations {
     this.withheldIn.set(contextId, held);
     const joinedPaths = new Set<string>();
     this.joinedIn.set(contextId, joinedPaths);
+    // What each feature of an owner is, whatever route leads to the owner: a walk meets one owner on many routes. Kept for
+    // this walk alone, as some of it is asked anew while another index is built.
+    const read = new Map<ElementId, WalkedFeature[]>();
+    const walked = (ownerId: ElementId, feat: ElementRecord, one: ReadonlyMap<ElementId, ElementRecord>): WalkedFeature | undefined => {
+      const name = this.nameOf(feat);
+      if (!name) return undefined;
+      // A name holding an unquoted dot or colon is offered under its QUOTED key (`'a.b'`, `'x:y'`): the path text
+      // `a.b` stays the path `a` then `b`, and an expression reads the dot-named feature by quoting it (PA5).
+      const registered = keySegment(name);
+      const joined = this.seedJoinedToUnread(feat);
+      if (joined !== undefined) return { feat, name, registered, joined, names: [registered, ...this.aliasesOf(feat).map(keySegment)] };
+      const shared = this.sharedAfterOne(ownerId, one);
+      return {
+        feat,
+        name,
+        registered,
+        names: [registered, ...this.aliasesOf(feat)],
+        // An alias two features share stays claimed, and answers neither ({@link sharedAliases}).
+        silent: shared.size > 0 ? shared : undefined,
+        feature: one.get(feat.id) ?? feat,
+        directed: isDirected(feat),
+      };
+    };
+    // `webSteps`: how many owners of a web the route is in already ({@link isWeb}).
     // `inCall`: below a calculation with a parameter, whose features are the
     // values of a CALL — its `in y = 100.0` a default nothing invokes, its
     // `return r = y` the result of one — so a value scope reads none of them.
@@ -1055,6 +1159,7 @@ export class DefiningEquations {
       inCall: boolean,
       instance: string,
       enclosing: readonly InstanceFrame[],
+      webSteps: number,
     ): void => {
       if (onPath.has(ownerId)) return;
       // A library feature's members are walked once, whatever the prefix: its
@@ -1063,7 +1168,8 @@ export class DefiningEquations {
       // of memory. No model reads such a member by a chain below a user feature.
       const guardKey = this.model.get(ownerId)?.attrs.isLibrary === true ? `library ${ownerId}` : `${prefix} ${ownerId}`;
       if (visited.has(guardKey)) return;
-      if (entered >= MAX_NAME_WALK_OWNERS) {
+      const inWeb = prefix !== '' && this.isWeb(ownerId);
+      if (entered >= MAX_NAME_WALK_OWNERS || (inWeb && webSteps >= MAX_WEB_STEPS)) {
         cut = true;
         return;
       }
@@ -1075,18 +1181,23 @@ export class DefiningEquations {
         return;
       }
       onPath.add(ownerId);
-      const one = this.oneStatement(ownerId);
-      for (const feat of this.features(ownerId)) {
-        const name = this.nameOf(feat);
-        if (!name) continue;
-        // A name holding an unquoted dot or colon is offered under its QUOTED key (`'a.b'`, `'x:y'`): the path text
-        // `a.b` stays the path `a` then `b`, and an expression reads the dot-named feature by quoting it (PA5).
-        const registered = keySegment(name);
+      let rows = read.get(ownerId);
+      if (!rows) {
+        const one = this.oneStatement(ownerId);
+        rows = [];
+        for (const feat of this.features(ownerId)) {
+          const row = walked(ownerId, feat, one);
+          if (row) rows.push(row);
+        }
+        read.set(ownerId, rows);
+      }
+      const below: readonly InstanceFrame[] = [...enclosing, { instance, reader: ownerId }];
+      for (const row of rows) {
+        const { feat, name, registered, joined } = row;
         // A value that a binding joins to a scope the page leaves unread is not offered: the saved file may find the other end
         // in a value of its own (a conflict, or this one gives way) or in none (this one stands), and the page cannot say.
-        const joined = this.seedJoinedToUnread(feat);
         if (joined !== undefined) {
-          for (const n of [registered, ...this.aliasesOf(feat).map(keySegment)]) {
+          for (const n of row.names) {
             const full = prefix ? `${prefix}.${n}` : n;
             if (!held.has(full)) held.set(full, joined);
             joinedPaths.add(full);
@@ -1101,14 +1212,12 @@ export class DefiningEquations {
           }
           continue;
         }
-        const denoted: Denotation = { feature: one.get(feat.id) ?? feat, reader: ownerId, inCall, instance, enclosing };
+        const denoted: Denotation = { feature: row.feature!, reader: ownerId, inCall, instance, enclosing };
         // A directed feature is its owner's parameter: never a nested bare name.
-        const own = inBody || isDirected(feat);
-        const shared = this.sharedAfterOne(ownerId, one);
-        for (const n of [registered, ...this.aliasesOf(feat)]) {
+        const own = inBody || row.directed === true;
+        for (const n of row.names) {
           const full = prefix ? `${prefix}.${n}` : n;
-          // An alias two features share stays claimed, and answers neither ({@link sharedAliases}).
-          if (!ids.has(full) && (n === registered || !shared.has(n))) ids.set(full, denoted);
+          if ((n === registered || !row.silent?.has(n)) && !ids.has(full)) ids.set(full, denoted);
           if (prefix === '') direct.add(n);
           else if (!own) {
             const seen = nested.get(n);
@@ -1121,22 +1230,27 @@ export class DefiningEquations {
         // redefines, as one of what that feature is there ({@link subsettedIn}),
         // or a feature a usage that is `[1..1]` subsets, as that usage there
         // ({@link unionOf}).
-        const subject = this.subjectOf(ownerId, feat);
-        const subsetted = subject === undefined ? (this.subsettedIn(ownerId, feat) ?? this.unionOf(ownerId, feat)) : undefined;
-        const into = subject ?? subsetted ?? feat;
+        if (row.into === undefined) {
+          row.subject = this.subjectOf(ownerId, feat);
+          row.subsetted = row.subject === undefined ? (this.subsettedIn(ownerId, feat) ?? this.unionOf(ownerId, feat)) : undefined;
+          row.call = isCall(this.model, feat);
+          row.into = row.subject ?? row.subsetted ?? feat;
+        }
+        const { subject, subsetted, into } = row;
         const bound = subject !== undefined && into !== feat ? this.boundInstance(ownerId, feat, into, { instance, enclosing }) : undefined;
         visit(
           into.id,
           prefix ? `${prefix}.${registered}` : registered,
           own || ownsBody(feat),
-          inCall || isCall(this.model, feat),
+          inCall || row.call === true,
           bound?.instance ?? (subsetted ? this.instanceBelow(instance, subsetted, this.nameOf(subsetted) ?? name, prefix === '') : this.instanceBelow(instance, feat, name, prefix === '')),
-          bound?.enclosing ?? [...enclosing, { instance, reader: ownerId }],
+          bound?.enclosing ?? below,
+          inWeb ? webSteps + 1 : webSteps,
         );
       }
       onPath.delete(ownerId);
     };
-    visit(contextId, '', false, false, this.instanceNameOf(contextId), []);
+    visit(contextId, '', false, false, this.instanceNameOf(contextId), [], 0);
     if (cut) {
       this.cutWalks.add(contextId);
       return ids;
@@ -1211,7 +1325,22 @@ export class DefiningEquations {
     // whose own owners answer such a name: the relation itself offers none (P's
     // `c` read in Q2's p reads no attribute of P as an owner's).
     const context = this.model.get(contextId);
-    if (!context || context.attrs.isLibrary === true || isKindOf(context.eClass, 'ConstraintUsage')) return out;
+    if (!context || context.attrs.isLibrary === true) return out;
+    if (isKindOf(context.eClass, 'ConstraintUsage')) {
+      // But what its bodies name is kept, so that `v` of a requirement in a package that has a v is not the one feature v
+      // below the requirement: with v at 500 and a part's at 3, `require constraint { v > 100 }` was refuted.
+      const own = this.byName(contextId);
+      // Not what a constraint in it declares for itself (`assume constraint { in y = 100.0; y <= 10.0 }`).
+      const around = (n: string, x: ElementRecord): boolean => {
+        const f = resolveFullName(this.model, n, x.id);
+        return f !== undefined && !this.model.ancestors(f.id).some((a) => a.id === contextId);
+      };
+      for (const [n, at] of this.namesWritten(contextId)) {
+        const outer = own.has(n) ? [] : at.filter((x) => around(n, x));
+        if (outer.length > 0) written.set(n, outer);
+      }
+      return out;
+    }
     const own = this.byName(contextId);
     // A name two renamed redefinitions share answers nothing here, and no owner's attribute answers it either.
     const shared = this.sharedAliases(contextId);
@@ -2980,16 +3109,21 @@ export class DefiningEquations {
    * feature (an implicit connector-end copy) is the feature the chain names.
    */
   carrier(contextId: ElementId, f: ElementRecord): ElementRecord {
-    const key = `${contextId} ${f.id}`;
-    const hit = this.carried.get(key);
+    let byFeature = this.carried.get(contextId);
+    const hit = byFeature?.get(f.id);
     if (hit) return hit;
+    const key = `${contextId} ${f.id}`;
     const asked = this.carrying.get(key);
     if (asked) {
       this.guessed = true;
       return asked;
     }
     const answer = this.carrierUncached(contextId, f, key);
-    if (this.asking.size === 0 || !this.guessed) this.carried.set(key, answer);
+    if (this.asking.size === 0 || !this.guessed) {
+      byFeature ??= this.carried.get(contextId);
+      if (!byFeature) this.carried.set(contextId, (byFeature = new Map()));
+      byFeature.set(f.id, answer);
+    }
     return answer;
   }
 
@@ -3028,6 +3162,14 @@ export class DefiningEquations {
    * differ ({@link compareWrittenValues}).
    */
   clash(contextId: ElementId, f: ElementRecord): NameClash | undefined {
+    let byFeature = this.clashOf.get(contextId);
+    if (!byFeature) this.clashOf.set(contextId, (byFeature = new Map()));
+    let hit = byFeature.get(f);
+    if (hit === undefined) byFeature.set(f, (hit = this.clashUncached(contextId, f) ?? null));
+    return hit ?? undefined;
+  }
+
+  private clashUncached(contextId: ElementId, f: ElementRecord): NameClash | undefined {
     const name = this.nameOf(f);
     if (name === undefined) return undefined;
     const clashes = this.clashesIn(contextId);
@@ -3490,8 +3632,8 @@ export class DefiningEquations {
       };
       const users = new Map<string, ElementRecord>();
       const targets = new Map<string, ElementRecord>();
-      for (const x of this.model.children(holder.id)) {
-        if (!isUsage(x.eClass) || x.attrs.implicit === true) continue;
+      for (const x of ownFeatures(this.model, holder.id)) {
+        if (x.attrs.implicit === true) continue;
         users.set(x.id, x);
         const name = this.nameOf(x);
         if (name !== undefined) join(x.id, `n ${name}`);
@@ -3885,7 +4027,10 @@ export class DefiningEquations {
   ): { listed: ElementRecord[]; plain: ReadonlySet<ElementId> } {
     // An answer worked out while the subsetting usages are listed reads none of them ({@link
     // subsettingsBeingListed}): it is kept apart from the one read once they are.
-    const key = `${el.id} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : ''}`;
+    // The walk asks of `el` only whether it is a relation of the model: a question about a scope's names, asked for each of a
+    // hundred usages that subset one feature, is one question.
+    const asker = this.model.has(el.id) ? el.id : '~';
+    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : ''}`;
     const hit = this.changing.get(key);
     if (hit) return hit;
     const answer = this.contextsUncached(el, names);
@@ -4808,7 +4953,13 @@ export class DefiningEquations {
    */
   private partedHolder(id: ElementId): boolean {
     const parted = this.partedOwners();
-    return parted.size > 0 && (parted.has(id) || generalizationsOf(this.model, id).some((g) => parted.has(g.id)));
+    if (parted.size === 0) return false;
+    let hit = this.partedHolders.get(id);
+    if (hit === undefined) {
+      hit = parted.has(id) || generalizationsOf(this.model, id).some((g) => parted.has(g.id));
+      this.partedHolders.set(id, hit);
+    }
+    return hit;
   }
 
   /**
@@ -5771,6 +5922,12 @@ const MAX_BINDING_SEGMENTS = 48;
  * v9 model enter fewer than 600 owners.
  */
 const MAX_NAME_WALK_OWNERS = 10_000;
+
+/**
+ * How many owners of a web ({@link DefiningEquations}' `isWeb`) one route of a name walk enters. Two: `a.load` and
+ * `a.engine.load` are read, and a longer path into the web reads unknown.
+ */
+const MAX_WEB_STEPS = 2;
 
 /**
  * Past this many values read through one another, a name's reading is followed
@@ -12153,9 +12310,17 @@ function enclosingAsserts(model: Model): EnclosingAsserts {
       }
     }
   }
-  standingUnderInstance(model, assertOwners, userBindings, featuresAlong, meets, unreadAsserts);
+  // Kept before the last sweep: it asks whether a binding gives a name a value, and whether a `default` of that name gives
+  // way is a question to this index ({@link assertHeldInSome}), which would be built again without end. What that reads,
+  // `features`, is whole by now; the sweep adds to `unreadAsserts` alone. One it throws out of is not kept.
   const index: EnclosingAsserts = { byOwner, chains, features, undecided, partners: partnerOf, framed, unreadAsserts, paths, everywhere: new Map() };
   ENCLOSING_ASSERTS.set(model, { rev: model.rev, index });
+  try {
+    standingUnderInstance(model, assertOwners, userBindings, featuresAlong, meets, unreadAsserts);
+  } catch (e) {
+    ENCLOSING_ASSERTS.delete(model);
+    throw e;
+  }
   return index;
 }
 
@@ -14337,14 +14502,12 @@ function boundSourceOf(model: Model, symbol: string): BoundSource | undefined {
   // family, where the binding's implicit end copy masks the assert: the value
   // is the equation's, not the binding's, and no per-instance value is read
   // here (today's reading abstains).
+  // Not past a feature that writes a value: D1's `:>> w = 7.0` is w's value there, whatever D0 asserts of a w it leaves
+  // open, and the equation taken for it hid that `bind e.w = z` joins the 7 to another.
   const member = model.get(best.feature);
-  if (
-    member &&
-    [member, ...redefinedClosure(model, member)].some(
-      (g) => definitions.of(g.ownerId ?? best.root, definitions.nameOf(g) ?? '').length > 0,
-    )
-  ) {
-    return undefined;
+  for (const g of member === undefined ? [] : [member, ...redefinedClosure(model, member)]) {
+    if (g.attrs.value !== undefined && g.attrs.value !== null) break;
+    if (definitions.of(g.ownerId ?? best.root, definitions.nameOf(g) ?? '').length > 0) return undefined;
   }
   // A binding read nowhere this tool finds an instance of one of its ends
   // ({@link BindingEnds.unread}) reads no value per instance (A.3).

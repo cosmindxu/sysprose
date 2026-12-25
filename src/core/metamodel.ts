@@ -351,6 +351,9 @@ export const TEXTUAL_KEYWORD: Record<string, string> = {
   MetadataUsage: 'metadata',
   ActionDefinition: 'action def',
   ActionUsage: 'action',
+  // Label lookup only: a loop is written `loop { … }` or `action a loop { … }`, never by these words.
+  WhileLoopActionUsage: 'loop action',
+  ForLoopActionUsage: 'for action',
   StateDefinition: 'state def',
   StateUsage: 'state',
   CalculationDefinition: 'calc def',

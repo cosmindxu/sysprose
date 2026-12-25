@@ -38,6 +38,7 @@
 
 import type { ElementId, ElementRecord } from './metamodel';
 import { isRelationship } from './metamodel';
+import { globalName } from './names';
 import type { Model } from './model';
 
 /** Does this element answer to `name`, by declared name or short name? */
@@ -154,7 +155,9 @@ export function resolveTypeInScopeChain(
  * @returns the matching {@link ElementRecord}, or `undefined` when none matches.
  */
 export function findLibraryType(model: Model, name: string): ElementRecord | undefined {
-  const query = name.trim();
+  // `$::ISQ::MassValue`: this lookup starts at the library's roots, which is where a global name starts (KerML BNF QualifiedName).
+  const global = globalName(name);
+  const query = (global ?? name).trim();
   if (query === '') return undefined;
   // No library merged yet ⇒ nothing to find. Worth its own line because this
   // runs for every unresolved reference during a PARSE, where the answer is
@@ -175,7 +178,7 @@ export function findLibraryType(model: Model, name: string): ElementRecord | und
   //    doc comment). Backed by a per-revision index so this is O(1) instead of
   //    an O(n) scan over the full ~38k-element library on every unresolved
   //    reference.
-  if (query.includes('::')) return undefined;
+  if (global !== undefined || query.includes('::')) return undefined;
   return libraryNameIndex(model).get(query);
 }
 

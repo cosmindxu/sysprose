@@ -44,6 +44,7 @@ import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/c
 import { featureIn } from '../semantics/instance-read';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
+  conjugateDirection,
   declaredDirection,
   directedFeaturesOf,
   declaredDefinitions,
@@ -51,6 +52,7 @@ import {
   endMismatches,
   payloadDefinition,
   definitionEndsFor,
+  hasLibraryEnds,
   portConjugated,
   portMismatches,
   mismatchFeatureText,
@@ -67,6 +69,46 @@ const CONNECTOR_KINDS = new Set(['ConnectionUsage', 'InterfaceUsage', 'Connector
  */
 function chainConjugation(_model: Model, _connector: ElementRecord, _chain: string | undefined, _endId?: ElementId): boolean {
   return false;
+}
+
+/** The thing a port belongs to: its owner, past the ports it is nested in. */
+function holderOf(model: Model, portId: ElementId): ElementRecord | undefined {
+  const seen = new Set<ElementId>([portId]);
+  let cur = model.get(portId)?.ownerId ?? null;
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    const el = model.get(cur);
+    if (el?.eClass !== 'PortUsage') return el;
+    cur = el.ownerId;
+  }
+  return undefined;
+}
+
+/**
+ * Is one of the two ports a port of a thing, and the other a port of a part INSIDE that thing (`part def Sys { port p : In; part
+ * a : A; connect p to a.p; }`)? What comes in at `Sys` is what goes in at `a`, so the two are the same way round, not
+ * conjugates: `p` is seen from inside, as a flow sees a port of its own owner ({@link flowEndCompatibility}). The ends are copies
+ * under the thing each path goes through, an inherited port's too, save where the part has no name of its own (`part :>> a : A;`,
+ * then `connect p to a.p`): that end is A's port, and its path says that it is reached through a part of the connector's owner.
+ * A package holds parts side by side, and has no inside.
+ */
+function delegates(model: Model, connector: ElementRecord, [a, b]: readonly [ElementId, ElementId], paths: readonly [string | undefined, string | undefined]): boolean {
+  const inside = (outer: ElementId, inner: ElementId, path: string | undefined): boolean => {
+    const holder = holderOf(model, outer);
+    if (holder === undefined || holder.eClass === 'Package' || holder.eClass === 'LibraryPackage') return false;
+    const steps = path === undefined ? [] : refSegments(path);
+    if (steps.length > 1 && holder.id === connector.ownerId) {
+      const first = resolveName(model, holder.id, steps[0]!);
+      if (first !== undefined && first.eClass !== 'PortUsage' && first.id !== holder.id) return true;
+    }
+    const seen = new Set<ElementId>();
+    for (let cur = holderOf(model, inner)?.ownerId ?? null; cur !== null && !seen.has(cur); cur = model.get(cur)?.ownerId ?? null) {
+      if (cur === holder.id) return true;
+      seen.add(cur);
+    }
+    return false;
+  };
+  return inside(a, b, paths[1]) || inside(b, a, paths[0]);
 }
 
 function qualifiedLabel(model: Model, el: ElementRecord): string {
@@ -157,11 +199,14 @@ export const connectionCompatibility: ValidationRule = {
         if (sa === undefined || sb === undefined || sa === sb) continue;
       }
 
+      const delegated = !nary && delegates(model, el, ends, chains.length === 2 ? [chains[0], chains[1]] : [undefined, undefined]);
+
       // (a) Direction — only when BOTH are declared (a missing one is
       //     port-direction's finding), neither is inout, and conjugation is the
       //     same on both sides (conjugating one side flips its directions).
       if (
         !nary &&
+        !delegated &&
         a.direction !== undefined &&
         b.direction !== undefined &&
         a.direction !== 'inout' &&
@@ -189,18 +234,25 @@ export const connectionCompatibility: ValidationRule = {
         const typed = definitionEndsFor(model, d.id).map((e) => declaredDefinitions(model, e.id).length > 0);
         return typed.length === allEnds.length && typed.every(Boolean);
       });
-      const mismatches = portMismatches(model, ends[0], ends[1], along[i0], along[i1]);
+      const facing = portMismatches(model, ends[0], ends[1], along[i0], along[i1]);
+      // A port passed on to a part inside is the same way round as the part's; two that are conjugates conform by the letter.
+      const mismatches = delegated && facing !== undefined && facing.length > 0 ? portMismatches(model, ends[0], ends[1], !along[i0], along[i1]) : facing;
       if (mismatches !== undefined) {
         // n-ary: out/out and in/in are the legal fan-in and fan-out shapes
         const shown = nary ? mismatches.filter((m) => m.reason !== 'direction') : mismatches;
         if (shown.length > 0) {
-          const first = shown[0];
+          const found = shown[0];
+          // The first end was read turned round: its direction is said as the text has it.
+          const turned = mismatches !== facing && found.port === ends[0] && found.feature.direction !== undefined;
+          const first = turned ? { ...found, feature: { ...found.feature, direction: conjugateDirection(found.feature.direction!) } } : found;
           const f = `\`${mismatchFeatureText(first, typeSuffix(model, first.feature.el.id))}\``;
           const where = qualifiedLabel(model, model.get(first.port) ?? first.feature.el);
           const otherPort = first.port === ends[0] ? b.el : a.el;
           const why =
             first.reason === 'direction' && first.other
-              ? `${f} of ${where} meets \`${first.other.direction} ${first.other.name}\` on ${qualifiedLabel(model, otherPort)}, which is not its conjugate (in↔out, inout↔inout)`
+              ? delegated
+                ? `\`${first.feature.name}\` of ${where} and \`${first.other.name}\` on ${qualifiedLabel(model, otherPort)} go opposite ways, and a port passed on to a part inside keeps the direction of every feature or of none`
+                : `${f} of ${where} meets \`${first.other.direction} ${first.other.name}\` on ${qualifiedLabel(model, otherPort)}, which is not its conjugate (in↔out, inout↔inout)`
               : first.reason === 'undirected'
                 ? `${f} of ${where} has no same-named feature of a conforming definition on ${qualifiedLabel(model, otherPort)}`
                 : first.reason === 'nested'
@@ -807,7 +859,7 @@ export const connectionDefinitionEnds: ValidationRule = {
       if (el.eClass !== 'ConnectionDefinition' && el.eClass !== 'InterfaceDefinition') continue;
       if (el.attrs.isAbstract === true) continue;
       const ends = definitionEndsFor(model, el.id).length;
-      if (ends >= 2) continue;
+      if (ends >= 2 || hasLibraryEnds(model, el.id)) continue;
       out.push({
         id: `connection-definition-ends#${out.length}`,
         ruleId: 'connection-definition-ends',

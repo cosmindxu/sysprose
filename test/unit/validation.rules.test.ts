@@ -2750,3 +2750,81 @@ describe('BD individual and time-slice/snapshot conformance', () => {
     expect(messages).toContain('validAttribute is not an occurrence usage');
   });
 });
+
+describe('findings that were false on models written elsewhere, each beside the case the rule is for', () => {
+  const say = async (body: string, rule: string, severity = 'warning') => {
+    const r = await loadModelText(`package P { ${body} }`);
+    return r.report.diagnostics.filter((d) => d.code === `validation/${rule}` && d.severity === severity).map((d) => d.message);
+  };
+
+  it('requirement-subject: a subrequirement has the subject of the requirement it is in (§7.21.2)', async () => {
+    const A = 'part def V; requirement def A;';
+    const of = async (body: string) => (await say(`${A} ${body}`, 'requirement-subject')).map((m) => /"P::(.*)"/.exec(m)![1]).filter((n) => n !== 'A');
+    expect(await of('requirement def B { subject v : V; requirement n : A; requirement k { requirement kk; } } requirement b : B { requirement extra; }')).toEqual([]);
+    expect(await of('part v : V; requirement g { requirement n; } satisfy g by v;')).toEqual([]);
+    expect(await of('requirement def B { subject v : V; ref requirement r : A; } requirement g { requirement n; }')).toEqual(['B::r', 'g', 'g::n']);
+  });
+
+  it('requirement-subject: `satisfy r;` in a part says the part satisfies it (§7.21.4); in a package it says nothing', async () => {
+    expect(await say('requirement r; part p { satisfy r; }', 'requirement-subject')).toEqual([]);
+    expect(await say('requirement r; satisfy r;', 'requirement-subject')).toHaveLength(1);
+  });
+
+  it('subset-type-conformance: everything is an Anything, and a requirement is a performance', async () => {
+    const D = 'requirement def G; attribute def At; part def C;';
+    expect(await say(`${D} abstract connection def L { ref part c : C :> participant; ref requirement g : G :> participant; }`, 'subset-type-conformance')).toEqual([]);
+    expect(await say(`${D} part x { ref requirement g : G :> Performances::performances; ref requirement h : G :> Occurrences::occurrences; }`, 'subset-type-conformance')).toEqual([]);
+    expect(await say(`${D} part x { attribute a : At :> Occurrences::occurrences; ref part c : C :> Performances::performances; }`, 'subset-type-conformance')).toHaveLength(2);
+  });
+
+  it('subset-type-conformance, redefinition-conformance: a semantic keyword makes a definition a kind of its base type (KerML §7.4.13)', async () => {
+    const D = `private import Metaobjects::SemanticMetadata; part def Role; part roles : Role [*]; part def Special :> Role;
+      metadata def <role> RoleM :> SemanticMetadata { :>> baseType = roles meta SysML::Type; } metadata def <tag> Tag;
+      #role part def Boss; part def Chief :> Boss; #tag part def Tagged; part def Plain;`;
+    expect(await say(`${D} part def Q { part people : Role [*]; part a : Boss :> people; part b : Chief :> people; #role part c : Plain :> people; }`, 'subset-type-conformance')).toEqual([]);
+    expect(await say(`${D} part def Q { part people : Role [*]; part sp : Special; part a : Tagged :> people; part b : Plain :> people; part c : Boss :> sp; }`, 'subset-type-conformance')).toHaveLength(3);
+    expect(await say(`${D} part def Q { part lead : Role; } part def Q1 :> Q { part :>> lead : Boss; }`, 'redefinition-conformance')).toEqual([]);
+    expect(await say(`${D} part def Q { part lead : Role; } part def Q1 :> Q { part :>> lead : Plain; }`, 'redefinition-conformance')).toHaveLength(1);
+  });
+
+  it('redefinition-conformance tells two definitions of one name apart', async () => {
+    const [m] = await say('package A { part def T; part def H { part t : T; } } package B { part def T; part def H2 :> A::H { part :>> t : T; } }', 'redefinition-conformance');
+    expect(m).toContain('"P::B::T"');
+    expect(m).toContain('"P::A::T"');
+  });
+
+  it('unknown-unit: a unit with a quoted name the model or the library declares is named, with no conversion held', async () => {
+    const D = "private import SI::*; attribute def RU :> MeasurementReferences::DimensionOneUnit; attribute <'%'> 'per cent' : RU; attribute <'$'> dollar : RU;";
+    const ok = "attribute a = 5 ['%']; attribute b = 5 ['$']; attribute c = 5 ['per cent']; attribute d = 5 ['%' / h]; attribute e = 5 ['pound-force per square inch (psi)']; attribute f = 5 [P::'$'];";
+    expect(await say(`${D} ${ok}`, 'unknown-unit')).toEqual([]);
+    expect(await say(`${D} ${ok}`, 'unknown-unit', 'info')).toHaveLength(6);
+    expect(await say(`${D} attribute a = 5 ['€']; attribute b = 5 ['%' * nope]; attribute c = 5 ['x y' / h]; attribute d = 5 [P::'€'];`, 'unknown-unit')).toHaveLength(4);
+  });
+
+  it('enumeration-members: an annotation beside the values is no value', async () => {
+    const D = 'metadata def Src { attribute c; } part def A;';
+    expect(await say(`${D} enum def K { doc /* k */ @Src { c = 1; } a; b; }`, 'enumeration-members')).toEqual([]);
+    expect(await say(`${D} enum def K { @Src { c = 1; } a; part p : A; }`, 'enumeration-members')).toHaveLength(1);
+  });
+
+  it('value-name-unresolved: what a type imports publicly is a name of what it types', async () => {
+    const D = 'package D { enum def Col { enum red; enum blue; } }';
+    expect(await say(`${D} part def Deer { public import D::Col; attribute nose : Col; } part d : Deer { attribute :>> nose = Col::red; }`, 'value-name-unresolved')).toEqual([]);
+    expect(await say(`${D} part def Deer { private import D::Col; attribute nose : Col; } part d : Deer { attribute :>> nose = Col::red; }`, 'value-name-unresolved')).toHaveLength(1);
+  });
+
+  it('unresolved-type-ref: a name a semantic keyword gives is the feature that redefines it here', async () => {
+    const D = `private import Metaobjects::SemanticMetadata; concern def C; occurrence def Base { concern needs : C; } occurrence bases : Base [*];
+      metadata def <proj> PM :> SemanticMetadata { :>> baseType = bases meta SysML::Type; }`;
+    const X = (f: string) => `${D} #proj occurrence def <X> 'My X' { concern :>> needs { concern low : C; } requirement r { subject; frame ${f}; } }`;
+    for (const f of ['needs.low', 'X::needs.low']) expect(await say(X(f), 'unresolved-type-ref', 'error'), f).toEqual([]);
+    expect(await say(X('needs.nope'), 'unresolved-type-ref', 'error')).toHaveLength(1);
+    expect(await say(`${X('needs.low')} occurrence y { occurrence x : X; requirement r { subject; frame x.needs.low; } }`, 'unresolved-type-ref', 'error')).toEqual([]);
+  });
+
+  it('connector-end-not-feature: an allocation, a flow or a succession is a usage; a dependency is not', async () => {
+    const D = 'part x; part y; allocation al allocate x to y; dependency dd from x to y;';
+    expect(await say(`${D} connection c connect al to x;`, 'connector-end-not-feature', 'error')).toEqual([]);
+    expect(await say(`${D} connection c connect dd to x;`, 'connector-end-not-feature', 'error')).toHaveLength(1);
+  });
+});

@@ -2757,7 +2757,8 @@ export function executionReport(model: Model): ExecutionReport {
 
     // Action flow: directly owns ≥1 succession edge.
     // In an action, a guarded succession (`if c then a;`, §7.17.5) is a transition usage, and no state machine.
-    const isAction = el.eClass === 'ActionUsage' || el.eClass === 'ActionDefinition';
+    const isLoop = el.eClass === 'WhileLoopActionUsage' || el.eClass === 'ForLoopActionUsage';
+    const isAction = el.eClass === 'ActionUsage' || el.eClass === 'ActionDefinition' || (isLoop && el.declaredName !== undefined);
     const isStep = (c: ElementRecord): boolean => SUCCESSION_KINDS.has(c.eClass) || (isAction && (c.eClass === 'TransitionUsage' || c.attrs.successionFlow === true));
     // An action whose steps have no order between them runs too: its loops, branches and assignments change values.
     const acts = isAction && children.some((c) => /^(Assignment|If|WhileLoop|ForLoop|Send|Accept|Terminate)ActionUsage$/.test(c.eClass));

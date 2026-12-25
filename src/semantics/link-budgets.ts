@@ -23,15 +23,16 @@ import {
   LINK_KINDS,
 } from '../validation/rules-allocation';
 import { carriersOn } from './keywords';
-import { convert, dimEqual, resolveUnit, DIMENSIONLESS, type Unit } from './units';
+import { dimEqual, resolveUnit, DIMENSIONLESS, type Unit } from './units';
 import {
   DEFAULT_TIMEOUT_MS,
   loadZ3,
+  rationalToNumber,
   type CheckStatus,
   type WitnessValue,
 } from './smt/z3-bridge';
 import { readRelation, type ContractVariable, type VarSort } from './contracts';
-import { boundTo, dimensionOfSide, type DerivationMemo } from './units-eval';
+import { boundTo, declaredFacetsOf, dimensionOfSide, type DerivationMemo } from './units-eval';
 import { isAsserted, relationNamesOf } from './defining-equation';
 import { relationScope } from './relations';
 import { propagateValues } from './connectors';
@@ -48,7 +49,18 @@ import {
 import { familyConfigurations, variantGuard } from './variability';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
-import { rereadRelation, type ReadVariable } from './exact';
+import {
+  addRationals,
+  compareRationals,
+  divideRationals,
+  rereadRelation,
+  siRational,
+  subtractRationals,
+  writtenRational,
+  type Rational,
+  type ReadVariable,
+} from './exact';
+import { renderRational } from './smt/encode';
 
 export const LINK_BUDGET_QUALIFIED_CARRIER = 'SysproseVerification::LinkBudget';
 export const LINK_BUDGET_SHORT_CARRIER = 'LinkBudget';
@@ -70,7 +82,7 @@ export interface LinkBudgetDemand {
   exchange: string;
   /** Magnitude converted into the link's unit. `null` on a symbolic demand with no model value. */
   value: number | null;
-  /** The unit as written on the demand (or inherited from the link). */
+  /** The unit `value` is in, the link's; the one written on the demand (or inherited from the link) where `value` is `null`. */
   unit: string;
   /** The expression the cell writes, on a symbolic demand (absent on a literal one). */
   expression?: string;
@@ -163,12 +175,18 @@ interface SymbolicBudget {
 
 type Base = { link: string; capacity: null; sum: null; unit: null; demands: never[]; witness: never[] };
 
+/** A magnitude in the link's unit: the exact one the solver is given, and the double that is printed. */
+interface ExactAmount {
+  value: number;
+  exact: Rational;
+}
+
 interface Prepared {
   row: LinkBudgetRow;
   /** One configuration's judgement of a variant-dependent link: collapsed into the link's single row after judging. */
   config?: { group: string; label: string[]; context?: string };
-  capacity?: number;
-  demands?: number[];
+  capacity?: ExactAmount;
+  demands?: ExactAmount[];
   symbolic?: SymbolicBudget;
   /** A symbolic row read under a variant overlay: decided on the fixed values alone, never by the solver's axiom set. */
   ground?: boolean;
@@ -421,11 +439,37 @@ function realLiteral(value: number): string {
   return `${negative ? '-' : ''}${digits.slice(0, shift)}.${digits.slice(shift)}`;
 }
 
-export function linkBudgetScript(capacity: number, demands: readonly number[]): string {
+/**
+ * `value` of `from` in `to`, exactly: 700 [g] is 0.7 [kg], where the double's product is 0.7000000000000001 and a demand of
+ * it exceeds a capacity of 0.7. `undefined` for a number or a unit with no exact reading.
+ */
+function convertExactly(value: number, from: string, to: string): ExactAmount | undefined {
+  const [written, one, zero] = [value, 1, 0].map((n) => writtenRational(n));
+  const si = written && siRational(written, from);
+  const origin = zero && siRational(zero, to);
+  const unit = one && origin && siRational(one, to);
+  const step = unit && subtractRationals(unit, origin);
+  const above = si && origin && subtractRationals(si, origin);
+  const exact = above && step && divideRationals(above, step);
+  return exact && amountOf(exact);
+}
+
+function amountOf(exact: Rational): ExactAmount | undefined {
+  const value = rationalToNumber(renderRational(exact));
+  return typeof value === 'number' && Number.isFinite(value) ? { value, exact } : undefined;
+}
+
+function amountTerm(a: number | ExactAmount): string {
+  if (typeof a === 'number') return realLiteral(a);
+  const shown = writtenRational(a.value);
+  return shown !== undefined && compareRationals(shown, a.exact) === 0 ? realLiteral(a.value) : renderRational(a.exact);
+}
+
+export function linkBudgetScript(capacity: number | ExactAmount, demands: readonly (number | ExactAmount)[]): string {
   const lines = ['(set-logic QF_LRA)', '(declare-const cap Real)'];
   demands.forEach((_, i) => lines.push(`(declare-const dem${i} Real)`));
-  lines.push(`(assert (= cap ${realLiteral(capacity)}))`);
-  demands.forEach((d, i) => lines.push(`(assert (= dem${i} ${realLiteral(d)}))`));
+  lines.push(`(assert (= cap ${amountTerm(capacity)}))`);
+  demands.forEach((d, i) => lines.push(`(assert (= dem${i} ${amountTerm(d)}))`));
   lines.push(`(assert (> (+ ${demands.map((_, i) => `dem${i}`).join(' ')}) cap))`);
   lines.push('(check-sat)', '(exit)');
   return lines.join('\n');
@@ -467,6 +511,11 @@ function classifyCell(model: Model, holder: ElementRecord, cell: Cell | undefine
   const held = valueHolder(hits[0]!).attrs.value;
   if (held === undefined || held === null) return 'symbolic';
   if (statedBeside(model, hits[0]!)) return 'symbolic';
+  // A bare number on a feature of a quantity kind is in coherent SI (`x : MassValue = 5` is 5 kg), not in the budget's unit.
+  if (numericLiteral(held) !== undefined && !cellText(valueHolder(hits[0]!).attrs.unit)?.trim()) {
+    const { unit, kindDimension } = declaredFacetsOf(model, valueHolder(hits[0]!).id);
+    if (unit === undefined && kindDimension !== undefined && !dimEqual(kindDimension, DIMENSIONLESS)) return 'symbolic';
+  }
   if (typeof held === 'number') return Number.isFinite(held) ? 'literal' : 'symbolic';
   if (typeof held === 'boolean') return 'literal-refusal';
   // A quoted literal is a value that is not a number; a derivation (`d * 2.0`) is a relation
@@ -872,8 +921,8 @@ function emitRow(
       });
       return;
     }
-    const capacityValue = convert(capacityRead.quantity!.value, capacityUnit, unit);
-    if (!Number.isFinite(capacityValue)) {
+    const capacity = convertExactly(capacityRead.quantity!.value, capacityUnitName, unitName);
+    if (capacity === undefined) {
       out.push({ row: undecided(base, CODE_UNSUPPORTED, 'capacity does not convert to a finite number') });
       return;
     }
@@ -881,7 +930,7 @@ function emitRow(
     if (flows.length === 0) {
       out.push({
         row: undecided(
-          { ...base, capacity: capacityValue, unit: unitName },
+          { ...base, capacity: capacity.value, unit: unitName },
           CODE_UNSUPPORTED,
           'no-demand: no carried exchange — zero demand is never assumed',
         ),
@@ -890,7 +939,7 @@ function emitRow(
     }
 
     const demands: LinkBudgetDemand[] = [];
-    const values: number[] = [];
+    const values: ExactAmount[] = [];
     let failure: string | undefined;
     for (const flow of flows) {
       const flowName = q(model, flow.id);
@@ -929,20 +978,23 @@ function emitRow(
         failure = `${flowName}: incompatible dimensions (${demandUnitName} vs ${unitName})`;
         break;
       }
-      const value = convert(demandRead.quantity!.value, demandUnit, unit);
-      if (!Number.isFinite(value)) {
+      const amount = convertExactly(demandRead.quantity!.value, demandUnitName, unitName);
+      if (amount === undefined) {
         failure = `${flowName}: demand does not convert to a finite number`;
         break;
       }
-      demands.push({ exchange: flowName, value, unit: demandUnitName });
-      values.push(value);
+      demands.push({ exchange: flowName, value: amount.value, unit: unitName });
+      values.push(amount);
     }
-    if (failure !== undefined) {
+    const total = values.map((v) => v.exact).reduce<Rational | undefined>((a, b) => a && addRationals(a, b), writtenRational(0));
+    const sum = total && amountOf(total);
+    if (sum === undefined) failure ??= 'the demands have no finite sum';
+    if (failure !== undefined || sum === undefined) {
       out.push({
         row: undecided(
-          { ...base, capacity: capacityValue, unit: unitName, demands },
+          { ...base, capacity: capacity.value, unit: unitName, demands },
           CODE_UNSUPPORTED,
-          failure,
+          failure!,
         ),
       });
       return;
@@ -950,8 +1002,8 @@ function emitRow(
     out.push({
       row: {
         ...base,
-        capacity: capacityValue,
-        sum: values.reduce((n, v) => n + v, 0),
+        capacity: capacity.value,
+        sum: sum.value,
         unit: unitName,
         demands,
         verdict: 'undecided',
@@ -959,7 +1011,7 @@ function emitRow(
         detail: 'not judged',
         checks: { script: '', status: 'not-run', reason: 'not judged', timedOut: false, timeoutMs: 0, elapsedMs: 0 },
       },
-      capacity: capacityValue,
+      capacity,
       demands: values,
     });
   }
