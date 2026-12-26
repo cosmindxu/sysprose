@@ -15,6 +15,7 @@ import { contradictedDefinitions, readsContradictedDefinition } from '@semantics
 import { effectiveQualifiedName } from '@semantics/inheritance';
 import { checkConstraintsNumeric, evaluateMoEs } from '@semantics/solver';
 import { resolveUnit } from '@semantics/units';
+import { pathValuesNested } from '@semantics/path-values';
 import { loadModelText } from '@text/load';
 
 export type Letter = 'T' | 'F' | '?' | 'X' | 'V' | 'U' | 't' | '-';
@@ -120,7 +121,7 @@ async function copiedRows(text: string, pkg: string): Promise<void> {
   const { model: m } = await loadModelText(copy, { fileName: `${pkg}-copy.sysml` });
   if (!m) throw new Error(`${pkg}'s copy produced no model`);
   const qn = (id: string) => m.qualifiedName(id as ElementId) || id;
-  const checks = checkConstraints(m);
+  const checks = checkConstraints(pathValuesNested(m));
   const byName = new Map(checks.map((c) => [qn(c.id), c]));
   const where = (i: SpecialisationInstance) => `${i.generic ? 'own ' : ''}${(i as { instance?: string }).instance ?? qn(i.contextId)}`;
   const sig = (i: SpecialisationInstance) =>
@@ -169,7 +170,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
   };
   // I10: each per-instance row the check files, by its id, with the check it belongs to.
   const filedBy = new Map<string, { check: ConstraintCheck; inst: SpecialisationInstance }>();
-  const checks = checkConstraints(m);
+  const checks = checkConstraints(pathValuesNested(m));
   // I11: every row as each instance's own reading gives it, none taken from another read alike.
   const rowsOf = (list: ConstraintCheck[]) =>
     list.flatMap((c) => [
@@ -181,7 +182,7 @@ export async function fourSurfaces(text: string, pkg: string): Promise<Map<strin
       ),
     ]);
   const shared = rowsOf(checks);
-  const full = rowsOf(withEveryInstanceJudged(() => checkConstraints(m)));
+  const full = rowsOf(withEveryInstanceJudged(() => checkConstraints(pathValuesNested(m))));
   const differ = shared.flatMap((row, k) => (row === full[k] ? [] : [`shared ${row} ≠ own ${full[k] ?? 'no row'}`]));
   if (differ.length > 0 || shared.length !== full.length) unshared.set(pkg, differ.length > 0 ? differ : ['a different number of rows']);
   // I12: the same model with each relation's body copied beside it under another name.

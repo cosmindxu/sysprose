@@ -16,6 +16,7 @@
  */
 
 import { pathValuesNested } from './path-values';
+import { withWritten } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   ALLOCATION_KINDS,
@@ -86,6 +87,8 @@ export interface LinkBudgetDemand {
   unit: string;
   /** The expression the cell writes, on a symbolic demand (absent on a literal one). */
   expression?: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
 }
 
 export interface LinkBudgetCheck {
@@ -1519,8 +1522,12 @@ function verdictOf(rows: readonly LinkBudgetRow[], allowInconclusive: boolean): 
 }
 
 export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await budgetsRead(reading, opts));
+}
+
+async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
-  model = pathValuesNested(model);
   const prepared = prepare(model, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const rows = prepared.map((p) => ({ ...p.row }));
@@ -1623,7 +1630,7 @@ export function linkBudgetLines(r: LinkBudgetReport, name: string): string[] {
         : `capacity ${realLiteral(row.capacity)} ${row.unit ?? '?'}, sum ${row.sum === null ? '?' : realLiteral(row.sum)} ${row.unit ?? '?'}`;
     out.push(`  ${row.verdict.toUpperCase().padEnd(9)} ${row.link}  ${money}  ${row.detail}`);
     for (const d of row.demands) {
-      const magnitude = d.value === null ? (d.expression ?? '?') : realLiteral(d.value);
+      const magnitude = d.value === null ? (d.written ?? d.expression ?? '?') : realLiteral(d.value);
       out.push(`      demand ${d.exchange} ${magnitude} ${d.unit}`);
     }
     if (row.goal !== undefined) out.push(`      goal ${row.goal}`);

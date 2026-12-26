@@ -277,6 +277,8 @@ export interface RefusedAxiom {
   id: ElementId;
   qualifiedName: string;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   reason: RefusalReason;
   detail: string;
 }

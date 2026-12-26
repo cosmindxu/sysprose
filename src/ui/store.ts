@@ -213,6 +213,7 @@ import {
   type StatementKind,
   type SimSample,
 } from '@semantics/index';
+import { said } from '@semantics/written-text';
 import { parseModelDescription, importFmiBlock } from '@interop/index';
 import { GENERATOR_ID, LEGACY_STORAGE_DB } from '../branding';
 import {
@@ -1290,8 +1291,8 @@ function solveViolations(model: Model, violations: AnalysisViolation[]): Diagnos
         severity: 'warning',
         message:
           v.amount === 0
-            ? `violated ${v.kind}: ${v.expression} (at the boundary)`
-            : `violated ${v.kind}: ${v.expression} (by ${v.amount.toPrecision(4)}${
+            ? `violated ${v.kind}: ${said(v)} (at the boundary)`
+            : `violated ${v.kind}: ${said(v)} (by ${v.amount.toPrecision(4)}${
                 v.unit ? ` [${v.unit}]` : ''
               })`,
         elementId: v.element.id,
@@ -1306,7 +1307,7 @@ function solveViolations(model: Model, violations: AnalysisViolation[]): Diagnos
           id: `solve#viol#${out.length}`,
           ruleId: 'solve',
           severity: 'warning',
-          message: `violated ${v.kind}: ${v.expression} in ${solveContextLabel(model, v.context!)}`,
+          message: `violated ${v.kind}: ${said(v)} in ${solveContextLabel(model, v.context!)}`,
           elementId: v.anchorId ?? v.context!.baseId,
         });
       }
@@ -1316,7 +1317,7 @@ function solveViolations(model: Model, violations: AnalysisViolation[]): Diagnos
         id: `solve#viol#${out.length}`,
         ruleId: 'solve',
         severity: 'warning',
-        message: `violated ${group[0]!.kind}: ${group[0]!.expression} in ${foldTail(labels, 5, 'contexts')}`,
+        message: `violated ${group[0]!.kind}: ${said(group[0]!)} in ${foldTail(labels, 5, 'contexts')}`,
         elementId: group[0]!.context!.baseId,
       });
     }
@@ -1339,7 +1340,7 @@ function solveUnknowns(model: Model, unknowns: AnalysisUnknown[]): Diagnostic[] 
         id: `solve#unknown#${out.length}`,
         ruleId: 'solve',
         severity: 'info',
-        message: `unjudged ${u.kind}: ${u.expression}${u.reason ? ` — ${u.reason}` : ''}`,
+        message: `unjudged ${u.kind}: ${said(u)}${u.reason ? ` — ${u.reason}` : ''}`,
         elementId: u.element.id,
       });
     }
@@ -1352,7 +1353,7 @@ function solveUnknowns(model: Model, unknowns: AnalysisUnknown[]): Diagnostic[] 
           id: `solve#unknown#${out.length}`,
           ruleId: 'solve',
           severity: 'info',
-          message: `unjudged ${u.kind}: ${u.expression} in ${solveContextLabel(model, u.context!)}${u.reason ? ` — ${u.reason}` : ''}`,
+          message: `unjudged ${u.kind}: ${said(u)} in ${solveContextLabel(model, u.context!)}${u.reason ? ` — ${u.reason}` : ''}`,
           elementId: u.anchorId ?? u.context!.baseId,
         });
       }
@@ -1362,7 +1363,7 @@ function solveUnknowns(model: Model, unknowns: AnalysisUnknown[]): Diagnostic[] 
         id: `solve#unknown#${out.length}`,
         ruleId: 'solve',
         severity: 'info',
-        message: `unjudged ${group[0]!.kind}: ${group[0]!.expression} in ${foldTail(labels, 5, 'contexts')}${reason}`,
+        message: `unjudged ${group[0]!.kind}: ${said(group[0]!)} in ${foldTail(labels, 5, 'contexts')}${reason}`,
         elementId: group[0]!.context!.baseId,
       });
     }
@@ -3693,8 +3694,8 @@ export const useAppStore = create<AppState>((set, get) => {
                   // defines and the value it fixes; the bare expression would hide
                   // the one number the user is looking for.
                   c.message.startsWith('Constraint satisfied: defines')
-                  ? `${c.message} (${c.expression})`
-                  : `Constraint satisfied: ${c.expression}`
+                  ? `${c.message} (${said(c)})`
+                  : `Constraint satisfied: ${said(c)}`
                 : (open?.message ?? c.message),
             elementId: c.id,
           } satisfies Diagnostic,

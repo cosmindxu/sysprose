@@ -145,6 +145,8 @@ export interface JudgedObligation {
   clause: { id: ElementId; qualifiedName: string };
   /** The relation as written. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** The engine's own word: `proved`, `holds-at-values`, `refuted`, … */
   claim: string;
   /** Did it count as discharged UNDER THE ENGINE THAT WAS ASKED FOR? */

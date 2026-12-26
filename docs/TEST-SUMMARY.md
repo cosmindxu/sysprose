@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 211
-- **Tests:** 7821 total — 7821 passed, 0 failed, 0 skipped
+- **Files:** 215
+- **Tests:** 8068 total — 8068 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -20,6 +20,8 @@
 | test/conformance/roundtrip.test.ts | 25 | 0 | 0 |
 | test/integration/analysis.integration.test.ts | 5 | 0 | 0 |
 | test/integration/api-library-counts.test.ts | 7 | 0 | 0 |
+| test/integration/calc-calls-reports.integration.test.ts | 28 | 0 | 0 |
+| test/integration/calc-calls.integration.test.ts | 84 | 0 | 0 |
 | test/integration/complete-semantics.integration.test.ts | 9 | 0 | 0 |
 | test/integration/constraint-class.census.test.ts | 6 | 0 | 0 |
 | test/integration/execution.integration.test.ts | 6 | 0 | 0 |
@@ -116,6 +118,8 @@
 | test/unit/requirements-words.test.ts | 37 | 0 | 0 |
 | test/unit/scenarios.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.bind.test.ts | 34 | 0 | 0 |
+| test/unit/semantics.calc-calls-reports.test.ts | 12 | 0 | 0 |
+| test/unit/semantics.calc-calls.test.ts | 123 | 0 | 0 |
 | test/unit/semantics.composite-completion.test.ts | 8 | 0 | 0 |
 | test/unit/semantics.conformance.test.ts | 9 | 0 | 0 |
 | test/unit/semantics.connectors.test.ts | 13 | 0 | 0 |

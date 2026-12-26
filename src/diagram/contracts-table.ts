@@ -77,6 +77,7 @@ function clauseCell(clause: ContractClause): ContractClauseCell {
     id: clause.id,
     role: clause.role,
     expression: clause.expression,
+    ...(clause.written === undefined ? {} : { written: clause.written }),
     via: clause.via,
     inheritedFrom: clause.inheritedFrom ? clause.inheritedFrom.qualifiedName : null,
     encodable: clause.encodable === true,
@@ -117,6 +118,7 @@ export function buildContractsTable(model: Model): ContractsTableModel {
     inheritedClauseCells: contract.inheritedClauses.map(clauseCell),
     refused: contract.unsupported.map((u) => ({
       expression: u.expression,
+      ...(u.written === undefined ? {} : { written: u.written }),
       reason: u.reason,
       detail: u.detail,
     })),

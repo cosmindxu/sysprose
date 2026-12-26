@@ -24,6 +24,7 @@
  */
 
 import { pathValuesNested } from './path-values';
+import { writtenBeside } from './written-text';
 import { type ElementId, type Model } from '@core/index';
 import {
   cutOffSentence,
@@ -51,6 +52,8 @@ export interface SimConstraintStatus {
   id: ElementId;
   name: string;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   status: 'satisfied' | 'violated' | 'unknown';
 }
 
@@ -559,7 +562,7 @@ function checkConstraintsWithStore(
       }
       v = evalStr(expr, over, scope);
     }
-    out.push({ id: el.id, name: el.declaredName ?? '', expression: expr, status: v === true ? 'satisfied' : v === false ? 'violated' : 'unknown' });
+    out.push({ id: el.id, name: el.declaredName ?? '', expression: expr, ...writtenBeside(model, el.id, expr), status: v === true ? 'satisfied' : v === false ? 'violated' : 'unknown' });
   }
   return out;
 }

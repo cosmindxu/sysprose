@@ -1275,8 +1275,10 @@ export interface EvidenceRecord {
     /** The clause's qualified name. Never an element id. */
     clause: string;
     obligationDigest: string;
-    /** The relation as written, for a person reading the record. */
+    /** The relation as it was judged, for a person reading the record. */
     expression: string;
+    /** The words of the file, where `expression` is the formula a call in them is read as. */
+    written?: string;
   };
   verdict: EvidenceVerdict;
   claim: EvidenceClaim;

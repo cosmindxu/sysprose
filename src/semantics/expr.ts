@@ -59,7 +59,7 @@ export type ExprNode =
    * rule): the value one instance cannot change.
    */
   | { kind: 'ref'; path: string[]; qualifier?: string }
-  /** A call (`sum(...)`, `Lib::f(...)`): parsed, and read by no lane of this tool. */
+  /** A call (`sum(...)`, `Lib::f(...)`): parsed, and read by no lane of this tool. One of a calculation of the model is gone before a lane sees it ({@link ./calculation-calls}). */
   | { kind: 'call'; name: string; args: ExprNode[] }
   /** A feature chain's arrow (`xs->forAll(...)`), kept as its text: no lane reads it. */
   | { kind: 'arrow'; left: ExprNode; text: string }

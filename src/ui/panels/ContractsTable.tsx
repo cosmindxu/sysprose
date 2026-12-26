@@ -45,7 +45,7 @@ function ClauseLine({ clause }: { clause: ContractClauseCell }): JSX.Element {
       data-inherited={clause.inheritedFrom ? 'yes' : undefined}
       title={clause.refusal ?? `${clause.fragment} · written on the ${clause.via}`}
     >
-      <code>{clause.expression}</code>
+      <code title={clause.written === undefined ? undefined : `read as ${clause.expression}`}>{clause.written ?? clause.expression}</code>
       {clause.inheritedFrom && (
         <span className="contract-origin" data-testid="contract-clause-inherited">
           {' '}

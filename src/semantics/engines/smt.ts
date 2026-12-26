@@ -71,6 +71,7 @@ import {
   featureIdsFor,
   type ConstraintCheck,
 } from '../evaluate-model';
+import { unreadCall } from '../calculation-calls';
 import { affineRational, rereadRelation, tieSentence, type PointValues } from '../exact';
 import {
   axiomCheckOf,
@@ -988,7 +989,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
           outcome: 'not-evaluable',
           detail:
             `${refusalHead(refusal.reason, refusal.detail)} ` +
-            `(${refusal.reason}): ${refusal.detail}. ` +
+            `(${refusal.reason}): ${unreadCall(model, row.row.instance?.baseId ?? row.row.element.id) ?? refusal.detail}. ` +
             (gatesRefusedToo
               ? ''
               : 'The unit gates passed this relation and the encoder refused it, so the two ' +

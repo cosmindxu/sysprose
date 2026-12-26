@@ -194,6 +194,8 @@ export interface RefusedRelation {
   id: ElementId;
   qualifiedName: string;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   reason: RefusalReason;
   detail: string;
   /** The requirement it belongs to, or `null` for a model-level axiom. */
@@ -235,6 +237,8 @@ export interface CoreMember {
   id: ElementId;
   qualifiedName: string;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** A `require` clause under its assumptions, or a fact the model states. */
   kind: CoreMemberKind;
   /**

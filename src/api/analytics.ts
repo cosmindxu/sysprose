@@ -62,6 +62,7 @@ import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@
 import { evaluateFeatureValue } from '@semantics/evaluate-model';
 import { propagatedValue, propagateValues } from '@semantics/connectors';
 import { pathValuesNested } from '@semantics/path-values';
+import { withWritten } from '@semantics/written-text';
 import { afterDuration, dwellTicks, machineRegion } from '@semantics/mc/config';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
@@ -2286,7 +2287,7 @@ export function constraintReport(model: Model): ConstraintReport {
         : { id: c.id, eClass: '«unknown»', qualifiedName: '' },
     });
   }
-  return { total: checks.length, satisfied, violated, unknown, constraints };
+  return withWritten(read, { total: checks.length, satisfied, violated, unknown, constraints });
 }
 
 /* ─────────────────────────── Dimensional analysis ───────────────────────── */
@@ -2409,6 +2410,8 @@ export interface AnalysisViolation {
   kind: 'equality' | 'inequality' | 'boolean';
   /** The source text of the relation. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /**
    * The amount by which the constraint is violated — 0 for a STRICT ordering
    * violated exactly at its boundary (`mass < 25.0` at 25 kg), where the
@@ -2444,6 +2447,8 @@ export interface AnalysisUnknown {
   element: ElementRef;
   kind: 'equality' | 'inequality' | 'boolean';
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** Why it could not be judged, in the author's terms. */
   reason?: string;
   /** As on {@link AnalysisViolation.context}: a context/instance reading. */
@@ -2496,6 +2501,10 @@ export interface AnalysisReport {
  * the reported values. JSON-serialisable for the REST facade and UI.
  */
 export function analysisReport(model: Model): AnalysisReport {
+  return withWritten(pathValuesNested(model), analysisOf(model));
+}
+
+function analysisOf(model: Model): AnalysisReport {
   const solved = solve(model);
   const values: SolvedValue[] = [];
   const instanceValues: SolvedValue[] = [];
@@ -2911,6 +2920,10 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
  * `simulationSession`/`simulate` instead.
  */
 export function simulationReport(model: Model, machine?: ElementId | string): SimulationReport {
+  return withWritten(pathValuesNested(model), simulationOf(model, machine));
+}
+
+function simulationOf(model: Model, machine?: ElementId | string): SimulationReport {
   const found = machineToSimulate(model, machine);
   if ('why' in found) return { ran: false, message: found.why };
   const targetId = found.id;

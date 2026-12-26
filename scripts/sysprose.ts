@@ -190,6 +190,7 @@ import {
   valueText,
 } from '../src/semantics/index';
 import { holdsBackVerdicts } from '../src/text/langium/diagnostic-codes';
+import { said } from '../src/semantics/written-text';
 import { requirementForms } from '../src/semantics/contracts';
 import { isAsserted } from '../src/semantics/defining-equation';
 import {
@@ -1358,7 +1359,7 @@ function clauseLines(clause: ContractClause): string[] {
   // which of them this element promised, on the clause's own line rather than
   // by counting a summary above it.
   const origin = clause.origin === 'inherited' ? ' (inherited)' : '';
-  const head = `    ${clause.role.padEnd(7)} ${clause.expression}`;
+  const head = `    ${clause.role.padEnd(7)} ${said(clause)}`;
   if (clause.encodable === true) {
     return [`${head}  [${FRAGMENT_LABEL[clause.fragment]}]${origin}`];
   }
@@ -1549,7 +1550,7 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
     for (const row of r.rows) {
       const where = row.part ? ` at ${row.part.qualifiedName}` : row.interface ? ` on ${row.interface.qualifiedName}` : '';
       lines.push(
-        `  ${row.outcome.padEnd(10)} ${row.contract.qualifiedName}${where}: ${row.assumption.expression}`,
+        `  ${row.outcome.padEnd(10)} ${row.contract.qualifiedName}${where}: ${said(row.assumption)}`,
         `      ${row.detail}`,
         ...(row.providers.length > 0
           ? [
@@ -1665,7 +1666,7 @@ function obligationLines(model: Model, o: Obligation, underTag: ReadonlySet<stri
         : underTag.has(o.element.id)
           ? '(its clause is not judged)'
           : '(no constraint body)'
-      : oneLine(o.expression);
+      : oneLine(said(o));
   const head = `  ${o.role.padEnd(10)} ${o.source.padEnd(13)} ${id}${what}`;
   const tail: string[] = [];
   if (o.encodable === true) {
@@ -1837,7 +1838,7 @@ function reportPropertyDraft(model: Model, name: string, args: ParsedArgs): Repo
     ...(r.existing.length > 0
       ? [
           `  clauses already on this requirement — ${r.existing.length}`,
-          ...r.existing.map((c) => `    ${c.role} { ${c.expression} }`),
+          ...r.existing.map((c) => `    ${c.role} { ${said(c)} }`),
         ]
       : ['  this requirement carries no clause yet']),
     ...(r.prompts.length === 0
@@ -2159,7 +2160,7 @@ function whyLines(v: ObligationVerdict): string[] {
 function verdictLines(v: ObligationVerdict, why: boolean, underTag: ReadonlyMap<string, unknown>): string[] {
   const id = v.shortId ? ` (${v.shortId})` : '';
   const where = v.requirement?.qualifiedName ?? v.clause.qualifiedName;
-  const what = v.expression === '' ? (underTag.has(v.clause.id) ? '(its clause is not judged)' : '(no constraint body)') : oneLine(v.expression);
+  const what = v.expression === '' ? (underTag.has(v.clause.id) ? '(its clause is not judged)' : '(no constraint body)') : oneLine(said(v));
   return [
     `  ${where}${id}  ${what}`,
     `    ${v.claim}: ${v.detail}`,
@@ -2183,7 +2184,7 @@ function verdictLines(v: ObligationVerdict, why: boolean, underTag: ReadonlyMap<
     // The assumptions are printed whether or not they mattered: a pass that
     // stands on three assumptions is a different claim from an unconditional
     // one, and a reader who is shown only the second cannot tell them apart.
-    ...v.premises.map((p) => `    assuming \`${p.expression}\` — ${p.holds} at these values`),
+    ...v.premises.map((p) => `    assuming \`${said(p)}\` — ${p.holds} at these values`),
     `    bound: ${v.bound.detail}`,
     `    digest ${v.obligationDigest}`,
   ];
@@ -2500,7 +2501,7 @@ function consistencyLines(group: ConsistencyReportGroup): string[] {
           `    ${group.coreLabel}, ${group.core.length} member(s):`,
           ...group.core.flatMap((m) => [
             `      ${m.requirement?.shortId || m.requirement?.qualifiedName || m.qualifiedName}  ` +
-              `${oneLine(m.expression) || '(no relation body)'}  [${m.kind}: ${m.qualifiedName}]`,
+              `${oneLine(said(m)) || '(no relation body)'}  [${m.kind}: ${m.qualifiedName}]`,
             // The sentence under its clause, on one line; the payload has it as written.
             ...(m.statement === undefined ? [] : [`        text: ${m.statement === '' ? '(none)' : `“${oneLine(m.statement)}”`}`]),
           ]),
@@ -2724,7 +2725,7 @@ function refinementLines(group: RefinementGroup): string[] {
     ...(group.gamma.length > 0
       ? [
           `    γ, ${group.gamma.length} equalit${group.gamma.length === 1 ? 'y' : 'ies'}:`,
-          ...group.gamma.map((g) => `      ${g.kind}  ${g.expression}`),
+          ...group.gamma.map((g) => `      ${g.kind}  ${said(g)}`),
         ]
       : ['    γ asserted no equality at all']),
     ...(group.notEncoded.length > 0
@@ -3507,6 +3508,7 @@ function judgedFromRecords(
       shortId: record.obligation.shortId,
       clause: { id: clause?.id ?? record.obligation.clause, qualifiedName: record.obligation.clause },
       expression: record.obligation.expression,
+      ...(record.obligation.written === undefined ? {} : { written: record.obligation.written }),
       claim: record.claim,
       discharged:
         record.claim === 'proved' ||
