@@ -676,3 +676,52 @@ describe('interface automata — check-behaviour --interfaces', () => {
     if (o.kind === 'compatible') expect(o.findings.some((x) => x.kind === 'unspecified-reception')).toBe(false);
   });
 });
+
+describe("the machines' own entry and exit (SysML v2 §7.18.2) are actions the comparison reads", () => {
+  const G = (entry: string): string => `state def G { attribute n : Integer := 0; ${entry} then a; state a; state b; transition t1 first a accept go then b; }`;
+  const MORE = 'state c; transition t2 first b accept go then c;';
+  const claim = async (body: string): Promise<[string, string]> => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);
+    const r = row(model, model!.all().find((e) => model!.qualifiedName(e.id) === 'P::S')!.id)!;
+    return [r.claim, r.detail];
+  };
+
+  it('an entry it has from its general is the same entry', async () => {
+    expect((await claim(`${G('entry assign n := 1;')} state def S :> G { ${MORE} }`))[0]).toBe('pass');
+    expect((await claim(`${G('entry;')} state def S :> G { ${MORE} }`))[0]).toBe('pass');
+  });
+
+  it('an entry that acts, added over a general that has none, is an action the general does not perform', async () => {
+    const [c, detail] = await claim(`state def G { attribute n : Integer := 0; state a; state b; transition t1 first a accept go then b; } state def S :> G { entry action { assign n := 1; } ${MORE} }`);
+    expect([c, detail]).toEqual(['fail', expect.stringContaining('entry of the machine')]);
+  });
+
+  it('an action with nothing in it is none, in the opening and in a step', async () => {
+    const g = 'state def G { attribute n : Integer := 0; entry; then a; state a; state b; transition t1 first a accept go then b; transition t2 first b accept F then done; }';
+    for (const more of ['exit action bye;', 'exit action bye; do action watch;', 'exit;']) {
+      expect((await claim(`item def F; ${g} state def S :> G { ${more} state c; transition t3 first b accept go then c; }`))[0], more).toBe('pass');
+    }
+    expect((await claim(`item def F; ${g} state def S :> G { exit assign n := 1; state c; transition t3 first b accept go then c; }`))[0]).toBe('fail');
+  });
+
+  it('the same element performed by both is the same, whatever it holds', async () => {
+    const g = 'action up { attribute k : Integer := 0; assign k := 1; }';
+    expect((await claim(`${g} ${G('entry up;')} state def S :> G { ${MORE} }`))[0]).toBe('pass');
+  });
+
+  it('two entries that act are not compared', async () => {
+    expect((await claim(`${G('entry assign n := 1;')} state def S :> G { entry assign n := 2; ${MORE} }`))[0]).toBe('inconclusive');
+  });
+
+  it('a send in the entry a machine only names, or has from its general, gives its connection no verdict', async () => {
+    for (const [machine, beside] of [
+      ['action hello { send M via p; } state m { entry hello; then s; state s; state t; transition first s then t; }', ''],
+      ['state m : G2 { state u; transition first t then u; }', 'state def G2 { entry action { send M via p; } then s; state s; state t; transition first s then t; }'],
+    ]) {
+      const { model } = await loadModelText(`package P { item def M; port def PM { out item M : M; } ${beside} part def A { port p : PM; ${machine} } part def B { port q : ~PM; state k { entry; then w; state w; transition first w accept M via q then w; } }
+        part sys { part x : A; part y : B; connect x.p to y.q; } }`);
+      const out = interfacesReport(model!, { machineId: model!.all().find((e) => e.declaredName === 'm' && e.attrs.isLibrary !== true)!.id });
+      expect(out.pairs.map((p) => [p.kind, 'reason' in p ? p.reason : '']), machine).toEqual([['no-verdict', expect.stringContaining('root entry')]]);
+    }
+  });
+});

@@ -1308,6 +1308,10 @@ export class DefiningEquations {
    * a body read here names that the context's own features do not answer,
    * with the elements that write it — what {@link walk} asks before it reads
    * such a name as the one feature nested below the context.
+   *
+   * A requirement is such a context for the constraints written in it (`requirement r { require constraint { v > 100.0
+   * } }` reads the package's v), and a constraint is for the values written in it,
+   * of a package's attributes alone.
    */
   private lexicalNames(contextId: ElementId): {
     admitted: ReadonlyMap<string, Denotation>;
@@ -1321,26 +1325,15 @@ export class DefiningEquations {
     const written = new Map<string, ElementRecord[]>();
     const out = { admitted, refused, written };
     this.lexical.set(contextId, out);
-    // A relation's body is read with the context it is read in around it,
-    // whose own owners answer such a name: the relation itself offers none (P's
-    // `c` read in Q2's p reads no attribute of P as an owner's).
+    // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h.
+    const satisfied = this.satisfaction(contextId);
+    if (satisfied) {
+      const theirs = this.lexicalNames(satisfied.requirement.id);
+      this.lexical.set(contextId, theirs);
+      return theirs;
+    }
     const context = this.model.get(contextId);
     if (!context || context.attrs.isLibrary === true) return out;
-    if (isKindOf(context.eClass, 'ConstraintUsage')) {
-      // But what its bodies name is kept, so that `v` of a requirement in a package that has a v is not the one feature v
-      // below the requirement: with v at 500 and a part's at 3, `require constraint { v > 100 }` was refuted.
-      const own = this.byName(contextId);
-      // Not what a constraint in it declares for itself (`assume constraint { in y = 100.0; y <= 10.0 }`).
-      const around = (n: string, x: ElementRecord): boolean => {
-        const f = resolveFullName(this.model, n, x.id);
-        return f !== undefined && !this.model.ancestors(f.id).some((a) => a.id === contextId);
-      };
-      for (const [n, at] of this.namesWritten(contextId)) {
-        const outer = own.has(n) ? [] : at.filter((x) => around(n, x));
-        if (outer.length > 0) written.set(n, outer);
-      }
-      return out;
-    }
     const own = this.byName(contextId);
     // A name two renamed redefinitions share answers nothing here, and no owner's attribute answers it either.
     const shared = this.sharedAliases(contextId);
@@ -1348,7 +1341,24 @@ export class DefiningEquations {
     for (const w of writers) {
       for (const [n, at] of this.namesWritten(w.id)) if (!own.has(n) && !shared.has(n)) written.set(n, [...(written.get(n) ?? []), ...at]);
     }
-    for (const [n, at] of written) {
+    let asked = [...written];
+    if (isKindOf(context.eClass, 'ConstraintUsage')) {
+      // A constraint's own body is read in its owner's scope, which answers its names or says why not: not answered here too.
+      const body = new Set(writers.flatMap(({ attrs }) => (typeof attrs.expression === 'string' ? relationNamesOf(attrs.expression) : [])).map((n) => n.split('.')[0]!));
+      asked = asked.filter(([n]) => !body.has(n));
+      // `written` is without what a constraint in it declares for itself (`assume constraint { in y = 100.0; y <= 10.0 }`).
+      const inside = new Set(writers.map((w) => w.id));
+      const around = (n: string, x: ElementRecord): boolean => {
+        const f = resolveFullName(this.model, n, x.id);
+        return f !== undefined && !this.model.ancestors(f.id).some((o) => inside.has(o.id));
+      };
+      for (const [n, at] of [...written]) {
+        const outer = at.filter((x) => around(n, x));
+        if (outer.length > 0) written.set(n, outer);
+        else written.delete(n);
+      }
+    }
+    for (const [n, at] of asked) {
       // Each element that writes it: the nearest of its owners that declares
       // the name answers it, and KerML's resolution agrees — no import, alias
       // or member of its own answers it first.
@@ -1361,6 +1371,8 @@ export class DefiningEquations {
       });
       if (!agree || !target || target.feature.eClass !== 'AttributeUsage') continue;
       const { owner: o, feature: f } = target;
+      // A plain constraint is read in each instance of its owner, and whether an enclosing part's value carries there is asked there.
+      if (!isPackage(o) && isKindOf(context.eClass, 'ConstraintUsage') && !isKindOf(context.eClass, 'RequirementUsage')) continue;
       // A specialiser that answers the name with another feature reads that one for this body — unless it
       // reads the name there not at all ({@link lexicalShadows}: DY1's q's p, which declares `L` itself):
       // then this reading is the body's in every instance that reads it.
@@ -5857,6 +5869,8 @@ interface BindingEnds {
   partnerSafe?: Map<string, boolean>;
   /** {@link statedAgainstBoundSomewhere}'s features, built when first asked. */
   against?: ReadonlySet<ElementId>;
+  /** {@link packageValuesApart}, once per revision. */
+  apart?: ReadonlyMap<ElementId, { other: ElementRecord; binding: ElementRecord }>;
   /** {@link definedAgainstBoundIn} per `${featureId} ${symbol}`, once per revision. */
   definedAgainst?: Map<string, DefinedAgainst | null>;
 }
@@ -14783,6 +14797,14 @@ export function statedAgainstBoundIn(model: Model, f: ElementRecord, inst: strin
   const name = sharedDefinitions(model).nameOf(f);
   if (name === undefined) return undefined;
   const symbol = `${inst}::${name}`;
+  const apart = packageValuesApart(model).get(f.id);
+  if (apart !== undefined) {
+    return (
+      `${name} is not read in ${inst}: a \`bind\` in ${effectiveQualifiedName(model, apart.binding.ownerId!)} joins ` +
+      `${writtenName(model, f)} = ${writtenValue(f)} to ${writtenName(model, apart.other)} = ${writtenValue(apart.other)}, two values written with \`=\` ` +
+      'that are not the same as written; the model states two values for it, so neither is read'
+    );
+  }
   // Both ends of a package's pair (`bind P::load = P::cap`) written with `=` in this one instance (SLOT2): two values for
   // the one that the binding joins, unless they are the same as written.
   const early = outermostReading(model, symbol);
@@ -15313,6 +15335,60 @@ function denotingElementOf(definitions: DefiningEquations, instance: string): El
 }
 
 /**
+ * The values written with `=` that a binding written outside their package joins to another one that is not the same, each
+ * with the other and the binding. An attribute of a package is one feature with one value, so a binding that holds (`bind
+ * P::v = w;` in another package, in a part there, in a definition a part is of) gives it that value wherever it is
+ * written, and through a chain of such attributes. The readings by context see only the bindings of the package they are in.
+ */
+function packageValuesApart(model: Model): ReadonlyMap<ElementId, { other: ElementRecord; binding: ElementRecord }> {
+  const ends = bindingEnds(model);
+  if (ends.apart) return ends.apart;
+  const out = new Map<ElementId, { other: ElementRecord; binding: ElementRecord }>();
+  ends.apart = out;
+  const of = new Map<ElementId, Array<{ to: ElementId; binding: ElementRecord }>>();
+  for (const binding of ends.connectors) {
+    const [s, t] = [binding.source?.[0], binding.target?.[0]];
+    if (s === undefined || t === undefined || s === t || (!isPackageMember(model, s) && !isPackageMember(model, t))) continue;
+    if (!holdsSomewhere(model, binding.ownerId!)) continue;
+    for (const [from, to] of [[s, t], [t, s]] as const) of.set(from, [...(of.get(from) ?? []), { to, binding }]);
+  }
+  const packageOf = (id: ElementId): ElementId | undefined => model.ancestors(id).find(isPackage)?.id;
+  for (const start of of.keys()) {
+    const f = model.get(start);
+    const mine = f && valueSourceOf(model, f);
+    if (!mine || mine.attrs.defaultValue === true) continue;
+    // Each feature reached, with the first binding on the way that is written outside the package of an end of it.
+    const seen = new Map<ElementId, ElementRecord | undefined>([[start, undefined]]);
+    for (const [at, outside] of seen) {
+      const written = at === start ? undefined : valueSourceOf(model, model.require(at));
+      if (outside !== undefined && written && written !== mine && written.attrs.defaultValue !== true && compareWrittenValues(mine, written) !== 'same') {
+        out.set(mine.id, { other: written, binding: outside });
+        break;
+      }
+      // Only an attribute of a package is the same feature in every binding that names it.
+      if (at !== start && !isPackageMember(model, at)) continue;
+      for (const { to, binding } of of.get(at) ?? []) {
+        const home = packageOf(binding.id);
+        const far = [at, to].some((e) => isPackageMember(model, e) && model.get(e)!.ownerId !== home);
+        if (!seen.has(to)) seen.set(to, outside ?? (far ? binding : undefined));
+      }
+    }
+  }
+  return out;
+}
+
+/** Is there an instance of what `id` is written in: each owner a package, a usage, or a definition that a usage there is of? */
+function holdsSomewhere(model: Model, id: ElementId, asked = new Set<ElementId>()): boolean {
+  for (const o of [model.get(id), ...model.ancestors(id)]) {
+    if (!o || !isDefinition(o.eClass) || isPackage(o)) continue;
+    if (asked.has(o.id)) return false;
+    asked.add(o.id);
+    return sharedDefinitions(model).specialisersOf(o.id).some((u) => isUsage(u.eClass) && holdsSomewhere(model, u.id, asked));
+  }
+  return true;
+}
+
+/**
  * Is `f` a value written with `=` that a binding joins, in SOME context it is
  * read in, to another value written with `=` that differs from it, or that
  * only an evaluation could compare with it ({@link statedAgainstBoundIn}), or
@@ -15330,6 +15406,7 @@ export function statedAgainstBoundSomewhere(model: Model, f: ElementRecord): boo
   if (sharedDefinitions(model).seedJoinedToUnread(f) !== undefined) return true;
   if (f.attrs.value === undefined || f.attrs.value === null || f.attrs.defaultValue === true) return false;
   if (!hasUserBindings(model)) return false;
+  if (packageValuesApart(model).has(f.id)) return true;
   const ends = bindingEnds(model);
   if (!ends.against) {
     const out = new Set<ElementId>();

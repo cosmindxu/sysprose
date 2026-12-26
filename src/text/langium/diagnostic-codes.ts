@@ -1043,6 +1043,14 @@ const CODES = [
     hint: 'Re-run `npm run sysprose -- verify <file> --record evidence.json` and `evidence-attach`, or take the stale record off with `evidence-detach`. A stale record is never counted as discharged, and the verdict facet beside it stands on nothing until it is re-recorded. `npm run check -- <file> --json` publishes, per record, which part of the proof\u2019s scope moved.',
   },
 
+  {
+    code: 'validation/requirement-reworded',
+    source: 'validation',
+    severity: 'warning',
+    when: 'The words of a requirement changed after the evidence attached to it was recorded, and its clause is as it was. Watched are the `doc`s of the requirement (its first `comment` where it has none), the `doc`s inside its clauses, and the same of each requirement it specialises or is typed by. Not watched are a comment beside a `doc`, and the words of a usage whose clause is its definition\u2019s: the evidence is attached to the definition (a usage that a `satisfy` names and that is read for its satisfier has evidence of its own, and is watched). It says nothing against the evidence, which is about the clause: a change that touches what was shown is `validation/stale-evidence`. White space alone is no change. A record that does not carry the digest of the words, as every record written before the field existed, is not reported, and neither is one about a clause that has changed too, which is stale.',
+    hint: 'Read the clause against the new words. If it still says the same, run `npm run sysprose -- verify <file> --record evidence.json` and `evidence-attach`, which records the clause beside the new words; if not, correct the clause first.',
+  },
+
   /* ── formal verification (docs: docs/04-formal-verification-plan.md) ── */
   // The whole lane files under ONE source and ONE prefix. These are INFO
   // because none of them is a defect in the model: they are the tool saying

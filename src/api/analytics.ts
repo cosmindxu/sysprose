@@ -32,10 +32,14 @@ import {
   checkConstraintsNumeric,
   isNonNormativeStatement,
   refusedStepSentence,
+  cutOffSentence,
+  runComplete,
+  reportedValues,
   runActionFlow,
   runStateMachine,
   simulateStateMachine,
   isSimulatable,
+  hasWait,
   discoverTriggers as simTriggers,
   solve,
   evaluateMoEs,
@@ -58,7 +62,7 @@ import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@
 import { evaluateFeatureValue } from '@semantics/evaluate-model';
 import { propagatedValue, propagateValues } from '@semantics/connectors';
 import { pathValuesNested } from '@semantics/path-values';
-import { afterDuration, dwellTicks } from '@semantics/mc/config';
+import { afterDuration, dwellTicks, machineRegion } from '@semantics/mc/config';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
 /** A compact, serialisable reference to an element. */
@@ -2611,6 +2615,8 @@ export interface ExecutionStepSummary {
   note?: string;
   /** Result-parameter values produced by an invoked sub-behavior (on `exit`). */
   produced?: Record<string, unknown>;
+  /** The names in `produced` whose number is in words. */
+  notFinite?: string[];
 }
 
 /** A runnable action flow plus a short trace summary from {@link runActionFlow}. */
@@ -2625,10 +2631,14 @@ export interface ActionFlowRun {
   unread?: string[];
   /**
    * The value store after execution (feature name → evaluated value), as a plain
-   * JSON-serialisable object. Populated from assignments, loop variables and
-   * literal seeds by {@link runActionFlow}.
+   * JSON-serialisable object. Populated from assignments and literal seeds by
+   * {@link runActionFlow}. A number that is infinite, or not a number, is in
+   * words (`reportedValue`), for JSON has no such number. Where `complete` is
+   * false these are the values the run stopped with; `unread` says where.
    */
   valueStore: Record<string, unknown>;
+  /** The names in `valueStore` whose number is in words: a string may hold the same words. Absent where there is none. */
+  notFinite?: string[];
   /** Total loop iterations executed across every While/For loop in the flow. */
   iterations: number;
   /**
@@ -2659,13 +2669,18 @@ export interface StateMachineRun {
   firedCount: number;
   /** Entry/do/exit behaviors performed while running the machine, in order. */
   performed: PerformedActionSummary[];
-  /** The value store after the run (feature name → value), JSON-serialisable. */
+  /** The value store after the run (feature name → value), JSON-serialisable, written as {@link ActionFlowRun.valueStore} is. */
   valueStore: Record<string, unknown>;
+  /** The names in `valueStore` whose number is in words: a string may hold the same words. Absent where there is none. */
+  notFinite?: string[];
   /** Active leaf states (one per concurrent region) after the run. */
   activeStates: string[];
   /** Discrete clock after a timed run (0 for untimed machines). */
   clock: number;
-  /** Whether every region reached a final/complete state (and any join fired). */
+  /**
+   * Whether the machine ended (`StateRunResult.complete`): it stands at `done` or a final state of its own, every region of a
+   * parallel one does, and the run was not cut off. One at rest in another state is not complete.
+   */
   complete: boolean;
   /**
    * Whether the run-to-completion chase spent its 64-step budget with something
@@ -2679,6 +2694,10 @@ export interface StateMachineRun {
    * its completion transitions cycle, so every run of it is cut off.
    */
   completionBudgetHit: boolean;
+  /** What `completionBudgetHit` means for the states and values here, in words. Present only where it is true. */
+  cutOff?: string;
+  /** The guards the run could not decide (`StateRunResult.undecided`), in words. Absent where it decided every one. */
+  undecided?: string[];
   /**
    * Why the run did not start, where it did not: the machine's entry action names where it opens in a shape the
    * interpreter does not read (`StateRunResult.unopened`). Nothing is visited then. Absent otherwise.
@@ -2714,6 +2733,12 @@ export interface StateMachineRun {
 export interface ExecutionReport {
   actionFlows: ActionFlowRun[];
   stateMachines: StateMachineRun[];
+}
+
+/** A value store as a row of the report carries it. */
+function storeOf(store: ReadonlyMap<string, unknown>): { valueStore: Record<string, unknown>; notFinite?: string[] } {
+  const { values, notFinite } = reportedValues(store);
+  return { valueStore: values, ...(notFinite === undefined ? {} : { notFinite }) };
 }
 
 /** Is `el` a node that participates in an action's control/object flow? */
@@ -2776,13 +2801,17 @@ export function executionReport(model: Model): ExecutionReport {
           if (s.event !== undefined) step.event = s.event;
           if (s.depth !== undefined) step.depth = s.depth;
           if (s.note !== undefined) step.note = s.note;
-          if (s.produced !== undefined) step.produced = s.produced;
+          if (s.produced !== undefined) {
+            const produced = reportedValues(Object.entries(s.produced));
+            step.produced = produced.values;
+            if (produced.notFinite !== undefined) step.notFinite = produced.notFinite;
+          }
           return step;
         }),
         edgesFired: trace.edgesFired.length,
         complete: trace.complete,
         ...(trace.unread !== undefined ? { unread: trace.unread } : {}),
-        valueStore: Object.fromEntries(trace.valueStore),
+        ...storeOf(trace.valueStore),
         iterations: trace.iterations,
         depth: trace.depth,
       });
@@ -2807,11 +2836,13 @@ export function executionReport(model: Model): ExecutionReport {
           actionId: p.actionId,
           name: p.name,
         })),
-        valueStore: Object.fromEntries(result.valueStore),
+        ...storeOf(result.valueStore),
         activeStates: result.activeStates,
         clock: result.clock ?? 0,
-        complete: result.complete ?? result.finalState !== null,
+        complete: runComplete(result),
+        ...(result.undecided === undefined ? {} : { undecided: result.undecided }),
         completionBudgetHit: result.completionBudgetHit === true,
+        ...(result.completionBudgetHit === true ? { cutOff: cutOffSentence() } : {}),
         ...(result.unopened === undefined ? {} : { unopened: result.unopened }),
         ...(result.refused === undefined
           ? {}
@@ -2834,57 +2865,73 @@ export function executionReport(model: Model): ExecutionReport {
 
 /** A time-stepped simulation of one state machine (JSON-serialisable). */
 export interface SimulationReport {
-  /** Whether a state machine was found and simulated. */
+  /** Whether a state machine was found and simulated. False where the machine is one this interpreter does not run. */
   ran: boolean;
-  /** The simulated behavior + its time-series (present iff `ran`). */
+  /** The simulated behavior and its time-series. Present where a machine was found; one that did not start says why in its samples. */
   trace?: SimTrace;
+  /** What was simulated, or why nothing was. */
   message: string;
 }
 
+/** The machine `asked` names (an id, a qualified name, or a name one machine of the model has), or the first outermost one. */
+function machineToSimulate(model: Model, asked: string | undefined): { id: ElementId } | { why: string } {
+  const machines = model.all().filter((el) => !isRelationship(el.eClass) && el.attrs.isLibrary !== true && isSimulatable(model, el.id));
+  if (asked === undefined) {
+    const first = machines.find((el) => !model.ancestors(el.id).some((a) => isSimulatable(model, a.id)));
+    return first === undefined ? { why: 'No state machine to simulate.' } : { id: first.id };
+  }
+  const called = (el: ElementRecord): boolean => {
+    const name = model.qualifiedName(el.id);
+    return name === asked || name.endsWith(`::${asked}`);
+  };
+  const el = model.get(asked);
+  if (el === undefined) {
+    const hits = machines.filter(called);
+    const whole = hits.filter((m) => model.qualifiedName(m.id) === asked);
+    if (hits.length === 1 || whole.length === 1) return { id: (whole[0] ?? hits[0]!).id };
+    if (hits.length > 1) return { why: `${hits.length} state machines are named ${asked}: ${hits.map((m) => model.qualifiedName(m.id)).join(', ')}.` };
+  }
+  const meant = el ?? model.all().find((e) => !isRelationship(e.eClass) && e.attrs.isLibrary !== true && called(e));
+  if (meant === undefined) return { why: `Nothing in the model is named ${asked}.` };
+  // An element of another kind that owns transitions itself is run too, as the execution report does.
+  if (isSimulatable(model, meant.id) || model.children(meant.id).some((c) => c.eClass === 'TransitionUsage')) return { id: meant.id };
+  const typed = model.typesOf(meant.id).filter((t) => isSimulatable(model, t.id)).map((t) => model.qualifiedName(t.id));
+  return {
+    why: `${model.qualifiedName(meant.id) || meant.id} has no transition of its own, so there is nothing to simulate${typed.length > 0 ? `; its transitions are those of ${typed.join(' and ')}, which can be simulated` : ''}.`,
+  };
+}
+
 /**
- * Run a default TIME-STEPPED simulation of one state machine and return its
- * serialisable time-series (powers a "Simulate over time" affordance + the REST
- * `GET /analytics/simulation` route). Target selection mirrors
- * {@link executionReport}: `behaviorId` if given, else the first non-library
- * element that directly owns a TransitionUsage. The auto-script exercises every
- * injectable trigger once (declaration order), then advances the clock past the
- * longest `after(n)` dwell so timed transitions fire. For interactive driving,
- * use the SDK `simulationSession`/`simulate` instead.
+ * Run a default TIME-STEPPED simulation of one state machine (a `state def`, a
+ * `state` or an `exhibit state`) and return its serialisable time-series.
+ * `machine` is its id or its name; without it, the first outermost machine of
+ * the model is taken. The auto-script exercises every injectable trigger once
+ * (declaration order), then advances the clock past the longest `after(n)`
+ * dwell so timed transitions fire. For interactive driving, use the SDK
+ * `simulationSession`/`simulate` instead.
  */
-export function simulationReport(model: Model, behaviorId?: ElementId): SimulationReport {
-  let targetId = behaviorId;
-  if (targetId === undefined) {
-    // Same criterion as the SDK's isSimulatable (a transition ANYWHERE in the
-    // subtree, so orthogonal machines with transitions inside regions qualify),
-    // and prefer the OUTERMOST such machine (skip one nested in another).
-    for (const el of model.all()) {
-      if (isRelationship(el.eClass) || el.attrs.isLibrary === true) continue;
-      if (!isSimulatable(model, el.id)) continue;
-      if (model.ancestors(el.id).some((a) => isSimulatable(model, a.id))) continue;
-      targetId = el.id;
-      break;
-    }
-  }
-  if (targetId === undefined || model.get(targetId) === undefined) {
-    return { ran: false, message: 'No state machine to simulate.' };
-  }
+export function simulationReport(model: Model, machine?: ElementId | string): SimulationReport {
+  const found = machineToSimulate(model, machine);
+  if ('why' in found) return { ran: false, message: found.why };
+  const targetId = found.id;
 
   // Use the SAME trigger discovery the trace reports, so the auto-script and the
   // returned `trace.triggers` cannot disagree.
   const triggers = simTriggers(model, targetId);
-  const transitions = model.descendants(targetId).filter((d) => d.eClass === 'TransitionUsage');
-  const hasTimed = transitions.some((t) => afterDuration(t) !== undefined);
+  const transitions = machineRegion(model, targetId).descendants.filter((d) => d.eClass === 'TransitionUsage');
+  const hasTimed = hasWait(model, targetId);
   const maxAfter = transitions.reduce((mx, t) => Math.max(mx, dwellTicks(t, model) ?? afterDuration(t) ?? 0), 0);
 
   const script: SimStep[] = triggers.map((event) => ({ event }));
   if (hasTimed) script.push({ advance: Math.max(maxAfter, 1) });
 
   const trace = simulateStateMachine(model, targetId, script);
-  return {
-    ran: true,
-    trace,
-    message: `Simulated "${trace.behaviorName || targetId}" over ${trace.samples.length} samples.`,
-  };
+  const name = trace.behaviorName || targetId;
+  const unopened = trace.samples.at(-1)?.unopened;
+  if (unopened !== undefined) return { ran: false, trace, message: `"${name}" was not simulated: ${unopened}` };
+  const last = trace.samples.at(-1);
+  const stopped = last?.cutOff !== undefined ? ' The run was cut off before it came to rest.' : last?.refused !== undefined ? ' The run stopped at a step it does not take.' : last?.undecided !== undefined ? ' It came to a guard it could not decide.' : '';
+  return { ran: true, trace, message: `Simulated "${name}" over ${trace.samples.length} samples.${stopped}` };
 }
 
 /** Distinct, non-empty transition triggers in declaration order. */

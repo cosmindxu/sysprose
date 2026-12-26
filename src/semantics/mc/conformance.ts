@@ -37,7 +37,7 @@ import { dimEqual } from '../units';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { directedFeaturesOf, declaredDefinitions } from '../port-conformance';
 import { samePort } from './interfaces';
-import { exploreMachine, type ExploreOptions, type ExploreResult } from './explore';
+import { exploreMachine, type StepActs, type ExploreOptions, type ExploreResult } from './explore';
 
 /** One step of the `Y` trace `X` cannot follow: the label offered and the active stack of `Y` after it. */
 export interface ConformanceStep {
@@ -117,8 +117,7 @@ function behaviourItems(model: Model, el: ElementRecord, depth = 0): Item[] | nu
 }
 
 /** The actions one edge of a walk performs, or `null` when one of them cannot be read. */
-function actionItems(model: Model, walk: ExploreResult, acts: number): Item[] | null {
-  const a = walk.actTable[acts];
+function actionItems(model: Model, walk: ExploreResult, a: StepActs): Item[] | null {
   const out: Item[] = [];
   for (const tid of a.fired) {
     const tr = model.get(tid);
@@ -151,12 +150,19 @@ function actionItems(model: Model, walk: ExploreResult, acts: number): Item[] | 
     const el = model.get(p.actionId);
     const body = el === undefined ? null : behaviourItems(model, el);
     if (body === null) return null;
-    const at = `${p.phase} of ${nameOf(model, p.stateId)}`;
-    if (body.length === 0) out.push({ text: `${at}: `, at });
+    // The two machines have names of their own; what each does as a whole is the same place in both.
+    const at = `${p.phase} of ${p.stateId === walk.machineId ? 'the machine' : nameOf(model, p.stateId)}`;
+    // An action with nothing in it (`entry; then a;`, `exit action bye;`) is none.
     for (const i of body) out.push({ ...i, text: `${at}: ${i.text}`, at });
   }
   return out;
 }
+
+/** Are they the same elements, fired and performed in the same order? Then they do the same, whatever they hold. */
+const sameActs = (a: StepActs, b: StepActs): boolean => {
+  const key = (x: StepActs): string => [...x.fired, '|', ...x.performed.map((p) => `${p.phase}.${p.actionId}`)].join(',');
+  return key(a) === key(b);
+};
 
 const textOfItems = (items: readonly Item[]): string => items.map((i) => i.text).join(' | ');
 
@@ -331,6 +337,14 @@ export function checkConformance(model: Model, machineId: ElementId, opts: Explo
   if (observation(model, yw, 0) !== observation(model, xw, 0)) {
     return { kind: 'fail', general, alphabet, witness: witnessOf(0), yWalk: yw, xWalk: xw };
   }
+  // What each performs as it opens.
+  const [yOpens, xOpens] = [yw, xw].map((w) => actionItems(model, w, w.openingActs));
+  const opens = sameActs(yw.openingActs, xw.openingActs) ? 'same' : yOpens === null || xOpens === null ? 'unknown' : sameSequence(model, xOpens!, yOpens!);
+  if (opens === 'unknown') return stop('the two machines open with actions this reading does not compare, so whether they do the same is not decided', false, alphabet);
+  if (opens === 'different') {
+    const said = (items: readonly Item[]): string => (items.length === 0 ? 'no action' : `\`${textOfItems(items)}\``);
+    return { kind: 'fail', general, alphabet, witness: witnessOf(0), yWalk: yw, xWalk: xw, actionReason: `the opening performs ${said(xOpens!)} where the general performs ${said(yOpens!)}` };
+  }
   const visited = new Set<string>(['0|0']);
   for (let head = 0; head < nodes.length; head++) {
     if (nodes.length > MAX_CONFORMANCE_PAIRS) return stop(`the comparison visited more than ${MAX_CONFORMANCE_PAIRS} pairs`, true, alphabet);
@@ -344,7 +358,7 @@ export function checkConformance(model: Model, machineId: ElementId, opts: Explo
       // it adds moves the run on where the general stays, which is a run of the general it cannot follow.
       const yRests = !yw.successorLabels[ty].includes('');
       const due = (x: number): boolean => xw.successorLabels[x].includes('');
-      const yActs = actionItems(model, yw, yw.successorActs[y][k]);
+      const yActs = actionItems(model, yw, yw.actTable[yw.successorActs[y][k]]);
       let mismatch: string | undefined;
       let opaque = false;
       let undecided = false;
@@ -353,8 +367,10 @@ export function checkConformance(model: Model, machineId: ElementId, opts: Explo
           if (xw.successorLabels[x][j] !== label) continue;
           const tx = xw.successors[x][j];
           if (observation(model, xw, tx) !== want || (yRests && due(tx))) continue;
-          const xItems = actionItems(model, xw, xw.successorActs[x][j]);
-          if (xItems === null || yActs === null) opaque = true;
+          const xSteps = xw.actTable[xw.successorActs[x][j]];
+          const xItems = actionItems(model, xw, xSteps);
+          if (sameActs(xSteps, yw.actTable[yw.successorActs[y][k]])) next.add(tx);
+          else if (xItems === null || yActs === null) opaque = true;
           else {
             const verdict = sameSequence(model, xItems, yActs);
             if (verdict === 'same') next.add(tx);

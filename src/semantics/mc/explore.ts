@@ -666,6 +666,8 @@ export interface ExploreResult {
   successorActs: readonly (readonly number[])[];
   /** The distinct (transitions fired in order, state actions performed in order) pairs the edges carry. */
   actTable: readonly StepActs[];
+  /** What the opening performs: the machine's own entry and do, and the entry and do of each state it opens in. */
+  openingActs: StepActs;
   /**
    * The ACTIVE STACK per node number — not the leaf.
    *
@@ -1895,6 +1897,7 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
       successorLabels: [],
       successorActs: [],
       actTable: [],
+      openingActs: { fired: [], performed: [] },
       configStates: [],
       configLeaves: [],
       configRegionLeaves: [],
@@ -1952,6 +1955,7 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     successorLabels: walked.successorLabels,
     successorActs: walked.successorActs,
     actTable: walked.actTable,
+    openingActs: walked.openingActs,
     configStates: walked.configStates,
     configLeaves: walked.configLeaves,
     configRegionLeaves: walked.configRegionLeaves,
@@ -1983,6 +1987,7 @@ interface Walked {
   successorLabels: string[][];
   successorActs: number[][];
   actTable: StepActs[];
+  openingActs: StepActs;
   configStates: (readonly ElementId[])[];
   configLeaves: (ElementId | null)[];
   configRegionLeaves: (readonly ElementId[])[];
@@ -2127,7 +2132,7 @@ function walkConfigurations(
     if (at === undefined) {
       at = actTable.length;
       actIndex.set(key, at);
-      actTable.push({ fired, performed: performed.map((a) => ({ stateId: a.stateId, phase: String(a.phase), actionId: a.actionId })) });
+      actTable.push({ fired, performed: performedIds(performed) });
     }
     return at;
   };
@@ -2392,6 +2397,7 @@ function walkConfigurations(
     successorLabels: succLabel,
     successorActs: succActs,
     actTable,
+    openingActs: { fired: [], performed: performedIds(opening.effects.performed) },
     configStates,
     configLeaves,
     configRegionLeaves,
@@ -3993,13 +3999,15 @@ function unstatedStart(model: Model, machine: ElementRecord, region: ReturnType<
   return (entryOpeningOf(model, region, direct) === undefined ? initialStateFirst(model, region, direct) : undefined) ?? '';
 }
 
+const performedIds = (performed: readonly PerformedAction[]): StepActs['performed'] => performed.map((a) => ({ stateId: a.stateId, phase: String(a.phase), actionId: a.actionId }));
+
 /** The disclosure for sends written in the machine's entry/do/exit actions — see {@link MachineReach.sendNote}. */
 function stateActionSendNote(model: Model, machine: ElementRecord): { sendNote?: string } {
   const region = machineRegion(model, machine.id);
   const sends: string[] = [];
   // The state actions hang off the machine's states (and its root), outside the region's descendants, so they are read
   // from each state the region holds: every send anywhere under an entry/do/exit action of one of them.
-  for (const st of [machine, ...region.descendants]) {
+  for (const st of [machine, ...region.bases.map((b) => model.require(b)), ...region.descendants]) {
     for (const a of model.children(st.id)) {
       if (a.attrs.stateSubaction === undefined) continue;
       const n = [a, ...model.descendants(a.id)].filter((d) => d.eClass === 'SendActionUsage').length;

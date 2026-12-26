@@ -33,6 +33,7 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
   'constraint-by-instance': 'design',
   'target-by-specialisation': 'design',
   'stale-evidence': 'design',
+  'requirement-reworded': 'design',
   'port-direction': 'tool',
   'flow-definition-unread': 'tool',
   'modifier-not-read': 'tool',
@@ -42,7 +43,8 @@ const RULE_CONCERN: Readonly<Record<string, Exclude<Concern, 'language'>>> = {
 
 /**
  * Rows the app's own buttons write in the Problems tab, whose `ruleId` is no rule of `RULES`: Check, Solve and Simulate say
- * what the design does at the model's values. An error of Solve or Simulate is the run itself failing, and an FMI file that
+ * what the design does at the model's values. A constraint Check could not evaluate carries the validator's code, and is
+ * sorted by it as after Validate. An error of Solve or Simulate is the run itself failing, and an FMI file that
  * is refused is not a model text: neither is about what the author wrote.
  */
 const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => Concern>> = {

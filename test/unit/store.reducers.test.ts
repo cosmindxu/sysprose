@@ -1678,6 +1678,74 @@ describe('useAppStore.simulate — a run stopped at a step it does not take says
     st().simulate();
     expect(st().diagnostics[0].message).not.toContain('Stopped:');
   });
+
+  /** The rows of a run that hold a value, and whether each says the run is not complete. */
+  const valueRows = (text: string, view: 'state' | 'action'): { rows: string[]; said: boolean[]; warned: boolean } => {
+    useAppStore.setState({ model: parseModel(text).model, activeView: view, selectionId: null });
+    st().simulate();
+    const rows = st().diagnostics.map((d) => d.message);
+    const values = rows.filter((r) => / = |loop ×|=\d/.test(r));
+    return { rows: values, said: values.map((r) => r.endsWith('(the run is not complete)')), warned: st().diagnostics.some((d) => d.severity === 'warning' && d.message.startsWith('Not run to its end')) };
+  };
+
+  it('every row that shows a value of an action whose loop never ends says the run is not complete', () => {
+    const flow = (until: string): string => `package P { action def F { attribute n : Integer := 0; out o : Integer; first start; then loop { assign n := n + 1; } until n == ${until}; then assign o := n; then done; } action ac { first start; then action f : F; then done; } }`;
+    for (const [until, ends] of [['5', true], ['-1', false]] as const) {
+      const got = valueRows(flow(until), 'action');
+      expect(got.rows.length).toBeGreaterThan(2);
+      expect(new Set(got.said)).toEqual(new Set([!ends]));
+      expect(got.warned).toBe(!ends);
+    }
+  });
+
+  it('the Simulation panel lists a machine a part exhibits, and says of its sample what the numbers are not', async () => {
+    const [{ createElement }, { createRoot }, { act }, { SimulationTab }] = await Promise.all([import('react'), import('react-dom/client'), import('react'), import('@ui/panels/SimulationTab')]);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const said = (id: string): string | undefined => host.querySelector(`[data-testid="${id}"]`)?.textContent ?? undefined;
+    const show = async (more: string): Promise<void> => {
+      useAppStore.setState({ model: parseModel(`package P { part h { attribute n : Real := 0; attribute y : Real := 0; exhibit state st { entry; then a; state a; state b; transition first a do assign n := n + 1 then b; ${more} } } }`).model });
+      await act(async () => {
+        root.render(createElement(SimulationTab));
+        st().simStart();
+      });
+    };
+    await show('transition first b then a;');
+    expect(said('sim-target')).toBe('st');
+    expect(said('sim-cut-off')).toContain('the run was cut off there');
+    expect(said('sim-trace-row')).toContain('(cut off)');
+    await show('transition first b do assign y := 1e400 then c; state c;');
+    expect(said('sim-cut-off')).toBeUndefined();
+    expect(said('sim-not-finite')).toBe('y is infinite, or past the largest number this tool holds');
+    // Play goes on by the clock: offered for a wait the machine has from its definition, and stopped where the run is cut off.
+    const play = (): HTMLButtonElement => host.querySelector('[data-testid="sim-play"]')!;
+    expect(play().disabled).toBe(true);
+    useAppStore.setState({ model: parseModel('package P { state def D { entry; then a; state a; state b; transition first a accept after 3 then b; } part h { exhibit state st : D { state c; transition first b then c; transition first c then b; } } }').model });
+    const st1 = st().model.all().find((e) => e.eClass === 'ExhibitStateUsage')!.id;
+    await act(async () => st().simStart(st1));
+    expect(play().disabled).toBe(false);
+    vi.useFakeTimers();
+    try {
+      await act(async () => st().simSetPlaying(true));
+      await act(async () => vi.advanceTimersByTime(20_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(st().simPlaying).toBe(false);
+    expect(st().simTrace.map((s) => s.cutOff !== undefined)).toEqual([false, false, false, true]);
+    await act(async () => {
+      st().simStop();
+      root.unmount();
+    });
+  });
+
+  it('so does every one of a machine cut off before it comes to rest', () => {
+    const machine = (more: string): string => `package P { state def M { attribute n : Integer := 0; entry; then a; state a; state b; transition first a do assign n := n + 1 then b; ${more} } }`;
+    const cut = valueRows(machine('transition first b then a;'), 'state');
+    expect(cut).toMatchObject({ rows: [expect.stringContaining('store: n = ')], said: [true], warned: true });
+    expect(valueRows(machine(''), 'state')).toEqual({ rows: ['store: n = 1'], said: [false], warned: false });
+  });
 });
 
 describe('useAppStore.solveParametric — the Solve rows carry their units (I6)', () => {
@@ -3941,6 +4009,30 @@ describe('store — Check lists one row per specialisation of a target', () => {
     const app = st().diagnostics.filter((d) => d.ruleId === 'constraint-check' && (d.instance !== undefined || d.instances !== undefined));
     const texts = (rows: Array<{ severity: string; message: string }>) => rows.map((d) => `${d.severity}: ${d.message}`).sort();
     expect(texts(app)).toEqual(texts(cli));
+  });
+
+  it('says a constraint is about the same thing as Validate does: unevaluated about the tool, violated about the design', () => {
+    const classes = (rule: string) => {
+      const ds = st().diagnostics;
+      const cs = validationApi.concernsOf(ds);
+      return ds.flatMap((d, i) => (d.ruleId === rule ? [`${cs[i]} ${d.severity} ${d.message}`] : [])).sort();
+    };
+    const family = (tr: string) => `package F { part def E; part def Fam {
+      variation part engine : E { variant part e4 : E; variant part e6 : E; } assert constraint sel { engine == engine::e4 } }
+      part city : Fam { part :>> engine = engine::${tr}; } }`;
+    const open = 'package U { part def A { attribute m : ScalarValues::Real; attribute k : ScalarValues::Real = 3.0; constraint c { m <= 5.0 } constraint bad { k <= 2.0 } constraint ok { k <= 4.0 } } part a : A; }';
+    for (const [text, unevaluated] of [[open, 'tool info'], [family('e4'), 'tool info'], [family('e6'), 'design warning']] as const) {
+      useAppStore.setState({ model: parseModel(text).model });
+      st().runValidation();
+      const validated = classes('constraint-violation');
+      expect(validated.some((r) => r.startsWith(unevaluated))).toBe(true);
+      st().runConstraintCheck();
+      // Check lists the satisfied ones too, about the design; what is left is what Validate said, word for word.
+      expect(classes('constraint-check').filter((r) => !r.startsWith('design info Constraint satisfied'))).toEqual(validated);
+    }
+    useAppStore.setState({ model: parseModel(open).model });
+    st().runConstraintCheck();
+    expect(classes('constraint-check')).toContain('design info Constraint satisfied: k <= 4.0');
   });
 
   it('still says what an equation defines', () => {

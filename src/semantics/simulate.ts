@@ -26,6 +26,9 @@
 import { pathValuesNested } from './path-values';
 import { type ElementId, type Model } from '@core/index';
 import {
+  cutOffSentence,
+  runComplete,
+  MAX_COMPLETION,
   refusalStopsRun,
   refusedStepSentence,
   runStateMachine,
@@ -37,7 +40,8 @@ import { quantityRefsIn } from './units-eval';
 import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
-import { evalStr, machineRegion, regionScope } from './mc/config';
+import { reportedValues } from './run-value';
+import { afterDuration, evalStr, machineRegion, regionScope } from './mc/config';
 
 /** A primitive simulation value (what a value snapshot / plot can carry). */
 export type SimValue = number | boolean | string;
@@ -96,8 +100,13 @@ export interface SimSample {
   activeStates: ElementId[];
   /** Declared names of the active states (aligned with `activeStates`). */
   activeStateNames: string[];
-  /** Snapshot of the value store (feature/variable name → primitive value). */
+  /**
+   * Snapshot of the value store (feature/variable name → primitive value). A number that is infinite, or not a number, is
+   * in words (`reportedValue`), for JSON has no such number; {@link notFinite} names it.
+   */
   values: Record<string, SimValue>;
+  /** The names in `values` whose number is in words: a string may hold the same words. Absent where there is none. */
+  notFinite?: string[];
   /** Transitions that fired DURING this step (delta since the previous sample). */
   fired: SimFire[];
   /** Live constraint/requirement status against this sample's values. */
@@ -110,10 +119,20 @@ export interface SimSample {
    * at that value), not re-derived by a constraint.
    */
   solved: Record<string, number>;
-  /** Whether the parametric solve converged this step (true when solve is off). */
+  /**
+   * Whether the parametric solve converged this step (true when solve is off). False too where a value of the run is not a
+   * finite number: nothing is solved then.
+   */
   solvedOk: boolean;
-  /** True when every concurrent region has reached a final/complete state. */
+  /** Has the machine ended (`StateRunResult.complete`), in a run that was not cut off? */
   complete: boolean;
+  /**
+   * Set from the sample on at which the run was cut off with a transition still to take
+   * (`StateRunResult.completionBudgetHit`): the active states and the values are where it was cut, and this says so.
+   */
+  cutOff?: string;
+  /** The guards the run could not decide up to here (`StateRunResult.undecided`): another run may be the one the text gives. */
+  undecided?: string[];
   /**
    * The step the run stopped at without taking it, from this sample on: a step
    * into the machine's own root or into a node under an action, which the
@@ -153,7 +172,7 @@ export interface SimTrace {
 export interface SimOptions {
   /** Cap on trace length (default 500). */
   maxSamples?: number;
-  /** Bound on automatic completion-transition chasing per step (default 64). */
+  /** Bound on automatic completion-transition chasing per step (default {@link MAX_COMPLETION}). */
   maxCompletion?: number;
   /** Initial value-store bindings (feature name → value), applied on every re-run. */
   initialStore?: Record<string, unknown>;
@@ -192,7 +211,7 @@ export class SimulationSession {
     opts: SimOptions = {},
   ) {
     this.behaviorId = behaviorId;
-    this.maxCompletion = opts.maxCompletion ?? 64;
+    this.maxCompletion = opts.maxCompletion ?? MAX_COMPLETION;
     this.maxSamples = Math.max(1, opts.maxSamples ?? DEFAULT_MAX_SAMPLES);
     this.initialStore = opts.initialStore;
     this.withSolve = opts.solve ?? false;
@@ -302,11 +321,11 @@ export class SimulationSession {
       event,
       activeStates: res.activeStates.slice(),
       activeStateNames: res.activeStates.map((id) => this.model.get(id)?.declaredName ?? ''),
-      values: snapshotValues(res.valueStore),
+      ...snapshotValues(res.valueStore),
       fired,
-      // The legacy flat/parallel path leaves `complete` undefined ("not tracked");
-      // derive it from the active states rather than defaulting to false.
-      complete: res.complete ?? allFinal(this.model, res.activeStates),
+      complete: runComplete(res),
+      ...(res.undecided === undefined ? {} : { undecided: res.undecided }),
+      ...(res.completionBudgetHit === true ? { cutOff: cutOffSentence(this.maxCompletion) } : {}),
       // constraints filled in below (they overlay the parametric-solved values).
       constraints: [],
       solved: {},
@@ -360,10 +379,13 @@ export class SimulationSession {
    * last determined value.
    */
   private solveSample(model: Model, store: Map<string, unknown>): { solved: Record<string, number>; ok: boolean; values: ReadonlyMap<ElementId, number> } {
+    // A value that is no finite number cannot be held constant, and solved with the one the text states instead the answer
+    // would be of another run.
+    if ([...store.values()].some((v) => typeof v === 'number' && !Number.isFinite(v))) return { solved: {}, ok: false, values: new Map() };
     const fixed = new Map<ElementId, number>();
     const scope = regionScope(model, this.behaviorId);
     for (const [name, v] of store) {
-      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      if (typeof v !== 'number') continue;
       // The feature the run keeps under the name, and not one of a part inside that is named the same.
       const f = scope.feature(name) ?? scope.inside(name);
       if (f) fixed.set(f.id, v);
@@ -399,20 +421,24 @@ export function simulateStateMachine(
 }
 
 /**
- * Has the run come to rest at `sample`: is it complete, or stopped at a step it
- * does not take ({@link SimSample.refused}) with the whole run stopped? No clock
- * advance moves such a run on, so the Simulation tab's Play stops there rather
+ * Has the run come to rest at `sample`: is it complete, cut off
+ * ({@link SimSample.cutOff}), or stopped at a step it does not take
+ * ({@link SimSample.refused}) with the whole run stopped? No clock advance moves
+ * such a run on, or none that is a run of the machine, so the Simulation tab's Play stops there rather
  * than re-run the interpreter over a growing script up to the sample cap. A
  * parallel machine whose one region stopped is not at rest: its other regions
  * run on ({@link SimRefusal.stopsRun}).
  */
 export function simulationAtRest(sample: SimSample): boolean {
-  return sample.complete || sample.refused?.stopsRun === true;
+  return sample.complete || sample.cutOff !== undefined || sample.refused?.stopsRun === true;
 }
 
+/** A state in the text: `state def`, `state`, `exhibit state`. */
+const STATES = new Set(['StateDefinition', 'StateUsage', 'ExhibitStateUsage']);
+
 /**
- * Is `id` a state machine that can be time-stepped (a StateUsage/StateDefinition
- * whose own region holds at least one transition)?
+ * Is `id` a state machine that can be time-stepped (a state definition, a state
+ * or an `exhibit state`, whose own region holds at least one transition)?
  *
  * THE REGION, NOT EVERY DESCENDANT, the containment the interpreter runs over
  * (`runRegion`, `machineRegion`): a `state def` written inside is a machine
@@ -423,8 +449,13 @@ export function simulationAtRest(sample: SimSample): boolean {
  */
 export function isSimulatable(model: Model, id: ElementId): boolean {
   const el = model.get(id);
-  if (!el || (el.eClass !== 'StateUsage' && el.eClass !== 'StateDefinition')) return false;
+  if (!el || !STATES.has(el.eClass)) return false;
   return machineRegion(model, id).descendants.some((e) => e.eClass === 'TransitionUsage');
+}
+
+/** Does the machine wait for a time anywhere (`accept after 5`, `after(n)`), in a step it has from its general too? */
+export function hasWait(model: Model, id: ElementId): boolean {
+  return machineRegion(model, id).descendants.some((e) => e.eClass === 'TransitionUsage' && afterDuration(e) !== undefined);
 }
 
 /**
@@ -484,25 +515,10 @@ function multisetDelta(prev: SimFire[], next: SimFire[]): SimFire[] {
   return delta;
 }
 
-/** A final/complete state (mirrors execute.ts's own final-state predicate). */
-function isFinalState(model: Model, stateId: ElementId): boolean {
-  const s = model.get(stateId);
-  if (!s) return false;
-  return s.attrs.kind === 'final' || s.attrs.isFinal === true || s.declaredName === 'final';
-}
-
-/** True when there is ≥1 active state and every one is a final state. */
-function allFinal(model: Model, states: ElementId[]): boolean {
-  return states.length > 0 && states.every((id) => isFinalState(model, id));
-}
-
-/** Filter a value store down to plottable primitives. */
-function snapshotValues(store: Map<string, unknown>): Record<string, SimValue> {
-  const out: Record<string, SimValue> = {};
-  for (const [k, v] of store) {
-    if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') out[k] = v;
-  }
-  return out;
+/** The primitives of a value store, a number that is not finite in words, and the names of those that are. */
+function snapshotValues(store: Map<string, unknown>): { values: Record<string, SimValue>; notFinite?: string[] } {
+  const plain = [...store].filter(([, v]) => typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string');
+  return reportedValues(plain) as { values: Record<string, SimValue>; notFinite?: string[] };
 }
 
 /**

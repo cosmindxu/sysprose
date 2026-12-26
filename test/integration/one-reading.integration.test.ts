@@ -166,11 +166,15 @@ describe('one relation, every surface', () => {
   }, 60_000);
 
   it.each(MACHINES)('a machine: $name', async (c) => {
-    expect(wrong(await askMachine(c), c.truth)).toEqual([]);
+    const got = await askMachine(c);
+    expect(wrong(got, c.truth)).toEqual([]);
+    if (c.decided) expect(got, 'every surface answers').toEqual(Object.fromEntries(Object.keys(got).map((k) => [k, c.truth])));
   }, 60_000);
 
   it.each(ACTIONS)('an action: $name', async (c) => {
-    expect(wrong(await askAction(c), c.truth)).toEqual([]);
+    const got = await askAction(c);
+    expect(wrong(got, c.truth)).toEqual([]);
+    if (c.decided) expect(got, 'every surface answers').toEqual(Object.fromEntries(Object.keys(got).map((k) => [k, c.truth])));
   }, 60_000);
 
   it.each(NUMBERS)('the number of a feature: $name', async ({ beside, holds, x }) => {
@@ -272,5 +276,21 @@ describe('one relation, every surface', () => {
     expect(links!.text).toMatch(/demand P::f 0\.7 kg$/m);
     expect(family!.text).toMatch(/P::c.*VIOLATED/);
     expect(family!.code).toBe(1);
+  }, 120_000);
+
+  it('the command line simulates a machine a part exhibits, by its name', () => {
+    const body = `part h { attribute x : Real := 0.0; exhibit state st { constraint k { x == 15.0 } entry; then a; state a; state b;
+      transition first a accept go do action { for i in 1..5 { assign x := x + i; } } then b; } }`;
+    const [named, first, wrongName] = commandLine(body, [['simulate', '--element', 'st'], ['simulate'], ['simulate', '--element', 'h']]);
+    expect(named!.text).toMatch(/P::h::st \[ExhibitStateUsage\]/);
+    expect(named!.text).toMatch(/1 {2}t=0 {2}go -> b {2}x = 15\n\s+k: satisfied/);
+    expect(first!.text).toBe(named!.text);
+    expect([named!.code, wrongName!.code]).toEqual([0, 2]);
+    const [cut, json] = commandLine(`part h { attribute x : Real := 0.0; attribute y : Real := 0.0; exhibit state st { entry; then a; state a; state b;
+      transition first a do assign x := x + 1.0 then b; transition first b do assign y := 1e400 then a; } }`, [['simulate'], ['simulate', '--json']]);
+    expect(cut!.text).toMatch(/y = infinite, or past the largest number this tool holds.* {2}\(cut off\)\n {2}cut off: the machine still had/);
+    const sample = (JSON.parse(json!.text) as { simulation: { trace: { samples: { values: unknown; cutOff: string }[] } } }).simulation.trace.samples[0]!;
+    expect(sample.values).toMatchObject({ y: 'infinite, or past the largest number this tool holds' });
+    expect(sample.cutOff).toContain('cut off');
   }, 120_000);
 });

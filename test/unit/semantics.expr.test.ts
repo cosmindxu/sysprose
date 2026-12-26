@@ -227,6 +227,13 @@ describe('semantics — expression parser + evaluator', () => {
     expect(() => parseExpr('(1 + 2')).toThrow();
   });
 
+  it('reads the global scope of a qualified name, and nothing else that starts with `$`', () => {
+    expect(parseExpr('$::P::v > 1.0')).toMatchObject({ left: { kind: 'ref', qualifier: '$::P', path: ['v'] } });
+    expect(parseExpr('$ :: v')).toEqual({ kind: 'ref', qualifier: '$', path: ['v'] });
+    expect(parseExpr("'$'::P::v")).toEqual({ kind: 'ref', qualifier: "'$'::P", path: ['v'] });
+    for (const text of ['$v', '$', '$.v', 'a.$::P::v', '1 + $']) expect(() => parseExpr(text)).toThrow();
+  });
+
   it('exprEqual compares two trees node for node, every numeral as written', () => {
     const same = (a: string, b: string) => exprEqual(parseExpr(a), parseExpr(b));
     expect(same('(x + y) * 2.0', '(x+y)*2.0')).toBe(true);

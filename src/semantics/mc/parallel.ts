@@ -51,6 +51,10 @@ import {
   entryStartUnreadOf,
   hashConfig,
   initialConfig,
+  endRoot,
+  machineEnded,
+  openRoot,
+  regionShapes,
   isCompletion,
   isFinalState,
   regionsAllFinal,
@@ -85,9 +89,9 @@ export function isParallelRoot(model: Model, machineId: ElementId): boolean {
 
 /**
  * The opening of a parallel machine ROOT, before its regions are entered: the machine is the active state, as a
- * parallel state nested in an ordinary machine is once the machine reaches it. The machine's own entry is not run
- * (as for any machine root: `initialConfig` enters its first state, not the machine); the regions are entered by
- * {@link enterRegions} here and by the interpreter's own copy of it.
+ * parallel state nested in an ordinary machine is once the machine reaches it. The machine's own entry is performed
+ * before (`openRoot`, as for any machine root); the regions are entered by {@link enterRegions} here and by the
+ * interpreter's own copy of it.
  */
 export function rootConfig(machineId: ElementId, seed: Parameters<typeof initialConfig>[2] = {}): StepResult {
   const clock = seed.clock ?? 0;
@@ -370,15 +374,28 @@ export function enterRegions(model: Model, cfg: MachineConfig): StepResult {
   };
 }
 
-/** `initialConfig`, then the regions of a parallel state the machine opens in. */
+/** The machine's own entry and do, `initialConfig`, then the regions of a parallel state the machine opens in. */
 export function openConfig(
   model: Model,
   regionId: ElementId,
   seed: Parameters<typeof initialConfig>[2] = {},
 ): StepResult {
-  const o = isParallelRoot(model, regionId) ? rootConfig(regionId, seed) : initialConfig(model, regionId, seed);
+  const store = new Map(seed.store ?? []);
+  const performed: StepEffects['performed'][number][] = [];
+  openRoot(model, regionId, store, performed);
+  const o = isParallelRoot(model, regionId) ? rootConfig(regionId, { ...seed, store }) : initialConfig(model, regionId, { ...seed, store });
   const e = enterRegions(model, o.config);
-  return { config: e.config, effects: merge(o.effects, e.effects) };
+  return atEnd(model, { config: e.config, effects: merge(merge({ visited: [], fired: [], performed }, o.effects), e.effects) });
+}
+
+/** `r`, with the machine's own exit performed where it has brought the machine to its end. Nothing leaves that configuration. */
+function atEnd(model: Model, r: StepResult): StepResult {
+  const { config: cfg } = r;
+  if (!machineEnded(model, cfg.regionId, cfg.stack, cfg.par === undefined ? undefined : regionShapes(cfg.par))) return r;
+  const store = new Map(cfg.store);
+  const performed: StepEffects['performed'][number][] = [];
+  endRoot(model, cfg.regionId, store, performed);
+  return { config: { ...cfg, store }, effects: merge(r.effects, { visited: [], fired: [], performed }) };
 }
 
 function merge(a: StepEffects, b: StepEffects): StepEffects {
@@ -401,7 +418,7 @@ function regionView(cfg: MachineConfig, i: number): MachineConfig {
 
 /** Take one choice inside region `i` — a transition of the region, or a macro of the regions of a parallel state it ends in. */
 function stepInRegion(model: Model, cfg: MachineConfig, i: number, choice: EnabledTransition): StepResult {
-  const r = advanceConfig(model, regionView(cfg, i), choice);
+  const r = advance(model, regionView(cfg, i), choice);
   const regs = cfg.par!.regs.map((rg, k) =>
     k === i ? { id: rg.id, stack: r.config.stack, entryTime: r.config.entryTime, ...(r.config.par === undefined ? {} : { par: r.config.par }) } : rg,
   );
@@ -517,12 +534,17 @@ export function candidatesOf(model: Model, cfg: MachineConfig, input: StepInput,
   return { enabled: dwell ? [...enabled, ...outer.enabled] : enabled, undetermined, regionChoices };
 }
 
+/** Take one step of the machine ({@link advance}); one that brings it to its end performs its own exit. */
+export function advanceConfig(model: Model, cfg: MachineConfig, choice: EnabledTransition): StepResult {
+  return atEnd(model, advance(model, cfg, choice));
+}
+
 /**
  * {@link stepConfig}, for a configuration that may be in a parallel state, and for a step that enters one: a macro
  * choice takes its regions' picks in order; any other choice first leaves every region, then steps, then enters the
  * regions of a parallel state it lands in.
  */
-export function advanceConfig(model: Model, cfg: MachineConfig, choice: EnabledTransition): StepResult {
+function advance(model: Model, cfg: MachineConfig, choice: EnabledTransition): StepResult {
   if (choice.macro !== undefined) {
     let at = cfg;
     let effects: StepEffects = { visited: [], fired: [], performed: [] };

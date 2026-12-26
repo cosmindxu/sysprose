@@ -2489,6 +2489,26 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [x] A site that points its own name at 127.0.0.1 could read a local server without a token; it checks `Host` too.
 - [x] The relay let any page join when no origin was listed, where its own comment said this computer's only.
 
+## Wrong answers an independent reading found (2026-12-26)
+
+Two searches compared the tool with interpreters written from the standard alone: 17 definite answers were wrong, most of them alike in
+every reader, which is why comparing the readers never showed them.
+
+- [ ] **Behaviour**: a machine that inherits its states and adds one opens in the wrong one; an action usage with a step of its own drops
+      the inherited ones; a completion transition in a region entered in the middle of a run waits for the next event; an action stuck at
+      a join is complete; the walk calls a transition dead that another region's exit allows; a time advance is one instant; a change
+      trigger true on entry waits for the script; `st : D {}` runs nothing and is complete; steps without an order run as written.
+- [ ] **Proofs and checks**: a variation is read at its type's default; `satisfy r;` in a part reads the subject's defaults; a refinement
+      through another part of the same type; an inherited assumption dropped; a requirement refuted whose assumption is not encoded;
+      bounds across a binding; a part of multiplicity 0.
+- [ ] **Keep both comparisons as tests.**
+- [ ] **Two values joined by long chains of bindings** are looked for from each end: half a second for 240 of them.
+
+## Agents and other people's models (2026-12-26)
+
+- [ ] **Guidance of an imported file says where it is from.** A `#prompt` in a file someone else wrote reaches an agent as guidance, for that
+      is what the tag means. Name the file beside it, and do not hold it back (decided 2026-12-26).
+
 ## Requirements in words (req-words, 2026-12-23)
 
 SysML v2 §7.21.1 lets a requirement's constraints be text statements, constraint expressions, or both. These are the places
@@ -2522,20 +2542,41 @@ Wrong or misleading today, most important first:
 - [x] **`--allow-inconclusive` forgives a requirement with nothing to check** (*ran*: exit 0). Kept, as documented and tested
       (decided 2026-12-23): the run says how many of the forgiven rows state no clause, and `--require-clauses` does not
       forgive them.
-- [ ] **An untagged requirement inside a `#prose package`** gets the row "carries prose and no constraint body" although it has
-      a clause. The run is exit 2 and the package is listed as left out; the sentence is wrong.
-- [ ] **A constraint that could not be evaluated is about the `tool` after Validate and the `design` after Check** in the
-      Problems tab: Check gives satisfied and unevaluated rows one rule id, so the class cannot tell them apart.
+- [x] **An untagged requirement inside a `#prose package`** got the row "carries prose and no constraint body" although it has
+      a clause. `verify`, `obligations` and `consistency` name the clause and the tag now; the run is exit 2 as before.
+- [ ] **The sentence of a consistent set still counts such a requirement** among those that "state no relation at all"
+      (`src/semantics/consistency.ts`); the line and the finding about the requirement are right.
+- [ ] **The sentence about a clause a tag leaves out belongs in `noFormalClauseDetail`** (`src/semantics/obligations.ts`). It is
+      put into the rows by `sayingTheTag` in `src/api/verification.ts`, so a caller of `obligationsOf` still gets "carries prose".
+- [ ] **After a load error a name can hold a line break** (`requirement def '<x>` with the quote closed on a later line) and breaks
+      a line of the report. The file is an error and the report says it is degraded; such a name in a file that loads is refused.
+- [x] **A constraint that could not be evaluated was about the `tool` after Validate and the `design` after Check** in the
+      Problems tab. Check gives that row the validator's code and sentence now, so both say `tool`; the rule id is as it was.
 - [x] **`assert satisfy r by p;`** was saved as two statements, `assert constraint;` and `satisfy r by p;`. It is one, kept.
 
 Small additions that rest on what exists:
 
-- [ ] **A changed sentence under a proof is a finding of its own** (*ran*: 25 to 15 kg in the text, no warning from the check).
-      Not `stale-evidence`: the text cannot change what was proved about the clause.
-- [ ] **`consistency` shows the sentences of a conflicting set beside their clauses.** Both: a mistyped clause makes a conflict
-      the words do not have. It counts only the requirements it encoded.
+- [x] **A changed sentence under a proof is a finding of its own** (`validation/requirement-reworded`, a warning of `npm run
+      check`). A record holds a digest of the words since; one written before that says nothing.
+- [x] **`consistency` shows the sentences of a conflicting set beside their clauses**, printed and as `statement` in the
+      `core` of `--json`: a mistyped clause makes a conflict the words do not have.
 - [ ] **`property-check` prints a value the clause allows and one it refuses**, computed each time and never stored, labelled
       "what the clause allows, not what the text says". Gate 4 already finds both and drops them.
-- [ ] **Imported or quoted requirement text is marked as data** where `property-draft` hands it to an agent: an instruction
-      written into a `doc` arrives there unmarked today (*ran* by a reviewer).
+- [x] **Requirement text is marked as data** where `property-draft` hands it to an agent: every line is quoted with `|` under a
+      line that says so, and `--json` has `statementNotice` beside `statement`.
+- [ ] **A `#prompt` in an imported file reaches an agent as guidance**, by `prompts` and `property-draft`: the tag means that,
+      and nothing says which file or author it came from. To decide: whether imported guidance is marked, and by what.
 
+## Runs and their values (wt2-runs, 2026-12-26)
+
+- [ ] **A number too large to hold is still `Infinity` or `null` outside a run** (*ran*). `obligations` prints `x == Infinity` for
+      `attribute x : Real = 1e400;`, with `null` in the node of its JSON, and the check of a declared type says "Value null of … is
+      inconsistent". The reports of runs and the witness of `verify` say it in words (`src/semantics/run-value.ts`).
+- [ ] **There is no REST route for a simulation.** `GET /analytics/execution` runs every behaviour once; `simulationReport` is
+      reached from the API in process and from `sysprose simulate` only.
+- [ ] **The `do` of a composite state is performed at once on entry**, though its substates may overlap it (StatePerformances:
+      `do.startShot then nonDoMiddle.startShot`). For the machine itself a `do` that changes a value is refused
+      (`docs/06` §8.19); inside a machine it is not, so a guard of a substate that reads the value is decided on one order.
+- [ ] **A machine's `do` that changes only what nothing reads refuses `reach` too.** Its states and transitions do not depend on
+      it. To let it through, everything that shows or reads the value (a run's values, a constraint, a property) has to say that it
+      cannot tell.

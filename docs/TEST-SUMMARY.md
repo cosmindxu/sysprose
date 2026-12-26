@@ -5,7 +5,7 @@
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
 - **Files:** 211
-- **Tests:** 7577 total — 7577 passed, 0 failed, 0 skipped
+- **Tests:** 7821 total — 7821 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -25,10 +25,10 @@
 | test/integration/execution.integration.test.ts | 6 | 0 | 0 |
 | test/integration/full-library.load.test.ts | 8 | 0 | 0 |
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
-| test/integration/generated-models.integration.test.ts | 65 | 0 | 0 |
+| test/integration/generated-models.integration.test.ts | 181 | 0 | 0 |
 | test/integration/library-resolve.fixpoint.test.ts | 6 | 0 | 0 |
 | test/integration/library-resolve.integration.test.ts | 5 | 0 | 0 |
-| test/integration/one-reading.integration.test.ts | 309 | 0 | 0 |
+| test/integration/one-reading.integration.test.ts | 359 | 0 | 0 |
 | test/integration/persist-api.persistence.test.ts | 21 | 0 | 0 |
 | test/integration/persist-api.rest.test.ts | 12 | 0 | 0 |
 | test/integration/persist-api.sdk.test.ts | 8 | 0 | 0 |
@@ -51,7 +51,7 @@
 | test/server/oslc-rdf.test.ts | 11 | 0 | 0 |
 | test/server/oslc-shapes.test.ts | 11 | 0 | 0 |
 | test/unit/api.analytics.test.ts | 74 | 0 | 0 |
-| test/unit/api.evidence.test.ts | 55 | 0 | 0 |
+| test/unit/api.evidence.test.ts | 56 | 0 | 0 |
 | test/unit/api.oslc.test.ts | 10 | 0 | 0 |
 | test/unit/api.prompts.test.ts | 14 | 0 | 0 |
 | test/unit/api.query.test.ts | 18 | 0 | 0 |
@@ -113,7 +113,7 @@
 | test/unit/regroup.test.ts | 34 | 0 | 0 |
 | test/unit/reparent-target.test.ts | 14 | 0 | 0 |
 | test/unit/requirements-table.test.ts | 20 | 0 | 0 |
-| test/unit/requirements-words.test.ts | 15 | 0 | 0 |
+| test/unit/requirements-words.test.ts | 37 | 0 | 0 |
 | test/unit/scenarios.test.ts | 3 | 0 | 0 |
 | test/unit/semantics.bind.test.ts | 34 | 0 | 0 |
 | test/unit/semantics.composite-completion.test.ts | 8 | 0 | 0 |
@@ -124,10 +124,10 @@
 | test/unit/semantics.derived-scope.test.ts | 33 | 0 | 0 |
 | test/unit/semantics.entry-ref-effects.test.ts | 12 | 0 | 0 |
 | test/unit/semantics.evaluate-model.test.ts | 382 | 0 | 0 |
-| test/unit/semantics.execute-full.test.ts | 14 | 0 | 0 |
+| test/unit/semantics.execute-full.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.execute.test.ts | 36 | 0 | 0 |
 | test/unit/semantics.execution-full.test.ts | 22 | 0 | 0 |
-| test/unit/semantics.expr.test.ts | 22 | 0 | 0 |
+| test/unit/semantics.expr.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.featuring.test.ts | 11 | 0 | 0 |
 | test/unit/semantics.icd.test.ts | 43 | 0 | 0 |
 | test/unit/semantics.inheritance.test.ts | 14 | 0 | 0 |
@@ -145,7 +145,7 @@
 | test/unit/semantics.mc.recovery.test.ts | 32 | 0 | 0 |
 | test/unit/semantics.mc.redefinition-merge.test.ts | 2 | 0 | 0 |
 | test/unit/semantics.mc.redefinition.test.ts | 10 | 0 | 0 |
-| test/unit/semantics.mc.refine.test.ts | 48 | 0 | 0 |
+| test/unit/semantics.mc.refine.test.ts | 54 | 0 | 0 |
 | test/unit/semantics.mc.scc.test.ts | 28 | 0 | 0 |
 | test/unit/semantics.mc.successors.test.ts | 40 | 0 | 0 |
 | test/unit/semantics.mc.traps.test.ts | 31 | 0 | 0 |
@@ -168,15 +168,15 @@
 | test/unit/semantics.solver-ineq.test.ts | 25 | 0 | 0 |
 | test/unit/semantics.solver-units.test.ts | 134 | 0 | 0 |
 | test/unit/semantics.solver.test.ts | 112 | 0 | 0 |
-| test/unit/semantics.state-effects.test.ts | 17 | 0 | 0 |
+| test/unit/semantics.state-effects.test.ts | 29 | 0 | 0 |
 | test/unit/semantics.statement-kind.test.ts | 37 | 0 | 0 |
 | test/unit/semantics.units-eval.test.ts | 52 | 0 | 0 |
 | test/unit/semantics.units.test.ts | 81 | 0 | 0 |
-| test/unit/semantics.variability.test.ts | 113 | 0 | 0 |
-| test/unit/simulate.test.ts | 32 | 0 | 0 |
+| test/unit/semantics.variability.test.ts | 115 | 0 | 0 |
+| test/unit/simulate.test.ts | 44 | 0 | 0 |
 | test/unit/smt-z3-bridge-death.test.ts | 43 | 0 | 0 |
 | test/unit/store.library-refresh.test.ts | 6 | 0 | 0 |
-| test/unit/store.reducers.test.ts | 354 | 0 | 0 |
+| test/unit/store.reducers.test.ts | 358 | 0 | 0 |
 | test/unit/text.bracket-expr.test.ts | 52 | 0 | 0 |
 | test/unit/text.change-trigger.test.ts | 12 | 0 | 0 |
 | test/unit/text.clause-bodies.test.ts | 31 | 0 | 0 |
@@ -192,7 +192,7 @@
 | test/unit/text.load.test.ts | 15 | 0 | 0 |
 | test/unit/text.notation-names.test.ts | 35 | 0 | 0 |
 | test/unit/text.notation-read-saves.test.ts | 64 | 0 | 0 |
-| test/unit/text.notation-read.test.ts | 209 | 0 | 0 |
+| test/unit/text.notation-read.test.ts | 211 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
 | test/unit/text.payload-done.test.ts | 6 | 0 | 0 |
 | test/unit/text.recovery-honesty.test.ts | 37 | 0 | 0 |
@@ -218,5 +218,5 @@
 | test/unit/validation.connection.test.ts | 34 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 28 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 192 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 199 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 23 | 0 | 0 |

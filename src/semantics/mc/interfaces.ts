@@ -44,6 +44,8 @@ import {
   isParallelState,
   machineRegion,
   timeTriggerLabel,
+  mayAct,
+  rootBehaviours,
 } from './config';
 import { stateMachinesIn } from './explore';
 
@@ -217,6 +219,12 @@ function readSide(model: Model, owner: ElementRecord, mine: readonly Mine[]): Si
       cur = owner?.ownerId ?? null;
     }
     if (!belongsToStateAction) return refuse(`${label} has a send outside a state's entry/exit action, which this reading does not attribute`);
+  }
+  // Those it only names, or has from its general, are not written in it.
+  for (const ph of ['entry', 'do', 'exit'] as const) {
+    for (const sub of rootBehaviours(model, machine, ph)) {
+      if (mayAct(model, sub) && subactionSends(model, sub, `the root ${ph} action of ${label}`).length > 0) return refuse(`${label} has a send in a root entry/do/exit action, which this reading does not attribute`);
+    }
   }
   const states = directStates(model, machine);
   for (const d of view.descendants) {

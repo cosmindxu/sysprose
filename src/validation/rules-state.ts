@@ -183,7 +183,7 @@ export const guardNotBoolean: ValidationRule = {
       // somewhere in the model (§7.5 resolves a qualified name through its qualifying namespaces), and of a feature
       // chain only the head is looked up, as before.
       // What the transition accepts is a feature its guard reads by name: `accept pub : Publish if pub.topic == t`.
-      const declared = (n: string): boolean => n.split('.')[0] === tr.attrs.payloadName || n.split('.')[0].split('::').every((seg) => names!.has(seg.replace(/^'|'$/g, '')));
+      const declared = (n: string): boolean => n.split('.')[0] === tr.attrs.payloadName || n.replace(/^\$::/, '').split('.')[0].split('::').every((seg) => names!.has(seg.replace(/^'|'$/g, '')));
       const missing = read.filter((n) => !declared(n));
       if (missing.length > 0) {
         out.push(

@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:331-344` (`diagramRootId`, the diagram
-scope), `1578-1752` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `2823-2840` (`pinNodePositions`: the move itself), `2416-2475`
+(the grouping); `src/ui/store.ts:332-345` (`diagramRootId`, the diagram
+scope), `1583-1757` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `2828-2845` (`pinNodePositions`: the move itself), `2421-2480`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4569-4611` (`openText`: a file opened as text starts afresh).
+`4578-4620` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -721,16 +721,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1807-1943` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2181-2323` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2103-2154` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2332-2517` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1812-1948` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2186-2328` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2108-2159` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2337-2522` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `917-974` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3118-3149`
-(`createElement`: a new element), `3441-3509` (`reparent`, `reparentMany`: a
-move), `5307-5368` (`libraryNote`: the note that says so), `3951-3964`
-(`applyText`), `4419-4473` (`undo`, `redo`), `5396-5454`
+field's change over typed text), `918-975` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3123-3154`
+(`createElement`: a new element), `3446-3514` (`reparent`, `reparentMany`: a
+move), `5316-5377` (`libraryNote`: the note that says so), `3960-3973`
+(`applyText`), `4428-4482` (`undo`, `redo`), `5405-5463`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -746,8 +746,8 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
-| **Validate** | the rule engine (84 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (85 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
+| **Validate** | the rule engine (85 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
@@ -2564,7 +2564,10 @@ or `assume` clause, so there is nothing to encode — its asserted `s.L == 50.0`
 (…::R::ca) is a fact of the model …*). The definition itself, and a requirement
 whose own body is only such an assert, file no requirement row at all: the
 assert is an axiom and nothing more, and `contracts` lists each of them as *no
-formal clause*, saying its asserted body is a fact of the model and not prose. A relation over the value the assert contradicts is
+formal clause*, saying its asserted body is a fact of the model and not prose. A requirement
+whose clause a `#prose` or `#prompt` tag leaves out, on the clause or on a
+package around it, is `no formal clause` too, and its sentence names the clause
+and the tag. A relation over the value the assert contradicts is
 decided by neither engine of `verify` (see *A `default` stands against every
 assertion*, above). `discharged` and `stale` are read back from an evidence record, so
 nothing is ever discharged here today.
@@ -2663,6 +2666,12 @@ examples/uav-isr.sysml: UAVSurveillanceSystem::MassRequirement — the encodable
     ...
   meaning is not checked; read the back-translation.
 ```
+
+The requirement's own text is printed as a quotation, every line of it after a
+`|`, and `--json` gives it as `statement` with a `statementNotice` beside it. It
+is data: it may come from an imported file, and an instruction written in it is
+not one for the agent that reads the draft. Guidance meant for the agent is what
+a `#prompt` carries.
 
 Every name in that dictionary is written **through the subject** — `uav.mtow`,
 never a bare `mtow`. That is not decoration: the shipped example has two features
@@ -3161,10 +3170,18 @@ conflict.sysml: 1 inconsistent, 0 inconclusive, 0 consistent — 2 requirement(s
     verification/inconsistent-requirements
     a minimal conflicting subset, 2 member(s):
       R-UAV-002  uav.mtow <= 25.0 [kg]  [guarantee: ConsistencyConflict::MassCeiling::mtowCeiling]
+        text: (none)
       R-UAV-004  uav.mtow >= 30.0 [kg]  [guarantee: ConsistencyConflict::MassFloor::mtowFloor]
+        text: (none)
 $ echo $?
 1
 ```
+
+**Compare each clause with its text.** Under each requirement's clause the report
+prints what the requirement says in words (its `doc`; this file has none), and
+`--json` gives it as `statement` on each member of the `core`. Only the clauses
+were checked. A clause typed `<= 2.5` under *no more than 25 kg* makes a conflict
+the words do not have.
 
 **Exit 1 means the same kind of thing here as it does for `verify`:** a decided
 finding about your model. `verification/inconsistent-requirements` is an
@@ -3910,6 +3927,16 @@ UAVPowerBudget::FlightController — then re-run `verify --record` and `evidence
 comparison is scoped to what this proof stood on, so an edit elsewhere in the file is not
 reported here.
 ```
+
+**Changed words are another finding.** Edit the `doc` of a requirement from *no
+more than 25 kg* to *15 kg* and leave its clause: the proof stands, because it is
+about the clause, and `npm run check` warns with `validation/requirement-reworded`
+that the words changed after the evidence was recorded. Read the clause against
+the new words, then run `verify --record` and `evidence-attach` again. A record
+holds a digest of the words of its requirement: its `doc`s, those inside its
+clauses, and those of the requirements it specialises. A comment beside a `doc`
+is not watched, and neither is the `doc` of a usage whose evidence is attached to
+its definition. A record written before this tool kept the digest is not reported.
 
 **The parts are different ways a proof dies, and most of them do not look like
 an edit to the proof.** An axiom in the footprint changing what it says is the
@@ -5123,8 +5150,9 @@ machine on a part gets `no verdict` with the reason; a walk cut by its bound is
 without the flag nothing changes.
 
 **Known limits (no compatibility claim).** A send in the machine root's own
-`entry`/`do`/`exit` action makes the connected pair `no verdict`, because the
-composition reads state actions. A shared port connected by links under
+`entry`/`do`/`exit` action, written there, named by it or had from its general,
+makes the connected pair `no verdict`, because the composition reads state
+actions. A shared port connected by links under
 different owners also makes each affected pair `no verdict`; the owner-local
 composition cannot determine their joint protocol. A machine with a
 load-refused step also makes the pair `no verdict`, since the omitted step
@@ -5237,6 +5265,33 @@ connection of a path shows the flow as `(hop i of n)` (an optional `hop` field o
 A connection that ends on a port of an enclosing component, which delegates one-to-one (one connection owned by that
 component) to a port of a component inside it, reaches that inner component: a function on the inner one is carried
 (a legal allocation is not flagged), and a function on a sibling the port does not delegate to is a finding.
+
+### What a machine does itself: its own entry, do and exit
+
+A machine's own `entry` is performed once, before its first state is entered, and its own `exit` once, when it ends (SysML v2
+§7.18.2). So with `entry action { assign y := 5.0; } then a;` every guard after it reads 5, in a run, in `reach` and in
+`check-behaviour`. Its own `do` goes on beside its states, and nothing says when a change it makes happens: a machine whose `do`
+changes a value is not run and gets no verdict, and the reason is printed. Write the change in the entry, or in the state it
+belongs to.
+
+### One run of a state machine: `sysprose simulate`
+
+```bash
+npm run sysprose -- simulate model.sysml --element st
+```
+
+The command runs one state machine, a `state def`, a `state` or an `exhibit state`, and prints a line per
+step: the clock, the event, the active states and the values. The machine is offered each of its events once,
+in the order they are written, then its longest wait passes. Without `--element` the first machine of the
+model is run. It is one run and no verdict: `reach` and `check-behaviour` read every run.
+
+A run that does not start, stops, or is cut off before it comes to rest says so, beside the values it had there. So does
+one that came to a guard it could not decide, with the transition it did not take.
+A run is **complete** where the machine has ended: it stands at `done` or a final state of its own, or, for a
+parallel machine, every region does. A machine at rest in another state is not complete, and neither is one in
+which only a composite state came to its end. The Simulate button, the Simulation tab and the reports all mean this.
+A number too large to hold, or none at all, is said in words, in the text and in `--json`, where `notFinite`
+lists the names of those values.
 
 ### Physical capacity: `sysprose links --budget`
 
@@ -5845,9 +5900,9 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3634-3816` (`runValidation`,
-`solveParametric`: the four buttons), `2325-2517` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2469-2476` (`feasible`), `src/ui/App.tsx:47-95`
+**Source of truth:** `src/ui/store.ts:3639-3825` (`runValidation`,
+`solveParametric`: the four buttons), `2330-2522` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2473-2480` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -5874,7 +5929,8 @@ In the app, each row of the Problems tab names its kind, and the four buttons ab
 hide one kind. All four start shown. While any finding is hidden, the bar says how many, names the errors among them, and
 offers **Show all**; the count on the tab is always of every finding. The filter changes the list only, not what is checked,
 exported or judged. It stays while you look at another tab, and a reload shows everything again. What Check, Solve and
-Simulate write there is about the design; a run that fails outright, or an FMI file that is refused, is about the tool.
+Simulate write there is about the design; a constraint Check could not evaluate, a run that fails outright, or an FMI file
+that is refused, is about the tool. Check and Validate give such a constraint the same words and the same kind.
 
 ## 7. Three kinds of statement
 
@@ -6132,7 +6188,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:729-746`, `1622-1653` (the two rules that ask),
+`src/validation/rules.ts:732-746`, `1695-1721` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6279,17 +6335,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:835-853` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `3968-4065` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4321-4390` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5190-5200` (`mergeLoads`: a merge that loads),
-`5202-5368` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:836-854` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `3977-4074` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4330-4399` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5199-5209` (`mergeLoads`: a merge that loads),
+`5211-5377` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5180-5188` (`askBeforeLeaving`),
+`src/ui/store.ts:5189-5197` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6549,11 +6605,11 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:238`
-(`UNDO_LIMIT`: undo is bounded), `1807-1837` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5541-5664` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:239`
+(`UNDO_LIMIT`: undo is bounded), `1812-1842` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5550-5673` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2469-2476` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2473-2480` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 
@@ -6700,7 +6756,7 @@ The **▾** at the end of the tab strip folds the panel down to its tabs
 | Checks | What each palette check last said: verdict, summary, and each finding with its code — click a finding to select the element it names. A check scoped to the selection says so in its summary (*scoped to* its name, or *covers the whole model:* and why). A check running in the background is listed at once — as `checking the load…` while its model's text is parsed, then as `running…` — in place of what it said before, which comes back if the run is cancelled. A result from before the last edit is marked stale rather than shown as current. A reach or check-behaviour result also carries the terminal's own report under `checks-report`, the same lines the command prints, each one a `checks-report-line` with `data-kind`, `data-code` and `data-withholds`; reach groups them per `checks-report-machine` (`data-machine`, `data-status`), and check-behaviour per `checks-report-property` (`data-claim`). Every witness the run found is steppable on the diagram: each step is a `checks-witness-step` button, with **Prev** / **Next** / **Close** (`checks-witness-prev`, `checks-witness-next`, `checks-witness-close`) | `tab-checks`, `checks-result`, `checks-row`, `checks-row-select`, `checks-clear`, `checks-report`, `checks-witness-step`, `checks-witness-prev`, `checks-witness-next`, `checks-witness-close` |
 | Text | The model as editable text, with **Apply text → model**; parse warnings fold to one line | `tab-text`, `text-editor`, `text-apply`, `text-editor-diags-toggle` |
 | API Console | A console over the live SDK: queries, metrics, requirement satisfaction, where-used, commit | `tab-api`, `api-query`, `api-run`, `api-metrics` |
-| Simulation | The interactive stepper: target, start, play, step, inject, scrub; a run stopped at a step it does not take says which | `tab-simulation`, `sim-target`, `sim-start`, `sim-step`, `sim-inject`, `sim-refused` |
+| Simulation | The interactive stepper: target, start, play, step, inject, scrub; a run stopped at a step it does not take says which, one cut off before it came to rest says so, and a value that is no finite number is said in words | `tab-simulation`, `sim-target`, `sim-start`, `sim-step`, `sim-inject`, `sim-refused`, `sim-cut-off`, `sim-undecided`, `sim-not-finite` |
 | Versions | Commits, branches and a 3-way merge over the working model — in memory only. Switching to a branch, or a merge that resolves (it loads its result), asks first when the model has work no save holds — a commit holds it, as a save does — or unsaved changes to an attached Drive file; a merge that meets conflicts loads nothing and asks nothing | `tab-versions`, `version-commit-btn`, `version-branch-new`, `version-merge-btn` |
 
 ---

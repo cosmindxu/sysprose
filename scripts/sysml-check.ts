@@ -25,6 +25,7 @@
 
 import { readFileSync } from 'node:fs';
 import { checkText, type CheckReport } from '../src/text/check';
+import { visibleText } from '../src/text/visible-text';
 import { concernsOf, CONCERNS, type Concern } from '../src/validation/concerns';
 import { runMain } from './lib/exit';
 import { CHECK_EXIT_CODES } from './lib/sysprose-spec';
@@ -186,7 +187,7 @@ async function main(): Promise<number> {
   if (parsed.json) {
     process.stdout.write(`${JSON.stringify({ ok, files: sorted.map(({ report, concerns, left }) => ({ ...report, diagnostics: report.diagnostics.map((d, i) => ({ ...d, concern: concerns[i] })), ...(parsed.only ? { leftOut: left } : {}) })) }, null, 2)}\n`);
   } else {
-    process.stdout.write(`${sorted.map(renderText).join('\n\n')}\n`);
+    process.stdout.write(`${visibleText(sorted.map(renderText).join('\n\n'))}\n`);
   }
   return ok ? 0 : 1;
 }

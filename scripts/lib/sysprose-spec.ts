@@ -1086,8 +1086,26 @@ export const LINKS_COMMAND: CommandSpec = {
   ],
 };
 
+/** One run of a state machine, step by step. Kept beside the table and not in it, for the reason {@link LINKS_COMMAND} is. */
+export const SIMULATE_COMMAND: CommandSpec = {
+  name: 'simulate',
+  question: 'What does one run of this state machine do, step by step, and what values does it leave?',
+  backedBy: 'simulationReport (src/api/analytics.ts)',
+  payloadKey: 'simulation',
+  exitContract: 'report',
+  flags: [
+    {
+      name: 'element',
+      kind: 'value',
+      metavar: 'REF',
+      fallback: 'the first state machine of the model',
+      doc: 'The state machine, a `state def`, a `state` or an `exhibit state`: an id, a qualified name, or a name unique in the model. The run offers it each of its events once, in the order they are written, then lets its longest wait pass. It is one run of the machine and no verdict: `reach` and `check-behaviour` read every run',
+    },
+  ],
+};
+
 /** Every command the CLI accepts, counted or not. */
-export const ALL_COMMANDS: readonly CommandSpec[] = [...COMMANDS, LINKS_COMMAND];
+export const ALL_COMMANDS: readonly CommandSpec[] = [...COMMANDS, LINKS_COMMAND, SIMULATE_COMMAND];
 
 export function findCommand(name: string): CommandSpec | undefined {
   return ALL_COMMANDS.find((c) => c.name === name);

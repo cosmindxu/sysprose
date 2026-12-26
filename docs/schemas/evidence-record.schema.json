@@ -112,7 +112,11 @@
             "properties": {
               "path": { "type": "string" },
               "qualifiedName": { "type": "string" },
-              "value": { "type": ["number", "boolean", "string", "null"] },
+              "value": {
+                "type": ["number", "boolean", "string", "null"],
+                "description": "The value the feature has, or null where the model gives none. A number JSON cannot carry is in words: `infinite, or past the largest number this tool holds`, `minus infinite, or past the lowest number this tool holds`, `not a number`; `notFinite` is then true, for a string may hold the same words."
+              },
+              "notFinite": { "const": true, "description": "Present where `value` is a number in words." },
               "unit": { "type": ["string", "null"] },
               "role": {
                 "enum": ["input", "output", "parameter", "derived"],
@@ -193,6 +197,11 @@
           "description": "The features `--free` released, resolved to qualified names and sorted — the set every part above was computed under, and `[]` when nothing was released. `flags.free` cannot stand in for it: that records the spellings a person typed (a dotted path, or a bare name), and a recomputation that re-read them would drop different rows and call an unedited file stale."
         }
       }
+    },
+    "statementDigest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 over the requirement's words when this was recorded: its `doc`s (its first `comment` where it has none), the `doc`s inside its clauses, and the same of each requirement it specialises or is typed by, white space collapsed. Nothing was shown about the words; `npm run check` compares them and reports `validation/requirement-reworded` where they have changed since. OPTIONAL: absent on a record of no requirement and on every record written before the field existed, of which nothing is said. A build older than the field refuses a record that carries it, as with `proofScope`."
     },
     "instance": {
       "type": "object",

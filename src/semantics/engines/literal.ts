@@ -49,6 +49,7 @@
  * arguments.
  */
 
+import { reportedValue } from '../run-value';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { checkConstraints, checksByRow, type ConstraintCheck } from '../evaluate-model';
 import {
@@ -277,9 +278,12 @@ export interface ValueBinding {
   qualifiedName: string;
   /**
    * The value as STORED, in the feature's own declared unit — `null` where the model gives none, and for a
-   * path read through an instance where the check's scalar scope finds none ({@link modelBindings}).
+   * path read through an instance where the check's scalar scope finds none ({@link modelBindings}). A number that is
+   * not finite is in words ({@link reportedValue}): JSON would write it as that same `null`.
    */
   value: number | boolean | string | null;
+  /** Set where `value` is a number in words: a string may hold the same words. */
+  notFinite?: true;
   unit: string | null;
   /**
    * How the feature gets its value — and the reason this field is not optional.
@@ -1157,7 +1161,8 @@ export function modelBindings(model: Model, row: Obligation, check?: ConstraintC
       path: v.path,
       qualifiedName: v.qualifiedName,
       value:
-        typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string' ? raw : null,
+        typeof raw === 'number' || typeof raw === 'boolean' || typeof raw === 'string' ? (reportedValue(raw) as number | boolean | string) : null,
+      ...(typeof raw === 'number' && !Number.isFinite(raw) ? { notFinite: true as const } : {}),
       unit: read?.unit !== undefined && raw === read.value ? read.unit : v.unit,
       role: v.role,
     });

@@ -995,6 +995,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** An attached evidence record no longer stands on this model. For a record that says what its proof stood on — what `--engine smt` writes — the comparison is SCOPED to that: the clause’s own relation, the axiom rows its read-closure reaches, the axiom set the consistency check ran over, and its own premises. An edit that moves none of them is not reported here at all, and the sentence names every part that did move. For a record with no scope — `--engine literal`, or one written before the field existed — the comparison is a digest over the whole user model, so the edit may be anywhere; either way the message names the requirement’s own slice, which is what has to be re-read.
 - **Hint given:** Re-run `npm run sysprose -- verify <file> --record evidence.json` and `evidence-attach`, or take the stale record off with `evidence-detach`. A stale record is never counted as discharged, and the verdict facet beside it stands on nothing until it is re-recorded. `npm run check -- <file> --json` publishes, per record, which part of the proof’s scope moved.
 
+### `validation/requirement-reworded`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** The words of a requirement changed after the evidence attached to it was recorded, and its clause is as it was. Watched are the `doc`s of the requirement (its first `comment` where it has none), the `doc`s inside its clauses, and the same of each requirement it specialises or is typed by. Not watched are a comment beside a `doc`, and the words of a usage whose clause is its definition’s: the evidence is attached to the definition (a usage that a `satisfy` names and that is read for its satisfier has evidence of its own, and is watched). It says nothing against the evidence, which is about the clause: a change that touches what was shown is `validation/stale-evidence`. White space alone is no change. A record that does not carry the digest of the words, as every record written before the field existed, is not reported, and neither is one about a clause that has changed too, which is stale.
+- **Hint given:** Read the clause against the new words. If it still says the same, run `npm run sysprose -- verify <file> --record evidence.json` and `evidence-attach`, which records the clause beside the new words; if not, correct the clause first.
+
 ## Formal verification
 
 The verification lane, and the severity splits it in two. Almost all of these are INFO because none of them is a defect in the model: they say that a relation is outside the fragment the lane encodes, that a contract has nothing to show, that a clause sits somewhere the standard does not admit it, or that a proof would be void rather than absent — each stated rather than left to be inferred from a silence. The ERRORS are the codes that say something about the MODEL — `verification/refuted`, the violation this lane exists to find, at their head — and the two a flag asks for: `verification/vacuous-property`, which exists only because `--strict-vacuity` asked for a vacuity to be loud, and `verification/cover-required`, which exists only because `--cover-required` asked for a decided absence to spend the 1.
@@ -1636,4 +1643,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*220 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*221 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

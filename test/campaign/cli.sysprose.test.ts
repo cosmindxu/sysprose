@@ -6077,6 +6077,7 @@ package P {
         { argv: ['variability', `${FIXV}/models/variability-family.sysml`, '--json'], idBlind: true },
         { argv: ['icd', `${FIXV}/models/icd-exchange.sysml`] },
         { argv: ['links', LINKS, '--budget'], env: NO_Z3 },
+        { argv: ['simulate', UAV] },
       ];
 
       // Every subcommand this tool ships, or this case is not the bridge it says

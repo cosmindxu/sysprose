@@ -114,7 +114,7 @@ import {
 // asynchronously via a dynamic import (see loadStandardLibraryAsync) so it is
 // code-split into a lazy chunk and never blocks first paint.
 import { resolveDeclaredTypeName, resolveTypeReferences } from '@library/resolve';
-import { validateSteps, type Diagnostic } from '@validation/index';
+import { unevaluatedConstraintFinding, validateSteps, type Diagnostic } from '@validation/index';
 import {
   ModelApi,
   SysmlApiServer,
@@ -195,6 +195,7 @@ import {
   clearStatementKind as semClearStatementKind,
   hasRequirementAttr,
   isSimulatable as semIsSimulatable,
+  valueText,
   isWritableNoteBody,
   requirementShortId,
   setRequirementAttr as semSetRequirementAttr,
@@ -1136,11 +1137,8 @@ function serializeRefusal(err: unknown): string {
   return message === '' ? 'The model could not be written as text.' : message;
 }
 
-/** Compact display form of a value-store value. */
-function fmtStoreValue(v: unknown): string {
-  if (typeof v === 'string') return JSON.stringify(v);
-  return String(v);
-}
+/** What a row with a value carries where the run is not complete: a row is read alone. */
+const NOT_COMPLETE = ' (the run is not complete)';
 
 /** Build navigable info rows for a simulated action-flow trace. */
 function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
@@ -1151,7 +1149,7 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
     severity: 'info',
     message: `Action flow "${name}": ${flow.steps.length} step(s), ${flow.edgesFired} edge(s) fired${
       flow.iterations ? `, ${flow.iterations} loop iteration(s)` : ''
-    }${flow.depth ? `, composite depth ${flow.depth}` : ''}${flow.complete ? ', complete' : ''}.`,
+    }${flow.depth ? `, composite depth ${flow.depth}` : ''}${flow.complete ? ', complete' : ', not run to its end'}.`,
     elementId: flow.action.id,
   };
   const steps: Diagnostic[] = flow.steps.map((s, i) => {
@@ -1159,7 +1157,7 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
     // Composite / call sub-behavior enter/exit markers.
     if (s.event) {
       const produced = s.produced && Object.keys(s.produced).length > 0
-        ? ` ⇒ ${Object.entries(s.produced).map(([k, v]) => `${k}=${fmtStoreValue(v)}`).join(', ')}`
+        ? ` ⇒ ${Object.entries(s.produced).map(([k, v]) => `${k}=${valueText(v, s.notFinite?.includes(k) === true)}`).join(', ')}${flow.complete ? '' : NOT_COMPLETE}`
         : '';
       return {
         id: `simulate#${i + 1}`,
@@ -1175,7 +1173,7 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
       severity: 'info' as const,
       message: `${i + 1}. ${indent}${s.name || `«${s.kind}»`} (${s.kind})${s.guard ? ` [guard: ${s.guard}]` : ''}${
         s.parallelGroup ? ' ∥' : ''
-      }${s.note ? ` — ${s.note}` : ''}`,
+      }${s.note ? ` — ${s.note}${flow.complete || !/ = |^loop /.test(s.note) ? '' : NOT_COMPLETE}` : ''}`,
       elementId: s.id,
     };
   });
@@ -1192,7 +1190,7 @@ function actionFlowDiagnostics(flow: ActionFlowRun): Diagnostic[] {
     id: `simulate#store#${i}`,
     ruleId: 'simulate',
     severity: 'info',
-    message: `store: ${k} = ${fmtStoreValue(v)}`,
+    message: `store: ${k} = ${valueText(v, flow.notFinite?.includes(k) === true)}${flow.complete ? '' : NOT_COMPLETE}`,
     elementId: flow.action.id,
   }));
   return [header, ...unread, ...steps, ...store];
@@ -1235,10 +1233,17 @@ function stateMachineDiagnostics(model: Model, machine: StateMachineRun): Diagno
     id: `simulate#store#${i}`,
     ruleId: 'simulate',
     severity: 'info',
-    message: `store: ${k} = ${fmtStoreValue(v)}`,
+    message: `store: ${k} = ${valueText(v, machine.notFinite?.includes(k) === true)}${machine.cutOff !== undefined || machine.refused !== undefined || machine.undecided !== undefined ? NOT_COMPLETE : ''}`,
     elementId: machine.stateMachine.id,
   }));
-  return [header, ...states, ...performed, ...store];
+  const cut: Diagnostic[] =
+    machine.cutOff === undefined
+      ? []
+      : [{ id: 'simulate#cut', ruleId: 'simulate', severity: 'warning', message: `Not run to its end — ${machine.cutOff}.`, elementId: machine.stateMachine.id }];
+  (machine.undecided ?? []).forEach((why, i) =>
+    cut.push({ id: `simulate#undecided#${i}`, ruleId: 'simulate', severity: 'warning', message: `Not decided — ${why}.`, elementId: machine.stateMachine.id }),
+  );
+  return [header, ...cut, ...states, ...performed, ...store];
 }
 
 /**
@@ -1824,7 +1829,7 @@ const initialServer = new SysmlApiServer(initialModel);
 /** The sample's text: the Text view's first contents, and the text the session starts saved at. */
 const initialText = textView(initialModel, '');
 
-// Coalesce the per-mutation RECOMPUTE — validation (84 rules), textual
+// Coalesce the per-mutation RECOMPUTE — validation (85 rules), textual
 // re-serialization, and the ELK diagram rebuild — into a single pass after a
 // burst of edits settles, instead of running all three synchronously on every
 // edit (findings C4, C5, L6 — the dominant large-model cost). `rev` is bumped
@@ -3644,7 +3649,10 @@ export const useAppStore = create<AppState>((set, get) => {
     /**
      * Run the KerML constraint/requirement checker and surface every result in
      * the Problems list: satisfied → info, violated → warning, unknown → info,
-     * each navigable to its owning constraint. Structural validation findings
+     * each navigable to its owning constraint. One that could not be evaluated
+     * carries the validator's code and sentence, so its class in the tab is the
+     * one Validate gives it (about the tool), and a satisfied one stays about
+     * the design. Structural validation findings
      * are kept, but the validator's own `constraint-violation` and
      * `target-by-specialisation` rows are dropped here to avoid double-listing
      * the constraints we re-report in full.
@@ -3671,12 +3679,14 @@ export const useAppStore = create<AppState>((set, get) => {
         report = { total: 0, satisfied: 0, violated: 0, unknown: 0, constraints: [] };
       }
       const constraintDiags: Diagnostic[] = report.constraints.flatMap((c, i) => {
+        const open = c.result === 'unknown' ? unevaluatedConstraintFinding(model, c) : undefined;
         const rows: Diagnostic[] = [
           {
             id: `constraint-check#${i}`,
             ruleId: 'constraint-check',
             producer: 'check',
-            severity: c.result === 'violated' ? 'warning' : 'info',
+            severity: open?.severity ?? (c.result === 'violated' ? 'warning' : 'info'),
+            ...(open ? { code: open.code } : {}),
             message:
               c.result === 'satisfied'
                 ? // An equation that defines a valueless feature (CV-17) says what it
@@ -3685,9 +3695,7 @@ export const useAppStore = create<AppState>((set, get) => {
                   c.message.startsWith('Constraint satisfied: defines')
                   ? `${c.message} (${c.expression})`
                   : `Constraint satisfied: ${c.expression}`
-                : c.result === 'violated'
-                  ? c.message
-                  : `Constraint could not be evaluated${c.expression ? ` ("${c.expression}")` : ''}: ${c.message}.`,
+                : (open?.message ?? c.message),
             elementId: c.id,
           } satisfies Diagnostic,
         ];
@@ -3695,7 +3703,8 @@ export const useAppStore = create<AppState>((set, get) => {
         // in that context) stay one row each, worded as the validator words
         // them, re-anchored at the anchor rule so an implicit specialiser never
         // leaves a row with no source span to point at (H6a).
-        const instances = c.instances ?? [];
+        // A selection constraint `sysprose variability` decides has its verdict per configuration in its own row.
+        const instances = open?.decided ? [] : (c.instances ?? []);
         instances.forEach((inst, j) => {
           if (inst.via === true || inst.instance !== undefined || inst.generic === true || inst.unread !== undefined) return;
           rows.push({

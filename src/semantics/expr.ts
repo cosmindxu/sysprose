@@ -296,6 +296,12 @@ function tokenize(src: string): Tok[] {
       i = n;
       continue;
     }
+    // The global scope of a qualified name (`$::P::v`, KerML BNF QualifiedName): only before a `::`.
+    if (c === '$' && /^\$\s*::/.test(src.slice(i))) {
+      toks.push({ t: 'op', v: '$' });
+      i++;
+      continue;
+    }
     // Feature-chain separator.
     if (c === '.') {
       toks.push({ t: 'op', v: '.' });
@@ -454,9 +460,13 @@ class Parser {
         if (this.next().t !== 'rparen') throw new SyntaxError('Expected closing parenthesis');
         return inner;
       }
+      case 'op':
       case 'name': {
+        // The one operator an operand starts with is the global scope, `$::P::v`: the qualifier keeps it as its first segment.
+        if (tk.t === 'op' && tk.v !== '$') throw new SyntaxError('Unexpected end of expression');
         // A qualified name (`Q::x`, `A::B::x`): the segments before the last join the qualifier.
-        const head = [tk.v];
+        // A package named `'$'` keeps its quotes there, so that it is not taken for the global scope.
+        const head = [tk.t === 'name' && tk.v === '$' && this.at('::') ? "'$'" : tk.v];
         while (this.peek().t === 'op' && (this.peek() as { v: string }).v === '::') {
           this.next();
           const seg = this.next();
@@ -511,6 +521,11 @@ class Parser {
       default:
         throw new SyntaxError('Unexpected end of expression');
     }
+  }
+
+  private at(op: string): boolean {
+    const tk = this.peek();
+    return tk.t === 'op' && tk.v === op;
   }
 
   /** The separator after an `if` condition: `then` or the lone `?` (one `if` node either way). */
@@ -571,6 +586,11 @@ export function mapExpr(node: ExprNode, f: (ref: Extract<ExprNode, { kind: 'ref'
 export function refText(node: Extract<ExprNode, { kind: 'ref' }>): string {
   const path = node.path.map(keySegment).join('.');
   return node.qualifier !== undefined ? `${node.qualifier}::${path}` : path;
+}
+
+/** The key a scope map answers a ref by: its dotted path, or the whole name of a qualified one ({@link refText}). */
+export function refKey(node: Extract<ExprNode, { kind: 'ref' }>): string {
+  return node.qualifier === undefined ? node.path.join('.') : refText(node);
 }
 
 /** A construct's text, for the sentence that refuses it. */

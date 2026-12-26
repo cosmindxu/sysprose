@@ -104,7 +104,7 @@ describe('complete-semantics — action flow with loop + assignment', () => {
     const trace = api.runActionFlow(actionId);
     expect(trace.iterations).toBe(4);
     expect(trace.valueStore.get('sum')).toBe(10); // 1+2+3+4
-    expect(trace.valueStore.get('i')).toBe(4); // last loop variable
+    expect(trace.valueStore.has('i')).toBe(false); // the loop's variable ends with the loop
     expect(trace.valueStore.get('total')).toBe(20); // sum * 2
     expect(trace.complete).toBe(true);
   });

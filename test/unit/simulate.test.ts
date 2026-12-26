@@ -10,7 +10,14 @@ import {
   runStateMachine,
   setStatementKind,
   simulationAtRest,
+  valueText,
+  reportedValue,
+  NOT_A_NUMBER,
+  PAST_LARGEST,
+  PAST_LOWEST,
 } from '../../src/semantics/index';
+import { loadModelText } from '../../src/text/load';
+import { executeBehavior, executeModel } from '../../src/semantics/execute';
 import { executionReport, simulationReport } from '../../src/api/analytics';
 import { reachReport, stateMachinesIn } from '../../src/semantics/mc/explore';
 
@@ -715,5 +722,148 @@ describe('simulationReport (analytics)', () => {
 
   it('reports nothing to simulate when there is no state machine', () => {
     expect(simulationReport(new Model()).ran).toBe(false);
+  });
+});
+
+describe('a simulation of an `exhibit state`', () => {
+  const STEPS = '{ entry; then a; state a; state b; transition first a accept go do assign n := n + 1.0 then b; transition first b accept after 7 [s] then a; }';
+  const load = async (body: string): Promise<Model> => (await loadModelText(`package P { private import ScalarValues::*; private import SI::*; ${body} }`)).model!;
+  const names = (m: Model, ref?: string): unknown[] => {
+    const r = simulationReport(m, ref);
+    return [r.ran, r.trace?.behaviorName, r.trace?.samples.map((s) => [s.clock, ...s.activeStateNames, s.values.n])];
+  };
+
+  it('is that of the same `state`, found alone, by id and by name', async () => {
+    const [exhibited, plain] = await Promise.all(['exhibit state', 'state'].map((k) => load(`part h { attribute n : Real := 0.0; ${k} st ${STEPS} }`)));
+    const want = [true, 'st', [[0, 'a', undefined], [0, 'b', 1], [7, 'a', 1]]];
+    for (const m of [exhibited!, plain!]) {
+      const st = m.all().find((e) => e.declaredName === 'st')!.id;
+      for (const ref of [undefined, st, 'st', 'h::st', 'P::h::st']) expect(names(m, ref), String(ref)).toEqual(want);
+      expect(isSimulatable(m, st)).toBe(true);
+      expect(executeModel(m).traces.filter((t) => t.kind === 'state').map((t) => [t.name, t.kind])).toEqual([['st', 'state']]);
+    }
+  });
+
+  it('runs what it has from the machine it is typed by, waits included', async () => {
+    const m = await load(`part def H { attribute n : Real := 0.0; } state def SM ${STEPS.replace(' do assign n := n + 1.0', '')} part h : H { exhibit state st : SM { state c; transition first a accept on then c; } }`);
+    expect(simulationReport(m, 'st').trace?.samples.at(-1)).toMatchObject({ clock: 7, activeStateNames: ['a'] });
+  });
+
+  it('says what it cannot name or run', async () => {
+    const m = await load(`state def SM ${STEPS.replace(' do assign n := n + 1.0', '')} part h { exhibit state st : SM; } part g { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} } part k { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} }`);
+    expect(simulationReport(m, 'nothing')).toEqual({ ran: false, message: 'Nothing in the model is named nothing.' });
+    expect(simulationReport(m, 'two')).toEqual({ ran: false, message: '2 state machines are named two: P::g::two, P::k::two.' });
+    expect(simulationReport(m, 'st')).toEqual({ ran: false, message: 'P::h::st has no transition of its own, so there is nothing to simulate; its transitions are those of P::SM, which can be simulated.' });
+    expect(simulationReport(m, 'h').ran).toBe(false);
+  });
+
+  it('is no simulation where the machine does not start, and says so', async () => {
+    const m = await load('part h { attribute n : Real := 0.0; exhibit state st { entry; then a; state a; state b; transition first a accept go do assign n := 1/0 then b; } }');
+    const r = simulationReport(m, 'st');
+    expect(r.ran).toBe(false);
+    expect(r.message).toContain('"st" was not simulated: P::h::st is not run:');
+    expect(r.trace?.samples.at(-1)?.unopened).toBeDefined();
+  });
+});
+
+describe('a value that is no finite number', () => {
+  const load = async (value: string): Promise<Model> =>
+    (await loadModelText(`package P { private import ScalarValues::*; part h { attribute n : Real := 2.0; attribute twice : Real; assert constraint { twice == n * 2.0 }
+      action f { out o : Real; first start; then assign o := ${value}; then done; }
+      action ac { first start; then assign n := ${value}; then action g :> f; then done; }
+      exhibit state st { entry; then a; state a; state b; transition first a accept go do assign n := ${value} then b; } } }`)).model!;
+  /** Every place of `v` that JSON writes as `null` though it is no `null`. */
+  const lost = (v: unknown, at = ''): string[] =>
+    typeof v === 'number' ? (Number.isFinite(v) ? [] : [at]) : v !== null && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => lost(x, `${at}.${k}`)) : [];
+
+  it.each([['1e400', PAST_LARGEST], ['-1e400', PAST_LOWEST]])('is said in words by every report of a run: %s', async (value, words) => {
+    const m = await load(value);
+    const runs = executionReport(m);
+    const sim = simulationReport(m, 'st');
+    expect(lost(runs)).toEqual([]);
+    expect(lost(sim)).toEqual([]);
+    const ac = runs.actionFlows.find((a) => a.action.declaredName === 'ac')!;
+    expect(ac.valueStore.n).toBe(words);
+    expect(ac.steps.find((s) => s.note?.startsWith('n ='))!.note).toBe(`n = ${words}`);
+    expect(ac.steps.find((s) => s.produced !== undefined)!.produced).toEqual({ o: words });
+    expect(runs.stateMachines[0]!.valueStore.n).toBe(words);
+    expect(sim.trace!.samples.at(-1)!.values.n).toBe(words);
+  });
+
+  it('is not replaced by the value the text states where the parametrics are solved', async () => {
+    const m = await load('1e400');
+    const s = new SimulationSession(m, m.all().find((e) => e.declaredName === 'st')!.id, { solve: true, initialStore: { n: 3 } });
+    expect(s.trace[0]).toMatchObject({ solvedOk: true, solved: { twice: 6 } });
+    expect(s.inject('go')).toMatchObject({ solvedOk: false, solved: {}, values: { n: PAST_LARGEST } });
+  });
+
+  it('is told from a string that has the same words, in every report and in a line of text', async () => {
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; part h { attribute s : String := "on"; attribute n : Real := 1.0;
+      action f { out o : String; first start; then assign o := "${NOT_A_NUMBER}"; then done; }
+      action ac { first start; then assign s := "${PAST_LARGEST}"; then assign n := 1e400; then action g :> f; then done; }
+      exhibit state st { entry; then a; state a; state b; transition first a accept go do action { assign s := "${PAST_LARGEST}"; assign n := 1e400; } then b; } } }`);
+    const runs = executionReport(model!);
+    const ac = runs.actionFlows.find((a) => a.action.declaredName === 'ac')!;
+    expect([ac.valueStore.s, ac.valueStore.n, ac.notFinite]).toEqual([PAST_LARGEST, PAST_LARGEST, ['n']]);
+    expect(ac.steps.filter((s) => /^[sn] = /.test(s.note ?? '')).map((s) => s.note)).toEqual([`s = "${PAST_LARGEST}"`, `n = ${PAST_LARGEST}`]);
+    expect(ac.steps.find((s) => s.produced !== undefined)).not.toHaveProperty('notFinite');
+    expect(runs.stateMachines[0]!.notFinite).toEqual(['n']);
+    expect(simulationReport(model!, 'st').trace!.samples.at(-1)).toMatchObject({ values: { s: PAST_LARGEST, n: PAST_LARGEST }, notFinite: ['n'] });
+    expect([valueText(reportedValue(NaN), true), valueText(NOT_A_NUMBER, false), valueText('on', false), valueText(undefined, false), valueText(1.5, false)]).toEqual([NOT_A_NUMBER, `"${NOT_A_NUMBER}"`, '"on"', 'no value', '1.5']);
+  });
+});
+
+describe('a run that does not come to its end', () => {
+  const load = async (body: string): Promise<Model> => (await loadModelText(`package P { private import ScalarValues::*; part h { attribute n : Real := 0.0; ${body} } }`)).model!;
+  const at = (m: Model, name: string): string => m.all().find((e) => e.declaredName === name && e.attrs.isLibrary !== true)!.id;
+  const ROUND = 'exhibit state st { entry; then a; state a; state b; transition first a do assign n := n + 1.0 then b; transition first b then a; transition first b accept go then a; }';
+
+  it('says so in every report of a machine that is cut off', async () => {
+    const m = await load(ROUND);
+    const sample = new SimulationSession(m, at(m, 'st')).trace[0]!;
+    expect(sample.values.n).toBeGreaterThan(1);
+    expect(sample).toMatchObject({ complete: false, cutOff: expect.stringContaining('after 64 of them') });
+    expect(new SimulationSession(m, at(m, 'st'), { maxCompletion: 6 }).trace[0]!.cutOff).toContain('after 6 of them');
+    expect(simulationReport(m).message).toMatch(/The run was cut off before it came to rest\.$/);
+    expect(executionReport(m).stateMachines[0]).toMatchObject({ complete: false, completionBudgetHit: true, cutOff: sample.cutOff });
+    expect(executeBehavior(m, at(m, 'st'))).toMatchObject({ complete: false, unfinished: [sample.cutOff] });
+  });
+
+  it('says nothing of the kind of one that comes to rest', async () => {
+    const m = await load(ROUND.replace('transition first b then a; ', ''));
+    expect(new SimulationSession(m, at(m, 'st')).trace[0]!.cutOff).toBeUndefined();
+    expect(executionReport(m).stateMachines[0]).not.toHaveProperty('cutOff');
+    expect(executeBehavior(m, at(m, 'st'))).not.toHaveProperty('unfinished');
+  });
+
+  it('says so in every report of an action whose loop never ends, and of a machine that performs one', async () => {
+    const LOOP = 'loop { assign n := n + 1.0; } until n < 0.0;';
+    const m = await load(`action ac { first start; then ${LOOP} then done; } exhibit state st { entry; then a; state a; state b; transition first a accept go do action { ${LOOP} } then b; }`);
+    const why = [expect.stringContaining('still running at the step budget')];
+    expect(executionReport(m).actionFlows[0]).toMatchObject({ complete: false, unread: why });
+    expect(executeBehavior(m, at(m, 'ac'))).toMatchObject({ complete: false, unfinished: why });
+    expect(executeModel(m).traces.find((t) => t.behaviorId === at(m, 'ac'))!.action).toMatchObject({ complete: false, unread: why });
+    // The machine shows no number at all: it is refused whole.
+    expect(executionReport(m).stateMachines[0]).toMatchObject({ valueStore: {}, unopened: expect.stringContaining('was still running after') });
+    expect(simulationReport(m, 'st')).toMatchObject({ ran: false, message: expect.stringContaining('was still running after') });
+  });
+});
+
+describe('a machine is complete where it has ended, in every report', () => {
+  const at = async (body: string): Promise<unknown[]> => {
+    const { model } = await loadModelText(`package P { state def M { ${body} } }`);
+    const id = model!.all().find((e) => model!.qualifiedName(e.id) === 'P::M')!.id;
+    const run = runStateMachine(model!, id, ['go']);
+    return [run.complete, executionReport(model!).stateMachines.find((r) => r.stateMachine.id === id)!.complete, simulationReport(model!, id).trace!.complete, executeBehavior(model!, id).complete];
+  };
+  const all = (v: boolean): boolean[] => [v, v, v, v];
+
+  it('at `done` or a final state of its own, and nowhere else', async () => {
+    expect(await at('entry; then a; state a; state b; transition first a accept go then b;')).toEqual(all(false));
+    expect(await at('entry; then a; state a; transition first a accept go then done;')).toEqual(all(true));
+    expect(await at('entry; then a; state a; state final; transition first a accept go then final;')).toEqual(all(true));
+    // The end of a composite state is not the machine's.
+    expect(await at('entry; then a; state a { entry; then x; state x; transition first x accept go then done; } state z; transition first a accept later then z;')).toEqual(all(false));
+    expect(await at('entry; then a; state a { entry; then x; state x; transition first x then done; } transition first a then done;')).toEqual(all(true));
   });
 });

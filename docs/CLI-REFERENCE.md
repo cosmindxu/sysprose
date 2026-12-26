@@ -26,7 +26,7 @@ npm run sysprose -- <subcommand> --help    # the flags of one subcommand
 ```
 
 **The exit-code contract is per subcommand, and there are 10 of them.** Most
-subcommands *report*: `stats`, `elements`, `requirements`, `trace`, `connectivity`, `where-used`, `orphans`, `prompts`, `contracts`, `obligations`, `property-draft`, `property-check`, `evidence-status`, `reach` — for those,
+subcommands *report*: `stats`, `elements`, `requirements`, `trace`, `connectivity`, `where-used`, `orphans`, `prompts`, `contracts`, `obligations`, `property-draft`, `property-check`, `evidence-status`, `reach`, `simulate` — for those,
 0 clean · 1 the model did not load cleanly (the report is of what parsed) · 2 usage/IO error. `verify` and `consistency`
 *judge*, and their 1 means a **decided negative** — an
 obligation refuted with every feature at its model value, or one requirement set
@@ -102,6 +102,7 @@ rather than reporting on the first one.
 | [`variability`](#variability) | Which configurations does this family admit, and does each configuration select validly? | `variability` | judges |
 | [`icd`](#icd) | For each connection: what do its ports carry each way, which functional exchanges are allocated to it, and which crossing flows are carried by none? | `icd` | judges |
 | [`links`](#links) | Does each link’s written capacity carry the demands allocated to it? | `linkBudgets` | judges |
+| [`simulate`](#simulate) | What does one run of this state machine do, step by step, and what values does it leave? | `simulation` | reports |
 
 ### Options every subcommand takes
 
@@ -549,6 +550,22 @@ npm run sysprose -- links <file.sysml|-> [options]
 Computed by `linkBudgetReport (src/semantics/link-budgets.ts)`. With `--json` the answer is published under `linkBudgets`, beside `ok` and `file`.
 
 **Exit codes.** 0 the model loaded clean, at least one link with a LinkBudget carrier was judged, every judged budget was proved, and no link was left undecided or without a budget · 1 at least one proved refutation: demand exceeds capacity, with the solver's witness values · 2 usage/IO error, a degraded model, no evaluated link, or ANY undecided or no-budget link — a timeout, an absent solver, a missing or ambiguous carrier, a missing or non-numeric capacity/demand, an unknown or incompatible unit, a carried exchange with no demand carrier, or a no-carrier link beside a proved one. Link-to-link `carries` allocations are reported by `icd` and are not summed here. `--allow-inconclusive` forgives ONLY a timeout or an unsupported structure; it never forgives a refutation, a missing budget, a degraded model or an absent solver.
+
+### `simulate`
+
+**What does one run of this state machine do, step by step, and what values does it leave?**
+
+```bash
+npm run sysprose -- simulate <file.sysml|-> [options]
+```
+
+| Flag | What it does | Default |
+|---|---|---|
+| `--element REF` | The state machine, a `state def`, a `state` or an `exhibit state`: an id, a qualified name, or a name unique in the model. The run offers it each of its events once, in the order they are written, then lets its longest wait pass. It is one run of the machine and no verdict: `reach` and `check-behaviour` read every run | the first state machine of the model |
+
+Computed by `simulationReport (src/api/analytics.ts)`. With `--json` the answer is published under `simulation`, beside `ok` and `file`.
+
+**Exit codes.** 0 clean · 1 the model did not load cleanly (the report is of what parsed) · 2 usage/IO error.
 
 ### `trace` relationship presets
 

@@ -17,7 +17,7 @@
  */
 import type { ElementId, Model } from '@core/index';
 import { definedFeatureOf } from '../evaluate-model';
-import type { ExprNode } from '../expr';
+import { refKey, type ExprNode } from '../expr';
 import type { Obligation } from '../obligations';
 import type { ContractVariable } from '../contracts';
 
@@ -38,7 +38,7 @@ const symbolOfVar = (v: ContractVariable): string => v.symbol ?? v.qualifiedName
 function refsOf(n: ExprNode): string[] | undefined {
   switch (n.kind) {
     case 'ref':
-      return [n.path.join('.')];
+      return [refKey(n)];
     case 'unary':
       return refsOf(n.operand);
     case 'binary': {
@@ -90,13 +90,13 @@ export function pinnedSymbolsOf(model: Model, rows: readonly PinnableRow[]): Set
     const byPath = (path: string): ContractVariable | undefined => row.vars.find((v) => v.path === path);
     if (row.source === 'bind') {
       if (node.right.kind !== 'ref') continue;
-      const l = byPath(node.left.path.join('.'));
-      const r = byPath(node.right.path.join('.'));
+      const l = byPath(refKey(node.left));
+      const r = byPath(refKey(node.right));
       if (l && r) binds.push({ l, r });
       continue;
     }
     if (row.source !== 'feature-value' && row.source !== 'calculation' && row.source !== 'assert') continue;
-    const leftPath = node.left.path.join('.');
+    const leftPath = refKey(node.left);
     const left = byPath(leftPath);
     if (!left || left.symbol !== undefined) continue;
     const target =
