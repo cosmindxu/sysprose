@@ -34,6 +34,7 @@
  * (the two type imports below are erased), so there is no module cycle.
  */
 
+import { noteText } from '../run-value';
 import { isRunScope, runScope, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from '../inheritance';
@@ -176,6 +177,44 @@ function splitSequence(text: string): string[] | undefined {
   }
   parts.push(cur);
   return parts.length < 2 ? undefined : parts;
+}
+
+/** The texts of the two bounds of `1..n`, in parentheses or not; `undefined` where the text is no range. */
+function splitRange(text: string): [string, string] | undefined {
+  const t = text.trim();
+  let depth = 0;
+  let quote = '';
+  let at = -1;
+  let wraps = t.startsWith('(');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]!;
+    if (quote !== '') {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) {
+      depth--;
+      if (depth === 0 && i < t.length - 1) wraps = false;
+    } else if (depth === 0 && ch === ',') return undefined;
+    // `if c ? 1 else 2..3` is a choice whose last branch is the range: `..` binds closer than `else`.
+    else if (depth === 0 && at < 0 && /^if\b/.test(t.slice(i)) && !/[\w.:]/.test(t[i - 1] ?? '')) return undefined;
+    else if (depth === 0 && at < 0 && t.startsWith('..', i)) at = i++;
+  }
+  if (at < 0) return wraps && depth === 0 ? splitRange(t.slice(1, -1)) : undefined;
+  const [from, to] = [t.slice(0, at).trim(), t.slice(at + 2).trim()];
+  return from === '' || to === '' ? undefined : [from, to];
+}
+
+/**
+ * The range `text` states (`1..n`, KerML §9.4 `..`), read once, before the first pass: the texts of its bounds, and the whole
+ * numbers they are. `bounds` is absent where one has no value or is not a whole number. `undefined` where the text is no range.
+ */
+export function rangeOf(text: string, store: Map<string, unknown>, scope: Scope): { texts: [string, string]; bounds?: [number, number] } | undefined {
+  const texts = splitRange(text);
+  if (texts === undefined) return undefined;
+  const [from, to] = texts.map((t) => evalStr(t, store, scope));
+  return Number.isSafeInteger(from) && Number.isSafeInteger(to) ? { texts, bounds: [from as number, to as number] } : { texts };
 }
 
 /**
@@ -324,8 +363,7 @@ export function strAttr(el: ElementRecord, key: string): string | undefined {
 
 /** Compact string form of a store value for trace notes. */
 export function formatValue(v: unknown): string {
-  if (typeof v === 'string') return v;
-  return String(v);
+  return noteText(v);
 }
 
 /** Loose truthiness for a boolean-ish attribute value. */
@@ -1462,6 +1500,16 @@ export function endsContainer(model: Model, id: ElementId): boolean {
 }
 
 /**
+ * Has the machine ended: it stands at `done` or a final state of its own, which nothing leaves, or, where it is a parallel
+ * state, every region does. The end of a composite state inside it is not its end. `regs` are the regions of a parallel machine.
+ */
+export function machineEnded(model: Model, machineId: ElementId, stack: readonly ElementId[], regs?: readonly RegionShape[]): boolean {
+  const left = (id: ElementId): boolean => regionTransitions(model, machineId).some((t) => t.source?.[0] === id);
+  if (stack.length !== 1) return false;
+  return (stack[0] === machineId ? regs !== undefined && regionsAllFinal(model, regs) : endsContainer(model, stack[0]!)) && !left(stack[0]!);
+}
+
+/**
  * Is a parallel state complete (SysML v2 §7.18.2): it has regions and every one is at a final state it owns — the
  * region's own top-level final, not a final nested inside a composite of the region. `stacks` is one active stack
  * per region. The interpreter and the explorer both ask THIS.
@@ -1896,6 +1944,11 @@ function parametersOf(p: Performance, x: ElementRecord): Map<string, { ids: Set<
         // Given in the text of the one who performs it, so read before the parameters hide any name.
         if (typeof c.attrs.unit === 'string') p.refuse(`${quotedName(p.model, c)} is given a value with a unit`);
         checkRead(p, c, c.attrs.value);
+        // `out o = n;` holds n to what the action sets o to; values are kept one way only.
+        const heads = c.attrs.initialValue === true ? [] : (headsReadIn(c.attrs.value) ?? []);
+        if ((c.attrs.direction === 'out' || c.attrs.direction === 'inout') && heads.length > 0 && footprint(p.model, x).writes.has(n)) {
+          p.refuse(`${quotedName(p.model, x)} sets its output \`${n}\`, which is held equal to \`${String(c.attrs.value)}\`, and this reading does not carry the value there`);
+        }
         value = evalStr(c.attrs.value, p.store, p.scope);
         if (value === undefined) p.refuse(`${quotedName(p.model, c)} is given a value it cannot evaluate`);
       }
@@ -1915,7 +1968,7 @@ function footprint(model: Model, x: ElementRecord): { reads: Set<string>; writes
       for (const h of headsReadIn(t) ?? ['*']) reads.add(h);
     }
     for (const f of model.children(a.id)) if (!isActionStep(f) && isUsage(f.eClass)) for (const h of headsReadIn(f.attrs.value) ?? ['*']) reads.add(h);
-    if (a.eClass === 'AssignmentActionUsage') writes.add(unquoteName(strAttr(a, 'target') ?? strAttr(a, 'referent') ?? strAttr(a, 'feature') ?? a.declaredName ?? '*') ?? '*');
+    if (a.eClass === 'AssignmentActionUsage') writes.add(assignedName(a));
     if (strAttr(a, 'effect') !== undefined) writes.add('*');
   }
   return { reads, writes };
@@ -2042,14 +2095,14 @@ function performStep(p: Performance, x: ElementRecord): void {
     case 'ForLoopActionUsage': {
       const coll = strAttr(x, 'collection');
       if (coll === undefined) return p.refuse(`${quotedName(model, x)} is a loop over nothing named`);
-      const range = /^\s*(.+?)\s*\.\.\s*(.+?)\s*$/.exec(coll);
-      for (const part of range ? [range[1], range[2]] : splitSequence(coll) ?? [coll]) checkRead(p, x, part);
-      const bounds = range ? [evalStr(range[1]!, p.store, p.scope), evalStr(range[2]!, p.store, p.scope)] : undefined;
-      const items = bounds !== undefined
-        ? bounds.every((b) => typeof b === 'number' && Number.isInteger(b)) && Number(bounds[1]) - Number(bounds[0]) <= PERFORM_BUDGET
-          ? Array.from({ length: Math.max(0, Number(bounds[1]) - Number(bounds[0]) + 1) }, (_, i) => Number(bounds[0]) + i)
-          : undefined
-        : evalSequence(coll, p.store, p.scope) ?? evalStr(coll, p.store, p.scope);
+      const range = rangeOf(coll, p.store, p.scope);
+      for (const part of range?.texts ?? splitSequence(coll) ?? [coll]) checkRead(p, x, part);
+      const [from, to] = range?.bounds ?? [0, Infinity];
+      const items = range === undefined
+        ? evalSequence(coll, p.store, p.scope) ?? evalStr(coll, p.store, p.scope)
+        : to - from <= PERFORM_BUDGET
+          ? Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
+          : undefined;
       if (!Array.isArray(items)) return p.refuse(`the collection \`${coll}\` of ${quotedName(model, x)} is not a list it can evaluate`);
       for (const item of items) {
         spend(p, x);
@@ -2307,6 +2360,8 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
   }
   const structural = machineStructureRefusal(model, machine, view.descendants);
   if (structural !== undefined) return structural;
+  const root = rootRefusal(model, machineId);
+  if (root !== undefined) return root;
   for (const el of [machine, ...view.descendants]) {
     if (el.id !== machineId && el.eClass === 'TransitionUsage') {
       try {
@@ -2317,7 +2372,9 @@ export function stateEffectRefusal(model: Model, machineId: ElementId): string |
       }
       continue;
     }
-    for (const a of model.children(el.id)) {
+    // The machine's own in the order they are performed, with those it has from its general.
+    const acts = el.id === machineId ? (['entry', 'do', 'exit'] as const).flatMap((p) => rootBehaviours(model, machineId, p)) : model.children(el.id);
+    for (const a of acts) {
       if (a.attrs.stateSubaction === undefined) continue;
       try {
         applyBehaviorEffect(model, a, store, scope);
@@ -2425,6 +2482,105 @@ export function runStatePhase(
     performed.push({ stateId, phase, actionId: a.id, name: a.declaredName ?? '' });
     applyBehaviorEffect(model, a, store, scope);
   }
+}
+
+type Phase = 'entry' | 'do' | 'exit';
+
+/**
+ * The behaviours of one phase the machine itself has: its own, and those of the machines it is read through, but for one that
+ * another of them redefines.
+ */
+export function rootBehaviours(model: Model, machineId: ElementId, phase: Phase): ElementRecord[] {
+  const all = [machineId, ...machineRegion(model, machineId).bases].flatMap((o) => model.children(o).filter((c) => c.attrs.stateSubaction === phase));
+  const replaced = new Set(all.flatMap((a) => model.relationshipsFrom(a.id).filter((r) => r.eClass === 'Redefinition').flatMap((r) => r.target ?? [])));
+  return all.filter((a) => !replaced.has(a.id));
+}
+
+/** Record and apply the machine's own behaviours of a phase; an entry that only marks the start (`entry; then a;`) is not recorded. */
+function runRootPhase(model: Model, machineId: ElementId, phase: Phase, store: Map<string, unknown>, performed: PerformedAction[]): void {
+  for (const a of rootBehaviours(model, machineId, phase)) {
+    if (a.declaredName === undefined && a.attrs.stateSubactionRef !== true && !mayAct(model, a)) continue;
+    performed.push({ stateId: machineId, phase, actionId: a.id, name: a.declaredName ?? '' });
+    applyBehaviorEffect(model, a, store, regionScope(model, machineId));
+  }
+}
+
+/**
+ * Open the machine: its own entry, once, before its first state is entered, then its `do`. The library orders them for every
+ * state, the outermost one too (States::StateAction, StatePerformances::StatePerformance: `succession entry then middle`,
+ * `do.startShot then nonDoMiddle.startShot`). A `do` that changes a value overlaps the states and is refused ({@link rootRefusal}).
+ */
+export function openRoot(model: Model, machineId: ElementId, store: Map<string, unknown>, performed: PerformedAction[]): void {
+  if (initialSubstate(model, machineId) === null) return;
+  runRootPhase(model, machineId, 'entry', store, performed);
+  runRootPhase(model, machineId, 'do', store, performed);
+}
+
+/** The machine's own exit, once, where it has ended ({@link machineEnded}): `succession middle then exit`. Nothing follows it. */
+export function endRoot(model: Model, machineId: ElementId, store: Map<string, unknown>, performed: PerformedAction[]): void {
+  runRootPhase(model, machineId, 'exit', store, performed);
+}
+
+/** The name an assignment changes, or `*` where it cannot be told. */
+const assignedName = (a: ElementRecord): string => unquoteName(strAttr(a, 'target') ?? strAttr(a, 'referent') ?? strAttr(a, 'feature') ?? a.declaredName ?? '*') ?? '*';
+
+/** Has the action `x` a feature `name`, of its own or from what it performs, is typed by or specialises? */
+function holdsFeature(model: Model, x: ElementRecord, name: string, seen = new Set<ElementId>()): boolean {
+  if (seen.has(x.id)) return false;
+  seen.add(x.id);
+  return model.children(x.id).some((c) => isUsage(c.eClass) && !isActionStep(c) && (c.declaredName ?? effectiveNameOf(model, c)) === name) || inheritedActions(model, x).some((g) => holdsFeature(model, g, name, seen));
+}
+
+/** The names performing `x` changes outside it, `*` for a change it cannot name: each is looked for from its assignment outwards. */
+function changedBy(model: Model, x: ElementRecord): string[] {
+  const performed = new Map(performedActions(model, x).map((a) => [a.id, a]));
+  const out = new Set<string>();
+  for (const a of performed.values()) {
+    if (strAttr(a, 'effect') !== undefined) out.add('*');
+    if (a.eClass !== 'AssignmentActionUsage') continue;
+    const name = assignedName(a);
+    let at = performed.get(a.ownerId ?? '');
+    while (at !== undefined && !holdsFeature(model, at, name)) at = performed.get(at.ownerId ?? '');
+    if (at === undefined) out.add(name);
+  }
+  return [...out];
+}
+
+/** Why the machine's own entry, do or exit cannot be performed at a time the text fixes, or `undefined`. */
+function rootRefusal(model: Model, machineId: ElementId): string | undefined {
+  const region = machineRegion(model, machineId);
+  const name = (e: ElementRecord): string => quotedName(model, e);
+  const machine = model.require(machineId);
+  const read = new Set<ElementId>([machineId, ...region.bases]);
+  for (const g of generalizationsOf(model, machineId)) {
+    if (read.has(g.id) || g.attrs.isLibrary === true || !STATE_HOLDERS.has(g.eClass)) continue;
+    const a = model.children(g.id).find((c) => c.attrs.stateSubaction !== undefined && mayAct(model, c));
+    if (a !== undefined) return `${name(machine)} has the ${String(a.attrs.stateSubaction)} behaviour ${name(a)} from ${name(g)} (SysML v2 §7.6, §7.18.2), and this reading does not read the machine together with that one`;
+  }
+  for (const phase of ['entry', 'do', 'exit'] as const) {
+    const all = rootBehaviours(model, machineId, phase);
+    if (all.length > 1 && all.some((a) => mayAct(model, a))) {
+      return `${all.map(name).join(' and ')} are each the ${phase} behaviour of ${name(machine)}, which has one (SysML v2 §7.18.2), and nothing says which is performed; redefine the one with the other`;
+    }
+  }
+  for (const a of rootBehaviours(model, machineId, 'do')) {
+    const changed = changedBy(model, a);
+    if (changed.length > 0) {
+      return `the do behaviour ${name(a)} of the machine changes ${changed.includes('*') ? 'a value' : changed.map((n) => `\`${n}\``).join(', ')} while its states are active, and nothing says when: it starts before them and may overlap them (SysML v2 §7.18.2, StatePerformances: \`do.startShot then nonDoMiddle.startShot\`)`;
+    }
+  }
+  const exit = rootBehaviours(model, machineId, 'exit').find((a) => changedBy(model, a).length > 0);
+  if (exit !== undefined) {
+    const what = `the exit behaviour ${name(exit)} of the machine changes a value when the machine ends (SysML v2 §7.18.2)`;
+    for (const t of region.transitions) {
+      const from = model.get(t.source![0]!)!;
+      if (read.has(from.id)) return `${what}, and ${name(t)} leaves the machine itself, which this reading does not take for its end`;
+      if (region.directStates(machineId).some((s) => s.id === from.id) && endsContainer(model, from.id)) return `${what}, and it goes on after its final state ${name(from)}, so nothing says when that is`;
+    }
+    const last = region.directStates(machineId).find((s) => isFinalState(model, s.id) && model.children(s.id).some((c) => c.attrs.stateSubaction === 'exit' && mayAct(model, c)));
+    if (last !== undefined) return `${what}, after the exit of its final state ${name(last)}, which this reading does not perform`;
+  }
+  return undefined;
 }
 
 /* ──────────────────────────── the configuration ─────────────────────────── */

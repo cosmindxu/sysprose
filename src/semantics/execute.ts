@@ -60,16 +60,20 @@ import {
   isStoredLoop,
   STORED_LOOP,
   evalSequence,
+  rangeOf,
   stateEffectRefusal,
   combinedScope,
   usesName,
-  enabledTransitions,
+  stepCandidates,
   evalStr,
   guardHoldsStore,
   guardVerdictStore,
   hierarchyPath,
   type RegionShape,
   initialConfig,
+  endRoot,
+  machineEnded,
+  openRoot,
   initialStateOf,
   entryStartUnreadOf,
   inlineAssign,
@@ -97,7 +101,6 @@ import {
   type MachineConfig,
   type StepEffects,
   type StepInput,
-  endsContainer,
 } from './mc/config';
 import { machineHolding } from './mc/explore';
 
@@ -155,8 +158,10 @@ export interface ExecutionTrace {
   complete: boolean;
   /**
    * The evolving VALUE STORE after execution: feature name → current value.
-   * Seeded from literal feature values, updated by AssignmentActionUsages, loop
-   * variables and loop bodies.
+   * Seeded from literal feature values, updated by AssignmentActionUsages and
+   * loop bodies. A loop's variable is in it while the loop runs, and not after.
+   * Where `complete` is false these are the values where the run stopped, and
+   * not those the action ends with: `unread` says why.
    */
   valueStore: Map<string, unknown>;
   /**
@@ -304,7 +309,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   // list of steps to walk once.
   if (runsItsBody(action)) {
     ctx.stepCount++;
-    const eff = executeNode(model, action, valueStore, combinedScope(model, action), ctx.budget - ctx.stepCount);
+    const eff = executeNode(model, action, valueStore, combinedScope(model, action), passesOf(ctx));
     ctx.iterations += eff.iterations;
     if (eff.unread !== undefined) ctx.unread.push(eff.unread);
     return { steps: [{ id: action.id, name: action.declaredName ?? '', kind: action.eClass, ...(depth > 0 ? { depth } : {}), ...(eff.note !== undefined ? { note: eff.note } : {}) }], edgesFired: [], complete: true };
@@ -423,7 +428,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     // Node effect against the value store (assignment / accept / send / loop).
     // What a loop with a name leaves in its features is read by their path (`a.k`), as any step's.
     const leaveLoop = isLoopNode(el) && el.declaredName !== undefined && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
-    const eff = executeNode(model, el, valueStore, scope, ctx.budget - ctx.stepCount);
+    const eff = executeNode(model, el, valueStore, scope, passesOf(ctx));
     leaveLoop?.();
     ctx.iterations += eff.iterations;
     if (eff.unread !== undefined) ctx.unread.push(eff.unread);
@@ -527,6 +532,8 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   }
 
   const complete = doneReached || active.length === 0;
+  const spent = `the run was still going at the step budget (${ctx.budget}), so where it ends was not reached`;
+  if (!complete && !ctx.unread.includes(spent)) ctx.unread.push(spent);
   return { steps, edgesFired, complete };
 }
 
@@ -548,6 +555,18 @@ function hasGuard(edge: ElementRecord): boolean {
   return typeof g === 'string' && g.trim() !== '';
 }
 
+/** The passes the loops of one step may still take together, a loop inside another included, and how many they had. */
+interface Passes {
+  left: number;
+  readonly of: number;
+}
+
+/** What is left of the step budget of the walk, for the loops of the step it stands at. */
+function passesOf(ctx: WalkContext): Passes {
+  const of = Math.max(0, Math.min(ctx.budget - ctx.stepCount, 100000));
+  return { left: of, of };
+}
+
 /** Result of a single node's effect on the value store. */
 interface NodeEffect {
   iterations: number;
@@ -566,7 +585,7 @@ function executeNode(
   el: ElementRecord,
   store: Map<string, unknown>,
   scope: Scope,
-  budget: number,
+  budget: Passes,
 ): NodeEffect {
   switch (el.eClass) {
     case 'AssignmentActionUsage': {
@@ -625,23 +644,22 @@ function executeNode(
  * Run a While/For loop against the store, bounded by `budget` iterations. The
  * loop body is the loop node's inline `attrs.body` assignment (a `name = expr`
  * string) followed by its child body statements (in declaration order). For a
- * ForLoop the loop variable is written to the store before each iteration.
+ * ForLoop the loop variable is in the store while the loop runs, and not after it.
  */
 function runLoop(
   model: Model,
   loop: ElementRecord,
   store: Map<string, unknown>,
   scope: Scope,
-  budget: number,
+  budget: Passes,
 ): { iterations: number; unread?: string } {
   if (loop.eClass !== 'ForLoopActionUsage' || !isRunScope(scope)) return iterate(model, loop, store, scope, budget);
-  // The loop's item hides a feature, or the item of a loop around, of the same name, and only while the loop runs.
+  // The loop's item hides what has its name, and only while the loop runs: after it, the name is what it was before.
   const item = strAttr(loop, 'collection') !== undefined ? strAttr(loop, 'loopVar') ?? 'i' : strAttr(loop, 'variable') ?? strAttr(loop, 'var') ?? 'i';
-  const hides = scope.feature(item) !== undefined || scope.locals?.has(item) === true;
   const [had, was] = [store.has(item), store.get(item)];
   const r = iterate(model, loop, store, withNames(scope, new Map([[item, undefined]])), budget);
-  if (hides && had) store.set(item, was);
-  else if (hides) store.delete(item);
+  if (had) store.set(item, was);
+  else store.delete(item);
   return r;
 }
 
@@ -658,66 +676,69 @@ function iterate(
   loop: ElementRecord,
   store: Map<string, unknown>,
   scope: Scope,
-  budget: number,
+  budget: Passes,
 ): { iterations: number; unread?: string } {
-  const cap = Math.max(0, Math.min(budget, 100000));
   const label = loop.declaredName ?? `${strAttr(loop, 'loopKind') ?? 'loop'} action`;
   const body = bodyOf(model, model.children(loop.id));
   let iters = 0;
   const untold = loopUnread(model, loop);
   if (untold !== undefined) return { iterations: 0, unread: `${label}: ${untold}, so it was not run` };
 
-  if (loop.eClass === 'ForLoopActionUsage') {
-    // `for x in coll { … }` (SysML v2 §7.17.6): one iteration per element of the collection.
-    const coll = strAttr(loop, 'collection');
-    if (coll !== undefined) {
-      const varName = strAttr(loop, 'loopVar') ?? 'i';
-      const items = evalSequence(coll, store, scope) ?? evalStr(coll, store, scope);
-      const list = Array.isArray(items) ? items : items !== undefined && items !== null && typeof items !== 'object' ? [items] : undefined;
-      if (list === undefined) return { iterations: 0, unread: `${label}: the collection \`${coll}\` did not evaluate to a list, so the loop was not run` };
-      for (const item of list) {
-        if (iters >= cap) break;
-        store.set(varName, item);
-        const left = runBody(model, loop, body, store, scope, budget);
-        iters++;
-        if (left !== undefined) return { iterations: iters, unread: left };
-      }
-      return { iterations: iters };
-    }
-    const varName = strAttr(loop, 'variable') ?? strAttr(loop, 'var') ?? 'i';
-    const from = asNumber(evalStr(strAttr(loop, 'from') ?? '0', store, scope)) ?? 0;
-    const to = asNumber(evalStr(strAttr(loop, 'to') ?? '', store, scope));
-    const stepBy = asNumber(evalStr(strAttr(loop, 'step') ?? '1', store, scope)) ?? 1;
-    if (to === undefined || stepBy === 0) return { iterations: 0, unread: `${label}: a for loop with no collection and no readable bounds, so it was not run` };
-    for (
-      let v = from;
-      (stepBy > 0 ? v <= to : v >= to) && iters < cap;
-      v += stepBy
-    ) {
-      store.set(varName, v);
+  const capped = (n: number) => ({ iterations: n, unread: `${label}: the loop was still running at the step budget (${budget.of}), so where it ends was not reached` });
+  /** One pass per item: `count` of them, the `k`-th being `item(k)`. */
+  const forEach = (name: string, count: number, item: (k: number) => unknown): { iterations: number; unread?: string } => {
+    for (let k = 0; k < count; k++) {
+      if (budget.left <= 0) return capped(iters);
+      budget.left--;
+      store.set(name, item(k));
       const left = runBody(model, loop, body, store, scope, budget);
       iters++;
       if (left !== undefined) return { iterations: iters, unread: left };
     }
     return { iterations: iters };
+  };
+
+  if (loop.eClass === 'ForLoopActionUsage') {
+    // `for x in coll { … }` (SysML v2 §7.17.6): one iteration per element of the collection.
+    const coll = strAttr(loop, 'collection');
+    if (coll !== undefined) {
+      const varName = strAttr(loop, 'loopVar') ?? 'i';
+      const range = rangeOf(coll, store, scope);
+      if (range !== undefined) {
+        if (range.bounds === undefined) return { iterations: 0, unread: `${label}: a bound of the range \`${coll}\` has no value that is a whole number, so the loop was not run` };
+        const [from, to] = range.bounds;
+        return forEach(varName, Math.max(0, to - from + 1), (k) => from + k);
+      }
+      const items = evalSequence(coll, store, scope) ?? evalStr(coll, store, scope);
+      const list = Array.isArray(items) ? items : items !== undefined && items !== null && typeof items !== 'object' ? [items] : undefined;
+      if (list === undefined) return { iterations: 0, unread: `${label}: the collection \`${coll}\` did not evaluate to a list, so the loop was not run` };
+      return forEach(varName, list.length, (k) => list[k]);
+    }
+    const varName = strAttr(loop, 'variable') ?? strAttr(loop, 'var') ?? 'i';
+    const from = asNumber(evalStr(strAttr(loop, 'from') ?? '0', store, scope));
+    const to = asNumber(evalStr(strAttr(loop, 'to') ?? '', store, scope));
+    const stepBy = asNumber(evalStr(strAttr(loop, 'step') ?? '1', store, scope));
+    if (from === undefined || to === undefined || stepBy === undefined || stepBy === 0) return { iterations: 0, unread: `${label}: a for loop with no collection and no readable bounds, so it was not run` };
+    return forEach(varName, Math.max(0, Math.floor((to - from) / stepBy) + 1), (k) => from + k * stepBy);
   }
 
   const written = strAttr(loop, 'guard') ?? strAttr(loop, 'while') ?? strAttr(loop, 'condition');
   const alone = strAttr(loop, 'loopKind') === 'until';
   const until = strAttr(loop, 'until') ?? (alone ? written : undefined);
   const guard = alone ? undefined : written;
-  const capped = (n: number) => ({ iterations: n, unread: `${label}: the loop was still running at the step budget (${cap}), so where it ends was not reached` });
   if (guard === undefined && until === undefined) {
     // `loop { … }` with no `until`, or a while with no condition: nothing ends it but the step budget.
     return { iterations: 0, unread: `${label}: a loop with no condition ends only at the step budget, so it was not run` };
   }
   // `while b { … } until c;` (§7.17.6): `b` is asked before each pass and `c` after it; either may be left out.
-  while (iters < cap) {
+  for (;;) {
     if (guard !== undefined) {
       const cond = evalStr(guard, store, scope);
       if (cond === false) break;
       if (cond !== true) return { iterations: iters, unread: `${label}: the condition \`${guard}\` did not evaluate to true or false` };
     }
+    if (budget.left <= 0) return capped(iters);
+    budget.left--;
     const left = runBody(model, loop, body, store, scope, budget);
     iters++;
     if (left !== undefined) return { iterations: iters, unread: left };
@@ -726,7 +747,6 @@ function iterate(
       if (done === true) break;
       if (done !== false) return { iterations: iters, unread: `${label}: the condition \`${until}\` did not evaluate to true or false` };
     }
-    if (iters >= cap) return capped(iters);
   }
   return { iterations: iters };
 }
@@ -742,7 +762,7 @@ function runBody(
   body: readonly ElementRecord[],
   store: Map<string, unknown>,
   scope: Scope,
-  budget: number,
+  budget: Passes,
 ): string | undefined {
   const inline = strAttr(owner, 'body');
   if (inline !== undefined) inlineAssign(inline, store, scope);
@@ -1218,9 +1238,10 @@ export interface StateRunResult {
    */
   clock?: number;
   /**
-   * True when every concurrent region reached a final/complete state (and any
-   * orthogonal join transition fired). Additive field; `undefined` on the legacy
-   * flat path where completeness is not tracked.
+   * Did the machine end: does it stand at `done` or a final state of its own (SysML v2 §7.18.3), or, where it is parallel,
+   * does every region? A machine at rest in any other state is not complete, nor is one whose composite state came to
+   * its own end. Absent only where there is no such element. A run that was cut off ({@link completionBudgetHit}) may
+   * have it, and the reports do not call that complete.
    */
   complete?: boolean;
   /**
@@ -1271,6 +1292,19 @@ export interface StateRunResult {
    */
   refusals?: StateFire[];
   regionCount?: number;
+  /**
+   * The guards the run came to and could not decide, each with its transition, in words. It took none of them, and one might
+   * have been taken: from the first on, the run is one the text does not give. Absent where every guard was decided.
+   */
+  undecided?: string[];
+}
+
+/** The most transitions that need no event a run takes one after the other, where its caller gives no other bound. */
+export const MAX_COMPLETION = 64;
+
+/** What a surface says of a run whose chase was cut off ({@link StateRunResult.completionBudgetHit}), beside the values it shows. */
+export function cutOffSentence(maxCompletion: number = MAX_COMPLETION): string {
+  return `the machine still had a transition to take with no event after ${maxCompletion} of them one after the other, so the run was cut off there: the states and values are those it was cut off at, not those it comes to rest with`;
 }
 
 /**
@@ -1380,9 +1414,9 @@ function runStateMachineChecked(
     return { visited: [], fired: [], performed: [], valueStore, activeStates: [], finalState: null, complete: false, unopened };
   }
   seedStore(model, container, valueStore, opts.store);
-  const maxCompletion = Math.max(0, opts.maxCompletion ?? 64);
+  const maxCompletion = Math.max(0, opts.maxCompletion ?? MAX_COMPLETION);
   const performed: PerformedAction[] = [];
-  const tie: TieBreak = { follow: opts.follow, at: 0 };
+  const tie: TieBreak = { follow: opts.follow, at: 0, undecided: new Map() };
 
   // A parallel machine ROOT (`state def M parallel { state nav {…} state comms {…} }`, SysML v2 §7.18.2) is performed
   // exactly as a parallel state nested in an ordinary machine is: `runHierRegion` opens the machine as the parallel
@@ -1410,8 +1444,9 @@ function runStateMachineChecked(
     activeStates: res.finalState !== null ? [res.finalState] : [],
     finalState: res.finalState,
     completionBudgetHit: res.completionBudgetHit,
-    // A refused run did not complete; every other flat run leaves `complete` untracked, as it always did.
-    ...(res.refused === undefined ? {} : { complete: false, refused: res.refused, refusals: [res.refused], regionCount: 1 }),
+    ...undecidedOf(tie),
+    complete: res.refused === undefined && res.finalState !== null && machineEnded(model, container.id, [res.finalState]),
+    ...(res.refused === undefined ? {} : { refused: res.refused, refusals: [res.refused], regionCount: 1 }),
   };
 }
 
@@ -1540,6 +1575,28 @@ function isTimedStep(s: StateStep): s is TimedStep {
 interface TieBreak {
   readonly follow: readonly ElementId[] | undefined;
   at: number;
+  /** The guards the run came to and could not decide, by transition, in words ({@link StateRunResult.undecided}). */
+  readonly undecided: Map<ElementId, string>;
+}
+
+const undecidedOf = (tie: TieBreak): { undecided?: string[] } => (tie.undecided.size > 0 ? { undecided: [...tie.undecided.values()] } : {});
+
+/** Did the machine end, in a run that nothing cut short or left in doubt: what every report calls complete. */
+export const runComplete = (r: StateRunResult): boolean => r.complete === true && r.completionBudgetHit !== true && r.undecided === undefined;
+
+/** Keep that the guard of `tr` was asked and gave neither true nor false. */
+function noteUndecided(model: Model, tie: TieBreak, tr: ElementRecord): void {
+  tie.undecided.set(tr.id, `\`${model.qualifiedName(tr.id) || tr.id}\` was not taken, for its guard \`${String(tr.attrs.guard)}\` is neither true nor false with the values of the run`);
+}
+
+/** The first of `offered` whose guard holds; one written before it whose guard is undecided might have been taken instead. */
+function firstHolding(model: Model, tie: TieBreak, offered: readonly ElementRecord[], store: ReadonlyMap<string, unknown>, scope: Scope): ElementRecord | undefined {
+  for (const tr of offered) {
+    const verdict = guardVerdictStore(tr, store, scope);
+    if (verdict === 'holds') return tr;
+    if (verdict === 'undetermined') noteUndecided(model, tie, tr);
+  }
+  return undefined;
 }
 
 /**
@@ -1605,6 +1662,7 @@ function runRegion(
 
   let current = initialStateOf(model, view, states);
   if (!current) return { visited, fired, finalState: null, completionBudgetHit };
+  openRoot(model, machineId, store, performed);
   visited.push(current);
   enterState(model, current, store, scope, performed);
   const outside = (tr: ElementRecord): boolean =>
@@ -1620,7 +1678,7 @@ function runRegion(
     const cur = current!;
     const accepts = (tr: ElementRecord): boolean =>
       tr.source![0] === cur && triggerEquals(tr, trigger) && guardHoldsStore(tr, store, scope);
-    const head = transitions.find(accepts);
+    const head = firstHolding(model, tie, transitions.filter((tr) => tr.source![0] === cur && triggerEquals(tr, trigger)), store, scope);
     if (!head) continue; // no enabled transition — stay put
     // The list is built only where a run asks for another branch, so the
     // simulator's own run pays for none; its head is `head`.
@@ -1650,6 +1708,7 @@ function runRegion(
     refused = chased.refused;
   }
 
+  if (refused === undefined && current !== null && machineEnded(model, machineId, [current])) endRoot(model, machineId, store, performed);
   return { visited, fired, finalState: current, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
 }
 
@@ -1680,7 +1739,7 @@ function chaseCompletion(
   let current = start;
   const due = (tr: ElementRecord): boolean =>
     tr.source![0] === current && isCompletion(tr) && guardHoldsStore(tr, store, scope);
-  const enabled = (): ElementRecord | undefined => transitions.find(due);
+  const enabled = (): ElementRecord | undefined => firstHolding(model, tie, transitions.filter((tr) => tr.source![0] === current && isCompletion(tr)), store, scope);
   for (let i = 0; i < budget; i++) {
     const head = enabled();
     if (!head) return { current, exhausted: false };
@@ -1884,6 +1943,7 @@ function runHierMachine(
     clock: clockRef.clock,
     complete,
     completionBudgetHit: r.completionBudgetHit,
+    ...undecidedOf(tie),
     ...(r.refused === undefined ? {} : { refused: r.refused, refusals: [r.refused], regionCount: 1 }),
   };
 }
@@ -1932,6 +1992,7 @@ function runHierRegion(
 
   // The run starts from the RUN's store, clock and history. The regions of a parallel state (or machine root) share
   // them: a region sees the store as the previous region left it, within one event (the semantic profile, `regions`).
+  openRoot(model, machineId, store, performed);
   const opening = rootParallel
     ? rootConfig(containerId, { store, clock: clockRef.clock, history })
     : initialConfig(model, containerId, { store, clock: clockRef.clock, history });
@@ -2063,13 +2124,24 @@ function runHierRegion(
     }
     return true;
   };
+  /**
+   * What `input` enables below `depth` of the stack, and a note of each guard it could not decide that comes before the first of
+   * them: from a state further in, or written before it.
+   */
+  const offered = (cfgOf: MachineConfig, input: StepInput, depth = cfgOf.stack.length): EnabledTransition[] => {
+    const c = stepCandidates(model, cfgOf, input);
+    const enabled = c.enabled.filter((e) => e.level < depth);
+    const head = enabled[0];
+    const order = (tr: ElementRecord): number => machineRegion(model, cfgOf.regionId).transitions.indexOf(tr);
+    for (const u of c.undetermined) {
+      if (u.level < depth && (head === undefined || u.level > head.level || (u.level === head.level && order(u.transition) < order(head.transition)))) noteUndecided(model, tie, u.transition);
+    }
+    return enabled;
+  };
   /** A trigger-less transition out of the parallel state a node ends in waits until every one of its regions is final. */
   const nodeShapes = (n: ParNode): RegionShape[] => n.regs.map((r) => ({ stack: r.cfg.stack, ...(r.par !== null && r.cfg.stack.length === 0 ? { sub: nodeShapes(r.par) } : {}) }));
-  const nodeCompletion = (cfgOf: MachineConfig, node: ParNode | null): EnabledTransition[] => {
-    const en = enabledTransitions(model, cfgOf, COMPLETION);
-    if (node === null || regionsAllFinal(model, nodeShapes(node))) return en;
-    return en.filter((e) => e.level !== cfgOf.stack.length - 1);
-  };
+  const nodeCompletion = (cfgOf: MachineConfig, node: ParNode | null): EnabledTransition[] =>
+    offered(cfgOf, COMPLETION, node === null || regionsAllFinal(model, nodeShapes(node)) ? cfgOf.stack.length : cfgOf.stack.length - 1);
   /** Chase region `rg`'s trigger-less transitions to quiescence (same budget as the outer chase): its nested regions first, then the region. */
   const chaseRegion = (rg: RegNode, prefix: readonly ElementId[]): void => {
     for (let n = 0; n < maxCompletion; n++) {
@@ -2085,7 +2157,7 @@ function runHierRegion(
   };
   /** Does any region of `node`, at any depth, take `input`? */
   const anyEnabled = (node: ParNode, input: StepInput): boolean =>
-    node.regs.some((rg) => enabledTransitions(model, regCfg(rg), input).length > 0 || (rg.par !== null && anyEnabled(rg.par, input)));
+    node.regs.some((rg) => offered(regCfg(rg), input).length > 0 || (rg.par !== null && anyEnabled(rg.par, input)));
   /**
    * Offer `input` to the regions of `node` in flattened declaration order. Only the event transitions run here: the
    * completions (trigger-less transitions) follow once EVERY region, at every depth, has taken its event transition
@@ -2095,7 +2167,7 @@ function runHierRegion(
   const offer = (node: ParNode, input: StepInput, prefix: readonly ElementId[]): void => {
     for (const rg of node.regs) {
       if (refused !== undefined) return;
-      const en = enabledTransitions(model, regCfg(rg), input);
+      const en = offered(regCfg(rg), input);
       if (en.length > 0) {
         // The region leaves the parallel state it ends in (or a state holding it) — unless a nested region would also take it.
         if (rg.par !== null && anyEnabled(rg.par, input)) {
@@ -2202,7 +2274,7 @@ function runHierRegion(
       // In a parallel state the dwells are offered to the regions exactly as an event is: one that leaves the state
       // (or one holding it) while a region's would fire too is not chosen between (the run stops, `refused`).
       for (let k = 0; k < maxCompletion && refused === undefined; k++) {
-        const enabled = enabledTransitions(model, cfg, TIMEOUT);
+        const enabled = offered(cfg, TIMEOUT);
         if (par === null) {
           if (enabled.length === 0) break;
           fire(take(enabled));
@@ -2222,7 +2294,7 @@ function runHierRegion(
       }
     } else {
       const input: StepInput = { kind: 'trigger', trigger: step };
-      const enabled = enabledTransitions(model, cfg, input);
+      const enabled = offered(cfg, input);
       if (par === null) {
         if (enabled.length > 0) fire(take(enabled));
       } else if (enabled.length > 0) {
@@ -2243,19 +2315,15 @@ function runHierRegion(
     }
   }
 
+  const ended = machineEnded(model, machineId, cfg.stack, par !== null && rootParallel ? nodeShapes(par) : undefined);
+  if (ended && refused === undefined) endRoot(model, machineId, store, performed);
   if (par !== null) {
     const leavesOf = (n: ParNode): ElementId[] => n.regs.flatMap((rg) => (rg.par !== null ? leavesOf(rg.par) : [leafOf(rg.cfg) ?? rg.id]));
     const leaves = leavesOf(par);
-    // A nested parallel state is a leaf of the outer machine, which is not final; a parallel machine ROOT is complete
-    // when every region has reached a final state (each region's own completion).
-    const regDone = (rg: RegNode): boolean => (rg.par !== null && rg.cfg.stack.length === 0 ? rg.par.regs.every(regDone) : endsContainer(model, leafOf(rg.cfg) ?? rg.id));
-    const done = rootParallel && par.regs.every(regDone);
-    return { leaf: leaves[0] ?? null, leaves, complete: done, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
+    return { leaf: leaves[0] ?? null, leaves, complete: ended, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
   }
   const leaf = leafOf(cfg);
-  // A final state, or `done` (SysML v2 §7.18.3: `then done` ends the containing state performance).
-  const complete = leaf !== null && endsContainer(model, leaf);
-  return { leaf, complete, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
+  return { leaf, complete: ended, completionBudgetHit, ...(refused === undefined ? {} : { refused }) };
 }
 
 /* ─────────────────────────── binding propagation ─────────────────────── */
@@ -2334,7 +2402,7 @@ export function executeModel(model: Model): ModelExecution {
         action: runActionFlow(model, el.id),
       });
     } else if (
-      (el.eClass === 'StateDefinition' || el.eClass === 'StateUsage') &&
+      isStateEl(el) &&
       ownsStateMachine(model, el)
     ) {
       traces.push({
@@ -2379,7 +2447,7 @@ export interface BehaviorExecution {
   name: string;
   /** The step trace (nodes / sub-behavior markers, or visited states + phases). */
   steps: BehaviorStep[];
-  /** The value store after execution (feature name → value). */
+  /** The value store after execution (feature name → value). Where `unfinished` is set, the one the run stopped with. */
   valueStore: Map<string, unknown>;
   /** Active leaf states (state kind, one per concurrent region). */
   activeStates?: ElementId[];
@@ -2387,8 +2455,10 @@ export interface BehaviorExecution {
   finalState?: ElementId | null;
   /** Discrete clock after a timed run (state kind). */
   clock?: number;
-  /** Reached completion (a DoneNode / final states + join). */
+  /** Reached completion (a DoneNode / final states + join). False for a run that was cut off. */
   complete: boolean;
+  /** Why the run did not go to its end, where it did not: what an action left out, or where a machine was stopped or not started. */
+  unfinished?: string[];
   /** The underlying action-flow trace (kind === 'action'). */
   action?: ExecutionTrace;
   /** The underlying state-machine result (kind === 'state'). */
@@ -2406,6 +2476,8 @@ export interface ExecuteBehaviorOptions extends RunActionOptions {
   /** Completion-transition chasing bound (state kind). */
   maxCompletion?: number;
 }
+
+const unfinished = (why: string[]): { unfinished?: string[] } => (why.length > 0 ? { unfinished: why } : {});
 
 /**
  * Unified behavior entry point: dispatch `id` to the action-flow or
@@ -2426,9 +2498,8 @@ export function executeBehavior(
     return { kind: 'action', behaviorId: id, name: '', steps: [], valueStore: new Map(), complete: false };
   }
 
-  const isStateEl = el.eClass === 'StateDefinition' || el.eClass === 'StateUsage';
   const isActionEl = el.eClass === 'ActionDefinition' || isActionNode(el);
-  const stateLike = isStateEl && hasStateMachine(model, el);
+  const stateLike = isStateEl(el) && hasStateMachine(model, el);
   const actionLike = isActionEl && hasFlow(model, el);
 
   const runAsState = stateLike || (!actionLike && hasStateMachine(model, el));
@@ -2459,7 +2530,13 @@ export function executeBehavior(
       activeStates: res.activeStates,
       finalState: res.finalState,
       clock: res.clock,
-      complete: res.complete ?? res.finalState !== null,
+      complete: runComplete(res),
+      ...unfinished([
+        ...(res.unopened !== undefined ? [res.unopened] : []),
+        ...(res.refusals ?? []).map((f) => refusedStepSentence(model, id, f.transitionId, { stopped: res.refusals!.length, of: res.regionCount ?? 1 })),
+        ...(res.completionBudgetHit === true ? [cutOffSentence(Math.max(0, opts.maxCompletion ?? MAX_COMPLETION))] : []),
+        ...(res.undecided ?? []),
+      ]),
       state: res,
     };
   }
@@ -2472,6 +2549,7 @@ export function executeBehavior(
     steps: trace.steps,
     valueStore: trace.valueStore,
     complete: trace.complete,
+    ...unfinished(trace.unread ?? []),
     action: trace,
   };
 }
@@ -2495,6 +2573,9 @@ function discoverMachineTriggers(model: Model, stateId: ElementId): string[] {
   return out;
 }
 
+/** A state in the text: `state def`, `state`, `exhibit state`. */
+const isStateEl = (el: ElementRecord): boolean => el.eClass === 'StateDefinition' || el.eClass === 'StateUsage' || el.eClass === 'ExhibitStateUsage';
+
 /** A behavior is top-level when it is not nested inside another behavior. */
 function isTopLevelBehavior(model: Model, el: ElementRecord): boolean {
   const BEHAVIOR = new Set([
@@ -2504,6 +2585,7 @@ function isTopLevelBehavior(model: Model, el: ElementRecord): boolean {
     'ForLoopActionUsage',
     'StateDefinition',
     'StateUsage',
+    'ExhibitStateUsage',
   ]);
   if (!BEHAVIOR.has(el.eClass)) return false;
   return !model.ancestors(el.id).some((a) => BEHAVIOR.has(a.eClass));
@@ -2539,7 +2621,7 @@ function ownsStateMachine(model: Model, el: ElementRecord): boolean {
  * action, or inside a machine whose region stops at it, is still not.
  */
 function isOutermostMachine(model: Model, el: ElementRecord): boolean {
-  if ((el.eClass !== 'StateDefinition' && el.eClass !== 'StateUsage') || !ownsStateMachine(model, el)) return false;
+  if (!isStateEl(el) || !ownsStateMachine(model, el)) return false;
   return !model
     .ancestors(el.id)
     .some(
@@ -2547,6 +2629,6 @@ function isOutermostMachine(model: Model, el: ElementRecord): boolean {
         a.eClass === 'ActionDefinition' ||
         a.eClass === 'ActionUsage' ||
         isLoopNode(a) ||
-        ((a.eClass === 'StateDefinition' || a.eClass === 'StateUsage') && ownsStateMachine(model, a)),
+        (isStateEl(a) && ownsStateMachine(model, a)),
     );
 }

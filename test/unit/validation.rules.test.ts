@@ -26,8 +26,8 @@ function runRule(model: Model, ruleId: string) {
 }
 
 describe('validation registry', () => {
-  it('exposes all 84 documented rules with unique ids', () => {
-    expect(RULES.length).toBe(84);
+  it('exposes all 85 documented rules with unique ids', () => {
+    expect(RULES.length).toBe(85);
     expect(new Set(RULE_IDS).size).toBe(RULES.length);
   });
 
@@ -536,6 +536,51 @@ describe('rule 8 — requirement-subject', () => {
     const diags = runRule(m, 'requirement-subject');
     expect(diags).toHaveLength(1);
     expect(diags[0].message).toContain('"P::r"');
+  });
+});
+
+describe('rule 8 — requirement-subject: references, objectives and nesting', () => {
+  const warned = async (body: string) => {
+    const text = `package T { part def V; requirement def D { subject s : V; } ${body} }`;
+    const { model } = await loadModelText(text, { fileName: 's.sysml' });
+    return runRule(model!, 'requirement-subject').map((d) => /"(.*)"/.exec(d.message)![1].replace(/«\w+»/g, '_'));
+  };
+
+  it('a reference subsetting answers with the subject of what it refers to', async () => {
+    expect(await warned('requirement a : D; connection { end requirement ::> a; end requirement ::> a; } part p { requirement ::> a; }')).toEqual([]);
+    expect(await warned('requirement a : D; part p { requirement references a; }')).toEqual([]);
+    expect(await warned('requirement a : D; requirement b ::> a; requirement c ::> b; requirement e :> c;')).toEqual([]);
+  });
+
+  it('a subject missing in what is referred to is reported there only', async () => {
+    expect(await warned('requirement n; requirement m ::> n; part p { requirement ::> m; }')).toEqual(['T::n']);
+  });
+
+  it('a reference that leads only round a circle keeps its warnings', async () => {
+    expect(await warned('requirement a ::> b; requirement b ::> a;')).toEqual(['T::a', 'T::b']);
+  });
+
+  it('a reference to what is no requirement keeps its warning', async () => {
+    expect(await warned('part q : V; requirement r ::> q;')).toEqual(['T::r']);
+  });
+
+  it('an unresolved reference says nothing about a subject', async () => {
+    expect(await warned('requirement y ::> zzz; requirement n;')).toEqual(['T::n']);
+    // A requirement does not resolve to itself: that is an unresolved name too.
+    expect(await warned('requirement r ::> r;')).toEqual([]);
+  });
+
+  it("an objective's requirements have the case's subject", async () => {
+    expect(await warned('verification def C { subject s : V; objective o { requirement inner { requirement deeper; } } }')).toEqual([]);
+    expect(await warned('verification def C { subject s : V; } verification c : C { objective { requirement inner; } }')).toEqual([]);
+    expect(await warned('verification def C { objective o { requirement inner; } }')).toEqual(['T::C::o::inner']);
+    expect(await warned('verification def C { subject s : V; objective o { ref requirement far; } }')).toEqual(['T::C::o::far']);
+  });
+
+  it('a subrequirement of a warned requirement needs no warning of its own', async () => {
+    expect(await warned('requirement outer { requirement mid { requirement leaf; } }')).toEqual(['T::outer']);
+    expect(await warned('requirement outer { ref requirement far; }')).toEqual(['T::outer', 'T::outer::far']);
+    expect(await warned('requirement def E { requirement inner; }')).toEqual(['T::E']);
   });
 });
 
@@ -2762,7 +2807,7 @@ describe('findings that were false on models written elsewhere, each beside the 
     const of = async (body: string) => (await say(`${A} ${body}`, 'requirement-subject')).map((m) => /"P::(.*)"/.exec(m)![1]).filter((n) => n !== 'A');
     expect(await of('requirement def B { subject v : V; requirement n : A; requirement k { requirement kk; } } requirement b : B { requirement extra; }')).toEqual([]);
     expect(await of('part v : V; requirement g { requirement n; } satisfy g by v;')).toEqual([]);
-    expect(await of('requirement def B { subject v : V; ref requirement r : A; } requirement g { requirement n; }')).toEqual(['B::r', 'g', 'g::n']);
+    expect(await of('requirement def B { subject v : V; ref requirement r : A; } requirement g { requirement n; }')).toEqual(['B::r', 'g']);
   });
 
   it('requirement-subject: `satisfy r;` in a part says the part satisfies it (§7.21.4); in a package it says nothing', async () => {

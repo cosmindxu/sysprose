@@ -98,6 +98,7 @@ import {
   naryConnections,
   signatureCensus,
   CONTRACT_LEVEL_NOTE,
+  clausesUnderTag,
   consistencyReport,
   contractReport,
   composeReport,
@@ -118,6 +119,7 @@ import {
   NO_DEFAULT_MACHINE,
   noMachineRefusal,
   obligationsReport,
+  underTagSentence,
   orphanReport,
   modelReadings,
   type ModelReadings,
@@ -133,6 +135,7 @@ import {
   behaviourReport,
   requirementSatisfaction,
   textOf,
+  simulationReport,
   traceabilityMatrix,
   verdictFor,
   verifyModel,
@@ -141,7 +144,7 @@ import {
   type Bound,
   type BoundsReport,
   type BoundsSense,
-  type ConsistencyGroup,
+  type ConsistencyReportGroup,
   type ConsistencyReport,
   type DetachReport,
   type ElementRef,
@@ -184,6 +187,7 @@ import {
   type StatementKind,
   type WriteVerdictReport,
   generalizationsOf,
+  valueText,
 } from '../src/semantics/index';
 import { holdsBackVerdicts } from '../src/text/langium/diagnostic-codes';
 import { requirementForms } from '../src/semantics/contracts';
@@ -209,6 +213,7 @@ import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
 import type { Diagnostic, TextRange } from '../src/validation/types';
 import { NOT_SAVED_MARK, serializeElement } from '../src/text/serializer';
+import { linesOf, oneLine, visibleText } from '../src/text/visible-text';
 import { flagGiven, flagValue, isArgError, parseArgs, type ParsedArgs } from './lib/args';
 import { runMain } from './lib/exit';
 import { isMainModule } from './lib/is-main';
@@ -1270,12 +1275,14 @@ function promptsRef(args: ParsedArgs): string {
  * written.
  */
 function promptTextLines(text: string): string[] {
-  const lines = text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '');
+  const lines = linesOf(text);
   if (lines.length === 0) return ['      (tagged as a prompt, but carries no words)'];
   return lines.map((l) => `      ${l}`);
+}
+
+/** Text of the model as a quotation: every line begins with `|`, so that no line of it can stand as a line of the report. */
+function quotedLines(text: string): string[] {
+  return linesOf(text).map((l) => `      | ${l}`);
 }
 
 function reportPrompts(model: Model, name: string, args: ParsedArgs): Report {
@@ -1649,14 +1656,16 @@ function reportContracts(model: Model, name: string, args: ParsedArgs): Report {
 }
 
 /** One worklist row: what it is, what it says, and whether it can be encoded. */
-function obligationLines(model: Model, o: Obligation): string[] {
+function obligationLines(model: Model, o: Obligation, underTag: ReadonlySet<string>): string[] {
   const id = o.shortId ? `${o.shortId}  ` : '';
   const what =
     o.expression === ''
       ? refusedClausesOf(model, o.element.id).length > 0
         ? '(its clause is not read)'
-        : '(no constraint body)'
-      : o.expression;
+        : underTag.has(o.element.id)
+          ? '(its clause is not judged)'
+          : '(no constraint body)'
+      : oneLine(o.expression);
   const head = `  ${o.role.padEnd(10)} ${o.source.padEnd(13)} ${id}${what}`;
   const tail: string[] = [];
   if (o.encodable === true) {
@@ -1696,7 +1705,9 @@ function reportObligations(model: Model, name: string, args: ParsedArgs): Report
   const refusals = Object.entries(r.refusedByReason)
     .filter(([reason]) => reason !== 'no-formal-clause')
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const noFormalClause = r.refusedByReason['no-formal-clause'] ?? 0;
+  const left = clausesUnderTag(model);
+  const underTag = new Set(r.obligations.filter((o) => o.status === 'no-formal-clause' && left.has(o.element.id)).map((o) => o.element.id));
+  const noFormalClause = (r.refusedByReason['no-formal-clause'] ?? 0) - underTag.size;
   const text = [
     `${name}: ${r.byRole.obligation} to show, ${r.byRole.premise} premise(s), ` +
       `${r.byRole.axiom} axiom(s) — ${r.total} row(s)`,
@@ -1727,7 +1738,7 @@ function reportObligations(model: Model, name: string, args: ParsedArgs): Report
       : []),
     ...(r.obligations.length === 0 && !missing
       ? [scope ? '  this scope holds no relation' : '  this model states no relation at all']
-      : r.obligations.flatMap((o) => obligationLines(model, o))),
+      : r.obligations.flatMap((o) => obligationLines(model, o, underTag))),
     ...(refusals.length > 0
       ? [
           '  refused by gate:',
@@ -1737,6 +1748,7 @@ function reportObligations(model: Model, name: string, args: ParsedArgs): Report
     ...(noFormalClause > 0
       ? [`  ${noFormalClause} requirement(s) carry no formal clause — no gate refused them`]
       : []),
+    ...(underTag.size > 0 ? [`  ${underTag.size} requirement(s) have a clause that a \`#prose\` or \`#prompt\` tag leaves out`] : []),
     ...foldedDiagnostics(model, r.diagnostics),
   ].join('\n');
   return { json: r, text };
@@ -1810,7 +1822,7 @@ function reportPropertyDraft(model: Model, name: string, args: ParsedArgs): Repo
     `${name}: ${r.requirement.qualifiedName}${r.shortId ? ` <${r.shortId}>` : ''} — the encodable skeleton`,
     `  subject   ${subjectLine(r.subject)}`,
     ...(r.statement !== ''
-      ? ['  what the requirement says', ...promptTextLines(r.statement)]
+      ? [`  what the requirement says — ${r.statementNotice}`, ...quotedLines(r.statement)]
       : ['  the requirement carries no prose — there is nothing for a clause to mean']),
     '  FRETish fields — three mandatory, three this tool cannot encode',
     ...r.fields.map((f) =>
@@ -2144,10 +2156,10 @@ function whyLines(v: ObligationVerdict): string[] {
 }
 
 /** One judged obligation, as a person reads it. */
-function verdictLines(v: ObligationVerdict, why: boolean): string[] {
+function verdictLines(v: ObligationVerdict, why: boolean, underTag: ReadonlyMap<string, unknown>): string[] {
   const id = v.shortId ? ` (${v.shortId})` : '';
   const where = v.requirement?.qualifiedName ?? v.clause.qualifiedName;
-  const what = v.expression === '' ? '(no constraint body)' : v.expression;
+  const what = v.expression === '' ? (underTag.has(v.clause.id) ? '(its clause is not judged)' : '(no constraint body)') : oneLine(v.expression);
   return [
     `  ${where}${id}  ${what}`,
     `    ${v.claim}: ${v.detail}`,
@@ -2195,8 +2207,9 @@ function verdictResultLines(model: Model, results: readonly ObligationVerdict[],
     else groups.set(key, [v]);
   }
   const out: string[] = [];
+  const underTag = clausesUnderTag(model);
   for (const group of groups.values()) {
-    out.push(...group.slice(0, 5).flatMap((v) => verdictLines(v, why)));
+    out.push(...group.slice(0, 5).flatMap((v) => verdictLines(v, why, underTag)));
     if (group.length > 5) {
       const where = quotePath(qname(model, baseIdOf(group[0].requirement?.id ?? group[0].clause.id)));
       out.push(`    \u2026 and ${group.length - 5} more rows of ${where}: ${group[0].claim} in ${group.length}`);
@@ -2471,7 +2484,7 @@ function consistencySubject(model: Model, args: ParsedArgs): ElementRecord | und
 }
 
 /** One requirement set, as a person reads it. */
-function consistencyLines(group: ConsistencyGroup): string[] {
+function consistencyLines(group: ConsistencyReportGroup): string[] {
   const where =
     group.subject?.typeQualifiedName ?? group.subject?.typeRef ?? 'no declared subject';
   return [
@@ -2485,11 +2498,15 @@ function consistencyLines(group: ConsistencyGroup): string[] {
     ...(group.core.length > 0
       ? [
           `    ${group.coreLabel}, ${group.core.length} member(s):`,
-          ...group.core.map(
-            (m) =>
-              `      ${m.requirement?.shortId || m.requirement?.qualifiedName || m.qualifiedName}  ` +
-              `${m.expression || '(no relation body)'}  [${m.kind}: ${m.qualifiedName}]`,
-          ),
+          ...group.core.flatMap((m) => [
+            `      ${m.requirement?.shortId || m.requirement?.qualifiedName || m.qualifiedName}  ` +
+              `${oneLine(m.expression) || '(no relation body)'}  [${m.kind}: ${m.qualifiedName}]`,
+            // The sentence under its clause, on one line; the payload has it as written.
+            ...(m.statement === undefined ? [] : [`        text: ${m.statement === '' ? '(none)' : `“${oneLine(m.statement)}”`}`]),
+          ]),
+          ...(group.core.some((m) => m.statement)
+            ? ['    the clauses conflict; the texts were not checked. Compare each clause with its text: a mistyped clause can be the whole conflict']
+            : []),
         ]
       : []),
     // The design point as a NUMBER: z3 answers in exact rationals and prints
@@ -2508,7 +2525,11 @@ function consistencyLines(group: ConsistencyGroup): string[] {
     ...group.requirements.map(
       (r) =>
         `    ${r.shortId || r.qualifiedName}  ${r.asserted} relation(s) asserted, ${r.refused} refused` +
-        (r.asserted + r.refused === 0 ? ' — prose only, nothing to encode' : ''),
+        (r.clausesUnderTag
+          ? ` — ${underTagSentence(r.clausesUnderTag)}`
+          : r.asserted + r.refused === 0
+            ? ' — prose only, nothing to encode'
+            : ''),
     ),
   ];
 }
@@ -2557,6 +2578,8 @@ async function reportConsistency(
     );
   }
 
+  // Each requirement once: a contract on a supertype is in the set of every subtype.
+  const underTag = new Set(r.groups.flatMap((g) => g.requirements.filter((q) => q.clausesUnderTag).map((q) => q.id))).size;
   const rendered = [
     // The two undecided-or-failing figures lead, for the reason §2 gives for
     // `verify`: a line that opened with the green number reads as a pass with a
@@ -2593,9 +2616,10 @@ async function reportConsistency(
             'since the very relation that was refused may exclude the point found',
         ]
       : []),
-    ...(r.noFormalClause > 0
-      ? [`  ${r.noFormalClause} requirement(s) carry prose and no relation — no gate refused them`]
+    ...(r.noFormalClause - underTag > 0
+      ? [`  ${r.noFormalClause - underTag} requirement(s) carry prose and no relation — no gate refused them`]
       : []),
+    ...(underTag > 0 ? [`  ${underTag} requirement(s) have a clause that a \`#prose\` or \`#prompt\` tag leaves out`] : []),
     ...(r.allowInconclusive
       ? [
           `  --allow-inconclusive forgave ${r.forgiven} of ${r.inconclusive} undecided set(s) — it lowers ` +
@@ -3625,7 +3649,7 @@ function reportEvidenceAttach(
     );
   }
   for (const s of r.skipped) {
-    process.stderr.write(`sysprose evidence-attach: skipped ${s.clause} — ${s.reason}\n`);
+    process.stderr.write(visibleText(`sysprose evidence-attach: skipped ${s.clause} — ${s.reason}\n`));
   }
   process.stderr.write(
     `sysprose evidence-attach: ${r.attached} record(s) attached to ${r.elements.length} element(s), ` +
@@ -3736,6 +3760,33 @@ function reportReach(model: Model, name: string, args: ParsedArgs): Report {
     reachLines(r, { name, ...(scope ? { scopeName: qname(model, scope.id) } : {}) }),
   );
   return { json: r, text };
+}
+
+/* ───────────────────────────── simulate ─────────────────────────────────── */
+
+/** One run of a state machine, a line per step. A `REF` that names no machine is refused by name, as `reach` refuses it. */
+function reportSimulate(model: Model, name: string, args: ParsedArgs): Report {
+  const scope = verificationScope(model, args);
+  const r = simulationReport(model, scope?.id);
+  if (r.trace === undefined) {
+    if (scope !== undefined) throw new UsageError(r.message);
+    return { json: r, text: `${name}: ${r.message}` };
+  }
+  const { trace } = r;
+  const lines = [`${name}: ${qname(model, trace.behaviorId)} [${model.get(trace.behaviorId)?.eClass}]: ${r.message}`];
+  if (r.ran) {
+    for (const s of trace.samples) {
+      const values = Object.entries(s.values).map(([k, v]) => `${k} = ${valueText(v, s.notFinite?.includes(k) === true)}`);
+      lines.push(`  ${s.index}  t=${s.clock}  ${s.event ?? (s.index === 0 ? '(start)' : '(time passes)')} -> ${s.activeStateNames.map((n) => n || '(unnamed)').join(', ') || '(no state)'}${values.length > 0 ? `  ${values.join(', ')}` : ''}${s.cutOff !== undefined ? '  (cut off)' : ''}`);
+      for (const c of s.constraints) lines.push(`       ${c.name || c.expression}: ${c.status}`);
+    }
+    const last = trace.samples.at(-1);
+    if (last?.refused) lines.push(`  stopped: ${[last.refused, ...(last.refused.others ?? [])].map((x) => x.sentence).join(' ')}`);
+    if (last?.cutOff !== undefined) lines.push(`  cut off: ${last.cutOff}`);
+    for (const why of last?.undecided ?? []) lines.push(`  not decided: ${why}`);
+    if (trace.complete) lines.push('  the machine reached its end');
+  }
+  return { json: r, text: lines.join('\n') };
 }
 
 /* ─────────────────────────── check-behaviour ────────────────────────────── */
@@ -3850,6 +3901,8 @@ async function buildReport(
       return reportReach(model, name, args);
     case 'check-behaviour':
       return reportCheckBehaviour(model, name, args);
+    case 'simulate':
+      return reportSimulate(model, name, args);
     case 'links': {
       if (!flagGiven(args, 'budget')) {
         throw new UsageError('`links` needs --budget: this opt-in command has no other reading', true);
@@ -3991,7 +4044,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
 /** One diagnostic in the checker's own `file:line:col: severity code  message` form. */
 function diagnosticLine(name: string, d: CheckReport['diagnostics'][number]): string {
   const at = d.range ? `${d.range.start.line}:${d.range.start.column}` : '-';
-  return `${name}:${at}: ${d.severity} ${d.code ?? d.ruleId}  ${d.message}`;
+  return visibleText(`${name}:${at}: ${d.severity} ${d.code ?? d.ruleId}  ${d.message}`);
 }
 
 /**
@@ -4239,12 +4292,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         degraded && cmd.name === 'evidence-status'
         ? `${DEGRADED_STATUS_HEADER(name, report.summary.errors, report.summary.warnings)}\n${built.text}`
         : built.text;
+  // Names, clauses and messages carry words of the model too, so a report has none of the characters a terminal obeys.
+  // A saved model is not a report and is written as it is.
+  const printed = flagGiven(parsed, 'json') || WRITES_A_MODEL.has(cmd.name) ? body : visibleText(body);
 
   const out = flagValue(parsed, 'out');
   if (out !== undefined) {
     try {
       mkdirSync(dirname(out), { recursive: true });
-      writeFileSync(out, `${body}\n`);
+      writeFileSync(out, `${printed}\n`);
     } catch (err) {
       // A path that cannot be written is a problem with what was asked, and it
       // reads as one. Letting it reach the top-level handler reported `internal
@@ -4257,7 +4313,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
     process.stdout.write(`Wrote ${out}\n`);
   } else {
-    process.stdout.write(`${body}\n`);
+    process.stdout.write(`${printed}\n`);
     // THE INPUT PATH IS NEVER WRITTEN UNLESS IT WAS NAMED. `evidence-attach`
     // and `evidence-detach` are the only subcommands whose report IS a new
     // version of the model, so they are the only ones a reader could expect to

@@ -30,6 +30,7 @@ import { ModelApi } from '../../src/api/sdk';
 import { evaluateFeatureValue } from '../../src/semantics/evaluate-model';
 import { evaluateModel, executeBehavior, runActionFlow, runStateMachine } from '../../src/semantics/execute';
 import { reachReport } from '../../src/semantics/mc/explore';
+import { behaviourReport } from '../../src/semantics/mc/patterns';
 import { SimulationSession, simulateStateMachine } from '../../src/semantics/simulate';
 import type { RunCase } from './run-cases';
 import { checkConstraintsNumeric, evaluateMoEs, solve, solveFeasible } from '../../src/semantics/solver';
@@ -137,10 +138,10 @@ export async function askAfterRun({ holds, does, relation }: Run): Promise<Recor
 }
 
 /** A machine that took a step, asked by the run, the simulation, its constraints, a session and the walk of every state. */
-export async function askMachine({ beside = '', holds = '', inside = '', does = '', state = '', relation }: RunCase): Promise<Record<string, Truth>> {
+export async function askMachine({ beside = '', holds = '', inside = '', does = '', root = 'entry; then a;', state = '', relation }: RunCase): Promise<Record<string, Truth>> {
   const general = /\bpart def A\b/.test(beside) ? ' : A' : '';
   const m = await load(`${beside} part h${general} { ${holds} exhibit state st { ${inside} constraint k { ${relation} }
-    entry; then a; state a; state b { ${state} } state yes; state no; transition first a accept go ${does} then b;
+    ${root} state a; state b { ${state} } state yes; state no; transition first a accept go ${does} then b;
     transition first b accept ask if ${relation} then yes; transition first b accept ask if not (${relation}) then no; } }`);
   const st = named(m, 'st').id;
   const script = ['go', 'ask'];
@@ -154,7 +155,10 @@ export async function askMachine({ beside = '', holds = '', inside = '', does = 
     simulation: end(namesOf(m, trace.finalStates)),
     constraint: truthOf(trace.samples.at(-1)!.constraints.find((c) => c.name === 'k')?.status),
     session: end(namesOf(m, session.toTrace().finalStates)),
+    // The report offers each event once, in the order written: `go`, then `ask`.
+    report: end(namesOf(m, simulationReport(m, 'st').trace?.finalStates ?? [])),
     reach: end(reached(m)),
+    check: end(['yes', 'no'].filter((x) => behaviourReport(m, { machineId: st, pattern: `pattern=cover, scope=globally, p=state ${x}` }).properties.some((r) => r.claim === 'covered'))),
   };
 }
 
@@ -329,6 +333,34 @@ export async function askGoals(body: string): Promise<Record<'check' | 'smt' | '
     literal: (await verifyModel(m, { engine: 'literal' })).results.map((r) => r.claim),
     consistency: (await consistencyReport(m, { withValues: true })).groups.map((g) => g.outcome),
   };
+}
+
+/** Every answer to the required clauses of a model, in each instance they are read in: the check, the solver, both engines, their evidence, the set. */
+export async function askApplied(body: string): Promise<Record<string, Truth[]>> {
+  const m = await load(body);
+  const required = (r: { id: string }): boolean => m.get(r.id.split('@')[0]!)?.attrs.requirementRole !== 'assume';
+  const smt = await verifyModel(m, { engine: 'smt' });
+  const carrying = m.clone();
+  attachEvidence(carrying, smt.records);
+  const claim = (c: string): Truth => either(c === 'proved' || c === 'holds-at-values', c === 'refuted');
+  return {
+    check: new ModelApi(m).checkConstraints().filter(required).flatMap((c) => [c.result, ...(c.instances ?? []).map((i) => i.result)]).map(truthOf),
+    solver: checkConstraintsNumeric(m).filter(required).map((c) => truthOf(c.result)),
+    smt: smt.results.map((r) => claim(r.claim)),
+    literal: (await verifyModel(m, { engine: 'literal' })).results.map((r) => claim(r.claim)),
+    evidence: evidenceStatus(carrying).rows.map((r) => truthOf(r.verdict)),
+    // That the set can hold is an answer where the clause is false: it cannot.
+    consistency: (await consistencyReport(m, { withValues: true })).groups.map((g) => either(g.outcome === 'consistent', g.outcome === 'inconsistent')),
+  };
+}
+
+/** What the proof says of each requirement with `free` released, and whether an edit leaves its evidence standing. */
+export async function askReleased(body: string, free: string, edited: string): Promise<{ codes: string[]; claims: string[]; stale: boolean[] }> {
+  const m = await load(body);
+  const run = await verifyModel(m, { engine: 'smt', free: [free] });
+  const kept = (await verifyModel(m, { engine: 'smt' })).records;
+  const later = await load(edited);
+  return { codes: run.results.map((r) => String(r.code)), claims: run.results.map((r) => r.claim), stale: kept.map((r) => scopedStaleness(r, later).stale) };
 }
 
 /** What `sysprose` prints of a model, each command in a process of its own. */

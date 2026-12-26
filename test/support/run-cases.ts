@@ -11,13 +11,56 @@ export interface RunCase {
   inside?: string;
   /** The effect of the machine's first transition, or the steps of the action before the question. */
   does?: string;
+  /** What the machine opens with, instead of `entry; then a;`. */
+  root?: string;
   /** The body of the state the machine is asked in. */
   state?: string;
   relation: string;
   truth: Truth;
+  /** Every surface that runs it must answer with `truth`: one that says it cannot is a fault here, and with `-` every one must say so. */
+  decided?: true;
+}
+
+/** Loops over a range, each with what `x`, the sum of the passes, is after it; `does` puts one where a machine or an action has it. */
+function ranges(does: (loop: string) => string): RunCase[] {
+  const N = 'attribute x : Real := 0.0; attribute n : Integer := 4;';
+  const sum = (bounds: string): string => does(`for i in ${bounds} { assign x := x + i; }`);
+  return [
+    { name: 'range', holds: N, does: sum('1..5'), relation: 'x == 15.0', truth: 'T', decided: true },
+    { name: 'range to a feature', holds: N, does: sum('1..n'), relation: 'x == 10.0', truth: 'T', decided: true },
+    { name: 'range between expressions', holds: N, does: sum('(n - 2)..(n + 1)'), relation: 'x == 14.0', truth: 'T', decided: true },
+    { name: 'range in parentheses', holds: N, does: sum('(1..n)'), relation: 'x == 10.0', truth: 'T', decided: true },
+    { name: 'range between a choice in parentheses and a number', holds: N, does: sum('(if n > 3 ? 1 else 2)..3'), relation: 'x == 6.0', truth: 'T', decided: true },
+    // `..` binds closer than `else` and `??`: these are `else (2..3)` and `n ?? (1..3)`.
+    { name: 'range in the last branch of a choice', holds: N, does: sum('if n > 3 ? 1 else 2..3'), relation: 'x == 1.0', truth: 'T' },
+    { name: 'range in the last branch of a choice, in parentheses', holds: N, does: sum('(if n > 3 ? 1 else 2..3)'), relation: 'x == 1.0', truth: 'T' },
+    { name: 'range after a null test', holds: N, does: sum('n ?? 1..5'), relation: 'x == 4.0', truth: 'T' },
+    { name: 'range from below zero', holds: N, does: sum('-2..1'), relation: 'x == -2.0', truth: 'T', decided: true },
+    { name: 'range of one', holds: N, does: sum('n..n'), relation: 'x == 4.0', truth: 'T', decided: true },
+    { name: 'empty range', holds: N, does: sum('5..n'), relation: 'x == 0.0', truth: 'T', decided: true },
+    { name: 'range whose bound the body changes', holds: N, does: does('for i in 1..n { assign n := n - 1; assign x := x + 1.0; }'), relation: 'x == 4.0', truth: 'T', decided: true },
+    { name: 'range within a range', holds: N, does: does('for i in 1..3 { for j in 1..i { assign x := x + 1.0; } }'), relation: 'x == 6.0', truth: 'T', decided: true },
+    { name: 'range to a bound with no value', holds: `${N} attribute m : Integer;`, does: sum('1..m'), relation: 'x > 0.0', truth: '-' },
+    { name: 'range to a bound that is not whole', holds: `${N} attribute m : Real = 2.5;`, does: sum('1..m'), relation: 'x > 0.0', truth: '-' },
+    { name: 'range to a bound with a unit', holds: `${N} attribute m : MassValue = 3 [kg];`, does: sum('1..m'), relation: 'x > 0.0', truth: '-' },
+    { name: 'range past the step budget', holds: N, does: sum('1..200000'), relation: 'x > 0.0', truth: '-' },
+    { name: 'ranges past the step budget together', holds: N, does: does('for i in 1..200 { for j in 1..200 { assign x := x + 1.0; } }'), relation: 'x > 0.0', truth: '-' },
+  ];
 }
 
 export const MACHINES: RunCase[] = [
+  // The behaviours of the machine itself (StatePerformances: `entry then middle`, `do.startShot then nonDoMiddle.startShot`, `middle then exit`).
+  { name: "the machine's entry", holds: 'attribute x : Real := 0.0;', root: 'entry action { assign x := 5.0; } then a;', relation: 'x > 1.0', truth: 'T', decided: true },
+  { name: "the machine's entry, false", holds: 'attribute x : Real := 5.0;', root: 'entry action { assign x := 0.0; } then a;', relation: 'x > 1.0', truth: 'F', decided: true },
+  { name: "the machine's entry, one assignment", holds: 'attribute x : Real := 0.0;', root: 'entry assign x := 5.0; then a;', relation: 'x > 1.0', truth: 'T', decided: true },
+  { name: "the machine's entry gives the only value", holds: 'attribute m : MassValue;', root: 'entry action { assign m := 2 [kg]; } then a;', relation: 'm > 1500 [g]', truth: 'T', decided: true },
+  { name: "the machine's entry performs an action", holds: 'attribute x : Real := 0.0; action up { assign x := 5.0; }', root: 'entry up; then a;', relation: 'x > 1.0', truth: 'T', decided: true },
+  { name: "the machine's entry goes round", holds: 'attribute x : Real := 0.0;', root: 'entry action { for i in 1..3 { assign x := x + i; } } then a;', relation: 'x == 6.0', truth: 'T', decided: true },
+  { name: "the machine's entry, once, before an effect", holds: 'attribute x : Real := 1.0;', root: 'entry action { assign x := x * 2.0; } then a;', does: 'do assign x := x + 1.0', relation: 'x == 3.0', truth: 'T', decided: true },
+  { name: "the machine's entry has no value", holds: 'attribute x : Real := 0.0; attribute v : Real;', root: 'entry action { assign x := v; } then a;', relation: 'x > 1.0', truth: '-', decided: true },
+  { name: "the machine's do changes a value", holds: 'attribute x : Real := 0.0;', root: 'entry; then a; do action { assign x := 5.0; }', relation: 'x > 1.0', truth: '-', decided: true },
+  { name: "the machine's do changes none", holds: 'attribute x : Real := 5.0;', root: 'entry; then a; do action watch { attribute k : Real := 1.0; assign k := 2.0; }', relation: 'x > 1.0', truth: 'T', decided: true },
+  { name: "the machine's exit waits for its end", holds: 'attribute x : Real := 5.0;', root: 'entry; then a; exit action { assign x := 0.0; }', relation: 'x > 1.0', truth: 'T', decided: true },
   { name: 'own literal unit', inside: 'attribute m : MassValue = 5000 [g];', relation: 'm < 10 [kg]', truth: 'T' },
   { name: 'own derived from owner', holds: 'attribute y : Real = 2.0;', inside: 'attribute x : Real = y * 3.0;', relation: 'x > 5.0', truth: 'T' },
   { name: 'own derived, owner set', holds: 'attribute y : Real := 2.0;', inside: 'attribute x : Real = y * 3.0;', does: 'do assign y := 1.0', relation: 'x > 5.0', truth: 'F' },
@@ -93,6 +136,7 @@ export const MACHINES: RunCase[] = [
   { name: 'effect performs a loop', holds: 'attribute x : Real := 0.0; action lp loop { assign x := x + 1.0; } until x == 5.0;', does: 'do lp', relation: 'x > 4.0', truth: 'T' },
   { name: 'effect loop of a named body', holds: 'attribute x : Real := 0.0;', does: 'do action { loop action b { assign x := x + 1.0; } until x == 5.0; }', relation: 'x > 4.0', truth: 'T' },
   { name: 'effect while and until', holds: 'attribute x : Real := 0.0;', does: 'do action { while x < 9.0 { assign x := x + 1.0; } until x == 5.0; }', relation: 'x < 6.0', truth: 'T' },
+  ...ranges((loop) => `do action { ${loop} }`),
   { name: 'effect loop that does not end', holds: 'attribute x : Real := 0.0;', does: 'do action { action a1 loop { assign x := x + 1.0; } until x < 0.0; }', relation: 'x > 4.0', truth: '-' },
 ];
 
@@ -107,6 +151,9 @@ export const ACTIONS: RunCase[] = [
   { name: 'for unit names', holds: 'attribute x : MassValue := 0 [g]; attribute c : MassValue = 1 [kg]; attribute d1 : MassValue = 2000 [g];', does: 'for i in (c, d1) { assign x := x + i; } then', relation: 'x > 2500 [g]', truth: 'T' },
   { name: 'for unit names small', holds: 'attribute x : MassValue := 0 [g]; attribute c : MassValue = 1 [kg]; attribute d1 : MassValue = 2000 [g];', does: 'for i in (c, d1) { assign x := i; } then', relation: 'x > 2500 [g]', truth: 'F' },
   { name: 'for range', holds: 'attribute x : Real := 0.0;', does: 'for i in 1..3 { assign x := x + i; } then', relation: 'x > 5.0', truth: 'T' },
+  ...ranges((loop) => `${loop} then`),
+  { name: 'for range, its item after it', holds: 'attribute x : Real := 0.0;', does: 'for i in 1..3 { assign x := x + i; } then', relation: 'i > 0', truth: '-' },
+  { name: 'for range hides', holds: 'attribute x : Real := 0.0; attribute i : Real = 100.0;', does: 'for i in 1..2 { assign x := x + i; } then', relation: 'x < 4.0 and i > 50.0', truth: 'T', decided: true },
   { name: 'for hides', holds: 'attribute x : Real := 0.0; attribute i : Real = 100.0;', does: 'for i in (1, 2) { assign x := x + i; } then', relation: 'i > 50.0', truth: 'T' },
   { name: 'call in given', beside: 'action def F { in k : Real; out o : Real; assign o := k * 2.0; }', holds: 'attribute x : Real := 0.0;', does: 'action f : F { in k = 5.0; } then assign x := f.o; then', relation: 'x > 5.0', truth: 'T' },
   { name: 'call in given unit', beside: 'action def F { in k : MassValue; out o : MassValue; assign o := k * 2.0; }', holds: 'attribute x : MassValue := 0 [g];', does: 'action f : F { in k = 5 [kg]; } then assign x := f.o; then', relation: 'x > 9000 [g]', truth: 'T' },

@@ -9,7 +9,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ask, drawCase, shrink, show, tellingSeeds } from '../support/generated-models';
-import { askAction, askEverywhere, askMachine, askReports, valuesOfX, type Truth, type Way } from '../support/one-reading';
+import { appliedRequirements } from '../support/applied-requirements';
+import { askAction, askApplied, askEverywhere, askGoals, askMachine, askReleased, askReports, valuesOfX, type Truth, type Way } from '../support/one-reading';
 import type { RunCase } from '../support/run-cases';
 
 const FROM = Number(process.env.FROM ?? 0);
@@ -229,10 +230,89 @@ const AROUND: Way[] = [
   { name: 'read by an equation', beside: V, holds: `${E} attribute x : Real; assert constraint { x == v * 2.0 }`, relation: 'x > 100.0', truth: 'T' },
   { name: 'read in a definition', beside: `${V} part def K { ${E} attribute x : Real = v; }`, holds: 'part g : K;', relation: 'g.x > 100.0', truth: 'T' },
   { name: 'with units', beside: 'attribute v : MassValue = 500 [kg]; part def D { attribute v : MassValue default = 1 [g]; }', holds: 'part e : D;', relation: 'v > 100 [kg]', truth: 'T' },
+  { name: 'alone', beside: 'attribute v : Real = 500.0;', holds: '', relation: 'v > 100.0', truth: 'T' },
+  { name: 'alone, and false', beside: 'attribute v : Real = 50.0;', holds: '', relation: 'v > 100.0', truth: 'F' },
+  { name: 'a default', beside: 'attribute v : Real default = 50.0;', holds: 'part e { attribute v : Real = 500.0; }', relation: 'v > 100.0', truth: 'F' },
+  { name: 'worked out from another', beside: 'attribute w : Real = 250.0; attribute v : Real = w * 2.0;', holds: 'part e { attribute w : Real = 1.0; }', relation: 'v > 100.0', truth: 'T' },
+  { name: 'worked out, with units', beside: 'attribute w : LengthValue = 5 [km]; attribute v : LengthValue = w * 2.0;', holds: '', relation: 'v > 11000 [m]', truth: 'F' },
+  { name: 'given by a binding', beside: 'attribute v : Real; attribute w : Real = 500.0; bind v = w;', holds: '', relation: 'v > 100.0', truth: 'T' },
+  { name: 'of two values', beside: 'attribute v : Real = 3.0; attribute w : Real = 500.0; bind v = w;', holds: '', relation: 'v > 100.0', truth: '-' },
+  { name: 'of two values, bound in another package', beside: 'attribute v : Real = 500.0; package B { attribute w : Real = 3.0; bind v = w; }', holds: '', relation: 'v > 100.0', truth: '-' },
+  { name: 'nearer', beside: 'attribute v : Real = 500.0;', holds: 'attribute v : Real = 3.0;', relation: 'v > 100.0', truth: 'F' },
+];
+/** The readers that prove: they answer a name of the package as the check does. */
+const PROOFS = ['smt', 'literal', 'consistency', 'case smt', 'case literal', 'evidence'];
+
+/** `v` in requirements written elsewhere than beside it: what the text says of `v > 100.0`, and whether the tool says so. */
+const R = 'requirement r { require constraint { v > 100.0 } }';
+const AWAY: { name: string; body: string; truth: Truth; open?: true }[] = [
+  { name: 'a requirement in one', body: `attribute v : Real = 500.0; requirement q { require constraint { v > 10.0 } ${R} }`, truth: 'T' },
+  { name: 'typed in another package', body: 'package A { attribute v : Real = 500.0; requirement def D { require constraint { v > 100.0 } } } package B { attribute v : Real = 5.0; requirement r : A::D; }', truth: 'T' },
+  // A proof read the v of e for r, and that of the package for D.
+  { name: 'typed by one with a part that has one', body: 'attribute v : Real = 1.0; requirement def D { part e { attribute v : Real = 50.0; } require constraint { v > 20.0 } } package Z { requirement r : D; }', truth: 'F' },
+  { name: 'inherited in another package', body: `package A { attribute v : Real = 500.0; ${R} } package B { attribute v : Real = 5.0; requirement s :> A::r; }`, truth: 'T' },
+  { name: 'a nearer package', body: `attribute v : Real = 500.0; package Q { attribute v : Real = 3.0; ${R} }`, truth: 'F' },
+  { name: 'the part around', body: `attribute v : Real = 500.0; part h { attribute v : Real = 3.0; ${R} }`, truth: 'F' },
+  { name: 'the definition around, the same in every part', body: `attribute v : Real = 500.0; part def H { attribute v : Real = 3.0; ${R} } part h : H;`, truth: 'F' },
+  { name: 'the definition around, another in a part', body: `part def H { attribute v : Real default = 500.0; ${R} } part h : H { attribute :>> v = 5.0; }`, truth: '-' },
+  { name: 'the definition around, bound in a part', body: `part def H { attribute v : Real default = 500.0; ${R} } part h : H; attribute w : Real = 3.0; bind h.v = w;`, truth: '-' },
+  { name: 'the definition around, worked out from what a part changes', body: `part def H { attribute w : Real default = 500.0; attribute v : Real = w; ${R} } part h : H { attribute :>> w = 5.0; }`, truth: '-' },
+  { name: 'declared by what specialises it', body: `package A { attribute v : Real = 500.0; ${R} } requirement s :> A::r { attribute v : Real = 5.0; }`, truth: '-' },
+  { name: 'the subject has one', body: 'attribute v : Real = 500.0; part def H { attribute v : Real = 3.0; } requirement r { subject h : H; require constraint { v > 100.0 } }', truth: 'T' },
+  { name: 'the satisfying part has one', body: `attribute v : Real = 3.0; part h { attribute v : Real = 500.0; } ${R} satisfy r by h;`, truth: 'F' },
+  { name: 'a parameter of the constraint', body: 'attribute v : Real = 500.0; requirement r { require constraint { in v : Real = 3.0; v > 100.0 } }', truth: 'F' },
+  { name: 'a value inside a constraint', body: 'attribute v : Real = 500.0; part h { constraint c { attribute x : Real = v; x > 100.0 } }', truth: 'T' },
+  { name: 'imported', body: `package A { attribute v : Real = 500.0; } attribute v : Real = 5.0; package B { private import A::*; ${R} }`, truth: 'T', open: true },
+  { name: 'an alias', body: 'attribute w : Real = 500.0; attribute v : Real = 3.0; requirement r { alias v for w; require constraint { v > 100.0 } }', truth: 'T', open: true },
+];
+
+/** A value of the package by its global name, `$::P::v`: read as `P::v` is, by every reader. */
+const GLOBAL: Way[] = [
+  { name: 'alone', beside: 'attribute v : Real = 500.0;', holds: '', relation: '$::P::v > 100.0', truth: 'T' },
+  { name: 'alone, and false', beside: 'attribute v : Real = 50.0;', holds: '', relation: '$::P::v > 100.0', truth: 'F' },
+  { name: 'beside a nearer v', beside: 'attribute v : Real = 500.0;', holds: 'attribute v : Real = 3.0;', relation: '$::P::v > 100.0', truth: 'T' },
+  { name: 'of two values', beside: 'attribute v : Real = 3.0; attribute w : Real = 500.0; bind v = w;', holds: '', relation: '$::P::v > 100.0', truth: '-' },
+  { name: 'that nothing has', beside: 'attribute v : Real = 500.0;', holds: '', relation: '$::Q::v > 100.0', truth: '-' },
+  { name: 'against a value in another unit', beside: 'attribute v : MassValue = 500 [g];', holds: 'attribute m : MassValue = 5 [kg];', relation: '$::P::v > m', truth: '-' },
+];
+/** `$::P::v` in a package P that has a P, or a package named `$`, inside it. */
+const FROM_THE_ROOT: { name: string; body: string; truth: Truth }[] = [
+  { name: 'past a nearer P', body: 'attribute v : Real = 500.0; package P { attribute v : Real = 5.0; part h { constraint c { $::P::v > 100.0 } } }', truth: 'T' },
+  { name: 'P::v is the nearer one', body: 'attribute v : Real = 500.0; package P { attribute v : Real = 5.0; part h { constraint c { P::v > 100.0 } } }', truth: 'F' },
+  { name: 'the nearer one from the root', body: 'attribute v : Real = 500.0; package P { attribute v : Real = 5.0; part h { constraint c { $::P::P::v > 100.0 } } }', truth: 'F' },
+  { name: 'a name only a nearer place has', body: 'package Q { attribute v : Real = 5.0; part h { constraint c { $::Q::v > 100.0 } } }', truth: '-' },
+  { name: 'beside a package named $', body: "attribute v : Real = 500.0; package '$' { package P { attribute v : Real = 5.0; } } part h { constraint c { $::P::v > 100.0 } }", truth: 'T' },
+  { name: 'the package named $', body: "attribute v : Real = 500.0; package '$' { package P { attribute v : Real = 5.0; } } part h { constraint c { '$'::P::v > 100.0 } }", truth: 'F' },
+];
+
+/** A v of 500 in the package P, joined to a w of 3 by a binding written `where`: two values, so no answer of `v > 100.0`. */
+const W = 'attribute w : ScalarValues::Real = 3.0;';
+const FAR: { name: string; body?: string; beside?: string; truth: '-' | 'T' }[] = [
+  { name: 'a nested package', body: `package B { ${W} bind v = w; }`, truth: '-' },
+  { name: 'a nested package, the other way round', body: `package B { ${W} bind w = P::v; }`, truth: '-' },
+  { name: 'another root package', beside: `package B { ${W} bind P::v = w; }`, truth: '-' },
+  { name: 'by its global name', beside: `package B { ${W} package P { attribute v : ScalarValues::Real = 3.0; } bind $::P::v = w; }`, truth: '-' },
+  { name: 'by an alias', beside: `package B { ${W} alias a for P::v; bind a = w; }`, truth: '-' },
+  { name: 'by an import', beside: `package B { ${W} private import P::*; bind v = w; }`, truth: '-' },
+  { name: 'a part of another package', body: `package B { part e { ${W} bind P::v = w; } }`, truth: '-' },
+  { name: 'to a part of another package', body: `package B { part e { ${W} } bind P::v = e.w; }`, truth: '-' },
+  { name: 'a definition a part is of', body: `package B { part def E { ${W} bind P::v = w; } part e : E; }`, truth: '-' },
+  { name: 'a definition a part in a used definition is of', body: `package B { part def E { ${W} bind P::v = w; } part def F { part e : E; } part f : F; }`, truth: '-' },
+  { name: 'a part of the same package', body: `part e { ${W} bind v = w; }`, truth: '-' },
+  { name: 'through a third', body: `package B { ${W} attribute u : Real; bind P::v = u; bind u = w; }`, truth: '-' },
+  { name: 'the same value', body: 'package B { attribute w : Real = 1000.0 / 2.0; bind P::v = w; }', truth: 'T' },
+  { name: 'a default that gives way', body: 'package B { attribute w : Real default = 3.0; bind P::v = w; }', truth: 'T' },
 ];
 
 describe('models the generator found a fault with', () => {
   const wrong = (got: Record<string, Truth>, truth: Truth): string[] => Object.entries(got).filter(([, t]) => t !== '-' && t !== truth).map(([s, t]) => `${s} ${t}`);
+
+  /** The different answers the check and both engines give of the constraints and requirements of a model. */
+  const saidOf = async (body: string): Promise<Truth[]> => {
+    const { check, smt, literal } = await askGoals(body);
+    expect([check.length > 0, smt.length > 0, literal.length > 0]).toEqual([true, true, true]);
+    return [...new Set([...check, ...smt, ...literal].map((r): Truth => (r === 'satisfied' || r === 'proved' || r === 'holds-at-values' ? 'T' : r === 'violated' || r === 'refuted' ? 'F' : '-')))];
+  };
 
   it.each(RELATIONS)('$name', async (way) => {
     expect(wrong(await askEverywhere(way), way.truth)).toEqual([]);
@@ -242,6 +322,48 @@ describe('models the generator found a fault with', () => {
     const got = { ...(await askEverywhere(way)), ...(await askReports(way)) };
     expect(wrong(got, way.truth)).toEqual([]);
     expect(got.check).toBe(way.truth);
+    expect(PROOFS.filter((p) => got[p] !== way.truth)).toEqual([]);
+  }, 60_000);
+
+  it.each(AWAY)('a name around a requirement: $name', async ({ body, truth, open }) => {
+    expect(await saidOf(body)).toEqual([open ? '-' : truth]);
+  }, 60_000);
+
+  it.each(GLOBAL)('a value by its global name: $name', async (way) => {
+    const [got, qualified] = await Promise.all([way, { ...way, relation: way.relation.replace('$::', '') }].map(async (w) => ({ ...(await askEverywhere(w)), ...(await askReports(w)) })));
+    expect(wrong(got!, way.truth)).toEqual([]);
+    expect(got!.check).toBe(way.truth);
+    expect(got).toEqual(qualified);
+  }, 120_000);
+
+  it.each(['v', 'P::v', '$::P::v'])('a value released is not read, written %s', async (v) => {
+    const body = (n: string): string => `attribute v : Real = ${n}; requirement r { require constraint { ${v} > 100.0 } } requirement q { attribute x : Real = ${v}; require constraint { x > 100.0 } }`;
+    expect(await askReleased(body('500.0'), 'P::v', body('400.0'))).toEqual({
+      codes: ['verification/free-variable-unbounded', 'verification/free-variable-unbounded'], claims: ['inconclusive', 'inconclusive'], stale: [true, true],
+    });
+  }, 60_000);
+
+  it.each(FAR)('a value and a binding written elsewhere: $name', async ({ body = '', beside, truth }) => {
+    // `beside` is a root package of its own: P is closed before it, and the brace that closes P closes it.
+    const rest = beside === undefined ? body : `} ${beside.slice(0, -1)}`;
+    for (const v of ['v', 'P::v']) {
+      const got = await askApplied(`attribute v : Real = 500.0; requirement r { require constraint { ${v} > 100.0 } } ${rest}`);
+      expect([got.literal, got.smt, got.evidence], v).toEqual([[truth], [truth], [truth]]);
+      // The check has a row for the binding too, which may say that the values differ.
+      expect(got.check!.includes('T'), v).toBe(truth === 'T');
+      expect(got.solver!.includes('T'), v).toBe(truth === 'T' && v === 'v');
+    }
+  }, 60_000);
+
+  it('a binding in a definition nothing is of gives no second value', async () => {
+    // No instance has it, so v is 500. The solver, a proof and `P::v` take it for the binding of an instance, and give no answer.
+    const asked = (v: string) => askApplied(`attribute v : Real = 500.0; requirement r { require constraint { ${v} > 100.0 } } package B { part def E { ${W} bind P::v = w; } }`);
+    expect(await asked('v')).toMatchObject({ check: ['T'], literal: ['T'], solver: ['-'], smt: ['-'] });
+    expect(Object.values(await asked('P::v')).flat()).not.toContain('F');
+  }, 60_000);
+
+  it.each(FROM_THE_ROOT)('a global name starts at the root: $name', async ({ body, truth }) => {
+    expect(await saidOf(body)).toEqual([truth]);
   }, 60_000);
 
   it.each(SET)('set in a run: $name', async ({ step, ...run }) => {
@@ -253,6 +375,19 @@ describe('models the generator found a fault with', () => {
     const got = await valuesOfX({ beside, holds });
     expect(Object.entries(got).filter(([, v]) => v !== undefined && (x === undefined || Math.abs(Number(v) - x) > 1e-9))).toEqual([]);
     if (x !== undefined) expect(got.table).toBeCloseTo(x, 9);
+  }, 60_000);
+});
+
+/** One in thirteen of them, which meets every way, place and form; `APPLIED=1` asks all. */
+describe('a requirement reads its names where it is written, however it is applied', () => {
+  const all = appliedRequirements();
+  const asked = all.filter((_, i) => process.env.APPLIED !== undefined || i % 13 === 0);
+
+  it.each(asked)('$name', async ({ body, truth, open }) => {
+    const got = await askApplied(body);
+    expect(Object.entries(got).filter(([, said]) => said.length === 0 || said.some((t) => t !== truth)).map(([who, said]) => `${who} ${said.join('')}`)).toEqual(
+      Object.keys(got).filter((who) => open.includes(who)).map((who) => expect.stringMatching(new RegExp(`^${who} -+$`)) as string),
+    );
   }, 60_000);
 });
 

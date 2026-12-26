@@ -38,8 +38,9 @@
  */
 
 import { pathValuesNested } from '@semantics/path-values';
-import type { ElementId, ElementRecord, Model } from '@core/index';
+import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
+import { collapsedText } from '../text/visible-text';
 import {
   clauseInheritanceCensus,
   contractsOf,
@@ -92,6 +93,8 @@ import {
   consistencyCensus,
   DEFAULT_MAX_CORE,
   type ConsistencyGroup,
+  type ConsistencyRequirement,
+  type CoreMember,
   type ConsistencyResult,
 } from '../semantics/consistency';
 import { BEHAVIOUR_CODES, BEHAVIOUR_WARNING_CODES } from '../semantics/mc/explore';
@@ -156,6 +159,7 @@ import {
   proofScopeOf,
   proofScopePass,
   recordEvidence,
+  statementDigestOf,
   verdictFor,
   type EvidenceBound,
   type EvidenceClaim,
@@ -566,7 +570,7 @@ export interface ObligationReport {
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
   model = pathValuesNested(model);
   const scoped = inScope(model, opts.scopeId);
-  const obligations = obligationsOf(model, opts);
+  const obligations = sayingTheTag(model, obligationsOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
   // listing: a `--missing` run that reported "2 of 2 missing" would be true of
   // its own filter and false of the model.
@@ -608,6 +612,64 @@ export function obligationsReport(model: Model, opts: ObligationOptions = {}): O
       ...contributingKeywordFindings(all),
     ]),
   };
+}
+
+/** The clauses of a requirement that no run reads because of a `#prose` or `#prompt` tag, and where the tag is. */
+export interface ClausesUnderTag {
+  /** The clauses as written: those the tag named here leaves out. */
+  expressions: string[];
+  kind: 'prose' | 'prompt';
+  /** The tagged element: a package or an element around the requirement, or the clause itself. */
+  tagged: ContractRef;
+  /** Is the tag on the clause itself? */
+  onClause: boolean;
+}
+
+/**
+ * The untagged requirements with a clause that a tag leaves out: the requirement stands in a `#prose package`, or its
+ * clause carries the tag. Such a requirement has a clause, and a report that calls it text alone is wrong about the file.
+ */
+export function clausesUnderTag(model: Model): Map<ElementId, ClausesUnderTag> {
+  const out = new Map<ElementId, ClausesUnderTag>();
+  for (const { statement, kind, clauses } of taggedStatements(model)) {
+    for (const clause of clauses) {
+      const expression = model.get(clause.id)?.attrs.expression;
+      if (typeof expression !== 'string' || expression.trim() === '') continue;
+      const owner = model.ancestors(clause.id).find((a) => isRequirement(a.eClass));
+      if (owner === undefined || isNonNormativeStatement(model, owner.id)) continue;
+      const known = out.get(owner.id);
+      const onClause = statement.id === clause.id;
+      if (known === undefined) out.set(owner.id, { expressions: [expression.trim()], kind, tagged: statement, onClause });
+      // A clause left out by another tag is not named under this one.
+      else if (known.kind === kind && known.onClause === onClause && (onClause || known.tagged.id === statement.id)) known.expressions.push(expression.trim());
+    }
+  }
+  return out;
+}
+
+/** Why the clauses of {@link clausesUnderTag} are not judged, as the end of a sentence that begins with the requirement. */
+export function underTagSentence(t: ClausesUnderTag): string {
+  const n = t.expressions.length;
+  const has = `has ${n === 1 ? 'a clause' : `${n} clauses`}, ${t.expressions.map((e) => `\`${collapsedText(e)}\``).join(' and ')}, not judged because `;
+  return t.onClause
+    ? `${has}${n === 1 ? 'it is' : 'they are'} tagged \`#${t.kind}\``
+    : `${has}${t.tagged.qualifiedName} around it is tagged \`#${t.kind}\``;
+}
+
+/**
+ * The worklist, with the sentence of each requirement whose clause a tag leaves out saying so. The row itself is as filed:
+ * nothing is encoded, and the run is as undecided as before. The rows are changed in place, because what reuses a
+ * worklist knows it by its identity.
+ */
+function sayingTheTag(model: Model, rows: Obligation[]): Obligation[] {
+  if (!rows.some((r) => r.status === 'no-formal-clause')) return rows;
+  const left = clausesUnderTag(model);
+  for (const row of rows) {
+    if (row.status !== 'no-formal-clause' || row.encodable === true || row.requirement === null) continue;
+    const t = left.get(row.requirement.id);
+    if (t !== undefined) row.encodable = { ...row.encodable, detail: `the requirement ${underTagSentence(t)}` };
+  }
+  return rows;
 }
 
 /* ─────────────────────────────── diagnostics ─────────────────────────────── */
@@ -1430,7 +1492,7 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
     );
   }
 
-  const rows = obligationsOf(model, opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {});
+  const rows = sayingTheTag(model, obligationsOf(model, opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const strictVacuity = opts.strictVacuity === true;
@@ -1616,6 +1678,9 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
         // requirement and the reading taken from the row itself rather than
         // left for attach to recover by splitting `<requirement> in <reading>`.
         ...(instances.has(r.clause.id) ? { instance: instances.get(r.clause.id)?.facet } : {}),
+        // The words of the element the record is attached to, so that a
+        // sentence changed under this clause later can be told.
+        ...wordsOf(model, instances.get(r.clause.id)?.requirementId ?? r.requirement?.id),
       })),
       modelVersion,
       producedBy: opts.producedBy ?? `sysprose verify --engine ${engineAsked}`,
@@ -1650,6 +1715,13 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
       ...leftOut.flatMap(leftOutFinding),
     ]),
   };
+}
+
+/** The digest of a requirement's words for its record, or nothing for a row no element of the model answers for. */
+function wordsOf(model: Model, requirementId: ElementId | undefined): { statementDigest?: string } {
+  return requirementId !== undefined && model.get(requirementId) !== undefined
+    ? { statementDigest: statementDigestOf(model, requirementId) }
+    : {};
 }
 
 /** A row proved of every model, as a warning: its own `code` stays null, because the relation was decided. */
@@ -2109,6 +2181,34 @@ export interface ConsistencyReportOptions {
   sourceText?: string;
 }
 
+/** A requirement set as the report gives it: the engine's group, with what the file says beside what was asserted. */
+export interface ConsistencyReportGroup extends ConsistencyGroup {
+  requirements: (ConsistencyRequirement & {
+    /** Present when nothing of the requirement was asserted because a tag leaves its clause out. */
+    clausesUnderTag?: ClausesUnderTag;
+  })[];
+  core: (CoreMember & {
+    /**
+     * On a requirement's clause: what the requirement says in words, as written; `''` when it has none. No check has read
+     * it. A conflict of the clauses may be one the words do not have.
+     */
+    statement?: string;
+  })[];
+}
+
+/** {@link ConsistencyReportGroup} for each group of a run. */
+function reportGroups(model: Model, groups: readonly ConsistencyGroup[]): ConsistencyReportGroup[] {
+  const left = clausesUnderTag(model);
+  return groups.map((g) => ({
+    ...g,
+    requirements: g.requirements.map((q) => {
+      const t = q.asserted + q.refused === 0 ? left.get(q.id) : undefined;
+      return t === undefined ? q : { ...q, clausesUnderTag: t };
+    }),
+    core: g.core.map((m) => (m.requirement === null ? m : { ...m, statement: requirementStatement(model, m.requirement.id).trim() })),
+  }));
+}
+
 /** What a consistency run came to, with the arithmetic behind its exit code. */
 export interface ConsistencyReport {
   /** True when no solver loaded: every group is `verification/tool-absent`. */
@@ -2119,7 +2219,7 @@ export interface ConsistencyReport {
   maxCore: number;
   /** The feature values released because they are literals. Empty under `--with-values`. */
   released: string[];
-  groups: ConsistencyGroup[];
+  groups: ConsistencyReportGroup[];
   /** Requirement sets shown satisfiable, with the refused count on each row. */
   consistent: number;
   /** Requirement sets nothing can satisfy. Each names a conflicting subset. */
@@ -2132,7 +2232,7 @@ export interface ConsistencyReport {
   requirements: number;
   /** How many relations a gate or the encoder refused, over the whole run. */
   refused: number;
-  /** How many requirements carry prose and no relation. */
+  /** How many requirements brought no relation: text alone, or a clause that a tag leaves out. */
   noFormalClause: number;
   /**
    * How many requirements apply at NO point their own set admits.
@@ -2198,7 +2298,7 @@ export async function consistencyReport(
       minimize,
       maxCore,
       released: census.released,
-      groups: census.groups,
+      groups: reportGroups(model, census.groups),
       consistent: 0,
       inconsistent: 0,
       inconclusive: census.groups.length,
@@ -2238,6 +2338,7 @@ export async function consistencyReport(
     timeoutMs,
   });
 
+  const groups = reportGroups(model, result.groups);
   const forgiven = allowInconclusive
     ? result.groups.filter(
         (g) => g.outcome === 'inconclusive' && g.code !== null && ALLOW_INCONCLUSIVE_CODES.has(g.code),
@@ -2253,7 +2354,7 @@ export async function consistencyReport(
     minimize,
     maxCore,
     released: result.released,
-    groups: result.groups,
+    groups,
     consistent,
     inconsistent,
     inconclusive,
@@ -2267,7 +2368,7 @@ export async function consistencyReport(
     exitCode: consistencyExitCode({ consistent, inconsistent, inconclusive, forgiven }),
     timeoutMs: result.timeoutMs ?? null,
     modelVersion,
-    diagnostics: numbered(consistencyFindings(result, allowInconclusive)),
+    diagnostics: numbered(consistencyFindings({ ...result, groups }, allowInconclusive)),
   };
 }
 
@@ -2316,7 +2417,7 @@ function consistencyExitCode(counts: {
  * the same element the moment a model has a type hierarchy.
  */
 function consistencyFindings(
-  result: ConsistencyResult,
+  result: Omit<ConsistencyResult, 'groups'> & { groups: ConsistencyReportGroup[] },
   allowInconclusive: boolean,
 ): Finding[] {
   const out: Finding[] = [];
@@ -2332,6 +2433,7 @@ function consistencyFindings(
         code: INCONSISTENT_REQUIREMENTS_CODE,
         hint:
           'Every member of the subset is named on the row and in the report’s `core`, by element id and qualified name; removing or weakening any one of them is where a fix starts. ' +
+          (group.core.some((m) => m.statement) ? 'Read each clause against its requirement’s text first (`statement` in the `core`): a clause that does not say what the text says can be the whole conflict. ' : '') +
           (group.minimized
             ? 'The deletion loop ran to completion, so no member of this subset is redundant.'
             : 'Re-run with `--minimize` to reduce the subset to one where every member is needed; until it has run, this is a conflicting subset and not a minimal one.'),
@@ -2359,13 +2461,16 @@ function consistencyFindings(
       if (requirement.asserted + requirement.refused > 0) continue;
       if (prose.has(requirement.id)) continue;
       prose.add(requirement.id);
+      const t = requirement.clausesUnderTag;
       out.push({
         severity: 'info',
-        message: `"${requirement.declaredName ?? requirement.qualifiedName}" carries prose and no relation, so it was not part of the question.`,
+        message: `"${requirement.declaredName ?? requirement.qualifiedName}" ${t ? underTagSentence(t) : 'carries prose and no relation'}, so it was not part of the question.`,
         elementId: requirement.id,
         elementName: requirement.qualifiedName,
         code: 'verification/unsupported-construct',
-        hint: 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
+        hint: t
+          ? `Remove the \`#${t.kind}\` tag if the requirement binds, and its clause is part of the question.`
+          : 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
       });
     }
   }

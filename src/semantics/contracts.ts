@@ -956,11 +956,14 @@ function readRelationAsWritten(
     });
   }
 
-  // A qualified name whose feature states an `=` literal is this numeral (PA4, decision 10), as the check's
-  // scope reads it: one value, the same in every instance, so every lane reads it alike.
-  const lowered = lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id);
-  const shadowed = shadowedNamesOf(model, el, pathsOf(lowered).filter((p) => !body.literals.has(p)));
+  // A qualified name whose feature states an `=` literal is read (PA4, decision 10), as the check's scope reads it, but as
+  // that feature and not as its numeral: `--free P::v` releases it here too, and what the axioms say of it is read.
+  const qualified = new Map<string, ElementId>();
+  lowerQualifiedLiterals(model, body.node, el.ownerId ?? el.id, qualified);
+  const lowered = body.node;
+  const shadowed = shadowedNamesOf(model, el, pathsOf(lowered).filter((p) => !body.literals.has(p) && !qualified.has(p)));
   const nameToId = relationScope(model, el);
+  for (const [name, id] of qualified) nameToId.set(name, id);
   let node = lowered;
   // A binding's equality read in a context (`p.load == L` for q, E9) is an
   // identity, as the binding's own row (`bindAxiom` of ./obligations) reads

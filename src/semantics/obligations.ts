@@ -124,7 +124,7 @@ import {
   usageOwnedRefusal,
   type InstanceGroup,
 } from './defining-equation';
-import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refText, significantDigitsOf, type ExprNode } from './expr';
+import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
@@ -3071,7 +3071,7 @@ function readsOf(row: Obligation): Set<string> | undefined {
       case 'null':
         return undefined;
       case 'ref': {
-        const v = bySpelling.get(n.path.join('.'));
+        const v = bySpelling.get(refKey(n));
         // `unresolved-name`: the body names nothing the encoder has a symbol for.
         if (v === undefined) return undefined;
         // The SYMBOL the encoder writes — a name read where the validation

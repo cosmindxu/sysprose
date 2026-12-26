@@ -66,7 +66,7 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
  * So is a number stated without a unit on a feature of a quantity kind (`mass : MassValue = 5` is 5 kg).
  * `written` is a stated number as its author wrote it, which a bare number beside it is read with; a quantity without one is derived.
  */
-export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string } } | { refusal: string } | undefined;
+export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string; text?: string } } | { refusal: string } | undefined;
 
 /** The dimension of an expression whose names have the dimensions `dims`, or `null` where two that must agree do not. */
 export function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
@@ -156,22 +156,23 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   }
   const lit = numericLiteral(raw);
   if (lit !== undefined) {
+    const text = typeof holder.attrs.valueText === 'string' ? { text: holder.attrs.valueText } : {};
     const from = cellText(holder.attrs.unit)?.trim() ?? '';
     if (from === '' && unit === '') {
       const kind = declaredFacetsOf(model, f.id).kindDimension;
-      return kind === undefined || dimEqual(kind, DIMENSIONLESS) ? { value: lit } : { value: lit, dim: kind, written: { value: lit } };
+      return kind === undefined || dimEqual(kind, DIMENSIONLESS) ? { value: lit, written: { value: lit, ...text } } : { value: lit, dim: kind, written: { value: lit, ...text } };
     }
     if (from === '') {
       // A bare number that redefines one stated in a unit does not say it is in that unit: a check reads it as plain.
-      return asked ? { refusal: `${q(model, holder.id)} is stated without a unit, and the feature it redefines is stated in ${unit}` } : { value: lit, written: { value: lit } };
+      return asked ? { refusal: `${q(model, holder.id)} is stated without a unit, and the feature it redefines is stated in ${unit}` } : { value: lit, written: { value: lit, ...text } };
     }
-    if (from === unit) return { value: lit, unit, written: { value: lit, unit } };
+    if (from === unit) return { value: lit, unit, written: { value: lit, unit, ...text } };
     const a = resolveUnit(from);
     const b = unit === '' ? undefined : resolveUnit(unit);
     if (a === undefined || b === undefined || !dimEqual(a.dimension, b.dimension)) {
       return { refusal: `${q(model, holder.id)} is stated in ${from}, which does not convert to ${unit === '' ? 'the unit it is declared without' : unit}` };
     }
-    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI, unit, written: { value: lit, unit: from } };
+    return { value: (lit * a.factorToSI + (a.offsetSI ?? 0) - (b.offsetSI ?? 0)) / b.factorToSI, unit, written: { value: lit, unit: from, ...text } };
   }
   if (typeof raw !== 'string') return undefined;
   let node: ExprNode;

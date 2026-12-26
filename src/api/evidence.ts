@@ -57,12 +57,14 @@ import {
   carriesItsOwnText,
   getRequirementAttr,
   requirementShortId,
+  requirementStatement,
   setRequirementAttr,
 } from '../semantics/requirements';
 import {
   EVIDENCE_DEFINITION,
   EVIDENCE_QUALIFIED_NAME,
 } from '../semantics/verification-vocabulary';
+import { collapsedText } from '../text/visible-text';
 import { impactClosure, isUserElement } from './analytics';
 
 /* ────────────────────────────── SHA-256 ─────────────────────────────────── */
@@ -1298,6 +1300,7 @@ export interface EvidenceRecord {
       qualifiedName: string;
       value: number | boolean | string | null;
       unit: string | null;
+      notFinite?: true;
       role: 'input' | 'output' | 'parameter' | 'derived';
     }>;
   };
@@ -1333,6 +1336,15 @@ export interface EvidenceRecord {
    * one-directional and permanent, and it is recorded in `docs/CONFORMANCE.md`.
    */
   proofScope?: ProofScope;
+  /**
+   * The words the requirement had when this was recorded, as a digest
+   * ({@link statementDigestOf}). Nothing was shown about them: it is here so
+   * that a sentence changed under an unchanged clause can be reported
+   * ({@link reworded}). Absent on a record of no requirement and on every
+   * record written before the field existed, of which nothing is said. A build
+   * older than the field refuses a record that carries it, as with `proofScope`.
+   */
+  statementDigest?: string;
   /**
    * Present iff this is a `sysprose-evidence/2` per-instance record.
    *
@@ -1680,6 +1692,47 @@ export function liveEvidence(records: readonly EvidenceRecord[]): EvidenceRecord
 }
 
 /**
+ * A digest over what a requirement says in words: its statement ({@link requirementStatement}), its further `doc`s, the
+ * `doc`s inside its clauses, and the same of each requirement it specialises or is typed by, since a clause inherited with
+ * it is read against those words. White space does not count, so a paragraph wrapped anew is the same text.
+ *
+ * Not in it: a comment beside a `doc`, and the words of a usage typed by the requirement. A usage's clause is its
+ * definition's and so is the evidence, and a second usage with words of its own is no change of the definition's.
+ */
+export function statementDigestOf(model: Model, requirementId: ElementId): string {
+  const written = (texts: readonly unknown[]): string[] => texts.map((t) => (typeof t === 'string' ? collapsedText(t) : '')).filter((t) => t !== '');
+  const docs = (id: ElementId): unknown[] => model.children(id).filter((c) => c.eClass === 'Documentation').map((c) => c.attrs.body);
+  const own = [requirementId, ...generalizationsOf(model, requirementId).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
+  const said = own.map((id) => {
+    const statement = requirementStatement(model, id);
+    const further = docs(id).filter((t) => t !== statement);
+    const clauses = model.children(id).filter((c) => c.eClass === 'ConstraintUsage').map((c) => written(docs(c.id)));
+    return [...written([statement, ...further]), ...clauses.filter((c) => c.length > 0).map((c) => JSON.stringify(c)).sort()];
+  });
+  return `sha256:${sha256Hex(JSON.stringify(said.filter((s) => s.length > 0).map((s) => JSON.stringify(s)).sort()))}`;
+}
+
+/**
+ * The records under one requirement whose words have changed since: the last record of each obligation, where it says what
+ * the words were and the model still states that obligation. One about a clause that was changed or taken out is history:
+ * `stale-evidence` is what says so. The clause's name cannot stand for it, since two clauses without a name share one.
+ */
+export function reworded(
+  model: Model,
+  holder: { id: ElementId; records: readonly EvidenceRecord[] },
+  worklist: () => readonly Obligation[],
+): EvidenceRecord[] {
+  const dated = liveEvidence(holder.records).filter((r) => typeof r.statementDigest === 'string');
+  if (dated.length === 0) return [];
+  const now = statementDigestOf(model, holder.id);
+  const moved = dated.filter((r) => r.statementDigest !== now);
+  if (moved.length === 0) return [];
+  return moved.filter((r) =>
+    worklist().some((o) => o.element.qualifiedName === r.obligation?.clause && obligationDigest(o) === r.obligation.obligationDigest),
+  );
+}
+
+/**
  * How bad a verdict is. `fail` outranks `inconclusive` outranks `pass`.
  *
  * The order is the whole point of {@link summariseEvidence}: a requirement is
@@ -1826,9 +1879,11 @@ export interface AttachReport {
  * EVIDENCE ACCUMULATES. A second run APPENDS a carrier; nothing is overwritten
  * and no earlier verdict is deleted, so the file keeps the history of what was
  * claimed and when it changed. The one exception is a record that is already
- * there byte for byte, which is counted as `unchanged` — otherwise writing the
- * same run back into the same file twice would grow it without saying anything
- * new, and `evidence-attach` could not be run twice safely.
+ * there byte for byte and still the last of its obligation, which is counted as
+ * `unchanged` — otherwise writing the same run back into the same file twice
+ * would grow it without saying anything new, and `evidence-attach` could not be
+ * run twice safely. One that a later record replaced is written again: the model
+ * went back to what it was, and what was shown of it then is what stands.
  *
  * THE VERDICT FACET IS DERIVED, NEVER ACCEPTED. Every verdict this function
  * writes — the facet on the requirement, the `verdict` summary cell on the
@@ -1927,6 +1982,9 @@ export function attachEvidence(
   const gained = new Set<ElementId>();
 
   // PASS TWO — write.
+  // Of several records of one obligation in this call, only the last has to end up as the last in the file.
+  const lastHere = new Map<string, EvidenceRecord>();
+  for (const [record, target] of targets) lastHere.set(`${target.id} ${obligationKey(record)}`, record);
   for (const [record, target] of targets) {
     // The element the carrier lands on, not the record's `obligation.requirement`:
     // a `…/2` per-instance record names `<requirement> in <reading>` there, and
@@ -1938,7 +1996,10 @@ export function attachEvidence(
     const canonical = canonicalJson(stored);
     const existing = evidenceOf(model, target.id);
     facetTargets.add(target.id);
-    if (existing.some((r) => canonicalJson(r) === canonical)) {
+    const key = obligationKey(stored);
+    const prior = [...existing].reverse().find((r) => obligationKey(r) === key);
+    const stands = lastHere.get(`${target.id} ${key}`) !== record || (prior !== undefined && canonicalJson(prior) === canonical);
+    if (stands && existing.some((r) => canonicalJson(r) === canonical)) {
       report.unchanged++;
       continue;
     }
@@ -1948,8 +2009,6 @@ export function attachEvidence(
     // anonymous obligations of one requirement (both are called
     // `R::«ConstraintUsage»`) and report a change between two claims that were
     // never about the same thing.
-    const key = obligationKey(stored);
-    const prior = [...existing].reverse().find((r) => obligationKey(r) === key);
     if (prior && verdictFor(prior.claim) !== stored.verdict) {
       report.changes.push({
         element,

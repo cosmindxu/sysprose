@@ -1290,6 +1290,37 @@ describe('variability: per-configuration values read through the instances a pat
     expect(Object.values(ev(body('8 [kg]')))).toEqual(['UNDECIDED', 'UNDECIDED']);
   });
 
+  it('compares equal amounts in two units as equal, and never two units by their bare numbers', () => {
+    const word = (m: string, c: string, relation: string) =>
+      [...new Set(Object.values(ev(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute m : ISQ::MassValue = ${m}; attribute c : ISQ::MassValue = ${c}; attribute k : ISQ::MassValue = m * 1.0;
+        variation part pt : Q { variant part va; variant part vb; } assert constraint { (${relation}) and pt.q > 0.0 } } }`)))];
+    const holds: string[][] = [];
+    for (const [m, c] of [['5000 [g]', '5 [kg]'], ['700 [g]', '0.7 [kg]'], ['0.1 [kg]', '100 [g]']] as const) {
+      for (const r of ['m == c', 'm >= c', 'm <= c', 'm / c == 1.0', `m == ${c}`]) expect(word(m, c, `not (${r})`), `not ${r}: ${m}, ${c}`).toEqual(['VIOLATED']);
+      for (const r of ['m != c', 'm > c', 'm < c']) expect(word(m, c, r), `${r}: ${m}, ${c}`).toEqual(['VIOLATED']);
+      holds.push(word(m, c, 'm == c'));
+      // k is computed, and has no exact reading here: no verdict where the two meet, and none by 5000 against 5.
+      expect(['UNDECIDED', undefined]).toContain(word(m, c, 'k == c')[0]);
+    }
+    expect(holds).toEqual([[], [], []]); // what holds in every configuration names none
+  });
+
+  it('keeps a verdict where two units are in the body and never meet, and reads a value by all its digits', () => {
+    const word = (m: string, c: string, relation: string) =>
+      variabilityReport(parseModel(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute m : ISQ::MassValue = ${m}; attribute c : ISQ::MassValue = ${c};
+        variation part pt : Q { variant part va; variant part vb; } assert constraint { (${relation}) and pt.q > 0.0 } } }`).model).owners[0]!.evaluations[0]!.verdict;
+    expect(word('5000 [g]', '5 [kg]', 'm < 6000.0 and c < 12.0')).toBe('holds');
+    expect(word('5000 [g]', '5 [kg]', 'm < 4000.0 or c > 12.0')).toBe('violated');
+    // Here they meet, beside a bare number: no one unit to read the body in.
+    expect(word('5000 [g]', '5 [kg]', 'm > 1.0 and m < c')).toBe('undecided');
+    // The double of 0.30000000000000001 is 0.3; the number is not.
+    expect(word('0.30000000000000001 [kg]', '300 [g]', 'm == c')).toBe('violated');
+    expect(word('0.3 [kg]', '300 [g]', 'm == c')).toBe('holds');
+    expect(word('300 [g]', '300 [g]', '0.30000000000000001 == 0.3')).toBe('violated');
+    const plain = (v: string) => variabilityReport(parseModel(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute a = ${v}; variation part pt : Q { variant part va; variant part vb; } assert constraint { a == 0.3 and pt.q > 0.0 } } }`).model).owners[0]!.evaluations[0]!.verdict;
+    expect([plain('0.30000000000000001'), plain('0.3')]).toEqual(['violated', 'holds']);
+  });
+
   it('gives no verdict where a variant redefines a value bound with `=` (the model contradicts itself)', () => {
     const r = ev(`package P { part def Net { attribute bw = 10; } part sys { variation part net : Net { variant part fast : Net { attribute :>> bw = 20; } variant part slow : Net { attribute :>> bw = 5; } } assert constraint { net.bw >= 8 } } }`);
     expect(Object.values(r)).toEqual(['UNDECIDED', 'UNDECIDED']);

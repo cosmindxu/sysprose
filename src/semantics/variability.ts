@@ -107,6 +107,7 @@ import { connectorEndsOf, payloadOf } from './connectors';
 import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
 import { plainReadingFault, type UnitScale } from './relations';
 import { readText, type Quantity } from './units-eval';
+import { statedRational } from './exact';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit } from './units';
@@ -1732,10 +1733,14 @@ function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): Conf
     const v = valueNamed(name);
     if (v === undefined) return undefined;
     if (typeof v.value === 'boolean') return { b: v.value };
-    const known = v.unit === undefined || v.unit === '' ? undefined : resolveUnit(v.unit);
-    const quantity: Quantity = { magnitude: v.value, dimension: known?.dimension ?? v.dim ?? DIMENSIONLESS };
-    if (v.unit !== undefined && v.unit !== '') quantity.unit = v.unit;
+    // The number as written, in the unit it is written in, where one is: it is exact, and 5000 [g] is then 5 [kg].
+    const { value, unit } = v.written ?? { value: v.value, unit: v.unit };
+    const known = unit === undefined || unit === '' ? undefined : resolveUnit(unit);
+    const quantity: Quantity = { magnitude: value, dimension: known?.dimension ?? v.dim ?? DIMENSIONLESS };
+    if (unit !== undefined && unit !== '') quantity.unit = unit;
     if (known?.offsetSI) quantity.absolute = true;
+    const exact = v.written === undefined ? undefined : statedRational(value, v.written.text);
+    if (exact !== undefined) quantity.exact = exact;
     return { q: quantity };
   });
   const decided = (value: boolean): ConfigurationEvaluation => ({ configuration, word: value ? 'HOLDS' : 'VIOLATED', values: [...new Set(read)] });

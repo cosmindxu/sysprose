@@ -29,8 +29,8 @@
  */
 
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { definedSideOf, hasStatedValue, sharedDefinitions, statedValueOf, unreadTypedBodySentence } from './defining-equation';
-import { literalExponent, mapExpr, refText, type ExprNode } from './expr';
+import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
+import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
@@ -282,7 +282,7 @@ const BOOLEAN_OPS = new Set(['and', 'or', 'xor', 'implies']);
 function firstPointIn(node: ExprNode, isPoint: (path: string) => boolean): string | undefined {
   switch (node.kind) {
     case 'ref': {
-      const path = node.path.join('.');
+      const path = refKey(node);
       return isPoint(path) ? path : undefined;
     }
     case 'unary':
@@ -561,9 +561,10 @@ interface Stored {
  * and a body with no bare number beside a quantity is converted to SI and is not concerned; nor is one with a `[unit]` literal,
  * which is never read in raw magnitudes.
  *
- * `storedOf` gives the unit a name's magnitude is in; `undefined` for a plain number.
+ * `storedOf` gives the unit a name's magnitude is in; `undefined` for a plain number. `inMagnitudes`: the body is read in raw
+ * magnitudes whether or not it holds a bare number (`m == c` of 5000 [g] and 5 [kg] is then 5000 == 5).
  */
-export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined): string | undefined {
+export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stored | undefined, inMagnitudes = false): string | undefined {
   let bare = false;
   let apart: [string, string] | undefined;
   const meet = (l: Stored | undefined, r: Stored | undefined): Stored | undefined => {
@@ -607,6 +608,7 @@ export function mixedUnitsFault(node: ExprNode, storedOf: (path: string) => Stor
     }
   };
   walk(node);
+  if (apart !== undefined && !bare && inMagnitudes) return `\`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body cannot be read in their bare numbers`;
   return bare && apart !== undefined
     ? `a bare number stands beside a quantity, and \`${apart[0]}\` and \`${apart[1]}\` are in different units, so the body has no one unit to be read in; give the number its unit`
     : undefined;
@@ -633,7 +635,7 @@ export function plainReadingFault(node: ExprNode, quantities: ReadonlyMap<string
   return mixedUnitsFault(node, (name) => {
     const s = quantities.get(name);
     return s === undefined || !isDimensioned(s) ? undefined : { ...s, name };
-  });
+  }, true);
 }
 
 /** The unit the magnitude a name reads is written in, for {@link mixedUnitsFault}. */
@@ -958,18 +960,22 @@ const NO_NAMES: ReadonlySet<string> = new Set();
  * A numeral carries no unit, so a quantity is lowered only where nothing it stands beside is in another one
  * ({@link inOneUnit}): `P::x::m > 10.0` is judged in the unit of `m`, and `P::x::m > y.m`, over 5000 [g] and 10 [kg],
  * stays unread — as 5000 > 10 it was satisfied.
+ *
+ * `read` collects the names that are lowered, each with the feature that states its value. A proof reads those as
+ * variables: a numeral would stay at the model's value where `--free` releases the feature, and no axiom would be read.
  */
-export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?: ElementId): ExprNode {
+export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?: ElementId, read?: Map<string, ElementId>): ExprNode {
   if (node.kind === 'binary' && LOGICAL.has(node.op)) {
-    return { ...node, left: lowerQualifiedLiterals(model, node.left, contextId), right: lowerQualifiedLiterals(model, node.right, contextId) };
+    return { ...node, left: lowerQualifiedLiterals(model, node.left, contextId, read), right: lowerQualifiedLiterals(model, node.right, contextId, read) };
   }
-  if (node.kind === 'unary' && node.op === 'not') return { ...node, operand: lowerQualifiedLiterals(model, node.operand, contextId) };
+  if (node.kind === 'unary' && node.op === 'not') return { ...node, operand: lowerQualifiedLiterals(model, node.operand, contextId, read) };
   if (node.kind === 'if') {
-    const at = (n: ExprNode): ExprNode => lowerQualifiedLiterals(model, n, contextId);
+    const at = (n: ExprNode): ExprNode => lowerQualifiedLiterals(model, n, contextId, read);
     return { ...node, cond: at(node.cond), then: at(node.then), else: at(node.else) };
   }
   let quantity = false;
   const units = new Map<string, string>();
+  const found = new Map<string, ElementId>();
   const lowered = mapExpr(node, (ref) => {
     if (ref.qualifier === undefined || ref.path.length !== 1) return ref;
     // The name as written where the relation is written: `Q::x` in package P is P's Q, by KerML's resolution.
@@ -977,15 +983,20 @@ export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?:
     if (!hit || hit.attrs.isLibrary === true || !isUsage(hit.eClass)) return ref;
     const stated = [hit, ...redefinedClosure(model, hit)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
     if (!stated || stated.attrs.defaultValue === true) return ref;
+    // A value that a binding contradicts is not read: the model states two (bare, the name has none either).
+    if (statedAgainstBoundSomewhere(model, stated)) return ref;
     const text = typeof stated.attrs.valueText === 'string' ? stated.attrs.valueText : String(stated.attrs.value);
     const numerals = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(text);
     if (!numerals) return ref;
     const unit = magnitudeUnitOf(model, stated.id);
     if (unit !== PURE) quantity = true;
     if (unit !== undefined) units.set(refText(ref), unit);
+    found.set(refText(ref), stated.id);
     return { kind: 'num', value: Number(numerals[1]) };
   });
-  return !quantity || inOneUnit(model, node, units, contextId) ? lowered : node;
+  if (quantity && !inOneUnit(model, node, units, contextId)) return node;
+  for (const [name, id] of found) read?.set(name, id);
+  return lowered;
 }
 
 const LOGICAL: ReadonlySet<string> = new Set(['and', 'or', 'xor', 'implies']);
@@ -1097,7 +1108,7 @@ function derivedReadIn(
 ): DerivedRead | undefined {
   switch (node.kind) {
     case 'ref': {
-      const name = node.path.join('.');
+      const name = refKey(node);
       const operand = derivedOf(name);
       return operand ? { name, operand } : undefined;
     }
@@ -1224,7 +1235,7 @@ function refDimensionIn(
 function dimensionUnder(node: ExprNode, refDimension: (path: string) => Dimension): OperandDimension {
   switch (node.kind) {
     case 'ref':
-      return refDimension(node.path.join('.'));
+      return refDimension(refKey(node));
     case 'unary': {
       const inner = dimensionUnder(node.operand, refDimension);
       // `not` yields a truth value — but of an operand that may itself be
@@ -1329,7 +1340,7 @@ export function relationVarsOf(node: ExprNode, nameToId: ReadonlyMap<string, Ele
 function collectVarIds(node: ExprNode, nameToId: ReadonlyMap<string, ElementId>, out: Set<ElementId>): void {
   switch (node.kind) {
     case 'ref': {
-      const id = nameToId.get(node.path.join('.'));
+      const id = nameToId.get(refKey(node));
       if (id !== undefined) out.add(id);
       return;
     }

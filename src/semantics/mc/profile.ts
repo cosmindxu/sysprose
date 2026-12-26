@@ -48,8 +48,10 @@ export const SEMANTIC_PROFILE: readonly ProfileField[] = [
     reading:
       'the target of the succession from the entry action, or of an `initial` node. SysML v2 §7.18.2 names no default: ' +
       'where the text names none, a machine starts, and a composite state is entered, at the first state it declares, ' +
-      'and a `start:` line names each place that was assumed.',
-    provenance: 'src/semantics/mc/config.ts — regionStart',
+      'and a `start:` line names each place that was assumed. The machine\u2019s own entry is performed once, before its ' +
+      'first state is entered, and its own exit once, when it ends: at `done` or a final state of its own, which nothing ' +
+      'leaves. Its own `do` overlaps its states, so a machine whose `do` changes a value is refused.',
+    provenance: 'src/semantics/mc/config.ts — regionStart, openRoot, endRoot, rootRefusal',
   },
   {
     field: 'run-to-completion',

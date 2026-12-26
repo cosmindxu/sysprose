@@ -85,6 +85,8 @@ export {
   runStateMachine,
   refusalStopsRun,
   refusedStepSentence,
+  cutOffSentence,
+  runComplete,
   executeBehavior,
   propagateBindings,
   runsParallel,
@@ -111,6 +113,7 @@ export {
   SimulationSession,
   simulateStateMachine,
   isSimulatable,
+  hasWait,
   discoverTriggers,
   simulationAtRest,
   type SimValue,
@@ -122,6 +125,7 @@ export {
   type SimConstraintStatus,
   type SimOptions,
 } from './simulate';
+export { reportedValue, reportedValues, valueText, PAST_LARGEST, PAST_LOWEST, NOT_A_NUMBER } from './run-value';
 export {
   CONNECTOR_KINDS,
   connectorEndsOf,

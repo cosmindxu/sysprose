@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
-import { isSimulatable, simulationAtRest } from '@semantics/index';
+import { hasWait, isSimulatable, simulationAtRest } from '@semantics/index';
 import { SimPlot } from './SimPlot';
 
 /** Play tick interval (ms). */
@@ -61,16 +61,9 @@ export function SimulationTab(): JSX.Element {
   }, [machines, pick]);
 
   // Auto-Play only advances the CLOCK, so it only does anything for a machine with
-  // a timed `after(n)` transition; disable it for purely event-driven machines.
+  // a wait, its own or one it has from its definition; disable it for purely event-driven machines.
   const hasTimed = useMemo(() => {
-    if (!targetId) return false;
-    return model
-      .descendants(targetId)
-      .some(
-        (d) =>
-          d.eClass === 'TransitionUsage' &&
-          (d.attrs.after !== undefined || /^\s*after\s*\(/.test(String(d.attrs.trigger ?? ''))),
-      );
+    return !!targetId && hasWait(model, targetId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, targetId, rev]);
 
@@ -99,8 +92,8 @@ export function SimulationTab(): JSX.Element {
     );
   }, [allKeys]);
 
-  // Auto-play: tick advance(1) until the run is at rest — complete, or stopped
-  // at a step it does not take — or the sample cap stops growth.
+  // Auto-play: tick advance(1) until the run is at rest — complete, cut off, or
+  // stopped at a step it does not take — or the sample cap stops growth.
   useEffect(() => {
     if (!playing || !session) return;
     const timer = setInterval(() => {
@@ -295,6 +288,31 @@ export function SimulationTab(): JSX.Element {
                 </span>
               </div>
             )}
+            {sample?.undecided && (
+              <div className="sim-line">
+                <span className="sim-k">Not decided</span>
+                <span className="sim-v" data-testid="sim-undecided">
+                  {sample.undecided.join('; ')}
+                </span>
+              </div>
+            )}
+            {sample?.cutOff && (
+              <div className="sim-line">
+                <span className="sim-k">Cut off</span>
+                <span className="sim-v" data-testid="sim-cut-off">
+                  {sample.cutOff}
+                </span>
+              </div>
+            )}
+            {/* The plot has no point for a value that is no finite number, so the value is said here. */}
+            {sample?.notFinite && (
+              <div className="sim-line">
+                <span className="sim-k">Not plotted</span>
+                <span className="sim-v" data-testid="sim-not-finite">
+                  {sample.notFinite.map((k) => `${k} is ${sample.values[k]}`).join('; ')}
+                </span>
+              </div>
+            )}
             {sample && sample.constraints.length > 0 && (
               <div className="sim-line">
                 <span className="sim-k">Constraints</span>
@@ -360,7 +378,7 @@ export function SimulationTab(): JSX.Element {
               >
                 <span className="sim-trace-t">t={s.clock}</span>
                 <span className="sim-trace-ev">{s.event ?? (s.index === 0 ? 'init' : '·')}</span>
-                <span className="sim-trace-st">{s.activeStateNames.filter(Boolean).join(', ') || '—'}</span>
+                <span className="sim-trace-st">{s.activeStateNames.filter(Boolean).join(', ') || '—'}{s.cutOff ? ' (cut off)' : ''}</span>
                 {s.fired.length > 0 && (
                   <span className="sim-trace-fired">→ {s.fired.map((f) => f.trigger || '✓').join(',')}</span>
                 )}

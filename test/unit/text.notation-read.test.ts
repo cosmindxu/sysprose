@@ -272,6 +272,7 @@ describe('what the standard allows is no warning, and what is wrong still is one
     ['a type redefines a feature of another type', 'part def Van { part wheel; } part def Car { part :>> Van::wheel; }', 'validation/redefinition-not-inherited'],
     ['a unit nobody declares', 'attribute m = 3 [nosuchunit];', 'validation/unknown-unit'],
     ['a list whose numbers repeat', 'attribute p [3] = (0, 0, 1);', 'validation/unique-value-repeated'],
+    ['a guard over a global name nothing has', 'item def Msg; state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if $::P::nothing == 1 then b; }', 'validation/guard-not-boolean'],
     ['a guard over nothing', 'item def Msg; state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if other.n == 1 then b; }', 'validation/guard-not-boolean'],
     ['a constraint typed by a part', 'part def Person; constraint c : Person;', 'validation/usage-typing-kind'],
   ])('%s', async (_name, body, code) => {
@@ -279,6 +280,13 @@ describe('what the standard allows is no warning, and what is wrong still is one
     if (code === '') expect(got).toEqual([]);
     else expect(got).toContain(code);
   });
+});
+
+it('a guard that names one thing nobody declares, beside a global name that is declared, says which', async () => {
+  const text = 'package P { attribute n : ScalarValues::Integer = 1; item def Msg; state def S { entry; then a; state a; state b; transition t first a accept msg : Msg if $::P::n == 1 and nothing == 1 then b; } }';
+  const said = (await loadModelText(text)).report.diagnostics.filter((d) => d.code === 'validation/guard-not-boolean').map((d) => d.message);
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain('names "nothing", which');
 });
 
 describe('`**` is the power operator, on every surface (KerML §8.2.5.8.1)', () => {

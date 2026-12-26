@@ -68,6 +68,7 @@ import type { Diagnostic, Severity, ValidationRule } from './types';
 import { hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
 import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
+import { referencedFeatures } from '../semantics/resolve-names';
 import {
   bindingConformance,
   definitionUsagePrefix,
@@ -113,10 +114,12 @@ import {
   evidenceHolders,
   liveEvidence,
   modelVersionOf,
+  reworded,
   scopedStaleness,
   type EvidenceRecord,
   type ScopedStaleness,
 } from '../api/evidence';
+import { collapsedText } from '../text/visible-text';
 import { obligationsOf, type Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { impactClosure } from '../api/analytics';
@@ -735,15 +738,55 @@ const requirementSubject: ValidationRule = {
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
-      if (isLibraryElement(el)) continue;
-      if (!REQUIREMENT_KINDS.has(el.eClass)) continue;
-      if (!isNormative(model, el)) continue;
-      if (hasSubject(model, el)) continue;
+      if (!lacksSubject(model, el)) continue;
       out.push(mk(`Requirement "${label(model, el)}" has no subject.`, el.id));
     }
     return out;
   },
 };
+
+/** True when {@link requirementSubject} reports this element: the missing subject is its own to mend. */
+function lacksSubject(model: Model, el: ElementRecord): boolean {
+  // A subrequirement takes its container's subject (§7.21.2), so where the container is without one, that is said once.
+  const container = containingRequirement(model, el);
+  return missesSubject(model, el) && !(container !== undefined && missesSubject(model, container));
+}
+
+/** A normative requirement with no subject that is not another element's to mend. */
+function missesSubject(model: Model, el: ElementRecord): boolean {
+  if (isLibraryElement(el) || !REQUIREMENT_KINDS.has(el.eClass) || !isNormative(model, el)) return false;
+  return !hasSubject(model, el) && !leavesItToAnother(model, el);
+}
+
+/**
+ * True when what is missing is said elsewhere: a reference that is not resolved has its own finding, and a requirement
+ * referred to that has no subject and refers no further is reported itself. A circle of references leads to none.
+ */
+function leavesItToAnother(model: Model, el: ElementRecord): boolean {
+  const unresolved = (r: ElementRecord): boolean => Array.isArray(r.attrs.references) && r.attrs.references.length > 0;
+  return (
+    unresolved(el) ||
+    subsettedByReference(model, el).some(
+      (r) => unresolved(r) || (REQUIREMENT_KINDS.has(r.eClass) && referencedFeatures(model, r.id).length === 0),
+    )
+  );
+}
+
+/** What this element, or a type it specializes, refers to by reference subsetting, transitively. */
+function subsettedByReference(model: Model, el: ElementRecord): ElementRecord[] {
+  return [el, ...generalizationsOf(model, el.id)]
+    .filter((g) => model.relationshipsFrom(g.id).some((r) => r.eClass === 'ReferenceSubsetting'))
+    .flatMap((g) => referencedFeatures(model, g.id))
+    .filter((r) => r.id !== el.id);
+}
+
+/** The requirement, or the objective of a case, that a composite requirement usage is a subrequirement of. */
+function containingRequirement(model: Model, req: ElementRecord): ElementRecord | undefined {
+  if (req.eClass !== 'RequirementUsage' || req.attrs.isRef === true || req.ownerId === null) return undefined;
+  const container = model.get(req.ownerId);
+  if (container === undefined) return undefined;
+  return REQUIREMENT_KINDS.has(container.eClass) || container.attrs.requirementRole === 'objective' ? container : undefined;
+}
 
 /**
  * True when this statement is the kind that binds — the only kind a requirement
@@ -840,10 +883,17 @@ function hasSubject(model: Model, req: ElementRecord, seen: ReadonlySet<ElementI
     return holder !== undefined && isDefOrUsage(holder.eClass);
   });
   if (named) return true;
+  const visited = new Set([...seen, req.id]);
+  if (subsettedByReference(model, req).some((r) => !visited.has(r.id) && hasSubject(model, r, visited))) return true;
+  // An objective's subject is its case's (§7.22).
+  if (req.attrs.requirementRole === 'objective') {
+    const owner = req.ownerId !== null ? model.get(req.ownerId) : undefined;
+    if (owner !== undefined && /Case(Definition|Usage)$/.test(owner.eClass) && !visited.has(owner.id) && hasSubject(model, owner, visited)) return true;
+  }
   // §7.21.2: a composite requirement usage in a requirement is a subrequirement, and "if a subject parameter is not explicitly
   // declared for a subrequirement, it is assumed to have the same subject as its containing requirement". A `ref` is none.
-  const container = req.eClass === 'RequirementUsage' && req.attrs.isRef !== true && req.ownerId !== null ? model.get(req.ownerId) : undefined;
-  return container !== undefined && REQUIREMENT_KINDS.has(container.eClass) && !seen.has(container.id) && hasSubject(model, container, new Set([...seen, req.id]));
+  const container = containingRequirement(model, req);
+  return container !== undefined && !visited.has(container.id) && hasSubject(model, container, visited);
 }
 
 /** (9) A redefinition/subsetting whose target is missing or unresolved. */
@@ -1619,6 +1669,29 @@ const redefinitionNotInherited: ValidationRule = {
  * `constraint c { … }` carries no statement kind at all and is judged exactly
  * as it always was.
  */
+/**
+ * What is said of a constraint the check could not evaluate: why, or the verdict `sysprose variability` gives a selection
+ * constraint. A configuration that analysis finds VIOLATED is a violated constraint, decided exactly: a warning.
+ */
+function unknownFinding(check: { expression: string; message: string }, verdict: string | undefined): { message: string; severity: Severity } {
+  const written = check.expression ? ` ("${check.expression}")` : '';
+  return verdict === undefined
+    ? { message: `Constraint could not be evaluated${written}: ${check.message}.`, severity: 'info' }
+    : { message: `Constraint${written} is ${verdict}.`, severity: / VIOLATED\b/.test(verdict) ? 'warning' : 'info' };
+}
+
+/**
+ * The same finding for the app's Check button, which lists every constraint and takes this rule's rows out. It carries
+ * this rule's code, so that a constraint nobody could evaluate is about the same thing after Validate and after Check.
+ */
+export function unevaluatedConstraintFinding(
+  model: Model,
+  check: { id: string; expression: string; message: string },
+): { message: string; severity: Severity; code: string; decided: boolean } {
+  const verdict = decidedSelectionConstraints(pathValuesNested(model)).get(check.id);
+  return { ...unknownFinding(check, verdict), code: 'validation/constraint-violation', decided: verdict !== undefined };
+}
+
 const constraintViolation: ValidationRule = {
   id: 'constraint-violation',
   description: 'Constraint/requirement expression is violated (warning) or unevaluable (info).',
@@ -1638,14 +1711,9 @@ const constraintViolation: ValidationRule = {
       if (isNonNormativeStatement(model, el.id)) continue;
       if (check.result === 'violated') {
         out.push(mk(check.message, el.id, 'warning'));
-      } else if (check.result === 'unknown' && decided.has(check.id)) {
-        // A configuration the analysis finds VIOLATED is a violated constraint, decided exactly: a warning, as below.
-        const verdict = decided.get(check.id)!;
-        out.push(mk(`Constraint${check.expression ? ` ("${check.expression}")` : ''} is ${verdict}.`, el.id, / VIOLATED\b/.test(verdict) ? 'warning' : 'info'));
       } else if (check.result === 'unknown') {
-        out.push(
-          mk(`Constraint could not be evaluated${check.expression ? ` ("${check.expression}")` : ''}: ${check.message}.`, el.id, 'info'),
-        );
+        const { message, severity } = unknownFinding(check, decided.get(check.id));
+        out.push(mk(message, el.id, severity));
       }
     }
     return atWritten(model, out);
@@ -2219,6 +2287,38 @@ const staleEvidence: ValidationRule = {
   },
 };
 
+/**
+ * The words of a requirement changed after evidence was recorded for it.
+ *
+ * A rule of its own and never `stale-evidence`: what was shown is about the clause, and no sentence can change it. What may
+ * have been lost is that the clause says what the sentence says ("no more than 25 kg" edited to 15 over `<= 25.0`), and
+ * that is for a person to judge. A record that does not say what the words were is not reported.
+ */
+const requirementReworded: ValidationRule = {
+  id: 'requirement-reworded',
+  description: 'The words of a requirement changed after evidence was recorded about its clause.',
+  severity: 'warning',
+  run(model) {
+    const diag = diagBuilder(this.id, this.severity);
+    // Built once, and only where the words of some record have changed.
+    let rows: readonly Obligation[] | undefined;
+    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    return evidenceHolders(model).flatMap((holder) => {
+      const records = reworded(model, holder, worklist);
+      if (records.length === 0) return [];
+      const about = [...new Set(records.map((r) => `\`${collapsedText(String(r.obligation?.expression ?? ''))}\` (\`${r.claim}\`)`))];
+      const named = about.slice(0, 3).join(', ') + (about.length > 3 ? ` and ${about.length - 3} more` : '');
+      return [
+        diag(
+          `The words of ${holder.qualifiedName} changed after evidence was recorded about its clause: ${named}. ` +
+            'The evidence is about the clause, so the new words do not change it. Check that the clause still says what the words say.',
+          holder.id,
+        ),
+      ];
+    });
+  },
+};
+
 /* ───────────────── variability (SysML v2 §7.6.7, §8.4.2.3) ───────────────── */
 
 /** True for a Definition or Usage metaclass (the only members §8.4.2.3 speaks of). */
@@ -2573,6 +2673,7 @@ export const RULES: ValidationRule[] = [
   individualConformance,
   timesliceSnapshotPlacement,
   referentialFeatures,
+  requirementReworded,
 ];
 
 /** Rule lookup by id. */

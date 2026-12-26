@@ -8,5 +8,5 @@
 export type { Diagnostic, Severity, ValidationRule } from './types';
 export { SEVERITY_ORDER } from './types';
 export { concernOf, concernsOf, CONCERNS, type Concern } from './concerns';
-export { RULES, RULES_BY_ID, RULE_IDS } from './rules';
+export { RULES, RULES_BY_ID, RULE_IDS, unevaluatedConstraintFinding } from './rules';
 export { validate, validateSteps, isValid, type ValidateOptions } from './validate';

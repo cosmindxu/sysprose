@@ -3343,3 +3343,28 @@ reddens U5 and the campaign case, P9 (move the cut fence after the pass branch) 
 (publish a lasso without the replay) reddens U8, P16 (replay at a fixed budget instead of the user’s)
 reddens U5/U8. Each was planted into this tree, run, and reverted; the log is the step report’s, and
 the named tests fail on the plant and pass on the reverted tree.
+
+### 8.19 The machine performs its own entry, do and exit — `wt2-runs`, 2026-12-26
+
+The run and the walk opened a machine in its first state and never performed the machine's own `entry`, and nothing said so:
+with `entry action { assign y := 5.0; } then a;` both read `y` as 0 and took the other branch. They agreed, and both were wrong.
+SysML v2 §7.18.2 gives every state an entry, a do and an exit action, the outermost one included, and the library orders them:
+`States::StateAction` redefines the steps of `StatePerformances::StatePerformance`, where `entry[1]`, `do[1]` and `exit[1]` stand
+in `succession entry then middle`, `do.startShot then nonDoMiddle.startShot` and `middle then exit`.
+
+- **Entry.** `openRoot` (`src/semantics/mc/config.ts`) performs it once, before the first state is entered. The succession after
+  it stays the way to the first state.
+- **Exit.** `endRoot` performs it once, when the machine has ended (`machineEnded`): it stands at `done` or a final state of its
+  own that nothing leaves, or every region of a parallel machine does. The end of a composite state is not the machine's.
+- **Do.** It starts before the states and may overlap them, so the time of a change it makes is not fixed. One that changes no
+  value is recorded; one that changes a value refuses the machine (`rootRefusal`), for the run and the walk in the same words.
+- **Also refused:** an exit that changes a value on a machine that goes on after its final state, or that a transition leaves
+  itself; an entry, do or exit beside another the machine has from its general, where one of them acts and neither redefines the
+  other (a state has one of each); and one it has from a machine this reading does not read it with.
+- **Conformance** compares what the two machines perform as they open. **`--interfaces`** gives no verdict where the root's
+  entry, do or exit sends, now also where it only names the action or has it from its general: such a send was not seen, and the
+  connection was called compatible.
+
+What moved: over the six examples and the 252 OMG files, no `reach` or `check-behaviour` row. Four files gain `performed` rows in
+the execution report, for a root entry that sends or has a name. Not changed: the `do` of a composite state inside a machine is
+still performed at once on entry (§8.17, actions are instantaneous), though its substates may overlap it in the same way.
