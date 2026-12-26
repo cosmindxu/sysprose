@@ -37,7 +37,8 @@
  * answer the same kind of question.
  */
 
-import { pathValuesNested } from '@semantics/path-values';
+import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import { collapsedText } from '../text/visible-text';
@@ -457,7 +458,11 @@ export function keywordUsesOf(model: Model, id: ElementId): KeywordUse[] {
  * content, and was it dropped because somebody tagged it `#prose`?
  */
 export function contractReport(model: Model, opts: ContractReportOptions = {}): ContractReport {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, contractsRead(reading, opts));
+}
+
+function contractsRead(model: Model, opts: ContractReportOptions = {}): ContractReport {
   const scoped = inScope(model, opts.scopeId);
   const keywords = opts.keywords === true ? keywordUses(model, scoped) : [];
   const contracts = contractsOf(model).filter((c) => scoped(c.id));
@@ -568,7 +573,11 @@ export interface ObligationReport {
  * their model is out of reach.
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, obligationsRead(reading, opts));
+}
+
+function obligationsRead(model: Model, opts: ObligationOptions = {}): ObligationReport {
   const scoped = inScope(model, opts.scopeId);
   const obligations = sayingTheTag(model, obligationsOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
@@ -633,7 +642,7 @@ export function clausesUnderTag(model: Model): Map<ElementId, ClausesUnderTag> {
   const out = new Map<ElementId, ClausesUnderTag>();
   for (const { statement, kind, clauses } of taggedStatements(model)) {
     for (const clause of clauses) {
-      const expression = model.get(clause.id)?.attrs.expression;
+      const expression = writtenModel(model).get(clause.id)?.attrs.expression;
       if (typeof expression !== 'string' || expression.trim() === '') continue;
       const owner = model.ancestors(clause.id).find((a) => isRequirement(a.eClass));
       if (owner === undefined || isNonNormativeStatement(model, owner.id)) continue;
@@ -1020,6 +1029,8 @@ export interface ObligationVerdict {
   shortId: string;
   clause: ContractRef;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** The canonical identity of the relation — never an element id. */
   obligationDigest: string;
   claim: EvidenceClaim;
@@ -1477,7 +1488,11 @@ function freeableSentence(rows: readonly Obligation[]): string {
  * loaded, and that is a dynamic import. Everything after that answer is pure.
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await verifyReading(reading, opts));
+}
+
+async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
   const engineAsked: VerifyEngineOption = opts.engine ?? 'auto';
   const free = [...(opts.free ?? [])];
   const allowInconclusive = opts.allowInconclusive === true;
@@ -1665,6 +1680,7 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
           clause: r.clause.qualifiedName,
           obligationDigest: r.obligationDigest,
           expression: r.expression,
+          ...writtenBeside(model, r.clause.id, r.expression),
         },
         claim: r.claim,
         engine,
@@ -2259,11 +2275,12 @@ export interface ConsistencyReport {
  * one `verifyModel` makes, through the same `loadZ3()`, so the two commands
  * cannot disagree about whether a solver exists.
  */
-export async function consistencyReport(
-  model: Model,
-  opts: ConsistencyReportOptions = {},
-): Promise<ConsistencyReport> {
-  model = pathValuesNested(model);
+export async function consistencyReport(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await consistencyRead(reading, opts));
+}
+
+async function consistencyRead(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
   const allowInconclusive = opts.allowInconclusive === true;
   const withValues = opts.withValues === true;
   const minimize = opts.minimize === true;
@@ -2598,11 +2615,12 @@ export interface RefinementReport {
  * `verifyModel` and `consistencyReport` make, through the same `loadZ3()`, so
  * the three commands cannot disagree about whether a solver exists.
  */
-export async function refinementReport(
-  model: Model,
-  opts: RefinementReportOptions = {},
-): Promise<RefinementReport> {
-  model = pathValuesNested(model);
+export async function refinementReport(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await refinementRead(reading, opts));
+}
+
+async function refinementRead(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
   const allowInconclusive = opts.allowInconclusive === true;
   const via = opts.via ?? 'composition';
   const connectionsAsEqualities = opts.connectionsAsEqualities === true;
@@ -2920,11 +2938,12 @@ export interface BoundsReport {
  * same `loadZ3()`, so the four commands cannot disagree about whether a solver
  * exists.
  */
-export async function boundsReport(
-  model: Model,
-  opts: BoundsReportOptions,
-): Promise<BoundsReport> {
-  model = pathValuesNested(model);
+export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await boundsRead(reading, opts));
+}
+
+async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
   const sense: BoundsSense = opts.sense ?? 'max';
   const withRequirements = opts.withRequirements === true;
   const modelVersion = modelVersionOf(model, opts.sourceText);
@@ -3293,11 +3312,12 @@ export interface FaultTreeReport {
  * same `loadZ3()`, so the four commands cannot disagree about whether a solver
  * exists.
  */
-export async function faultTreeReport(
-  model: Model,
-  opts: FaultTreeReportOptions = {},
-): Promise<FaultTreeReport> {
-  model = pathValuesNested(model);
+export async function faultTreeReport(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await faultTreeRead(reading, opts));
+}
+
+async function faultTreeRead(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const behaviouralLane = behaviouralLaneCensus(model);
 
@@ -3695,7 +3715,11 @@ export interface ComposeReport {
 }
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, await composeRead(reading, opts));
+}
+
+async function composeRead(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
   const load = await loadZ3();
   if (load.absent) {
     return { toolAbsent: true, result: null, discharged: 0, refuted: 0, open: 0, undecided: 0, reason: load.reason };

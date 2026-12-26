@@ -291,6 +291,8 @@ export interface RefusedClause {
   id: ElementId;
   qualifiedName: string;
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   reason: RefusalReason;
   detail: string;
   /** The contract it belongs to, or `null` for a γ edge. */
@@ -307,6 +309,8 @@ export interface GammaEdge {
   qualifiedName: string;
   /** `left == right`, in qualified names — the relation as it is asserted. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   left: string;
   right: string;
 }
@@ -3791,7 +3795,7 @@ export interface ComposeRow {
   part: ContractRef | null;
   /** The interface usage the clause was instantiated at, when it sits on an interface contract. */
   interface?: ContractRef;
-  assumption: { id: ElementId; qualifiedName: string; expression: string };
+  assumption: { id: ElementId; qualifiedName: string; expression: string; written?: string };
   outcome: ComposeOutcome;
   /** The contracts (at their parts or interface usages) whose guarantees were premises of the answer. */
   providers: Array<{ contract: ContractRef; part: ContractRef | null; interface?: ContractRef }>;

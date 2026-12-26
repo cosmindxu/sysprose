@@ -246,6 +246,7 @@
         "shortId": { "type": "string" },
         "clause": { "type": "object" },
         "expression": { "type": "string" },
+        "written": { "type": "string", "description": "The words of the file, where `expression` is the formula a call of a calculation in them is read as." },
         "obligationDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
         "claim": {
           "enum": [
@@ -273,6 +274,7 @@
             "properties": {
               "clause": { "type": "object" },
               "expression": { "type": "string" },
+              "written": { "type": "string" },
               "holds": { "enum": ["holds", "fails", "unknown"] },
               "detail": { "type": "string" }
             }

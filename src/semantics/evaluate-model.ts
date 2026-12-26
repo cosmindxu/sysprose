@@ -15,6 +15,7 @@
 
 import { propagatedValue } from './connectors';
 import { pathValuesNested } from './path-values';
+import { unreadCall } from './calculation-calls';
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import {
   DefiningEquations,
@@ -1472,6 +1473,8 @@ export interface ConstraintCheck {
   ownerId: ElementId | null;
   /** The boolean expression source that was evaluated. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as ({@link ./written-text}). */
+  written?: string;
   result: 'satisfied' | 'violated' | 'unknown';
   message: string;
   /**
@@ -1897,6 +1900,12 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
       delete i.reads;
       delete i.sides;
     }
+  }
+  // A relation left undecided by a call this tool does not read says why it does not read it.
+  for (const c of out) {
+    const call = unreadCall(model, c.id);
+    if (call === undefined) continue;
+    for (const row of [c, ...(c.instances ?? [])]) if (row.result === 'unknown') row.message = `Could not evaluate: ${call}`;
   }
   out.push(...contradictions(model, pass));
   out.push(...bindingConflicts(model, pass));

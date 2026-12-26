@@ -717,8 +717,10 @@ export interface RequirementsTableModel {
 export interface ContractClauseCell {
   id: string;
   role: 'assume' | 'require';
-  /** The body as the author wrote it, before unit lowering. */
+  /** The body as it is read, before unit lowering. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** Where it was written: on the requirement, or inside a case objective. */
   via: 'requirement' | 'objective';
   /**
@@ -786,7 +788,7 @@ export interface ContractRow {
    * it is filed, and on no other. Widening either figure would report one
    * refusal on every descendant of the element that wrote it.
    */
-  refused: Array<{ expression: string; reason: string; detail: string }>;
+  refused: Array<{ expression: string; written?: string; reason: string; detail: string }>;
   /**
    * The weakest fragment that admits every clause this contract DECLARED —
    * same scope as {@link ContractRow.refused}, and for the same reason.

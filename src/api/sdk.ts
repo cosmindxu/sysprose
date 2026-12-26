@@ -10,6 +10,7 @@
  */
 
 import { pathValuesNested } from '@semantics/path-values';
+import { withWritten } from '@semantics/written-text';
 import {
   type ElementId,
   type ElementRecord,
@@ -299,7 +300,8 @@ export class ModelApi {
    * expression, classifying each as satisfied / violated / unknown.
    */
   checkConstraints(): ConstraintCheck[] {
-    return semCheckConstraints(pathValuesNested(this.model));
+    const reading = pathValuesNested(this.model);
+    return withWritten(reading, semCheckConstraints(reading));
   }
 
   /**

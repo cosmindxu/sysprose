@@ -2473,7 +2473,12 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **Nested ports of one type in two ports neither of which is conjugated** are reported to clash; by SysML v2 §8.4.8.1 a nested port
       has no direction, so by the letter they fit.
 - [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
-- [ ] **A constraint that calls a `calc def`** is undecided, whatever form its `return` has.
+- [x] **A constraint that calls a `calc def`** was undecided. A call of a calculation of the model is read as its result with the
+      arguments in it, by every reader alike; the reports show the words of the file and the formula. One that is not read says why.
+- [ ] **Calls that are not read**: of a calculation that specialises another (a usage that gives every parameter a value is read),
+      of a `calc def` in a part whose special redefines what it reads (a `calc` usage there is read), through a part (`b.area(2.0)`), with a part or a list
+      as an argument, on the item of a `for`, of `sum` and the other library functions, and beside a bare number where the
+      result is a quantity (by decision: the number has no unit to be read in).
 - [ ] **A value written with `$::`** loads and is saved, and no check evaluates it.
 - [ ] **A large model is slow**: 29 s to load the largest (33 files of one project as one text), 42 s before, on the same busy machine.
       Reading only the names a relation asks for would save more; the order names are asked in matters to `carrier` today.

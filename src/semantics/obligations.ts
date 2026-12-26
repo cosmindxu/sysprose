@@ -197,8 +197,10 @@ export interface Obligation {
   source: ObligationSource;
   /** The clause, feature or edge this row IS. */
   element: ContractRef;
-  /** The relation as written, or `''` when there is no formal clause at all. */
+  /** The relation as it is read, or `''` when there is no formal clause at all. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as ({@link ./written-text}). */
+  written?: string;
   /** The relation with every `[unit]` literal lowered to SI, or `null`. */
   node: ExprNode | null;
   vars: ContractVariable[];

@@ -18,6 +18,7 @@
  */
 import type { ElementId, ElementRecord } from '@core/index';
 import { isUsage, Model } from '@core/index';
+import { callsPutIn } from './calculation-calls';
 import { isBindingEdge } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, redefinedBy, redefinedClosure } from './inheritance';
 
@@ -43,12 +44,15 @@ export function writtenElement(reading: Model, id: ElementId): ElementId {
   return at?.id ?? id;
 }
 
-/** `model` with every value given by a path in its nested form, or `model` itself where there is none to move. */
+/**
+ * `model` with every value given by a path in its nested form and every call of its calculations put in
+ * ({@link ./calculation-calls}), or `model` itself where there is neither.
+ */
 export function pathValuesNested(model: Model): Model {
   if (written.has(model)) return model;
   const hit = readings.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  const reading = read(model);
+  const reading = callsPutIn(read(model));
   readings.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;

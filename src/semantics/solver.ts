@@ -57,6 +57,7 @@
  */
 
 import { pathValuesNested } from './path-values';
+import { unreadCall } from './calculation-calls';
 import { type ElementId, type ElementRecord, type Model, isUsage, refSegments } from '@core/index';
 import {
   addRationals,
@@ -227,6 +228,8 @@ export interface Equation {
   rhs: ExprNode;
   /** The source text of the relation. */
   raw: string;
+  /** The words of the file, where `raw` is the formula a call in them is read as ({@link ./written-text}). */
+  written?: string;
   /** Resolver from a name used in the equation to the feature id it denotes. */
   nameToId: Map<string, ElementId>;
   /**
@@ -402,6 +405,8 @@ export interface Inequality {
   name: string;
   /** The source text of the relation. */
   raw: string;
+  /** The words of the file, where `raw` is the formula a call in them is read as ({@link ./written-text}). */
+  written?: string;
   /** Resolver from a name used in the inequality to the feature id it denotes. */
   nameToId: Map<string, ElementId>;
   /** SI scaling of the variables — see {@link Equation.scale}. */
@@ -476,6 +481,8 @@ export interface NumericConstraintResult {
   name: string;
   /** The source text of the relation. */
   raw: string;
+  /** The words of the file, where `raw` is the formula a call in them is read as ({@link ./written-text}). */
+  written?: string;
   /**
    * The shape of the relation: an equality (`==`, a calculation body), an
    * ordering `inequality`, or `boolean` for a body that is neither — a logical
@@ -6921,7 +6928,11 @@ export function checkConstraintsNumeric(
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
   const core = solveCore(model, opts);
   const rows = numericRows(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
-  return opts.fixed !== undefined ? rows : rows.map((r) => withoutTwoValues(model, r));
+  const said = rows.map((r) => {
+    const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
+    return call === undefined ? r : { ...r, reason: call };
+  });
+  return opts.fixed !== undefined ? said : said.map((r) => withoutTwoValues(model, r));
 }
 
 /**

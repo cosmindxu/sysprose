@@ -52,6 +52,7 @@ import {
   type Model,
 } from '@core/index';
 import { isBindingEdge } from './connectors';
+import { unreadCall } from './calculation-calls';
 import { readRefusalOf, unreadDependenciesOf, unreadValuesOf, withheldNamesCause, type ReadRefusal } from './evaluate-model';
 import {
   defaultGivesWay,
@@ -304,6 +305,8 @@ export interface ContractClause {
   inheritedFrom?: ContractRef;
   /** The body as written, before any lowering. */
   expression: string;
+  /** The words of the file, where `expression` is the formula a call in them is read as. */
+  written?: string;
   /** The body with every `[unit]` literal lowered to SI, or `null` when unreadable. */
   node: ExprNode | null;
   variables: ContractVariable[];
@@ -384,7 +387,7 @@ export interface Contract {
    * is listed with its refusal on the general type's own row, where it is
    * filed, and appears here on no other.
    */
-  unsupported: Array<{ expression: string; reason: RefusalReason; detail: string }>;
+  unsupported: Array<{ expression: string; written?: string; reason: RefusalReason; detail: string }>;
   /**
    * The definitions whose `assume` / `require` clauses this element inherits
    * but does not re-file.
@@ -923,7 +926,21 @@ export function withInstances(
   return reading;
 }
 
+/** {@link readBody}, a refusal of a body with a call this tool does not read saying why it does not read it. */
 function readRelationAsWritten(
+  model: Model,
+  el: ElementRecord,
+  raw: string,
+  memo: DerivationMemo,
+  assignTo?: string,
+  valueOf?: ElementRecord,
+): RelationReading {
+  const reading = readBody(model, el, raw, memo, assignTo, valueOf);
+  const call = reading.encodable === true ? undefined : unreadCall(model, el.id);
+  return call === undefined || reading.encodable === true ? reading : { ...reading, encodable: { ...reading.encodable, detail: call } };
+}
+
+function readBody(
   model: Model,
   el: ElementRecord,
   raw: string,

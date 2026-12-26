@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
 import { hasWait, isSimulatable, simulationAtRest } from '@semantics/index';
+import { said } from '@semantics/written-text';
 import { SimPlot } from './SimPlot';
 
 /** Play tick interval (ms). */
@@ -323,7 +324,7 @@ export function SimulationTab(): JSX.Element {
                       type="button"
                       className={`sim-chip sim-c-${c.status}`}
                       data-testid="sim-constraint"
-                      title={c.expression}
+                      title={said(c)}
                       onClick={() => select(c.id)}
                     >
                       {(c.name || 'constraint') + ': ' + c.status}

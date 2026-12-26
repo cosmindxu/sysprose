@@ -101,6 +101,8 @@ export class Model {
    * is rebuilt from scratch (`reset` / `resetPreserving`).
    */
   private _sawLibrary = false;
+  /** Whether this is a reading that shares its records with the model it is of ({@link readingWith}). */
+  private _isReading = false;
   /**
    * Whether the model may have left its text order ({@link adoptSerialOrder})
    * since it was last listed in it or reset: an element of the user's added
@@ -226,6 +228,7 @@ export class Model {
   /* ─────────────────────────────── Create ─────────────────────────────── */
 
   create(eClass: string, opts: CreateElementOptions = {}): ElementRecord {
+    this.assertWritable();
     const id = opts.id ?? newId();
     if (this.elements.has(id)) throw new Error(`Element id already exists: ${id}`);
     const ownerId = opts.ownerId ?? null;
@@ -454,25 +457,31 @@ export class Model {
     drop(this._targetIndex, el.target);
   }
 
+  /** The edges of an index as this model has them: a reading holds its own record of one whose text it changed. */
+  private edgesIn(index: ReadonlyMap<ElementId, ElementRecord[]>, id: ElementId): ElementRecord[] {
+    const list = index.get(id) ?? [];
+    return this._isReading ? list.map((e) => this.elements.get(e.id)).filter((e) => e !== undefined) : [...list];
+  }
+
   /** Edge elements whose `source` includes `id` (any endpoint-bearing element). */
   edgesFrom(id: ElementId): ElementRecord[] {
     this.ensureEdgeIndex();
-    return [...(this._sourceIndex.get(id) ?? [])];
+    return this.edgesIn(this._sourceIndex, id);
   }
 
   /** Edge elements whose `target` includes `id`. */
   edgesTo(id: ElementId): ElementRecord[] {
     this.ensureEdgeIndex();
-    return [...(this._targetIndex.get(id) ?? [])];
+    return this.edgesIn(this._targetIndex, id);
   }
 
   /** Edge elements touching `id` on either endpoint (deduplicated). */
   edgesOf(id: ElementId): ElementRecord[] {
     this.ensureEdgeIndex();
-    const from = this._sourceIndex.get(id);
-    const to = this._targetIndex.get(id);
-    if (!from) return [...(to ?? [])];
-    if (!to) return [...from];
+    const from = this.edgesIn(this._sourceIndex, id);
+    const to = this.edgesIn(this._targetIndex, id);
+    if (from.length === 0) return to;
+    if (to.length === 0) return from;
     const seen = new Set(from.map((e) => e.id));
     return [...from, ...to.filter((e) => !seen.has(e.id))];
   }
@@ -600,6 +609,7 @@ export class Model {
   /* ─────────────────────────────── Update ─────────────────────────────── */
 
   update(id: ElementId, patch: Partial<Omit<ElementRecord, 'id' | 'ownerId'>>): ElementRecord {
+    this.assertWritable();
     const el = this.require(id);
     const placing = placingOf(el);
     const previousNames =
@@ -640,6 +650,7 @@ export class Model {
 
   /** Set/merge attribute values on an element. A key set to `undefined` is deleted. */
   setAttrs(id: ElementId, attrs: Record<string, AttrValue | undefined>): ElementRecord {
+    this.assertWritable();
     const el = this.require(id);
     const placing = placingOf(el);
     el.attrs = mergeAttrs(el.attrs, attrs);
@@ -655,6 +666,7 @@ export class Model {
 
   /** Take an element's declared name off ({@link update} reads an absent name as "leave it alone"). */
   clearName(id: ElementId): ElementRecord {
+    this.assertWritable();
     const el = this.require(id);
     const previousNames = [el.declaredName, el.declaredShortName].filter((n): n is string => n !== undefined);
     el.declaredName = undefined;
@@ -672,6 +684,7 @@ export class Model {
    * must carry NO short name, so this is the one setter that can take it off.
    */
   setShortName(id: ElementId, declaredShortName: string | undefined): ElementRecord {
+    this.assertWritable();
     const el = this.require(id);
     const previousNames = el.declaredShortName === undefined ? [] : [el.declaredShortName];
     el.declaredShortName = declaredShortName;
@@ -681,6 +694,7 @@ export class Model {
 
   /** Reparent an element to a new owner (or root when `null`). */
   reparent(id: ElementId, newOwnerId: ElementId | null): ElementRecord {
+    this.assertWritable();
     const el = this.require(id);
     if (newOwnerId !== null && !this.elements.has(newOwnerId)) {
       throw new Error(`New owner does not exist: ${newOwnerId}`);
@@ -720,6 +734,7 @@ export class Model {
    * {@link adoptSerialOrder}.
    */
   orderChildren(ownerId: ElementId | null, order: readonly ElementId[]): boolean {
+    this.assertWritable();
     const held = this.childrenIndex.get(ownerId);
     if (held === undefined || held.length === 0) return false;
     const unnamed = new Set(held);
@@ -762,6 +777,7 @@ export class Model {
    * but moved to the top level, as a room does on every peer.
    */
   remove(id: ElementId, opts: { cascade?: boolean } = {}): ElementId[] {
+    this.assertWritable();
     const cascade = opts.cascade ?? true;
     const el = this.elements.get(id);
     if (!el) return [];
@@ -1162,6 +1178,7 @@ export class Model {
    * `ofKind` of a kind a load lists later, which no output depends on.
    */
   adoptSerialOrder(opts: { whole?: boolean } = {}): boolean {
+    this.assertWritable();
     const whole = opts.whole === true;
     if (!this._orderStale && !whole) return false;
     const seated = this.seatDeclarations(whole);
@@ -1318,8 +1335,37 @@ export class Model {
     return Model.fromJSON(this.toJSON());
   }
 
+  /**
+   * This model with other attributes on the elements `changes` names. Every other element is the SAME record, so a model
+   * with the whole standard library costs one map copy and not a clone of it: who owns what and which edges end where are
+   * this model's own lists. So the result is a reading, of the revision it was made at: whoever changes it gets an error,
+   * {@link clone} gives a model of its own, and after an edit of this model a new one has to be made.
+   */
+  readingWith(changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>): Model {
+    const m = new Model();
+    m.elements = new Map(this.elements);
+    for (const [id, attrs] of changes) {
+      const el = this.require(id);
+      m.elements.set(id, { ...el, attrs: mergeAttrs({ ...el.attrs }, attrs) });
+    }
+    m.childrenIndex = this.childrenIndex;
+    this.ensureEdgeIndex();
+    m._edgePlace = this._edgePlace;
+    m._sourceIndex = this._sourceIndex;
+    m._targetIndex = this._targetIndex;
+    m._sawLibrary = this._sawLibrary;
+    m._rev = 1;
+    m._isReading = true;
+    return m;
+  }
+
+  private assertWritable(): void {
+    if (this._isReading) throw new Error('A reading of a model cannot be changed: change the model, or a clone of the reading');
+  }
+
   /** Replace all contents from another serialised model and notify once. */
   reset(data?: SerializedModel): void {
+    this.assertWritable();
     this.elements = new Map();
     this._referrers = this._place = this._edgePlace = null;
     this.childrenIndex = new Map();
@@ -1360,6 +1406,7 @@ export class Model {
    * user-only snapshot while keeping the library, notifying once. (C6)
    */
   resetPreserving(data: SerializedModel, preserve: (el: ElementRecord) => boolean): void {
+    this.assertWritable();
     const keptRootIds: ElementId[] = [];
     for (const id of this.rootIds()) {
       const el = this.elements.get(id);

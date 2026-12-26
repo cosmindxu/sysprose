@@ -49,6 +49,8 @@
  */
 
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { withWritten } from '@semantics/written-text';
+import { clausePutIn, putInTexts } from '@semantics/calculation-calls';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { TextRange } from '@validation/types';
 import { promptsFor, type ApplicablePrompt } from './analytics';
@@ -287,7 +289,7 @@ export interface PropertyDraftReport {
   /** The skeleton as text: six commented fields and a live line carrying `<bound>`. */
   skeleton: string;
   /** The clauses the requirement already carries, so a draft does not duplicate one. */
-  existing: Array<{ role: 'assume' | 'require'; expression: string }>;
+  existing: Array<{ role: 'assume' | 'require'; expression: string; written?: string }>;
   /** {@link PROPERTY_LIMITS}. */
   limits: readonly string[];
   /** {@link MEANING_NOTICE}. */
@@ -435,10 +437,11 @@ function dictionaryFor(
  * given by a path puts one no check reads ({@link pathValuesNested}): the file writes no such text for the feature.
  */
 function valueAsWritten(model: Model, el: ElementRecord): string | null {
-  const raw = el.attrs.value;
-  if (writtenModel(model).get(el.id)?.attrs.value !== raw) return null;
+  const own = writtenModel(model).get(el.id);
+  if (own?.attrs.value !== el.attrs.value && !putInTexts(model).some((t) => t.id === el.id)) return null;
+  const { value: raw, valueText } = own!.attrs;
   if (raw === undefined || raw === null) return null;
-  if (typeof el.attrs.valueText === 'string') return el.attrs.valueText;
+  if (typeof valueText === 'string') return valueText;
   return typeof raw === 'string' ? raw : String(raw);
 }
 
@@ -576,7 +579,11 @@ function skeletonText(fields: readonly FretishFieldRow[], response: string): str
  * {@link propertyCheck}'s.
  */
 export function propertyDraft(model: Model, requirementId: ElementId): PropertyDraftReport {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, draftOf(reading, requirementId));
+}
+
+function draftOf(model: Model, requirementId: ElementId): PropertyDraftReport {
   const contract = contractOf(model, requirementId);
   if (!contract) throw new PropertyRefError(refRefusal(model, requirementId));
   const subject = contract.subject;
@@ -1171,7 +1178,10 @@ export async function propertyCheck(
       'refused at gate 1: the clause states no response — there is nothing to parse',
     );
   }
-  const body = parseRelationBody(parsed.body);
+  const called = clausePutIn(model, requirementId, parsed.body);
+  if ('unread' in called) return refuse([...gates, blank(1)], PROPERTY_CODES.unsupported, `refused at gate 1: ${called.unread}`);
+  const { formula } = called;
+  const body = parseRelationBody(formula);
   if (!body) {
     return refuse(
       [...gates, blank(1)],
@@ -1188,7 +1198,7 @@ export async function propertyCheck(
         'cannot be read in one system of units',
     );
   }
-  gates.push(passed(1, 'parses as a quantifier-free relation'));
+  gates.push(passed(1, `parses as a quantifier-free relation${formula === parsed.body ? '' : `, read as \`${formula}\``}`));
   const english = `${component} shall satisfy: ${backTranslate(body.node, body.literals)}`;
 
   /* ── gate 2: every name resolves in the subject scope ──────────────────── */
@@ -1238,7 +1248,7 @@ export async function propertyCheck(
   }
   const transient = scratch.create('ConstraintUsage', {
     ownerId: requirementId,
-    attrs: { expression: parsed.body },
+    attrs: { expression: formula },
   });
   const quantity = evaluateConstraintQuantityDetailed(scratch, transient);
   // A tie at the model's values that no exact reading decides is a fact about
@@ -1254,7 +1264,7 @@ export async function propertyCheck(
   }
   // The same reading the SMT engine encodes, through the same gates: a clause
   // this accepted and `readRelation` refused would be one `verify` then refuses.
-  const reading = readRelation(scratch, transient, parsed.body, new Map());
+  const reading = readRelation(scratch, transient, formula, new Map());
   if (reading.encodable !== true) {
     const clash = reading.encodable.reason === 'dimension-clash';
     return refuse(

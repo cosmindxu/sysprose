@@ -98,6 +98,7 @@
  * configuration where it is active, and active in at least one.
  */
 import { pathValuesNested } from './path-values';
+import { withWritten } from './written-text';
 import type { ElementRecord, Model } from '@core/index';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
@@ -2361,7 +2362,11 @@ export function familyConfigurations(model: Model, variantIds: string[]): { kept
 }
 
 export function variabilityReport(model: Model): VariabilityReport {
-  model = pathValuesNested(model);
+  const reading = pathValuesNested(model);
+  return withWritten(reading, variabilityRead(reading));
+}
+
+function variabilityRead(model: Model): VariabilityReport {
   const families: FamilyConfigs[] = [];
   const cutFamilies: CutFamily[] = [];
   const owners: OwnerReport[] = [];

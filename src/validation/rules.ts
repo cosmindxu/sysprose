@@ -12,6 +12,7 @@
  */
 
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
+import { said, withWritten } from '@semantics/written-text';
 import { isStatementLabel } from '@core/index';
 import {
   type AttrValue,
@@ -1673,8 +1674,8 @@ const redefinitionNotInherited: ValidationRule = {
  * What is said of a constraint the check could not evaluate: why, or the verdict `sysprose variability` gives a selection
  * constraint. A configuration that analysis finds VIOLATED is a violated constraint, decided exactly: a warning.
  */
-function unknownFinding(check: { expression: string; message: string }, verdict: string | undefined): { message: string; severity: Severity } {
-  const written = check.expression ? ` ("${check.expression}")` : '';
+function unknownFinding(check: { expression: string; written?: string; message: string }, verdict: string | undefined): { message: string; severity: Severity } {
+  const written = check.expression ? ` ("${said(check)}")` : '';
   return verdict === undefined
     ? { message: `Constraint could not be evaluated${written}: ${check.message}.`, severity: 'info' }
     : { message: `Constraint${written} is ${verdict}.`, severity: / VIOLATED\b/.test(verdict) ? 'warning' : 'info' };
@@ -1686,7 +1687,7 @@ function unknownFinding(check: { expression: string; message: string }, verdict:
  */
 export function unevaluatedConstraintFinding(
   model: Model,
-  check: { id: string; expression: string; message: string },
+  check: { id: string; expression: string; written?: string; message: string },
 ): { message: string; severity: Severity; code: string; decided: boolean } {
   const verdict = decidedSelectionConstraints(pathValuesNested(model)).get(check.id);
   return { ...unknownFinding(check, verdict), code: 'validation/constraint-violation', decided: verdict !== undefined };
@@ -1785,7 +1786,7 @@ function foldTargetRows(model: Model, check: ReturnType<typeof checkConstraints>
     const more = group.length > 5 ? `, \u2026 and ${group.length - 5} more` : '';
     out.push(
       mk(
-        `${check.expression}: ${group.length} of ${rows.length} contexts ${foldVerdictWords(result, cause)} (${listed.join(', ')}${more})`,
+        `${said(check)}: ${group.length} of ${rows.length} contexts ${foldVerdictWords(result, cause)} (${listed.join(', ')}${more})`,
         anchorFor(model, check, first),
         result === 'violated' ? 'warning' : 'info',
       ),
@@ -1856,7 +1857,7 @@ function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
 }
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function sweepConstraints(model: Model): Sweep {
-  const checks = checkConstraints(model);
+  const checks = withWritten(model, checkConstraints(model));
   lastSweep.set(model, { rev: model.rev, checks, left: 2 });
   return checks;
 }
@@ -1867,7 +1868,7 @@ function takeSweep(model: Model): Sweep {
     if (hit.left <= 0) lastSweep.delete(model);
     return hit.checks;
   }
-  return checkConstraints(model);
+  return withWritten(model, checkConstraints(model));
 }
 
 /**
@@ -1986,7 +1987,8 @@ const derivedDimensionMismatch: ValidationRule = {
   id: 'derived-dimension-mismatch',
   description: "An expression-valued feature's derived dimension disagrees with its declared type.",
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     // One derivation cache for the whole sweep: a chain of shared derivations
@@ -2012,7 +2014,7 @@ const derivedDimensionMismatch: ValidationRule = {
         ),
       );
     }
-    return out;
+    return atWritten(model, out);
   },
 };
 

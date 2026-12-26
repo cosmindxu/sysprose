@@ -40,7 +40,8 @@
           "pattern": "^sha256:[0-9a-f]{64}$",
           "description": "SHA-256 over the canonical ExprNode after unit lowering, with references canonicalised to qualified names — the same normal form the SMT-LIB exporter serialises. Stable across a reparse; moves when a literal, a unit or a referenced feature changes."
         },
-        "expression": { "type": "string", "description": "The relation as written, for a person." }
+        "expression": { "type": "string", "description": "The relation as it was judged, for a person." },
+        "written": { "type": "string", "description": "The words of the file, where `expression` is the formula a call of a calculation in them is read as." }
       }
     },
     "verdict": {

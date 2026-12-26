@@ -20,6 +20,7 @@ import { evaluate, parseExpr } from '../semantics/expr';
 import type { ExprNode } from '../semantics/expr';
 import { generalizationsOf } from '../semantics/inheritance';
 import { isKindOf } from '../semantics/metaclasses';
+import { pathValuesNested } from '../semantics/path-values';
 import { namesReadIn } from '../semantics/relations';
 import type { Diagnostic, Severity, ValidationRule } from './types';
 
@@ -155,13 +156,15 @@ export const guardNotBoolean: ValidationRule = {
     const mk = diags(this.id, this.severity);
     const out: Diagnostic[] = [];
     let names: Set<string> | undefined;
+    const reading = pathValuesNested(model);
     for (const tr of model.ofKind('TransitionUsage')) {
       if (!userEl(tr)) continue;
       const g = tr.attrs.guard;
       if (typeof g !== 'string' || g.trim() === '') continue;
       let node;
       try {
-        node = parseExpr(g.trim());
+        // What the guard gives is asked of the formula where it calls a calculation; the words stay the author's.
+        node = parseExpr(String(reading.get(tr.id)?.attrs.guard ?? g).trim());
       } catch {
         continue; // a guard that does not parse is reported by the parser
       }
