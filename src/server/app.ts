@@ -18,7 +18,7 @@
  * a deployed instance cross-origin.
  */
 
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { buildSampleModel, Model } from '@core/index';
 import { SysmlApiServer } from '@api/rest';
 import { OslcServer } from '@api/oslc';
@@ -62,6 +62,24 @@ function isOwnOrigin(origin: string, host: string | undefined): boolean {
   }
 }
 
+/** Is `host` (a `Host` header) this computer, an IP address, or the host of a listed origin? A request without one is no browser's. */
+function isKnownHost(host: string | undefined, listed: readonly string[]): boolean {
+  if (host === undefined) return true;
+  try {
+    const { hostname } = new URL(`http://${host}`);
+    if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.startsWith('[') || /^\d+(\.\d+){3}$/.test(hostname)) return true;
+    return listed.some((o) => {
+      try {
+        return new URL(o).hostname === hostname;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Build (but do not start) the Express app. Call `.listen(port)` on the result.
  * The bound {@link SysmlApiServer} and {@link OslcServer} are exposed on
@@ -87,8 +105,6 @@ export function createServer(opts: CreateServerOptions = {}): Express {
   locals.api = api;
   locals.oslc = oslc;
   locals.basePath = basePath;
-
-  app.use(express.json({ limit: '8mb' }));
 
   // CORS — configurable allowlist. `CORS_ORIGINS` is a comma-separated list of
   // allowed origins; when set, only a matching request Origin is reflected.
@@ -121,6 +137,13 @@ export function createServer(opts: CreateServerOptions = {}): Express {
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization');
     res.setHeader('Access-Control-Max-Age', '86400');
+    // A site can point a name of its own at 127.0.0.1; its page is then of the "same" site as this server, and sends no foreign
+    // `Origin`. What gives it away is the name it asks for. An address (`127.0.0.1`, `192.168.1.5`) is nobody's name.
+    // `/health` says nothing of a model, and what watches the server calls it by name.
+    if (!apiToken && req.path !== '/health' && !isKnownHost(req.headers.host, corsAllow)) {
+      res.status(403).json({ error: 'a server without a token is reached by localhost or its IP address: set SYSML_API_TOKEN to use a name, or list the origin in CORS_ORIGINS' });
+      return;
+    }
     // A browser sends some requests of another site without asking first, so leaving the header out is not enough: refuse them.
     // What is no browser sends no `Origin`.
     if (!apiToken && origin !== undefined && !listed && !isOwnOrigin(origin, req.headers.host)) {
@@ -142,6 +165,9 @@ export function createServer(opts: CreateServerOptions = {}): Express {
     }
     next();
   });
+
+  // After the checks above: nobody they turn away has a body read.
+  app.use(express.json({ limit: '8mb' }));
 
   // System / discovery routes.
   app.get('/health', (_req, res) => {
@@ -248,6 +274,15 @@ export function createServer(opts: CreateServerOptions = {}): Express {
   // Fallback 404 in the server's own JSON shape.
   app.use((req: Request, res: Response) => {
     res.status(404).json({ error: `Unknown route: ${req.method} ${req.originalUrl}` });
+  });
+
+  // What a middleware throws (a body that is no JSON, or too long): the reason, and not Express's page with the stack in it.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    const given = (err as { status?: unknown } | null)?.status;
+    const status = typeof given === 'number' && given >= 400 && given < 500 ? given : 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: status === 413 ? 'The request body is too large' : status < 500 ? 'The request could not be read' : 'Internal error' });
   });
 
   return app;

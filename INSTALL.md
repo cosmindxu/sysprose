@@ -91,7 +91,8 @@ curl -H "Authorization: Bearer choose-a-secret" http://localhost:5178/openapi.js
 ```
 
 - **Without `SYSML_API_TOKEN` anyone who reaches the port can read, change and delete.** Outside Docker other computers cannot
-  reach it until you set `HOST=0.0.0.0`. It then refuses calls from web pages, except those listed in `CORS_ORIGINS`.
+  reach it until you set `HOST=0.0.0.0`. Without a token it answers only to `localhost` or its IP address, and refuses calls
+  from web pages. To use a name (`http://api:5178`), or to let a page in, list it in `CORS_ORIGINS`, or set a token.
 - With Docker, keep `127.0.0.1:` in `-p`; without it the port is open to your network.
 - There is one token for everyone, and no HTTPS. For use over a network, put it behind a reverse proxy that adds HTTPS.
 - It keeps its data in memory: a restart empties it.
@@ -103,6 +104,9 @@ For editing one model together. It passes changes between open pages and stores 
 ```bash
 npm run collab     # ws://127.0.0.1:1234
 ```
+
+It takes pages of this computer only. For the app at another address, such as the public website, start it with
+`COLLAB_ALLOW_ORIGIN=https://cosmindxu.github.io`. Only the pages you list are then let in; separate several with commas.
 
 In an app on the same computer, choose **Collaborate**, enter a room name and connect. For a relay elsewhere, open the app with its
 address: `?collabUrl=wss://relay.example.org`. A page opened over `https` needs `wss://`, so put a reverse proxy with HTTPS
@@ -202,10 +206,10 @@ The hosted app reads `drive.json` and these parts of its address: `model`, `sour
 | `SYSPROSE_NO_Z3` | command line | off | `1`: behave as if z3 were not installed |
 | `HOST`, `PORT` | `serve` | `127.0.0.1`, `5178` | where the API server listens |
 | `SYSML_API_TOKEN` | `serve` | none: open | the token every request must carry, except `/health` |
-| `CORS_ORIGINS` | `serve` | no page without a token, any page with one | web addresses that may call the API, separated by commas |
+| `CORS_ORIGINS` | `serve` | no page without a token, any page with one | web addresses that may call the API, and names it may be reached by, separated by commas |
 | `HOST`, `PORT` | `collab` | `127.0.0.1`, `1234` | where the relay listens |
 | `COLLAB_TOKEN` | `collab` | none: open | the secret people enter in the Collaborate panel |
-| `COLLAB_ALLOW_ORIGIN` | `collab` | any page | web addresses that may connect, separated by commas |
+| `COLLAB_ALLOW_ORIGIN` | `collab` | pages of this computer or the relay's own IP address without a token, any page with one | web addresses that may connect, separated by commas |
 | `COLLAB_MAX_ROOMS`, `COLLAB_MAX_CONNS_PER_ROOM` | `collab` | `512`, `256` | limits on load |
 
 ## 7. If something goes wrong
@@ -217,6 +221,8 @@ The hosted app reads `drive.json` and these parts of its address: `model`, `sour
 | An old version after an update | Reload the page twice. **Do not clear the site's data** before you have exported your models: it deletes those saved in the browser |
 | No **Drive ▾** button | `drive.json` must hold a `clientId` and be served as JSON. The browser console says what is wrong with a file it could read |
 | Google says the origin is not allowed | The address in the browser must be one of the *Authorized JavaScript origins*, with the same `http` or `https` and port |
+| Collaborate stays on *Disconnected* | Look at the window the relay runs in: it names the page it refused and what to set |
+| The API answers 403 | It has no token and was called by a name or from a web page: the answer says what to set |
 | `verify` says `solver absent` | Check that `SYSPROSE_NO_Z3` is not set, then run `npm ci` again |
 
 What each part of the app does is in the [user guide](docs/USER-GUIDE.md). The licence is MIT; the bundled OMG library has its own

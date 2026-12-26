@@ -28,8 +28,8 @@ const PORT = Number(process.env.PORT ?? 1234);
 // 0.0.0.0 lets any reachable client join/mutate/exfiltrate a shared doc. Set
 // HOST=0.0.0.0 explicitly (behind an allowlist) to open it up.
 const HOST = process.env.HOST ?? '127.0.0.1';
-// Comma-separated Origin allowlist for the WS upgrade. Empty ⇒ same-host only
-// (browsers send an Origin header; non-browser clients omit it and are allowed).
+// Comma-separated Origin allowlist for the WS upgrade. Empty ⇒ with a token, any page (the token guards it); without one, pages
+// of this computer or of the relay's own address only (browsers send an Origin; other clients omit it and are allowed).
 const ALLOWED_ORIGINS = (process.env.COLLAB_ALLOW_ORIGIN ?? '')
   .split(',')
   .map((s) => s.trim())
@@ -299,6 +299,20 @@ function setupConnection(conn: WebSocket, req: http.IncomingMessage): void {
   }
 }
 
+/**
+ * Is a page of `origin` on this computer, or at the IP address the relay itself was asked at (`host`)? A name does not count: a
+ * site can point one of its own at this computer.
+ */
+function isOwnPage(origin: string, host: string | undefined): boolean {
+  try {
+    const page = new URL(origin).hostname;
+    if (page === 'localhost' || page === '127.0.0.1' || page === '[::1]') return true;
+    return (page.startsWith('[') || /^\d+(\.\d+){3}$/.test(page)) && page === new URL(`http://${host}`).hostname;
+  } catch {
+    return false; // `null`: a sandboxed frame, a file
+  }
+}
+
 const server = http.createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end(`${PRODUCT_NAME} collab relay — OK\n`);
@@ -307,11 +321,12 @@ const server = http.createServer((_req, res) => {
 const wss = new WebSocketServer({
   server,
   maxPayload: MAX_PAYLOAD,
-  verifyClient: ({ origin }: { origin?: string }) => {
+  verifyClient: ({ origin, req }: { origin?: string; req: http.IncomingMessage }) => {
     // No Origin header ⇒ a non-browser client (e.g. a native tool); allow.
     if (!origin) return true;
-    if (ALLOWED_ORIGINS.length === 0) return true;
-    return ALLOWED_ORIGINS.includes(origin);
+    if (ALLOWED_ORIGINS.length === 0 ? COLLAB_TOKEN !== '' || isOwnPage(origin, req.headers.host) : ALLOWED_ORIGINS.includes(origin)) return true;
+    console.error(`[collab] refused a page of ${JSON.stringify(origin)}: list it in COLLAB_ALLOW_ORIGIN${ALLOWED_ORIGINS.length === 0 ? ', or set COLLAB_TOKEN' : ''}`);
+    return false;
   },
 });
 wss.on('connection', setupConnection);

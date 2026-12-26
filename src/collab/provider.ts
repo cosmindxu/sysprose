@@ -62,6 +62,25 @@ export function colorForClient(clientId: number): string {
   return PALETTE[Math.abs(clientId) % PALETTE.length];
 }
 
+/**
+ * The name the offline copy of a room is kept under in the browser: the relay's and the room's. By the room's alone, a room
+ * `review` on one relay started from, and passed on, what `review` on another had held. On the relay of this computer
+ * (`npm run collab`, port 1234, however its address is written) it is the room's name as before, so the copies people have are
+ * found. A copy made on another relay before has that name too, and nothing in it says so.
+ */
+export function offlineName(url: string, room: string): string {
+  let relay = url.trim();
+  try {
+    const u = new URL(relay);
+    const path = u.pathname.replace(/\/+$/, '');
+    if (u.protocol === 'ws:' && u.port === '1234' && path === '' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return room;
+    relay = `${u.protocol}//${u.host}${path}`;
+  } catch {
+    // no address: it reaches no relay either
+  }
+  return `${relay} ${room}`;
+}
+
 export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
   const awareness = new Awareness(doc);
   awareness.setLocalStateField('user', {
@@ -81,7 +100,7 @@ export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
     typeof globalThis !== 'undefined' &&
     typeof (globalThis as { indexedDB?: unknown }).indexedDB !== 'undefined';
   if (hasIdb) {
-    persistence = new IndexeddbPersistence(opts.room, doc);
+    persistence = new IndexeddbPersistence(offlineName(opts.url, opts.room), doc);
   }
 
   return {

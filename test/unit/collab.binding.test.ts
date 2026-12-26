@@ -12,6 +12,7 @@ import * as Y from 'yjs';
 import { Model } from '@core/index';
 import type { CreateElementOptions } from '@core/index';
 import { bindModelToDoc, ORIGIN_LOCAL } from '../../src/collab/model-doc';
+import { offlineName } from '../../src/collab/provider';
 import { whereUsed } from '../../src/api/analytics';
 import { ModelApi } from '../../src/api/sdk';
 
@@ -1324,5 +1325,16 @@ describe('bindModelToDoc — CRDT convergence', () => {
       }
       expect(checked).toBeGreaterThan(500);
     }, 60_000);
+  });
+});
+
+describe('the offline copy of a room', () => {
+  it('is one for each relay and room, and keeps the room’s own name on the local relay', () => {
+    expect(offlineName('ws://localhost:1234', 'review')).toBe('review');
+    for (const same of [' ws://localhost:1234/ ', 'WS://LOCALHOST:1234', 'ws://127.0.0.1:1234', 'ws://[::1]:1234']) expect(offlineName(same, 'review'), same).toBe('review');
+    for (const other of ['ws://localhost:1235', 'ws://localhost:1234/team', 'wss://localhost:1234']) expect(offlineName(other, 'review'), other).not.toBe('review');
+    expect(new Set(['wss://A.example', 'wss://a.example/', 'wss://a.example:443'].map((url) => offlineName(url, 'review'))).size).toBe(1);
+    const names = ['wss://a.example', 'wss://b.example', 'wss://a.example/team'].map((url) => offlineName(url, 'review'));
+    expect(new Set([...names, 'review']).size).toBe(4);
   });
 });
