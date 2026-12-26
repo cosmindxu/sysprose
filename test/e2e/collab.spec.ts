@@ -121,6 +121,28 @@ test('a relay with a secret: refused without it, joined with it, and the secret 
   }
 });
 
+test('a relay takes this computer’s pages, another site’s only when it is listed or has the secret', async () => {
+  const joins = async (env: Record<string, string>, origins: string[]): Promise<boolean[]> => {
+    const relay = spawn('npx', ['tsx', 'scripts/collab-server.ts'], { env: { ...process.env, PORT: '1237', ...env }, detached: true });
+    try {
+      await new Promise<void>((up) => relay.stdout.on('data', (d) => String(d).includes('listening') && up()));
+      return await Promise.all(origins.map((origin) => new Promise<boolean>((done) => {
+        const ws = new WebSocket('ws://127.0.0.1:1237/r?token=s', { origin });
+        ws.on('open', () => { ws.close(); done(true); });
+        ws.on('error', () => done(false));
+      })));
+    } finally {
+      const gone = new Promise((r) => relay.on('exit', r));
+      process.kill(-relay.pid!);
+      await gone;
+    }
+  };
+  const pages = ['http://localhost:4173', 'http://127.0.0.1:8080', 'https://site.example', 'http://localhost.evil.example', 'null'];
+  expect(await joins({}, pages)).toEqual([true, true, false, false, false]);
+  expect(await joins({ COLLAB_ALLOW_ORIGIN: 'https://site.example' }, pages)).toEqual([false, false, true, false, false]);
+  expect(await joins({ COLLAB_TOKEN: 's' }, pages)).toEqual([true, true, true, true, true]);
+});
+
 test('two users collaborate: presence + element convergence + remote-selection highlight', async ({
   browser,
 }) => {

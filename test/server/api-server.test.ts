@@ -7,6 +7,7 @@
  * OSLC + discovery routes with the global `fetch`, then closes the server.
  */
 
+import { request } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
@@ -93,6 +94,43 @@ describe('server: discovery + health', () => {
       const ok = await fetch(at, { headers: { Origin: 'https://app.example' } });
       expect([ok.status, ok.headers.get('access-control-allow-origin')]).toEqual([200, 'https://app.example']);
       expect((await fetch(at, { headers: { Origin: 'https://other.example' } })).status).toBe(403);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
+  it('without a token is reached by localhost, an address or a listed name, not by a name a site made up', async () => {
+    const status = (at: string, Host: string, extra = {}, path = '/api/projects'): Promise<number> => new Promise((done, fail) => {
+      request(`${at}${path}`, { headers: { Host, ...extra } }, (r) => { r.resume(); done(r.statusCode!); }).on('error', fail).end();
+    });
+    // A page of evil.example, whose name leads here: same origin to the browser, so it names none or its own.
+    expect(await status(base, 'evil.example:5178')).toBe(403);
+    expect(await status(base, 'evil.example', { Origin: 'http://evil.example' })).toBe(403);
+    expect(await status(base, '127.0.0.1.evil.example')).toBe(403);
+    // What watches the server asks for its health by any name; a page of another site still may not.
+    expect(await status(base, 'api:5178', {}, '/health')).toBe(200);
+    expect(await status(base, 'api:5178', { Origin: 'https://evil.example' }, '/health')).toBe(403);
+    for (const ok of ['localhost:5178', '127.0.0.1', '192.168.1.5:5178', '[::1]:5178']) expect(await status(base, ok), ok).toBe(200);
+    process.env.CORS_ORIGINS = 'https://models.example';
+    const s = await new Promise<Server>((r) => { const x = createServer().listen(0, () => r(x)); });
+    delete process.env.CORS_ORIGINS;
+    try {
+      const at = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+      expect([await status(at, 'models.example'), await status(at, 'evil.example')]).toEqual([200, 403]);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
+  it('says what is wrong with a body it cannot read, without a stack, and not before asking for the token', async () => {
+    const post = (at: string, body: string, headers = {}): Promise<Response> => fetch(`${at}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+    const bad = await post(base, '{"name": ');
+    expect([bad.status, await bad.json()]).toEqual([400, { error: 'The request could not be read' }]);
+    const long = await post(base, JSON.stringify({ name: 'x'.repeat(9 * 1024 * 1024) }));
+    expect([long.status, await long.json()]).toEqual([413, { error: 'The request body is too large' }]);
+    const s = await new Promise<Server>((r) => { const x = createServer({ token: 't0' }).listen(0, () => r(x)); });
+    try {
+      expect((await post(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, '{"name": ')).status).toBe(401);
     } finally {
       await new Promise((r) => s.close(r));
     }

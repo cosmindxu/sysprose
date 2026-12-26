@@ -2482,10 +2482,12 @@ that load lose something on a save, all through a file of theirs with a syntax e
 
 - [x] A link to a room joined it at once and shared the model; any page could read and change a local API server's projects; the app
       had no field for a relay's secret.
-- [ ] **The offline copy of a room is kept under the room's name alone**, not the relay's: a room of the same name on another relay
-      starts from it. Keep them apart without losing the copies people have.
-- [ ] **A request with malformed JSON is answered with a stack trace** that names paths of the server.
-- [ ] A site that points its own name at 127.0.0.1 (DNS rebinding) can still read a local server without a token: check `Host` too.
+- [x] The offline copy of a room was kept under the room's name alone: a room of the same name on another relay started from it. It is
+      kept by relay and room. Copies made before are found on the relay of this computer only, whichever relay they came from: nothing
+      in them says which.
+- [x] A request with malformed JSON was answered with a stack trace that names paths of the server, before the token was asked for.
+- [x] A site that points its own name at 127.0.0.1 could read a local server without a token; it checks `Host` too.
+- [x] The relay let any page join when no origin was listed, where its own comment said this computer's only.
 
 ## Requirements in words (req-words, 2026-12-23)
 
