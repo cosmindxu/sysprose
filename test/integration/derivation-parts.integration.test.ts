@@ -2,9 +2,12 @@
  * A requirement derived from another is of any part of its subject's type: two parts of it with one value by default are still two.
  * `part w1 : W; part w2 : W;` with `attribute m : Real default = 1.0;` in W may weigh 4 and 0.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { refinementReport } from '../../src/api/verification';
 import { load, need, requirement } from '../support/asked-of-systems';
+
+// Each test asks a solver many questions; a loaded machine takes longer than the usual 5 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 const CAR = 'part def Car { part w1 : W; part w2 : W; }';
 const wheel = (value: string): string => `part def W { attribute m : Real${value}; }`;

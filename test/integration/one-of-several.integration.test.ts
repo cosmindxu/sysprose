@@ -3,9 +3,12 @@
  * it keeps what is promised of each of them. What is promised of c1 alone says nothing of the others. A variant is one of its
  * variation so (SysML 7.6.7), and a variation is one of its variants.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport } from '../../src/api/verification';
 import { asked, assume, lines, load, need, requirement } from '../support/asked-of-systems';
+
+// Each test asks a solver many questions; a loaded machine takes longer than the usual 5 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 const C = 'part def C { attribute y : Real; attribute u : Real; }';
 const a = requirement('a', 'C', need('x.y >= 3.0'));

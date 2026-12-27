@@ -2492,6 +2492,20 @@ that load lose something on a save, all through a file of theirs with a syntax e
       in Drive's version history. Say so after the save, and say it in the user guide. Shown on the fake drive only.
 - [ ] **The second readers of the tests draw their numbers from short lists**, none longer than four digits, and machines compute with whole
       numbers only. That is why the rounding above stayed unseen. Draw long, very large and very small numbers too.
+- [ ] **`check` ends with "OK", exit 0 and `"ok": true` over a violated requirement or `assert constraint`**; `--strict` fails on that,
+      and not on a requirement that could not be judged. "OK" means that the file loads. A pipeline that runs `check` alone, as in the
+      install guide, passes a design that breaks a requirement. Say on that line what is violated and what is not judged, and
+      decide which exit code each has.
+- [ ] **`where-used` and `impact` do not follow the names in formulas**, and say "nothing references it", "complete" of a value a formula
+      and a requirement read.
+- [ ] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
+      proved.
+- [ ] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
+- [ ] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
+      and the exit code do not.
+- [ ] **The old name of a feature a redefinition renames is still read inside**, where an outer feature may have that name now.
+- [ ] **A plain `constraint` that is false is "violated" and "refuted"**, though the standard does not assert it. The guide says so; the
+      list of deviations in docs/CONFORMANCE.md does not.
 - [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
 - [x] **A constraint that calls a `calc def`** was undecided. A call of a calculation of the model is read as its result with the
       arguments in it, by every reader alike; the reports show the words of the file and the formula. One that is not read says why.

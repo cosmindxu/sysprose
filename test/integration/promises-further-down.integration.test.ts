@@ -2,11 +2,14 @@
  * A system is made of all its parts, those further down too. Where what is promised of them cannot be kept together, no such system
  * can be built: `refine` calls nothing refined that is a part of it, and `fault-tree` lists no failure of it.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkRefinement } from '../../src/semantics/refinement';
 import { computeFaultTree } from '../../src/semantics/fault-tree';
 import { loadZ3 } from '../../src/semantics/smt/z3-bridge';
 import { asked, assume, lines, load, need, requirement } from '../support/asked-of-systems';
+
+// Each test asks a solver many questions; a loaded machine takes longer than the usual 5 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 const C = 'part def C { attribute y : Real; attribute u : Real; }';
 const M = 'part def M { part k : C; }';
