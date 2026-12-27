@@ -7576,7 +7576,7 @@ function satisfierAnswer(
 }
 
 /** Does `expression`, read in the usage `contextId`, read nothing but features below ends that usage itself connects ({@link ./connected-ends})? */
-function overEndsOf(model: Model, contextId: ElementId, expression: string): boolean {
+export function overEndsOf(model: Model, contextId: ElementId, expression: string): boolean {
   const names = relationNamesOf(expression);
   const denoted = sharedDefinitions(model).denote(contextId);
   return (
@@ -7640,8 +7640,37 @@ interface SubsettingRereads {
   exempt: ReadonlyMap<ElementId, ReadonlySet<ElementId>>;
   /** Per asserted relation read through such a usage that no reread covers, the sentence why it is not read in every instance it holds in. */
   unread: ReadonlyMap<ElementId, string>;
-  /** A subsetting usage that states a value of its own while an instance reads the feature it subsets otherwise, if any: the model may state two values for one feature there. */
-  values?: { name: string; sentence: string };
+  /** The subsetting usages that state a value of their own while an instance reads the feature they subset otherwise: the model may state two values for one feature there. */
+  values: readonly UnreadStatement[];
+}
+
+/** Something the model says that the axioms leave out: whether they hold together with it is unknown. */
+export interface UnreadStatement {
+  name: string;
+  sentence: string;
+  /** What it is about ({@link statementAbout}); absent where that is not known, and it may be about anything. */
+  about?: ReadonlySet<ElementId>;
+  /** The asserted relation it is, where it is one: it is about what that reads, too, in every instance. */
+  relation?: ElementId;
+}
+
+/**
+ * What a statement over `features` is about, for {@link isAbout}: they, the part or definition each is a feature of, the
+ * instance `at` it is made for, every instance and special of these, and what each of those is one of. A package is no
+ * instance, and a feature of the library (`scalarQuantities`, of which every quantity is one) is no one feature with a value.
+ */
+export function statementAbout(model: Model, features: readonly (ElementRecord | undefined)[], at?: ElementRecord): ReadonlySet<ElementId> {
+  const defs = sharedDefinitions(model);
+  const own = (e: ElementRecord | undefined): e is ElementRecord => e !== undefined && e.attrs.isLibrary !== true && !isPackage(e);
+  const held = [at, ...features.filter(own).flatMap((e) => [e, e.ownerId === null ? undefined : model.get(e.ownerId)])].filter(own);
+  const instances = [...held, ...held.flatMap((e) => defs.specialisersOf(e.id))];
+  return new Set([...instances, ...instances.flatMap((e) => generalizationsOf(model, e.id).filter(own))].map((e) => e.id));
+}
+
+/** Is the element `id`, or what it is in, among what `statement` is about? */
+export function isAbout(model: Model, statement: UnreadStatement, id: ElementId): boolean {
+  const { about } = statement;
+  return about === undefined || about.has(id) || model.ancestors(id).some((a) => about.has(a.id));
 }
 const SUBSETTING_REREADS = new WeakMap<Model, SubsettingRereads>();
 /** The models whose {@link SubsettingRereads} are being worked out: their own gates read every row as written meanwhile. */
@@ -7663,13 +7692,13 @@ const SUBSETTING_REREADING = new WeakSet<Model>();
  * nothing of its own ({@link DefiningEquations.saysOwnOver}), redefined and subsetted by nothing, subsetting that one
  * feature alone; the subsetted feature subsetting and redefining nothing, and subsetted by nothing else (a sibling
  * that says something of its own makes its values two). Any other relation read through such a usage is listed in
- * `unread`, with its sentence: the SMT engine claims nothing beside it ({@link Obligation.consistencyUnread} of
- * ./obligations), since whether its axioms hold together is unknown. A throw lists every asserted relation (A.2.9).
+ * `unread`, with its sentence: the SMT engine claims nothing about what it is about ({@link isAbout}), since whether the
+ * axioms hold together there is unknown. A throw makes that everything.
  */
 function subsettingRereads(model: Model): SubsettingRereads {
   const hit = SUBSETTING_REREADS.get(model);
   if (hit && hit.rev === model.rev) return hit;
-  const empty: SubsettingRereads = { rev: model.rev, byRelation: new Map(), exempt: new Map(), unread: new Map() };
+  const empty: SubsettingRereads = { rev: model.rev, byRelation: new Map(), exempt: new Map(), unread: new Map(), values: [] };
   if (SUBSETTING_REREADING.has(model) || subsettingsBeingListed(model)) return empty;
   SUBSETTING_REREADING.add(model);
   let fresh: SubsettingRereads;
@@ -7677,7 +7706,7 @@ function subsettingRereads(model: Model): SubsettingRereads {
     fresh = subsettingRereadsUncached(model);
   } catch (e) {
     const sentence = failedReadingSentence('the asserted relations read through a usage that subsets a feature an instance reads otherwise', 'their instances', e);
-    fresh = { ...empty, values: { name: 'the subsetting usages', sentence } };
+    fresh = { ...empty, values: [{ name: 'the subsetting usages', sentence }] };
   } finally {
     SUBSETTING_REREADING.delete(model);
   }
@@ -7690,9 +7719,10 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
   const byRelation = new Map<ElementId, Map<ElementId, SubsettingReread>>();
   const exemptOf = new Map<ElementId, Set<ElementId>>();
   const unread = new Map<ElementId, string>();
-  const out: SubsettingRereads = { rev: model.rev, byRelation, exempt: exemptOf, unread };
+  const values: UnreadStatement[] = [];
+  const out: SubsettingRereads = { rev: model.rev, byRelation, exempt: exemptOf, unread, values };
   const { taint, why, failed } = satisfierTaint(model);
-  if (failed !== undefined) return { ...out, values: { name: 'the subsetting usages', sentence: failed } };
+  if (failed !== undefined) return { ...out, values: [{ name: 'the subsetting usages', sentence: failed }] };
   const subsetting = subsettingTaint(model);
   if (subsetting.taint.size === 0) return out;
   const defs = sharedDefinitions(model);
@@ -7710,13 +7740,13 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
     const fName = `\`${defs.nameOf(f) ?? `«${f.eClass}»`}\``;
     const gName = `\`${defs.nameOf(g) ?? `«${g.eClass}»`}\``;
     const who = answer?.instance ? defs.qualifiedNameOf(answer.instance.id) : 'an instance';
-    out.values = {
+    values.push({
       name: defs.qualifiedNameOf(f.id),
+      about: statementAbout(model, [f, g], answer?.instance),
       sentence:
         `${fName} in ${f.ownerId != null ? defs.qualifiedNameOf(f.ownerId) : 'its owner'} subsets ${gName} and says something of its own, while ${who} ` +
         `reads ${gName} otherwise: each of its ${fName} is one of its ${gName}, so the model may state two values for one feature, which this tool does not read`,
-    };
-    break;
+    });
   }
   const isSubsetting = (s: ReadOtherwise | undefined): boolean => s?.kind === 'subsetting';
   for (const el of model.ofKind('ConstraintUsage')) {
@@ -8057,13 +8087,13 @@ export function subsettingRereadsOf(model: Model, relationId: ElementId): Readon
 
 /**
  * What a model whose axioms are read through a usage that subsets a feature an instance reads otherwise leaves unread
- * ({@link subsettingRereads}): the asserted relations no reread covers, each with its sentence, and a subsetting
- * usage that states a value of its own there. The SMT engine claims nothing beside either: whether the model's axioms
- * hold together is unknown.
+ * ({@link subsettingRereads}): the asserted relations no reread covers, and the subsetting usages that state a value of
+ * their own there. The SMT engine claims nothing about what either is about ({@link isAbout}): whether the model's axioms
+ * hold together there is unknown.
  */
-export function subsettingUnread(model: Model): { relations: ReadonlyMap<ElementId, string>; values?: { name: string; sentence: string } } {
-  const r = subsettingRereads(model);
-  return { relations: r.unread, ...(r.values ? { values: r.values } : {}) };
+export function subsettingUnread(model: Model): readonly UnreadStatement[] {
+  const { values, unread } = subsettingRereads(model);
+  return [...values, ...[...unread].map(([id, sentence]) => ({ name: sharedDefinitions(model).qualifiedNameOf(id), sentence, about: statementAbout(model, [model.get(id)]), relation: id }))];
 }
 
 /** The {@link SubsettingReread} a row of `relationId` read at `at` is, or `undefined`. */

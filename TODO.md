@@ -124,7 +124,8 @@ maintainer says `awaits user decision U<n>` and names the question.
       which strict reports), `W::a in w` stays F (AI: T/-/T/-) and SMT stays X (AI's k, k2
       T/T/T/X). S1's reread applies now only to the shapes the walk does not re-root (`part p2 : T1
       :> p1;`, an equation over p2). Left, sound: every other shape makes the SMT engine decide no
-      row of the file (`not-evaluable`), the check abstaining as before: an assert reading the usage
+      row it is about (`not-evaluable`; until the fourth release, no row of the file), the check
+      abstaining as before: an assert reading the usage
       through a value or an asserted equation (`y == p2.load`, AX), a package assert through
       `w.p2.load` (PX), a `::>`, an instance that binds the subsetted feature (`bind p1.load = K`),
       an assert of the usage's type (T1's `tc` under `part p2 : T1 :> p1;`, STC), a chain or a usage

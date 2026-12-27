@@ -1851,9 +1851,13 @@ instance writes, or an assert of p2's type (T1's `assert constraint tc { load <=
 under `part p2 : T1 :> p1;`) — and a subsetting usage that says something of its own
 where an instance reads what it subsets otherwise (`part p2 :> p1 { attribute :>> load =
 2.0; }`: every w's p2 has two loads) leave the model's axioms unread there, and the SMT
-engine decides no row of the file (`verification/not-evaluable`, in a sentence that names
+engine decides no row they are about (`verification/not-evaluable`, in a sentence that names
 the assert or the usage; never forgiven): a proof from axioms that may contradict each
-other is void. The other three surfaces read each row as before.
+other is void. They are about the usage, the feature it subsets, the element each of the
+two is a feature of, every instance of that element, and what the assert reads; a row that
+stands in one of these, or reads a value of one, alone or through an asserted equation, is
+not decided. A row about another part is decided as if they were not there. The other three
+surfaces read each row as before.
 An end of a connection the model connects to features (`connection cn : C connect
 w.p1 to t;`) is the feature it connects, which may state what the end's type does not
 (w's `part :>> p1 { attribute :>> load = 50.0; }`): `cn.a.load` is *could not be

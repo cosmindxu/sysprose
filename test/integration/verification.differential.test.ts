@@ -14073,9 +14073,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }),
     ),
     // Where the axioms are read through such a usage in a shape this tool does not read again, the SMT engine claims
-    // nothing (the same branch): a subsetting usage that states a value of its own (SV2: p2's 2 and w's p1's 50, two
-    // values of one feature on symbols no axiom joins), and an assert of the type of `part p2 : T1 :> p1;` (STC: T1's
-    // `tc { load <= 5.0 }`, which w's p2 breaks). Both read `x <= 5.0` T and `x >= 5.0` F on all four surfaces.
+    // nothing about it (unread-statements.integration.test.ts): a subsetting usage that states a value of its own (SV2:
+    // p2's 2 and w's p1's 50, two values of one feature on symbols no axiom joins), and an assert of the type of `part
+    // p2 : T1 :> p1;` (STC: T1's `tc { load <= 5.0 }`, which w's p2 breaks). `x` is no value of either: `x <= 5.0` is T
+    // and `x >= 5.0` F on all four surfaces.
     'sub-contra-two': probe(`package SV2 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
         part def W { part p1 : T0; part p2 :> p1 { attribute :>> load = 2.0; } }
@@ -14084,8 +14085,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { x <= 5.0 }
         constraint kF { x >= 5.0 }
       }`, {
-      'SV2::k': ['T/T/T/?', 'T'],
-      'SV2::kF': ['F/F/F/?', 'F'],
+      'SV2::k': ['T/T/T/T', 'T'],
+      'SV2::kF': ['F/F/F/F', 'F'],
     }),
     'sub-contra-tc': probe(`package STC {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
@@ -14098,8 +14099,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'STC::T1::tc': ['T/-/T/-', 'T'],
       'STC::T1::tc in STC::W::p2': ['?/-/?/-', 'T'],
-      'STC::k': ['T/T/T/?', 'T'],
-      'STC::kF': ['F/F/F/?', 'F'],
+      'STC::k': ['T/T/T/T', 'T'],
+      'STC::kF': ['F/F/F/F', 'F'],
     }),
     // Review fixes (instance3-pass): p2 is p1 again only where it is p1's only value, and no asserted equation names
     // it, however the name is spelt. An equation over `'p2'.load` (SQ, SQ2: the quote is no word boundary) or over a
@@ -17340,7 +17341,7 @@ package AT {
       'CC::s::«AttributeUsage»#binding': ['F/-/F/-', 'F'],
     }),
     // W3's `q :> p2 { attribute :>> load = 50.0; }` says something of its own while w reads p2 otherwise: the SMT engine
-    // claims nothing on any row of the file since instance3-pass S1 (the model may state two values for one feature;
+    // claims nothing on a row it is about since instance3-pass S1 (the model may state two values for one feature;
     // here p1's is a `default`, which gives way, so RF's own T is true and the SMT engine's `?` an abstention).
     'sub-rv3-sentence-spec': probe(`package SE {
   part def T0 { attribute load default = 1.0; }
