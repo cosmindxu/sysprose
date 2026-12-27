@@ -530,7 +530,7 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
 /** The end features of the connection/interface definitions typing `connId`, in declaration order. */
 export function definitionEndsOf(model: Model, connId: ElementId): ElementRecord[] {
   for (const def of declaredDefinitions(model, connId)) {
-    const ends = effectiveFeatures(model, def.id).filter((f) => f.attrs.isEnd === true);
+    const ends = definitionEndsFor(model, def.id);
     if (ends.length > 0) return ends;
   }
   return [];
@@ -557,7 +557,7 @@ export function endPairs(
   related.forEach(([rid, endName], i) => {
     if (rid === undefined) return;
     if (typeof endName === 'string') {
-      const e = ends.find((x) => x.declaredName === endName);
+      const e = ends.find((x) => pairedEndName(model, x) === endName);
       if (e) out.push({ end: e, related: rid, written: 'name' });
       return;
     }
@@ -602,9 +602,18 @@ export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
   return endMismatchesOfPairs(model, endPairs(model, connId));
 }
 
-/** The end features of an interface definition (`defId`), in declaration order. */
+/**
+ * The end features of an interface definition (`defId`), in declaration order. The copy of an end that a path makes in it (`bind
+ * load.voltage = 5;` in a special definition) is that end, at its place: which path is written first says nothing of the order.
+ */
 export function definitionEndsFor(model: Model, defId: ElementId): ElementRecord[] {
-  return effectiveFeatures(model, defId).filter((f) => f.attrs.isEnd === true);
+  const isEnd = (f: ElementRecord): boolean => f.attrs.isEnd === true;
+  const features = effectiveFeatures(model, defId);
+  const ends = features.filter(isEnd);
+  const copied = features.flatMap((f) => (f.attrs.implicit === true && !isEnd(f) ? (redefinedClosure(model, f).find(isEnd) ?? []) : []));
+  if (copied.length === 0) return ends;
+  const has = new Set([...ends, ...copied].map((e) => e.id));
+  return [defId, ...generalizationsOf(model, defId).map((g) => g.id)].flatMap((id) => model.children(id)).filter((f) => has.has(f.id));
 }
 
 /**

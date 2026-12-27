@@ -6,6 +6,9 @@
  * one and both proof engines.
  */
 import { describe, expect, it } from 'vitest';
+import { connectedAtPlaces } from '../../src/semantics/connected-ends';
+import { effectiveNameOf } from '../../src/semantics/inheritance';
+import { loadModelText } from '../../src/text/load';
 import { EVERY, read, type Truth } from '../support/four-readers';
 
 const DEF = (kind: string, more = ''): string => `${kind} def F { end a : NP; end b : NP; ${more}constraint low { a.dia <= 5.0 } }`;
@@ -121,5 +124,28 @@ describe('an end whose feature is not known is not read, and the reason is said'
     const { rows, why } = await read(body);
     expect(`${rows.get(row)} ${[...rows].join(' ')}`).toMatch(/^----/);
     expect(why.get(row)).toMatch(reason);
+  });
+});
+
+describe('what a connection connects at each end, for a report that lists what it joins', () => {
+  /** `a=n b=s` for the connection `x` of the text, or why it is not known. */
+  const at = async (body: string): Promise<string> => {
+    const { model } = await loadModelText(`package M { port def NP; requirement def R;\n${body}\n}`, { fileName: 'm.sysml' });
+    const said = connectedAtPlaces(model!, model!.all().find((e) => e.declaredName === 'x')!);
+    return 'why' in said ? said.why : said.places.map(({ end, to }) => `${end.map((e) => effectiveNameOf(model!, e)).find((n) => n !== undefined)}=${to.map((id) => model!.get(id)!.declaredName).join('+')}`).join(' ');
+  };
+  const DC = '#derivation connection def DC { end #original requirement o : R; end #derive requirement d : R; } requirement r1 : R; requirement r2 : R;';
+  const PORT = 'connection def C { end a : NP; end b : NP; } port n : NP; port s : NP; port t : NP;';
+  it.each<[string, string, string]>([
+    ['in the order written', `${PORT} connection x : C connect n to s;`, 'a=n b=s'],
+    ['by name', `${PORT} connection x : C connect a ::> n to b ::> s;`, 'a=n b=s'],
+    ['written in the body', `${PORT} connection x : C { end a ::> n; end b ::> s; }`, 'a=n b=s'],
+    ['three of them', `${PORT} connection def C3 { end a : NP; end b : NP; end c : NP; } connection x : C3 connect (n, s, t);`, 'a=n b=s c=t'],
+    ['nothing', `${PORT} connection x : C;`, 'a= b='],
+    ['a derivation', `${DC} connection x : DC connect o ::> r1 to d ::> r2;`, 'o=r1 d=r2'],
+    ['a derivation with its ends named in another order', `${DC} connection x : DC connect d ::> r2 to o ::> r1;`, 'the ends are written in another order than its definition has them'],
+    ['the same written in the body', `${DC} connection x : DC { end d ::> r2; end o ::> r1; }`, 'the ends are written in another order than DC has them'],
+  ])('%s', async (_name, body, want) => {
+    expect(await at(body)).toBe(want);
   });
 });

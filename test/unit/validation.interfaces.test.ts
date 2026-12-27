@@ -364,6 +364,40 @@ describe('wave 31 if-wf: connector typing kind, interface ends, n-ary ends, succ
     expect(RULES_BY_ID.get('connector-endpoints')!.run(m).filter((d) => d.message.includes('P::S::c'))).toEqual([]);
   });
 
+  describe('a special definition whose bindings name the ends it inherits', () => {
+    const said = async (body: string, rule: string): Promise<string[]> => {
+      const m = await bound(`package P { part def A { attribute m : Real; out item f : Fuel; } part def B { attribute m : Real; in item f : Fuel; } item def Fuel;
+        connection def C { end part a : A; end part b : B; } flow def F { end part a : A; end part b : B; } ${body} }`);
+      return RULES_BY_ID.get(rule)!.run(m).map((d) => d.message);
+    };
+
+    it('has them', async () => {
+      const body = `connection def C1 :> C { bind a.m = b.m; } connection def C2 :> C { attribute k : Real; bind k = b.m; }
+        interface def I { end a : A; end b : B; } interface def I1 :> I { bind b.m = a.m; } flow def F1 :> F { bind b.m = a.m; }`;
+      expect(await said(body, 'connection-definition-ends')).toEqual([]);
+      expect(await said(body, 'flow-definition-conformance')).toEqual([]);
+      expect(await said('connection def One { end part a : A; } connection def One1 :> One { attribute k : Real; bind k = a.m; }', 'connection-definition-ends')).toEqual([
+        expect.stringContaining('"P::One" has 1'), expect.stringContaining('"P::One1" has 1'),
+      ]);
+    });
+
+    it.each([['b.m = a.m'], ['a.m = b.m'], ['k = b.m']])('in the order its general has them: bind %s', async (binding) => {
+      const defs = `connection def C1 :> C { attribute k : Real; bind ${binding}; } flow def F1 :> F { attribute k : Real; bind ${binding}; }`;
+      const use = (x: string, y: string): string => `${defs} part x : A; part y : B; connection c : C1 connect ${x} to ${y};`;
+      expect(await said(use('x', 'y'), 'interface-end-conformance')).toEqual([]);
+      expect(await said(use('y', 'x'), 'interface-end-conformance')).toHaveLength(2);
+      const flow = (from: string, to: string): string => `${defs} part def S { part x : A; part y : B; flow z : F1 from ${from}.f to ${to}.f; }`;
+      expect(await said(flow('x', 'y'), 'flow-definition-conformance')).toEqual([]);
+      expect(await said(flow('y', 'x'), 'flow-definition-conformance')).toHaveLength(2);
+    });
+
+    it('has one it redefines under the name of that', async () => {
+      const defs = 'connection def C1 :> C { end part :>> a; end part :>> b; } part x : A; part y : B;';
+      expect(await said(`${defs} connection c : C1 connect a ::> x to b ::> y;`, 'interface-end-conformance')).toEqual([]);
+      expect(await said(`${defs} connection c : C1 connect a ::> y to b ::> x;`, 'interface-end-conformance')).toHaveLength(2);
+    });
+  });
+
   it('flow-definition-unread: an end not reached through the flow\'s own scope is said, not judged', async () => {
     const m = await bound(`package P {
       item def Water;
