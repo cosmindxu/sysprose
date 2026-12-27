@@ -112,10 +112,10 @@ function featureKind(model: Model, f: ElementRecord, text: string): ValueKind {
   return kind;
 }
 
-/** The feature a name or a path read at `at` names; each step of it holds one value, but for those of `several`. */
-export function featureNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>, several?: ReadonlySet<ElementId>): ElementRecord {
+/** The feature a name or a path read at `at` names; each step of it holds one value, or that was asked before (`counted`). */
+export function featureNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>, counted = false): ElementRecord {
   const steps = stepsNamed(model, at, node);
-  if (!steps.every((f) => several?.has(f.id) === true || holdsOne(model, f))) throw new NotRead(`\`${refText(node)}\` holds more than one value`);
+  if (!counted && !steps.every((f) => holdsOne(model, f))) throw new NotRead(`\`${refText(node)}\` holds more than one value`);
   return steps[steps.length - 1]!;
 }
 
@@ -147,8 +147,8 @@ export interface KindScope {
   literals: MarkerDimensions;
   /** The kinds of the results of the calls, by the name that stands for each. Without it every value is asked after. */
   results?: ReadonlyMap<string, ValueKind>;
-  /** The features of several values that are read as one, for nothing tells their values apart ({@link ./written-lists}). */
-  several?: ReadonlySet<ElementId>;
+  /** Each name was asked before how many values it holds: one that goes through several stands for one of them ({@link ./written-lists}). */
+  counted?: true;
 }
 
 /** A kind, `undefined` where it is not told, and whether the result of a call is in it. */
@@ -206,7 +206,7 @@ function find(node: ExprNode, scope: KindScope): Found {
       const literal = scope.literals.get(name);
       if (literal !== undefined) return { kind: inUnit(literal.unit), called: false };
       try {
-        return { kind: featureKind(scope.model, featureNamed(scope.model, scope.at, node, scope.several), name), called: false };
+        return { kind: featureKind(scope.model, featureNamed(scope.model, scope.at, node, scope.counted), name), called: false };
       } catch (e) {
         if (all || !(e instanceof NotRead)) throw e;
         return { called: false };

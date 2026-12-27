@@ -6,10 +6,11 @@
  * what evidence is recorded over. A person looks for the words of the file, so a report gets them beside it, in `written`, and
  * its sentences quote the words first and the formula after them.
  *
- * It is done to the finished report, for every report alike: the parts that judge know nothing of it.
+ * It is done to the finished report, for every report alike: the parts that judge know nothing of it. A text that is not read has
+ * the words of the file alone, for they are read as nothing else.
  */
 import type { ElementRecord, Model } from '@core/index';
-import { formulasByHand, putInTexts, type PutInText } from './calculation-calls';
+import { formulasByHand, putInTexts, unreadCalls, unreadText, type PutInText } from './calculation-calls';
 
 /** A relation of a report as a person reads it: the words of the file, and the formula they are read as. */
 export function said(row: { expression: string; written?: string }): string {
@@ -18,9 +19,9 @@ export function said(row: { expression: string; written?: string }): string {
 
 /** `{ written }` for the text of the element `id` that the reading `model` has as `text`, else nothing. */
 export function writtenBeside(model: Model, id: string, text: string): { written?: string } {
-  const texts = putInTexts(model);
-  const written = texts.length === 0 ? undefined : writtenOf(text, { id }, { all: texts, sure: [] });
-  return written === undefined ? {} : { written };
+  const texts = textsOf(model);
+  const hit = texts.length === 0 ? undefined : textIn(text, { id }, { all: texts, sure: [] });
+  return hit === undefined || hit.unread ? {} : { written: inWords(text, hit) };
 }
 
 /** The fields that hold a sentence. */
@@ -28,18 +29,29 @@ const SENTENCES: ReadonlySet<string> = new Set(['message', 'detail', 'reason', '
 
 /** `report`, of the reading `model`, with what the author wrote beside each formula of a call. The same object where there is none. */
 export function withWritten<T>(model: Model, report: T): T {
-  const texts = putInTexts(model);
+  const texts = textsOf(model);
   return texts.length === 0 ? report : (rewritten(report, { all: texts, sure: surely(model, texts) }, new Map()) as T);
+}
+
+/** A text of a reading, with whether it is what stands where nothing is read. */
+interface Text extends PutInText {
+  unread: boolean;
+}
+
+/** The texts of the reading `model`: as they are read, and as they stand where a question of its own leaves them unread. */
+function textsOf(model: Model): Text[] {
+  const put = putInTexts(model);
+  return [...put.map((t) => ({ ...t, unread: unreadCalls(model, t.id).length > 0 })), ...put.map((t) => ({ ...t, formula: unreadText(t.written), unread: true }))];
 }
 
 /** The texts of a reading, and those of them whose formula stands for these words wherever it is met. */
 interface Texts {
-  all: readonly PutInText[];
-  sure: readonly PutInText[];
+  all: readonly Text[];
+  sure: readonly Text[];
 }
 
 /** A formula another relation writes by hand, or that two different calls become, does not say whose words it is. */
-function surely(model: Model, texts: readonly PutInText[]): PutInText[] {
+function surely(model: Model, texts: readonly Text[]): Text[] {
   const byHand = formulasByHand(model);
   return texts.filter((t) => !byHand.has(t.formula) && texts.every((o) => o.formula !== t.formula || o.written === t.written));
 }
@@ -64,10 +76,10 @@ function rewritten(node: unknown, texts: Texts, done: Map<object, unknown>): unk
   for (const [k, v] of Object.entries(row)) {
     out[k] = typeof v === 'string' && SENTENCES.has(k) ? quoted(v, quotable) : rewritten(v, texts, done);
     if (out[k] !== v) changed = true;
-    if (k !== 'expression' && k !== 'raw') continue;
-    const written = typeof v === 'string' && row.written === undefined ? writtenOf(v, row, texts) : undefined;
-    if (written === undefined) continue;
-    out.written = written;
+    if (k !== 'expression' && k !== 'raw' && k !== 'text') continue;
+    const hit = typeof v === 'string' && row.written === undefined ? textIn(v, row, texts) : undefined;
+    if (hit === undefined) continue;
+    out[hit.unread ? k : 'written'] = inWords(v as string, hit);
     changed = true;
   }
   const kept = changed ? out : node;
@@ -78,14 +90,16 @@ function rewritten(node: unknown, texts: Texts, done: Map<object, unknown>): unk
 const isElement = (node: object): node is ElementRecord => 'eClass' in node && 'attrs' in node;
 
 /**
- * The words of the file for the formula `text` of `row`; `undefined` where it holds none. A row that names its element has that
+ * The text whose formula `text` of `row` is, or ends with; `undefined` where it is none. A row that names its element has that
  * element's words or none: another relation may write the same formula by hand.
  */
-function writtenOf(text: string, row: Record<string, unknown>, texts: Texts): string | undefined {
+function textIn(text: string, row: Record<string, unknown>, texts: Texts): Text | undefined {
   const from = idsOf(row).length > 0 ? texts.all.filter((t) => isAbout(row, t)) : texts.sure;
-  const hit = from.find((t) => text === t.formula || (t.value && text.endsWith(` == ${t.formula}`)));
-  return hit === undefined ? undefined : text.slice(0, text.length - hit.formula.length) + hit.written;
+  return from.find((t) => text === t.formula || (t.field === 'value' && text.endsWith(` == ${t.formula}`)));
 }
+
+/** `text`, which ends with the formula of `hit`, with the words of the file in its place. */
+const inWords = (text: string, hit: Text): string => text.slice(0, text.length - hit.formula.length) + hit.written;
 
 /** Is the row about the element of `t`, itself or read in a context or an instance (`<id>@…`)? */
 const isAbout = (row: Record<string, unknown>, t: PutInText): boolean => idsOf(row).some((id) => id === t.id || id.startsWith(`${t.id}@`) || id.startsWith(`${t.id}#`));
@@ -96,20 +110,33 @@ function idsOf(row: Record<string, unknown>): string[] {
   return [row.id, row.element, row.clause, row.elementId].flatMap(of);
 }
 
-/** A sentence with the words of the file before the formula where it quotes one, and in its place after that. */
-function quoted(sentence: string, texts: readonly PutInText[]): string {
-  let out = sentence;
-  for (const { formula, written, value } of [...texts].sort((a, b) => b.formula.length - a.formula.length)) {
+/**
+ * A sentence with the words of the file before the formula where it quotes one, and in its place after that. Each formula is looked
+ * for in the sentence as it was, the longer before the shorter: one put in is not searched again, nor is part of an expression.
+ */
+function quoted(sentence: string, texts: readonly Text[]): string {
+  const found: { at: number; text: Text; quote: string }[] = [];
+  for (const text of texts) {
+    const { formula, field } = text;
     // A name or a number is in sentences that are about something else.
     if (!/[^\w.'\s]/.test(formula)) continue;
-    for (let at = out.indexOf(formula); at >= 0; ) {
-      const [before, next] = [out[at - 1] ?? ' ', out[at + formula.length] ?? ' '];
+    for (let at = sentence.indexOf(formula); at >= 0; at = sentence.indexOf(formula, at + 1)) {
+      const [before, next] = [sentence[at - 1] ?? ' ', sentence[at + formula.length] ?? ' '];
       const quote = before === next && /["`]/.test(before) ? before : '';
-      const stands = quote !== '' || (!value && !/[\w.:]/.test(before) && !/[\w:]/.test(next));
-      const words = !stands || /read as ["`]?$/.test(out.slice(0, at)) ? formula : `${written}${quote}, read as ${quote}${formula}`;
-      out = out.slice(0, at) + words + out.slice(at + formula.length);
-      at = out.indexOf(formula, at + words.length);
+      if (quote !== '' || (field !== 'value' && isWhole(sentence.slice(0, at), sentence.slice(at + formula.length)))) found.push({ at, text, quote });
     }
   }
-  return out;
+  found.sort((a, b) => a.at - b.at || b.text.formula.length - a.text.formula.length);
+  let [out, done] = ['', 0];
+  for (const { at, text, quote } of found) {
+    if (at < done) continue;
+    out += sentence.slice(done, at);
+    out += text.unread ? text.written : /read as ["`]?$/.test(out) ? text.formula : `${text.written}${quote}, read as ${quote}${text.formula}`;
+    done = at + text.formula.length;
+  }
+  return out + sentence.slice(done);
 }
+
+/** Is what stands between the two an expression of its own, and not part of one? */
+const isWhole = (before: string, next: string): boolean =>
+  !/(?:[\w.:]|[([{+\-*/<>=!&|^]\s*|\b(?:and|or|xor|not|implies|if|then|else)\s+)$/.test(before) && !/^(?:[\w:]|\s*[)\]}[+\-*/<>=!&|^]|\s+(?:and|or|xor|implies|then|else)\b)/.test(next);
