@@ -18,6 +18,10 @@
  *
  * A part has one place, whatever name it is spoken of by: `r` of `ref part r = c1;` is c1 ({@link otherNameOf}).
  *
+ * What is promised of several (`part cs : C[2];`) is promised of each of them, and so of a part that is one of them (`part c1 :> cs;`,
+ * KerML 7.3.4.4: the values of a subset are values of what it subsets; a variant is one so, SysML 7.6.7). What is promised of that one
+ * alone says nothing of the others.
+ *
  * What cannot be placed at all is {@link Holding.open} for each system it may be of: nothing is claimed there.
  */
 import type { ElementId, ElementRecord } from '@core/index';
@@ -26,7 +30,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { firstNameAmbiguous } from './defining-equation';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS } from './path-values';
 
@@ -45,10 +49,19 @@ export interface WrittenPromise extends Placed {
   letter?: Placed;
 }
 
-/** A promise that holds of a part of a system, and the names that lead from the system to the part. */
-export interface HeldPromise {
-  promise: WrittenPromise;
+/** A part of a system, and the names that lead to it from there. */
+export interface Placement {
+  part: ElementRecord;
   place: readonly string[];
+}
+
+/** A promise that holds of a part of a system. */
+export interface HeldPromise extends Placement {
+  promise: WrittenPromise;
+  /** The places of those it is one of, of each of whom the same is promised. */
+  oneOf: readonly (readonly string[])[];
+  /** Whether that alone says it of this one. */
+  byThat: boolean;
 }
 
 export interface Holding {
@@ -64,6 +77,8 @@ export interface Promises {
   written: readonly WrittenPromise[];
   /** What holds of `root` and of the parts below it. */
   of(root: ElementRecord): Holding;
+  /** The parts of `root` with a name of their own that are each one of those at `place`. */
+  onesOf(root: ElementRecord, place: readonly string[]): readonly Placement[];
 }
 
 /** A definition that is no package, which {@link isDefinition} counts as one. */
@@ -184,6 +199,46 @@ export function partsAlong(model: Model, scope: ElementRecord, path: readonly El
   return out;
 }
 
+/** The variants `el` may be, where it is a variation and none of them itself. */
+export function variantsOf(model: Model, el: ElementRecord): ElementRecord[] {
+  const kinds = [el, ...generalizationsOf(model, el.id)].filter((g) => g.attrs.isLibrary !== true);
+  const chosen = new Set(kinds.flatMap((g) => variantGeneral(model, g.id).map((v) => v.id)));
+  return kinds.filter((g) => !chosen.has(g.id)).flatMap((g) => model.children(g.id).filter((v) => STEP_KINDS.has(v.eClass) && variantGeneral(model, v.id).length > 0));
+}
+
+/** What the part `one` of `scope` is one of, as the ways to it from there: what it subsets, itself or by one of those, or by the part it redefines. */
+function subsettedBy(model: Model, scope: ElementRecord, one: ElementRecord): ElementRecord[][] {
+  const out: ElementRecord[][] = [];
+  const line = new Set([one]);
+  for (const f of line) {
+    for (const r of model.relationshipsFrom(f.id)) {
+      if (r.eClass !== 'Redefinition' && r.eClass !== 'Subsetting' && r.eClass !== 'ReferenceSubsetting') continue;
+      for (const to of (r.target ?? []).flatMap((id) => model.get(id) ?? [])) {
+        if (to.attrs.isLibrary === true || !STEP_KINDS.has(to.eClass)) continue;
+        const chain = r.eClass === 'Redefinition' ? undefined : r.attrs.chain;
+        if (typeof chain !== 'string') line.add(to);
+        if (r.eClass === 'Redefinition') continue;
+        // `part c1 :> m.cs;` is one of the cs of m.
+        const way = typeof chain === 'string' ? chainFrom(model, scope, chain) : stepIn(model, scope, to);
+        const steps = Array.isArray(way) ? way : way === undefined ? undefined : [way];
+        if (steps !== undefined && steps.at(-1)!.id !== one.id) out.push(steps);
+      }
+    }
+  }
+  return out;
+}
+
+/** The parts a chain (`m.cs`) leads through from `scope`. */
+function chainFrom(model: Model, scope: ElementRecord, chain: string): ElementRecord[] | undefined {
+  const out: ElementRecord[] = [];
+  for (const { name } of stepsOf(chain)) {
+    const next = featureNamed(model, (out.at(-1) ?? scope).id, refSegments(name)[0] ?? name);
+    if (next === undefined) return undefined;
+    out.push(next);
+  }
+  return out;
+}
+
 /** The names that lead from `scope` along `path`; `undefined` where {@link partsAlong} is. */
 const namesAlong = (model: Model, scope: ElementRecord, path: readonly ElementRecord[]): string[] | undefined => partsAlong(model, scope, path)?.map((f) => effectiveNameOf(model, f)!);
 
@@ -211,6 +266,29 @@ function read(model: Model): Promises {
     let hit = parts.get(el.id);
     if (hit === undefined) parts.set(el.id, (hit = effectiveFeatures(model, el.id).filter((f) => STEP_KINDS.has(f.eClass) && f.attrs.isLibrary !== true)));
     return hit;
+  };
+  const several = new Map<ElementId, { one: ElementRecord; of: readonly ElementRecord[] }[]>();
+  /** The parts of `el` that are each one of others it holds, and the way to those: none where they are the variants it is one of. */
+  const onesIn = (el: ElementRecord): readonly { one: ElementRecord; of: readonly ElementRecord[] }[] => {
+    let hit = several.get(el.id);
+    if (hit === undefined) {
+      several.set(el.id, (hit = [...variantsOf(model, el).map((one) => ({ one, of: [] })), ...partsOf(el).flatMap((one) => subsettedBy(model, el, one).map((of) => ({ one, of })))]));
+    }
+    return hit;
+  };
+  const is = (f: ElementRecord, step: ElementRecord): boolean => f.id === step.id || redefinedClosure(model, f).some((g) => g.id === step.id);
+  /** The ways from `el` to each part that is one of those `path` leads to, that one included. */
+  const waysToOnes = (el: ElementRecord, path: readonly ElementRecord[]): ElementRecord[][] => {
+    const [first, ...rest] = path;
+    const step = first && [...partsOf(el), ...variantsOf(model, el)].find((f) => is(f, first));
+    const on = (one: ElementRecord, left: readonly ElementRecord[]): ElementRecord[][] => {
+      const to = partsAlong(model, el, [one]) ?? [one];
+      return waysToOnes(to.at(-1)!, left).map((way) => [...to, ...way]);
+    };
+    return [
+      ...(first === undefined ? [[]] : step === undefined ? [] : on(step, rest)),
+      ...onesIn(el).flatMap(({ one, of }) => (one.id !== step?.id && of.every((f, i) => path[i] !== undefined && is(f, path[i])) ? on(one, path.slice(of.length)) : [])),
+    ];
   };
   type At = { promise: WrittenPromise; path: readonly ElementRecord[]; loose: boolean };
   const byHolder = new Map<ElementId, At[]>();
@@ -243,30 +321,57 @@ function read(model: Model): Promises {
       if (type === undefined || [...all].some((el) => el !== root && conforms(model, el.id, type.id))) open.add(s);
       else if (conforms(model, root.id, type.id)) openOfItself.push(s);
     }
-    const found: { [k in 'held' | 'loose']: Map<string, HeldPromise> } = { held: new Map(), loose: new Map() };
-    const walk = (el: ElementRecord, place: readonly string[], around: ReadonlySet<ElementId>): void => {
+    type Found = { promise: WrittenPromise; way: readonly ElementRecord[]; oneOf: (readonly string[])[]; byThat: boolean };
+    const found: { [k in 'held' | 'loose']: Map<string, Found> } = { held: new Map(), loose: new Map() };
+    const named = (way: readonly ElementRecord[]): string[] => way.map((f) => effectiveNameOf(model, f)!);
+    const keyOf = (promise: WrittenPromise, way: readonly ElementRecord[]): string => JSON.stringify([promise.satisfy.target, ...named(way)]);
+    const walk = (el: ElementRecord, place: readonly ElementRecord[], around: ReadonlySet<ElementId>): void => {
       for (const { promise, path, loose } of promisedOf(el)) {
-        const names = namesAlong(model, el, path);
-        if (names === undefined) {
+        const along = partsAlong(model, el, path);
+        if (along === undefined) {
           open.add(promise.satisfy);
           continue;
         }
         const into = loose ? found.loose : found.held;
-        const key = JSON.stringify([promise.satisfy.target, ...place, ...names]);
-        if (!into.has(key)) into.set(key, { promise, place: [...place, ...names] });
+        const way = [...place, ...along];
+        const key = keyOf(promise, way);
+        if (!into.has(key)) into.set(key, { promise, way, oneOf: [], byThat: false });
       }
       for (const f of partsOf(el)) {
         // What is promised of a type is promised of the part, by whatever name it goes here.
-        const names = leads.has(f) && !around.has(f.id) ? (namesAlong(model, el, [f]) ?? [effectiveNameOf(model, f)]) : [undefined];
-        if (names.every((n) => n !== undefined)) walk(f, [...place, ...names], new Set([...around, f.id]));
+        const way = leads.has(f) && !around.has(f.id) ? (partsAlong(model, el, [f]) ?? [f]) : [];
+        if (way.length > 0 && way.every((w) => effectiveNameOf(model, w) !== undefined)) walk(f, [...place, ...way], new Set([...around, f.id]));
       }
     };
     walk(root, [], new Set([root.id]));
-    const out = { held: [...found.held.values()], loose: [...found.loose].flatMap(([key, p]) => (found.held.has(key) ? [] : [p])), open: [...open], openOfItself };
+    // What is promised of several is promised of each: those this adds are gone through too, for one of them may stand for several.
+    for (const into of [found.held, found.loose]) {
+      for (const [key, { promise, way }] of into) {
+        for (const to of waysToOnes(root, way)) {
+          const one = keyOf(promise, to);
+          if (one === key || to.some((f) => effectiveNameOf(model, f) === undefined)) continue;
+          const there = into.get(one);
+          if (there === undefined) into.set(one, { promise, way: to, oneOf: [named(way)], byThat: true });
+          else if (!there.oneOf.some((p) => p.join('::') === named(way).join('::'))) there.oneOf.push(named(way));
+        }
+      }
+    }
+    const held = ({ promise, way, oneOf, byThat }: Found): HeldPromise => ({ promise, part: way.at(-1) ?? root, place: named(way), oneOf, byThat });
+    const out = { held: [...found.held.values()].map(held), loose: [...found.loose].flatMap(([key, p]) => (found.held.has(key) ? [] : [held(p)])), open: [...open], openOfItself };
     asked.set(root.id, out);
     return out;
   };
-  return { written, of };
+  const onesOf = (root: ElementRecord, place: readonly string[]): Placement[] => {
+    const way: ElementRecord[] = [];
+    for (const name of place) {
+      const next = featureNamed(model, (way.at(-1) ?? root).id, name);
+      if (next === undefined) return [];
+      way.push(next);
+    }
+    const ones = waysToOnes(root, way).filter((to) => to.at(-1)!.id !== way.at(-1)?.id && to.every((f) => effectiveNameOf(model, f) !== undefined));
+    return ones.map((to) => ({ part: to.at(-1)!, place: to.map((f) => effectiveNameOf(model, f)!) }));
+  };
+  return { written, of, onesOf };
 }
 
 /** The name of the place `names` lead to from `root`. */

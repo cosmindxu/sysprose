@@ -1,0 +1,129 @@
+/**
+ * `part cs : C[2]; part c1 : C :> cs;`: c1 is one of the cs (KerML 7.3.4.4: the values of a subset are values of what it subsets), so
+ * it keeps what is promised of each of them. What is promised of c1 alone says nothing of the others. A variant is one of its
+ * variation so (SysML 7.6.7), and a variation is one of its variants.
+ */
+import { describe, expect, it } from 'vitest';
+import { composeReport } from '../../src/api/verification';
+import { asked, assume, lines, load, need, requirement } from '../support/asked-of-systems';
+
+const C = 'part def C { attribute y : Real; attribute u : Real; }';
+const a = requirement('a', 'C', need('x.y >= 3.0'));
+const more = requirement('b', 'C', need('x.y >= 5.0'));
+const less = requirement('b', 'C', need('x.y <= 1.0'));
+const ONE = 'part def S { part cs : C[2]; part c1 : C :> cs; }';
+const TWO = 'part def S { part cs : C[2]; part c1 : C :> cs; part c2 : C :> cs; attribute t : Real = c1.y + c2.y; }';
+const BY_ALL = 'satisfy a by S::cs;';
+const BY_ONE = 'satisfy a by S::c1;';
+const OPEN = 'not-refined | top-event-open';
+const NONE = 'vacuous | vacuous';
+const UNDECIDED = 'inconclusive | inconclusive';
+
+const answer = async (parts: string, owed: string, promises: string): Promise<string> =>
+  (await lines(`${C} ${parts} ${requirement('Top', 'S', need(owed))} ${promises} satisfy Top by S;`))['Top on S']!;
+
+describe('what is promised of several', () => {
+  const forms: [string, string, string, string, string][] = [
+    ['holds of one of them with a name of its own', ONE, 'x.c1.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1}'],
+    ['no more of it than of each', ONE, 'x.c1.y >= 4.0', `${a} ${BY_ALL}`, OPEN],
+    ['of every one that has a name', TWO, 'x.t >= 6.0', `${a} ${BY_ALL}`, 'refined | {a on c1} {a on c2}'],
+    ['so that one of two is enough where either is', TWO, 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1, a on c2}'],
+    ['beside what is promised of that one', TWO, 'x.t >= 8.0', `${a} ${more} ${BY_ALL} satisfy b by S::c1;`, 'refined | {a on c2} {b}'],
+    ['and where that is against it there is no such system', ONE, 'x.c1.y >= 2.0', `${a} ${less} ${BY_ALL} satisfy b by S::c1;`, NONE],
+    ['of a part of each', 'part def M { part k : C; } part def S { part ms : M[2]; part m1 :> ms; }', 'x.m1.k.y >= 2.0', `${a} satisfy a by S::ms.k;`, 'refined | {a on S::m1::k}'],
+    ['beside what is promised of a part of the one', 'part def M { part k : C; } part def S { part ms : M[2]; part m1 : M :> ms; }', 'x.m1.k.y >= 2.0', `${a} ${requirement('mr', 'M', need('x.k.u >= 0.0'))} satisfy mr by S::ms; satisfy a by S::m1.k;`, 'refined | {a}'],
+    ['of one of some of them', 'part def S { part cs : C[4]; part ds : C[2] :> cs; part c1 :> ds; }', 'x.c1.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1}'],
+    ['of one of two such', 'part def S { part cs : C[2]; part ds : C[2]; part c1 : C :> cs, ds; }', 'x.c1.y >= 2.0 and x.c1.y <= 9.0', `${a} ${requirement('b', 'C', need('x.y <= 9.0'))} ${BY_ALL} satisfy b by S::ds;`, 'refined | {a on c1} {b on c1}'],
+    ['of one an heir adds', 'part def S0 { part cs : C[2]; } part def S :> S0 { part c1 :> cs; }', 'x.c1.y >= 2.0', `${a} satisfy a by S0::cs;`, 'refined | {a on c1}'],
+    ['of one an heir gives another name', 'part def S0 { part cs : C[2]; part c1 : C :> cs; } part def S :> S0 { part c2 :>> c1; }', 'x.c2.y >= 2.0', `${a} satisfy a by S0::cs;`, 'refined | {a on c2}'],
+    ['where an heir gives the several another name', 'part def S0 { part cs : C[2]; } part def S :> S0 { part ds : C[2] :>> cs; part c1 :> ds; }', 'x.c1.y >= 2.0', `${a} satisfy a by S0::cs;`, 'refined | {a on c1}'],
+    ['of one that is only referred to', 'part def S { part cs : C[2]; ref part r : C :> cs; }', 'x.r.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on r}'],
+    ['of one of those of a part', 'part def N { part cs : C[2]; } part def S { part n1 : N; part n2 : N; part c1 : C[1] :> n1.cs; }', 'x.c1.y >= 2.0', `${a} satisfy a by S::n1.cs;`, 'refined | {a on c1}'],
+    ['but not of one of those of another', 'part def N { part cs : C[2]; } part def S { part n1 : N; part n2 : N; part c1 : C[1] :> n1.cs; }', 'x.c1.y >= 2.0', `${a} satisfy a by S::n2.cs;`, OPEN],
+    ['of one there may be none of, as long as there is one', 'part def S { part cs : C[2]; part c1 : C[0..1] :> cs; }', 'x.c1.y >= 2.0', `${a} ${BY_ALL}`, UNDECIDED],
+    ['and is one failure where nothing speaks of the one', ONE, 'x.cs.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a}'],
+  ];
+  it.each(forms)('%s', async (_, parts, owed, promises, expected) => {
+    expect(await answer(parts, owed, promises)).toBe(expected);
+  });
+
+  it('is said to be so, once', async () => {
+    const said = (await asked(`${C} ${TWO} ${a} ${requirement('Top', 'S', need('x.t >= 6.0'))} ${BY_ALL} satisfy Top by S;`))['Top on S']!;
+    for (const text of [said.detail, said.treeDetail]) expect(text.split('`P::S::c1`, `P::S::c2` are some of `P::S::cs` and so keep what is promised of these')).toHaveLength(2);
+    expect((await asked(`${C} ${ONE} ${a} ${requirement('Top', 'S', need('x.cs.y >= 2.0'))} ${BY_ALL} satisfy Top by S;`))['Top on S']!.treeDetail).not.toContain('stands for the others');
+  });
+
+  it('is promised of a system that is one of them', async () => {
+    const M = 'part def M { part k : C; } part def S { part ms : M[2]; part m1 : M :> ms; }';
+    expect(await lines(`${C} ${M} ${a} ${requirement('Top', 'M', need('x.k.y >= 2.0'))} satisfy a by S::ms.k; satisfy Top by S::m1;`)).toEqual({ 'Top on S::m1': 'refined | {a}' });
+  });
+
+  it('is against a promise two levels up by the name of the one', async () => {
+    const M = 'part def M { part ks : C[2]; part k1 : C :> ks; } part def S { part c : C; part m : M; assert constraint { c.y == m.k1.y } }';
+    const said = (await asked(`${C} ${M} ${a} ${less} ${requirement('Top', 'S', need('x.c.y >= 2.0'))} satisfy a by S::c; satisfy b by M::ks; satisfy Top by S;`))['Top on S']!;
+    expect(said.line).toBe(NONE);
+    expect(said.core).toEqual(['c.y == m.k1.y in S', 'a', 'b on S::m::k1']);
+  });
+
+  it('is assumed of each of them, by its name', async () => {
+    const parts = 'part def S { part cs : C[2]; part c1 : C :> cs; part d : C; }';
+    const owed = requirement('a', 'C', assume('x.u >= 1.0'), need('x.y >= 3.0'));
+    const rows = (await composeReport(await load(`${C} ${parts} ${owed} ${BY_ALL}`))).result!.rows;
+    expect(rows.map((r) => `${r.part?.qualifiedName} ${r.outcome}`).sort()).toEqual(['P::S::c1 open', 'P::S::cs open']);
+  });
+});
+
+describe('what is promised of one of several', () => {
+  const number = (of: number, ...names: string[]): string => `part def S { part cs : C[${of}]; ${names.map((n) => `part ${n} : C[1] :> cs;`).join(' ')} }`;
+  const forms: [string, string, string, string, string][] = [
+    ['is not promised of another', TWO, 'x.c2.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
+    ['nor of all', number(2, 'c1'), 'x.cs.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
+    ['nor of all where a second has a name and no promise', number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
+    ['nor of all where there is a third', number(3, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${BY_ONE} satisfy a by S::c2;`, OPEN],
+    ['nor of a third part', `part def S { part cs : C[2]; part c1 : C[1] :> cs; part c2 : C[1] :> cs; part d : C; }`, 'x.d.y >= 2.0', `${a} ${BY_ONE} satisfy a by S::c2;`, OPEN],
+    ['nor of any by a reference to one of them', 'part def S { part cs : C[2]; part c1 : C :> cs; part c2 : C :> cs; ref part r : C :> cs; }', 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} satisfy a by S::r;`, OPEN],
+  ];
+  it.each(forms)('%s', async (_, parts, owed, promises, expected) => {
+    expect(await answer(parts, owed, promises)).toBe(expected);
+  });
+
+  it.each([
+    ['as many have a name as there are', number(2, 'c1', 'c2'), `${a} ${BY_ONE} satisfy a by S::c2;`],
+    ['as many have a name, each with a promise of its own', number(2, 'c1', 'c2'), `${a} ${more} ${BY_ONE} satisfy b by S::c2;`],
+    ['the one states no number, and may be all (SysML 7.6.3)', ONE, `${a} ${BY_ONE}`],
+  ])('is left open of all where %s', async (_, parts, promises) => {
+    const said = (await asked(`${C} ${parts} ${requirement('Top', 'S', need('x.cs.y >= 2.0'))} ${promises} satisfy Top by S;`))['Top on S']!;
+    expect(said.line).toBe(UNDECIDED);
+    for (const text of [said.detail, said.treeDetail]) expect(text).toMatch(/it gives a value to one of `P::S::cs`, and `c1`(?:, `c2`)? may be all of them/);
+  });
+});
+
+describe('what is promised of a part that varies', () => {
+  const vary = (one = '', other = ''): string => `part def S { variation part k : C { variant part k1 : C { ${one} } variant part k2 : C { ${other} } } }`;
+  const top = `${requirement('Top', 'S', need('x.k.y >= 2.0'))} satisfy Top by S;`;
+  const said = async (parts: string, promises: string) => (await asked(`${C} ${parts} ${a} ${more} ${top} ${promises}`))['Top on S']!;
+  it('is one failure, whatever variants there are', async () => {
+    expect((await said(vary(), 'satisfy a by S::k;')).line).toBe('refined | {a}');
+    expect((await said('part def G :> C { attribute fuel : Real; } part def E :> C { attribute volts : Real; } part def S { variation part k : C { variant part k1 : G; variant part k2 : E; } }', 'satisfy a by S::k;')).line).toBe('refined | {a}');
+  });
+  it('holds of a variant', async () => {
+    const line = (await lines(`${C} ${vary()} ${a} ${requirement('Top', 'S', need('x.k.k1.y >= 2.0'))} satisfy a by S::k; satisfy Top by S;`))['Top on S'];
+    expect(line).toBe('inconclusive | {a on k1}');
+  });
+  it('of one variant says nothing of a system with the other', async () => {
+    expect((await said(vary(), 'satisfy a by S::k::k1;')).line).toBe(OPEN);
+  });
+  it.each([
+    ['the same is promised', vary(), 'satisfy a by S::k::k1; satisfy a by S::k::k2;'],
+    ['something is promised', vary(), 'satisfy a by S::k::k1; satisfy b by S::k::k2;'],
+    ['something is promised or asserted', vary('', 'assert constraint { y >= 4.0 }'), 'satisfy a by S::k::k1;'],
+    ['the same is promised, of a definition that varies', 'variation part def K :> C { variant part k1 : C; variant part k2 : C; } part def S { part k : K; }', 'satisfy a by K::k1; satisfy a by K::k2;'],
+  ])('is left open where of each variant %s', async (_, parts, promises) => {
+    const g = await said(parts, promises);
+    expect(g.line).toBe(UNDECIDED);
+    for (const text of [g.detail, g.treeDetail]) expect(text).toContain('it gives a value to `P::S::k`, which is one of its variants `k::k1`, `k::k2`');
+  });
+  it('is no matter of what a variant asserts, once the part does not keep it', async () => {
+    expect((await said(vary('assert constraint { y >= 3.0 }', 'assert constraint { y >= 4.0 }'), 'satisfy a by S::k;')).line).toBe('refined | {a}');
+  });
+});
