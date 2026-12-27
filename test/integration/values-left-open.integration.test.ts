@@ -76,3 +76,32 @@ describe('several parts that are alike by a value a question leaves open', () =>
     expect(results.map((r) => [r.clause.qualifiedName, r.claim])).toEqual([['P::Car::k', 'proved'], ['P::Car::l', 'inconclusive']]);
   }, 60_000);
 });
+
+/**
+ * A value whose formula is not read says how the model computes it, not what it is: a question that leaves every stated value open
+ * leaves it where it is, and is undecided on what it reaches.
+ */
+describe('a value whose formula is not read', () => {
+  const FACT = 'assert constraint { m >= 1.5 }';
+  const wheels = (parts: string, sum: string): Promise<Model> => modelOf(`${LISTS} part def W { attribute m : Real; ${FACT} } part def E { ${parts} attribute t : Real = ${sum}; } requirement less { subject e : E; require constraint { e.t <= 2.5 } }`);
+  const SEVERAL = ['part w : W[2];', 'sum(w.m)'] as const;
+  const NAMED = ['part w1 : W; part w2 : W;', 'sum((w1.m, w2.m))'] as const;
+
+  it.each(['min', 'max'] as const)('has no %s that the facts of each part do not allow', async (sense) => {
+    const end = async (m: Model): Promise<unknown[]> => (await boundsReport(m, { measure: 'P::E::t', sense, freeAll: true })).bounds.map((b) => [b.outcome, b.value]);
+    expect(await end(await wheels(...NAMED))).toEqual([sense === 'min' ? ['optimum', 3] : ['unbounded', null]]);
+    expect(await end(await wheels(...SEVERAL))).toEqual([['inconclusive', null]]);
+  }, 60_000);
+
+  it('is not left out where requirements are to hold together', async () => {
+    const outcome = async (m: Model): Promise<string[]> => (await consistencyReport(m, {})).groups.map((g) => g.outcome);
+    expect(await outcome(await wheels(...NAMED))).toEqual(['inconsistent']);
+    expect(await outcome(await wheels(...SEVERAL))).toEqual(['inconclusive']);
+  }, 60_000);
+
+  // At least 2 whatever y is; the others are plain numbers, a unit or a function of numbers beside them or not.
+  it.each([['max(y, 2.0)', 'inconclusive'], ['max(3.0, 2.0)', 'unbounded'], ['5.0', 'unbounded'], ['2.0 * (1.0 + 3.0)', 'unbounded']])('is told from one that is stated: %s', async (value, says) => {
+    const m = await modelOf(`${LISTS} part def E { attribute y : Real; ${FACT.replace('m', 'y')} attribute t : Real = ${value}; }`);
+    expect((await boundsReport(m, { measure: 'P::E::t', sense: 'min', freeAll: true })).bounds.map((b) => b.outcome)).toEqual([says]);
+  }, 60_000);
+});

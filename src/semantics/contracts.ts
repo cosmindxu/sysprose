@@ -928,7 +928,10 @@ export function withInstances(
   return reading;
 }
 
-/** {@link readBody}, a refusal of a body with a call this tool does not read saying why it does not read it. */
+/**
+ * {@link readBody}, and refused where a text of the element is not read ({@link ./calculation-calls}), in the words that say why:
+ * whatever is asked of the rows then knows that this one is missing.
+ */
 function readRelationAsWritten(
   model: Model,
   el: ElementRecord,
@@ -938,8 +941,8 @@ function readRelationAsWritten(
   valueOf?: ElementRecord,
 ): RelationReading {
   const reading = readBody(model, el, raw, memo, assignTo, valueOf);
-  const call = reading.encodable === true ? undefined : unreadCall(model, el.id);
-  return call === undefined || reading.encodable === true ? reading : { ...reading, encodable: { ...reading.encodable, ...(el.attrs.bodyUnread === true ? { reason: 'unread-definition' as const } : {}), detail: call } };
+  const why = unreadCall(model, el.id);
+  return why === undefined ? reading : { ...reading, encodable: { reason: 'unread-definition', detail: why } };
 }
 
 function readBody(

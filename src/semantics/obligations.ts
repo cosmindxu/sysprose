@@ -133,7 +133,9 @@ import { unreadHere } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
+import { callsSomething } from './expression-tokens';
 import { type DerivationMemo } from './units-eval';
+import { aboutOf, type About } from './unread-reach';
 
 /** Which side of a proof a relation stands on. */
 export type ObligationRole = 'axiom' | 'premise' | 'obligation';
@@ -249,8 +251,13 @@ export interface Obligation {
    * own for each.
    */
   unread?: string[];
-  /** The features the {@link unread} values depend on, where the relation reads them (`RelationReading.unreadDeps`). */
+  /**
+   * The features the {@link unread} values depend on, where the relation reads them (`RelationReading.unreadDeps`), and those a
+   * text no engine reads whole is about ({@link tellWhatIsUnread}).
+   */
   unreadDeps?: ElementId[];
+  /** Set where such a text may be about any feature: it goes on from something that is no name. */
+  readsAnything?: true;
   /**
    * The names a refused body reads that its own element declares while its
    * owner's scope answers them with another feature (`RelationReading.shadowed`).
@@ -956,6 +963,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = { reason: 'unread-binding', detail: equated };
     o.status = statusOf(o.encodable);
   }
+  tellWhatIsUnread(model, out, opts.scopeId === undefined);
   // The meeting facts come from the whole model: a scoped worklist sees only its own axiom rows, and would carry a
   // bound the whole-model verify refuses as meeting a partner outside the scope.
   if (!unrefused) refuseMeetingBounds(out, opts.scopeId === undefined ? out : obligationsOf(model, {}, true));
@@ -964,6 +972,40 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     DEFAULT_WORKLISTS.set(out, { model, rev: model.rev });
   }
   return out;
+}
+
+/**
+ * Says of each relation that no engine can assert what it is about beside what it lists: of a text no reader takes whole it lists
+ * few of its names, or none ({@link ./unread-reach}).
+ *
+ * A refused value `f == E` leaves f free to be what E is, whatever that reads: it rules nothing out while no other relation reads f.
+ * Where one does, that is one on what E reads as well: `f <= 4.0` beside `f = max(a, 1.0)` leaves no a of 5. In a worklist that is
+ * not the `whole` one the other may be missing, and is taken to be there.
+ */
+function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: boolean): void {
+  const lineOf = (id: ElementId): ElementId[] => [id, ...(model.has(id) ? redefinedClosure(model, model.require(id)).map((g) => g.id) : [])];
+  const own = (r: Obligation): ElementId | undefined => (r.source === 'feature-value' ? (r.instance?.featureId ?? r.element.id) : undefined);
+  const short = new Map<Obligation, About | undefined>();
+  for (const r of rows) {
+    if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;
+    const about = aboutOf(model, r.instance?.baseId ?? r.element.id);
+    const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
+    if (about === undefined || about.nothing || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
+  }
+  if (short.size === 0) return;
+  const read = new Set<ElementId>();
+  for (const r of rows) for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? []), ...(short.get(r)?.features ?? [])]) if (id !== own(r)) for (const g of lineOf(id)) read.add(g);
+  for (const [r, about] of short) {
+    const f = own(r);
+    if (f !== undefined && whole && !lineOf(f).some((id) => read.has(id))) continue;
+    if (about === undefined) {
+      if (f !== undefined || r.vars.length > 0) r.readsAnything = true;
+      continue;
+    }
+    // A statement that lists nothing is about anything as it is, and stays so where one of its names is not found.
+    if (f === undefined && about.nothing && r.vars.length === 0) continue;
+    if (about.features.size > 0) r.unreadDeps = [...new Set([...(r.unreadDeps ?? []), ...about.features])];
+  }
 }
 
 /**
@@ -3442,7 +3484,12 @@ export interface RefusalReach {
    * through a second reach of its own).
    */
   extraDeps?: readonly ElementId[];
+  /** It may read any feature ({@link Obligation.readsAnything}). */
+  anything?: boolean;
 }
+
+/** May what is refused be about any feature: is that said of it, or nothing at all? */
+export const reachesAnything = (reach: RefusalReach): boolean => reach.anything === true || (reach.features.length === 0 && reach.symbols.length === 0 && (reach.extraDeps ?? []).length === 0);
 
 /** What an answer stood on: the features and the symbols its ASSERTED relations read. */
 export interface ReachedSet {
@@ -3453,7 +3500,7 @@ export interface ReachedSet {
 /** Does this refusal reach what the answer stood on? Unknown reach always does. */
 export function refusalReaches(reach: RefusalReach, reached: ReachedSet): boolean {
   const deps = reach.extraDeps ?? [];
-  if (reach.features.length === 0 && reach.symbols.length === 0 && deps.length === 0) return true;
+  if (reachesAnything(reach)) return true;
   return (
     reach.features.some((f) => reached.features.has(f)) ||
     deps.some((f) => reached.features.has(f)) ||
@@ -3479,8 +3526,9 @@ export function reachOf(vars: readonly ContractVariable[], symbols: Iterable<str
  * — and, for a FEATURE VALUE, always its own feature beside them (an
  * instance's value: the symbol that instance reads it by).
  *
- * `f == E` refused can exclude no point of a question that does not read `f`:
- * `f` is free to equal `E`, whatever `E` reads. So its reach is never unknown,
+ * `f == E` refused can exclude no point of a question that does not read `f`
+ * while no other relation does: `f` is free to equal `E`, whatever `E` reads
+ * (where one does, the row says what `E` reads: {@link tellWhatIsUnread}). So its reach is not unknown
  * even where its body reads nothing this tool can name — `attribute mode :
  * Mode = Mode::cruise;` or `xs = (1.0, 2.0)` is refused `unparseable`, and
  * read as reaching everything it took every proof of the file and every
@@ -3488,14 +3536,14 @@ export function reachOf(vars: readonly ContractVariable[], symbols: Iterable<str
  * read.
  */
 export function reachOfRow(
-  row: Pick<Obligation, 'vars' | 'source' | 'element' | 'instance' | 'unreadDeps'>,
+  row: Pick<Obligation, 'vars' | 'source' | 'element' | 'instance' | 'unreadDeps' | 'readsAnything'>,
   symbols: Iterable<string> = [],
 ): RefusalReach {
   // The inputs its unread values depend on, where it reads them
   // ({@link Obligation.unreadDeps}): the symbol it reads such a value by
   // meets nothing, and the features it is computed from are what it reaches.
   const deps = row.unreadDeps ?? [];
-  const reach = { ...reachOf(row.vars, symbols), ...(deps.length > 0 ? { extraDeps: deps } : {}) };
+  const reach = { ...reachOf(row.vars, symbols), ...(deps.length > 0 ? { extraDeps: deps } : {}), ...(row.readsAnything === true ? { anything: true } : {}) };
   if (row.source !== 'feature-value') return reach;
   // The value an INSTANCE's feature has is that instance's: it reaches what
   // reads it by the instance's symbol, never every instance of the feature —
