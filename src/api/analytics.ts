@@ -63,7 +63,9 @@ import { resolveDeclaredTypeName } from '@library/resolve';
 import { portFacets } from '@validation/rules-connection';
 import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@semantics/units';
 import { evaluateFeatureValue } from '@semantics/evaluate-model';
-import { propagatedValue, propagateValues } from '@semantics/connectors';
+import { isBindingEdge, propagatedValue, propagateValues } from '@semantics/connectors';
+import { resolveFullName } from '@semantics/bind';
+import { valuesOf } from '@semantics/link-instances';
 import { pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { withWritten } from '@semantics/written-text';
@@ -1331,6 +1333,7 @@ export interface ConnectivityReport {
    * any port the part usage declares itself. A port on a definition that is
    * never used has no occurrence and appears only in `unconnectedPorts`.
    *
+   * One joined under another name of the port or of the part is wired ({@link otherNames}).
    * An occurrence counts as wired when a connection names its port in ANY of
    * the scopes it inherits the port from — the usage, or the definition (or
    * supertype) the port is declared on — with both halves of the key normalised
@@ -1532,6 +1535,84 @@ function portOccurrences(model: Model): PortOccurrenceRecord[] {
 }
 
 /**
+ * The other names of a part and of a port, for {@link connectivityReport}: joined under one, it is joined.
+ *
+ * A port that redefines another is that port (KerML §7.3.4.5). One that subsets another is a value of it (§7.3.4.4), and all of
+ * it where the other has one value only: joined, it joins the other, and the other joins it where they are the same. So with a
+ * part, which goes by the name of what it is given or bound to as well (SysML v2 §7.13.3). A name written in a special of the
+ * definition that declares the part is no name of it in the others of that definition, and is not taken for one.
+ */
+interface OtherNames {
+  parts: (id: ElementId) => ElementId[];
+  /** Of the ports `among`. */
+  ports: (id: ElementId, among: ReadonlySet<ElementId>) => ElementId[];
+  /** The declared ports joined where those of `joined` are. */
+  joinedWith: (joined: ReadonlySet<ElementId>) => Set<ElementId>;
+}
+
+function otherNames(model: Model): OtherNames {
+  const push = (m: Map<ElementId, ElementId[]>, k: ElementId, v: ElementId): void => { m.set(k, [...(m.get(k) ?? []), v]); };
+  const [redefined, redefining, general, special, equal] = Array.from({ length: 5 }, () => new Map<ElementId, ElementId[]>());
+  const inSpecialOf = (at: ElementRecord, x: ElementRecord): boolean =>
+    at.ownerId !== null && x.ownerId !== null && at.ownerId !== x.ownerId && generalizationsOf(model, at.ownerId).some((g) => g.id === x.ownerId);
+  for (const r of model.ofKind('Redefinition', 'Subsetting', 'ReferenceSubsetting')) {
+    const s = model.get(r.source?.[0] ?? '');
+    if (s === undefined || s.attrs.implicit === true || (s.eClass !== 'PortUsage' && s.eClass !== 'PartUsage')) continue;
+    for (const id of r.target ?? []) {
+      const t = model.get(liftImplicitEndpoint(model, id));
+      if (t === undefined || t.eClass !== s.eClass || !isUserElement(model, t)) continue;
+      if (s.eClass === 'PartUsage' && (r.eClass === 'Redefinition' || inSpecialOf(s, t))) continue;
+      push(r.eClass === 'Redefinition' ? redefined : general, s.id, t.id);
+      push(r.eClass === 'Redefinition' ? redefining : special, t.id, s.id);
+    }
+  }
+  const same = (at: ElementRecord, a: ElementRecord | undefined, b: ElementRecord | undefined): void => {
+    if (a?.eClass !== 'PartUsage' || b?.eClass !== 'PartUsage' || a.id === b.id || inSpecialOf(at, a) || inSpecialOf(at, b)) return;
+    push(equal, a.id, b.id);
+    push(equal, b.id, a.id);
+  };
+  const lifted = (id: ElementId | undefined): ElementRecord | undefined => (id === undefined ? undefined : model.get(liftImplicitEndpoint(model, id)));
+  for (const e of model.all()) {
+    if (e.attrs.isLibrary === true) continue;
+    if (e.eClass === 'PartUsage' && typeof e.attrs.value === 'string' && e.ownerId !== null) same(e, e, lifted(resolveFullName(model, e.attrs.value, e.ownerId, { exclude: e.id })?.id));
+    else if (isBindingEdge(e)) same(e, lifted(e.source?.[0]), lifted(e.target?.[0]));
+  }
+  const of = (m: Map<ElementId, ElementId[]>, id: ElementId): ElementId[] => m.get(id) ?? [];
+  // One value at the most: as written, or as what it redefines or subsets has, or by default in a definition or a usage and not
+  // in a package (SysML v2 §7.6.3).
+  const singles = new Map<ElementId, boolean>();
+  const single = (id: ElementId): boolean => {
+    const known = singles.get(id);
+    if (known !== undefined) return known;
+    singles.set(id, false);
+    const el = model.require(id);
+    const above = [...of(redefined, id), ...of(general, id)];
+    const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
+    const own = typeof el.attrs.multiplicity === 'string' && el.attrs.multiplicity.trim() !== '';
+    const is = own ? valuesOf(model, el).hi <= 1 : above.length > 0 ? above.some(single) : owner !== undefined && !NAMESPACE_KINDS.has(owner.eClass);
+    singles.set(id, is);
+    return is;
+  };
+  const walk = (start: Iterable<ElementId>, step: (id: ElementId) => ElementId[]): Set<ElementId> => {
+    const seen = new Set(start);
+    for (const id of seen) for (const next of step(id)) seen.add(next);
+    return seen;
+  };
+  // A general of several values is joined with each of them, and leads to no other one.
+  const names = (id: ElementId, among?: ReadonlySet<ElementId>): ElementId[] => {
+    const many = new Set<ElementId>();
+    const all = walk([id], (x) => [...of(redefined, x), ...of(redefining, x), ...of(special, x), ...of(equal, x),
+      ...of(general, x).filter((g) => single(g) || (many.add(g), false))].filter((y) => among === undefined || among.has(y)));
+    return [...new Set([...all, ...many])];
+  };
+  return {
+    parts: (id) => names(id),
+    ports: names,
+    joinedWith: (joined) => walk(joined, (x) => [...of(redefined, x), ...of(general, x), ...(single(x) ? of(special, x).filter((s) => model.get(s)?.ownerId === model.get(x)?.ownerId) : [])]),
+  };
+}
+
+/**
  * Inventory of ports (PortUsage) and connection-like edges, flagging ports not
  * referenced by any connection endpoint as unconnected.
  *
@@ -1636,17 +1717,47 @@ export function connectivityReport(model: Model): ConnectivityReport {
     };
   });
 
-  const unconnectedPorts = ports
-    .filter((p) => !connectedPortIds.has(p.id))
-    .map((p) => ref(model, p));
   const occurrences = portOccurrences(model);
   // An occurrence is wired by a connection written in ANY scope it inherits the
   // port from — the usage itself, or the definition (or supertype) the port is
   // declared on — because a connection in the definition wires every usage of
   // it. This is the same closure `portOccurrences` used to decide the
   // occurrence exists at all: one walk, one reading of what an occurrence is.
-  const isWired = (o: PortOccurrenceRecord): boolean =>
-    o.scopes.some((scope) => wiredOccurrences.has(`${scope}${OCC}${o.port.id}`));
+  // And by one written with another name of the part or of the port ({@link otherNames}).
+  const names = otherNames(model);
+  const portsOf = new Map<ElementId, { scopes: ElementId[]; ports: Set<ElementId> }>();
+  for (const o of occurrences) {
+    const of = portsOf.get(o.part.id);
+    if (of) of.ports.add(o.port.id);
+    else portsOf.set(o.part.id, { scopes: o.scopes, ports: new Set([o.port.id]) });
+  }
+  const partNames = new Map<ElementId, { scopes: ElementId[]; ports: Set<ElementId> }>();
+  const namedAs = (part: ElementId): { scopes: ElementId[]; ports: Set<ElementId> } => {
+    let of = partNames.get(part);
+    if (of === undefined) {
+      const all = names.parts(part);
+      of = {
+        scopes: [...new Set(all.flatMap((p) => portsOf.get(p)?.scopes ?? [p]))],
+        ports: new Set(all.flatMap((p) => [...(portsOf.get(p)?.ports ?? [])])),
+      };
+      partNames.set(part, of);
+    }
+    return of;
+  };
+  const wiredMemo = new Map<PortOccurrenceRecord, boolean>();
+  const isWired = (o: PortOccurrenceRecord): boolean => {
+    let wired = wiredMemo.get(o);
+    if (wired === undefined) {
+      const { scopes, ports: among } = namedAs(o.part.id);
+      wired = names.ports(o.port.id, among).some((port) => scopes.some((scope) => wiredOccurrences.has(`${scope}${OCC}${port}`)));
+      wiredMemo.set(o, wired);
+    }
+    return wired;
+  };
+  const joinedPortIds = names.joinedWith(new Set([...connectedPortIds, ...occurrences.filter(isWired).map((o) => o.port.id)]));
+  const unconnectedPorts = ports
+    .filter((p) => !joinedPortIds.has(p.id))
+    .map((p) => ref(model, p));
   const unconnectedPortUsages = occurrences
     .filter((o) => !isWired(o))
     .map((o) => ({ part: ref(model, o.part), port: ref(model, o.port) }));
@@ -1719,7 +1830,7 @@ export function connectivityReport(model: Model): ConnectivityReport {
   return {
     portCount: ports.length,
     connectionCount: connections.length,
-    connectedPortCount: ports.filter((p) => connectedPortIds.has(p.id)).length,
+    connectedPortCount: ports.filter((p) => joinedPortIds.has(p.id)).length,
     unconnectedPorts,
     unconnectedPortUsages,
     unreconciledPorts,

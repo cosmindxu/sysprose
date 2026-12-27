@@ -25,7 +25,6 @@ const rows = (area: Area, kind: string, seeds: readonly number[], reason: string
 const NOT_READ = '`refine` and `fault-tree` read only the clauses written in the promise itself: one of its definition, or of what it specialises, is left out, and the promise then counts for nothing. It inherits them (KerML 7.3.2.3, SysML 7.21.2).';
 const PARTS = '`refine` and `fault-tree` leave out the requirements in a requirement, with no word of it. A subrequirement is a required constraint of the one it is in (SysML 7.21.2).';
 const NAMED = 'A promise made of a part by another name of it (`ref part r = c`, `bind r = c`, `ref part r :> c`) is read as made of a part of its own. It is the same part (SysML 7.13.3, KerML 7.3.4.4).';
-const OTHER_NAME = '`connectivity` calls a port of a part dangling where the connection names it by a redefinition or a subset of it, or by another name of the part. It is the same port (KerML 7.3.4.4, 7.3.4.5, SysML 7.13.3).';
 
 export const KNOWN_FAULTS: readonly KnownFault[] = [
   ...rows('fault trees', 'BROKEN WITH NOTHING FAILED', [47], NOT_READ),
@@ -35,7 +34,6 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
   ...rows('fault trees', 'OTHER CUT SETS', [21], NAMED),
   ...rows('fault trees', 'BROKEN WITH NOTHING FAILED', [55], `${NOT_READ} ${NAMED}`),
   ...rows('fault trees', 'OTHER CUT SETS', [55], `${NOT_READ} ${NAMED}`),
-  ...rows('nested ports', 'JOINED, AND SAID NOT TO BE', [7, 9, 10, 31, 40, 47], OTHER_NAME),
 ];
 
 export const knownIn = (area: Area): readonly KnownFault[] => KNOWN_FAULTS.filter((k) => k.area === area);
