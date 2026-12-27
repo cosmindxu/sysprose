@@ -3613,6 +3613,8 @@ export interface ExactnessCensus {
 /** What `reach` publishes. */
 export interface ReachReport {
   machines: readonly MachineReach[];
+  /** The machines that have all their steps from others: named, not walked ({@link machinesNotWalked}). */
+  notWalked: readonly { machine: StateRef; why: string }[];
   /** The reading every figure holds under (plan §3.8). */
   profile: readonly ProfileField[];
   totals: {
@@ -3734,6 +3736,34 @@ export function stateMachinesIn(model: Model, scopeId?: ElementId): ElementRecor
   const asked = held.length === 0 ? model.get(scopeId) : undefined;
   if (asked !== undefined && isLoneMachineUsage(model, asked) && machineRegion(model, scopeId).bases.length > 0 && machineRegion(model, scopeId).transitions.length > 0) return [asked];
   return held;
+}
+
+/** A machine that has all its steps from others, and why no walk is of it. */
+export interface NotWalked { readonly machine: ElementRecord; readonly why: string }
+
+/**
+ * The machines {@link stateMachinesIn} leaves out because no step is written in them: `state def MD :> MD0;`, and one whose states alone
+ * have some, from what they are of (`state p : D;`). They are named, since a report that is silent of them reads as if the text had none.
+ * A usage that only is of a machine (`exhibit state st : D;`) is reported through that.
+ */
+export function machinesNotWalked(model: Model, scopeId?: ElementId): NotWalked[] {
+  const isState = (e: ElementRecord): boolean => e.eClass === 'StateUsage' || e.eClass === 'ExhibitStateUsage';
+  const name = (e: ElementRecord): string => `\`${model.qualifiedName(e.id) || e.id}\``;
+  const stepsFrom = (e: ElementRecord): ElementRecord | undefined =>
+    generalizationsOf(model, e.id).find((g) => (g.eClass === 'StateDefinition' || isState(g)) && g.attrs.isLibrary !== true && (ownsMachine(model, g) || holdsSteps(model, g)));
+  const inside = (e: ElementRecord): ElementRecord[] => model.children(e.id).filter((c) => isState(c) && c.attrs.stateSubaction === undefined).flatMap((c) => [c, ...inside(c)]);
+  const out: NotWalked[] = [];
+  for (const el of scopeId === undefined ? model.all() : [model.get(scopeId), ...model.descendants(scopeId)]) {
+    if (el === undefined || el.attrs.isLibrary === true || el.attrs.isVariation === true || !(el.eClass === 'StateDefinition' || isState(el)) || ownsMachine(model, el)) continue;
+    if (isState(el) && (el.attrs.stateSubaction !== undefined || !isMachineRoot(model, el))) continue;
+    const up = model.get(el.ownerId ?? '');
+    if (isState(el) && up !== undefined && (isState(up) || up.eClass === 'StateDefinition')) continue;
+    const from = stepsFrom(el);
+    const held = inside(el).map((s) => [s, stepsFrom(s)] as const).find(([, g]) => g !== undefined);
+    if (held !== undefined) out.push({ machine: el, why: `no transition is written in it, and its state ${name(held[0])} has those of ${name(held[1]!)}; a walk reads the states and transitions written in the machine` });
+    else if (from !== undefined && el.eClass === 'StateDefinition') out.push({ machine: el, why: `all its transitions are those of ${name(from)}${stateMachinesIn(model, el.id).some((m) => m.id === el.id) ? '; asked for by its name, it is walked with them' : ''}` });
+  }
+  return out;
 }
 
 /**
@@ -4461,8 +4491,20 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
         findings[k] = { ...findings[k]!, message: `in \`${m.instance.qualifiedName}\`: ${findings[k]!.message}` };
   }
 
+  const notWalked = machinesNotWalked(model, scopeId).filter((x) => !roots.some((m) => m.id === x.machine.id));
+  for (const { machine, why } of notWalked)
+    findings.push({
+      severity: 'info',
+      message: `\`${model.qualifiedName(machine.id) || machine.id}\` is a state machine and is not walked here: ${why}.`,
+      elementId: machine.id,
+      elementName: model.qualifiedName(machine.id),
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
+    });
+
   return {
     machines,
+    notWalked: notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
     profile: SEMANTIC_PROFILE,
     totals: {
       machines: machines.length,
