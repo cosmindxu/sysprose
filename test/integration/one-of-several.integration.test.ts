@@ -126,6 +126,14 @@ describe('what is said of several beside promises of them', () => {
     expect(await answer(number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${low} satisfy b by S::c1; satisfy a by S::c2;`)).toBe(OPEN);
     expect(await answer(ONE, 'x.cs.y >= 2.0', `${low} satisfy b by S::c1;`)).toBe(OPEN);
   });
+  it('is the one a condition reads beside the variation', async () => {
+    const of = (more: string): string => `${C} part def S { variation part k : C { variant part k1 : C; variant part k2 : C; } } ${a} ${more} satisfy a by S::k; satisfy Top by S;`;
+    // The k of a system that has k1 is k1, so nothing breaks this one.
+    expect((await asked(of(requirement('Top', 'S', need('x.k.y <= x.k.k1.y')))))['Top on S']!.line).not.toContain('not-refined');
+    // Where k2 breaks its promise, k is k2 and there is no k1 to speak of.
+    const { line } = (await asked(of(`${requirement('c', 'C', need('x.y >= 3.0'))} satisfy c by S::k::k1; ${requirement('Top', 'S', need('x.k.y + x.k.k1.y >= 4.0'))}`)))['Top on S']!;
+    expect(line).not.toContain('k2');
+  });
   it('is left open where one condition reads two variants', async () => {
     const said = (await asked(`${C} part def S { variation part k : C { variant part k1 : C; variant part k2 : C; } part d : C; } ${a} ${requirement('Top', 'S', need('x.k.k1.y + x.k.k2.y >= 2.0'))} satisfy a by S::d; satisfy Top by S;`))['Top on S']!;
     expect(said.line).toBe(UNDECIDED);

@@ -151,7 +151,7 @@ import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizat
 import { featureNamed, STEP_KINDS } from './path-values';
 import { isRequirementElement } from './requirement-clauses';
 import { isWholeRow, wholeContract } from './whole-contract';
-import { asOne, doubted, featureAt, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variationsIn, type Missing, type Several } from './whole-system';
+import { asOne, doubted, featureAt, isOf, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variantsRead, variationsIn, type Missing, type Several } from './whole-system';
 import { FactIndex, type Fact, type ReadName } from './system-facts';
 import {
   declaredDefinitions,
@@ -1227,7 +1227,15 @@ async function standing(model: Model, run: RunWith, { root, at, told }: Scope, r
     const two = twoVariants(several, r.row.vars.map((v) => v.qualifiedName));
     if (two !== undefined) return no(`\`${r.row.expression}\` reads two variants of \`${two.place}\`, and no system has both`);
   }
-  const doubts = doubted(model, root, at, several, names, told(question.failed)).filter((x) => !x.alike.some((set) => already.some((a) => set.every((p) => a.includes(p)))));
+  // Where a condition reads a variant, the variation is that one.
+  const chosen = variantsRead(several, readNames(goal).map((n) => n.name));
+  const isOther = (set: readonly string[]): boolean => chosen.some(({ place, one }) => set.includes(place) && !set.includes(one) && several.some((s) => s.variants && s.place === place && s.ones.some((o) => set.includes(o))));
+  const other = chosen.find(() => already.some(isOther));
+  if (other !== undefined) return no(`\`${other.place}\` is another of its variants there than \`${other.one}\`, which is read of it`);
+  const doubts = [
+    ...doubted(model, root, at, several, names, told(question.failed)).filter((x) => !chosen.some((c) => x.alike[0]!.includes(c.place) && x.alike[0]!.includes(c.one))),
+    ...chosen.filter((c) => several.some((s) => s.place === c.place && [...names].some((n) => isOf(n, s)))).map((c) => ({ why: `it gives a value to \`${c.place}\` that its variant \`${c.one}\`, which is read of it, has not`, alike: [[c.place, c.one]] })),
+  ].filter((x) => !x.alike.some((set) => already.some((a) => set.every((p) => a.includes(p)))));
   if (doubts.length === 0) return asked;
   // All of them at once, and where that cannot be, one after another of the ones a value may be of.
   const ways = [doubts.map((x) => x.alike[0]!), ...(doubts.length > 1 ? [] : doubts[0]!.alike.slice(1).map((set) => [set]))];

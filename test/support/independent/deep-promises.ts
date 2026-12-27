@@ -53,6 +53,8 @@ export interface Truth {
   lacking: boolean;
   /** Each the names `contract on place`, sorted. */
   cutSets: string[][];
+  /** The same failures, with every value that has a name of its own under it, whether the question speaks of that part or not. */
+  named: string[][];
 }
 export interface DeepModel {
   text: string;
@@ -318,11 +320,11 @@ export function drawDeep(seed: number): DeepModel {
     const isRead = (path: string): boolean =>
       [...contract.need.at, ...(contract.assume?.at ?? [])].some((x) => join(at, x) === path) || near.some((h) => h.path === path || (h.contract.of !== 'C' && h.contract.need.at.some((x) => join(h.path, x) === path))) || wired.some((e) => e.of.includes(path));
     /** The parts with a name of their own that a value at `path` is, of those the text speaks of. */
-    const namesOf = (w: World, path: string, which: number): string[] => {
-      const names = parts.filter((p) => p.is !== undefined && (('oneOf' in p.is && p.is.oneOf === path && ((all && !p.is.states) || w.one[p.path] === which)) || ('variantOf' in p.is && p.is.variantOf === path && w.one[path] === Number(p.path.at(-1)) - 1)) && isRead(p.path)).map((p) => p.path);
+    const namesOf = (w: World, path: string, which: number, every: boolean): string[] => {
+      const names = parts.filter((p) => p.is !== undefined && (('oneOf' in p.is && p.is.oneOf === path && ((all && !p.is.states) || w.one[p.path] === which)) || ('variantOf' in p.is && p.is.variantOf === path && w.one[path] === Number(p.path.at(-1)) - 1)) && (every || isRead(p.path))).map((p) => p.path);
       return names.length > 0 ? names : [path];
     };
-    const sets = new Map<string, string[]>();
+    const [sets, named] = [new Map<string, string[]>(), new Map<string, string[]>()];
     let [lacking, met] = [false, true];
     systems(parts.filter((p) => within(p.path, at)), (w) => {
       if (!there(w) || !wired.every((e) => fits(w, e)) || !assumed(w)) return;
@@ -330,11 +332,13 @@ export function drawDeep(seed: number): DeepModel {
       if (kept === undefined) lacking = true;
       if (met && near.some((h) => h.contract.assume !== undefined && holds(w, h.contract.assume, h.path) === false && near.every((o) => o === h || breaks(w, o).length === 0))) met = false;
       if (kept !== false) return;
-      const broken = [...new Set(near.flatMap((h) => breaks(w, h).flatMap((which) => namesOf(w, h.path, which).map((x) => `${h.contract.name} on ${x}`))))].sort();
-      sets.set(broken.join('|'), broken);
+      for (const [into, every] of [[sets, false], [named, true]] as const) {
+        const broken = [...new Set(near.flatMap((h) => breaks(w, h).flatMap((which) => namesOf(w, h.path, which, every).map((x) => `${h.contract.name} on ${x}`))))].sort();
+        into.set(broken.join('|'), broken);
+      }
     });
     const cutSets = minimal([...sets.values()]);
-    return { can, holds: !cutSets.some((s) => s.length === 0), met, lacking, cutSets };
+    return { can, holds: !cutSets.some((s) => s.length === 0), met, lacking, cutSets, named: minimal([...named.values()]) };
   }
   return { text, ways, ask, loose: maybe !== undefined || v };
 }
