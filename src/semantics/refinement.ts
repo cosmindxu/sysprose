@@ -149,6 +149,7 @@ import { type DerivationMemo } from './units-eval';
 import { goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
+import { isWholeRow, wholeContract } from './whole-contract';
 import { FactIndex, type Fact, type ReadName } from './system-facts';
 import {
   declaredDefinitions,
@@ -532,6 +533,9 @@ function rowOf(o: Obligation): RelationRow {
   return row;
 }
 
+/** Is the row read for one instance, and not in a requirement, whose subject is any part of its type? */
+const ofInstance = (o: Obligation | undefined): boolean => o?.instance !== undefined && !isWholeRow(o);
+
 const CLASSIFIABLE = new WeakMap<RelationRow, ClassifiableRow>();
 
 /**
@@ -636,6 +640,9 @@ function termsOf(row: EncodedRow): string[] {
   if (!row.encoded) return [];
   return [row.encoded.term, ...row.encoded.sideConditions.map((s) => s.term)];
 }
+
+/** Why a clause was refused; of one no other command lists, in words too. */
+const reasonOf = (r: RefusedClause): string => (r.reason === 'unread-definition' ? `${r.reason}, ${r.detail}` : r.reason);
 
 /** A refused row, in the shape the report lists it under. */
 function refusalOf(row: EncodedRow, contract: string | null): RefusedClause {
@@ -890,7 +897,7 @@ function apartByPart(
     if (el === undefined || vars.length === 0) return out;
     const read = definitions.readersOf(el, vars.map((v) => v.path));
     // A row read for an instance is read in it: S's c, where the walk begins at the subject `s` of the contract S is held to.
-    const there = from?.instance === undefined ? undefined : definitions.instancesRead(el, vars.map((v) => v.path), from.instance.path);
+    const there = !ofInstance(from) ? undefined : definitions.instancesRead(el, vars.map((v) => v.path), from!.instance!.path);
     for (const v of vars) {
       const frame = read.get(v.path);
       const [head, ...below] = v.path.split('.').slice(0, -1);
@@ -903,7 +910,7 @@ function apartByPart(
       }
       if (!subject && !isUsage(model.get(frame.reader)?.eClass ?? '')) continue;
       // What a contract reads below its subject (`p.cell.charge`) is below the part it is read at, not below any of its type.
-      out.set(v, place === undefined || from?.instance !== undefined ? move(there?.get(v.path) ?? frame.instance) : [place, ...below].join('::'));
+      out.set(v, place === undefined || ofInstance(from) ? move(there?.get(v.path) ?? frame.instance) : [place, ...below].join('::'));
     }
     return out;
   };
@@ -1354,7 +1361,7 @@ function readAt(model: Model, r: EncodedRow, at: { place: string; move: (name: s
     const frame = frames.get(v.path);
     if (f === undefined || frame === undefined || (v.instance === undefined && definitions.pinnedIn(frame.reader, f))) return v;
     const [head, ...below] = v.path.split('.');
-    const ofSubject = from?.instance === undefined && below.length > 0 && head !== undefined && v.qualifiedName === `${frame.instance}::${below.at(-1)!}`;
+    const ofSubject = !ofInstance(from) && below.length > 0 && head !== undefined && v.qualifiedName === `${frame.instance}::${below.at(-1)!}`;
     return named(model, v, ofSubject ? [at.place, ...below].join('::') : at.move(v.qualifiedName));
   });
   if (vars.every((v, i) => v === r.row.vars[i])) return r;
@@ -1753,13 +1760,10 @@ function enclosingChain(
   return out;
 }
 
-/** Does the promise `p` make the contract `c`: that of its requirement, or of one this specialises? */
-function makes(model: Model, p: WrittenPromise, c: Contract): boolean {
+/** Does the promise `p` make the contract `c`: that of its requirement, which is read with all that it inherits? */
+function makes(p: WrittenPromise, c: Contract): boolean {
   if (!c.satisfiedBy.some((ref) => ref.id === p.source.id)) return false;
-  return (p.satisfy.target ?? []).some((id) => {
-    const [made, asked] = [model.get(id), model.get(c.id)];
-    return made !== undefined && asked !== undefined && (isOfKind(model, made, c.id) || isOfKind(model, asked, id));
-  });
+  return (p.satisfy.target ?? []).includes(c.id);
 }
 
 /**
@@ -1781,7 +1785,7 @@ function decompositionsOf(model: Model, prepared: Pick<Prepared, 'contracts'>, e
     const systemIds = new Set(all.get(system.id)!.map((p) => p.id));
     const systems = new Map<string, { promise: WrittenPromise; names: readonly string[] }>();
     for (const promise of promises.written) {
-      if (!systemIds.has(promise.source.id) || !makes(model, promise, system)) continue;
+      if (!systemIds.has(promise.source.id) || !makes(promise, system)) continue;
       const names = pathNames(model, promise);
       const at = placeName(model, promise.holder, names);
       if (!systems.has(at)) systems.set(at, { promise, names });
@@ -1793,12 +1797,12 @@ function decompositionsOf(model: Model, prepared: Pick<Prepared, 'contracts'>, e
       const open = [...new Set([...around.filter((s) => placedOnes.has(s.id)), ...promises.of(promise.source).open])].filter((s) => s.target![0] !== system.id); // another promise of what is asked changes no answer to it
       const within = (place: readonly string[], around: readonly string[]): boolean => place.length > around.length && around.every((n, i) => n === place[i]);
       const below = held.filter((h) => within(h.place, names));
-      const isSystem = new Set(held.filter((h) => makes(model, h.promise, system)).map((h) => placeName(model, promise.holder, h.place)));
+      const isSystem = new Set(held.filter((h) => makes(h.promise, system)).map((h) => placeName(model, promise.holder, h.place)));
       // The NEAREST contract-bearing part around it decides which system a component belongs to; anything else flattens the tree.
       const components = (of: readonly HeldPromise[]): Component[] =>
         of.filter((h) => within(h.place, names) && !below.some((o) => within(o.place, names) && within(h.place, o.place))).flatMap((h) => {
           const place = placeName(model, promise.holder, h.place);
-          return isSystem.has(place) ? [] : contracts.filter((c) => c.id !== system.id && all.get(c.id)!.some((p) => p.id === h.promise.source.id) && makes(model, h.promise, c)).map((contract) => ({ contract, part: h.promise.source, promise: h.promise, at: place }));
+          return isSystem.has(place) ? [] : contracts.filter((c) => c.id !== system.id && all.get(c.id)!.some((p) => p.id === h.promise.source.id) && makes(h.promise, c)).map((contract) => ({ contract, part: h.promise.source, promise: h.promise, at: place }));
         }).sort((a, b) => order.get(a.contract)! - order.get(b.contract)!);
       return { part: promise.source, promise, at, components: components(held), loose: components(loose), open };
     });
@@ -2065,7 +2069,7 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
           : `a gate refused ${parent.refused.length} clause(s) of \`${derivation.parent.qualifiedName}\`, ` +
             `and neither half of a derivation obligation survives a missing conjunct — the goal would be ` +
             `weaker and the premise set would be too, so nothing is claimed ` +
-            `(${parent.refused.map((r) => `${r.qualifiedName}: ${r.reason}`).join('; ')})`) +
+            `(${parent.refused.map((r) => `${r.qualifiedName}: ${reasonOf(r)}`).join('; ')})`) +
         `. ${census}`,
     };
   }
@@ -2481,13 +2485,25 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
       else rows.set(key, [encoded]);
     }
   }
+  // What a requirement inherits or holds is promised with it, and owed with it ({@link wholeContract}).
+  const memo: DerivationMemo = new Map();
+  const contracts = contractsOf(model).map((c) => {
+    const whole = wholeContract(model, c, memo);
+    if (whole === undefined) return c;
+    const more = whole.rows.map((o) => encodeRow(rowOf(o)));
+    for (const key of [c.id, ...[...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`))]) {
+      const list = rows.get(key) ?? [];
+      rows.set(key, [...list.filter((r) => !more.some((m) => m.row.baseId === r.row.baseId)), ...more]);
+    }
+    return whole.contract;
+  });
   const instances = new Map<ElementId, string>();
   for (const s of model.ofKind('Satisfy')) {
     const instance = definitions.satisfaction(s.id) === undefined ? undefined : definitions.subjectInstance(s.id)?.instance;
     if (instance !== undefined) instances.set(s.id, instance);
   }
   return {
-    contracts: contractsOf(model),
+    contracts,
     instances,
     rows,
     gamma: buildGamma(model, worklist, connectionsAsEqualities),
@@ -2931,7 +2947,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
             `a refinement question needs something to refine TO`
           : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
             `conjunct of \`nf(C)\` would weaken the very goal being proved — so nothing is claimed ` +
-            `about this decomposition (${system.refused.map((r) => `${r.qualifiedName}: ${r.reason}`).join('; ')})`) +
+            `about this decomposition (${system.refused.map((r) => `${r.qualifiedName}: ${reasonOf(r)}`).join('; ')})`) +
         `. ${census}`,
     };
   }
@@ -2998,7 +3014,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         `${components.filter((c) => c.hasRefusedAssumption).length} of ${components.length} had an ` +
         `\`assume\` clause a gate refused, which is not a premise, ` +
         `${components.filter((c) => c.hasRefusal && !c.hasRefusedAssumption).length} a \`require\` clause refused ` +
-        `(${[...new Set(components.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'none'}), and the rest state no guarantee ` +
+        `(${[...new Set(components.flatMap((c) => c.refused.map(reasonOf)))].join(', ') || 'none'}), and the rest state no guarantee ` +
         `this lane encodes. The antecedent of obligation (3) is therefore empty, and entailing a ` +
         `system contract from nothing is a claim about that contract alone and not about its ` +
         `decomposition. ${census}`,
@@ -3886,7 +3902,7 @@ function guarded(o: RefinementObligation, g: ObligationGuard): RefinementObligat
       detail:
         `a counterexample was found under a PARTIAL premise set: ${g.withheld.length} sub-contract(s) ` +
         `(${g.withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a gate refused ` +
-        `(${[...new Set(g.withheld.flatMap((c) => c.refused.map((r) => r.reason)))].join(', ') || 'not read'}), and the very clause that was dropped may exclude this point. A proof under a ` +
+        `(${[...new Set(g.withheld.flatMap((c) => c.refused.map(reasonOf)))].join(', ') || 'not read'}), and the very clause that was dropped may exclude this point. A proof under a ` +
         `partial premise set would still be sound; a refutation is not. ${g.census}`,
     };
   }
@@ -4143,7 +4159,7 @@ function injectionTarget(
               : `a gate refused ${system.refused.length} clause(s) of the system contract, and dropping a ` +
                 'conjunct of `nf(C)` would weaken the very obligation a cut set is defined as breaking — ' +
                 'so no fault was injected here ' +
-                `(${system.refused.map((r) => `${r.qualifiedName}: ${r.reason}`).join('; ')})`,
+                `(${system.refused.map((r) => `${r.qualifiedName}: ${reasonOf(r)}`).join('; ')})`,
         }
       : withheld.length > 0
         ? {
@@ -4815,7 +4831,7 @@ function promisedParts(model: Model, prepared: Prepared, withLetter: boolean): {
       const byLetter = k >= here.held.length;
       const at = placeName(model, root, h.place);
       for (const [order, contract] of prepared.contracts.entries()) {
-        if (!satisfiers.get(contract.id)!.has(h.promise.source.id) || !makes(model, h.promise, contract)) continue;
+        if (!satisfiers.get(contract.id)!.has(h.promise.source.id) || !makes(h.promise, contract)) continue;
         if (byLetter) loose.push({ contract, part: h.promise.source, promise: h.promise, at });
         if (byLetter && !withLetter) continue;
         const c = settledContract(model, prepared, placed(model, prepared, contract, h.promise, at, rebase));
@@ -5049,9 +5065,9 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
             ...base,
             outcome: 'open',
             providers,
-            reason: joined.length === 0 ? 'unconnected' : 'unpromised',
+            reason: gammaRows.length === 0 ? 'unconnected' : 'unpromised',
             detail:
-              joined.length === 0
+              gammaRows.length === 0
                 ? 'no equality (a `bind` or an item flow) reaches what this assumption reads: it is an environment assumption, listed and never a failure'
                 : 'an equality reaches what this assumption reads, but no contract on the other side guarantees anything over it: it is an environment assumption, listed and never a failure',
             checks: 0,

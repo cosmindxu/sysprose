@@ -16,7 +16,7 @@ import { defaultGivesWay, sharedDefinitions } from './defining-equation';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { rowElement, unreadRowRefusal, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
-import { isType, stepIn } from './promises';
+import { isType, partsAlong, stepIn } from './promises';
 
 /** A value read, by the name its instance has. */
 export interface ReadName {
@@ -109,8 +109,10 @@ export class FactIndex {
       const written: ElementRecord | undefined = end ?? (scope === undefined ? undefined : this.named(scope, step));
       const here: ElementRecord | undefined = written === undefined || !found ? undefined : stepIn(this.model, chain[chain.length - 1]!, written);
       found &&= here !== undefined;
-      name = `${name}::${(here === undefined ? undefined : effectiveNameOf(this.model, here)) ?? step}`;
-      if (here !== undefined) chain.push(here);
+      // By another name of the part, the part: `r.y` is `c1.y` where r is c1.
+      const way = here === undefined ? [] : (partsAlong(this.model, chain[chain.length - 1]!, [here]) ?? [here]);
+      name = [name, ...(way.length === 0 ? [step] : way.map((e) => effectiveNameOf(this.model, e) ?? step))].join('::');
+      chain.push(...way);
       scope = written;
     }
     return { name, chain, found };
@@ -219,7 +221,7 @@ export class FactIndex {
       const isPart = (el: ElementRecord): boolean => isType(el) || STEP_KINDS.has(el.eClass);
       for (let k = 1; k <= to.chain.length; k += 1) {
         const holder = to.chain[k - 1]!;
-        const at = segments.slice(0, segments.length - (r.steps.length + 1 - k)).join('::');
+        const at = segments.slice(0, r.at.split('::').length + k - 1).join('::');
         if (!isPart(holder) || places.has(at)) continue;
         places.add(at);
         take(this.assertFacts({ name: at, chain: to.chain.slice(0, k) }));

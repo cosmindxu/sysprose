@@ -16,6 +16,8 @@
  *
  * `S::c` of an S that has redefined c away (`part c2 :>> c;`) names no part, and least of all every S0's: it cannot be placed.
  *
+ * A part has one place, whatever name it is spoken of by: `r` of `ref part r = c1;` is c1 ({@link otherNameOf}).
+ *
  * What cannot be placed at all is {@link Holding.open} for each system it may be of: nothing is claimed there.
  */
 import type { ElementId, ElementRecord } from '@core/index';
@@ -25,6 +27,7 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { firstNameAmbiguous } from './defining-equation';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure } from './inheritance';
+import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS } from './path-values';
 
 /** A part, as the type or usage of a package that holds it and the path to it: empty where it is that one itself. */
@@ -162,19 +165,27 @@ export function stepIn(model: Model, scope: ElementRecord, step: ElementRecord):
   return line.find((f) => !line.some((o) => o.id !== f.id && redefinedClosure(model, o).some((g) => g.id === f.id)));
 }
 
-/** The names that lead from `scope` along `path`; `undefined` where it has no such part. */
-function namesAlong(model: Model, scope: ElementRecord, path: readonly ElementRecord[]): string[] | undefined {
-  const names: string[] = [];
+/**
+ * The parts that lead from `scope` along `path`, each the one its scope has, and the part itself where the path goes by another name of
+ * it ({@link otherNameOf}); `undefined` where it has no such part, or which it is is not told.
+ */
+export function partsAlong(model: Model, scope: ElementRecord, path: readonly ElementRecord[], around: ReadonlySet<ElementId> = new Set()): ElementRecord[] | undefined {
+  const out: ElementRecord[] = [];
   let at = scope;
   for (const step of path) {
     const next = stepIn(model, at, step);
-    const name = next === undefined ? undefined : effectiveNameOf(model, next);
-    if (next === undefined || name === undefined) return undefined;
-    names.push(name);
-    at = next;
+    if (next === undefined || effectiveNameOf(model, next) === undefined) return undefined;
+    const other = otherNameOf(model, at, next);
+    const way = other === undefined ? [next] : other === 'unread' || around.has(next.id) ? undefined : partsAlong(model, at, other, new Set([...around, next.id]));
+    if (way === undefined) return undefined;
+    out.push(...way);
+    at = way.at(-1)!;
   }
-  return names;
+  return out;
 }
+
+/** The names that lead from `scope` along `path`; `undefined` where {@link partsAlong} is. */
+const namesAlong = (model: Model, scope: ElementRecord, path: readonly ElementRecord[]): string[] | undefined => partsAlong(model, scope, path)?.map((f) => effectiveNameOf(model, f)!);
 
 const cache = new WeakMap<Model, { rev: number; promises: Promises }>();
 
@@ -245,8 +256,9 @@ function read(model: Model): Promises {
         if (!into.has(key)) into.set(key, { promise, place: [...place, ...names] });
       }
       for (const f of partsOf(el)) {
-        const name = effectiveNameOf(model, f);
-        if (leads.has(f) && name !== undefined && !around.has(f.id)) walk(f, [...place, name], new Set([...around, f.id]));
+        // What is promised of a type is promised of the part, by whatever name it goes here.
+        const names = leads.has(f) && !around.has(f.id) ? (namesAlong(model, el, [f]) ?? [effectiveNameOf(model, f)]) : [undefined];
+        if (names.every((n) => n !== undefined)) walk(f, [...place, ...names], new Set([...around, f.id]));
       }
     };
     walk(root, [], new Set([root.id]));
