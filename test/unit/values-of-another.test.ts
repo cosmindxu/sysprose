@@ -115,10 +115,25 @@ describe('a state definition whose every use begins later', () => {
     expect((await rows(first))['P::h::Q']!.reached).toEqual(['c', 'd']);
   });
 
-  it('does not lose what a second time in the state opens', async () => {
-    const again = `item def E; item def F; part h { attribute g : Integer := 0; state def Q { entry; then c; state c; state d; state e; transition t first c accept E if g == 1 then d; transition u first c accept F do assign g := 1 then e; }
-      exhibit state st { entry; then a; state a; state b : Q; transition v first a accept E then b; transition w first b accept E then a; } }`;
-    const r = (await rows(again))['P::h::Q']!;
-    expect(r.unreachable).toEqual([]);
+  it('does not lose what a second time in the state opens, whichever machine has the way back', async () => {
+    const Q2 = 'state def Q { entry; then c; state c; state d; state e; transition t first c accept E if g == 1 then d; transition u first c accept F do assign g := 1 then e; }';
+    const steps = 'entry; then a; state a; state b : Q; transition v first a accept E then b;';
+    const back = (from = 'b'): string => `transition w first ${from} accept E then a;`;
+    const inOne = async (uses: string): Promise<{ unreachable: string[]; findings: string[] }> => (await rows(`item def E; item def F; part def H { attribute g : Integer := 0; ${Q2} ${uses} }`))['P::H::Q']!;
+    for (const uses of [
+      `exhibit state st { ${steps} ${back()} }`,
+      `state def D { ${steps} } state def MD :> D { ${back()} } exhibit state st : MD;`,
+      `state def D { ${steps} } state def MD :> D { state bb :>> b; ${back('bb')} } exhibit state st : MD;`,
+      `state def D { ${steps} } exhibit state st : D { ${back()} }`,
+      `exhibit state st { ${steps} } } part def K :> H { exhibit state :>> st { ${back()} }`,
+    ]) {
+      const r = await inOne(uses);
+      expect(r.unreachable, uses).toEqual([]);
+      // It never runs beside itself there, and the reason does not say so.
+      expect(r.findings.join('\n'), uses).toContain('`P::H::Q` changes `g` itself and may be entered again, starting then from what it left');
+      expect(r.findings.join('\n'), uses).not.toContain('another instance');
+    }
+    // With no way back in any of them, it is entered once.
+    for (const uses of [`exhibit state st { ${steps} }`, `state def D { ${steps} } state def MD :> D { state z; transition w first b accept E then z; } exhibit state st : MD;`]) expect((await inOne(uses)).unreachable, uses).toEqual(['d']);
   });
 });

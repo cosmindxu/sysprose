@@ -76,6 +76,26 @@ describe('rewrites of the models of this repository keep every answer', () => {
     for (const D of ['state def D;', 'state def D { entry; then u; state u; state v { entry; then w; state w; } }']) expect(await never(machine('state b : D;', D, 'transition first b accept E then a;')), D).toEqual(['']);
   }, 60_000);
 
+  it('nor where the machine has that state from another one, states it anew, or has it further in', async () => {
+    const D = 'state def D { entry; then u; state u { entry assign x := 2; } }';
+    const steps = (b: string): string => `entry; then b; ${b} state a; transition first b accept E if x > 1 then a;`;
+    const again = 'transition first a accept E then b;';
+    const never = async (body: string): Promise<string[]> => {
+      const { model } = await loadModelText(`package G { item def E; part def H { attribute x : ScalarValues::Integer := 0; ${body} } }`);
+      return [...(await answersOf(model!, ['behaviour'])).get('machine G::H::M: never')!];
+    };
+    for (const body of [
+      `${D} state def M0 { ${steps('state b : D;')} } state def M :> M0 { ${again} }`,
+      `${D} state def M0 { ${steps('state b : D;')} } state def M :> M0 { state :>> b; ${again} }`,
+      `${D} state def M0 { ${steps('state b : D;')} } state def M :> M0 { state c :>> b; transition first a accept E then c; }`,
+      `${D} state def M0 { ${steps('state b;')} } state def M :> M0 { state :>> b : D; ${again} }`,
+      `state def U { entry; then w; state w { entry assign x := 2; } } state M { ${steps('state b { entry; then u; state u : U; }')} }`,
+      `${D} state M { ${steps('state b parallel { state r : D; state q; }')} }`,
+    ]) expect(await never(body), body).toEqual(['?']);
+    // Written in the state it redefines, those states are the machine's: `a` is reached.
+    expect(await never(`state def M0 { ${steps('state b { entry; then u; state u { entry assign x := 2; } }')} } state def M :> M0 { state :>> b; ${again} }`)).toEqual(['']);
+  }, 60_000);
+
   it('a rewrite names the clause that lets it stand', () => {
     for (const r of REWRITES) expect(r.clause, r.name).toMatch(/\d\.\d|^the two above/);
   });
