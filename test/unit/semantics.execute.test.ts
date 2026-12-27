@@ -245,14 +245,6 @@ describe('runStateMachine — a nested state def does not take the start (M3)', 
         transition ab first a accept e then b;
       }
     }`,
-    'nest4-typed': `package Nest4 {
-      state def Outer {
-        state def Inner { state x; state y; transition xy first x accept go then y; }
-        state a;
-        state s : Inner;
-        transition toS first a accept e then s;
-      }
-    }`,
     'nest5-partdef': `package Nest5 {
       part def Drone {
         state def Outer {
@@ -299,11 +291,23 @@ describe('runStateMachine — a nested state def does not take the start (M3)', 
     expect(res.finalState).toBe(named('b'));
   });
 
-  it('nest4-typed: a typed usage of the nested definition is the outer machine’s state, entered from a', async () => {
-    const { model, outer, named } = await outerOf('nest4-typed');
-    const res = runStateMachine(model, outer.id, ['e']);
-    expect(res.visited).toEqual([named('a'), named('s')]);
-    expect(res.finalState).toBe(named('s'));
+  it('nest4-typed: a typed usage of the nested definition stands in the states of that, and the run is refused', async () => {
+    const run = async (inside: string) => {
+      const model = (await loadModelText(`package Nest4 {
+        state def Outer {
+          state def Inner { ${inside} }
+          state a;
+          state s : Inner;
+          transition toS first a accept e then s;
+        }
+      }`, { fileName: 'nest4-typed.sysml', library: 'none' })).model!;
+      const res = runStateMachine(model, model.all().find((e) => e.declaredName === 'Outer')!.id, ['e']);
+      return { visited: res.visited.map((x) => model.get(x)!.declaredName), why: res.unopened };
+    };
+    // It ended "in s", where nothing leaves it; s goes on from x to y.
+    const moving = await run('state x; state y; transition xy first x accept go then y;');
+    expect([moving.visited, moving.why]).toEqual([[], expect.stringContaining('whose transitions it inherits')]);
+    expect(await run('state x; state y;')).toEqual({ visited: ['a', 's'], why: undefined });
   });
 
   it('nest1-plain and nest5-partdef (nested definition declared last) run as before', async () => {

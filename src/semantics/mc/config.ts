@@ -2468,7 +2468,7 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
       // Where they neither move nor do anything, the machine around them comes to the same without them, unless it waits for their end.
       const completesOut = descendants.some((x) => x.eClass === 'TransitionUsage' && x.source?.[0] === el.id && isCompletion(x));
       if (kids.some((c) => c.eClass === 'TransitionUsage' || (isInnerState(c) && (completesOut || movesInside(model, c))))) {
-        return `${from}, whose states and transitions it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
+        return `${from}, whose ${kids.some((c) => c.eClass === 'TransitionUsage') ? 'transitions' : 'states'} it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
       }
       const acts = kids.filter((c) => c.attrs.stateSubaction !== undefined);
       if (acts.some((c) => hasEffect(model, c))) {
