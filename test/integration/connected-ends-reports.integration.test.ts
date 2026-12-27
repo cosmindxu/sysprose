@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { serializeModel } from '../../src/text/serializer';
 import { loadModelText } from '../../src/text/load';
+import { ModelApi } from '../../src/api/sdk';
 import { icdReport } from '../../src/semantics/icd';
 import { linkBudgetReport } from '../../src/semantics/link-budgets';
 import { pathValuesNested } from '../../src/semantics/path-values';
@@ -79,6 +80,16 @@ describe('a value read through an end', () => {
     expect(asked[1]).toMatchObject([['P::sys::link', 'proved', [{ exchange: 'P::sys::ex', value: 4 }]]]);
   }, 60_000);
 
+  // It said that no check reads the definition and that no verdict rests on it, beside the verdict on its constraint.
+  it('what is said of an allocation definition agrees with the checks', async () => {
+    const { model, report } = await loadModelText(`package P { private import ScalarValues::*; part def Q { attribute dia : Real default = 1.0; } allocation def L { end part x : Q; end part y : Q; constraint c { x.dia == y.dia } }
+      part sys { part u : Q { attribute :>> dia = 2.0; } part v : Q; allocation al : L allocate u to v; } }`);
+    expect(new ModelApi(model!).checkConstraints().flatMap((r) => (r.instances ?? []).map((i) => i.result))).toEqual(['violated']);
+    const said = report.diagnostics.find((d) => d.code === 'mapper/kept-as-written')!;
+    expect(said.message).toContain('a constraint in its definition is read in each allocation of this kind');
+    expect(said.hint).toContain('A constraint written in it is checked for each allocation typed by it');
+  });
+
   // Read at the default of the port's type, 1.0, the constraint was VIOLATED in both configurations; it holds in both.
   it('a family says that it does not read one', async () => {
     const { model } = await loadModelText(`package P { private import ScalarValues::*; port def NP { attribute dia : Real default = 1.0; } interface def F { end a : NP; end b : NP; } part def Q { attribute q : Real = 1.0; }
@@ -95,7 +106,8 @@ describe('a value read through an end', () => {
     const [saved, found] = [serializeModel(model!), validate(model!).map((d) => `${d.ruleId} ${d.elementId}`)];
     expect(pathValuesNested(model!)).not.toBe(model);
     expect(serializeModel(model!)).toBe(saved);
-    expect(saved).not.toMatch(/ref|beside|::end|redefines/);
+    // The author's package alone: the library stands after it.
+    expect(saved.slice(0, saved.indexOf('\n}'))).not.toMatch(/\bref\b|::end|::relation|redefines/);
     expect(saved).toMatch(/interface i : F\s+connect n to s/);
     expect(found.every((f) => !f.includes('::end::') && !f.includes('::relation'))).toBe(true);
   });

@@ -2975,7 +2975,7 @@ class Mapper {
     this.sayKept(node, form, why);
   }
 
-  private sayKept(node: AstNode, form: string, why: string): void {
+  private sayKept(node: AstNode, form: string, why: string, hint?: string): void {
     const code = 'mapper/kept-as-written';
     const text = (node.$cstNode?.text ?? form).replace(/\s+/g, ' ').slice(0, 80);
     this.diagnostics.push({
@@ -2985,7 +2985,7 @@ class Mapper {
       source: 'mapper',
       code,
       found: form,
-      hint: renderHint(code, { found: form }),
+      hint: hint ?? renderHint(code, { found: form }),
       ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
     });
   }
@@ -4783,7 +4783,8 @@ class Mapper {
     // Specializations (resolved against the model built so far).
     for (const spec of node.specializations) this.applySpecialization(el, spec);
 
-    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and no check reads its definition');
+    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and a constraint in its definition is read in each allocation of this kind',
+      'Nothing has to change. A constraint written in it is checked for each allocation typed by it.');
     // Multiplicity — a real `[m..n]` count range, declared BEFORE the value.
     // A unit on the value (`= 1500 [kg]`) is a bracket expression and lands in
     // `attrs.unit` through `splitValueUnit`, never in attrs.multiplicity (the
