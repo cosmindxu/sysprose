@@ -57,6 +57,17 @@ describe('the same model with its constraints written by hand', () => {
     expect(got).toEqual([1, 7]);
   }, 60_000);
 
+  it('lists what is to be shown, and is refused no more of it', async () => {
+    const got = await same(ways('assert', 'w', '7000 [g]').filter(([n]) => n !== 'named'), async (clause) => {
+      const m = await modelOf(`${DEFS} part def V { attribute w : MassValue = 2 [kg]; ${clause} constraint k { w >= 1 [kg] } } part v : V;`);
+      const { obligations, refusedByReason } = obligationsReport(m);
+      const { bounds, refused } = await boundsReport(m, { measure: 'P::V::w', sense: 'max' });
+      return { rows: obligations.map((o) => o.source), refusedByReason, bound: [bounds[0]!.value, refused] };
+    });
+    // The first is the constraint the package has.
+    expect(got).toEqual({ rows: ['constraint', 'assert', 'constraint', 'feature-value'], refusedByReason: {}, bound: [2, 0] });
+  }, 60_000);
+
   it('judges what a requirement asks of each part', async () => {
     const got = await same(ways('require', 'v.m', '5 [kg]'), (clause) => askApplied(`${DEFS} part def V { attribute m : MassValue; } part a : V { attribute :>> m = 4000 [g]; } part b : V { attribute :>> m = 6000 [g]; } requirement r { subject v : V; ${clause} } satisfy r by a; satisfy r by b;`));
     expect(Object.values(got).flat()).toEqual(expect.arrayContaining(['T', 'F']));
