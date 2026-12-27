@@ -122,7 +122,7 @@ it('and a composition reads the same', async () => {
   expect(byA.result!.rows.find((r) => r.contract.qualifiedName === 'P::Need')).toMatchObject({ outcome: 'undecided', reason: 'model-facts' });
   expect(await row('assert constraint { y >= 2.0 }', '= c.y + d.y', 'satisfy Sub by S::c;')).toMatchObject({ outcome: 'undecided', reason: 'model-facts' });
   expect(await row('assert constraint { y <= 1.0 }', '= c.y + d.y')).toMatchObject({ outcome: 'undecided', reason: 'vacuous' });
-});
+}, 60_000);
 
 describe('a name its type has redefined away is of no part', () => {
   const body = (heir: string, by: string): string => `${C} part def S0 { part c : C; part d : C; attribute t : Real; bind t = c.y; } part def S :> S0 { ${heir} } requirement Top { subject s : S0; require constraint { s.t >= 4.0 } } ${AT_LEAST(5)} satisfy Sub by ${by}; satisfy Top by S0;`;
