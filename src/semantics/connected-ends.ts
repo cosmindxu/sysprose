@@ -262,6 +262,19 @@ function connectedBy(model: Model, u: ElementRecord, places: readonly Place[]): 
   return { at };
 }
 
+/**
+ * What the connection `usage` itself connects at each of its ends, for a report on what a connection joins: the features that
+ * declare the end, the most specific first, and what is connected there. Or why that is not known: of ends that are written in
+ * another order than its definition has them, say, which is which is not guessed.
+ */
+export function connectedAtPlaces(model: Model, usage: ElementRecord): { places: { end: readonly ElementRecord[]; to: readonly ElementId[] }[] } | { why: string } {
+  if (usage.attrs.unparsedText !== undefined) return { why: 'it is kept as written and not read' };
+  const of = placesOf(model, usage, namedDefinitions(model, usage));
+  if ('why' in of) return of;
+  const by = connectedBy(model, usage, of.places);
+  return 'why' in by ? by : { places: of.places.map((end, i) => ({ end, to: by.at[i]!.map((c) => c.to) })) };
+}
+
 /** `w.n` for the n of the part w beside `u`: a path that ends at a feature of one part of the model is kept as that feature alone. */
 function pathDown(model: Model, u: ElementRecord, to: ElementId): string {
   const around = new Set(model.ancestors(u.id).map((a) => a.id));

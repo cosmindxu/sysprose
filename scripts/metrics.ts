@@ -29,6 +29,7 @@ import { compareBounds, compareProofs } from '../test/support/compared/design-an
 import { compareCoverage } from '../test/support/compared/coverage-answers';
 import { compareDeep } from '../test/support/compared/deep-answers';
 import { compareFaults } from '../test/support/compared/fault-answers';
+import { compareDesigns } from '../test/support/compared/linear-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
 import { compareForms } from '../test/support/compared/form-answers';
 import { comparePorts } from '../test/support/compared/port-answers';
@@ -43,7 +44,7 @@ const DASHBOARD = join(ROOT, 'scripts', 'todo-dashboard');
 const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
-  'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts,
+  'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'open designs': compareDesigns,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────

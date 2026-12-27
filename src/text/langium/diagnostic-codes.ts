@@ -495,7 +495,7 @@ const CODES = [
     code: 'validation/exchange-allocation',
     source: 'validation',
     severity: 'warning',
-    when: 'A flow is allocated to a connection or interface whose ends are not on the components its functions are allocated to, whose ports do not carry its item out of the sender and into the receiver, or it is allocated to more than one connection that do not form a simple path between the components of its two functions (a gap, a branch, a cycle, or ends that are not those components; Arcadia §20.5, §19.12); or a connection is allocated to a connection between nodes its components are not deployed on (Arcadia §19.10–19.11, §20.4, §21.9; the allocation itself is legal SysML v2, §7.15).',
+    when: 'A flow is allocated to a connection or interface whose ends are not on the components its functions are allocated to, whose ports do not carry its item out of the sender and into the receiver, or it is allocated to more than one connection that do not form a simple path between the components of its two functions (a gap, a branch, a cycle, or ends that are not those components; Arcadia §20.5, §19.12); or a connection is allocated to a connection between nodes its components are not deployed on (Arcadia §19.10–19.11, §20.4, §21.9; the allocation itself is legal SysML v2, §7.15). An info where the item is in a port that stands in a conjugated one: the standard can be read as turning its direction or not (SysML v2 §7.12.1, §7.12.3).',
     hint: 'Allocate each flow to the one link between the components its two functions are allocated to, in the same direction: `allocate command to ground; allocate execute to drone; connection cmdLink connect ground.cmdOut to drone.cmdIn; allocate cmdFlow to cmdLink;` with the flow\'s item an `out` feature of `cmdOut`\'s port def and `in` under `~`. A flow between components that no single connection joins may be allocated to each connection of a path (`allocate f to ab; allocate f to bc;`), end to end. Allocate a link to a physical connection only between the nodes its components are allocated to.',
   },
   {
@@ -509,7 +509,7 @@ const CODES = [
     code: 'validation/function-port-allocation',
     source: 'validation',
     severity: 'warning',
-    when: 'A function parameter is allocated to a port that is not on a component hosting the function, or whose directed features do not carry the parameter\'s item in its direction (Arcadia §20.3, §21.9; SysML v2 §7.12.1).',
+    when: 'A function parameter is allocated to a port that is not on a component hosting the function, or whose directed features do not carry the parameter\'s item in its direction (Arcadia §20.3, §21.9; SysML v2 §7.12.1). An info where that direction is not decided, as for `exchange-allocation`.',
     hint: 'Allocate the parameter to a port of the component that performs the function, carrying the same item the same way: `allocate execute.cmd to drone.cmdIn;` with `in item cmd : Cmd` on the port definition.',
   },
   {
@@ -810,7 +810,7 @@ const CODES = [
     code: 'validation/requirement-subject',
     source: 'validation',
     severity: 'warning',
-    when: 'A requirement has no subject: none declared, none inherited from its definition, none in the requirement it is a part of (a subrequirement has the subject of the one that contains it, SysML v2 §7.21.2), and no `satisfy`/`verify` naming one (`satisfy r;` in a part names the part, §7.21.4). Legal: the standard then leaves the subject open.',
+    when: 'A requirement has no subject: none declared, none inherited from its definition, none in the requirement it is a part of (a subrequirement has the subject of the one that contains it, SysML v2 §7.21.2), and no `satisfy`/`verify` naming one (`satisfy r;` in a part names the part, §7.21.4). Legal: the standard then leaves the subject open. One finding names all of them, at the first.',
     hint: 'Add a `subject` to the requirement, or a `satisfy … by …` statement naming what satisfies it.',
   },
   {

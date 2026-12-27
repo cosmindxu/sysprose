@@ -57,7 +57,7 @@
  */
 
 import { pathValuesNested } from './path-values';
-import { unreadCall } from './calculation-calls';
+import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
   addRationals,
@@ -7002,7 +7002,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   for (const r of rows) {
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
-    const said = call === undefined ? r : { ...r, reason: call };
+    const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
     out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
   }
   return out;

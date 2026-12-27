@@ -99,7 +99,8 @@
  */
 import { familyReading } from './path-values';
 import { withWritten } from './written-text';
-import type { ElementRecord, Model } from '@core/index';
+import type { ElementId, ElementRecord, Model } from '@core/index';
+import { unreadCall } from './calculation-calls';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
@@ -175,6 +176,8 @@ export interface ConstraintRow {
   id: string;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   read: boolean;
   reason?: string;
 }
@@ -224,6 +227,8 @@ export interface FamilyEvaluation {
   id: string;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   /** holds only when EVERY enumerated configuration holds; never while one is undecided. */
   verdict: 'holds' | 'violated' | 'undecided';
   holds: number;
@@ -313,6 +318,8 @@ export interface DisplacedConstraint {
   id: string;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   reason: string;
   placement: 'configuration-body' | 'variant-body' | 'enclosing-element' | 'nested-element' | 'require-assume';
   /** `configuration`: it withholds that configuration's verdict; `family`: it makes the family count an upper bound. */
@@ -1653,8 +1660,11 @@ function pointIn(model: Model, cfg: ElementRecord, p: VariabilityPoint, variant:
   return variant;
 }
 
-function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
+/** The text of the constraint `id` in one configuration. */
+function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
   const configuration = selText([...sc.alias.values()], sel).join(', ');
+  const why = unreadCall(model, id);
+  if (why !== undefined) return { configuration, word: 'UNDECIDED', values: [], reason: why };
   const read: string[] = [];
   let node;
   // A body with `[unit]` literals is parsed with each folded; both forms are evaluated with units, as a check's body is.
@@ -1846,14 +1856,14 @@ function evaluateFamily(
   const attrRows = rows.filter((r) => !r.read && f.points.some((p) => r.text.includes(p.name)));
   for (const row of attrRows) {
     const sc: EvalScope = { alias, holder: owner };
-    const per = (all ?? []).map((sel) => ({ cfg: `the configuration ${selText(f.points, sel).join(', ')}`, r: evaluateText(model, row.text, sc, sel) }));
+    const per = (all ?? []).map((sel) => ({ cfg: `the configuration ${selText(f.points, sel).join(', ')}`, r: evaluateText(model, row.id, row.text, sc, sel) }));
     const ev = summarise('constraint', row.id, nameOrText(row.name, row.text), row.text, per.map((x) => x.r), all?.length ?? 0, unreadOther(1), all !== null);
     out.push(ev);
     emit(ev, per, row.id);
     for (const [cid, c] of completeCfgs) {
       // In the configuration's own values: it may replace a default of the family.
       const cfg = model.require(cid);
-      const r = evaluateText(model, row.text, { alias, holder: cfg, cfg }, c.sel);
+      const r = evaluateText(model, row.id, row.text, { alias, holder: cfg, cfg }, c.sel);
       if (r.word === 'VIOLATED') {
         if (!ev.qualified) (violatedIn.get(cid) ?? violatedIn.set(cid, []).get(cid)!).push({ id: row.id, name: ev.name });
         diags.push({ code: VARIABILITY_CODES.configurationViolates, severity: ev.qualified ? 'warning' : 'error', message: `${c.name}: the constraint ${ev.name} is VIOLATED (${r.values.join(', ')})`, elementId: cid });
@@ -1889,7 +1899,7 @@ function evaluateFamily(
       if (subjectName === undefined || bodies.length === 0 || texts.some((t) => t === '') || assumes.length > 0) {
         return { configuration: cfgLabel, word: 'UNDECIDED', values: [], reason: 'the requirement has no subject, no `require constraint` body, or an `assume` (not read)' };
       }
-      const rs = texts.map((t) => evaluateText(model, t, at, sel));
+      const rs = texts.map((t, i) => evaluateText(model, bodies[i]!.id, t, at, sel));
       const bad = rs.find((r) => r.word === 'VIOLATED');
       const und = rs.find((r) => r.word === 'UNDECIDED');
       const values = [...new Set(rs.flatMap((r) => r.values))];
@@ -2005,6 +2015,8 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
     try {
       if (c.attrs.negated === true || c.attrs.isNegated === true) throw new Refuse('is a negated assertion');
       if (text === '') throw new Refuse('has no expression body');
+      const why = unreadCall(model, c.id);
+      if (why !== undefined) throw new Refuse(`says what this tool does not read: ${why}`);
       if (!points.some((p) => text.includes(p.name))) throw new Refuse('mentions no variation point of this owner (not a selection constraint)');
       const ast = resolveAst(parseConstraint(text), points);
       row.read = true;
