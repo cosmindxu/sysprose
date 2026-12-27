@@ -21,6 +21,7 @@
  */
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import { itemFlowsOf } from '../connectors';
+import { exploreMachine, type StepActs } from './explore';
 import { effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { isKindOf } from '../metaclasses';
 import { oneWith } from '../run-scope';
@@ -111,13 +112,16 @@ interface Cached {
   writers?: Writer[];
   redefiners?: ReadonlyMap<ElementId, readonly ElementRecord[]>;
   usages: Map<ElementId, readonly ElementRecord[]>;
+  late: Map<ElementId, boolean>;
+  /** The machines whose walk is under way ({@link unchangedFor}). */
+  walking: Set<ElementId>;
   of: Map<string, Outside | undefined>;
 }
 const CACHE = new WeakMap<Model, Cached>();
 
 function cacheOf(model: Model): Cached {
   let c = CACHE.get(model);
-  if (c === undefined || c.rev !== model.rev) CACHE.set(model, (c = { rev: model.rev, usages: new Map(), of: new Map() }));
+  if (c === undefined || c.rev !== model.rev) CACHE.set(model, (c = { rev: model.rev, usages: new Map(), late: new Map(), walking: new Set(), of: new Map() }));
   return c;
 }
 
@@ -135,7 +139,7 @@ function runsItself(model: Model, x: ElementRecord): boolean {
 }
 
 /** What redefines each feature: where a part or a kind of it states it anew, it is the same feature there. */
-function redefinersOf(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
+export function redefinersOf(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
   const cache = cacheOf(model);
   if (cache.redefiners === undefined) {
     const out = new Map<ElementId, ElementRecord[]>();
@@ -175,32 +179,106 @@ function usagesOf(model: Model, def: ElementRecord): ElementRecord[] {
 }
 
 /**
- * Is `x` in a part that a state or an action holds, or that is a kind of one there? It is then there only from when that begins, and
- * may be there again: what the values around it are by then is not in a walk of its machine.
+ * Is every `x` there is one that begins only when something else has run: a part that a state or an action holds and the machine of it,
+ * or a state of a machine that is of the definition `x`? What the values around it are by then is not in a walk of `x`. Where one of
+ * them is there from the start, a run of that one is what the walk follows; a definition that nothing uses is read as such a one.
  */
-function comesLate(model: Model, x: ElementRecord, seen = new Set<ElementId>()): boolean {
-  let part = isThing(x);
-  for (const a of [x, ...model.ancestors(x.id)]) {
-    if (seen.has(a.id)) return false;
-    seen.add(a.id);
-    if (part && isBehaviour(a)) return true;
-    if (!isThing(a)) continue;
-    part = true;
-    if (kindsOf(model, a).some((u) => comesLate(model, u, seen))) return true;
+function comesLate(model: Model, x: ElementRecord): boolean {
+  const { late } = cacheOf(model);
+  let hit = late.get(x.id);
+  if (hit === undefined) late.set(x.id, (hit = !fromStart(model, x, new Set())));
+  return hit;
+}
+
+/** Is a state entered, on a run of the machine it is in, before that has changed anything in question? */
+type Unchanged = (machine: ElementId, states: readonly ElementId[]) => boolean;
+
+/**
+ * {@link Unchanged} for the features `read` by the machine `x`, where only the machines that hold it change them: a way of the walk of
+ * the one it is in that leads there, no step of which changes one. What `x` does itself as it opens is its own.
+ */
+function unchangedFor(model: Model, x: ElementRecord, read: ReadonlySet<ElementId>, changing: ReadonlySet<ElementId>): Unchanged {
+  return (machine, states) => {
+    const { walking } = cacheOf(model);
+    if (walking.has(machine) || [...changing].some((w) => w !== machine)) return false;
+    walking.add(machine);
+    try {
+      const walk = exploreMachine(model, machine);
+      const scope = regionScope(model, machine);
+      const changes = (t: Touch | undefined): boolean => t !== undefined && ([...t.writeIds].some((id) => [...sameValue(model, model.require(id))].some((i) => read.has(i))) || [...t.writes].some((n) => n === '*' || scope.feature(n) === undefined && scope.around(n) === undefined));
+      const free = (acts: StepActs): boolean =>
+        acts.performed.every((p) => model.ancestors(p.actionId).some((a) => a.id === x.id) || !changes(touchOf(model, model.require(p.actionId), scope))) && acts.fired.every((t) => !changes(effectTouch(model, model.require(t), scope)?.touch));
+      const known = walk.actTable.map(free);
+      const met = new Set<number>();
+      if (free(walk.openingActs) && walk.openings === 1) met.add(0);
+      for (const i of met) {
+        if (states.every((s) => walk.configStates[i]!.includes(s))) return true;
+        walk.successors[i]!.forEach((to, k) => known[walk.successorActs[i]![k]!] === true && met.add(to));
+      }
+      return false;
+    } finally {
+      walking.delete(machine);
+    }
+  };
+}
+
+function fromStart(model: Model, x: ElementRecord, seen: Set<ElementId>, unchanged?: Unchanged): boolean {
+  if (seen.has(x.id)) return false;
+  seen.add(x.id);
+  const kinds = kindsOf(model, x);
+  if (isDefinition(x.eClass)) return kinds.length === 0 || kinds.some((u) => fromStart(model, u, seen, unchanged));
+  // An abstract one is there only as one of its kinds (SysML v2 §7.6.3).
+  return ((x.attrs.isAbstract !== true || kinds.length === 0) && holderFromStart(model, x, seen, unchanged)) || kinds.some((u) => fromStart(model, u, seen, unchanged));
+}
+
+/** Is what the usage `x` is written in there from the start, and `x` with it? */
+function holderFromStart(model: Model, x: ElementRecord, seen: Set<ElementId>, unchanged?: Unchanged): boolean {
+  const on: ElementId[] = isState(x) ? [x.id] : [];
+  for (let o = model.get(x.ownerId ?? ''); o !== undefined; o = model.get(o.ownerId ?? '')) {
+    if (!isState(o) && o.eClass !== 'StateDefinition') {
+      if (isBehaviour(o)) return false;
+      return !isThing(o) || fromStart(model, o, seen, unchanged);
+    }
+    const up = model.get(o.ownerId ?? '');
+    // The machine all of these are states of opens in them, before it has taken any transition.
+    if (o.eClass === 'StateDefinition' || up === undefined || !(isState(up) || up.eClass === 'StateDefinition')) {
+      const { first } = standsAtOnce(model, o.id);
+      return (on.every((s) => first.has(s)) || unchanged?.(o.id, on) === true) && fromStart(model, o, seen, unchanged);
+    }
+    on.push(o.id);
   }
-  return false;
+  return true;
 }
 
 const atMostOne = (m: unknown): boolean => m === undefined || /^\s*\[?\s*(?:\d+\s*\.\.\s*)?[01]\s*\]?\s*(?:ordered|nonunique|\s)*$/.test(String(m));
 
-/** May there be more than one of `x` in one `within`, or at all where that is `undefined`? A part in a state is there anew each time. */
+/** May the state `s`, written in the state or machine `inside`, be entered again: does a way of transitions lead from it to it? */
+function comesBack(model: Model, s: ElementRecord, inside: ElementRecord): boolean {
+  let root = inside;
+  for (let up = model.get(root.ownerId ?? ''); up !== undefined && isState(root) && (isState(up) || up.eClass === 'StateDefinition'); up = model.get(root.ownerId ?? '')) root = up;
+  const line = (id: ElementId): ElementId[] => [id, ...model.ancestors(id).map((a) => a.id), ...model.descendants(id).map((d) => d.id)];
+  const { transitions } = machineRegion(model, root.id);
+  const outer = new Set([root.id, ...model.ancestors(root.id).map((a) => a.id)]);
+  const here = new Set(line(s.id).filter((id) => !outer.has(id)));
+  const met = new Set(here);
+  for (const id of met) {
+    for (const t of transitions) {
+      if (t.source?.[0] !== id) continue;
+      if (here.has(t.target![0]!)) return true;
+      for (const to of line(t.target![0]!)) if (!outer.has(to)) met.add(to);
+    }
+  }
+  return false;
+}
+
+/** May there be more than one of `x` in one `within`, or at all where that is `undefined`? A part in a state is there anew each time, and so is a state in it. */
 function many(model: Model, x: ElementRecord, within: ElementId | undefined, seen = new Set<ElementId>()): boolean {
-  let part = false;
+  let from = x;
   for (let at: ElementRecord | undefined = x; at !== undefined && at.id !== within; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
     if (seen.has(at.id)) return true;
     seen.add(at.id);
-    if (part && isBehaviour(at)) return true;
-    part ||= isThing(at);
+    if (at !== x && isBehaviour(at) && !(isState(from) && (isState(at) || at.eClass === 'StateDefinition') && !comesBack(model, from, at))) return true;
+    from = at;
     if (isDefinition(at.eClass)) {
       const usages = usagesOf(model, at);
       return usages.length > 1 || (usages.length === 1 && many(model, usages[0]!, within, seen));
@@ -288,7 +366,7 @@ const phasesOf = (model: Model, at: ElementId, root: ElementId): ElementRecord[]
   (['entry', 'do', 'exit'] as const).flatMap((p) => (at === root ? rootBehaviours(model, root, p) : model.children(at).filter((c) => c.attrs.stateSubaction === p)));
 
 /** The states a machine or a region comes to with no event at all. */
-function standsAtOnce(model: Model, machineId: ElementId): { states: Set<ElementId>; taken: ElementRecord[] } {
+function standsAtOnce(model: Model, machineId: ElementId): { states: Set<ElementId>; /** Of these, the ones it opens in. */ first: ReadonlySet<ElementId>; taken: ElementRecord[] } {
   const { parentOf } = machineRegion(model, machineId);
   const states = new Set<ElementId>([machineId]);
   const enter = (s: ElementId): void => {
@@ -309,6 +387,7 @@ function standsAtOnce(model: Model, machineId: ElementId): { states: Set<Element
   if (isParallelState(model, machineId)) regions(machineId);
   const first = initialSubstate(model, machineId);
   if (first !== null) enter(first);
+  const opens = new Set(states);
   const taken: ElementRecord[] = [];
   const free = regionTransitions(model, machineId).filter((t) => isCompletion(t) || t.attrs.changeTrigger === true);
   for (let more = true; more; ) {
@@ -320,7 +399,7 @@ function standsAtOnce(model: Model, machineId: ElementId): { states: Set<Element
       more = true;
     }
   }
-  return { states, taken };
+  return { states, first: opens, taken };
 }
 
 function machineWriter(model: Model, m: ElementRecord): Writer {
@@ -389,9 +468,13 @@ function writersOf(model: Model): Writer[] {
 
 /** The machine of a part that is written in a state runs only while that part is there: what a row about it says after its bounds. */
 export function onlyWhile(model: Model, machineId: ElementId): string {
+  const machine = model.get(machineId);
+  if (machine === undefined) return '';
+  const used = comesLate(model, machine) ? '; every use of it is in a state or an action, and it runs only while that is active, so what it reaches is reached only then' : '';
+  if (isDefinition(machine.eClass)) return used;
   let part = false;
   for (const a of model.ancestors(machineId)) {
-    if (isDefinition(a.eClass)) return '';
+    if (isDefinition(a.eClass)) return used;
     if (isThing(a)) part = true;
     else if (part && isState(a)) return `; it runs only while \`${model.qualifiedName(a.id) || a.id}\` is active, so what it reaches is reached only then`;
   }
@@ -490,7 +573,9 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
   if (all.size === 0 && (doing === undefined || (askedDoing === undefined && !transitions.some((t) => [...(guardTouch(model, t, scope)?.readIds ?? [])].some((id) => dones.has(id)))))) return undefined;
 
   const sends = acts.some((a) => a.performs.some((x) => x.eClass === 'SendActionUsage'));
-  const atOnce = (met.size > 0 && comesLate(model, machine)) || [...met].some((w) => w.names.size > 0 || touches.some((t) => t.farNames.size > 0) || (w.on.size > 0 && sends) || [...w.early].some((id) => read.has(id)));
+  const changing = new Set([...met].filter((w) => w !== self).map((w) => w.id));
+  const late = met.size > 0 && comesLate(model, machine) && !fromStart(model, machine, new Set(), unchangedFor(model, machine, read, changing));
+  const atOnce = late || [...met].some((w) => w.names.size > 0 || touches.some((t) => t.farNames.size > 0) || (w.on.size > 0 && sends) || [...w.early].some((id) => read.has(id)));
   const labels = [...new Set([...met].flatMap((w) => [...w.on]))];
   const known = new Map<string, boolean>();
   return {
