@@ -58,9 +58,9 @@ export interface Joined {
   connection: string;
   /** What each reading says of whether the two ports conform; absent where neither has a feature with a direction. */
   conform?: { letter: boolean; own: boolean; all: boolean };
-  /** The items of the two ports themselves, as `x A->B`, and how many more the ports in them have. */
+  /** The items of the two ports and of the ports in them, as `i.x A->B`; and those the readings turn differently. */
   items: string[];
-  within: number;
+  open: string[];
   /** The flow across, where there is one: whether each end of it goes its way, and whether the ports carry it; absent where the readings differ, or where another item of its kind goes its way. */
   flow?: { name: string; leaves?: boolean; arrives?: boolean; carried?: boolean; /** It goes from or to a port in one of the two. */ within: boolean; demand: number };
   /** Whether each port is one its end of the definition asks for; absent where there is no definition. */
@@ -181,10 +181,19 @@ export function drawPorts(seed: number): PortModel {
     }
     const [[ownA, ownB], [allA, allB]] = seen as [readonly [Seen, Seen], readonly [Seen, Seen]];
     const k = `k${c}`;
-    const items = [...ownA.features.flatMap((f) => (f.direction === undefined ? [] : f.direction === 'inout' ? [`${f.name} A->B`, `${f.name} B->A`] : [`${f.name} ${f.direction === 'out' ? 'A->B' : 'B->A'}`])),
-      ...ownB.features.flatMap((f) => (f.direction === undefined ? [] : f.direction === 'inout' ? [`${f.name} A->B`, `${f.name} B->A`] : [`${f.name} ${f.direction === 'in' ? 'A->B' : 'B->A'}`]))];
+    /** Every item of the two and of the ports in them, by the readings that agree on its way, and those on whose way they do not. A port in a
+     * port that is itself an end is seen as its own type has it. */
+    const ways = ([[ownA, 'out'], [ownB, 'in']] as const).flatMap(([own, sent]) => {
+      const other = leaves(see(own.type, own.conjugated, 'all'));
+      return leaves(own).map((l, i) => {
+        const at = l.path.slice(1);
+        if (l.direction !== other[i]!.direction) return { at };
+        return { at, goes: l.direction === 'inout' ? ['A->B', 'B->A'] : [l.direction === sent ? 'A->B' : 'B->A'] };
+      });
+    });
+    const items = ways.flatMap((w) => (w.goes ?? []).map((g) => `${w.at} ${g}`));
     const one: Joined = {
-      connection: k, items: [...new Set(items)].sort(), within: leaves(ownA).length + leaves(ownB).length - ownA.features.filter((f) => f.direction).length - ownB.features.filter((f) => f.direction).length,
+      connection: k, items: [...new Set(items)].sort(), open: [...new Set(ways.flatMap((w) => (w.goes ? [] : [w.at])))].sort(),
       capacity: 10, wired,
       ...(directed(ownA) || directed(ownB) ? { conform: { letter: byLetter(ownA, ownB), own: inTurn(ownA, ownB), all: inTurn(allA, allB) } } : {}),
     };

@@ -26,7 +26,6 @@ const NOT_READ = '`refine` and `fault-tree` read only the clauses written in the
 const PARTS = '`refine` and `fault-tree` leave out the requirements in a requirement, with no word of it. A subrequirement is a required constraint of the one it is in (SysML 7.21.2).';
 const NAMED = 'A promise made of a part by another name of it (`ref part r = c`, `bind r = c`, `ref part r :> c`) is read as made of a part of its own. It is the same part (SysML 7.13.3, KerML 7.3.4.4).';
 const OTHER_NAME = '`connectivity` calls a port of a part dangling where the connection names it by a redefinition or a subset of it, or by another name of the part. It is the same port (KerML 7.3.4.4, 7.3.4.5, SysML 7.13.3).';
-const INNER = '`icd`, and `exchange-allocation` in `check`, ask only the port itself for the item of an allocated flow. A port in a port is a feature of it too (SysML 7.12.1): a flow right by it is called UNCARRIED where the port has another item, and one that goes against it CONSISTENT where it has none.';
 
 export const KNOWN_FAULTS: readonly KnownFault[] = [
   ...rows('fault trees', 'BROKEN WITH NOTHING FAILED', [47], NOT_READ),
@@ -37,8 +36,6 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
   ...rows('fault trees', 'BROKEN WITH NOTHING FAILED', [55], `${NOT_READ} ${NAMED}`),
   ...rows('fault trees', 'OTHER CUT SETS', [55], `${NOT_READ} ${NAMED}`),
   ...rows('nested ports', 'JOINED, AND SAID NOT TO BE', [7, 9, 10, 31, 40, 47], OTHER_NAME),
-  ...rows('nested ports', 'CARRIED, AND SAID NOT TO BE', [17, 20, 23, 25, 31, 40], INNER),
-  ...rows('nested ports', 'NOT CARRIED, AND SAID TO BE', [38, 44, 46], INNER),
 ];
 
 export const knownIn = (area: Area): readonly KnownFault[] => KNOWN_FAULTS.filter((k) => k.area === area);
