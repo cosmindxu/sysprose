@@ -10,6 +10,7 @@
  */
 
 import { noMachineRefusal } from '@semantics/mc/report-lines';
+import { goneFrom } from '@semantics/promises';
 import { drain, isUsage,
   REQUIREMENT_KINDS,
   type ElementId,
@@ -267,6 +268,8 @@ export interface RequirementStatus {
   requirement: ElementRef;
   satisfiers: ElementRef[];
   satisfied: boolean;
+  /** What a `satisfy` of it names that its type has redefined away, and so is no part: `S::c` beside `part c2 :>> c;` of S. */
+  namesNothing?: string[];
 }
 
 /** Per-requirement satisfaction plus an overall coverage ratio. */
@@ -321,10 +324,10 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
   // statement kinds counts exactly what it counted before.
   const reqs = own.filter((r) => statementKindOf(model, r.id) === 'requirement');
   const requirements: RequirementStatus[] = reqs.map((r) => {
-    const satisfierIds = model
-      .edgesTo(r.id)
-      .filter((e) => SATISFY_KINDS.has(e.eClass))
-      .flatMap((e) => e.source ?? []);
+    const edges = model.edgesTo(r.id).filter((e) => SATISFY_KINDS.has(e.eClass));
+    // One that names a part its type has redefined away is satisfied by nothing, as one whose name is not found.
+    const gone = edges.filter((e) => goneFrom(model, e) !== undefined);
+    const satisfierIds = edges.filter((e) => !gone.includes(e)).flatMap((e) => e.source ?? []);
     const seen = new Set<string>();
     const satisfiers: ElementRef[] = [];
     for (const sid of satisfierIds) {
@@ -333,7 +336,12 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
       const el = model.get(sid);
       if (el) satisfiers.push(ref(model, el));
     }
-    return { requirement: ref(model, r), satisfiers, satisfied: satisfiers.length > 0 };
+    return {
+      requirement: ref(model, r),
+      satisfiers,
+      satisfied: satisfiers.length > 0,
+      ...(gone.length > 0 ? { namesNothing: gone.map((e) => String(e.attrs.sourceSpelled)) } : {}),
+    };
   });
   const satisfied = requirements.filter((r) => r.satisfied).length;
   return {

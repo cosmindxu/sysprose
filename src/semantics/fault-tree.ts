@@ -966,8 +966,8 @@ async function judgeTargetInner(
   }
 
   // ── step (0): can the sub-contracts, the connections and A hold at all? ────
-  let checks = 1;
   const zero = await target.baseline(solverOpts);
+  let checks = zero.checks;
   // A step (0) answer that is not one about the contracts the file states
   // ({@link InjectionTarget.zeroDoubt}): a `sat` found without a refused
   // clause leaves the top event's survival possibly vacuous — checked below,

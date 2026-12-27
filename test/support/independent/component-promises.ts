@@ -114,9 +114,12 @@ export function bodies(c: Promises): { one: string; two: string } {
   return { one, two };
 }
 
+/** Far enough out that a value can be past every bound on the other and on their sum and difference. */
+const QUARTERS = Array.from({ length: 161 }, (_, i) => (i - 80) / 4);
+
 /** An implementation that keeps every promise (and, with `facts`, what the component asserts and its bound values) and breaks what is owed. */
 export function counterexample(c: Promises, facts: boolean, assume = true): Record<string, number> | undefined {
-  const grid: number[] = []; for (let q = -16; q <= 40; q++) grid.push(q / 4);
+  const grid = QUARTERS;
   const ys = facts && c.values.y !== undefined ? [c.values.y] : grid;
   const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
   for (const y of ys) for (const u of us) {
@@ -130,9 +133,123 @@ export function counterexample(c: Promises, facts: boolean, assume = true): Reco
 }
 /** Can the promises be kept at all? */
 export function admissible(c: Promises, facts: boolean): boolean {
-  const grid: number[] = []; for (let q = -16; q <= 40; q++) grid.push(q / 4);
+  const grid = QUARTERS;
   const ys = facts && c.values.y !== undefined ? [c.values.y] : grid;
   const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
   for (const y of ys) for (const u of us) { const p = { y, u }; if (c.promises.every((x) => ev(x, p) === true) && (!facts || c.asserts.every((x) => ev(x, p) === true))) return true; }
   return false;
+}
+
+/* What a system states beside: how a value is computed, what is asserted, and a part named by what its type redefines away. */
+
+/** A point: the a and y of c, the y of d, and the t and v of the system. */
+type Point = { a: number; y: number; dy: number; t: number; v: number };
+type Holds = (p: Point) => boolean;
+interface Relation { text: (of: { y: string; a: string; dy: string; t: string; v: string }) => string; holds: Holds }
+
+/** What holds of one thing asked, and what of it may be used. */
+export interface Stated {
+  promises: { of: 'c' | 'd'; holds: Holds; name: string }[];
+  /** What c and d assert of themselves (SysML 7.19.2: an asserted constraint holds of every instance). */
+  asserts: { of: 'c' | 'd'; holds: Holds }[];
+  /** What the system asserts. The values are {@link computed}: a feature value is a binding (KerML 7.4.11). */
+  system: Holds[];
+  /** Is t given by a `default` alone? An heir may give it another value (KerML 7.4.11), and then nothing is said of it. */
+  loose: boolean;
+  /** The a of c, from its y, by a value or by an assert of c; and t, from the parts. */
+  computed: { a?: (y: number) => number; byAssert: boolean; t: (p: Point) => number };
+  owes: Holds;
+}
+const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
+/**
+ * One component question with derived values, asserts and names that are gone, and what is so of each system asked. `asked` is by
+ * name; `gone` says that a promise is made of a part by a name its type does not have (KerML 7.3.4.5: a redefined feature is not
+ * inherited), so that what it is of cannot be told, and `need` is the text with a consumer beside c, in place of what is owed.
+ */
+export function drawStated(seed: number): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
+  const d = new Draw(seed * 32452843 + 11);
+  const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
+  const rel = (of: 'y' | 'a' | 'dy' | 't' | 'v', ops = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
+    const [op, n] = [d.of(ops), d.of(HALVES)];
+    return { text: (names) => `${names[of]} ${op} ${lit(n)}`, holds: (p) => (op === '>=' ? p[of] >= n : op === '<=' ? p[of] <= n : op === '>' ? p[of] > n : p[of] < n) };
+  };
+  const inC = { y: 'y', a: 'a', dy: 'y', t: '', v: '' };
+  const byC = { y: 'c.y', a: 'c.a', dy: 'c.y', t: '', v: '' };
+  // The component, and what its y is computed from. d has it too, and what d says of its own a is not asked.
+  const how = d.of(['', '', '= a + 1.0', '= 2.0 * a', 'assert']);
+  const hasA = how !== '';
+  const ofA: Holds = (p) => p.y === p.a + 1;
+  const own = d.chance(0.35) ? rel('y') : undefined;
+  const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} }`;
+  // The system: S0 has the parts, and S is one, with c as it is, restated or under another name.
+  const redefined = d.of(['', '', 'part :>> c;', 'part c2 :>> c;', 'part c2 :>> c;']);
+  const c = redefined.includes('c2') ? 'c2' : 'c';
+  const inS = d.chance(0.4);
+  const at = inS ? c : 'c';
+  const k = d.of([1.5, 2]);
+  const [sum, sumOf] = d.of<[string, (p: Point) => number]>([
+    [`${at}.y + d.y`, (p) => p.y + p.dy], [`${at}.y + d.y`, (p) => p.y + p.dy], [`2.0 * ${at}.y`, (p) => 2 * p.y], [`${at}.y + k`, (p) => p.y + k], [`${at}.y - d.y`, (p) => p.y - p.dy], [`${at}.y`, (p) => p.y],
+  ]);
+  const given = d.of(['value', 'value', 'value', 'default', 'assert', 'bind']);
+  const as = given === 'bind' && sum !== `${at}.y` ? 'assert' : given;
+  const feature = inS && as !== 'assert' && as !== 'bind' ? `attribute :>> t ${as === 'default' ? 'default ' : ''}= ${sum};` : as === 'assert' ? `assert constraint { t == ${sum} }` : as === 'bind' ? `bind t = ${sum};` : '';
+  const t0 = !inS && (as === 'value' || as === 'default') ? `attribute t : Real ${as === 'default' ? 'default ' : ''}= ${sum};` : `attribute t : Real; ${inS ? '' : feature}`;
+  const twice = d.chance(0.4);
+  const mine = d.chance(0.25) ? rel(twice && d.chance(0.5) ? 'v' : 't') : undefined;
+  const inSystem = { y: '', a: '', dy: '', t: 't', v: 'v' };
+  const owed = rel(twice && d.chance(0.6) ? 'v' : 't');
+  const ofS = { y: '', a: '', dy: '', t: 's.t', v: 's.v' };
+  const s0 = `part def S0 { part c : C; part d : C; attribute k : Real = ${lit(k)}; ${t0} ${twice ? 'attribute v : Real = 2.0 * t;' : ''} ${mine ? `assert constraint { ${mine.text(inSystem)} }` : ''}`;
+  const s = `part def S :> S0 { ${redefined} ${inS ? feature : ''}`;
+  // The promises, each of a part of S0 or of S; or of one by the name S does not have.
+  const promises: { of: 'c' | 'd'; r: Relation; by: string; lost: boolean }[] = [];
+  let gone = false;
+  const promise = (of: 'c' | 'd'): void => {
+    const lost = of === 'c' && c === 'c2' && d.chance(0.2);
+    gone ||= lost;
+    const r = rel(of === 'd' ? 'dy' : hasA && d.chance(0.5) ? 'a' : 'y');
+    promises.push({ of, r, lost, by: lost ? 'S::c' : d.chance(0.4) || (of === 'd' && redefined === '') ? `S0::${of}` : of === 'd' ? 'S0::d' : redefined === '' ? 'S0::c' : `S::${c}` });
+  };
+  if (d.chance(0.85)) promise('c');
+  if (d.chance(0.8)) promise('d');
+  if (promises.length === 0 || d.chance(0.2)) promise(d.of(['c', 'd']));
+  const subs = promises.map((p, i) => `requirement Sub${i} { subject c : C; require constraint { ${p.r.text(byC)} } } satisfy Sub${i} by ${p.by};`).join(' ');
+  const statedOf = (name: string): Stated => {
+    const general = name === 'S0';
+    return {
+      promises: promises.map((p, i) => ({ ...p, i })).filter((p) => !p.lost && (!general || p.by.startsWith('S0'))).map((p) => ({ of: p.of, holds: p.r.holds, name: `Sub${p.i}` })),
+      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: own.holds }, { of: 'd' as const, holds: (p: Point) => own.holds({ ...p, y: p.dy }) }] : [])],
+      system: mine ? [mine.holds] : [],
+      loose: as === 'default',
+      computed: { ...(hasA ? { a: (y: number) => (how === '= 2.0 * a' ? y / 2 : y - 1) } : {}), byAssert: how === 'assert', t: sumOf },
+      owes: owed.holds,
+    };
+  };
+  const both = !inS && d.chance(0.4);
+  const names = ['S', 'w', ...(both ? ['S0'] : [])];
+  const text = `${component} ${s0} } ${s} } part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
+  const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
+  return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
+}
+
+/** A point of the grid that keeps what `held` picks and, with `broken`, breaks what is owed. */
+export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean }): Point | undefined {
+  const asserts = c.asserts.filter((a) => held.asserts?.(a.of) ?? true);
+  // What is said of the parts reads nothing of the system's values, and the other way about.
+  const ofParts = [...c.promises.filter((p) => held.promises?.(p) ?? true).map((p) => p.holds), ...asserts.map((a) => a.holds)];
+  const ofSystem = [...c.system, ...(held.broken ? [(p: Point) => !c.owes(p)] : [])];
+  // Eighths, since v is twice t; and wider than any bound on the other part or on the sum asks for.
+  const grid = (from: number, to: number, step: number): number[] => Array.from({ length: (to - from) / step + 1 }, (_, i) => from + i * step);
+  const [ys, dys, as, ts] = [grid(-12, 16, 1 / 8), grid(-12, 16, 1 / 4), grid(-4, 10, 1 / 4), grid(-4, 12, 1 / 8)];
+  // a from y where something joins the two, and any where nothing does.
+  const from = c.computed.a !== undefined && (!c.computed.byAssert || asserts.some((a) => a.of === 'c')) ? c.computed.a : undefined;
+  const p: Point = { a: 0, y: 0, dy: 0, t: 0, v: 0 };
+  const free = c.loose && held.byDefault !== true;
+  const whole = (t: number): boolean => { p.t = t; p.v = 2 * t; return ofSystem.every((h) => h(p)); };
+  if (free && !ts.some(whole)) return undefined;
+  for (p.y of ys) for (p.dy of dys) {
+    if (!free && !whole(c.computed.t(p))) continue;
+    for (p.a of from !== undefined ? [from(p.y)] : c.computed.a !== undefined ? as : [0]) if (ofParts.every((h) => h(p))) return { ...p };
+  }
+  return undefined;
 }
