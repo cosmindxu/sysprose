@@ -137,6 +137,8 @@ import {
   type InstanceAbstention,
   type InstanceReading,
 } from './defining-equation';
+import { resolveFullName } from './bind';
+import { headOf, namesOf, partsOf } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { isNonNormativeStatement } from './statement-kind';
 import {
@@ -641,7 +643,24 @@ function relationReads(model: Model, el: ElementRecord, instance?: string): Elem
   if (!node) return [];
   const scope = relationScope(model, el);
   const keyed = keyedNames(model, el, node, scope, instance);
-  return relationVarsOf(node, keyed?.nameToId ?? scope);
+  return [...new Set([...relationVarsOf(node, keyed?.nameToId ?? scope), ...outerReads(model, el, raw)])];
+}
+
+/** The variables `el` reads by a name of a scope around its owner, or by a qualified one: each as it is read where it is declared. */
+function outerReads(model: Model, el: ElementRecord, raw: string): ElementId[] {
+  const { ownerId } = el;
+  if (ownerId == null) return [];
+  const around = new Set<ElementId | null>(model.ancestors(ownerId).map((a) => a.id));
+  const own = new Set<ElementId | null>([ownerId, ...generalizationsOf(model, ownerId).map((g) => g.id)]);
+  return [...namesOf(raw)].flatMap((name) => {
+    const [head, rest] = headOf(name);
+    const e = resolveFullName(model, head, ownerId);
+    if (e === undefined || e.attrs.isLibrary === true || !isUsage(e.eClass) || own.has(e.ownerId) || !(head.includes('::') || around.has(e.ownerId))) return [];
+    const at: ElementRecord = { ...el, ownerId: e.ownerId, attrs: { expression: partsOf(head).at(-1)! + rest } };
+    const node = parseRelationBody(String(at.attrs.expression))?.node;
+    const scope = relationScope(model, at);
+    return node === undefined ? [] : relationVarsOf(node, keyedNames(model, at, node, scope)?.nameToId ?? scope);
+  });
 }
 
 /** A string literal in a relation body (a backslash escapes the next character): double-quoted, a single quote opens a NAME. */

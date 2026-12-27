@@ -101,7 +101,9 @@ export function unvalued(model: Model, at: ElementRecord, name: string | undefin
   const f = steps?.at(-1);
   if (f === undefined || (f.eClass !== 'AttributeUsage' && f.eClass !== 'ReferenceUsage') || f.attrs.isLibrary === true) return undefined;
   if (isBound(model, f)) return undefined;
-  return unsettled(model, f) === effectiveNameOf(model, f) ? (name ?? effectiveNameOf(model, f)) : unsettled(model, f);
+  const without = unsettled(model, f);
+  if (without?.missing !== true) return undefined;
+  return without.name === effectiveNameOf(model, f) ? (name ?? without.name) : without.name;
 }
 
 /** Does a binding end at `f` or at what it redefines? It then has a value this tool may read. */
@@ -258,7 +260,8 @@ class Lists {
     if (apart !== undefined) throw new Unread(callee, `\`${effectiveNameOf(this.model, apart) ?? 'a part'}\` is one of \`${name}\` and says something of its own, so they need not be alike`);
     if (callee === 'sum') {
       const without = unsettled(this.model, steps.at(-1)!);
-      if (without !== undefined) throw new Unread(callee, `\`${without === effectiveNameOf(this.model, steps.at(-1)!) ? text : without}\` has no value`);
+      const said = without?.name === effectiveNameOf(this.model, steps.at(-1)!) ? text : without?.name;
+      if (without !== undefined) throw new Unread(callee, without.missing ? `\`${said}\` has no value` : `\`${said}\` is given a value this tool does not read, so the values need not be alike`);
     }
     this.several.add(f.id);
     return [{ text, times: count }];
@@ -382,36 +385,54 @@ function tellsApart(model: Model, f: ElementRecord): ElementRecord | undefined {
   return undefined;
 }
 
-/** The name of what the value of `f` needs and the model does not state; `undefined` where all of it is stated, in every special of it as well. */
-function unsettled(model: Model, f: ElementRecord, on: ReadonlySet<ElementId> = new Set()): string | undefined {
+/** Why the value of a feature is not one the model states: what has none, or what is given one this tool does not read. */
+interface Unsettled {
+  name: string;
+  missing: boolean;
+}
+
+/** The features {@link unsettled} is at: the value of one may be a sum over itself. */
+const asking = new Set<ElementId>();
+
+/** What the value of `f` needs and the model does not state; `undefined` where all of it is stated, in every special of it as well. */
+function unsettled(model: Model, f: ElementRecord, nested = false): Unsettled | undefined {
   const name = effectiveNameOf(model, f) ?? '?';
-  if (on.has(f.id)) return name;
-  const deeper = new Set([...on, f.id]);
-  const missing = (g: ElementRecord): string | undefined => {
-    const { value } = g.attrs;
-    if (typeof value !== 'string') return undefined;
-    for (const ref of namesOf(value)) {
-      if (WORDS.has(ref)) continue;
-      const node = refOf(ref);
-      try {
+  if (asking.has(f.id)) return { name, missing: false };
+  asking.add(f.id);
+  try {
+    return needsOf(model, f, name, nested);
+  } finally {
+    asking.delete(f.id);
+  }
+}
+
+function needsOf(model: Model, f: ElementRecord, name: string, nested: boolean): Unsettled | undefined {
+  const needs = (g: ElementRecord): Unsettled | undefined => {
+    if (typeof g.attrs.value !== 'string') return undefined;
+    try {
+      const several: Several = new Set();
+      const value = withCalls(model, g, LISTED.test(g.attrs.value) ? withLists(model, g, g.attrs.value, several) : g.attrs.value);
+      for (const ref of namesOf(value)) {
+        if (WORDS.has(ref)) continue;
+        const node = refOf(ref);
         const to = node === undefined ? undefined : stepsNamed(model, g, node);
-        if (to === undefined || !to.every((x) => holdsOne(model, x))) return ref;
-        const without = unsettled(model, to.at(-1)!, deeper);
+        if (to === undefined || !to.every((x) => several.has(x.id) || holdsOne(model, x))) return { name, missing: false };
+        const without = unsettled(model, to.at(-1)!, true);
         if (without !== undefined) return without;
-      } catch (e) {
-        if (e instanceof NotRead) return ref;
-        throw e;
       }
+      return undefined;
+    } catch (e) {
+      if (e instanceof NotRead || e instanceof Unread) return { name, missing: false };
+      throw e;
     }
-    return undefined;
   };
   const stated = [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
-  if (stated === undefined) return name;
-  const own = missing(stated);
+  if (stated === undefined) return { name, missing: true };
+  const own = needs(stated);
   if (own !== undefined) return own;
-  for (const g of on.size > 0 ? [] : model.ofKind('AttributeUsage', 'ReferenceUsage')) {
+  for (const g of nested ? [] : model.ofKind('AttributeUsage', 'ReferenceUsage')) {
     if (g.attrs.value === undefined || !redefinedClosure(model, g).some((x) => x.id === f.id)) continue;
-    const without = missing(g);
+    const without = needs(g);
     if (without !== undefined) return without;
   }
   return undefined;

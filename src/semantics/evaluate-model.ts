@@ -5586,9 +5586,6 @@ function readThroughSpecialisers(
   }
   if (missing.length === 0) return;
 
-  const walks = new Map<string, Specialisers>();
-  for (const m of [...missing, ...valued]) walks.set(m.name, specialisersOf(model, m.feature));
-
   // Contexts in the order the walk met them, from the measures with no value
   // only: a context that merely overrides a valued name has nothing to answer.
   // A context that SPECIALISES the constraint's owner (`part light : D`)
@@ -5598,6 +5595,20 @@ function readThroughSpecialisers(
   const specialising = new Set(
     pass.definitions.specialisersOf(el.ownerId).map((x) => x.id),
   );
+  // A measure the owner has from its general is one of its siblings' as well: what they say of it is of them, not of the owner.
+  const walks = new Map<string, Specialisers>();
+  const besides = new Set<string>();
+  for (const m of [...missing, ...valued]) {
+    const walk = specialisersOf(model, m.feature);
+    if (m.feature.ownerId !== el.ownerId) {
+      for (const ctx of [...walk.byContext.keys()]) {
+        if (ctx !== null && specialising.has(ctx)) continue;
+        besides.add(m.name);
+        walk.byContext.delete(ctx);
+      }
+    }
+    walks.set(m.name, walk);
+  }
   // Nor one an expanded group reads as its own instance (RB5's q1 `bind p.x = K` makes q1's p, the
   // instance Q's p group files a row for): a second row of that name, on the same element.
   const standing = new Set(groups.filter((g) => g.expanded).flatMap((g) => [...(g.standsFor?.values() ?? [])]));
@@ -5646,7 +5657,8 @@ function readThroughSpecialisers(
       // one, an agent would set the wrong thing.
       const capped = pastCapCause(model, m.feature, pass);
       if (capped) return capped;
-      if (reader) return `${m.name} has no value anywhere: ${assertedReaderSentence(model, reader, m.name)}`;
+      if (reader) return `${m.name} has no value ${besides.has(m.name) ? 'here' : 'anywhere'}: ${assertedReaderSentence(model, reader, m.name)}`;
+      if (besides.has(m.name)) return `${m.name} has no value here${checked ? ' and no asserted equation' : ''}`;
       return checked
         ? `${m.name} has no value anywhere, no asserted equation, and nothing specialises it`
         : `${m.name} has no value anywhere and nothing specialises it`;

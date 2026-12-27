@@ -280,7 +280,8 @@ class Forms {
     const h = this.holder(n, ['a', 'most'], mass, `constraint c${n} : K${n} { in p = a; in q = most; }`);
     this.want('bodies', h, `c${n}`, (v) => {
       if (beside) return this.judge(this.add([v.a, there]), op, v.most);
-      const [x, y] = [this.judge(v.a, op, there), this.judge(v.most, op, this.add([v.most, there]))];
+      // The second half is as true of any amount as of none: a proof may say so where the amount is not given.
+      const [x, y] = [this.judge(v.a, op, there), this.judge(v.most ?? 0, op, this.add([v.most ?? 0, there]))];
       return x === 'false' || y === 'false' ? 'false' : x === 'open' || y === 'open' ? 'open' : 'true';
     }, ['a', 'most'], mass ? 'all' : 'numeric');
   }

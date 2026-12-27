@@ -412,6 +412,12 @@ class Bodies {
       }
       break;
     }
+    // One of a package is named in full, wherever it is read.
+    const full = [...model.ancestors(f.id).reverse(), f];
+    if (full.length > 1 && full.slice(0, -1).every((e) => e.eClass.endsWith('Package')) && full.every((e) => e.declaredName !== undefined)) {
+      const text = full.map((e) => exprRef(e.declaredName!)).join('::');
+      if (resolveFullName(model, text, u.el.ownerId)?.id === f.id) return text;
+    }
     throw no();
   }
 

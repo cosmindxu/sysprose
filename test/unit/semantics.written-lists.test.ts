@@ -39,6 +39,11 @@ describe('the sum of a list', () => {
     expect([got['v::k'], got['v::l']]).toEqual(['TTTT', 'FFFF']);
   });
 
+  it('adds up what is a sum itself', async () => {
+    const got = await answers(`${WHEEL} part def Car { part w : Wheel[4]; attribute total : MassValue = sum(w.mass) + 10 [kg]; } part v { part cars : Car[2]; constraint k { sum(cars.total) <= 100 [kg] } constraint l { sum(cars.total) < 100 [kg] } }`);
+    expect([got['v::k'], got['v::l']]).toEqual(['TTTT', 'FFFF']);
+  });
+
   it('is put into the body of a constraint typed by a definition', async () => {
     const got = await read('constraint def Total { in xs : MassValue[0..*]; in most : MassValue; sum(xs) <= most } part v { attribute a : MassValue = 2 [kg]; attribute b : MassValue = 2000 [g]; constraint k : Total { in xs = (a, b); in most = 4 [kg]; } }');
     expect(got).toEqual({ text: '(a + b) <= (4 [kg])', why: [] });
@@ -54,13 +59,14 @@ describe('the sum of a list', () => {
     ['maybe none', 'part w : Wheel[0..1]; part x : Wheel;', 'sum((w.mass, x.mass)) <= 1 [kg]', 'there may be no `w`'],
     ['four, one of them another', 'part w : Wheel[4]; part x :> w { attribute :>> mass = 99 [kg]; }', 'sum(w.mass) <= 1 [kg]', '`x` is one of `w` and says something of its own'],
     ['four with no amount', 'part w : Bare[4];', 'sum(w.mass) <= 1 [kg]', '`w.mass` has no value'],
+    ['a sum over itself', 'part w : Round[4];', 'sum(w.n) <= 1.0', '`w.n` is given a value this tool does not read, so the values need not be alike'],
     ['a list with no value', 'attribute xs : Real[0..*];', 'sum(xs) <= 1.0', '`xs` has no value'],
     ['nothing', '', 'sum(()) <= 1.0', ''],
     ['temperatures and lengths', 'attribute a : MassValue = 1 [kg]; attribute b : LengthValue = 1 [m];', 'sum((a, b)) <= 1 [kg]', ''],
     ['a plain number and a mass', 'attribute a : MassValue = 1 [kg];', 'sum((a, 1.0)) <= 1 [kg]', ''],
     ['words', 'attribute a : String = "x";', 'sum((a, a)) == a', 'it needs a number where it has a string'],
   ])('is not read over %s', async (_, features, test, why) => {
-    const got = await read(`${WHEEL} part def Bare { attribute mass : MassValue; } part v { ${features} constraint k { ${test} } }`);
+    const got = await read(`${WHEEL} part def Bare { attribute mass : MassValue; } part def Round { attribute n : Real = sum((n, 1.0)); } part v { ${features} constraint k { ${test} } }`);
     expect(got.why).toHaveLength(1);
     expect(got.why[0]).toMatch(/^`sum` is not read: /);
     expect(got.why[0]).toContain(why);

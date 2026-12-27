@@ -62,6 +62,11 @@ describe('answers that were wrong', () => {
     expect([got['v::a'], got['v::b'], got['v::c'], got['v::d'].slice(0, 2)]).toEqual(['----', '----', '----', 'FF']);
   });
 
+  it('a constraint of one part is not asked of another part of the same definition', async () => {
+    const got = await answers(`${LIMIT} part def H { attribute a : Real; } part h : H { attribute :>> a = 3.0; } part x : H { constraint k : Limit { in m = a; in most = 5.0; } constraint i { a <= 5.0 } }`);
+    expect(got).toEqual({ 'x::k': '----', 'x::i': '----' });
+  });
+
   it('a default stands against an assertion, whether its body is written here or elsewhere', async () => {
     const got = await answers('constraint def Eq { in a : Real; in b : Real; a == b } part q { attribute L : Real default = 9.0; attribute K : Real = 50.0; assert constraint e : Eq { in a = L; in b = K; } constraint c { L <= 10.0 } } part r { attribute L : Real default = 9.0; attribute K : Real = 50.0; assert constraint e { L == K } constraint c { L <= 10.0 } }');
     expect([got['q::e'].slice(0, 2), got['q::c'].slice(0, 2)]).toEqual(['FF', 'TT']);
