@@ -19,7 +19,7 @@ The two pages are files: open them in a browser from a copy of the repository.
 | Release | Date | 1. Wrong for each 1,000 definite answers | 2. OMG formulas answered | 3. OMG files loaded and saved without loss | 4. Known wrong answers, in items | 5. Load; longest task after an edit | 6. Use by others | 7. Language elements decided / partial / refused / unmeasured |
 |---|---|---|---|---|---|---|---|---|
 | `c1f66425` | 2026-12-26 | 7.2 (40 of 5,571; seeds 20000 to 20199) | 1 of 67, where 7 could be | 252 of 252 | 4 | 1,428 ms; 407 ms (load average 8 to 9 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
-| the third, the commit that adds this row | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
+| the third, the commit that adds this row | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
 
 Notes on the third release (2026-12-27):
 
@@ -30,7 +30,9 @@ Notes on the third release (2026-12-27):
   the searches and reviews for this release found, some of them also in the release before, and one is an open question of how
   the standard is to be read, which the count takes in.
 - *Metric 5.* The check after an edit now runs in short steps, so the page is held for less.
-- *Metrics 2 and 7.* Not worked on in this release.
+- *Metric 7.* One element went from partial to refused: a fault in what is said of operators the tool does not read is gone, and
+  they are now plainly refused.
+- *Metric 2.* Not worked on in this release.
 
 Notes on `c1f66425`:
 

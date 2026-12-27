@@ -6920,9 +6920,9 @@
   "open_raw": 79,
   "open": 79,
   "open_by": {
-   "FALSE": 0,
-   "WEAKER": 42,
-   "POLISH": 35,
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 32,
    "HELD": 2
   },
   "new": 0,
@@ -6942,5 +6942,1029 @@
   },
   "cum_new": 365,
   "cum_closed": 286
+ },
+ {
+  "idx": 217,
+  "sha": "ecb20020",
+  "when": "2026-12-22T23:05:16+01:00",
+  "day": "2026-12-22",
+  "subject": "Merge interfaces-rows: formal verification of the four areas, and Drive",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 4,
+  "closed": 4,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 4,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 3,
+   "HELD": 0
+  },
+  "cum_new": 369,
+  "cum_closed": 290
+ },
+ {
+  "idx": 218,
+  "sha": "102ff759",
+  "when": "2026-12-23T01:51:17+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: state-machine starts, flows without from, library aliases",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 292
+ },
+ {
+  "idx": 219,
+  "sha": "c8901d3a",
+  "when": "2026-12-23T03:09:18+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: full connect form, variant references",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 292
+ },
+ {
+  "idx": 220,
+  "sha": "11e20b78",
+  "when": "2026-12-23T04:38:09+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: connection-end minimums, fifty rules checked",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 292
+ },
+ {
+  "idx": 221,
+  "sha": "95637395",
+  "when": "2026-12-23T05:49:27+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: unread notations refused by name",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 292
+ },
+ {
+  "idx": 222,
+  "sha": "a6a506d4",
+  "when": "2026-12-23T08:45:19+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: connection ends, aliases in paths, 56 rules checked",
+  "open_raw": 79,
+  "open": 79,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 33,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 292
+ },
+ {
+  "idx": 223,
+  "sha": "49b9180e",
+  "when": "2026-12-23T10:22:17+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: then leads from the nearest action (SysML v2 7.17.4)",
+  "open_raw": 78,
+  "open": 78,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 293
+ },
+ {
+  "idx": 224,
+  "sha": "af5d5729",
+  "when": "2026-12-23T11:30:56+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: runs of actions take guarded steps",
+  "open_raw": 78,
+  "open": 78,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 32,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 371,
+  "cum_closed": 293
+ },
+ {
+  "idx": 225,
+  "sha": "e05161ea",
+  "when": "2026-12-23T12:37:55+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: succession flows, tagged ends, requirements plan",
+  "open_raw": 90,
+  "open": 90,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 40,
+   "POLISH": 43,
+   "HELD": 2
+  },
+  "new": 12,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 11,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 383,
+  "cum_closed": 293
+ },
+ {
+  "idx": 226,
+  "sha": "e7b0ef89",
+  "when": "2026-12-23T13:47:35+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: reasons for every refusal, verify --require-clauses",
+  "open_raw": 89,
+  "open": 89,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 43,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 1,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 383,
+  "cum_closed": 294
+ },
+ {
+  "idx": 227,
+  "sha": "6cecaf7a",
+  "when": "2026-12-23T15:23:09+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: texts over inherited clauses, read-back, 62 rules checked",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 41,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 383,
+  "cum_closed": 296
+ },
+ {
+  "idx": 228,
+  "sha": "78193ceb",
+  "when": "2026-12-23T16:27:10+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: relations keep their paths, 67 rules checked",
+  "open_raw": 88,
+  "open": 88,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 42,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 384,
+  "cum_closed": 296
+ },
+ {
+  "idx": 229,
+  "sha": "bba25c3f",
+  "when": "2026-12-23T18:12:50+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: every construct decided, said or refused",
+  "open_raw": 88,
+  "open": 88,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 42,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 384,
+  "cum_closed": 296
+ },
+ {
+  "idx": 230,
+  "sha": "9ef9f8b5",
+  "when": "2026-12-23T19:56:22+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: inherited state content, action runs, grammar-wide audit",
+  "open_raw": 88,
+  "open": 88,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 42,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 384,
+  "cum_closed": 296
+ },
+ {
+  "idx": 231,
+  "sha": "19f37ddc",
+  "when": "2026-12-23T21:04:00+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: equivalent forms compared, property-draft examples",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 41,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 384,
+  "cum_closed": 297
+ },
+ {
+  "idx": 232,
+  "sha": "190d8fc3",
+  "when": "2026-12-23T23:02:34+01:00",
+  "day": "2026-12-23",
+  "subject": "Merge interfaces-rows: do send as an effect, findings by class, tests side by side",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 41,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 384,
+  "cum_closed": 297
+ },
+ {
+  "idx": 233,
+  "sha": "a3ab0fef",
+  "when": "2026-12-24T01:39:14+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: accept when/at, requirement reports, Problems filter, CI in parallel",
+  "open_raw": 86,
+  "open": 86,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 3,
+  "closed": 4,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 3,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 4,
+   "HELD": 0
+  },
+  "cum_new": 387,
+  "cum_closed": 301
+ },
+ {
+  "idx": 234,
+  "sha": "4a1d1ef7",
+  "when": "2026-12-24T04:33:50+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: every OMG example loads and saves; branches and loops run whole",
+  "open_raw": 86,
+  "open": 86,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 389,
+  "cum_closed": 303
+ },
+ {
+  "idx": 235,
+  "sha": "eed5428a",
+  "when": "2026-12-24T05:46:33+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: fewer wrong warnings, every part of a flow and an end read",
+  "open_raw": 86,
+  "open": 86,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 389,
+  "cum_closed": 303
+ },
+ {
+  "idx": 236,
+  "sha": "9177ce10",
+  "when": "2026-12-24T06:26:47+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: the power operator in every check",
+  "open_raw": 86,
+  "open": 86,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 389,
+  "cum_closed": 303
+ },
+ {
+  "idx": 237,
+  "sha": "0430dde1",
+  "when": "2026-12-24T07:47:37+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: what a state's action performs, and saves that keep the declaring words",
+  "open_raw": 89,
+  "open": 89,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 39,
+   "POLISH": 42,
+   "HELD": 2
+  },
+  "new": 3,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 392,
+  "cum_closed": 303
+ },
+ {
+  "idx": 238,
+  "sha": "96335273",
+  "when": "2026-12-24T09:57:52+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: state behaviours and effects perform all their action holds",
+  "open_raw": 89,
+  "open": 89,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 39,
+   "POLISH": 42,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 393,
+  "cum_closed": 304
+ },
+ {
+  "idx": 239,
+  "sha": "e7e6c22b",
+  "when": "2026-12-24T12:29:35+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: unknown units, true warnings and reasons over the OMG examples",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 3,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 3,
+   "HELD": 0
+  },
+  "cum_new": 394,
+  "cum_closed": 307
+ },
+ {
+  "idx": 240,
+  "sha": "85f13d62",
+  "when": "2026-12-24T15:15:13+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: every name, number and note of the OMG examples is in their save",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 6,
+   "WEAKER": 39,
+   "POLISH": 40,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 394,
+  "cum_closed": 307
+ },
+ {
+  "idx": 241,
+  "sha": "4a544e83",
+  "when": "2026-12-24T16:40:27+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: a z3 given up no longer hangs the process, and values given by a path are read",
+  "open_raw": 87,
+  "open": 87,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 41,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 1,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 396,
+  "cum_closed": 309
+ },
+ {
+  "idx": 242,
+  "sha": "ac88dbd3",
+  "when": "2026-12-24T21:08:56+01:00",
+  "day": "2026-12-24",
+  "subject": "Merge interfaces-rows: every part that reads a value reads the same one, or says it cannot",
+  "open_raw": 89,
+  "open": 89,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 43,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 398,
+  "cum_closed": 309
+ },
+ {
+  "idx": 243,
+  "sha": "8140e733",
+  "when": "2026-12-25T10:57:35+01:00",
+  "day": "2026-12-25",
+  "subject": "Merge interfaces-rows: every reader held to one reading over drawn models, and other people's models read and saved",
+  "open_raw": 98,
+  "open": 98,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 52,
+   "HELD": 2
+  },
+  "new": 9,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 9,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 407,
+  "cum_closed": 309
+ },
+ {
+  "idx": 244,
+  "sha": "45721797",
+  "when": "2026-12-25T14:45:10+01:00",
+  "day": "2026-12-25",
+  "subject": "Merge interfaces-rows: API server and collaboration access, install guide linked",
+  "open_raw": 100,
+  "open": 100,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 54,
+   "HELD": 2
+  },
+  "new": 2,
+  "closed": 0,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "cum_new": 409,
+  "cum_closed": 309
+ },
+ {
+  "idx": 245,
+  "sha": "3b351d1a",
+  "when": "2026-12-26T13:02:40+01:00",
+  "day": "2026-12-26",
+  "subject": "Merge interfaces-rows: access to a local server and relay",
+  "open_raw": 98,
+  "open": 98,
+  "open_by": {
+   "FALSE": 5,
+   "WEAKER": 39,
+   "POLISH": 52,
+   "HELD": 2
+  },
+  "new": 0,
+  "closed": 2,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 0,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 409,
+  "cum_closed": 311
+ },
+ {
+  "idx": 246,
+  "sha": "20ad7c6f",
+  "when": "2026-12-26T18:25:28+01:00",
+  "day": "2026-12-26",
+  "subject": "Merge interfaces-rows: names in proofs, a machine's own actions, units of families, requirement reports",
+  "open_raw": 106,
+  "open": 106,
+  "open_by": {
+   "FALSE": 9,
+   "WEAKER": 39,
+   "POLISH": 56,
+   "HELD": 2
+  },
+  "new": 13,
+  "closed": 5,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 4,
+   "WEAKER": 0,
+   "POLISH": 9,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 5,
+   "HELD": 0
+  },
+  "cum_new": 422,
+  "cum_closed": 316
+ },
+ {
+  "idx": 247,
+  "sha": "2b807f49",
+  "when": "2026-12-26T20:35:54+01:00",
+  "day": "2026-12-26",
+  "subject": "Merge interfaces-rows: a call of a calculation is read as its formula",
+  "open_raw": 106,
+  "open": 106,
+  "open_by": {
+   "FALSE": 9,
+   "WEAKER": 39,
+   "POLISH": 56,
+   "HELD": 2
+  },
+  "new": 1,
+  "closed": 1,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 0,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 423,
+  "cum_closed": 317
+ },
+ {
+  "idx": 248,
+  "sha": "952f6c8d",
+  "when": "2026-12-27T13:44:58+01:00",
+  "day": "2026-12-27",
+  "subject": "Merge interfaces-rows: third release, what a model says is answered as it says, or not at all",
+  "open_raw": 123,
+  "open": 123,
+  "open_by": {
+   "FALSE": 7,
+   "WEAKER": 41,
+   "POLISH": 73,
+   "HELD": 2
+  },
+  "new": 21,
+  "closed": 4,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 7,
+   "WEAKER": 0,
+   "POLISH": 14,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 3,
+   "WEAKER": 0,
+   "POLISH": 1,
+   "HELD": 0
+  },
+  "cum_new": 444,
+  "cum_closed": 321
  }
 ]

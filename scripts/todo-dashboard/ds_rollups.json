@@ -2187,6 +2187,28 @@
    }
   },
   {
+   "id": 459,
+   "tier": "false",
+   "title": "Wrong answers, open: a run of an action that shows a value from before.",
+   "section": "Wrong answers an independent reading found (2026-12-26)",
+   "subs": [
+    {
+     "key": "2",
+     "text": "A step with steps that redefines an `if`: the run is not complete, and z is still shown as 0 though the `if` may have changed x: `part h { attribute x : Integer := 0; attribute y : Integer := 0; attribute z : Integer := ",
+     "status": "open",
+     "closed_day": "",
+     "closed_by": ""
+    }
+   ],
+   "counts": {
+    "open": 1,
+    "closed": 0,
+    "narrowed": 0,
+    "ruled": 0,
+    "held": 0
+   }
+  },
+  {
    "id": 302,
    "tier": "weaker",
    "title": "Abstentions left in bounds and consistency (rollup; sound, only weaker).",
@@ -2210,11 +2232,11 @@
   }
  ],
  "totals": {
-  "open": 210,
+  "open": 211,
   "closed": 15,
   "narrowed": 4,
   "ruled": 1,
   "held": 4,
-  "subs": 234
+  "subs": 235
  }
 }
