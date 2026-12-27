@@ -42,22 +42,26 @@ const UNNAMED = new Set(['all', 'meta', 'new']);
 
 class CannotFollow extends Error {}
 
-const known = new WeakMap<Model, { rev: number; of: Map<ElementId, About | undefined> }>();
+const known = new WeakMap<Model, { rev: number; of: Map<string, About | undefined> }>();
 
-/** What the element `id` says is about, by its texts in the reading `model`; `undefined` where that cannot be told. */
-export function aboutOf(model: Model, id: ElementId): About | undefined {
+/**
+ * What the element `id` says is about, by its texts in the reading `model`; `undefined` where that cannot be told. A part of an
+ * asserted conjunction is a row of its own, and no element: it says no more than `part`, its own words.
+ */
+export function aboutOf(model: Model, id: ElementId, part?: string): About | undefined {
   let memo = known.get(model);
   if (memo === undefined || memo.rev !== model.rev) known.set(model, (memo = { rev: model.rev, of: new Map() }));
-  if (memo.of.has(id)) return memo.of.get(id);
-  // A part of an asserted conjunction is a row of its own, `<id>#<i>`, and no element.
+  const key = part === undefined ? id : `${id}\n${part}`;
+  if (memo.of.has(key)) return memo.of.get(key);
+  // The id of a part is `<id>#<i>`.
   const el = model.get(id) ?? model.get(id.replace(/#\d+$/, ''));
   let about: About | undefined;
   try {
-    about = el === undefined ? undefined : new Walk(model, el).about();
+    about = el === undefined ? undefined : new Walk(model, el, part).about();
   } catch (e) {
     if (!(e instanceof CannotFollow)) throw e;
   }
-  memo.of.set(id, about);
+  memo.of.set(key, about);
   return about;
 }
 
@@ -75,6 +79,7 @@ class Walk {
   constructor(
     private readonly model: Model,
     private readonly el: ElementRecord,
+    private readonly part: string | undefined,
   ) {
     this.said.add(el);
     for (const at of this.said) this.read(at);
@@ -89,7 +94,10 @@ class Walk {
       this.texts++;
       for (const id of [...(at.source ?? []), ...(at.target ?? [])]) this.end(at, this.model.get(id));
     }
-    for (const text of textsOf(this.model, at)) {
+    const texts = textsOf(this.model, at);
+    // Where the reading has other words than the author, which part they are of is not told.
+    const part = at === this.el && this.part !== undefined && texts.size === 1 && [...texts][0]!.includes(this.part) ? this.part : undefined;
+    for (const text of part === undefined ? texts : [part]) {
       this.texts++;
       this.walk(at, tokensOf(text), new Map());
     }

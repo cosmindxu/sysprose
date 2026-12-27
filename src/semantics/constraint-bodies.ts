@@ -108,8 +108,9 @@ class Bodies {
       this.once(el);
       if (generals.refused !== undefined) throw new No(generals.refused);
       if (at === undefined) throw new No('it specialises itself');
-      const others = bodies.filter((b) => b.level !== at).map((b) => b.level.e.eClass);
-      if (second !== undefined || others.includes('ConstraintDefinition') || (at.e.eClass === 'ConstraintDefinition' && others.length > 0)) throw new No('it has two bodies, and both hold');
+      // `:>> c { … }` gives a new body in the place of the one it redefines. Of all else a constraint specialises or names, the body holds beside its own.
+      const inPlaceOf = new Set(redefinedClosure(model, at.e).map((g) => g.id));
+      if (second !== undefined || bodies.some((b) => b.level !== at && !inPlaceOf.has(b.level.e.id))) throw new No('it has two bodies, and both hold');
       for (const s of u.slots) this.replaced(u, s);
       return own ? undefined : this.putIn(u, at, needs);
     } catch (e) {
@@ -125,7 +126,7 @@ class Bodies {
     const above = constraintsAbove(model, el);
     const typed = above.find((g) => g.eClass === 'ConstraintDefinition') ?? above[0];
     const path = model.relationshipsFrom(el.id).map((r) => r.attrs.chain).find((c) => typeof c === 'string');
-    const typedBy = namesOne(el) ? el.declaredName : typed && nameOf(typed);
+    const typedBy = namesOne(model, el) ? el.declaredName : typed && nameOf(typed);
     const name = path ?? (typedBy === undefined ? undefined : exprRef(typedBy));
     const said = parts.map((c) => {
       const direction = typeof c.attrs.direction === 'string' ? `${c.attrs.direction} ` : c.eClass === 'AttributeUsage' ? 'attribute ' : '';
@@ -144,7 +145,7 @@ class Bodies {
     const missing = at === undefined ? [] : this.withoutValue(u, at);
     const also = missing.length === 0 || missing.every((n) => why.includes(`\`${n}\` has no value`)) ? '' : `; and ${listed(missing)} no value`;
     if (at === undefined || at.e === el) return new Refused(`${label} is not read: ${why}${also}`);
-    const kind = at.e.eClass === 'ConstraintDefinition' ? 'is typed by the constraint definition' : namesOne(el) ? 'names the constraint' : 'has its body from the constraint';
+    const kind = at.e.eClass === 'ConstraintDefinition' ? 'is typed by the constraint definition' : namesOne(this.model, el) ? 'names the constraint' : 'has its body from the constraint';
     return new Refused(`${label} ${kind} \`${nameOf(at.e) ?? 'with no name'}\`, whose body this tool does not read with the parameters' values: ${why}${also}`);
   }
 

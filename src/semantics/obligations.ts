@@ -988,7 +988,7 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
   const short = new Map<Obligation, About | undefined>();
   for (const r of rows) {
     if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;
-    const about = aboutOf(model, r.instance?.baseId ?? r.element.id);
+    const about = aboutOf(model, r.instance?.baseId ?? r.element.id, r.expression);
     const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
     if (about === undefined || about.nothing || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
   }

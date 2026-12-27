@@ -68,7 +68,9 @@ export function drawOpenParts(seed: number): OpenParts {
     if (of === 'sum') return oneName ? `sum(${from}ws.m) ${op} ${real(at)}` : `sum((${names.map((w) => `${from}${w}.m`).join(', ')})) ${op} ${real(at)}`;
     return `${oneName ? `${from}ws` : `(${names.map((w) => from + w).join(', ')})`}->forAll {in w : W; w.m ${op} ${real(at)}}`;
   };
-  const list = (from: string, how: string): string => facts.map((f) => `${how} constraint { ${says(f, from)} }`).join(' ');
+  /** The limits on the sum may be on the attribute that has it. */
+  const ofTotal = d.chance(0.5);
+  const list = (from: string, how: string): string => facts.map((f) => `${how} constraint { ${from === '' && f.of === 'sum' && ofTotal ? `t ${f.op} ${real(f.at)}` : says(f, from)} }`).join(' ');
   const parts = oneName ? `part ws : W[${n}];` : names.map((w) => `part ${w} : W;`).join(' ');
   const total = oneName ? 'sum(ws.m)' : `sum((${names.map((w) => `${w}.m`).join(', ')}))`;
   const text = [

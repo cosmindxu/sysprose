@@ -105,3 +105,41 @@ describe('a value whose formula is not read', () => {
     expect((await boundsReport(m, { measure: 'P::E::t', sense: 'min', freeAll: true })).bounds.map((b) => b.outcome)).toEqual([says]);
   }, 60_000);
 });
+
+describe('a statement that is not read leaves open what it is about, and nothing else', () => {
+  const bounds = async (m: Model, measure: string): Promise<unknown[]> => (await boundsReport(m, { measure, sense: 'both', freeAll: true })).bounds.map((b) => [b.outcome, b.value ?? null]);
+  const about = async (m: Model, at: string): Promise<unknown> => ({
+    a: await bounds(m, `${at}::E::a`),
+    b: await bounds(m, `${at}::E::b`),
+    together: (await consistencyReport(m)).groups.filter((g) => g.subject?.typeQualifiedName === `${at}::E`).map((g) => g.outcome),
+    claims: (await verifyModel(m, { engine: 'smt' })).results.filter((r) => r.clause.qualifiedName.startsWith(`${at}::`)).map((r) => [r.clause.qualifiedName, r.claim]),
+  });
+  const SECOND = `package Two { part def E { attribute a : Real; attribute b : Real; assert constraint { a >= 1.5 } assert constraint { b == a + 1.0 } constraint c { b >= 2.5 } }
+    requirement r { subject e : E; require constraint { e.b <= 6.0 } } }`;
+
+  it.each([
+    ['a forAll', 'assert constraint { w->forAll { in x : W; x.m <= 2.5 } }'],
+    ['a sum', 'assert constraint { sum(w.m) <= 2.5 }'],
+  ])('%s of another package', async (_, unread) => {
+    const alone = await about(await modelOf(`${LISTS} ${SECOND}`), 'P::Two');
+    expect(alone).toEqual({ a: [['optimum', 1.5], ['unbounded', null]], b: [['optimum', 2.5], ['unbounded', null]], together: ['consistent'], claims: expect.arrayContaining([['P::Two::E::c', 'proved']]) as unknown });
+    expect(await about(await modelOf(`${LISTS} package One { part def W { attribute m : Real; } part def E { part w : W[3]; ${unread} } } ${SECOND}`), 'P::Two')).toEqual(alone);
+  }, 60_000);
+
+  it('the item of a forAll is not the feature around it that has its name', async () => {
+    const m = await modelOf(`${LISTS} part def W { attribute m : Real; } part def E { part w : W[3]; attribute x : Real; assert constraint { w->forAll { in x : W; x.m <= 2.5 } } assert constraint { x >= 4.0 } }`);
+    expect(await bounds(m, 'P::E::x')).toEqual([['optimum', 4], ['unbounded', null]]);
+    expect((await bounds(m, 'P::W::m')).map((b) => (b as unknown[])[0])).toEqual(['inconclusive', 'inconclusive']);
+  }, 60_000);
+
+  it('a value that is not read and is limited by another statement limits what it is computed from', async () => {
+    const m = await modelOf('part def E { attribute a : Real; attribute t : Real = max(a, 1.0); assert constraint { t <= 4.0 } } requirement r { subject e : E; require constraint { e.a >= 5.0 } }');
+    expect((await consistencyReport(m)).groups.map((g) => g.outcome)).toEqual(['inconclusive']);
+    expect((await bounds(m, 'P::E::a')).map((b) => (b as unknown[])[0])).toEqual(['inconclusive', 'inconclusive']);
+  }, 60_000);
+
+  it('also what each of the parts has', async () => {
+    const m = await modelOf(`${LISTS} part def W { attribute m : Real; assert constraint { m >= 0.0 } } part def E { part w : W[2]; attribute t : Real = sum(w.m); assert constraint { t <= 4.0 } }`);
+    expect((await bounds(m, 'P::W::m'))[1]).not.toEqual(['unbounded', null]);
+  }, 60_000);
+});

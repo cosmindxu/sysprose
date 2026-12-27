@@ -16,10 +16,21 @@ import { importedAnswers, isPublic, resolveInherited } from './resolve-names';
 
 export const CLAUSES: ReadonlySet<unknown> = new Set(['assert', 'require', 'assume']);
 export const isConstraint = (e: ElementRecord): boolean => e.eClass === 'ConstraintUsage' && e.attrs.isLibrary !== true;
-/** `assert lim { … }`: a clause that names a constraint instead of declaring one. */
-export const namesOne = (e: ElementRecord): boolean => CLAUSES.has(e.attrs.requirementRole) && e.attrs.declares === undefined && e.declaredName !== undefined && isConstraint(e);
+const DECLARED = /^(?:Constraint|Requirement|Concern|Viewpoint)Usage$/;
+/** A named clause that says neither that it declares its name nor that it refers by it: one built in the editor or by a program. */
+const saysNeither = (e: ElementRecord): boolean => CLAUSES.has(e.attrs.requirementRole) && e.attrs.declares === undefined && e.attrs.refers !== true && e.declaredName !== undefined;
+/**
+ * `assert lim { … }`: a clause that names a constraint instead of declaring one. The text says which of the two it is
+ * (`attrs.refers`, `attrs.declares`). A clause that says neither names what else has that name there, and declares it where nothing has.
+ */
+export function namesOne(model: Model, e: ElementRecord): boolean {
+  if (!CLAUSES.has(e.attrs.requirementRole) || e.declaredName === undefined || !isConstraint(e)) return false;
+  if (!saysNeither(e)) return e.attrs.declares === undefined;
+  const other = resolveFullName(model, e.declaredName, e.ownerId, { exclude: e.id });
+  return other !== undefined && DECLARED.test(other.eClass) && !saysNeither(other);
+}
 /** `assert lim;` gives nothing the name `lim`; `require lim;` is named after what it requires (SysML v2 `ConstraintUsage::namingFeature`). */
-const isNameless = (e: ElementRecord): boolean => namesOne(e) && e.attrs.requirementRole === 'assert';
+const isNameless = (model: Model, e: ElementRecord): boolean => e.attrs.requirementRole === 'assert' && namesOne(model, e);
 
 /** The constraint asked about, or one it specialises. */
 export interface Level {
@@ -108,11 +119,11 @@ function directly(model: Model, e: ElementRecord): { g?: ElementRecord; path?: s
     // A requirement that takes in another one says so itself, and what that one asks is judged where it is written.
     return e.attrs.requirementRole === 'assert' ? { no: hit === undefined ? `\`${name}\` names nothing here` : `\`${name}\` is no constraint this tool reads there` } : {};
   };
-  const out: { g?: ElementRecord; path?: string; no?: string }[] = namesOne(e) ? [named(unquoteName(e.declaredName)!)] : [];
+  const out: { g?: ElementRecord; path?: string; no?: string }[] = namesOne(model, e) ? [named(unquoteName(e.declaredName)!)] : [];
   for (const r of model.relationshipsFrom(e.id)) {
     if (!isTypingSpecialization(r.eClass) && r.eClass !== 'ReferenceSubsetting') continue;
     const path = typeof r.attrs.chain === 'string' ? r.attrs.chain : undefined;
-    for (const g of (r.target ?? []).flatMap((t) => model.get(t) ?? [])) out.push(path === undefined && r.eClass !== 'Redefinition' && isNameless(g) ? named(unquoteName(g.declaredName)!) : { g, path });
+    for (const g of (r.target ?? []).flatMap((t) => model.get(t) ?? [])) out.push(path === undefined && r.eClass !== 'Redefinition' && isNameless(model, g) ? named(unquoteName(g.declaredName)!) : { g, path });
   }
   return [...out, ...variantGeneral(model, e.id).map((g) => ({ g }))];
 }
@@ -123,13 +134,13 @@ function directly(model: Model, e: ElementRecord): { g?: ElementRecord; path?: s
  * where it names nothing, and a sentence where it does not name one thing.
  */
 function constraintNamed(model: Model, el: ElementRecord, name: string): ElementRecord | string | undefined {
-  const other = (c: ElementRecord): boolean => c.id !== el.id && !isNameless(c);
+  const other = (c: ElementRecord): boolean => c.id !== el.id && !isNameless(model, c);
   const bears = (c: ElementRecord): boolean => other(c) && (!isRelationship(c.eClass) || c.eClass === 'Membership') && (c.declaredShortName === name || effectiveNameOf(model, c) === name);
   const several = `\`${name}\` names more than one thing here`;
   for (let at: ElementId | null = el.ownerId; ; at = model.require(at).ownerId) {
     const own = (at === null ? model.roots() : model.children(at)).filter(bears);
-    const first = own.find((c) => !namesOne(c)) ?? own[0];
-    if (first !== undefined && namesOne(first) && at === el.ownerId) return `another clause beside it names \`${name}\` as well`;
+    const first = own.find((c) => !namesOne(model, c)) ?? own[0];
+    if (first !== undefined && namesOne(model, first) && at === el.ownerId) return `another clause beside it names \`${name}\` as well`;
     if (first !== undefined) return first.eClass === 'Membership' ? model.get(first.target?.[0] ?? '') : first;
     if (at !== null) {
       const has = generalizationsOf(model, at).flatMap((g) => model.children(g.id).filter((c) => bears(c) && isPublic(c)));

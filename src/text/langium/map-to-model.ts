@@ -4291,6 +4291,8 @@ class Mapper {
         // `constraint` unconditionally rewrote every reference into a
         // declaration on every save.
         ...(node.declares ? { declares: node.declares } : node.kind === 'verify' && node.isRequirement ? { declares: 'requirement' } : {}),
+        // `assert lim { … }`: the name is that of the constraint it refers to, even where nothing has that name.
+        ...(!node.declares && node.name !== undefined && clausePath === undefined && /^(?:assert|require|assume)$/.test(node.kind) ? { refers: true } : {}),
         ...(node.negated ? { negated: true } : {}),
       },
     });
