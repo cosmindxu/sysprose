@@ -79,6 +79,7 @@ import {
   anchorFor,
   checkConstraints,
   checkConstraintsSteps,
+  checkRowId,
   checksByRow,
   evaluateFeatureValue,
   readRefusalOf,
@@ -7975,19 +7976,20 @@ function contextRows(model: Model, checks: readonly ConstraintCheck[]): NumericC
     }
     const instances = (c.instances ?? []).filter((i) => i.detail !== undefined);
     if (instances.length === 0) continue;
-    const node = parseRelationBody(c.expression)?.node;
-    const op = node?.kind === 'binary' && isInequalityOp(node.op) ? node.op : undefined;
-    const kind: NumericConstraintResult['kind'] = op
-      ? 'inequality'
-      : node?.kind === 'binary' && (node.op === '==' || node.op === '=')
-        ? 'equality'
-        : 'boolean';
     const name = model.get(c.id)?.declaredName ?? '';
     for (const i of instances) {
+      const raw = i.expression ?? c.expression;
+      const node = parseRelationBody(raw)?.node;
+      const op = node?.kind === 'binary' && isInequalityOp(node.op) ? node.op : undefined;
+      const kind: NumericConstraintResult['kind'] = op
+        ? 'inequality'
+        : node?.kind === 'binary' && (node.op === '==' || node.op === '=')
+          ? 'equality'
+          : 'boolean';
       out.push({
-        id: i.instance !== undefined ? `${c.id}@${i.instance}` : `${c.id}@${i.contextId}`,
+        id: checkRowId(c, i),
         name,
-        raw: c.expression,
+        raw,
         kind,
         ...(op ? { op: op as ComparisonOp } : {}),
         result: i.result,

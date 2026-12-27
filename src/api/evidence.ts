@@ -42,6 +42,7 @@ import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
 import { type ExprNode } from '../semantics/expr';
 import { type ContractRef, type ContractVariable } from '../semantics/contracts';
 import { sharedDefinitions } from '../semantics/defining-equation';
+import { countedByName } from '../semantics/case-rows';
 import { generalizationsOf } from '../semantics/inheritance';
 import { releasedRows } from '../semantics/released-values';
 import {
@@ -1760,7 +1761,8 @@ const VERDICT_RANK: Record<EvidenceVerdict, number> = { fail: 2, inconclusive: 1
  */
 function movedReadings(
   model: Model,
-  holders: Iterable<{ id: ElementId; records: readonly EvidenceRecord[] }>,
+  holders: readonly { id: ElementId; records: readonly EvidenceRecord[] }[],
+  rows: () => readonly Obligation[] = () => obligationsOf(pathValuesNested(model)),
 ): Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }> {
   const out = new Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }>();
   for (const holder of holders) {
@@ -1775,6 +1777,20 @@ function movedReadings(
       known.records.push(...moved);
       known.from.add(holder.id);
       out.set(g.id, known);
+    }
+  }
+  // A requirement that has records answers for all that it says, a clause it inherits or one of a requirement in it too.
+  const having = new Set([...holders.filter((h) => h.records.length > 0 && isRequirement(model.get(h.id)?.eClass ?? '')).map((h) => h.id), ...out.keys()]);
+  const counted = countedByName(model, rows, having);
+  for (const holder of holders) {
+    for (const r of holder.records) {
+      for (const id of counted(r.obligation.requirement, r.obligation.clause)) {
+        const known = out.get(id) ?? { records: [], from: new Set<ElementId>() };
+        if (id === holder.id || known.records.includes(r)) continue;
+        known.records.push(r);
+        known.from.add(holder.id);
+        out.set(id, known);
+      }
     }
   }
   return out;
@@ -2041,7 +2057,7 @@ export function attachEvidence(
   // that is not discharged, whichever order the clauses were written in.
   // A definition whose reading moved onto a usage this attach touched is a
   // target too, and answers for the moved records as well (movedReadings).
-  const moved = movedReadings(model, evidenceHolders(model));
+  const moved = movedReadings(model, evidenceHolders(model), readings.rows);
   for (const [definition, { from }] of moved) {
     if ([...from].some((id) => facetTargets.has(id))) facetTargets.add(definition);
   }
@@ -2190,7 +2206,11 @@ function readingRefusal(
 }
 
 /** The readings of a model, by the requirement that carries each ({@link modelReadings}). */
-export type ModelReadings = () => ReadonlyMap<ElementId, ReadonlySet<string>>;
+export interface ModelReadings {
+  (): ReadonlyMap<ElementId, ReadonlySet<string>>;
+  /** The rows they are of. */
+  rows(): readonly Obligation[];
+}
 
 /**
  * Every reading this model reads each requirement in, by requirement id — the
@@ -2202,10 +2222,12 @@ export type ModelReadings = () => ReadonlyMap<ElementId, ReadonlySet<string>>;
  */
 export function modelReadings(model: Model): ModelReadings {
   let byRequirement: Map<ElementId, Set<string>> | undefined;
-  return () => {
+  let worklist: readonly Obligation[] | undefined;
+  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(pathValuesNested(model)));
+  const read = (): ReadonlyMap<ElementId, ReadonlySet<string>> => {
     if (byRequirement === undefined) {
       byRequirement = new Map();
-      for (const row of obligationsOf(pathValuesNested(model))) {
+      for (const row of rows()) {
         const found = instanceReadingOf(model, row);
         if (found === undefined) continue;
         const known = byRequirement.get(found.requirementId);
@@ -2215,6 +2237,7 @@ export function modelReadings(model: Model): ModelReadings {
     }
     return byRequirement;
   };
+  return Object.assign(read, { rows });
 }
 
 /**
@@ -2510,7 +2533,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
   const graph = modelVersionOf(model).graph;
   const holders = new Map(evidenceHolders(model).map((h) => [h.id, h]));
   const rows: EvidenceStatusRow[] = [];
-  const moved = movedReadings(model, holders.values());
+  const moved = movedReadings(model, [...holders.values()]);
 
   for (const el of model.all()) {
     if (!isUserElement(model, el)) continue;

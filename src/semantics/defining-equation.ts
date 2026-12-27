@@ -45,6 +45,7 @@ import {
   redefinedClosure,
 } from './inheritance';
 import { constraintsAbove, scopesOf } from './constraint-generals';
+import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { boundThroughEnds, endIsRead, endUnread, isConnectedEnd, endUnreadBecause, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
@@ -52,6 +53,7 @@ import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNo
 import { isKindOf } from './metaclasses';
 import { isAbsentValue, isReleasedIn } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
+import { isNonNormativeStatement } from './statement-kind';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, quantityKindDimension, resolveUnit, type Dimension } from './units';
 
@@ -439,6 +441,29 @@ interface WalkedFeature {
   call?: boolean;
 }
 
+/** A clause of a requirement as it is read in others: one written in it, or one of a requirement in it, by its own names ({@link ./requirement-clauses}). */
+export interface ReadClause {
+  /** The clause's id, and those of the requirements it is said through: `<clause>/<requirement>`. */
+  id: string;
+  said: Said;
+  /** The clause itself, or, for one of a requirement in it, that clause as one of its own. */
+  el: ElementRecord;
+  /** The names it reads; none where it is not read. */
+  names: readonly string[];
+}
+
+/** The contexts a relation is read in otherwise than where it is written ({@link DefiningEquations.changingContexts}). */
+interface ContextsRead {
+  /** One for each reading, the first that has it. */
+  listed: ElementRecord[];
+  /** Of those, the ones a feature-only reading lists. */
+  plain: ReadonlySet<ElementId>;
+  /** Every context such a reading tells from the owner, those that read it as one listed does among them. */
+  apart: ReadonlySet<ElementId>;
+  /** How each context that reads it otherwise does: the same for two that read it alike. */
+  keys: ReadonlyMap<ElementId, string>;
+}
+
 /**
  * The defining equations one evaluation pass reads, gathered once per context
  * — with the valueless feature of each name an equation there may define — so
@@ -506,8 +531,16 @@ export class DefiningEquations {
   private specialised?: Map<ElementId, ElementRecord[]>;
   private satisfying?: Map<ElementId, { requirement: ElementRecord; satisfier: ElementRecord }>;
   private readonly clauseContexts = new Map<ElementId, ElementRecord[]>();
+  /** {@link clausesIn} per requirement. */
+  private readonly clauses = new Map<ElementId, readonly ReadClause[]>();
+  /** {@link usageNameOf} per requirement something satisfies. */
+  private usageNames?: Map<ElementId, string>;
+  /** {@link saidThrough}, once asked. */
+  private nested?: Map<ElementId, ReadClause[]>;
+  /** {@link redefinedFor} per requirement. */
+  private readonly redefinedClauses = new Map<ElementId, ReadonlySet<ElementId>>();
   /** {@link changingContexts} per relation and names, with those a feature-only binding reading lists too. */
-  private readonly changing = new Map<string, { listed: ElementRecord[]; plain: ReadonlySet<ElementId> }>();
+  private readonly changing = new Map<string, ContextsRead>();
   /** {@link bindingAround} per context and names (`null`: no binding around it). */
   private readonly bindingAroundMemo = new Map<string, ElementId | null>();
   /** The user elements by the instance a scope rooted at each reads its features in ({@link framesAbove}). */
@@ -813,8 +846,34 @@ export class DefiningEquations {
   instanceNameOf(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    const requirement = this.nameOf(satisfied.requirement) ?? this.qualifiedNameOf(satisfied.requirement.id);
-    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::«satisfy ${requirement}»`;
+    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}`;
+  }
+
+  /**
+   * What {@link instanceNameOf} calls the usage of `requirement` its satisfier has: by its own name, or by where it is declared
+   * (`«satisfy Q1.D»`) where something satisfies another requirement of that name too: a k of each is not one k.
+   */
+  usageNameOf(requirement: ElementRecord): string {
+    if (this.usageNames === undefined) {
+      const called = new Map<string, ElementRecord[]>();
+      for (const rel of this.model.ofKind('Satisfy')) {
+        const r = rel.attrs.isLibrary === true || rel.target?.[0] === undefined ? undefined : this.model.get(rel.target[0]);
+        const name = r === undefined ? undefined : (this.nameOf(r) ?? '');
+        if (r !== undefined && !(called.get(name!) ?? []).includes(r)) called.set(name!, [...(called.get(name!) ?? []), r]);
+      }
+      this.usageNames = new Map();
+      const taken = new Set<string>();
+      for (const [name, rs] of called) {
+        for (const r of rs) {
+          const long = (rs.length === 1 && name !== '' ? name : this.qualifiedNameOf(r.id)).replaceAll('::', '.');
+          let own = long;
+          for (let n = 2; taken.has(own); n += 1) own = `${long}#${n}`;
+          taken.add(own);
+          this.usageNames.set(r.id, `«satisfy ${own}»`);
+        }
+      }
+    }
+    return this.usageNames.get(requirement.id) ?? `«satisfy ${(this.nameOf(requirement) ?? this.qualifiedNameOf(requirement.id)).replaceAll('::', '.')}»`;
   }
 
   /**
@@ -2031,11 +2090,7 @@ export class DefiningEquations {
       if (!names.includes(n)) names.push(n);
     };
     const pending: Array<{ n: string; ofValue: boolean }> = [];
-    for (const c of this.features(written.id)) {
-      const role = c.attrs.requirementRole;
-      if ((role !== 'require' && role !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-      for (const n of relationNamesOf(c.attrs.expression)) pending.push({ n, ofValue: false });
-    }
+    for (const c of this.clausesAt(written.id)) for (const n of c.names) pending.push({ n, ofValue: false });
     const asked = new Set<string>();
     let whole = false;
     while (pending.length > 0 && !whole) {
@@ -3929,13 +3984,8 @@ export class DefiningEquations {
     if ((role !== 'require' && role !== 'assume') || el.ownerId == null) {
       return !this.contextsOf(el, names).plain.has(contextId);
     }
-    for (const c of this.model.children(el.ownerId)) {
-      const r = c.attrs.requirementRole;
-      if ((r !== 'require' && r !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-      const body = parseRelationBody(c.attrs.expression);
-      if (body && this.contextsOf(c, refsIn(body.node, body.literals)).plain.has(contextId)) return false;
-    }
-    return true;
+    if (contextId === el.ownerId) return false;
+    return !this.clausesAt(contextId).some((c) => this.contextsOf(c.el, c.names).apart.has(contextId));
   }
 
   /**
@@ -4065,10 +4115,7 @@ export class DefiningEquations {
    * alone lists (`plain`, {@link bindingReadingIn}): a context is listed where
    * either lists it, so none a feature-only reading lists is ever dropped.
    */
-  private contextsOf(
-    el: Pick<ElementRecord, 'id' | 'ownerId'>,
-    names: readonly string[],
-  ): { listed: ElementRecord[]; plain: ReadonlySet<ElementId> } {
+  private contextsOf(el: Pick<ElementRecord, 'id' | 'ownerId'>, names: readonly string[]): ContextsRead {
     // An answer worked out while the subsetting usages are listed reads none of them ({@link
     // subsettingsBeingListed}): it is kept apart from the one read once they are.
     // The walk asks of `el` only whether it is a relation of the model: a question about a scope's names, asked for each of a
@@ -4082,13 +4129,12 @@ export class DefiningEquations {
     return answer;
   }
 
-  private contextsUncached(
-    el: Pick<ElementRecord, 'id' | 'ownerId'>,
-    names: readonly string[],
-  ): { listed: ElementRecord[]; plain: ReadonlySet<ElementId> } {
+  private contextsUncached(el: Pick<ElementRecord, 'id' | 'ownerId'>, names: readonly string[]): ContextsRead {
     const plain = new Set<ElementId>();
+    const apart = new Set<ElementId>();
+    const keys = new Map<ElementId, string>();
     const owner = el.ownerId;
-    if (owner == null || names.length === 0) return { listed: [], plain };
+    if (owner == null || names.length === 0) return { listed: [], plain, apart, keys };
     // The context with fewer usages around it first, whatever the text put first: only the first context of a reading is listed, and
     // a renamed redefinition written before its definition (`part p2 :>> p` in an instance of Q, Q declared below)
     // took the place of Q::p, whose group then was never made (e5-renamed, reversed). A stable sort: ties keep the text order.
@@ -4113,7 +4159,7 @@ export class DefiningEquations {
     const contexts = [...this.specialisersOf(owner)].sort(
       (a, b) => usageDepth(a) - usageDepth(b) || Number(inPackage(a)) - Number(inPackage(b)),
     );
-    if (contexts.length === 0) return { listed: [], plain };
+    if (contexts.length === 0) return { listed: [], plain, apart, keys };
     const ownAll = this.scope(owner, 'all');
     const ownValue = this.scope(owner, 'value');
     const reads = this.boundReads(owner, names);
@@ -4281,6 +4327,7 @@ export class DefiningEquations {
         const bound = bindingReadingIn(this.model, owner, x.id, reads);
         const byFeature = bindingReadingIn(this.model, owner, x.id, reads, false);
         const key = [...reading, byFeature ?? ''].join(' ');
+        if (changed || byFeature !== ownPlain) apart.add(x.id);
         if ((changed || byFeature !== ownPlain) && !plainReadings.has(key)) {
           plainReadings.add(key);
           plain.add(x.id);
@@ -4288,11 +4335,16 @@ export class DefiningEquations {
         }
         reading.push(bound ?? '');
         if (bound !== ownBound) changed = true;
-      } else if (changed && !plainReadings.has(reading.join(' '))) {
-        plainReadings.add(reading.join(' '));
-        plain.add(x.id);
+      } else if (changed) {
+        apart.add(x.id);
+        if (!plainReadings.has(reading.join(' '))) {
+          plainReadings.add(reading.join(' '));
+          plain.add(x.id);
+        }
       }
       const key = reading.join(' ');
+      // How the relation is read in x, where that is otherwise than its owner does: the same for two contexts that read it alike.
+      let how = changed || apart.has(x.id) ? key : undefined;
       if (changed && !readings.has(key)) {
         readings.add(key);
         listed = true;
@@ -4313,6 +4365,7 @@ export class DefiningEquations {
         if (bound !== undefined) {
           reading.push(`bound~${bound}`);
           const split = reading.join(' ');
+          how = split;
           if (!readings.has(split)) {
             readings.add(split);
             plain.add(x.id);
@@ -4365,6 +4418,10 @@ export class DefiningEquations {
         } catch {
           asserting = x;
         }
+        if (asserting !== undefined) {
+          how = `${key} ${asserting.id}`;
+          apart.add(x.id);
+        }
         if (asserting !== undefined && !readings.has(`${key} ${asserting.id}`)) {
           readings.add(`${key} ${asserting.id}`);
           plain.add(x.id);
@@ -4379,6 +4436,7 @@ export class DefiningEquations {
       if (!listed && !plain.has(x.id) && !relationIsBinding && this.valuedByBinding(x.id, owner, names)) {
         plain.add(x.id);
         listed = true;
+        how = `${key} valued~${x.id}`;
       }
       // A usage one instance of which a binding written in its own element
       // reads otherwise (A7's q2: `bind p.extra = E` makes q2's p a copy of
@@ -4388,14 +4446,17 @@ export class DefiningEquations {
         if (this.boundInRedefiner(x.id, this.boundReads(x.id, names), names) !== undefined) {
           plain.add(x.id);
           listed = true;
+          how = `${key} bound~${x.id}`;
         }
       }
+      if (plain.has(x.id)) apart.add(x.id);
+      if (how !== undefined) keys.set(x.id, how);
       if ((listed || plain.has(x.id)) && !pos.has(x.id)) {
         pos.set(x.id, out.length);
         out.push(x);
       }
     }
-    return { listed: out, plain };
+    return { listed: out, plain, apart, keys };
   }
 
   /**
@@ -4680,29 +4741,127 @@ export class DefiningEquations {
   /**
    * The contexts a relation is read in besides where it is written: for a
    * clause of a requirement — an `assume` or a `require` — every context ANY
-   * clause of that requirement is read differently in, so the requirement is
-   * read there whole, each goal under its own assumptions (`assume A; require
-   * G` where only G changes in `satisfy R by p` still reads A in p); for any
-   * other relation, its own {@link changingContexts}.
+   * clause of the requirement asked for there is read differently in, so the
+   * requirement is read there whole, each goal under its own assumptions
+   * (`assume A; require G` where only G changes in `satisfy R by p` still
+   * reads A in p), whether A is written in R, in a definition of it or in a
+   * requirement in it ({@link ./requirement-clauses}); for any other relation,
+   * its own {@link changingContexts}.
    */
   readingContexts(el: ElementRecord, names: readonly string[]): ElementRecord[] {
     const role = el.attrs.requirementRole;
     if ((role !== 'require' && role !== 'assume') || el.ownerId == null) return this.changingContexts(el, names);
-    let hit = this.clauseContexts.get(el.ownerId);
-    if (!hit) {
-      const out: ElementRecord[] = [];
-      for (const c of this.model.children(el.ownerId)) {
-        const r = c.attrs.requirementRole;
-        if ((r !== 'require' && r !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-        const body = parseRelationBody(c.attrs.expression);
-        if (!body) continue;
-        for (const x of this.changingContexts(c, refsIn(body.node, body.literals))) {
-          if (!out.includes(x)) out.push(x);
+    const written = this.clausesIn(el.ownerId).find((c) => c.el === el)?.said.through[0]?.id ?? el.id;
+    return this.requirementContexts(el.ownerId).filter((x) => !this.redefinedAt(x.id).has(written));
+  }
+
+  /**
+   * The contexts the clauses written in `ownerId` are read in: those in which one of them is read otherwise, and those in which
+   * another clause of the requirement the context asks for is, wherever that one is written. Two that ask for the same of them,
+   * under the same assumptions, and read all of it alike are one, listed by the first.
+   */
+  private requirementContexts(ownerId: ElementId): readonly ElementRecord[] {
+    const hit = this.clauseContexts.get(ownerId);
+    if (hit) return hit;
+    const own = this.clausesIn(ownerId);
+    const out: ElementRecord[] = [];
+    for (const c of own) for (const x of this.changingContexts(c.el, c.names)) if (!out.includes(x)) out.push(x);
+    const how = (c: ReadClause, x: ElementRecord): string | undefined => this.contextsOf(c.el, c.names).keys.get(x.id);
+    const read = (x: ElementRecord): string => {
+      const gone = this.redefinedAt(x.id);
+      const asked = [...own.filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id)), ...this.clausesAt(x.id).filter((c) => c.said.role === 'assume' && c.el.ownerId !== ownerId)];
+      return asked.map((c) => `${c.id}=${how(c, x) ?? ''}`).join('\n');
+    };
+    const seen = new Set(out.map(read));
+    for (const x of this.specialisersOf(ownerId)) {
+      if (out.includes(x) || !this.clausesAt(x.id).some((c) => how(c, x) !== undefined)) continue;
+      const key = read(x);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(x);
+    }
+    this.clauseContexts.set(ownerId, out);
+    return out;
+  }
+
+  /** The clauses written in `ownerId`, and those of the requirements written in it, by its own names ({@link clausesWrittenIn}). */
+  clausesIn(ownerId: ElementId): readonly ReadClause[] {
+    let hit = this.clauses.get(ownerId);
+    if (hit === undefined) {
+      const owner = this.model.get(ownerId);
+      hit = owner === undefined ? [] : clausesWrittenIn(this.model, owner).map((said) => {
+        const { clause, through } = said;
+        const body = said.refused === undefined ? parseRelationBody(said.text) : undefined;
+        return {
+          id: [clause.id, ...through.map((q) => q.id)].join('/'),
+          said,
+          el: through.length === 0 ? clause : { ...clause, ownerId: said.within, attrs: { ...clause.attrs, expression: said.text } },
+          names: body === undefined || said.within !== ownerId ? [] : [...new Set(refsIn(body.node, body.literals))],
+        };
+      });
+      this.clauses.set(ownerId, hit);
+    }
+    return hit;
+  }
+
+  /** The clause `id` as each requirement that holds the one which says it reads it. */
+  saidThrough(id: ElementId): readonly ReadClause[] {
+    if (this.nested === undefined) {
+      this.nested = new Map();
+      for (const req of this.model.ofKind('RequirementDefinition', 'RequirementUsage')) {
+        if (req.attrs.isLibrary === true || [req, ...this.model.ancestors(req.id)].some((x) => isNonNormativeStatement(this.model, x.id))) continue;
+        for (const c of this.clausesIn(req.id)) {
+          if (c.said.through.length === 0 || c.said.refused !== undefined || c.said.within !== req.id) continue;
+          const list = this.nested.get(c.said.clause.id);
+          if (list) list.push(c);
+          else this.nested.set(c.said.clause.id, [c]);
         }
       }
-      hit = out;
-      this.clauseContexts.set(el.ownerId, hit);
     }
+    return this.nested.get(id) ?? [];
+  }
+
+  /**
+   * Is a clause of a requirement in another read in that one otherwise than where it is written: it names the subject around it,
+   * which the check and the proofs do not read from inside; or the one around binds its subject, or says more of it than it does?
+   */
+  readsAround(c: ReadClause): boolean {
+    const by = c.said.through.at(-1);
+    const around = c.el.ownerId ?? undefined;
+    const subjectOf = (id: ElementId): ElementRecord | undefined => this.features(id).find((f) => f.attrs.requirementRole === 'subject');
+    const theirs = by === undefined || around === undefined ? undefined : subjectOf(around);
+    if (theirs === undefined) return false;
+    const mine = subjectOf(by!.id);
+    const name = this.nameOf(theirs);
+    if (mine === undefined) return c.names.some((n) => n.split('.')[0] === name);
+    const has = new Set([mine.id, ...generalizationsOf(this.model, mine.id).map((g) => g.id)]);
+    return this.bindsSubject(around!) || this.saysOwn(theirs) || generalizationsOf(this.model, theirs.id).some((g) => g.attrs.isLibrary !== true && !has.has(g.id));
+  }
+
+  /** Does the requirement say of what its subject is, by a value of it? */
+  bindsSubject(id: ElementId): boolean {
+    const subject = this.features(id).find((f) => f.attrs.requirementRole === 'subject');
+    return subject !== undefined && this.subjectOf(id, subject) !== undefined;
+  }
+
+  /** What a context asks for: the requirement of a `satisfy`, else itself. */
+  askedAt(contextId: ElementId): ElementId {
+    return this.satisfaction(contextId)?.requirement.id ?? contextId;
+  }
+
+  /** The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. */
+  clausesAt(contextId: ElementId): readonly ReadClause[] {
+    const asked = this.askedAt(contextId);
+    const gone = this.redefinedAt(contextId);
+    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)]
+      .flatMap((id) => this.clausesIn(id))
+      .filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id));
+  }
+
+  private redefinedAt(contextId: ElementId): ReadonlySet<ElementId> {
+    const asked = this.askedAt(contextId);
+    let hit = this.redefinedClauses.get(asked);
+    if (hit === undefined) this.redefinedClauses.set(asked, (hit = redefinedFor(this.model, this.model.require(asked))));
     return hit;
   }
 

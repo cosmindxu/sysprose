@@ -105,6 +105,7 @@ import { releasedRows } from './released-values';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
 import {
+  checksOfRows,
   clauseRowIdOf,
   isFreedValueAxiom,
   obligationsOf,
@@ -1094,7 +1095,7 @@ export async function checkConsistency(
   // conflict found at those values (`--with-values`).
   const readAtValues = (of: Model, rows: readonly Obligation[]): Pick<JudgeInput, 'checksAtValues' | 'violatedAtValues'> => {
     let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
-    const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksByRow(checkConstraints(of)));
+    const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksOfRows(checksByRow(checkConstraints(of)), rows));
     let violated: ReadonlySet<ElementId> | undefined;
     const violatedAtValues = (): ReadonlySet<ElementId> => {
       if (violated === undefined) {

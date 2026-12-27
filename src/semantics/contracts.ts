@@ -67,6 +67,7 @@ import {
 import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { clauseRoleOf } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
 import {
   parseRelationBody,
@@ -1616,17 +1617,6 @@ function isNonlinear(node: ExprNode, free: ReadonlySet<string>): boolean {
 /** The clause metaclass a requirement body's `assume` / `require` maps to. */
 const CLAUSE_KIND = 'ConstraintUsage';
 
-/** Is this element an `assume` or `require` clause carrying a body? */
-function clauseRole(el: ElementRecord): 'assume' | 'require' | undefined {
-  if (el.eClass !== CLAUSE_KIND) return undefined;
-  const role = el.attrs.requirementRole;
-  if (role === 'assume' || role === 'require') return role;
-  return undefined;
-}
-
-/** {@link clauseRole}, for a reader of what a requirement inherits. */
-export const clauseRoleOf = clauseRole;
-
 /** The `objective` clause of a case, if it has one of its own. */
 function objectiveOf(model: Model, el: ElementRecord): ElementRecord | undefined {
   return model
@@ -1750,7 +1740,7 @@ function clausesOf(
   if (!owner) return out;
   const via: 'requirement' | 'objective' = isCase ? 'objective' : 'requirement';
   for (const child of model.children(owner.id)) {
-    const role = clauseRole(child);
+    const role = clauseRoleOf(child);
     if (role === undefined) continue;
     if (typeof child.attrs.expression !== 'string' || child.attrs.expression.trim() === '') continue;
     out.push(readClause(model, child, role, via, memo));
@@ -1879,14 +1869,14 @@ function inheritedClauseFacts(model: Model, el: ElementRecord): InheritedClause[
     if (feature.ownerId === el.id) continue;
     const owner = feature.ownerId != null ? model.get(feature.ownerId) : undefined;
     if (!owner) continue;
-    const role = clauseRole(feature);
+    const role = clauseRoleOf(feature);
     if (role !== undefined) {
       take(feature, role, 'requirement', owner);
       continue;
     }
     if (feature.eClass !== CLAUSE_KIND || feature.attrs.requirementRole !== 'objective') continue;
     for (const child of model.children(feature.id)) {
-      const childRole = clauseRole(child);
+      const childRole = clauseRoleOf(child);
       if (childRole === undefined) continue;
       take(child, childRole, 'objective', owner);
     }
@@ -1958,7 +1948,7 @@ function maskedInheritedClauses(
   for (const general of generalizationsOf(model, el.id)) {
     for (const feature of model.children(general.id)) {
       if (feature.declaredName === undefined) continue;
-      if (clauseRole(feature) === undefined) continue;
+      if (clauseRoleOf(feature) === undefined) continue;
       if (typeof feature.attrs.expression !== 'string' || feature.attrs.expression.trim() === '') {
         continue;
       }
@@ -1966,7 +1956,7 @@ function maskedInheritedClauses(
       // Own features come first out of `effectiveFeatures`, then the nearer
       // general types, so the first survivor of that name is the masker.
       const masker = effective.find((f) => effectiveNameOf(model, f) === feature.declaredName);
-      if (!masker || clauseRole(masker) === undefined) continue;
+      if (!masker || clauseRoleOf(masker) === undefined) continue;
       out.push({ masked: feature, masker });
     }
   }

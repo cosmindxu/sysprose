@@ -69,7 +69,7 @@
  * rather than a fallback to anything.
  */
 
-import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isUsage, refSegments, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { splitQualified } from '@core/names';
 import {
   bindingEquivalenceClasses,
@@ -149,6 +149,7 @@ import { type DerivationMemo } from './units-eval';
 import { goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
+import { isRequirementElement } from './requirement-clauses';
 import { isWholeRow, wholeContract } from './whole-contract';
 import { FactIndex, type Fact, type ReadName } from './system-facts';
 import {
@@ -695,7 +696,14 @@ interface EncodedContract {
   nonlinear: boolean;
   syntacticNonlinear: boolean;
   /** The part of a system it is read at, by name, and the name there of what it reads ({@link placed}). */
-  at?: { place: string; move: (name: string) => string };
+  at?: PlacedAt;
+}
+
+/** `usage` names what the part has of the requirement it satisfies: a value of that one's own is another in each promise. */
+interface PlacedAt {
+  place: string;
+  move: (name: string) => string;
+  usage: string;
 }
 
 /**
@@ -908,7 +916,8 @@ function apartByPart(
         if (part === null && holder !== null && holder === el.ownerId) out.set(v, move(effectiveQualifiedName(model, holder)));
         continue;
       }
-      if (!subject && !isUsage(model.get(frame.reader)?.eClass ?? '')) continue;
+      const reader = model.get(frame.reader);
+      if (!subject && (!isUsage(reader?.eClass ?? '') || isRequirementElement(reader!))) continue;
       // What a contract reads below its subject (`p.cell.charge`) is below the part it is read at, not below any of its type.
       out.set(v, place === undefined || ofInstance(from) ? move(there?.get(v.path) ?? frame.instance) : [place, ...below].join('::'));
     }
@@ -1014,7 +1023,8 @@ function readGroup(model: Model, prepared: Prepared, d: Decomposition): ReadGrou
  * ONE RULE says what a fact may do ({@link sortFacts}, {@link askWith}):
  *
  *  - SURE, and a premise like γ: how the model computes a value (`attribute t : Real = c.y + d.y;`, at the system or at a part of
- *    it), what the system itself asserts, and the plain values those read beside them (`= k * t` with `k = 2.0`).
+ *    it), what the system itself asserts, and the plain values those read beside them (`= k * t` with `k = 2.0`). So is each value a
+ *    requirement fixes for a feature of its own (`attribute lim : Real = 2.0;`): it is part of what is required, and of no part.
  *  - KNOWN, and never a premise: what a part asserts, a `default`, a plain value read from another part, and what is asserted
  *    elsewhere. A part's own assert is no promise of it: taken for one, the promise the model lacks would look unneeded. So where it
  *    alone excludes every counterexample, nothing is said, and it is named.
@@ -1092,7 +1102,7 @@ interface WithFacts {
 
 /** Is all that is stated beside promises and wiring one design point, that gives what the wiring makes one quantity one value? */
 function isOneDesign(prepared: Prepared, facts: readonly Fact[], gamma: readonly EncodedGamma[]): boolean {
-  if (!facts.every((f) => f.of !== undefined && f.refusal === undefined && prepared.facts.isPlain(f))) return false;
+  if (!facts.every((f) => f.of !== undefined && f.said === undefined && f.refusal === undefined && prepared.facts.isPlain(f))) return false;
   const groups = new Map<string, Set<string>>();
   for (const f of facts) groups.set(f.of!, new Set([...(groups.get(f.of!) ?? []), f.row.expression.slice(f.row.expression.indexOf('==') + 2).trim()]));
   for (const g of gamma) {
@@ -1138,7 +1148,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   }
   const owed = new Set(readNames(clausesOf(of.asked)).map((n) => n.name));
   const readByFacts = new Set(read.facts.filter((f) => !isPlain(f)).flatMap((f) => f.vars.map((v) => v.qualifiedName)));
-  const isDesign = (f: Fact): boolean => isPlain(f) && f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
+  const isDesign = (f: Fact): boolean => isPlain(f) && f.of !== undefined && f.said === undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   const every = read.facts
     .map((fact): FactRow => {
       const origin = rowOf(fact.row);
@@ -1149,7 +1159,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const rows = every.filter((r) => !isDesign(r.fact));
   const encoded = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => r.row.encoded !== undefined && !r.fact.soft);
-  const sure = new Set(encoded.filter(({ fact: f, plain }) => !f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place))));
+  const sure = new Set(encoded.filter(({ fact: f, plain }) => !f.soft && (f.said === true || (!plain && (f.kind === 'value' || of.isSystem(f.place))))));
   for (let grew = true; grew; ) {
     grew = false;
     for (const r of encoded) {
@@ -1306,7 +1316,7 @@ function placed(model: Model, prepared: Prepared, contract: Contract, p: Written
     const own = from.find((f) => name === f || name.startsWith(`${f}::`));
     return own === undefined ? rebase(name) : `${place}${name.slice(own.length)}`;
   };
-  const at = { place, move };
+  const at = { place, move, usage: sharedDefinitions(model).usageNameOf(model.require(contract.id)) };
   const rows = [...c.assumptions, ...c.guarantees];
   return { ...withRows({ ...c, at }, rows, rows.map((r) => readAt(model, r, at))), at };
 }
@@ -1368,7 +1378,7 @@ function named(model: Model, v: ContractVariable, name: string): ContractVariabl
 }
 
 /** `r` read at the part `at`: read as of any subject of its type, it is that part's own. A feature with a number of its own is {@link apartByPart}'s. */
-function readAt(model: Model, r: EncodedRow, at: { place: string; move: (name: string) => string }): EncodedRow {
+function readAt(model: Model, r: EncodedRow, at: PlacedAt): EncodedRow {
   const definitions = sharedDefinitions(model);
   const from = ORIGIN.get(r.row);
   const el = from === undefined ? model.get(r.row.baseId) : rowElement(model, from);
@@ -1377,8 +1387,11 @@ function readAt(model: Model, r: EncodedRow, at: { place: string; move: (name: s
   const vars = r.row.vars.map((v) => {
     const f = model.get(v.featureId);
     const frame = frames.get(v.path);
-    if (f === undefined || frame === undefined || (v.instance === undefined && definitions.pinnedIn(frame.reader, f))) return v;
+    if (f === undefined || frame === undefined) return v;
     const [head, ...below] = v.path.split('.');
+    // A requirement's own (`lim`, `b.lim`) is of no part, and not the feature of that name its part may have.
+    if (isRequirementElement(model.require(frame.reader))) return named(model, v, f.attrs.requirementRole === 'subject' ? at.place : [at.place, at.usage, ...refSegments(v.path)].join('::'));
+    if (v.instance === undefined && definitions.pinnedIn(frame.reader, f)) return v;
     const ofSubject = !ofInstance(from) && below.length > 0 && head !== undefined && v.qualifiedName === `${frame.instance}::${below.at(-1)!}`;
     return named(model, v, ofSubject ? [at.place, ...below].join('::') : at.move(v.qualifiedName));
   });

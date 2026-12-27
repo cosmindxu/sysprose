@@ -76,6 +76,7 @@ import { scopesOf } from '../constraint-generals';
 import { affineRational, rereadRelation, tieSentence, type PointValues } from '../exact';
 import {
   axiomCheckOf,
+  checksOfRows,
   axiomsOf,
   clauseRowIdOf,
   reachOfRow,
@@ -612,7 +613,7 @@ export async function judgeBySmt(
   // One sweep of the numeric surface for the whole run — the same surface the
   // literal engine reads, which is what makes the differential gate of §5 a
   // comparison of two engines rather than of three evaluators.
-  const checks = opts.pointChecks ?? checksByRow(checkConstraints(model));
+  const checks = checksOfRows(opts.pointChecks ?? checksByRow(checkConstraints(model)), rows);
 
   const encodedRows = rows.map((row) => encodeRow(row, free));
   const byId = new Map<ElementId, EncodedRow>(encodedRows.map((e) => [e.row.element.id, e]));
