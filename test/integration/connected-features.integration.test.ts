@@ -133,3 +133,11 @@ it('and the bounds of what is bound to it are those of the feature it is given',
     part def D { port p : Q { attribute :>> dia = 1.0; } ref port r : Q = p; attribute g : Real; bind g = r.dia; } }`);
   expect((await boundsReport(model!, { measure: 'M::D::g', sense: 'both' })).bounds.map((b) => b.value)).toEqual([1, 1]);
 }, 30_000);
+
+it('a feature bound to one that is not found is not made to have the value a constraint asks for', async () => {
+  // The end of a flow is not found by a binding. `one` is p, of 9.5, so g is not 3.0, and it was "satisfied by construction".
+  const { rows } = await read(`port def Q { attribute dia : Real; } flow def L { end one : Q; end two : Q; }
+    part def D { port p : Q { attribute :>> dia default = 9.5; } port q : Q; flow i : L from p to q; attribute g : Real; bind g = i.one.dia; constraint k { g == 3.0 } }
+    part d : D; constraint k1 { d.g == 3.0 }`);
+  expect([rows.get('D::k'), rows.get('k1')].join(' ')).not.toMatch(/T/);
+});

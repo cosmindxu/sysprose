@@ -859,6 +859,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
     eqs.push(bindingEquation(model, el.id, s, t, memo));
     bound.push([s, t]);
   }
+  for (const id of joinedToUnknown(model)) if (inScope(model.require(id))) unreadable.add(id);
   // A feature bound to one whose value cannot be read has that value, and so
   // none this lane reads either — never a free variable at the solve's
   // starting point (`bind w = q.len` to a copy whose `(k * 2.0) [km]` read in
@@ -1413,6 +1414,26 @@ function assignmentEquation(
   return eq;
 }
 
+const JOINED_TO_UNKNOWN = new WeakMap<Model, { rev: number; ids: ReadonlySet<ElementId> }>();
+
+/**
+ * The features with no value that a binding joins to one this tool does not find (`bind g = i.one.m`, where i is a flow). Each
+ * has a value that is not known here, and is not free for a constraint to be made to hold with.
+ */
+function joinedToUnknown(model: Model): ReadonlySet<ElementId> {
+  const hit = JOINED_TO_UNKNOWN.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.ids;
+  const ids = new Set<ElementId>();
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || !isBindingEdge(el)) continue;
+    const ends = [el.source?.[0], el.target?.[0]].map((id) => (id === undefined ? undefined : model.get(id)));
+    if (ends[0] !== undefined && ends[1] !== undefined) continue;
+    for (const f of ends) if (f !== undefined && !hasStatedValue(model, f)) ids.add(f.id);
+  }
+  JOINED_TO_UNKNOWN.set(model, { rev: model.rev, ids });
+  return ids;
+}
+
 /**
  * The bindings with an end below a scope the page leaves unread (`order`, `twins`, `redefinition`:
  * {@link DefiningEquations.withheldBelow}), and the ends they are written with. No surface follows such a binding (no
@@ -1929,6 +1950,8 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       if (typedAssertHolding(model, source ?? feature) !== undefined) system.unreadable.add(key);
       // Nor a feature a binding into a scope the page leaves unread joins: no value of its own, none it reads through that.
       if (!hasStatedValue(model, feature) && withheldBindings(model).ends.has(feature.id)) system.unreadable.add(key);
+      // Nor one a binding joins to a feature that is not found.
+      if (!hasStatedValue(model, feature) && [feature, ...redefinedClosure(model, feature)].some((g) => joinedToUnknown(model).has(g.id))) system.unreadable.add(key);
       // Nor a value written that such a binding joins to a scope the page leaves unread ({@link DefiningEquations.seedJoinedToUnread}).
       if (definitions.seedJoinedToUnread(feature) !== undefined) system.unreadable.add(key);
       // A `default` that gives way at THIS instance (`held-redef`): no value
