@@ -5809,7 +5809,9 @@ any of these at the language level:
   definition) needs the same-named nested port on the other end, compared the
   same way with the conjugation of each port along the path composed (§7.12.3);
   the finding names the path (`sub.x`). A nested port with nothing in it is not
-  required.
+  required. By the letter of the standard a nested port has no direction
+  (§8.4.8.1), so two that both send fit each other; it is reported all the same,
+  because it usually is a mistake, and the finding says so.
 - **`interface-end-conformance`.** `interface i : MeshInterface connect a.x to
   b.y` relates `a.x` through the definition's first end and `b.y` through its
   second (KerML §7.4.6). A port of another definition there, or one conjugated
@@ -6329,7 +6331,8 @@ last of them is the one that deliberately does not.
   and are *counted*, beside the library and re-derived exclusions.
 - **The requirement rules skip them.** `requirement-subject` asks what a
   requirement constrains, which is a fair question for a rule and a meaningless
-  one for a paragraph, so it passes over prose and prompts.
+  one for a paragraph, so it passes over prose and prompts. A file gets one such
+  finding, with the names of all its requirements that have no subject.
   `constraint-violation` exempts only what you explicitly tagged: a plain
   `constraint c { … }` has no statement kind, and it is still checked exactly as
   it was.
@@ -6467,7 +6470,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:742-756`, `1705-1735` (the two rules that ask),
+`src/validation/rules.ts:742-755`, `1704-1734` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

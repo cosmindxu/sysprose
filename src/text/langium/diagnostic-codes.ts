@@ -810,7 +810,7 @@ const CODES = [
     code: 'validation/requirement-subject',
     source: 'validation',
     severity: 'warning',
-    when: 'A requirement has no subject: none declared, none inherited from its definition, none in the requirement it is a part of (a subrequirement has the subject of the one that contains it, SysML v2 §7.21.2), and no `satisfy`/`verify` naming one (`satisfy r;` in a part names the part, §7.21.4). Legal: the standard then leaves the subject open.',
+    when: 'A requirement has no subject: none declared, none inherited from its definition, none in the requirement it is a part of (a subrequirement has the subject of the one that contains it, SysML v2 §7.21.2), and no `satisfy`/`verify` naming one (`satisfy r;` in a part names the part, §7.21.4). Legal: the standard then leaves the subject open. One finding names all of them, at the first.',
     hint: 'Add a `subject` to the requirement, or a `satisfy … by …` statement naming what satisfies it.',
   },
   {

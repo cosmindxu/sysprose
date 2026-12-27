@@ -347,8 +347,10 @@ export function portItemsOf(model: Model, portId: ElementId): PortItem[] {
 }
 
 export interface PortMismatch {
-  /** The port whose feature found no match. */
+  /** The port whose feature found no match: a nested one, where {@link path} leads into it. */
   port: ElementId;
+  /** The end the path starts at: two ends of one type have the nested port in common. */
+  end: ElementId;
   /** The unmatched feature; `direction` is absent for an undirected feature or a nested port. */
   feature: { el: ElementRecord; name: string; direction?: Direction };
   /**
@@ -478,28 +480,29 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
     if (bothB) B.directed = B.directed.map(eitherWay);
     if (A.directed.length > 0 || B.directed.length > 0) anyDirected = true;
     const side = (port: ElementId, mine: PortFeatures, theirs: PortFeatures) => {
+      const end = mine === A ? a : b;
       for (const f of mine.directed) {
         if (f.contradicts) {
-          out.push({ port, feature: f, reason: 'contradiction', path, ...(path.length > 0 && !directedFeaturesOf(model, port).some((x) => x.contradicts) ? { typed: mine === A ? a : b } : {}) });
+          out.push({ port, end, feature: f, reason: 'contradiction', path, ...(path.length > 0 && !directedFeaturesOf(model, port).some((x) => x.contradicts) ? { typed: end } : {}) });
           continue;
         }
         const conforming = theirs.directed.filter((g) => definitionsConform(model, f.el.id, g.el.id));
         // One the other port has both ways is that port's to say.
         if (conforming.some((g) => g.contradicts || g.direction === conjugateDirection(f.direction))) continue;
-        if (conforming.length > 0) out.push({ port, feature: f, reason: 'direction', other: conforming[0], path });
-        else out.push({ port, feature: f, reason: 'definition', path });
+        if (conforming.length > 0) out.push({ port, end, feature: f, reason: 'direction', other: conforming[0], path });
+        else out.push({ port, end, feature: f, reason: 'definition', path });
       }
       for (const u of mine.undirected) {
         // A same-named DIRECTED feature on the other side is the directed check's finding, not a second one here.
         if (theirs.directed.some((g) => g.name === u.name)) continue;
         const same = theirs.undirected.filter((g) => g.name === u.name);
         if (same.length === 0 || !same.some((g) => definitionsConform(model, u.el.id, g.el.id))) {
-          out.push({ port, feature: u, reason: 'undirected', path });
+          out.push({ port, end, feature: u, reason: 'undirected', path });
         }
       }
       for (const n of mine.nested) {
         if (!theirs.nested.some((g) => g.name === n.name) && hasContent(model, n.el.id, depth + 1)) {
-          out.push({ port, feature: n, reason: 'nested', path });
+          out.push({ port, end, feature: n, reason: 'nested', path });
         }
       }
     };

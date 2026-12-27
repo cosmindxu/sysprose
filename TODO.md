@@ -2471,8 +2471,9 @@ that load lose something on a save, all through a file of theirs with a syntax e
       warning where a reference was likely meant), the ends an allocation's own allocations name, notes in a `dependency`, a type
       that shares its name with an imported package.
 - [ ] **A requirement without a subject** is most of what is left (546): it is advice, and 80 were read, not each.
-- [ ] **Nested ports of one type in two ports neither of which is conjugated** are reported to clash; by SysML v2 §8.4.8.1 a nested port
-      has no direction, so by the letter they fit.
+- [x] **Nested ports of one type in two ports neither of which is conjugated** are reported, though by SysML v2 §8.4.8.1 a nested port
+      has no direction, so by the letter they fit. Decided 2026-12-27: the warning stays, because `out` against `out` is usually a
+      mistake, and it says that the standard allows it. It names the two ends, too; it had named the nested port they share.
 - [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
 - [x] **A constraint that calls a `calc def`** was undecided. A call of a calculation of the model is read as its result with the
       arguments in it, by every reader alike; the reports show the words of the file and the formula. One that is not read says why.

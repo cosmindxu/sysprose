@@ -379,14 +379,14 @@ describe('rule 8 — requirement-subject', () => {
    * that has no subject inherits no subject. Both elements are still reported,
    * because neither of them says what it is about.
    */
-  it('negative: a usage of a subject-less definition is still flagged, twice', () => {
+  it('negative: a usage of a subject-less definition is still flagged, and so is the definition', () => {
     const m = new Model();
     const f = new ModelFactory(m);
     const p = f.pkg('P');
     const def = f.requirementDef('Bare', p.id);
     const use = f.requirement('r', p.id);
     f.featureTyping(use.id, def.id);
-    expect(runRule(m, 'requirement-subject')).toHaveLength(2);
+    expect(runRule(m, 'requirement-subject').map((d) => d.message)).toEqual(['2 requirements have no subject: "P::Bare", "P::r".']);
   });
 
   /**
@@ -410,7 +410,7 @@ describe('rule 8 — requirement-subject', () => {
     });
     const use = f.requirement('r', p.id);
     f.featureTyping(use.id, def.id);
-    expect(runRule(m, 'requirement-subject')).toHaveLength(2);
+    expect(runRule(m, 'requirement-subject').map((d) => d.message)).toEqual(['2 requirements have no subject: "P::Bounded", "P::r".']);
   });
 
   /**
@@ -541,11 +541,29 @@ describe('rule 8 — requirement-subject', () => {
   });
 });
 
+describe('rule 8 — requirement-subject: one finding for all of a file', () => {
+  const found = async (body: string) => {
+    const { report, model } = await loadModelText(`package T { part def V; ${body} }`, { fileName: 's.sysml' });
+    return report.diagnostics.filter((d) => d.ruleId === 'requirement-subject').map((d) => [d.message, model!.qualifiedName(d.elementId!), d.severity]);
+  };
+
+  it('gives their number and names every one of them, at the first', async () => {
+    expect(await found('requirement def R; requirement r1 : R; requirement ok { subject v : V; } requirement r2 : R; requirement r3 : R;')).toEqual([
+      ['4 requirements have no subject: "T::R", "T::r1", "T::r2", "T::r3".', 'T::R', 'warning'],
+    ]);
+  });
+
+  it('says one as before, and nothing where each has one', async () => {
+    expect(await found('requirement n;')).toEqual([['Requirement "T::n" has no subject.', 'T::n', 'warning']]);
+    expect(await found('requirement ok { subject v : V; }')).toEqual([]);
+  });
+});
+
 describe('rule 8 — requirement-subject: references, objectives and nesting', () => {
   const warned = async (body: string) => {
     const text = `package T { part def V; requirement def D { subject s : V; } ${body} }`;
     const { model } = await loadModelText(text, { fileName: 's.sysml' });
-    return runRule(model!, 'requirement-subject').map((d) => /"(.*)"/.exec(d.message)![1].replace(/«\w+»/g, '_'));
+    return runRule(model!, 'requirement-subject').flatMap((d) => [...d.message.matchAll(/"([^"]*)"/g)].map((m) => m[1]!.replace(/«\w+»/g, '_')));
   };
 
   it('a reference subsetting answers with the subject of what it refers to', async () => {
@@ -2806,7 +2824,7 @@ describe('findings that were false on models written elsewhere, each beside the 
 
   it('requirement-subject: a subrequirement has the subject of the requirement it is in (§7.21.2)', async () => {
     const A = 'part def V; requirement def A;';
-    const of = async (body: string) => (await say(`${A} ${body}`, 'requirement-subject')).map((m) => /"P::(.*)"/.exec(m)![1]).filter((n) => n !== 'A');
+    const of = async (body: string) => (await say(`${A} ${body}`, 'requirement-subject')).flatMap((said) => [...said.matchAll(/"P::([^"]*)"/g)].map((m) => m[1])).filter((n) => n !== 'A');
     expect(await of('requirement def B { subject v : V; requirement n : A; requirement k { requirement kk; } } requirement b : B { requirement extra; }')).toEqual([]);
     expect(await of('part v : V; requirement g { requirement n; } satisfy g by v;')).toEqual([]);
     expect(await of('requirement def B { subject v : V; ref requirement r : A; } requirement g { requirement n; }')).toEqual(['B::r', 'g']);
