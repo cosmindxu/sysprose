@@ -18,6 +18,9 @@
  */
 import { Draw } from './draw';
 
+/** The innermost of the bodies around that has one of this name. */
+const nearest = (at: readonly Frame[], n: string): Frame => [...at].reverse().find((f) => f.has(n))!;
+
 type S =
   | { k: 'log'; d: number } | { k: 'gadd'; d: number } | { k: 'gset'; d: number } | { k: 'logi' } | { k: 'logg' }
   | { k: 'if'; arms: { c: C; b: S[] }[]; els?: S[]; name?: string }
@@ -50,10 +53,10 @@ class Env {
   }
   value(e: Val, at: readonly Frame[] = this.frames): number { return (e.of === undefined ? 0 : e.of === 'i' ? this.vars.get('i')! : this.read(e.of, at)) + e.plus; }
   read(n: string, at: readonly Frame[] = this.frames): number {
-    const v = at.findLast((f) => f.has(n))!.get(n)!;
+    const v = nearest(at, n).get(n)!;
     return typeof v === 'number' ? v : this.value(v.held, v.at);
   }
-  set(n: string, v: number): void { this.frames.findLast((f) => f.has(n))!.set(n, v); }
+  set(n: string, v: number): void { nearest(this.frames, n).set(n, v); }
   get x(): number { return this.read('x'); }
   set x(v: number) { this.set('x', v); }
   get g(): number { return this.read('g'); }

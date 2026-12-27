@@ -2260,7 +2260,18 @@ export function loopUnread(model: Model, loop: ElementRecord): string | undefine
     const head = (headsReadIn(text) ?? []).find((h) => names.has(h));
     if (head !== undefined) return `its condition \`${text}\` reads a feature of \`${head}\`, the body it goes round, by a path`;
   }
-  return undefined;
+  // One name for a feature of the body and one around it: what a loop asks is written outside the body, and a run has one value for the name.
+  const asked = ['guard', 'while', 'condition', 'until', 'from', 'to', 'step'].map((k) => strAttr(loop, k)).concat(strAttr(loop, 'collection')?.split('..'));
+  const heads = asked.flatMap((text) => headsReadIn(text) ?? []);
+  const owner = loop.ownerId === null ? undefined : model.get(loop.ownerId);
+  if (heads.length === 0 || owner === undefined) return undefined;
+  const bodies = [loop, ...kids.filter((c) => c.attrs.asBody === true)].map((b) => runScope(model, b.id));
+  const outer = combinedScope(model, owner);
+  const twice = heads.find((h) => {
+    const around = outer.feature(h) ?? outer.around(h);
+    return around !== undefined && bodies.some((b) => (b.feature(h) ?? around).id !== around.id);
+  });
+  return twice === undefined ? undefined : `what it asks reads \`${twice}\`, and its body has a \`${twice}\` of its own beside the one around it`;
 }
 
 const refusedHere = (model: Model, x: ElementRecord): string => `${quotedName(model, x)} holds a statement that was refused when the text was read (${String(x.attrs.stateFormRefused)})`;

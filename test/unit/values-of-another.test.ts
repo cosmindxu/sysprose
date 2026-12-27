@@ -334,6 +334,23 @@ describe('a value a step of an action begins with', () => {
     });
   });
 
+  it('and a condition is not one of a body: what an `if` or a loop asks is not told where the body has its own of that name', async () => {
+    const own = (v: number): string => `attribute g : Integer := ${v};`;
+    await each({
+      'an `if`': [`action ac { ${own(0)} action i1 if g == 0 { ${own(5)} assign z := g; } else { assign z := 1; } }`, 'open'],
+      'asked before each pass': [thrice(`${own(0)} action l while n < 3 + g { ${own(5)} assign n := n + 1; } then assign z := n;`), 'open'],
+      'asked after it': [thrice(`${own(0)} loop { ${own(5)} assign n := n + 1; } until n > g; then assign z := n;`), 'open'],
+      'the bound of a range': [`action ac { ${own(3)} action l for i in 1..g { ${own(0)} assign z := i; } }`, 'open'],
+      'of a name that is only its own': [thrice(`loop { ${own(5)} assign n := n + 1; } until n > g - 3; then assign z := n;`), 3],
+      'and of one only around it': [thrice(`${own(3)} loop { attribute q : Integer := 5; assign n := n + 1; } until n == g; then assign z := n;`), 3],
+    });
+  });
+
+  it('and a run that stops at a guard it cannot evaluate does not show what the steps after it may change', async () => {
+    const ac = (then: string): string => `attribute k : Integer; action ac { first start; then assign z := 1; then decide d; if k > 1 then p; else q; action p { first start; then assign ${then} := 7; then done; } action q { first start; then done; } }`;
+    await each({ 'what one of them changes': [ac('z'), 'open'], 'what none changes': [ac('x'), 1] });
+  });
+
   it('a value held to another is not told in a step that changes that one', async () => {
     const B = 'action def B { in q : Integer; action c1 assign x := 2; then action c2 assign z := q; }';
     await each({

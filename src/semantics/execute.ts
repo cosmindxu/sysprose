@@ -724,11 +724,16 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     const here = `${el.declaredName ?? `the unnamed ${el.eClass}`}`;
     const open = outs.filter((e) => hasGuard(e) && guardVerdictStore(e, valueStore, scope) === 'undetermined');
     const waits = outs.find((e) => strAttr(e, 'trigger') !== undefined || strAttr(e, 'timeTrigger') !== undefined || strAttr(e, 'effect') !== undefined);
+    /** The run stops here, and what the steps after it may change has not the value it stopped with. */
+    const stops = (why: string): void => {
+      const names = record.maybe(leadsTo([id]), through, true);
+      ctx.unread.push(`${here}: ${why}, so nothing after it was run${names.length === 0 ? '' : `, and what ${named(names)} from there on is not told`}`);
+    };
     if (waits !== undefined) {
-      ctx.unread.push(`${here}: a step after it waits for a trigger or has an effect, which an action is not run with, so nothing after it was run`);
+      stops('a step after it waits for a trigger or has an effect, which an action is not run with');
       firing = [];
     } else if (open.length > 0) {
-      ctx.unread.push(`${here}: the guard \`${String(open[0]!.attrs.guard)}\` did not evaluate to true or false, so nothing after it was run`);
+      stops(`the guard \`${String(open[0]!.attrs.guard)}\` did not evaluate to true or false`);
       firing = [];
     } else if (el.eClass === 'DecisionNode' || (el.eClass === 'IfActionUsage' && outs.some(hasGuard))) {
       const holds = outs.filter((e) => hasGuard(e) && guardHoldsStore(e, valueStore, scope));
