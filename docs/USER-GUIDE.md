@@ -1072,6 +1072,13 @@ counts the library, `elements` the re-derived copies, the rest both. And
 mission behaviour and the flight modes, which nothing in the model references
 yet — that is a fact about the model, not a defect in it.
 
+A link counts however the standard lets you write it. A requirement is satisfied by `satisfy r by p;`, by
+`satisfy r;` written in the part itself, and by `satisfy requirement y : R by p;`. It is verified by
+`verify r;` in a verification case or in its `objective`. It is derived where a `#derivation connection` names
+it at a `#derive` end and another at the `#original` end. A requirement is *with a clause* where it has an
+`assume` or a `require`, of its own or inherited, in any form, whether or not the tool can read it. One that
+has words alone is *text only*.
+
 Two of the subcommands are about what a statement is *for* rather than what it
 constrains. `requirements --kind prose` (or `prompt`, or `requirement`) narrows
 the listing to statements of one kind without moving the coverage ratio, which
@@ -1859,10 +1866,12 @@ stands in one of these, or reads a value of one, alone or through an asserted eq
 not decided. A row about another part is decided as if they were not there. The other three
 surfaces read each row as before.
 An end of a connection the model connects to features (`connection cn : C connect
-w.p1 to t;`) is the feature it connects, which may state what the end's type does not
-(w's `part :>> p1 { attribute :>> load = 50.0; }`): `cn.a.load` is *could not be
-evaluated*, in a sentence that names the connection and the end, whatever the
-connected feature states.
+w.p1 to t;`) is the feature it connects, which may state what the end's type does not:
+with w's `part :>> p1 { attribute :>> load = 50.0; }`, `cn.a.load` is 50, and a relation
+C writes over its ends is read in each connection of it ([the ends of an
+interface](#a-value-through-a-connection-the-ends-of-an-interface)). Where the text does
+not say which one feature an end is, `cn.a.load` is *could not be evaluated*, in a
+sentence that names the connection, the end and the reason.
 A
 value the partner of a binding derives (Q's `L = 2.0 * K`) is read for the bound
 feature only where every instance it stands for reads the partner alike — not
@@ -2588,7 +2597,8 @@ W[0];`) reads nothing: there is no w.
 
 The status column says what is **stored**, never what is true. `open` means
 nothing has been shown yet; `no formal clause` means the requirement states no
-`require` or `assume` clause — prose, as a rule; `not encodable` means a gate
+formula to check: it is prose, as a rule, or its clause holds none, and then the
+sentence names the clause or where it is inherited from; `not encodable` means a gate
 refused the relation and names which. An `assert constraint` written in a
 requirement, or in the definition it is typed by (`requirement def R { subject
 s : P; assert constraint ca { s.L == 50.0 } }`), is no clause of it: it is a
@@ -2840,6 +2850,124 @@ Functions of the standard library are not read this way.
 
 **Source of truth:** `src/semantics/calculation-calls.ts`, `test/unit/semantics.calc-calls.test.ts`,
 `test/integration/calc-calls.integration.test.ts`.
+
+### A rule with a name: constraints with parameters
+
+A rule you need in several places can be written once, as a constraint definition with parameters, and used where it applies:
+
+```sysml
+package Brake {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  constraint def Fits { in inner : LengthValue; in outer : LengthValue; inner < outer }
+  part def Disc { attribute diameter : LengthValue = 320 [mm]; }
+  part def Wheel { attribute rim : LengthValue = 400 [mm]; }
+  part car {
+    part disc : Disc; part wheel : Wheel;
+    constraint fits : Fits { in inner = disc.diameter; in outer = wheel.rim; }
+    constraint swapped : Fits { in inner = wheel.rim; in outer = disc.diameter; }
+  }
+}
+```
+
+Such a constraint is read as the definition's relation with your values in it. Every check, proof and report treats it like the
+same relation written there by hand: as a plain `constraint`, as an `assert`, or as the `require` or `assume` of a requirement. A
+parameter gets its value from `in inner = …`, from a `bind`, or from a `default` in the definition. The file keeps the constraint
+as you wrote it; a report shows the relation beside it:
+
+```
+Constraint violated: Fits { in inner = wheel.rim; in outer = disc.diameter; }, read as wheel.rim < disc.diameter
+```
+
+An `assert` does not replace a `default`. Where the two disagree, the `default` stands and the assert is reported as violated, as it
+is for a relation written by hand.
+
+A constraint that cannot be read safely is left undecided by every check, and the message says why:
+
+| The message says | What to do |
+|---|---|
+| `wheel.hub` has no value | Give the feature a value. |
+| `fits.outer` has no value | Give the parameter, or a `default` for it in the definition. |
+| `outer` is a LengthValue and `2` is a plain number | Write the unit: `in outer = 2 [mm]`. |
+| parameter `outer` is its 1st, and KerML binds it to Fits's 1st parameter `inner` | Write the parameters in the order of the definition. |
+| `mass` is given by itself | Inside the braces, `mass` is the parameter. Write the path of the feature: `in mass = vehicle::mass`. |
+| it has two bodies, and both hold | Leave the relation to the definition, or write a second constraint. |
+
+`assert not constraint n : Fits { … }` is not read, and a warning says so.
+
+**Source of truth:** `src/semantics/constraint-bodies.ts`, `test/unit/semantics.constraint-bodies.test.ts`,
+`test/integration/constraint-bodies-reports.integration.test.ts`.
+
+### A formula over several parts: `sum` and lists
+
+`sum` adds up a list, and `->forAll` asks the same of each of its items:
+
+```sysml
+package Cart {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  private import NumericalFunctions::sum; private import ControlFunctions::forAll;
+  part def Wheel { attribute mass : MassValue = 10 [kg]; }
+  part def Body { attribute mass : MassValue = 60 [kg]; }
+  part cart {
+    part body : Body; part wheels : Wheel[4];
+    constraint light { sum((body.mass, wheels.mass)) <= 100 [kg] }
+    constraint each { wheels->forAll { in w : Wheel; w.mass <= 5 [kg] } }
+  }
+}
+```
+
+An item of the list is a value, a formula, or a feature. A feature that stands for several parts counts once for each of them, so
+the four wheels above weigh 40 kg, and `light` holds with exactly 100 kg. Two equal values in a list are both counted. The report
+shows what was read:
+
+```
+Constraint violated: wheels->forAll { in w : Wheel; w.mass <= 5 [kg] }, read as wheels.mass <= 5 [kg]
+```
+
+The number of parts has to be fixed, and the parts have to be alike. Where the model leaves either open, the constraint is
+undecided, and the message says why:
+
+| The message says | What to do |
+|---|---|
+| `wheels` has no fixed count, such as `[4]` | Write how many there are, instead of `[*]` or `[1..*]`. |
+| there may be no `spare` | Its multiplicity is `[0..1]`: write `[1]`, or leave it out of the list. |
+| `left` is one of `wheels` and says something of its own, so they need not be alike | List the parts one by one: `sum((left.mass, right.mass))`. |
+| `seats.mass` has no value | Give the feature a value. |
+| the name is not imported here | Add `private import NumericalFunctions::sum;`, or `ControlFunctions::forAll`. |
+
+The parts are alike only as long as the value stated for them stands. So `verify --free`, `consistency` and `refine`, which ask about
+other values too, leave such a constraint undecided. Other functions of the standard library over a list, such as `max` and `size`,
+are not read.
+
+**Source of truth:** `src/semantics/written-lists.ts`, `test/unit/semantics.written-lists.test.ts`.
+
+### A value through a connection: the ends of an interface
+
+A relation in an interface or connection definition speaks of its ends. In each connection, an end is the feature it is connected to:
+
+```sysml
+package Power {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  port def Socket { attribute voltage : ElectricPotentialValue; }
+  interface def Plug { end supply : Socket; end load : Socket; constraint enough { supply.voltage >= load.voltage } }
+  part def Battery { port out1 : Socket { attribute :>> voltage = 12 [V]; } }
+  part def Pump { port in1 : Socket { attribute :>> voltage = 24 [V]; } }
+  part def Lamp { port in1 : Socket { attribute :>> voltage = 12 [V]; } }
+  part boat {
+    part battery : Battery; part pump : Pump; part lamp : Lamp;
+    interface toPump : Plug connect battery.out1 to pump.in1;
+    interface toLamp : Plug connect battery.out1 to lamp.in1;
+  }
+}
+```
+
+So the relation is checked once for each interface, with the values of the ports it joins:
+
+```
+boat::toPump::supply.voltage = 12, boat::toPump::load.voltage = 24 misses Plug::enough (supply.voltage >= load.voltage)
+boat::toLamp::supply.voltage = 12, boat::toLamp::load.voltage = 12 meets Plug::enough (supply.voltage >= load.voltage)
+```
+
+The definition itself connects nothing, so its own row stays undecided.
 
 ### Whether it holds, and the two words that are not the same
 
@@ -3290,7 +3418,9 @@ where every such relation is the set's own and outside the fragment (as
 violation `verify` refutes), and `verification/not-evaluable` otherwise. A requirement that states no relation **at all**
 is counted apart, on the same line: no gate refused it, and folding the two
 together would report a file of prose requirements as one whose relations this
-tool turned down.
+tool turned down. One that is prose is counted apart from one that has a clause
+and no relation of its own; where that clause is inherited and not part of the
+question, its line says so.
 
 **A requirement set with nothing to check is never green.** A subject whose
 requirements are all prose, or all outside the encodable fragment, comes back
@@ -5365,7 +5495,11 @@ receiving function), the connections allocated to it (a physical link carries th
 | `CONSISTENT` | something is allocated to the row and its ports carry it the right way |
 | `UNCARRIED` | a flow is allocated to it that its ports or its components cannot carry (the `exchange-allocation` finding, quoted on the row) |
 | `UNUSED` | it carries items, nothing is allocated to it, and its package allocates flows elsewhere |
-| `UNJUDGED` | nothing is allocated to it and its package allocates no flows: that layer does not model the exchange allocation |
+| `UNJUDGED` | nothing is allocated to it and its package allocates no flows: that layer does not model the exchange allocation; or the standard leaves open which way the item of its flow goes |
+
+The items of a port inside a port are listed with their path (`bus.cmd`). Where a `~` stands on a port that holds another one, SysML v2
+can be read as turning the inner port or not. The two readings give opposite directions, so the row prints a line that starts with
+`?` and says that the direction is not decided. Write the `~` on the inner port to say what you mean.
 
 The footer lists each crossing flow allocated to no connection (the `exchange-unallocated`
 finding). Exit **1** when any row is `UNCARRIED` or a crossing flow is unallocated; **2** for a
@@ -6093,7 +6227,7 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 **Source of truth:** `src/ui/store.ts:3887-3984` (`runValidation`,
 `solveParametric`: the four buttons), `2577-2769` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/App.tsx:47-95`
+`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6800,7 +6934,7 @@ is a sentence it will refuse to print rather than a corner it will cut.
 (`UNDO_LIMIT`: undo is bounded), `1819-1849` (`RECOMPUTE_DEBOUNCE_MS`: the
 derived surfaces lag), `5755-5878` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
-`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 
