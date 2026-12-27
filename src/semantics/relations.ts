@@ -1408,11 +1408,13 @@ export function mergedScope(
 ): Map<string, ElementId> {
   const definitions = sharedDefinitions(model);
   const out = outer !== undefined ? new Map(definitions.scope(outer, 'all')) : new Map<string, ElementId>();
-  for (const [k, v] of definitions.scope(inner, 'all')) if (!out.has(k)) out.set(k, v);
+  // A body that was put in is written in the names of the owner: a parameter is none of them ({@link ./constraint-bodies}).
+  const itself = model.get(inner)?.attrs.bodyPutIn !== true || outer === undefined;
+  if (itself) for (const [k, v] of definitions.scope(inner, 'all')) if (!out.has(k)) out.set(k, v);
   if (outer === undefined || text === undefined) return out;
   const lexical = lexicalPaths(model, definitions, outer, text);
   if (lexical.size === 0) return out;
-  const heads = headsOf(definitions, inner);
+  const heads = itself ? headsOf(definitions, inner) : new Set<string>();
   for (const [k, v] of lexical) if (!heads.has(headOf(k)) && !out.has(k)) out.set(k, v.id);
   return out;
 }

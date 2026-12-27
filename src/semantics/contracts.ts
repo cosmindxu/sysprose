@@ -938,7 +938,7 @@ function readRelationAsWritten(
 ): RelationReading {
   const reading = readBody(model, el, raw, memo, assignTo, valueOf);
   const call = reading.encodable === true ? undefined : unreadCall(model, el.id);
-  return call === undefined || reading.encodable === true ? reading : { ...reading, encodable: { ...reading.encodable, detail: call } };
+  return call === undefined || reading.encodable === true ? reading : { ...reading, encodable: { ...reading.encodable, ...(el.attrs.bodyUnread === true ? { reason: 'unread-definition' as const } : {}), detail: call } };
 }
 
 function readBody(

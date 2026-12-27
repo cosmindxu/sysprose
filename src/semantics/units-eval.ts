@@ -89,6 +89,7 @@ import {
   type WrittenComparison,
 } from './defining-equation';
 import { isBindingEdge } from './connectors';
+import { scopesOf } from './constraint-generals';
 import { redefinedClosure } from './inheritance';
 import { unreleasedOf } from './path-values';
 import { connective, DOUBLE_DIGITS, keySegment, readQuotedName, refText, remainderOf, significantDigitsOf, type ExprNode, type Tri } from './expr';
@@ -3249,13 +3250,13 @@ function constraintScope(model: Model, el: ElementRecord, opts: ConstraintQuanti
   const memo = opts.memo ?? new Map();
   const inst = opts.instances === true ? (opts.instance ?? (el.ownerId != null ? sharedDefinitions(model).instanceNameOf(el.ownerId) : undefined)) : undefined;
   const ownerScope = el.ownerId != null ? quantityScopeFor(model, el.ownerId, inFlight, memo, undefined, inst) : undefined;
-  const selfScope = quantityScopeFor(model, el.id, inFlight, memo, undefined, inst);
+  const selfScope = scopesOf(el).includes(el.id) ? quantityScopeFor(model, el.id, inFlight, memo, undefined, inst) : undefined;
   return (name) => {
     const bound = opts.bind?.(name);
     if (bound !== undefined) return { q: bound };
     const fromOwner = ownerScope?.(name);
     if (fromOwner !== undefined) return fromOwner;
-    const fromSelf = selfScope(name);
+    const fromSelf = selfScope?.(name);
     if (fromSelf !== undefined) return fromSelf;
     const fb = opts.fallback?.(name);
     return fb === undefined ? undefined : { q: fb };

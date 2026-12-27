@@ -50,7 +50,8 @@
 
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten } from '@semantics/written-text';
-import { clausePutIn, putInTexts } from '@semantics/calculation-calls';
+import { putInTexts } from '@semantics/calculation-calls';
+import { clausePutIn } from '@semantics/written-lists';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { TextRange } from '@validation/types';
 import { promptsFor, type ApplicablePrompt } from './analytics';

@@ -8,9 +8,10 @@
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { refSegments } from '@core/index';
+import { constraintsAbove } from './constraint-generals';
 import { childNamed, findTypeFeature, resolveFullName } from './bind';
 import { literalExponent, refText, type ExprNode } from './expr';
-import { generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import type { MarkerDimensions } from './unit-literals';
 import { amountOfKind, DIMENSIONLESS, dimEqual, divideDim, multiplyDim, powDim, resolveUnit, type Dimension } from './units';
 import { dimensionalFacets } from './units-eval';
@@ -52,14 +53,24 @@ function describe(kind: ValueKind): string {
 /** A name as a sentence says it: `an Integer`, `a LengthValue`. */
 export const withArticle = (name: string): string => `${/^[AEIOU]/i.test(name) ? 'an' : 'a'} ${name}`;
 
+/** `f` and what it redefines, by the text or as a parameter: `in most;` of a constraint is the `most` of its definition. */
+function lineOf(model: Model, f: ElementRecord): ElementRecord[] {
+  const line = [f, ...redefinedClosure(model, f)];
+  const owner = f.attrs.direction === undefined || f.ownerId === null ? undefined : model.get(f.ownerId);
+  if (owner?.eClass !== 'ConstraintUsage') return line;
+  const name = effectiveNameOf(model, f);
+  const same = constraintsAbove(model, owner).flatMap((g) => model.children(g.id)).filter((g) => g.attrs.direction !== undefined && effectiveNameOf(model, g) === name);
+  return [...new Set([...line, ...same.flatMap((g) => [g, ...redefinedClosure(model, g)])])];
+}
+
 /** Does the feature hold exactly one value, by what it and the features it redefines state? */
 export function holdsOne(model: Model, f: ElementRecord): boolean {
-  return [f, ...redefinedClosure(model, f)].every((g) => g.attrs.multiplicity === undefined || /^\s*\[?\s*1\s*(?:\.\.\s*1\s*)?\]?\s*$/.test(String(g.attrs.multiplicity)));
+  return lineOf(model, f).every((g) => g.attrs.multiplicity === undefined || /^\s*\[?\s*1\s*(?:\.\.\s*1\s*)?\]?\s*$/.test(String(g.attrs.multiplicity)));
 }
 
 /** The type `f` states, itself or through what it redefines. */
-function typeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
-  for (const g of [f, ...redefinedClosure(model, f)]) {
+export function typeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
+  for (const g of lineOf(model, f)) {
     const typed = model.relationshipsFrom(g.id).find((r) => r.eClass === 'FeatureTyping' && r.attrs.implicit !== true);
     const type = typed && model.get(typed.target?.[0] ?? '');
     if (type) return type;
@@ -72,10 +83,10 @@ function typeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
 /** The kind of value the declared type of `f` stands for, `undefined` where it declares none, `null` where that is no such type. */
 export function declaredKind(model: Model, f: ElementRecord): { type: string; kind: ValueKind } | null | undefined {
   const type = typeOf(model, f);
-  if (type === undefined) return [f, ...redefinedClosure(model, f)].some((g) => g.attrs.type !== undefined || g.attrs.typeRef !== undefined) ? null : undefined;
+  if (type === undefined) return lineOf(model, f).some((g) => g.attrs.type !== undefined || g.attrs.typeRef !== undefined) ? null : undefined;
   const name = type.declaredName ?? '';
   if (type.eClass === 'EnumerationDefinition') return { type: name, kind: { is: 'enumeration', of: type.id } };
-  const { kindDimension, kindName } = dimensionalFacets(model, [f, ...redefinedClosure(model, f)].find((g) => dimensionalFacets(model, g.id).kindDimension !== undefined)?.id ?? f.id);
+  const { kindDimension, kindName } = dimensionalFacets(model, lineOf(model, f).find((g) => dimensionalFacets(model, g.id).kindDimension !== undefined)?.id ?? f.id);
   if (kindDimension !== undefined) return { type: name, kind: { is: 'number', dimension: kindDimension, of: dimEqual(kindDimension, DIMENSIONLESS) ? (amountOfKind(kindName ?? '') ?? 'one') : '', level: REAL } };
   const generals = [type, ...generalizationsOf(model, type.id)].filter((g) => g.attrs.isLibrary === true).map((g) => g.declaredName ?? '');
   const level = NUMBERS.findIndex((n) => generals.includes(n));
@@ -101,25 +112,31 @@ function featureKind(model: Model, f: ElementRecord, text: string): ValueKind {
   return kind;
 }
 
-/** The feature a name or a path read at `at` names: the same one from the element itself and from what it stands in. */
-export function featureNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>): ElementRecord {
+/** The feature a name or a path read at `at` names; each step of it holds one value, but for those of `several`. */
+export function featureNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>, several?: ReadonlySet<ElementId>): ElementRecord {
+  const steps = stepsNamed(model, at, node);
+  if (!steps.every((f) => several?.has(f.id) === true || holdsOne(model, f))) throw new NotRead(`\`${refText(node)}\` holds more than one value`);
+  return steps[steps.length - 1]!;
+}
+
+/** The features a path read at `at` goes through, each the same one from the element itself and from what it stands in. */
+export function stepsNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>): ElementRecord[] {
   const text = refText(node);
   const [last, ...rest] = node.path;
   const head = [...(node.qualifier === undefined ? [] : refSegments(node.qualifier)), last!].map((s) => `'${s.replace(/[\\']/g, '\\$&')}'`).join('::');
-  const [inside, beside] = [model.has(at.id) ? at.id : at.ownerId, at.ownerId].map((s) => resolveFullName(model, head, s));
+  const inner = model.has(at.id) ? at.id : at.ownerId;
+  // The body of a definition is read by its own names alone; that of any other element is read in the scope of its owner.
+  const [inside, beside] = [inner, at.eClass === 'ConstraintDefinition' ? inner : at.ownerId].map((s) => resolveFullName(model, head, s));
   if (beside === undefined && inside === undefined) throw new NotRead(`\`${text}\` names nothing here`);
   if (inside !== undefined && beside !== undefined && inside.id !== beside.id) throw new NotRead(`\`${text}\` names two things here`);
-  let f = (inside ?? beside)!;
-  const one = (g: ElementRecord): void => {
-    if (!holdsOne(model, g)) throw new NotRead(`\`${text}\` holds more than one value`);
-  };
-  one(f);
+  const steps = [(inside ?? beside)!];
   for (const seg of rest) {
+    const f = steps[steps.length - 1]!;
     const next = childNamed(model, f.id, seg) ?? findTypeFeature(model, f, seg, true);
     if (next === undefined) throw new NotRead(`\`${text}\` names nothing here`);
-    one((f = next));
+    steps.push(next);
   }
-  return f;
+  return steps;
 }
 
 export interface KindScope {
@@ -130,6 +147,8 @@ export interface KindScope {
   literals: MarkerDimensions;
   /** The kinds of the results of the calls, by the name that stands for each. Without it every value is asked after. */
   results?: ReadonlyMap<string, ValueKind>;
+  /** The features of several values that are read as one, for nothing tells their values apart ({@link ./written-lists}). */
+  several?: ReadonlySet<ElementId>;
 }
 
 /** A kind, `undefined` where it is not told, and whether the result of a call is in it. */
@@ -187,7 +206,7 @@ function find(node: ExprNode, scope: KindScope): Found {
       const literal = scope.literals.get(name);
       if (literal !== undefined) return { kind: inUnit(literal.unit), called: false };
       try {
-        return { kind: featureKind(scope.model, featureNamed(scope.model, scope.at, node), name), called: false };
+        return { kind: featureKind(scope.model, featureNamed(scope.model, scope.at, node, scope.several), name), called: false };
       } catch (e) {
         if (all || !(e instanceof NotRead)) throw e;
         return { called: false };
