@@ -4074,7 +4074,7 @@ export class DefiningEquations {
     // The walk asks of `el` only whether it is a relation of the model: a question about a scope's names, asked for each of a
     // hundred usages that subset one feature, is one question.
     const asker = this.model.has(el.id) ? el.id : '~';
-    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : ''}`;
+    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : openBeingListed(this.model) ? ' ~open' : ''}`;
     const hit = this.changing.get(key);
     if (hit) return hit;
     const answer = this.contextsUncached(el, names);
@@ -4136,8 +4136,14 @@ export class DefiningEquations {
     // top.a`, read in `w : W { part :>> top = t50; }`, denotes T0's load in
     // both, but w's through its top, a value no surface reads through. Listed,
     // its row is read per instance and left undecided there; unlisted, W's own
-    // reading (1, through W's top) stood for w's (50).
-    const taint = equatedParts(this.model).unread.length > 0 ? equatedTaint(this.model) : undefined;
+    // reading (1, through W's top) stood for w's (50). So is a name read there
+    // through an end or a reference an instance reads otherwise ({@link
+    // satisfierTaint}): F's `g <= 5.0` over its `assert constraint { g == a.dia }`,
+    // in the i of A that connects a to n — none asked while those are listed.
+    const taints = [
+      ...(equatedParts(this.model).unread.length > 0 ? [equatedTaint(this.model)] : []),
+      ...(openBeingListed(this.model) ? [] : [satisfierTaint(this.model).taint]),
+    ].filter((t) => t.size > 0);
     const ownTainted = new Map<string, boolean>();
     // What the relation reads, with what the bindings it reads through read ({@link partnerReads}), once asked.
     let partnered: ReadonlySet<ElementId> | undefined;
@@ -4198,10 +4204,10 @@ export class DefiningEquations {
         // The name as the context spells it (Q's `p.x` is q's `pp.x` over `part pp :>> p`, {@link respelledIn}):
         // read by its spelling alone, every context that renames it read alike, and the first stood for the rest.
         const nx = all.has(n) ? n : respelledIn(this.model, this, x.id, owner, n);
-        if (taint !== undefined) {
+        if (taints.length > 0) {
           let own = ownTainted.get(n);
-          if (own === undefined) ownTainted.set(n, (own = readsTainted(this.model, taint, [owner], n) !== undefined));
-          const there = own ? undefined : readsTainted(this.model, taint, [x.id], nx);
+          if (own === undefined) ownTainted.set(n, (own = taints.some((t) => readsTainted(this.model, t, [owner], n) !== undefined)));
+          const there = own ? undefined : taints.map((t) => readsTainted(this.model, t, [x.id], nx)).find((b) => b !== undefined);
           // Each such context its own row: read alike with another the
           // source taints too, it read the owner's value (RF's p1, which Q's `r =
           // p1` reaches, beside Q's own r: P's `c` held there unread).
@@ -6740,6 +6746,7 @@ function spreadTaint(
         grew = true;
       } else if (had.within !== undefined && had.within !== within) {
         taint.set(cur.id, { source: had.source });
+        SAID_OVER.delete(taint);
         grew = true;
       }
       if (holder === undefined) break;
@@ -6782,6 +6789,7 @@ function spreadTaint(
         : [{ a: el, text: el.attrs.expression as string, source: sources.has(el.id) }];
     });
   const narrowing = [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting')];
+  if (stated !== undefined) STATED_APART.set(taint, stated);
   seed(add);
   const endsOf = (b: ElementRecord): ElementRecord[] =>
     [b.source?.[0], b.target?.[0]].flatMap((id) => (id !== undefined ? (model.get(id) ?? []) : []));
@@ -6983,8 +6991,9 @@ function readsTainted(
   roots: readonly ElementId[],
   name: string | undefined,
   at?: { contextId: ElementId; path?: string },
+  all?: ScopedTaint,
 ): ElementRecord | undefined {
-  return readsTaintEntry(model, taint, roots, name, at)?.source;
+  return readsTaintEntry(model, taint, roots, name, at, all)?.source;
 }
 
 /** The scopes a name whose first link is `head` is read in from `roots`: those that denote it, else each namespace enclosing the first root. */
@@ -7010,18 +7019,23 @@ function placedName(model: Model, roots: readonly ElementId[], name: string): bo
   return nameScopes(model, roots, name.split('.')[0]!).some((r) => defs.denote(r).has(name));
 }
 
-/** {@link readsTainted}, with the entry the name is read through. */
+/**
+ * {@link readsTainted}, with the entry the name is read through — or, where it is read through none itself, the one that what is
+ * said of a feature on its way reads there ({@link saidOver}); `all` is what that is asked of, where `taint` leaves some out.
+ */
 function readsTaintEntry(
   model: Model,
   taint: ScopedTaint,
   roots: readonly ElementId[],
   name: string | undefined,
   at?: { contextId: ElementId; path?: string },
+  all: ScopedTaint = taint,
 ): TaintEntry | undefined {
-  if (name === undefined || roots.length === 0) return undefined;
+  if (name === undefined || roots.length === 0 || all.size === 0) return undefined;
   const defs = sharedDefinitions(model);
   const segments = name.split('.');
-  for (const r of nameScopes(model, roots, segments[0]!)) {
+  const scopes = nameScopes(model, roots, segments[0]!);
+  for (const r of scopes) {
     const denoted = defs.denote(r);
     // The features the shorter links landed on: with each link's reader and enclosing instances, the walk ({@link taintReaches}).
     const links: ElementId[] = [];
@@ -7040,7 +7054,281 @@ function readsTaintEntry(
       if (d) links.push(d.feature.id);
     }
   }
+  for (const r of scopes) {
+    const denoted = defs.denote(r);
+    for (let k = 1; k <= segments.length; k++) {
+      const d = denoted.get(segments.slice(0, k).join('.'));
+      const hit = d ? saidOver(model, all, framesOf(model, r, d, at), d.feature).find((x) => taintReaches(model, x.entry, at, () => x.walk)) : undefined;
+      if (hit) return hit.entry;
+    }
+  }
   return undefined;
+}
+
+/** A link of a name, as it is read ({@link linksOf}): the feature it lands on, and the elements that is read in, the outermost first. */
+interface ReadLink {
+  feature: ElementRecord;
+  frames: readonly ElementId[];
+  /** The elements the walk passed below the one the name is read in, and what the feature stands for: where a {@link TaintEntry} counts too. */
+  inside: readonly ElementId[];
+  /** The name goes on below it. */
+  on: boolean;
+  /** Read by a relation that names the feature asked of ({@link linksSaidOf}), or one `below` it; `undefined`: by its value. */
+  by?: 'name' | 'below';
+}
+
+/** An entry of a taint a reading reaches, with the features and the elements on the way there. */
+interface Reached {
+  entry: TaintEntry;
+  walk: readonly ElementId[];
+}
+
+/** What each taint is known to be said over ({@link saidOver}), forgotten when it grows. */
+const SAID_OVER = new WeakMap<ScopedTaint, { size: number; known: Map<string, readonly Reached[]> }>();
+/** The taints that a relation carries past no feature with a value of its own ({@link spreadTaint}'s `stated`), with that test. */
+const STATED_APART = new WeakMap<ScopedTaint, (e: ElementRecord) => boolean>();
+
+/**
+ * What of `taint` is read by what is said of `feature`, as the elements it is read in (`frames`, the outermost first) have it.
+ *
+ * A definition says what a feature of it is by its others: a value (`attribute g = a.dia;`), a calculation, a binding, an asserted
+ * relation. Each element that has the feature from there reads that over its own: in `interface i : F connect n to s;` F's g is
+ * n's dia. So what is said over an end or a reference is as open as the end or the reference is in that element, however many
+ * definitions and features lie between. Read in the definition itself, at the values it has there, it stays what it is: the row
+ * of each element that reads it otherwise is a row of its own.
+ *
+ * An entry that holds everywhere is given alone; one that holds in one instance ({@link TaintEntry}'s `within`) with the way there,
+ * for the reader to place.
+ */
+function saidOver(model: Model, taint: ScopedTaint, frames: readonly ElementId[], feature: ElementRecord): readonly Reached[] {
+  let memo = SAID_OVER.get(taint);
+  if (memo === undefined || memo.size !== taint.size) SAID_OVER.set(taint, (memo = { size: taint.size, known: new Map() }));
+  const { known } = memo;
+  const keyOf = (at: { frames: readonly ElementId[]; feature: ElementRecord }): string => `${at.frames.join(' ')} ${at.feature.id}`;
+  const first = keyOf({ frames, feature });
+  const hit = known.get(first);
+  if (hit !== undefined) return hit;
+  const stated = STATED_APART.get(taint);
+  const found: Reached[] = [];
+  const seen = new Set([first]);
+  const queue: { frames: readonly ElementId[]; feature: ElementRecord; walk: readonly ElementId[] }[] = [{ frames, feature, walk: [...frames, feature.id] }];
+  const answer = (said: readonly Reached[]): readonly Reached[] => {
+    known.set(first, said);
+    return said;
+  };
+  for (const at of queue) {
+    for (const link of linksSaidOf(model, at.frames, at.feature)) {
+      if (link.by !== undefined && stated !== undefined && (link.by === 'below' || stated(at.feature))) continue;
+      const walk = [...at.walk, ...link.frames, link.feature.id];
+      const entry =
+        taintEntryAt(model, taint, link.feature, undefined, undefined, link.on) ??
+        link.inside.map((id) => taintEntryAt(model, taint, model.get(id), undefined, undefined, true)).find((x) => x !== undefined);
+      if (entry !== undefined && entry.within === undefined) return answer([{ entry, walk }]);
+      if (entry !== undefined) found.push({ entry, walk });
+      const key = keyOf(link);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const below = known.get(key);
+      if (below === undefined) queue.push({ ...link, walk });
+      else if (below[0] !== undefined && below[0].entry.within === undefined) return answer([{ entry: below[0].entry, walk: [...walk, ...below[0].walk] }]);
+      else found.push(...below.map((x) => ({ entry: x.entry, walk: [...walk, ...x.walk] })));
+    }
+  }
+  // None of those on the way reads one either.
+  if (found.length === 0) for (const key of seen) known.set(key, found);
+  return answer(found);
+}
+
+/** The elements the feature `d` names is read in, from `r` on, the outermost first ({@link saidOver}). */
+function framesOf(model: Model, r: ElementId, d: Denotation, at?: { contextId: ElementId; path?: string }): ElementId[] {
+  const readers = [...d.enclosing.map((fr) => fr.reader), d.reader];
+  const above = at?.path !== undefined && readers[0] === r && r === at.contextId ? sharedDefinitions(model).framesAbove(at.path)?.map((fr) => fr.reader) : undefined;
+  return framed(above ?? holdersOf(model, readers[0]!), readers);
+}
+
+/** `frames`, and below them `readers`: one met again is the same element, whose features read alike. */
+function framed(frames: readonly ElementId[], readers: readonly ElementId[]): ElementId[] {
+  const out = [...frames];
+  for (const id of readers) {
+    const met = out.indexOf(id);
+    if (met >= 0) out.length = met + 1;
+    else out.push(id);
+  }
+  return out;
+}
+
+/** A binding or an asserted relation of a definition or a usage, as what is said in it ({@link relationsSaidIn}). */
+interface SaidRelation {
+  owner: ElementId;
+  /** The names of the usages from the element it is said in down to `owner`. */
+  path: readonly string[];
+  names: readonly string[];
+  binding: boolean;
+}
+
+/** What {@link linksSaidOf} has read of a model, for its revision. */
+interface SaidIndex {
+  rev: number;
+  links: Map<string, readonly ReadLink[]>;
+  /** By the element it is said in: its own relations, and those of the usages it holds. */
+  relations: ReadonlyMap<ElementId, readonly SaidRelation[]>;
+  /** By an element, and in it by a feature and what that is read in: what the relations its generals state read beside the feature. */
+  beside: Map<ElementId, ReadonlyMap<string, readonly { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]>>;
+}
+const SAID = new WeakMap<Model, SaidIndex>();
+
+function saidIndex(model: Model): SaidIndex {
+  const hit = SAID.get(model);
+  if (hit && hit.rev === model.rev) return hit;
+  const relations = new Map<ElementId, SaidRelation[]>();
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || el.ownerId == null) continue;
+    const binding = isBindingConnector(el);
+    const tied = binding
+      ? [[el.source?.[0], el.target?.[0]].flatMap((id) => bindingEndPath(model, id, el.ownerId!) ?? [])]
+      : isAsserted(el) && typeof el.attrs.expression === 'string' ? assertConjuncts(model, el).map((c) => relationNamesOf(c.text)) : [];
+    const said = tied.filter((names) => names.length > 1).map((names) => ({ owner: el.ownerId!, names, binding }));
+    if (said.length === 0) continue;
+    const path: string[] = [];
+    const seen = new Set<ElementId>();
+    for (let cur = model.get(el.ownerId); cur && !isPackage(cur) && !seen.has(cur.id); cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+      seen.add(cur.id);
+      relations.set(cur.id, [...(relations.get(cur.id) ?? []), ...said.map((x) => ({ ...x, path: [...path] }))]);
+      const name = effectiveNameOf(model, cur);
+      if (!isUsage(cur.eClass) || name === undefined) break;
+      path.unshift(keySegment(name));
+    }
+  }
+  const fresh: SaidIndex = { rev: model.rev, links: new Map(), relations, beside: new Map() };
+  SAID.set(model, fresh);
+  return fresh;
+}
+
+/** The elements whose features `id` has, itself first: what it specialises, and for a `satisfy` its requirement, with what that specialises. */
+function homesOf(model: Model, id: ElementId): ElementId[] {
+  const requirement = sharedDefinitions(model).satisfaction(id)?.requirement;
+  return [id, ...(requirement === undefined ? [] : [requirement.id]), ...generalizationsOf(model, requirement?.id ?? id).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
+}
+
+/**
+ * The links of `name`, written in the element `from`, as it is read in `frames`: outward from there, and each element
+ * around it that one of the frames has the features of is read as that frame.
+ */
+function linksOf(model: Model, frames: readonly ElementId[], from: ElementId | null, name: string): ReadLink[] {
+  const defs = sharedDefinitions(model);
+  const head = name.split('.')[0]!;
+  const seen = new Set<ElementId>();
+  let nested: ReadLink[] = [];
+  for (let o = from; o != null && !seen.has(o); o = model.get(o)?.ownerId ?? null) {
+    seen.add(o);
+    let k = frames.length - 1;
+    while (k >= 0 && !homesOf(model, frames[k]!).includes(o)) k--;
+    const around = k < 0 ? [...holdersOf(model, o), o] : frames.slice(0, k + 1);
+    const d = defs.denote(around[around.length - 1]!).get(head);
+    if (d === undefined) continue;
+    // A feature of its own; what the walk finds further out is read as the frame around has it, and what it finds in a part last.
+    if (d.enclosing.length === 0 && d.reader === around[around.length - 1]) return linksIn(model, around, name);
+    if (d.enclosing.length > 0 && nested.length === 0) nested = linksIn(model, around, name);
+  }
+  return nested;
+}
+
+/** The links of `name` as the last of `frames` reads it. */
+function linksIn(model: Model, frames: readonly ElementId[], name: string): ReadLink[] {
+  const defs = sharedDefinitions(model);
+  const reader = frames[frames.length - 1]!;
+  const denoted = defs.denote(reader);
+  const segments = name.split('.');
+  return segments.flatMap((_, i) => {
+    const d = denoted.get(segments.slice(0, i + 1).join('.'));
+    if (d === undefined) return [];
+    const readers = [...d.enclosing.map((fr) => fr.reader), d.reader];
+    return {
+      feature: d.feature,
+      frames: readers[0] === reader ? framed(frames, readers) : framed(holdersOf(model, readers[0]!), readers),
+      inside: [...readers.filter((x) => x !== reader), ...defs.standsThrough(d.reader, d.feature).map((x) => x.id)],
+      on: i < segments.length - 1,
+    };
+  });
+}
+
+/**
+ * What is said of `feature` where the last of `frames` reads it, as the links of the names it is said by: the names of its value or
+ * calculation, and what a binding or an asserted relation of a general names beside it.
+ */
+function linksSaidOf(model: Model, frames: readonly ElementId[], feature: ElementRecord): readonly ReadLink[] {
+  const index = saidIndex(model);
+  const key = `${frames.join(' ')} ${feature.id}`;
+  const hit = index.links.get(key);
+  if (hit !== undefined) return hit;
+  const out: ReadLink[] = [];
+  const said = [feature, ...redefinedClosure(model, feature)].find((f) => f.attrs.value !== undefined || (f.eClass === 'CalculationUsage' && typeof f.attrs.expression === 'string'));
+  const text = said?.attrs.value ?? said?.attrs.expression;
+  if (said !== undefined && typeof text === 'string') for (const n of namesOfValue(text)) out.push(...linksOf(model, frames, said.ownerId, n));
+  const reader = frames[frames.length - 1]!;
+  frames.forEach((at, k) => {
+    for (const { by, relation, general, names } of besideIn(model, index, at).get(`${reader} ${feature.id}`) ?? []) {
+      const around = frames.slice(0, k + 1);
+      for (const n of names) {
+        const inside = placedIn(model, at, relation.path, n);
+        const links = inside !== undefined ? linksIn(model, around, inside) : linksOf(model, around, model.get(general)?.ownerId ?? null, n);
+        out.push(...links.map((link) => ({ ...link, by })));
+      }
+    }
+  });
+  index.links.set(key, out);
+  return out;
+}
+
+/** `name`, written in the usage at `path` below an element, as `at` reads it, which has that element's features; `undefined` for one from further out. */
+function placedIn(model: Model, at: ElementId, path: readonly string[], name: string): string | undefined {
+  const denoted = sharedDefinitions(model).denote(at);
+  const head = name.split('.')[0]!;
+  for (let k = path.length; k >= 0; k--) {
+    const above = path.slice(0, k).map((x) => `${x}.`).join('');
+    const d = denoted.get(`${above}${head}`);
+    if (d !== undefined && (k > 0 || (d.enclosing.length === 0 && d.reader === at))) return `${above}${name}`;
+  }
+  return undefined;
+}
+
+/** {@link SaidIndex}'s `beside` of the element `at`. */
+function besideIn(model: Model, index: SaidIndex, at: ElementId): ReadonlyMap<string, readonly { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]> {
+  const hit = index.beside.get(at);
+  if (hit !== undefined) return hit;
+  const out = new Map<string, { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]>();
+  index.beside.set(at, out);
+  for (const general of homesOf(model, at).slice(1)) {
+    for (const relation of index.relations.get(general) ?? []) {
+      const denoted = sharedDefinitions(model).denote(at);
+      const add = (d: Denotation | undefined, by: 'name' | 'below', n: string): void => {
+        if (d === undefined) return;
+        const key = `${d.reader} ${d.feature.id}`;
+        out.set(key, [...(out.get(key) ?? []), { by, relation, general, names: relation.names.filter((x) => x !== n) }]);
+      };
+      for (const n of relation.names) {
+        const inside = placedIn(model, at, relation.path, n);
+        if (inside === undefined) continue;
+        add(denoted.get(inside), 'name', n);
+        // What an asserted relation says below a feature is said of that feature (as {@link spreadTaint} has it): its first link.
+        if (!relation.binding && n.includes('.')) add(denoted.get(inside.slice(0, inside.length - n.length + n.indexOf('.'))), 'below', n);
+      }
+    }
+  }
+  return out;
+}
+
+/** The usages around `id`, up to and with the first definition, the outermost first. */
+function holdersOf(model: Model, id: ElementId): ElementId[] {
+  const out: ElementId[] = [];
+  const seen = new Set<ElementId>([id]);
+  for (let cur = model.get(id); cur && isUsage(cur.eClass) && cur.ownerId != null && !seen.has(cur.ownerId); ) {
+    cur = model.get(cur.ownerId);
+    if (cur === undefined || isPackage(cur)) break;
+    seen.add(cur.id);
+    out.unshift(cur.id);
+  }
+  return out;
 }
 
 /**
@@ -7137,6 +7425,7 @@ function satisfierTaint(model: Model): SatisfiersOtherwise {
   const hit = SATISFIERS_OTHERWISE.get(model);
   if (hit && hit.rev === model.rev) return hit;
   let fresh: SatisfiersOtherwise;
+  SATISFIERS_LISTING.add(model);
   try {
     fresh = instanceIndexSeam.satisfiersOtherwise(model);
   } catch (e) {
@@ -7149,9 +7438,19 @@ function satisfierTaint(model: Model): SatisfiersOtherwise {
         'the satisfactions, subjects, references and subsetting usages an instance reads otherwise could not be listed: the reading failed ' +
         `(${e instanceof Error ? e.constructor.name : 'error'}); reported, not dropped`,
     };
+  } finally {
+    SATISFIERS_LISTING.delete(model);
   }
   SATISFIERS_OTHERWISE.set(model, fresh);
   return fresh;
+}
+
+/** The models whose {@link satisfierTaint} is being built. */
+const SATISFIERS_LISTING = new WeakSet<Model>();
+
+/** Is {@link satisfierTaint}, or the {@link subsettingTaint} it takes in, being built for `model`? The walk they ask reads neither meanwhile. */
+function openBeingListed(model: Model): boolean {
+  return SATISFIERS_LISTING.has(model) || SUBSETTINGS_LISTING.has(model);
 }
 
 /** {@link satisfierTaint}, worked out — uncontained, and reached only through {@link instanceIndexSeam}. */
@@ -7562,13 +7861,13 @@ function satisfierAnswer(
   // What the ends of a connection are is said by that connection, whatever another one it is one of, or is one with, says
   // of its own beside them: a relation over its ends alone reads the features they are connected to, wherever it stands.
   const byEnds = at !== undefined && overEndsOf(model, at.contextId, expression);
-  const taint = without(inGroup ? without(groupedEvery, exempt) : all, byEnds ? new Set([at.contextId]) : undefined);
-  if (taint.size === 0) return undefined;
+  const own = byEnds ? new Set([at.contextId]) : undefined;
+  const taint = without(inGroup ? without(groupedEvery, exempt) : all, own);
   const context = at ? model.get(at.contextId) : rel;
   const roots = [at ? at.contextId : rel?.ownerId, relationId].filter((x): x is ElementId => x != null);
   const b =
     relationNamesOf(expression)
-      .map((n) => readsTainted(model, taint, roots, n, at))
+      .map((n) => readsTainted(model, taint, roots, n, at, inGroup ? without(all, own) : taint))
       .find((x) => x !== undefined) ??
     taintedAt(model, taint, context, at) ??
     subsettingAround(model, at ? context : rel?.ownerId != null ? model.get(rel.ownerId) : undefined, at);
@@ -8165,20 +8464,35 @@ function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: str
   const { taint, why, failed } = satisfierTaint(model);
   if (failed !== undefined) return `${failed}, so no bound of a value read through one is claimed`;
   if (taint.size === 0) return undefined;
-  let b = taintedAt(model, taint, model.get(featureId));
+  const b = measureTainted(model, taint, featureId, symbol, spelled);
+  const answer = b ? why.get(b.id) : undefined;
+  return answer ? satisfierSentence(model, answer, true) : undefined;
+}
+
+/**
+ * What of `taint` a measure is read through ({@link equatedPartsMeasureRefusal}): its own feature, the path it is spelled by, an
+ * instance it is read in, or what is said of it there ({@link saidOver}).
+ */
+function measureTainted(model: Model, taint: ScopedTaint, featureId: ElementId, symbol: string, spelled?: string): ElementRecord | undefined {
+  const defs = sharedDefinitions(model);
+  const feature = model.get(featureId);
+  let b = taintedAt(model, taint, feature);
+  const packages = spelled === undefined ? [] : model.all().filter((p) => p.attrs.isLibrary !== true && p.attrs.implicit !== true && isPackage(p));
   if (!b && spelled !== undefined && spelled.includes('.')) {
-    const defs = sharedDefinitions(model);
-    for (const p of model.all()) {
-      if (b || p.attrs.isLibrary === true || p.attrs.implicit === true || !isPackage(p) || !defs.denote(p.id).has(spelled)) continue;
+    for (const p of packages) {
+      if (b || !defs.denote(p.id).has(spelled)) continue;
       b = readsTainted(model, taint, [p.id], spelled);
     }
   }
-  b ??= sharedDefinitions(model)
-    .framesAbove(symbol)
-    ?.map((fr) => taintedAt(model, taint, model.get(fr.reader)))
-    .find((x) => x !== undefined);
-  const answer = b ? why.get(b.id) : undefined;
-  return answer ? satisfierSentence(model, answer, true) : undefined;
+  // An instance spelled by its qualified name (`M::one::i::e`) is that one, though its value is every F's (`M::F::e`).
+  const names = spelled?.includes('::') === true ? [symbol, spelled, ...packages.map((p) => `${defs.qualifiedNameOf(p.id)}::${spelled}`)] : [symbol];
+  for (const name of new Set(names)) {
+    const frames = b ? undefined : defs.framesAbove(name)?.map((fr) => fr.reader);
+    if (frames === undefined) continue;
+    b = frames.map((id) => taintedAt(model, taint, model.get(id))).find((x) => x !== undefined);
+    if (!b && feature !== undefined) b = saidOver(model, taint, framed([], frames), feature)[0]?.entry.source;
+  }
+  return b;
 }
 
 /** {@link equatedPartsMeasureRefusal} for what {@link equatedParts} leaves unread. */
@@ -8186,19 +8500,7 @@ function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string
   const { unread, failed } = equatedParts(model);
   if (failed !== undefined) return `${failed}, so no bound of a value one may give is claimed`;
   if (unread.length === 0) return undefined;
-  const taint = equatedTaint(model);
-  let b = taintedAt(model, taint, model.get(featureId));
-  if (!b && spelled !== undefined && spelled.includes('.')) {
-    const defs = sharedDefinitions(model);
-    for (const p of model.all()) {
-      if (b || p.attrs.isLibrary === true || p.attrs.implicit === true || !isPackage(p) || !defs.denote(p.id).has(spelled)) continue;
-      b = readsTainted(model, taint, [p.id], spelled);
-    }
-  }
-  if (!b) {
-    const frames = sharedDefinitions(model).framesAbove(symbol);
-    b = frames === undefined ? unread[0] : frames.map((fr) => taintedAt(model, taint, model.get(fr.reader))).find((x) => x !== undefined);
-  }
+  const b = measureTainted(model, equatedTaint(model), featureId, symbol, spelled) ?? (sharedDefinitions(model).framesAbove(symbol) === undefined ? unread[0] : undefined);
   return b ? `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed` : undefined;
 }
 
