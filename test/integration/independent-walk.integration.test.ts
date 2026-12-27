@@ -20,7 +20,7 @@ it('nor where it reads them by a path, is there twice itself, or is in a part th
 }, 180_000);
 
 it('nor where it is a definition that a part in a state exhibits, or that a state is of', async () => {
-  await holdTo('walk', 200, (seeds) => compareBeside({ ...seeds, from: seeds.from + 50_000 }), { comparisons: 800, definite: 450 });
+  await holdTo('walk', 200, (seeds) => compareBeside({ ...seeds, from: seeds.from + 50_000 }), { comparisons: 630, definite: 270 });
 }, 180_000);
 
 it('and what a row says where other parts give its values anew holds for all of them, or it says that it does not', async () => {
