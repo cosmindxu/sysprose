@@ -45,6 +45,7 @@ import {
   redefinedClosure,
 } from './inheritance';
 import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
+import { endUnreadBecause, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { isKindOf } from './metaclasses';
@@ -7222,20 +7223,16 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   const subsetting = subsettingTaint(model);
   for (const [id, entry] of subsetting.taint) if (!taint.has(id)) taint.set(id, entry);
   for (const [id, answer] of subsetting.why) if (!why.has(id)) why.set(id, answer);
-  // An end of a connection the model connects to features (`connection cn : C connect w.p1 to t;`) is the feature it is
-  // connected to, which may state what the end's type does not (w's `p1` redefines `load = 50.0`); the walk reads the end
-  // as its own type has it (`cn.a.load` read T0's default where w's p1 is 50). Every end of the types of such a connection
-  // is read by no relation: weaker than reading the connected feature, never false.
-  for (const c of model.all()) {
-    if (c.attrs.isLibrary === true || !['ConnectionUsage', 'InterfaceUsage', 'FlowUsage'].includes(c.eClass)) continue;
-    if ((c.source?.length ?? 0) === 0 && (c.target?.length ?? 0) === 0) continue;
-    for (const type of model.typesOf(c.id)) {
-      if (type.attrs.isLibrary === true) continue;
-      for (const end of effectiveFeatures(model, type.id)) {
-        if (end.attrs.isEnd !== true || end.attrs.isLibrary === true || taint.has(end.id)) continue;
-        taint.set(end.id, { source: end });
-        if (!why.has(end.id)) why.set(end.id, { kind: 'end', written: c, scope: type, path: effectiveNameOf(model, end) ?? '', instance: undefined, redefined: end });
-      }
+  // An end of a connection is the feature it is connected to, which may state what the end's type does not (w's `p1`
+  // redefines `load = 50.0`); the walk reads the end as its own type has it (`cn.a.load` read T0's default where w's p1
+  // is 50). So no relation reads an end a usage of the connection has, whatever kind of connection it is, however its ends
+  // are written, and through whichever definition it has them: weaker than reading the connected feature, never false.
+  for (const u of usagesWithEnds(model)) {
+    for (const end of u.ends) {
+      if (taint.has(end.id)) continue;
+      taint.set(end.id, { source: end });
+      const scope = model.get(end.ownerId ?? '') ?? end;
+      if (!why.has(end.id)) why.set(end.id, { kind: 'end', written: u.usage, scope, path: effectiveNameOf(model, end) ?? '', instance: undefined, redefined: end });
     }
   }
   // What subsets one by reference (`ref part r2 ::> r;`) too, as {@link subsettingTaint} follows.
@@ -8165,11 +8162,8 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
     return `${what}: this tool reads it as a fresh instance of its type, never as what \`${s.path}\` names${so('no relation that reads through it')}`;
   }
   if (s.kind === 'end') {
-    const connection = effectiveNameOf(model, s.written) ?? s.written.id;
-    return (
-      `\`${connection}\` connects features to the end \`${s.path}\` of ${where}: the end is the feature it is connected to, which may state what ` +
-      `the end's type does not, and this tool reads it as ${where} has it${so(`no relation that reads through \`${s.path}\``)}`
-    );
+    const u = usagesWithEnds(model).find((x) => x.usage.id === s.written.id);
+    return `${u === undefined ? '' : endUnreadBecause(model, u, s.path, where)}${so(`no relation that reads through \`${s.path}\``)}`;
   }
   const who = s.instance ? effectiveQualifiedName(model, s.instance.id) : `an instance of ${where}`;
   if (s.kind === 'subsetting' && s.bridge) {
