@@ -16,7 +16,7 @@ import { isRelationship, isUsage, unquoteName } from '@core/index';
 import { namesStatementLocal, resolveFullName } from './bind';
 import { declaredKind, featureNamed, holdsOne, isQuantity, kindOf, NotRead, PLAIN, unfit, withArticle, type KindScope, type ValueKind } from './calculation-kinds';
 import { exprRef, refText, type ExprNode } from './expr';
-import { after, argumentsOf, callsSomething, closing, headOf, isLiteral, isSign, NAME, namesOf, operand, partsOf, refsIn, resultText, shown, textOf, tokensOf, Unread, WORDS, type Token } from './expression-tokens';
+import { after, argumentsOf, callsSomething, closing, headOf, isLiteral, isSign, NAME, namesOf, operand, partsOf, refsIn, resultText, shown, textOf, tokensOf, unitText, Unread, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseRelationBody } from './unit-literals';
 
@@ -41,14 +41,24 @@ export function unreadCall(model: Model, id: ElementId): string | undefined {
   return all.length === 0 ? undefined : all.join('; ');
 }
 
+/**
+ * How a text needs the value the model states of a feature: the text has that value `in` it, or it says something of several items
+ * once, and by that value they are all `alike`.
+ */
+export type Need = 'in' | 'alike';
+
 /** A text of the model and what it is read as. */
 export interface PutInText {
   id: ElementId;
-  /** Whether it is the value of a feature, which a report writes as `x == …`. */
-  value: boolean;
+  field: (typeof FIELDS)[number];
   written: string;
   formula: string;
+  /** The features whose stated values the formula needs, with the name each has in it. */
+  needs?: ReadonlyMap<ElementId, { how: Need; name: string }>;
 }
+
+/** The words of the file as the text of an element that is not read: no reader of expressions knows of braces. */
+export const unreadText = (written: string): string => `{ ${written} }`;
 
 /** The texts of a reading that calls were put into. */
 const PUT_IN = new WeakMap<Model, readonly PutInText[]>();
@@ -56,6 +66,12 @@ const PUT_IN = new WeakMap<Model, readonly PutInText[]>();
 /** The texts of the reading `model` that calls were put into, with what the author wrote. */
 export function putInTexts(model: Model): readonly PutInText[] {
   return PUT_IN.get(model) ?? [];
+}
+
+/** The text `raw` a row has of the element `id`, or the words of the file where that is not read: nothing is then read as anything else. */
+export function shownOf(model: Model, id: ElementId, raw: string): string {
+  if (unreadCalls(model, id).length === 0) return raw;
+  return putInTexts(model).find((t) => t.id === id && (t.formula === raw || unreadText(t.written) === raw))?.written ?? raw;
 }
 
 /** The texts of the reading `model` that no call was put into: a formula among them is written by hand. */
@@ -90,7 +106,7 @@ export function callsPutIn(model: Model): Model {
       if (read === undefined) continue;
       changes.set(el.id, { ...changes.get(el.id), ...read });
       const written = writtenText(el, field);
-      put.push({ id: el.id, value: field === 'value', written, formula: writtenText({ attrs: { ...el.attrs, ...read } }, field) });
+      put.push({ id: el.id, field, written, formula: writtenText({ attrs: { ...el.attrs, ...read } }, field) });
     } catch (e) {
       if (!(e instanceof Unread)) throw e;
       unread.set(el.id, [...(unread.get(el.id) ?? []), e.message]);
@@ -110,8 +126,11 @@ export function noted(model: Model, changes: ReadonlyMap<ElementId, Record<strin
   const before = UNREAD.get(model);
   const known = new Map(before?.rev === model.rev ? before.of : []);
   for (const [id, why] of unread) known.set(id, [...(known.get(id) ?? []), ...why]);
-  const texts = new Map(putInTexts(model).map((t) => [`${t.id} ${t.value}`, t]));
-  for (const t of put) texts.set(`${t.id} ${t.value}`, { ...t, written: texts.get(`${t.id} ${t.value}`)?.written ?? t.written });
+  const texts = new Map(putInTexts(model).map((t) => [`${t.id} ${t.field}`, t]));
+  for (const t of put) {
+    const was = texts.get(`${t.id} ${t.field}`);
+    texts.set(`${t.id} ${t.field}`, was === undefined ? t : { ...t, written: was.written, needs: new Map([...(was.needs ?? []), ...(t.needs ?? [])]) });
+  }
   UNREAD.set(reading, { rev: reading.rev, of: known });
   if (texts.size > 0) PUT_IN.set(reading, [...texts.values()]);
   return reading;
@@ -131,7 +150,7 @@ export const withCalls = (model: Model, at: ElementRecord, text: string): string
 /** The text of a field as the reports print it. */
 export function writtenText(el: { attrs: Record<string, unknown> }, field: string): string {
   const text = field === 'value' && typeof el.attrs.valueText === 'string' ? el.attrs.valueText : String(el.attrs[field]);
-  return field === 'value' && typeof el.attrs.unit === 'string' ? `${text} [${el.attrs.unit}]` : text;
+  return field === 'value' && typeof el.attrs.unit === 'string' ? `${text} [${unitText(el.attrs.unit)}]` : text;
 }
 
 const CALL = new RegExp(String.raw`${NAME}\s*\(`);

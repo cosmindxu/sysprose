@@ -5,8 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { simulationReport } from '../../src/api/analytics';
 import { propertyCheck } from '../../src/api/property';
-import { boundsReport, composeReport, consistencyReport, faultTreeReport, refinementReport } from '../../src/api/verification';
+import { ModelApi } from '../../src/api/sdk';
+import { boundsReport, composeReport, consistencyReport, faultTreeReport, obligationsReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { reachReport } from '../../src/semantics/mc/explore';
+import { variabilityReport } from '../../src/semantics/variability';
 import { modelOf, named } from '../support/calc-calls';
 import { LISTS } from '../support/forms';
 import { askApplied, askBudget, askFamily, askGoals, askInstances } from '../support/one-reading';
@@ -106,5 +108,47 @@ describe('the same model with its constraints written by hand', () => {
     expect(await ask('', 'sum((h.w, h.u)) <= 6 [kg]')).toMatchObject({ outcome: 'accepted' });
     expect(await ask('', '(h.w, h.u)->forAll { in x; x <= 6 [kg] }')).toMatchObject({ outcome: 'accepted' });
     expect(await ask('', 'sum(h.w#(1)) <= 6 [kg]')).toMatchObject({ outcome: 'refused' });
+  }, 60_000);
+});
+
+describe('what is not read, as its author wrote it and once', () => {
+  const PARTS = `${LISTS} constraint def Lim { in y : Real = 100.0; y <= 10.0 } constraint def Two { in a : Real; in b : Real; a <= b } part def W { attribute n : Real; } part def E { attribute y : Real = 4.0; constraint c { y <= 1.0 } } calc def Twice { in x : Real; return : Real = 2 * x; }`;
+  it.each([
+    ['two bodies', 'constraint k : Lim { y <= 10.0 }', 'y <= 10.0'],
+    ['a value of another kind', 'constraint k : Two { in a = y; in b = "x"; }', 'Two { in a = y; in b = "x"; }'],
+    ['a value given twice', 'constraint k : Lim { in y = 3.0; }', 'Lim { in y = 3.0; }'],
+    ['a constraint of another part', 'constraint k :> e.c;', 'e.c'],
+    ['a sum of what is not stated', 'constraint k { sum(w.n) <= 40.0 }', 'sum(w.n) <= 40.0'],
+    ['a list that is read beside a call that is not', 'constraint k { sum((y, 1.0)) <= Twice(y, 3) }', 'sum((y, 1.0)) <= Twice(y, 3)'],
+  ])('%s', async (_, use, words) => {
+    const m = await modelOf(`${PARTS} part v { attribute y : Real = 4.0; part w : W[4]; part e : E; ${use} }`);
+    const { id } = named(m, 'k');
+    const [checked] = new ModelApi(m).checkConstraints().filter((c) => c.id === id);
+    expect([checked!.result, checked!.expression]).toEqual(['unknown', words]);
+    for (const engine of ['smt', 'literal'] as const) {
+      const row = (await verifyModel(m, { engine })).results.find((r) => r.clause.id === id)!;
+      expect([row.claim, row.expression, row.written], engine).toEqual(['inconclusive', words, undefined]);
+      expect(JSON.stringify(row), engine).not.toMatch(/read as|\{ y <= 10\.0 \}/);
+    }
+    const listed = obligationsReport(m).obligations.find((r) => r.element.id === id)!;
+    expect([listed.expression, listed.written]).toEqual([words, undefined]);
+  }, 60_000);
+
+  it('in a family, with the reason', async () => {
+    const m = await modelOf(`constraint def Imp { in a : Boolean; in b : Boolean; a implies b } part def E; part def F { variation part eng : E { variant part va; variant part vb; } attribute big : Boolean = true; assert constraint k : Imp { in a = (eng == eng::va); in b = big; } assert constraint l : Imp { in a = big; in b = big; } }`);
+    const { constraints, evaluations } = variabilityReport(m).owners[0]!;
+    const why = /^`k` is typed by the constraint definition `Imp`, whose body this tool does not read/;
+    expect(constraints[0]).toMatchObject({ name: 'k', read: false, text: 'Imp { in a = (eng == eng::va); in b = big; }' });
+    expect(constraints[0]!.reason!.replace('says what this tool does not read: ', '')).toMatch(why);
+    for (const at of evaluations[0]!.items) expect(at.reason).toMatch(why);
+    expect(constraints[1]).toMatchObject({ name: 'l', text: 'big implies big', written: 'Imp { in a = big; in b = big; }' });
+  }, 60_000);
+
+  it('puts no text inside another that has the same words', async () => {
+    const [low, high] = ['w->forAll { in i : W; i.n <= 5.0 }', 'w->forAll { in i : W; i.n > 5.0 }'];
+    const m = await modelOf(`${LISTS} part def W { attribute n : Real = 9.0; } part v { part w : W[4]; constraint k { ${low} or ${high} } constraint c { ${high} } }`);
+    const said = (await verifyModel(m, { engine: 'smt' })).diagnostics.map((d) => d.message).filter((t) => t.includes(' or '));
+    expect(said.length).toBeGreaterThan(0);
+    for (const text of said) expect(text).toContain(`\`${low} or ${high}\`, read as \`(w.n <= 5.0) or (w.n > 5.0)\``);
   }, 60_000);
 });

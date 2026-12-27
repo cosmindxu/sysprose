@@ -2223,7 +2223,7 @@ class Mapper {
           // So does a redefinition whose path steps through a type (`:>> cmd.lv = 4;`): its target, C's `lv`, is every C's.
           const landed = req.op === ':>>' && req.ref.includes('.') ? this.model.get(targetId) : undefined;
           const through = landed !== undefined && chainBeyondOwnership(this.model, landed, plainChain(req.ref.trim()), el.ownerId);
-          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : undefined;
+          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : this.throughUsage(req.ref, req.op, el) ? { chain: req.ref.trim() } : undefined;
           const own = req.conjugated !== undefined && this.typingTildes.get(el.id)?.mixed ? { conjugated: req.conjugated } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
@@ -2237,6 +2237,18 @@ class Mapper {
       }
       gained = nowGained;
     }
+  }
+
+  /**
+   * `constraint k :> v::c;`: c as `v` has it, which the target, the c every V has, does not say. Kept for a constraint, whose
+   * names are read as the features of what has it.
+   */
+  private throughUsage(ref: string, op: DeferredSpec['op'], el: ElementRecord): boolean {
+    if (el.eClass !== 'ConstraintUsage' || op === ':') return false;
+    const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+    const before = parts.slice(0, Math.max(parts.lastIndexOf('::'), 0)).join('');
+    const owner = before === '' ? undefined : this.resolveRef(before, el.ownerId, el.id);
+    return owner !== undefined && isUsage(owner.eClass);
   }
 
   /**

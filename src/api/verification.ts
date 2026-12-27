@@ -37,7 +37,7 @@
  * answer the same kind of question.
  */
 
-import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -2625,7 +2625,7 @@ export interface RefinementReport {
  * the three commands cannot disagree about whether a solver exists.
  */
 export async function refinementReport(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await refinementRead(reading, opts));
 }
 
@@ -3322,7 +3322,7 @@ export interface FaultTreeReport {
  * exists.
  */
 export async function faultTreeReport(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await faultTreeRead(reading, opts));
 }
 
@@ -3724,7 +3724,7 @@ export interface ComposeReport {
 }
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await composeRead(reading, opts));
 }
 

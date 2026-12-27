@@ -21999,8 +21999,7 @@ describe('a body that reads a name its own element declares is read by no surfac
     fromDef: [
       `package P07 { constraint def Lim { in y : Real = 100.0; y <= 10.0 }
         part def P { attribute y = 4.0; constraint c : Lim { y <= 10.0 } } }`,
-      // Two bodies, Lim's and its own: neither is read.
-      '{ y <= 10.0 }',
+      'y <= 10.0',
     ],
     redefinedParameter: [
       `package XS1 { constraint def Lim { in y : Real; }
