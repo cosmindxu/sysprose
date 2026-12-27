@@ -719,16 +719,18 @@ describe('refine over parts named as SysML names them (§7.6.6)', () => {
     expect([unwired.outcome, unwired.compose]).toEqual(['not-refined', ['discharged', 'open']]);
   }, 60_000);
 
-  it('a contract stated of the type, with the wiring part by part, is not decided, and says what to write', async () => {
-    const r = await outcome(TYPES, 'bind a.v = k1.s; bind a.v = k2.s;');
-    expect(r.outcome).toBe('inconclusive');
-    expect(r.detail).toMatch(/stated of a type.*satisfy … by Sys::part/);
-    // No fault is injected either: the tree called the top event open with every contract honoured.
-    expect(r.faults).not.toBe('top-event-open');
-    expect(r.faultDetail).toMatch(/stated of a type/);
-    expect(r.compose).toEqual(['undecided']); // it was called open: a `bind` does reach it, at the part
-    // A provider stated of its type is no reason to call the consumer's assumption the environment's.
-    expect((await outcome('satisfy SrcC by Src; satisfy SnkC by Sys::k1; satisfy SnkC by Sys::k2;', 'bind a.v = k1.s; bind a.v = k2.s;')).compose).toEqual(['undecided', 'undecided']);
+  it('a contract stated of the type holds of each part of that type, with the wiring part by part', async () => {
+    const WIRED = 'bind a.v = k1.s; bind a.v = k2.s;';
+    const r = await outcome(TYPES, WIRED);
+    expect([r.outcome, r.faults, r.sets]).toEqual(['refined', 'cut-sets', [1, 1, 1]]);
+    // Each fault is named by the part it is of.
+    expect(r.faultDetail).toContain('{SrcC}, {SnkC on k1}, {SnkC on k2}');
+    // Of k1 and of k2 as if promised of each; of Snk itself, which nothing is wired to, nothing is said.
+    expect(r.compose).toEqual(['discharged', 'discharged', 'undecided']);
+    expect((await outcome('satisfy SrcC by Src; satisfy SnkC by Sys::k1; satisfy SnkC by Sys::k2;', WIRED)).compose).toEqual(['discharged', 'discharged']);
+    // The k2 left unwired breaks it here too.
+    const unwired = await outcome(TYPES, 'flow from a.v to k1.s;');
+    expect([unwired.outcome, unwired.compose]).toEqual(['not-refined', ['discharged', 'open', 'undecided']]);
   }, 60_000);
 });
 
@@ -752,7 +754,7 @@ describe('refine and fault-tree against answers computed without them', () => {
 });
 
 describe('refine over mixed units and nested parts, against answers computed without it', () => {
-  it('is never wrong: it has the oracle\'s answer (scripts/gen-refinement-oracle-units.py) or says why it has none', async () => {
+  it('has the oracle\'s answer for every case (scripts/gen-refinement-oracle-units.py)', async () => {
     const z3 = await loadZ3();
     if (z3.absent) throw new Error('z3 is not installed');
     const cases = JSON.parse(readFileSync('test/fixtures/verification/refinement-oracle-units.json', 'utf8')) as { text: string; verdict: string; cuts: 'top-open' | [number, number] }[];
@@ -760,19 +762,13 @@ describe('refine over mixed units and nested parts, against answers computed wit
     for (const c of cases) {
       const m = await bound(c.text);
       const r = (await checkRefinement(m, { backend: z3 })).groups.find((x) => x.system.qualifiedName === 'G::Top')!;
-      if (r.outcome === 'inconclusive') {
-        // Only a contract stated of a part inside a part is left undecided, and it says so.
-        expect(c.text).toContain('part def Box');
-        expect(r.detail, c.text).toMatch(/not read over the instances the system contract reads/);
-      } else {
-        decided++;
-        expect(r.outcome, c.text).toBe(c.verdict);
-      }
+      // One stated of a part inside a part (`part def Box`) is decided as any other.
+      decided++;
+      expect(r.outcome, c.text).toBe(c.verdict);
       const f = (await computeFaultTree(m, { backend: z3 })).groups.find((x) => x.top.qualifiedName === 'G::Top')!;
-      if (f.outcome === 'inconclusive') continue;
       expect(f.outcome === 'top-event-open' ? 'top-open' : [1, 2].map((n) => f.cutSets.filter((x) => x.order === n).length), c.text).toEqual(c.cuts);
     }
-    expect(decided).toBe(cases.filter((c) => !c.text.includes('part def Box')).length);
+    expect(decided).toBe(cases.length);
   }, 300_000);
 
   it('a flow or a connection between parts leaves their features the unit they declare', async () => {
@@ -1099,7 +1095,7 @@ describe('well-formedness rules against findings worked out from the declaration
     const loose = await run('action M { action a; action loose; first start then a; }');
     expect([loose.complete, loose.unread[0]]).toEqual([false, expect.stringContaining('loose: nothing in the text leads to it')]);
     const free = await run('action M { attribute n : ScalarValues::Integer = 0; assign n := 1; assign n := 2; }');
-    expect([free.complete, free.unread[0]]).toEqual([false, expect.stringContaining('no order stated between them')]);
+    expect([free.complete, free.unread[0]]).toEqual([false, expect.stringContaining('nothing in the text puts one before the other')]);
     // One value per name: the called one's `n` is not the caller's.
     expect((await run('action def G3 { attribute n : ScalarValues::Integer = 1; assign n := 9; } action M { attribute n : ScalarValues::Integer = 0; action a : G3; first start then a; }')).complete).toBe(false);
   });

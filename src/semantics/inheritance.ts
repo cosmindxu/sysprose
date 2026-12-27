@@ -49,6 +49,12 @@ export function variantGeneral(model: Model, id: ElementId): ElementRecord[] {
   return [];
 }
 
+/** The part a variant names that is declared elsewhere (`variant xa;`, SysML v2 §7.6.7): the variant is that part. */
+export function namedByVariant(model: Model, e: ElementRecord): ElementRecord[] {
+  if (e.attrs.variantRef !== true) return [];
+  return model.relationshipsFrom(e.id).filter((r) => r.eClass === 'ReferenceSubsetting').flatMap((r) => (r.target ?? []).flatMap((t) => model.get(t) ?? []));
+}
+
 /**
  * Whether `f` is an enumerated value of `owner`: an enumeration definition is always a variation and its enumerated
  * values are its variants, written without `variant` (SysML v2 §7.8.1, §8.3.8 validateEnumerationDefinitionIsVariation).
@@ -60,6 +66,17 @@ export function isEnumeratedValue(f: ElementRecord, owner: ElementRecord): boole
 /** Whether `f` is a variant of the variation `owner` (a variant is a variation's member, not a feature it passes on). */
 function isVariantOfVariation(model: Model, f: ElementRecord, owner: ElementRecord): boolean {
   return isEnumeratedValue(f, owner) || f.attrs.isVariant === true && owner.attrs.isVariation === true && f.ownerId === owner.id;
+}
+
+/**
+ * Is `f` what the reading of a model adds at a variation to leave a value unread there (`withholdVariations` of
+ * `path-values`), asked for one of its variants, or for what is one: a variant has its own value of it, or its type's.
+ */
+function isOfOtherVariants(model: Model, f: ElementRecord, typeId: ElementId): boolean {
+  const variation = f.attrs.ofVariation;
+  if (variation === undefined) return false;
+  const selects = (id: ElementId): boolean => [model.get(id), ...generalsBfs(model, id)].some((g) => g?.attrs.isVariant === true && g.ownerId === variation);
+  return selects(typeId) || model.ancestors(typeId).some((a) => selects(a.id));
 }
 
 function generalsBfs(model: Model, typeId: ElementId): ElementRecord[] {
@@ -359,7 +376,7 @@ export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecor
   for (const general of generalizationsOf(model, typeId)) {
     // A variation's variants are its variants, not features its specializations inherit (VariantMembership is no
     // FeatureMembership, §8.4.2.3): a variant reads the variation's features, not its sibling variants.
-    candidates.push(...ownFeatures(model, general.id).filter((f) => !isVariantOfVariation(model, f, general)));
+    candidates.push(...ownFeatures(model, general.id).filter((f) => !isVariantOfVariation(model, f, general) && !isOfOtherVariants(model, f, typeId)));
   }
   // Every feature ANY candidate redefines, before any is contributed: a
   // feature a more specific one redefines is not inherited, whichever general
@@ -403,7 +420,7 @@ export function inheritedNameClashes(
   let contributing = 0;
   for (const general of generalizationsOf(model, typeId)) {
     if (general.attrs.isLibrary === true) continue;
-    const features = ownFeatures(model, general.id);
+    const features = ownFeatures(model, general.id).filter((f) => !isOfOtherVariants(model, f, typeId));
     if (features.length > 0) contributing++;
     candidates.push(...features);
   }

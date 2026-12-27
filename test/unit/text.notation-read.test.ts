@@ -139,7 +139,9 @@ describe('notation of the standard, read and written back', () => {
     };
     // Worked out by hand. Each was once skipped, in a run that said it was complete.
     expect(await run('if i < 0 { assign o := 1; } else { if i == 0 { assign o := 2; } }')).toEqual([2, true]);
-    expect(await run('while i < 4 { if i > 1 { assign o := o + 10; } assign i := i + 1; }')).toEqual([20, true]);
+    expect(await run('while i < 4 { if i > 1 { assign o := o + 10; } then assign i := i + 1; }')).toEqual([20, true]);
+    // With no `then`, the step may come before the `if` that reads what it changes (§7.17.2): 20 is one of two values.
+    expect((await run('while i < 4 { if i > 1 { assign o := o + 10; } assign i := i + 1; }'))[1]).toBe(false);
     expect(await run('while i < 2 { attribute k = 0; for k in (1, 2, 3) { assign o := o + k; } assign i := i + 1; }')).toEqual([12, true]);
     // What a body holds and is not performed there ends the run, said to be incomplete.
     for (const step of ['accept after 5 [SI::s];', 'decide; if i == 0 then x; action x;', 'action deep { action p; action q; first p then q; }']) {

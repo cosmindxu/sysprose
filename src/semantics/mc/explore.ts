@@ -112,6 +112,9 @@ import {
   isTruthy,
   leafOf,
   machineRegion,
+  machineGenerals,
+  isLoneMachineUsage,
+  isMachineRoot,
   regionScope,
   outsideStatesSentence,
   resumesHistory,
@@ -133,9 +136,14 @@ import {
   entryControlEdges,
   initialSubstate,
   startEdges,
+  isThing,
+  redefinesAttribute,
+  undecidedNow,
 } from './config';
 import type { PerformedAction } from '../execute';
-import { advanceConfig, candidatesOf, firesApplied, openConfig, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
+import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
+import { onlyWhile, outsideOf } from './outside';
+import { ordersSpent, withinOrders } from './region-orders';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
 // `./patterns`, so the two cannot drift apart again. `walkIsExact` is the OTHER
@@ -147,6 +155,7 @@ import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 import {
   CLAUSE_SENTENCE,
   SIMULATOR_SENTENCE,
+  ordersSentence,
   publishabilityOf,
   walkIsExact,
   type Exactness,
@@ -165,7 +174,7 @@ import { payloadOf } from '../connectors';
 // A step written in a specialisation or a typed usage over the states it
 // inherits is a crossing like any other; the refusal names the inheritance,
 // because its remedy is not the one for a nested definition.
-import { effectiveNameOf, generalizationsOf, redefinedBy } from '../inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedBy } from '../inheritance';
 import { quantityRefsIn } from '../units-eval';
 import { valueOf } from '../instance-read';
 
@@ -269,8 +278,11 @@ export const DEFAULT_MAX_DEPTH = 200;
  * from — a run it refuses rather than reports on. On a machine that names no
  * trigger and has no dwell, nothing follows a chase the budget stops, so the
  * search ends that run there instead.
+ *
+ * `'orders'` is no bound but stops the same claims: the walk finished, and the regions of a parallel state meet in a step in an order
+ * it does not follow ({@link ExploreResult.ordersUnread} says which). What it reached is reached; what it did not may be.
  */
-export type BoundHit = 'none' | 'configs' | 'depth' | 'completion';
+export type BoundHit = 'none' | 'configs' | 'depth' | 'completion' | 'orders';
 
 /** The bounds a walk ran under, printed beside every figure it produced. */
 export interface ExploreBounds {
@@ -357,6 +369,8 @@ export interface UndeterminedGuardRow {
   guard: string;
   /** The names it reads that nothing in scope or in the store gives a value to. */
   unresolved: readonly string[];
+  /** Why it is not decided where it has a value ({@link UndeterminedGuard.why}). */
+  why?: string;
 }
 
 /**
@@ -578,6 +592,16 @@ export interface ExploreResult {
    */
   exhaustive: boolean;
   boundHit: BoundHit;
+  /** Two regions of a parallel state that meet in an order the walk does not follow, and why; set where one is met ({@link BoundHit}). */
+  ordersUnread?: string;
+  /**
+   * A state a region of a parallel state comes to and leaves again within one step, while another region is between two of its
+   * actions: in {@link reachable}, and in no configuration on that run. What a run does in sequence is not told from the
+   * configurations then.
+   */
+  passed?: ElementId;
+  /** How many configurations the machine opens in: the first of the node numbers, a run's own at 0. */
+  openings: number;
   /** Every state entered on some explored run. */
   reachable: ReadonlySet<ElementId>;
   /**
@@ -833,7 +857,7 @@ export interface ChaseCycle {
    */
   choices: readonly ElementId[];
   /**
-   * The way in, as a node path from the opening (node 0) to a node of the
+   * The way in, as a node path from an opening to a node of the
    * cycle: a run the simulator makes where the walk holds one, else the walk's
    * own shortest ({@link LivelockRow.entryBy}).
    */
@@ -851,8 +875,9 @@ export function stateRef(model: Model, id: ElementId): StateRef {
   const el = model.get(id);
   return {
     id,
-    name: el?.declaredName ?? '',
-    qualifiedName: model.qualifiedName(id) || id,
+    // One that redefines a state of a general machine without a name of its own has that one's.
+    name: el === undefined ? '' : (effectiveNameOf(model, el) ?? ''),
+    qualifiedName: (el !== undefined && el.declaredName === undefined && effectiveNameOf(model, el) !== undefined ? effectiveQualifiedName(model, id) : model.qualifiedName(id)) || id,
   };
 }
 
@@ -1897,6 +1922,7 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
       successorLabels: [],
       successorActs: [],
       actTable: [],
+      openings: 0,
       openingActs: { fired: [], performed: [] },
       configStates: [],
       configLeaves: [],
@@ -1922,11 +1948,11 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
   let walked: ReturnType<typeof walkConfigurations>;
   let budgetCanStop: boolean;
   try {
-    plain = walkConfigurations(model, machineId, bounds, false);
+    plain = withinOrders(() => walkConfigurations(model, machineId, bounds, false));
     budgetCanStop = chaseBudgetDecides(plain, bounds);
     walked =
       budgetCanStop && (bounds.alphabet.length > 0 || plain.boundHit === 'completion')
-        ? walkConfigurations(model, machineId, bounds, true)
+        ? withinOrders(() => walkConfigurations(model, machineId, bounds, true))
         : plain;
   } catch (e) {
     // An effect met mid-walk that cannot be applied: the machine is refused, no figure from the walk so far stands.
@@ -1941,6 +1967,9 @@ function walkMachine(model: Model, machineId: ElementId, opts: ExploreOptions): 
     depth: walked.depth,
     exhaustive: walked.exhaustive,
     boundHit: walked.boundHit,
+    ...(walked.ordersUnread === undefined ? {} : { ordersUnread: walked.ordersUnread }),
+    ...(walked.passed === undefined ? {} : { passed: walked.passed }),
+    openings: walked.openings,
     reachable: walked.reachable,
     enabled: walked.enabled,
     fired: walked.fired,
@@ -1975,6 +2004,9 @@ interface Walked {
   depth: number;
   exhaustive: boolean;
   boundHit: BoundHit;
+  ordersUnread?: string;
+  passed?: ElementId;
+  openings: number;
   reachable: Set<ElementId>;
   enabled: Set<ElementId>;
   fired: Set<ElementId>;
@@ -2039,6 +2071,7 @@ function walkConfigurations(
           transition: transitionRef(model, u.transition),
           guard: u.guard,
           unresolved: [...u.unresolved],
+          ...(u.why === undefined ? {} : { why: u.why }),
         });
       } else {
         // The same guard can be undetermined over DIFFERENT names at
@@ -2108,8 +2141,17 @@ function walkConfigurations(
   const seeded = new Map<string, unknown>();
   const machineEl = model.get(machineId);
   if (machineEl) seedStore(model, machineEl, seeded);
-  const opening = openConfig(model, machineId, { store: seeded });
-  for (const v of opening.effects.visited) reachable.add(v);
+  // The regions of a parallel state it opens in are entered in no order (SysML v2 §7.18.1): the walk starts from what every order
+  // comes to, a run's first.
+  const { openings, unread: openingUnread, passed: openingPassed } = openConfigs(model, machineId, { store: seeded }, outsideOf(model, machineId));
+  const opening = openings[0]!;
+  for (const o of openings) {
+    for (const v of o.effects.visited) reachable.add(v);
+    for (const f of o.effects.fired) for (const known of [everEnabled, fired]) known.add(f.transitionId);
+  }
+  // An order of the regions of a parallel state that is not followed, and a state passed within a step: the first of each.
+  let ordersUnread = openingUnread;
+  let passed = openingPassed;
   // The history map is in the key only where a composite resumes from it.
   const history = resumesHistory(model, machineId);
   const openingHash = hashConfig(opening.config, history);
@@ -2144,6 +2186,21 @@ function walkConfigurations(
   const queue: (Frontier & { hash: string })[] = [
     { config: opening.config, depth: 0, events: 0, completionRun: 0, index: 0, hash: openingHash },
   ];
+  for (const { config } of openings.slice(1)) {
+    const hash = hashConfig(config, history);
+    const { key } = keyOf(config, hash, 0);
+    if (seen.has(key)) continue;
+    const index = seen.size;
+    seen.set(key, index);
+    nodeConfig.push(intern(hash));
+    for (const rows of [succ, succLabel, succActs, completionSucc]) (rows as unknown[][]).push([]);
+    nodeRun.push(0);
+    configStates.push(activeStatesOf(config));
+    configLeaves.push(leafOf(config));
+    configRegionLeaves.push(activeLeavesOf(config));
+    queue.push({ config, depth: 0, events: 0, completionRun: 0, index, hash });
+  }
+  const opened = seen.size;
   let boundHit: BoundHit = 'none';
   let depth = 0;
   let chaseStops = 0;
@@ -2151,6 +2208,11 @@ function walkConfigurations(
   const deadlockSeen = new Set<ElementId>();
 
   while (queue.length > 0) {
+    // Nothing can be denied any more, and each step costs as much as those before: what was reached is the answer.
+    if (ordersUnread !== undefined && ordersSpent()) {
+      boundHit = 'orders';
+      break;
+    }
     const here = queue.shift()!;
     depth = Math.max(depth, here.depth);
     let anyEnabled = false;
@@ -2168,6 +2230,8 @@ function walkConfigurations(
     // the interpreter stops chasing and takes the next event here, so the walk
     // offers the alphabet and no completion — see the note above.
     const completion = completionAt(here.config, here.hash);
+    ordersUnread ??= completion.unread;
+    passed ??= completion.passed;
     const due = completion.enabled.length > 0;
     const stopped = keyed && due && here.completionRun >= bounds.maxCompletion;
     // A trigger-less transition out of here that the walk could not decide:
@@ -2185,13 +2249,15 @@ function walkConfigurations(
     }
     const offeredInputs: StepInput[] = stopped
       ? triggers
-      : due || completion.undetermined.length > 0
+      : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
         : inputs;
     for (const input of offeredInputs) {
       if (input.kind === 'trigger') offered.add(input.trigger);
       const found = input.kind === 'completion' ? completion : candidatesOf(model, here.config, input, true);
       const { enabled, undetermined } = found;
+      ordersUnread ??= found.unread;
+      passed ??= found.passed;
       // Recorded whether or not anything was enabled, and BEFORE the early
       // `continue` below: a configuration where the only outgoing edge is an
       // undetermined guard has nothing enabled, and it is exactly the one whose
@@ -2220,6 +2286,8 @@ function walkConfigurations(
       // TRUE — a row manufactured by the withholding, which is the one thing
       // this lane may not do. Rows at or outside a level that is still fully
       // decided stand.
+      // One transition with its regions taken in another order is the same transition, and no choice between two.
+      const atInnermost = enabled.filter((e) => e.level === innermost && e.outcome === undefined);
       const priority = priorityLevel(enabled); // a dwell inside beats none outside
       const withheldInside = undetermined.some((u) => u.level > innermost);
       // A hidden choice INSIDE a region of a parallel state is a choice of that region, at its own state.
@@ -2232,7 +2300,7 @@ function walkConfigurations(
           model,
           here.config,
           input,
-          enabled.filter((e) => e.level === innermost),
+          atInnermost,
           nondetSeen,
           nondeterminism,
         );
@@ -2240,7 +2308,7 @@ function walkConfigurations(
         // The row this branch withholds, found the way it would have been, so
         // the machine says it may hide a choice only where one was there.
         const would: NondeterministicChoice[] = [];
-        recordNondeterminism(model, here.config, input, enabled.filter((e) => e.level === innermost), new Set(), would);
+        recordNondeterminism(model, here.config, input, atInnermost, new Set(), would);
         choiceWithheld = would.length > 0;
       }
 
@@ -2251,7 +2319,7 @@ function walkConfigurations(
       // every input, whether an edge is the simulator's own step
       // (`simFrom`/`simTo`).
       const pick = enabled[0];
-      const simStep = afterDuration(pick.transition) === undefined;
+      const simStep = afterDuration(pick.transition) === undefined && (input.kind === 'completion' || !due || stopped);
       const recordSim = (choice: EnabledTransition, target: number): void => {
         if (choice !== pick || !simStep) return;
         simFrom.push(here.index);
@@ -2274,7 +2342,7 @@ function walkConfigurations(
           via: choice.transition.id,
           timed: afterDuration(choice.transition) !== undefined,
           choice:
-            enabled.filter((e) => e.level === innermost).length > 1 ? here.config.stack[innermost] : null,
+            atInnermost.length > 1 ? here.config.stack[innermost] : null,
         };
       };
 
@@ -2380,11 +2448,16 @@ function walkConfigurations(
     if (!anyEnabled) recordDeadlock(model, here, deadlockSeen, deadlocks);
   }
 
+  // A bound says more: the walk did not even finish.
+  if (boundHit === 'none' && ordersUnread !== undefined) boundHit = 'orders';
   return {
     configs: seen.size,
     depth,
     exhaustive: boundHit === 'none',
     boundHit,
+    ...(ordersUnread === undefined ? {} : { ordersUnread }),
+    ...(passed === undefined ? {} : { passed }),
+    openings: opened,
     reachable,
     enabled: everEnabled,
     fired,
@@ -2406,6 +2479,7 @@ function walkConfigurations(
     chaseStops,
     chaseCycles: chaseCyclesOf(nodeConfig, chase, chaseUndecided, {
       successors: succ,
+      openings: opened,
       simulator: { from: simFrom, to: simTo },
       position: (v, dist) => (keyed ? nodeRun[v] : dist),
       maxCompletion: bounds.maxCompletion,
@@ -2489,7 +2563,7 @@ function chaseCyclesOf(
   nodeConfig.forEach((c, v) => {
     if (cycleOf[c] !== -1) nodesOf[cycleOf[c]].push(v);
   });
-  const walkBfs = breadthFirstFromOpening(nodeConfig.length, (v, visit) => {
+  const walkBfs = breadthFirstFromOpening(nodeConfig.length, way.openings, (v, visit) => {
     for (const w of way.successors[v]) visit(w);
   });
   // The simulator's steps as adjacency, built here and only here: offsets into
@@ -2506,7 +2580,7 @@ function chaseCyclesOf(
     for (let i = offset[v]; i < offset[v + 1]; i++) if (target[i] === w) return true;
     return false;
   };
-  const simBfs = breadthFirstFromOpening(nodeConfig.length, (v, visit) => {
+  const simBfs = breadthFirstFromOpening(nodeConfig.length, 1, (v, visit) => {
     for (let i = offset[v]; i < offset[v + 1]; i++) visit(target[i]);
   });
   const trace = (parent: Int32Array, v: number): number[] => {
@@ -2532,7 +2606,7 @@ function chaseCyclesOf(
     } else {
       let at = -1;
       for (const v of nodes) if (walkBfs.rank[v] !== -1 && (at === -1 || walkBfs.rank[v] < walkBfs.rank[at])) at = v;
-      // Every node the walk numbered it reached from node 0 — so this is a
+      // Every node the walk numbered it reached from an opening — so this is a
       // defect in the producer, as `entryPath`'s is.
       if (at === -1) throw new Error('a cycle of the chase is not reachable from the walk’s opening');
       entry = trace(walkBfs.parent, at);
@@ -2566,6 +2640,8 @@ function chaseCyclesOf(
 interface WayIn {
   /** The walk's successor relation. */
   successors: readonly (readonly number[])[];
+  /** Its openings, the simulator's at 0. */
+  openings: number;
   /** The edges of it the simulator's own steps make, as parallel source and target lists. */
   simulator: { from: readonly number[]; to: readonly number[] };
   /**
@@ -2581,7 +2657,7 @@ interface WayIn {
 }
 
 /**
- * Breadth-first over one relation on `n` nodes from the opening (node 0): each
+ * Breadth-first over one relation on `n` nodes from the first `openings` of them: each
  * node's rank in the order it was reached (`-1`: never), its parent, and its
  * distance. The lowest-ranked node of a set is the one a breadth-first search
  * for the set would have stopped at — {@link entryPath}'s answer, for every set
@@ -2589,6 +2665,7 @@ interface WayIn {
  */
 function breadthFirstFromOpening(
   n: number,
+  openings: number,
   successorsOf: (v: number, visit: (w: number) => void) => void,
 ): {
   rank: Int32Array;
@@ -2601,9 +2678,11 @@ function breadthFirstFromOpening(
   if (n === 0) return { rank, parent, dist };
   const queue = new Int32Array(n);
   let tail = 0;
-  queue[tail++] = 0;
-  rank[0] = 0;
-  dist[0] = 0;
+  for (; tail < openings; tail++) {
+    queue[tail] = tail;
+    rank[tail] = tail;
+    dist[tail] = 0;
+  }
   for (let head = 0; head < tail; head++) {
     const v = queue[head];
     successorsOf(v, (w) => {
@@ -2685,7 +2764,7 @@ function chaseBudgetDecides(walk: Walked, bounds: ExploreBounds): boolean {
  * found stopped, without walking the machine a second time to find them.
  */
 function openingChaseStops(walk: Walked, bounds: ExploreBounds): number[] {
-  const ends = chaseEnds(walk.successors, bounds.maxCompletion, () => true);
+  const ends = chaseEnds(walk.successors, walk.openings, bounds.maxCompletion, () => true);
   return ends.filter((v) => walk.completionSuccessors[v].length > 0);
 }
 
@@ -2703,12 +2782,13 @@ function openingChaseStops(walk: Walked, bounds: ExploreBounds): number[] {
  */
 export function chaseEnds(
   successors: readonly (readonly number[])[],
+  openings: number,
   steps: number,
   inside: (node: number) => boolean,
 ): number[] {
-  if (successors.length === 0 || !inside(0)) return [];
   let layer = new Uint8Array(successors.length);
-  layer[0] = 1;
+  for (let v = 0; v < openings; v++) if (inside(v)) layer[v] = 1;
+  if (!layer.includes(1)) return [];
   for (let step = 0; step < steps; step++) {
     const next = new Uint8Array(successors.length);
     let any = false;
@@ -2956,7 +3036,7 @@ export function classifyBottoms(
     if (isEnding) out.ending++; // an ending, not a trap — the same two predicates the deadlock row reads
     else if (members.length === 1 && walk.successors[members[0]].length === 0)
       out.deadlock++; // a configuration with no successor is `verification/deadlock`'s subject
-    else if (members.includes(0))
+    else if (members.some((v) => v < walk.openings))
       out.core++; // the reachable set itself: there is nowhere to be trapped FROM
     else out.traps.push(members);
   }
@@ -2964,11 +3044,11 @@ export function classifyBottoms(
 }
 
 /** The shortest node path from the opening into `target`, breadth-first over the relation. */
-function entryPath(successors: readonly (readonly number[])[], target: ReadonlySet<number>): number[] {
+function entryPath(successors: readonly (readonly number[])[], openings: number, target: ReadonlySet<number>): number[] {
   const parent = new Int32Array(successors.length).fill(-1);
   const seen = new Uint8Array(successors.length);
-  const queue = [0];
-  seen[0] = 1;
+  const queue = Array.from({ length: openings }, (_, v) => v);
+  for (const v of queue) seen[v] = 1;
   for (let head = 0; head < queue.length; head++) {
     const v = queue[head];
     if (target.has(v)) {
@@ -2983,7 +3063,7 @@ function entryPath(successors: readonly (readonly number[])[], target: ReadonlyS
       queue.push(w);
     }
   }
-  // Every bottom component is reachable from node 0 by construction — the walk
+  // Every bottom component is reachable from an opening by construction — the walk
   // numbered only what it reached — so this is a defect in the producer.
   throw new Error('a bottom component of the walk is not reachable from its opening');
 }
@@ -3006,7 +3086,7 @@ function trapsOf(model: Model, walk: ExploreResult, comps: Components): TrapRow[
         stack.push(s);
       }
     }
-    const path = entryPath(walk.successors, new Set(members));
+    const path = entryPath(walk.successors, walk.openings, new Set(members));
     const entry = path.map((i) => {
       const leaf = walk.configLeaves[i];
       const states = walk.configStates[i];
@@ -3300,8 +3380,8 @@ function eventCompletenessOf(
       if (p !== st.id && p !== machineId && isParallelState(model, p)) inRegion = true;
       if (p === machineId) break;
     }
-    // The machine itself is a parallel state: its states are its regions' too.
-    if (st.id !== machineId && isParallelState(model, machineId)) inRegion = true;
+    // The machine itself is a parallel state: its states are its regions' too. And what a parallel state accepts, its regions do.
+    if (st.id !== machineId && (isParallelState(model, machineId) || isParallelState(model, st.id))) inRegion = true;
     if (inRegion) {
       skipped++;
       continue;
@@ -3348,6 +3428,8 @@ export interface MachineReach {
   depth: number;
   exhaustive: boolean;
   boundHit: BoundHit;
+  /** Two regions of a parallel state that meet in an order the walk does not follow, and why; set where one is met ({@link BoundHit}). */
+  ordersUnread?: string;
   /**
    * The sentence every figure below is true UNDER. Printed on every row that
    * claims an absence, because "unreachable" without its bounds is a claim this
@@ -3555,9 +3637,14 @@ export interface ReachOptions extends ExploreOptions {
   scopeId?: ElementId;
 }
 
+/** Is there a transition in `el` or in a state inside it, one written in a nested `state def` or in an action left out? */
+const holdsSteps = (model: Model, el: ElementRecord): boolean =>
+  model.children(el.id).some((c) => c.eClass === 'TransitionUsage' || ((c.eClass === 'StateUsage' || c.eClass === 'ExhibitStateUsage') && c.attrs.stateSubaction === undefined && holdsSteps(model, c)));
+
 /**
  * Does this element own a state machine — a non-library element that directly
- * owns a TransitionUsage, or one marked parallel that contains one? The first
+ * owns a TransitionUsage, a state that holds a state that does, or an element
+ * marked parallel that contains one? The first
  * half of {@link stateMachinesIn}, and what decides whether a nested `state
  * def` a crossing leads into is a machine of its own (`acrossSentence`) — and
  * whether the properties a nested one carries have a machine to be checked on
@@ -3576,6 +3663,10 @@ function ownsMachineAt(model: Model, el: ElementRecord, depth: number): boolean 
     !model.descendants(el.id).some((d) => d.eClass === 'StateUsage')
   ) return false;
   if (model.children(el.id).some((c) => c.eClass === 'TransitionUsage')) return true;
+  // `state st { entry assign g := 2; then s1; state s1 { … } }`: a run of `st` performs its entry and then stands in `s1` (SysML v2
+  // §7.18.2). Walked by itself `s1` started from values no run gives it, and what only those rule out was called unreachable.
+  // A variation is a choice of its variants, each a machine of its own, and no state around them.
+  if ((el.eClass === 'StateUsage' || el.eClass === 'ExhibitStateUsage' || el.eClass === 'StateDefinition') && el.attrs.isVariation !== true && holdsSteps(model, el)) return true;
   if (
     (isTruthy(el.attrs.parallel) || isTruthy(el.attrs.isParallel)) &&
     model.descendants(el.id).some((d) => d.eClass === 'TransitionUsage')
@@ -3584,29 +3675,30 @@ function ownsMachineAt(model: Model, el: ElementRecord, depth: number): boolean 
   }
   // A machine USAGE that redefines a machine usage (`exhibit state s :>> Eng::s;` in `Eng2 :> Eng`) and owns no step of
   // its own is that machine (SysML v2 Part 1 §7.6: a redefining usage replaces the redefined one and keeps its
-  // features): `inheritedRegion` (./config) already gives its effective members. One redefinition, a non-library
-  // machine usage that is a machine root, no cycle.
+  // features): `inheritedRegion` (./config) already gives its effective members. So is one that is typed by a machine or
+  // subsets one and states something that can make it do otherwise than the general does ({@link statesOtherwise}). One that
+  // does not is reported through its general.
   if ((el.eClass !== 'StateUsage' && el.eClass !== 'ExhibitStateUsage') || depth > 8) return false;
-  const rels = model.relationshipsFrom(el.id).filter((r) => r.eClass === 'Redefinition');
-  const to = rels.length === 1 ? rels[0].target?.[0] : undefined;
-  const t = to === undefined ? undefined : model.get(to);
-  if (t === undefined || t.id === el.id || (t.eClass !== 'StateUsage' && t.eClass !== 'ExhibitStateUsage')) return false;
-  for (let p: ElementId | null | undefined = t.ownerId; p != null; p = model.get(p)?.ownerId) {
-    if (p === el.id) return false;
-    const o = model.get(p);
-    if (o && o.attrs.isLibrary !== true && model.children(p).some((c) => c.eClass === 'TransitionUsage')) return false;
+  const redefines = model.relationshipsFrom(el.id).filter((r) => r.eClass === 'Redefinition');
+  if (redefines.length === 1 && redefines[0].target?.[0] !== undefined) {
+    const t = machineGenerals(model, el.id).find((g) => g.id === redefines[0].target![0]);
+    if (t !== undefined && isMachineRoot(model, t) && ownsMachineAt(model, t, depth + 1)) return true;
   }
-  return ownsMachineAt(model, t, depth + 1);
+  if (!isLoneMachineUsage(model, el) || !model.children(el.id).some((c) => statesOtherwise(model, c))) return false;
+  return machineGenerals(model, el.id).some((g) => ownsMachineAt(model, g, depth + 1) || model.descendants(g.id).some((d) => d.eClass === 'TransitionUsage'));
 }
+
+/** Does `c`, written in a machine that has its steps from another, change what those do: a redefinition, a value, a behaviour or a start? */
+const statesOtherwise = (model: Model, c: ElementRecord): boolean =>
+  c.eClass === 'AttributeUsage' || redefinesAttribute(model, c) || c.eClass === 'InitialNode' || c.attrs.stateSubaction !== undefined || (c.eClass === 'StateUsage' && model.relationshipsFrom(c.id).some((r) => r.eClass === 'Redefinition'));
 
 /**
  * The state machines of a model: every non-library element that directly owns a
- * TransitionUsage — plus any element marked parallel that CONTAINS one — and is
- * not itself inside another such element.
+ * TransitionUsage — plus any state whose own states do, and any element marked
+ * parallel that CONTAINS one — and is not itself inside another such element.
  *
- * The first half is the rule `executionReport` already uses, so the two
- * surfaces agree about what a machine is. The other two halves are this
- * command's own and both close a hole. A composite state that owns transitions
+ * It is the rule `executionReport` and the Simulation tab use, so the
+ * surfaces agree about what a machine is. A composite state that owns transitions
  * is a REGION of its parent machine, not a machine: reporting both would
  * explore the inner one twice and publish two reachable sets for one behaviour.
  * And a PARALLEL container usually owns no transition at all — its regions do —
@@ -3622,17 +3714,25 @@ export function stateMachinesIn(model: Model, scopeId?: ElementId): ElementRecor
     // sits in: the outer walk stops at it (`regionDescendants`, `./config`) and
     // this definition is walked by itself, so its states decide themselves
     // instead of being reported unreachable in the outer machine's walk.
-    if (el.eClass === 'StateDefinition') return true;
+    if (el.eClass === 'StateDefinition' || isThing(el)) return true;
     let p: ElementId | null | undefined = el.ownerId;
     while (p != null) {
       if (ownerIds.has(p)) return false;
-      p = model.get(p)?.ownerId;
+      const o = model.get(p);
+      // The machine of a part is the part's, also where the part is written in a state of another.
+      if (o !== undefined && isThing(o)) return true;
+      p = o?.ownerId;
     }
     return true;
   });
   if (scopeId === undefined) return roots;
   const inScope = new Set<ElementId>([scopeId, ...model.descendants(scopeId).map((d) => d.id)]);
-  return roots.filter((r) => inScope.has(r.id));
+  const held = roots.filter((r) => inScope.has(r.id));
+  // `exhibit state st : D;` holds nothing of its own and is reported through `D`; asked for by itself, it is the machine it has
+  // from there, which is what a run of it runs.
+  const asked = held.length === 0 ? model.get(scopeId) : undefined;
+  if (asked !== undefined && isLoneMachineUsage(model, asked) && machineRegion(model, scopeId).bases.length > 0 && machineRegion(model, scopeId).transitions.length > 0) return [asked];
+  return held;
 }
 
 /**
@@ -3704,11 +3804,10 @@ export function boundsSentence(b: ExploreBounds): string {
  * Why a walk stopped, in the words the report prints.
  *
  * `'completion'` never reaches it from `reach`: a walk `exploreMachine`
- * returns does not carry that bound (the note on {@link BoundHit}). The case is
- * kept so the sentence stays one sentence wherever the product search in
- * `./patterns`, which keeps its own copy of this switch, prints it.
+ * returns does not carry that bound (the note on {@link BoundHit}). The product
+ * search in `./patterns` prints it.
  */
-function boundSentence(hit: BoundHit): string {
+export function boundSentence(hit: BoundHit, ordersUnread?: string): string {
   switch (hit) {
     case 'configs':
       return 'the configuration bound was reached';
@@ -3716,6 +3815,8 @@ function boundSentence(hit: BoundHit): string {
       return 'the depth bound was reached';
     case 'completion':
       return `a completion chain longer than the ${MAX_COMPLETION}-step chase budget was found`;
+    case 'orders':
+      return ordersSentence(ordersUnread ?? 'two of them meet');
     default:
       return '';
   }
@@ -3742,6 +3843,8 @@ export function boundAdvice(hit: BoundHit): string {
       return 'No flag raises the depth bound, so a re-run will not decide this: read the row as what it is, an answer over a walk cut at that depth.';
     case 'completion':
       return 'No flag decides it: past that budget the interpreter takes no further completion step, and this search refuses a run that would rather than follow it there.';
+    case 'orders':
+      return 'No flag decides it: let only one of the two regions touch the value in that step, or give each a value of its own.';
     default:
       return 'Raise the bound (`--max-configs N`) and re-run.';
   }
@@ -3849,7 +3952,7 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
           // unconditionally is how this line came to sit three lines above a
           // published `no way out` row saying that row was not reported.
           `undetermined under ${boundsSentence(walk.bounds)} — ${walk.undeterminedGuards.length} guard(s) the walk could not evaluate${
-            walk.boundHit === 'none' ? '' : `, and ${boundSentence(walk.boundHit)}`
+            walk.boundHit === 'none' ? '' : `, and ${boundSentence(walk.boundHit, walk.ordersUnread)}`
           }; the unreachable and dead lists are WITHHELD and are NOT reported as findings${
             deadlocksWithheld.length === 0
               ? ''
@@ -3858,12 +3961,12 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
         : `partial under ${boundsSentence(walk.bounds)} — ${
             walk.boundHit === 'none'
               ? 'a trigger the machine names was never offered'
-              : boundSentence(walk.boundHit)
+              : boundSentence(walk.boundHit, walk.ordersUnread)
           }; the unreachable and dead lists are lower bounds and are NOT reported as findings`;
   // A guard that reads an attribute the walk seeded from a `default`: every
   // figure above holds for that start value, which a specialisation may redefine.
   const qualification =
-    defaults.length === 0 ? qualification0 : `${qualification0}; the guards read ${defaults.join(', ')}`;
+    (defaults.length === 0 ? qualification0 : `${qualification0}; the guards read ${defaults.join(', ')}`) + onlyWhile(model, machine.id);
 
   return {
     machine: {
@@ -3877,6 +3980,7 @@ function reachOne(model: Model, machine: ElementRecord, opts: ExploreOptions): M
     depth: walk.depth,
     exhaustive: publishable,
     boundHit: walk.boundHit,
+    ...(walk.ordersUnread === undefined ? {} : { ordersUnread: walk.ordersUnread }),
     qualification,
     states: { total: states.length, reachable, unreachable },
     transitions: { total: transitions.length, fired: walk.fired.size, dead, enabledNeverFired },
@@ -4160,7 +4264,9 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
     // list without it reads the shortness as good news.
     for (const g of m.undeterminedGuards) {
       const names =
-        g.unresolved.length > 0
+        g.why !== undefined
+          ? g.why
+          : g.unresolved.length > 0
           ? `no value is in scope for ${g.unresolved.map((n) => `\`${n}\``).join(', ')}`
           : 'this walk could not read it as a value at all';
       findings.push({
@@ -4189,16 +4295,27 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
         // value to a feature that already has one sends them to look at the one
         // thing that is fine.
         hint:
-          g.unresolved.length > 0
+          g.why !== undefined
+            ? 'Let what is named change a feature the guard does not read, or wait for it: an event or a state both take part in; for an exit action, ask the guard of a transition out of the state further in. This is NOT a claim that the guard is false, which is why no absence is reported over it.'
+            : g.unresolved.length > 0
             ? 'Give the feature a value the walk can read — `attribute mode : Integer = 3;` — or drive the machine from a state that assigns it. This is NOT a claim that the guard is false: a guard nothing decided is not a guard that never holds, which is why no absence is reported over it.'
             : 'Every name in this guard resolves, so the guard did not evaluate to a value for some other reason — most often that it is not a predicate (`if mode` needs a comparison), that it compares two different kinds of value, or that its arithmetic is not finite. This is NOT a claim that the guard is false: a guard nothing decided is not a guard that never holds, which is why no absence is reported over it.',
       });
     }
-    if (m.boundHit !== 'none') {
+    if (m.boundHit === 'orders') {
+      findings.push({
+        severity: 'info',
+        message: `\`${m.machine.qualifiedName}\`: ${boundSentence(m.boundHit, m.ordersUnread)}. What was reached is reached; the unreachable and dead lists are NOT reported as findings.`,
+        elementId: m.machine.id,
+        elementName: m.machine.qualifiedName,
+        code: BEHAVIOUR_UNSUPPORTED_CODE,
+        hint: boundAdvice(m.boundHit),
+      });
+    } else if (m.boundHit !== 'none') {
       findings.push({
         severity: 'info',
         message:
-          `\`${m.machine.qualifiedName}\`: ${boundSentence(m.boundHit)} after ${m.configs} configuration(s) — ` +
+          `\`${m.machine.qualifiedName}\`: ${boundSentence(m.boundHit, m.ordersUnread)} after ${m.configs} configuration(s) — ` +
           'partial. The unreachable and dead lists are lower bounds and are NOT reported as findings.',
         elementId: m.machine.id,
         elementName: m.machine.qualifiedName,

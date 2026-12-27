@@ -28,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { create } from 'zustand';
 import { TEXTUAL_KEYWORD } from '@core/index';
 import type { ViewKind } from '@diagram/index';
-import { checkFileName, loadHealthAtHand, loadHealthNow, useAppStore } from '../store';
+import { checkFileName, loadHealthAtHand, loadHealthNow, useAppStore, whenLoadReadable } from '../store';
 import { checksFor, commandNote, pageIsolated, selectionKey, type CheckSpec } from '../checks';
 import { runningVerdict, useChecksStore, verdictOf, VERDICT_LABEL } from './checks-store';
 import { cancelChecked, runChecked, runCheckedOnceDrawn, type RunStart } from './checks-runner';
@@ -398,8 +398,8 @@ function CheckRowView({ spec }: { spec: CheckSpec }): JSX.Element {
     } else {
       // Reading it would hold the page — an edit's recompute is still waiting
       // (up to about 0.6 s on the drone-swarm model) — so the run begins first and
-      // reads once its row is drawn (review 2026-10-14 D-3).
-      runCheckedOnceDrawn(spec, ctx, st.rev, read);
+      // reads once its row is drawn (review 2026-10-14 D-3) and that work is done, in tasks.
+      runCheckedOnceDrawn(spec, ctx, st.rev, read, whenLoadReadable);
     }
   }, [spec, ctx]);
   const onCancel = useCallback(() => cancelChecked(spec.id), [spec.id]);

@@ -15,7 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
-import { pathValuesNested } from './path-values';
+import { familyReading, pathValuesNested } from './path-values';
 import { withWritten } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
@@ -48,6 +48,7 @@ import {
   type ConstraintCheck,
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
+import { linkInstances, TooManyInstances, valuesOf, type Allocated, type Carrying, type LinkInstance, type LinkInstances, type Maybe } from './link-instances';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import {
@@ -113,6 +114,8 @@ export interface LinkBudgetRow {
   detail: string;
   witness: WitnessValue[];
   checks: LinkBudgetCheck;
+  /** The paths of the allocations read here that are written with `::` through a usage, each as written and as read. */
+  readAs?: { written: string; read: string }[];
   /** The capacity cell's expression, on a symbolic row whose `capacity` is `null`. */
   capacityExpr?: string;
   /** The per-configuration judgements, present ONLY on a variant-dependent row. */
@@ -187,7 +190,13 @@ interface ExactAmount {
 interface Prepared {
   row: LinkBudgetRow;
   /** One configuration's judgement of a variant-dependent link: collapsed into the link's single row after judging. */
-  config?: { group: string; label: string[]; context?: string };
+  config?: { group: string; label: string[]; context?: string; idle?: string[] };
+  /** One of the rows of one instance whose load is not known whole ({@link emitUncertain}). */
+  fold?: { id: number; why: string; alone?: true };
+  /** Why a sum within the capacity is no pass here. */
+  noPass?: string;
+  /** The exchanges whose demand the model's values make negative. */
+  negative?: string[];
   capacity?: ExactAmount;
   demands?: ExactAmount[];
   symbolic?: SymbolicBudget;
@@ -701,9 +710,10 @@ function buildSymbolic(
     });
   };
   let goal: ExprNode;
+  let demandNodes: ExprNode[];
   try {
     const capacityNode = rewrite(capacitySide, capacitySide.node);
-    const demandNodes = demandSides.map((s) => rewrite(s.side, s.side.node));
+    demandNodes = demandSides.map((s) => rewrite(s.side, s.side.node));
     const sum = demandNodes
       .slice(1)
       .reduce<ExprNode>((a, b) => ({ kind: 'binary', op: '+', left: a, right: b }), demandNodes[0]!);
@@ -718,7 +728,8 @@ function buildSymbolic(
   }
   const goalText = `${capacityExpr || 'capacity'} >= ${demandSides.map((s) => `(${s.expression})`).join(' + ')}`;
 
-  const point = new Map<string, number | boolean>();
+  const stated = new Map<string, Rational>();
+  const point = Object.assign(new Map<string, number | boolean>(), { exact: stated });
   const readVars: ReadVariable[] = [];
   const ground = OVERLAY !== null;
   for (const v of mergedVars) {
@@ -726,9 +737,15 @@ function buildSymbolic(
       // Under a variant overlay the solver's axiom set would hold every variant's value at once: the row is read on
       // the values this configuration fixes, the selected variant's where it redefines one, the declared one else.
       const declared = model.get(v.featureId);
-      const held = READ !== null ? readVariable(model, { ...v, path: pathOf.get(v.path) ?? v.path }) : declared === undefined ? undefined : groundValue(model, declared);
+      const held: InstanceRead = READ !== null ? readVariable(model, { ...v, path: pathOf.get(v.path) ?? v.path }) : declared === undefined ? undefined : groundValue(model, declared);
       if (held !== undefined && 'refusal' in held) return refuse(held.refusal);
-      if (held !== undefined) point.set(v.qualifiedName, held.value);
+      if (held !== undefined) {
+        point.set(v.qualifiedName, held.value);
+        // A number the model writes is that number, so a demand equal to the capacity is within it; a derived one is a double.
+        const { written, unit } = held;
+        const exact = written === undefined ? undefined : written.unit === unit ? writtenRational(written.value) : written.unit && unit ? convertExactly(written.value, written.unit, unit)?.exact : undefined;
+        if (exact !== undefined) stated.set(v.qualifiedName, exact);
+      }
     } else {
       // What a binding carries to a feature without a value is its value too.
       const held = propagateValues(model, { flows: false }).get(v.featureId);
@@ -748,6 +765,10 @@ function buildSymbolic(
   const decided = rereadRelation(goal, readVars, point);
   const result: ConstraintCheck['result'] =
     'value' in decided ? (decided.value === true ? 'satisfied' : decided.value === false ? 'violated' : 'unknown') : 'unknown';
+  const negative = demandSides.filter((_, i) => {
+    const r = rereadRelation({ kind: 'binary', op: '>=', left: demandNodes[i]!, right: { kind: 'num', value: 0 } }, readVars, point);
+    return 'value' in r && r.value === false;
+  }).map((s) => q(model, s.flow.id));
   const check: ConstraintCheck = {
     id: carrier.id,
     ownerId: carrier.ownerId ?? null,
@@ -770,7 +791,7 @@ function buildSymbolic(
       capacityExpr,
       goal: goalText,
     });
-    if (result === 'satisfied') return { row: groundRow('proved', CODE_PROVED, 'within capacity'), ground: true };
+    if (result === 'satisfied') return { row: groundRow('proved', CODE_PROVED, 'within capacity'), ground: true, negative };
     if (result === 'violated') return { row: groundRow('refuted', CODE_REFUTED, 'demand exceeds capacity'), ground: true };
     return {
       row: groundRow('undecided', CODE_NOT_EVALUABLE, 'a feature the budget reads has no value the model fixes here'),
@@ -817,7 +838,7 @@ function buildSymbolic(
     capacityExpr,
     goal: goalText,
   };
-  return { row, symbolic: { carrier, obligation, check } };
+  return { row, symbolic: { carrier, obligation, check }, negative };
 }
 
 function symbolicRow(row: LinkBudgetRow, judgement: SmtJudgement, timeoutMs: number): LinkBudgetRow {
@@ -896,6 +917,10 @@ function emitRow(
   unitName: string,
   base: Base,
 ): void {
+    const noPass = (negative: string[]): Pick<Prepared, 'noPass'> => {
+      const why = noPassFor(model, flows, negative);
+      return why === undefined ? {} : { noPass: why };
+    };
     if (symbolicCells(model, link, cells, flows)) {
       if (flows.length === 0) {
         out.push({
@@ -903,7 +928,8 @@ function emitRow(
         });
         return;
       }
-      out.push(buildSymbolic(model, link, carrier, cells, flows, unit, unitName, new Map()));
+      const p = buildSymbolic(model, link, carrier, cells, flows, unit, unitName, new Map());
+      out.push({ ...p, ...noPass(p.negative ?? []) });
       return;
     }
 
@@ -1002,6 +1028,7 @@ function emitRow(
       });
       return;
     }
+    const negative = demands.filter((_, i) => compareRationals(values[i]!.exact, writtenRational(0)!) < 0).map((d) => d.exchange);
     out.push({
       row: {
         ...base,
@@ -1016,6 +1043,8 @@ function emitRow(
       },
       capacity,
       demands: values,
+      negative,
+      ...noPass(negative),
     });
   }
 
@@ -1123,6 +1152,13 @@ function readAsHeld(model: Model, owner: ElementRecord, covering: ReadonlySet<El
   return instancesOf(model, owner).some(instanceReads);
 }
 
+/** Whether some usage is of the definition `d`, or of one that specialises it. */
+function instantiated(model: Model, d: ElementRecord, seen = new Set<ElementId>()): boolean {
+  if (seen.has(d.id)) return false;
+  seen.add(d.id);
+  return instancesOf(model, d).some((e) => isUsage(e.eClass) || instantiated(model, e, seen));
+}
+
 /** Whether some instance reads `t` as declared, no redefinition the budget reads holding in it. */
 function declaredValueRead(model: Model, t: ElementRecord, covering: ReadonlySet<ElementId>, kept: ReadonlySet<string>): boolean {
   // A variation usage is, in every configuration, the variant selected for it: its own value is never read.
@@ -1177,6 +1213,98 @@ function overlayRefusal(model: Model, r: Redefiner): string | undefined {
   return undefined;
 }
 
+/** An exchange allocated to a link, or to one that is the same link or among its values, and the variants it takes. */
+interface Carried extends Allocated {
+  guard: ReadonlySet<string>;
+}
+
+/** The links that redefine or subset `link`, those it redefines or subsets, and theirs: what is allocated to one may be on it. */
+function familyOf(model: Model, link: ElementRecord): Set<ElementId> {
+  const out = new Set<ElementId>([link.id]);
+  const todo = [link.id];
+  while (todo.length > 0) {
+    const id = todo.pop()!;
+    for (const r of model.edgesOf(id)) {
+      if (r.eClass !== 'Redefinition' && r.eClass !== 'Subsetting' && r.eClass !== 'ReferenceSubsetting') continue;
+      for (const x of [...(r.source ?? []), ...(r.target ?? [])]) {
+        const e = model.get(x);
+        if (e === undefined || out.has(x) || e.attrs.isLibrary === true || !LINK_KINDS.has(e.eClass)) continue;
+        out.add(x);
+        todo.push(x);
+      }
+    }
+  }
+  return out;
+}
+
+/** What is allocated to `link` or to one of its family. */
+function allocatedTo(model: Model, link: ElementRecord, allocations: readonly ElementRecord[]): { al: ElementRecord; source: ElementRecord }[] {
+  const family = familyOf(model, link);
+  return allocations.flatMap((al) => {
+    const source = al.source?.[0] === undefined ? undefined : model.get(al.source[0]);
+    return source === undefined || !family.has(al.target?.[0] ?? '') ? [] : [{ al, source }];
+  });
+}
+
+const once = (flows: readonly ElementRecord[]): ElementRecord[] => [...new Map(flows.map((f) => [f.id, f])).values()];
+
+/** Why a sum within the capacity is no pass for these exchanges, if it is none. A sum over it is over it all the same. */
+function noPassFor(model: Model, flows: readonly ElementRecord[], negative: readonly string[]): string | undefined {
+  const several = flows.map((f) => ({ f, n: valuesOf(model, f) })).find((x) => x.n.hi > 1);
+  if (several !== undefined) return `${q(model, several.f.id)} is \`[${several.n.written}]\`, several exchanges, and whether its demand is that of each or of all is not said: it is counted once — no verdict`;
+  return negative.length === 0 ? undefined : `${negative.join(', ')} has a negative demand, which gives the others no room — no verdict`;
+}
+
+let folds = 0;
+
+/**
+ * The rows of a link in an instance some of whose exchanges are on it there or in another: with all of them, and with each
+ * group that is together somewhere. {@link foldUncertain} makes one row of them once they are judged.
+ */
+function emitUncertain(model: Model, emit: (flows: ElementRecord[]) => Prepared[], sure: readonly Carrying[], maybe: readonly Maybe[], everywhere: ElementRecord[]): Prepared[] {
+  const flowsOf = (xs: readonly Carrying[]): ElementRecord[] => [...new Map(xs.map((x) => [x.key, x.flow])).values()];
+  if (maybe.length === 0) return emit(flowsOf(sure));
+  const id = ++folds;
+  const paths = (beside: boolean): string => [...new Set(maybe.filter((m) => (m.beside === true) === beside).map((m) => m.through))].join(', ');
+  const [elsewhere, others] = [paths(false), paths(true)];
+  const open = [
+    ...(elsewhere === '' ? [] : [`what is allocated through ${elsewhere} may or may not be on the same link as the rest`]),
+    ...(others === '' ? [] : [`${others} may or may not be one more exchange beside the rest`]),
+  ].join(', and ');
+  const why = `${open}: together they are over the capacity, and nothing says that they are — no verdict`;
+  const all = flowsOf([...sure, ...maybe.flatMap((m) => m.flows)]);
+  // A negative demand on another of the links may be on this one: what is over the capacity only without it is not called over.
+  const negative = emit(everywhere).flatMap((p) => p.negative ?? []);
+  const less = everywhere.filter((f) => negative.includes(q(model, f.id)));
+  const alone = [sure, ...maybe.filter((m) => m.together).map((m) => m.flows)].filter((g) => g.length > 0).map((g) => { const on = flowsOf(g); return [...on, ...less.filter((f) => !on.includes(f))]; });
+  return [
+    ...emit(all).map((p) => ({ ...p, fold: { id, why } })),
+    ...alone.flatMap((g) => emit(g).map((p) => ({ ...p, fold: { id, why, alone: true as const } }))),
+  ];
+}
+
+/** One row for each {@link emitUncertain}: within capacity with everything, it is; over it with what is surely together, it is over. */
+function foldUncertain(prepared: readonly Prepared[], rows: readonly LinkBudgetRow[]): { prepared: Prepared[]; rows: LinkBudgetRow[] } {
+  const out = { prepared: [] as Prepared[], rows: [] as LinkBudgetRow[] };
+  for (let i = 0; i < prepared.length; ) {
+    const fold = prepared[i]!.fold;
+    let j = i + 1;
+    while (fold !== undefined && prepared[j]?.fold?.id === fold.id) j++;
+    let row = rows[i]!;
+    if (fold !== undefined && row.verdict !== 'proved') {
+      const over = rows.slice(i + 1, j).find((r) => r.verdict === 'refuted');
+      if (over !== undefined) row = over;
+      else if (row.verdict === 'refuted') row = { ...row, verdict: 'undecided', code: CODE_UNSUPPORTED, detail: fold.why, sum: null, witness: [] };
+    }
+    out.prepared.push(prepared[i]!);
+    out.rows.push(row);
+    i = j;
+  }
+  return out;
+}
+
+const foreignRefusal = (model: Model, r: Redefiner): string => `${q(model, r.el.id)} redefines what the demand of an exchange reads, in the part the exchange is in, and its value there is not read — no verdict`;
+
 const NOT_ENUMERATED =
   'variant-dependent load: carried exchanges sit in variants, but the configurations were not enumerated — no verdict over a sum across variants';
 
@@ -1191,7 +1319,7 @@ function emitVariantRows(
   link: ElementRecord,
   carrier: ElementRecord,
   cells: Map<string, Cell>,
-  carried: ElementRecord[],
+  carried: readonly Carried[],
   flows: ElementRecord[],
   unit: Unit,
   unitName: string,
@@ -1200,14 +1328,8 @@ function emitVariantRows(
 ): void {
   const ids = (els: ElementRecord[]) => els.flatMap((e) => variantGuard(model, e).map((g) => g.id));
   const linkGuard = new Set(ids([link]));
-  const guardOf = new Map<ElementId, Set<string>>();
-  for (const f of flows) guardOf.set(f.id, new Set(ids([f])));
-  for (const al of carried) {
-    const src = guardOf.get(al.source![0]!);
-    if (src !== undefined) for (const g of ids([al])) src.add(g);
-  }
   const all = new Set<string>(linkGuard);
-  for (const g of guardOf.values()) for (const x of g) all.add(x);
+  for (const c of carried) for (const x of c.guard) all.add(x);
   for (const r of redefiners) for (const g of r.guards) all.add(g.id);
   // No variant anywhere: the one configuration there is, every redefinition in it.
   const configs = all.size === 0 ? [{ kept: new Set<string>(), label: [] as string[] }] : familyConfigurations(model, [...all]);
@@ -1233,11 +1355,12 @@ function emitVariantRows(
     return out;
   };
   const scopes = [...chain(link), ...flows.flatMap(chain)];
+  interface Context { name: string | undefined; overlay: Map<ElementId, ElementRecord> | null; holder?: ElementRecord; refusal?: string }
   let any = false;
   for (const cfg of configs) {
     if (![...linkGuard].every((g) => cfg.kept.has(g))) continue;
     any = true;
-    const kept = flows.filter((f) => [...guardOf.get(f.id)!].every((g) => cfg.kept.has(g)));
+    const here = carried.filter((c) => [...c.guard].every((g) => cfg.kept.has(g)));
     const active = redefiners.filter((r) => r.guards.every((g) => cfg.kept.has(g.id)));
     // Each instance holding a redefinition the budget reads is its own context: its overlay is every redefinition held
     // in it or in what it specialises, encloses it or it redefines, the nearest one winning. The declared values are a
@@ -1251,20 +1374,7 @@ function emitVariantRows(
     const holders = [...new Map(active.filter((r) => instanceOfOwner(r.holder)).map((r) => [r.holder.id, r.holder])).values()];
     const covering = new Set(holders.map((h) => h.id));
     const above = new Map(holders.map((h) => [h.id, aboveOf(model, h)]));
-    const declaredRead =
-      redefiners.length === 0 || redefiners.some((r) => r.targets.some((t) => declaredValueRead(model, t, covering, cfg.kept)));
-    const contexts: { name: string | undefined; overlay: Map<ElementId, ElementRecord> | null; holder?: ElementRecord; refusal?: string }[] = [];
-    if (declaredRead || holders.length === 0 || inner) contexts.push({ name: holders.length === 0 ? undefined : 'as declared', overlay: null });
-    for (const h of holders) {
-      // A usage refined further by a holder below it is read through that holder's context; a definition by its instances.
-      const hOwner = h.ownerId === null ? undefined : model.get(h.ownerId);
-      if (isUsage(h.eClass) && hOwner !== undefined && hOwner.eClass.endsWith('Definition')) {
-        // A usage a definition declares is in every instance of that definition: read while one of them does not
-        // redefine it again.
-        const again = new Set(holders.filter((o) => o.id !== h.id && redefinedClosure(model, o).some((g) => g.id === h.id)).map((o) => o.ownerId!));
-        if (!readAsHeld(model, hOwner, again, cfg.kept)) continue;
-      } else if (isUsage(h.eClass) && holders.some((o) => o.id !== h.id && above.get(o.id)!.has(h.id))) continue;
-      if (!isUsage(h.eClass) && !readAsHeld(model, h, new Set([...covering].filter((x) => x !== h.id)), cfg.kept)) continue;
+    const contextIn = (h: ElementRecord): Context => {
       const mine = above.get(h.id)!;
       const overlay = new Map<ElementId, ElementRecord>();
       const from = new Map<ElementId, ElementRecord>();
@@ -1291,10 +1401,80 @@ function emitVariantRows(
           from.set(t.id, r.holder);
         }
       }
-      contexts.push({ name: `in ${q(model, h.id)}`, overlay, holder: h, ...(refusal !== undefined ? { refusal } : {}) });
+      return { name: `in ${q(model, h.id)}`, overlay, holder: h, ...(refusal !== undefined ? { refusal } : {}) };
+    };
+    let loads: LinkInstances;
+    try {
+      loads = linkInstances(model, link, here, cfg.kept);
+    } catch (e) {
+      if (!(e instanceof TooManyInstances)) throw e;
+      out.push({ row: undecided(base, CODE_UNSUPPORTED, 'the instances the link is in are more than are read — no verdict'), config: { group, label: cfg.label } });
+      continue;
     }
-    for (const ctx of contexts) {
-      const tmp: Prepared[] = [];
+    const upOf = (path: readonly ElementRecord[]): Set<ElementId> => new Set(path.flatMap((e) => [e.id, ...aboveOf(model, e)]));
+    // What the part an exchange is in redefines holds for its demand there, and the link's own context does not have it.
+    const foreignOf = (x: LinkInstance): Redefiner | undefined => {
+      if (active.length === 0) return undefined;
+      const [there, here] = [upOf(x.from), upOf(x.path)];
+      return active.find((r) => there.has(r.holder.id) && !here.has(r.holder.id));
+    };
+    const foreign = new Map(loads.instances.map((x) => [x, foreignOf(x)]));
+    const setOf = (x: LinkInstance): string => JSON.stringify([x.sure.map((f) => f.flow.id).sort(), x.maybe.map((m) => [m.flows.map((f) => f.flow.id), m.through]), x.more, foreign.get(x)?.el.id]);
+    const apart = new Set(loads.instances.map(setOf)).size > 1;
+    // Nothing allocated in one of them is said beside the verdict on the others; in all of them, it is no pass.
+    const loaded = apart ? loads.instances.filter((x) => x.sure.length + x.maybe.length > 0) : loads.instances;
+    const idle = apart ? loads.idle : [];
+    const contexts: { ctx: Context; load: Pick<LinkInstance, 'sure' | 'maybe' | 'more'>; at?: { name: string; more: number } }[] = [];
+    if (redefiners.length === 0 || apart) {
+      // Each instance in the context of the nearest of the holders on its path: its own load, its own values.
+      const seen = new Map<string, { name: string; more: number }>();
+      for (const x of loaded) {
+        const on = new Set(x.path.map((e) => e.id));
+        const over = new Set(x.path.flatMap((e) => [...aboveOf(model, e)]));
+        const held = holders.filter((h) => on.has(h.id) || over.has(h.id));
+        const near = held.filter((h) => !held.some((o) => o.id !== h.id && above.get(o.id)!.has(h.id)));
+        const key = `${near.map((h) => h.id).join(' ')} ${setOf(x)}`;
+        const hit = seen.get(key);
+        if (hit !== undefined) {
+          hit.more++;
+          continue;
+        }
+        const said = { name: x.name, more: 0 };
+        seen.set(key, said);
+        const ctx: Context = near.length === 0
+          ? { name: undefined, overlay: null }
+          : near.length === 1
+            ? { ...contextIn(near[0]!), name: undefined }
+            : { name: undefined, overlay: null, refusal: `what the budget reads is redefined in ${near.map((h) => q(model, h.id)).join(' and in ')}, which hold for one instance and neither of which specialises the other` };
+        const other = foreign.get(x);
+        if (other !== undefined) ctx.refusal ??= foreignRefusal(model, other);
+        contexts.push({ ctx, load: x, ...(apart ? { at: said } : {}) });
+      }
+    } else if (loaded[0] !== undefined && foreign.get(loaded[0]) !== undefined) {
+      contexts.push({ ctx: { name: undefined, overlay: null, refusal: foreignRefusal(model, foreign.get(loaded[0])!) }, load: loaded[0] });
+    } else {
+      const load = loaded[0] ?? { sure: once(here.map((c) => c.flow)).map((flow) => ({ flow, key: flow.id })), maybe: [] };
+      const declaredRead = redefiners.some((r) => r.targets.some((t) => declaredValueRead(model, t, covering, cfg.kept)));
+      const add = (ctx: Context): number => contexts.push({ ctx, load });
+      if (declaredRead || holders.length === 0 || inner) add({ name: holders.length === 0 ? undefined : 'as declared', overlay: null });
+      for (const h of holders) {
+        // A usage refined further by a holder below it is read through that holder's context; a definition by its instances.
+        const hOwner = h.ownerId === null ? undefined : model.get(h.ownerId);
+        if (isUsage(h.eClass) && hOwner !== undefined && hOwner.eClass.endsWith('Definition')) {
+          // A usage a definition declares is in every instance of that definition: read while one of them does not
+          // redefine it again.
+          const again = new Set(holders.filter((o) => o.id !== h.id && redefinedClosure(model, o).some((g) => g.id === h.id)).map((o) => o.ownerId!));
+          if (!readAsHeld(model, hOwner, again, cfg.kept) && (again.size > 0 || instantiated(model, hOwner))) continue;
+        } else if (isUsage(h.eClass) && holders.some((o) => o.id !== h.id && above.get(o.id)!.has(h.id))) continue;
+        if (!isUsage(h.eClass) && !readAsHeld(model, h, new Set([...covering].filter((x) => x !== h.id)), cfg.kept)) continue;
+        add(contextIn(h));
+      }
+      // No instance at all: each definition is read as one of it would be.
+      if (contexts.length === 0) for (const h of [undefined, ...holders]) if (h === undefined || !isUsage(h.eClass)) add({ name: h === undefined ? 'as declared' : `in ${q(model, h.id)}`, overlay: null, ...(h === undefined ? {} : { holder: h }) });
+    }
+    for (const { ctx, load, at } of contexts) {
+      const name = at === undefined ? ctx.name : `in ${at.name}${at.more > 0 ? ` and ${at.more} more like it` : ''}`;
+      let tmp: Prepared[] = [];
       if (ctx.refusal !== undefined) {
         tmp.push({ row: undecided(base, CODE_UNSUPPORTED, ctx.refusal) });
       } else {
@@ -1303,13 +1483,19 @@ function emitVariantRows(
         const ctxLink = ctx.holder === undefined ? undefined : featureIn(model, ctx.holder, nameOf(model, link) ?? '');
         READ = redefiners.length > 0 ? { kept: cfg.kept, context: ctx.holder ?? null, scopes: [...(ctxLink ? [ctxLink] : []), ...scopes] } : null;
         try {
-          emitRow(tmp, model, link, carrier, cells, kept, unit, unitName, base);
+          const emit = (on: ElementRecord[]): Prepared[] => {
+            const rows: Prepared[] = [];
+            emitRow(rows, model, link, carrier, cells, on, unit, unitName, base);
+            return rows;
+          };
+          tmp = emitUncertain(model, emit, load.sure, load.maybe, once(here.map((c) => c.flow)));
+          if (load.more !== undefined) for (const p of tmp) p.noPass ??= `${load.more}: how many exchanges that is, is not counted here — no verdict`;
         } finally {
           OVERLAY = null;
           READ = null;
         }
       }
-      for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label, ...(ctx.name !== undefined ? { context: ctx.name } : {}) } });
+      for (const p of tmp) out.push({ ...p, config: { group, label: cfg.label, ...(name !== undefined ? { context: name } : {}), ...(idle.length > 0 ? { idle } : {}) } });
     }
   }
   if (!any) {
@@ -1342,12 +1528,15 @@ function collapseGroups(preparedIn: Prepared[], rowsIn: LinkBudgetRow[]): LinkBu
     const open = rs.findIndex((r) => r.verdict !== 'proved');
     const pick = bad >= 0 ? bad : open >= 0 ? open : 0;
     const r = rs[pick]!;
-    const detail =
+    const idle = cfg.idle ?? [];
+    const none = idle.length === 0 ? '' : `; nothing is allocated to it in ${idle.slice(0, 5).join(', ')}${idle.length > 5 ? ` and ${idle.length - 5} more` : ''}`;
+    const detail = `${
       bad >= 0
         ? `${r.detail} (${names[bad]})`
         : open >= 0
           ? `${r.detail} (${names[open]})`
-          : `${r.detail} (${names.join('; ')})`;
+          : `${r.detail} (${names.join('; ')})`
+    }${none}`;
     prepared.push({ ...preparedIn[i]!, config: { group: cfg.group, label: cfg.label } });
     rows.push({ ...r, detail });
     i = j;
@@ -1401,6 +1590,19 @@ function collapseGroups(preparedIn: Prepared[], rowsIn: LinkBudgetRow[]): LinkBu
   return out;
 }
 
+/** The paths these allocations write as `n1::l`, read as `n1.l` (`mapper/usage-path-spelling`); by its letter it is every Net's `l`. */
+function pathsReadAs(allocations: readonly ElementRecord[]): { written: string; read: string }[] {
+  const out = new Map<string, { written: string; read: string }>();
+  for (const al of allocations) {
+    for (const side of ['source', 'target'] as const) {
+      const [written, read] = [al.attrs[`${side}Spelled`], al.attrs[`${side}Chain`]];
+      // Where the end was moved since, the path is another.
+      if (typeof written === 'string' && typeof read === 'string' && written.replace(/::/g, '.') === read.replace(/::/g, '.')) out.set(written, { written, read });
+    }
+  }
+  return [...out.values()];
+}
+
 function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
   const out: Prepared[] = [];
   const links = model.all().filter(
@@ -1412,9 +1614,12 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
   const allocations = model.all().filter(
     (el) => ALLOCATION_KINDS.has(el.eClass) && el.attrs.isLibrary !== true,
   );
+  // A flow that redefines or subsets another (`flow :>> h`) says so in its text alone: then each instance is asked which it has.
+  const redefinedFlows = model.all().some((el) => el.attrs.alsoOf !== undefined && FLOW_KINDS.has(el.eClass) && el.attrs.isLibrary !== true);
   for (const link of links) {
     const name = q(model, link.id);
     const base = { link: name, capacity: null, sum: null, unit: null, demands: [], witness: [] };
+    const first = out.length;
     const carriers = carriersOn(model, link.id, isLinkBudgetCarrier);
     if (carriers.length === 0) {
       out.push({
@@ -1449,12 +1654,10 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       out.push({ row: undecided(base, CODE_UNSUPPORTED, `unknown unit ${unitName}`) });
       continue;
     }
-    const carried = allocations.filter((al) => al.target?.[0] === link.id && al.source?.[0] !== undefined);
+    const onLink = allocatedTo(model, link, allocations);
     // Coordinator fence: a link allocated to this link (\`allocate logical to physical\`) carries that link's exchanges too,
     // and their demand is not summed here — a pass without it would be a sum over part of the load.
-    const carriedLink = carried
-      .map((al) => model.get(al.source![0]!))
-      .find((el): el is ElementRecord => el !== undefined && LINK_KINDS.has(el.eClass));
+    const carriedLink = onLink.map((c) => c.source).find((el) => LINK_KINDS.has(el.eClass));
     if (carriedLink !== undefined) {
       out.push({
         row: undecided(
@@ -1465,19 +1668,14 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       });
       continue;
     }
-    const flowsAll = carried
-      .map((al) => model.get(al.source![0]!))
-      .filter((el): el is ElementRecord => el !== undefined && FLOW_KINDS.has(el.eClass));
+    const carried: Carried[] = onLink
+      .filter((c) => FLOW_KINDS.has(c.source.eClass))
+      .map(({ al, source }) => ({ al, flow: source, guard: new Set([al, source].flatMap((e) => variantGuard(model, e).map((g) => g.id))) }));
     // Fence: a guard anywhere (the link, an allocation, its exchange) makes the load a function of the configuration;
     // a plain sum across exclusive variants is not a configuration.
-    const guarded =
-      variantGuard(model, link).length > 0 ||
-      carried.some(
-        (al) =>
-          variantGuard(model, al).length > 0 ||
-          variantGuard(model, model.get(al.source![0]!) ?? al).length > 0,
-      );
-    const flows = flowsAll;
+    const guarded = variantGuard(model, link).length > 0 || carried.some((c) => c.guard.size > 0);
+    // Written twice, an allocation is still of one exchange.
+    const flows = once(carried.map((c) => c.flow));
     // The features a symbolic cell reads, beside the link's and the exchanges' own: what a variant may redefine.
     const read = new Set<ElementId>();
     const symbolicRead = flows.length === 0 || !symbolicCells(model, link, cells, flows) ? undefined : buildSymbolic(model, link, carriers[0]!, cells, flows, unit, unitName, new Map()).symbolic;
@@ -1495,11 +1693,14 @@ function prepare(model: Model, opts: LinkBudgetOptions): Prepared[] {
       });
       continue;
     }
-    if (guarded || redefiners.length > 0) {
+    // Allocated to the link itself, in its type or from outside by the type's name, every exchange is on it in every instance.
+    const inPackage = (e: ElementRecord): boolean => model.ancestors(e.id).every((a) => /Package$/.test(a.eClass));
+    const everywhere = !redefinedFlows && carried.every((c) => c.al.attrs.sourceChain === undefined && (c.flow.ownerId === link.ownerId || inPackage(c.flow)) && c.al.target![0] === link.id && c.al.attrs.targetChain === undefined && valuesOf(model, c.flow).lo > 0 && (c.al.ownerId === link.ownerId || inPackage(c.al)));
+    if (guarded || redefiners.length > 0 || familyOf(model, link).size > 1 || valuesOf(model, link).hi > 1 || !everywhere) {
       emitVariantRows(out, model, link, carriers[0]!, cells, carried, flows, unit, unitName, base, redefiners);
-      continue;
-    }
-    emitRow(out, model, link, carriers[0]!, cells, flows, unit, unitName, base);
+    } else emitRow(out, model, link, carriers[0]!, cells, flows, unit, unitName, base);
+    const readAs = pathsReadAs(carried.map((c) => c.al));
+    if (readAs.length > 0) for (const p of out.slice(first)) p.row.readAs = readAs;
   }
   return out;
 }
@@ -1521,13 +1722,29 @@ function verdictOf(rows: readonly LinkBudgetRow[], allowInconclusive: boolean): 
   return { proved, refuted, undecided, noBudget, evaluated, exitCode };
 }
 
+/**
+ * The budget of every link. One whose load depends on variants is read in each configuration, at the variants it selects;
+ * any other reads a variation at none, and so not at all where the variants give what it reads ({@link pathValuesNested}).
+ */
 export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
-  const reading = pathValuesNested(model);
+  const reading = familyReading(model);
   return withWritten(reading, await budgetsRead(reading, opts));
 }
 
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
+  const family = familyReading(model);
+  const report = await reportOf(family, opts);
+  const read = pathValuesNested(family);
+  if (read === family) return report;
+  const byConfiguration = (r: LinkBudgetRow): boolean => (r.configurations ?? []).some((c) => c.label.length > 0);
+  if (report.rows.every(byConfiguration)) return report;
+  const apart = (await reportOf(read, opts)).rows;
+  const rows = report.rows.map((r, i) => (byConfiguration(r) ? r : (apart.length === report.rows.length ? apart[i] : apart.find((x) => x.link === r.link)) ?? r));
+  return { ...report, rows, verdict: verdictOf(rows, opts.allowInconclusive === true) };
+}
+
+async function reportOf(model: Model, opts: LinkBudgetOptions): Promise<LinkBudgetReport> {
   const prepared = prepare(model, opts);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const rows = prepared.map((p) => ({ ...p.row }));
@@ -1595,17 +1812,30 @@ async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<
         // premises and values the rest of the file gives — never against a budget-only context.
         const modelRows = obligationsOf(model).filter((r) => r.role !== 'obligation');
         const pointChecks = new Map(checksByRow(checkConstraints(model)));
-        for (const i of symbolic) pointChecks.set(prepared[i]!.symbolic!.carrier.id, prepared[i]!.symbolic!.check);
-        const judgedRows = [...modelRows, ...symbolic.map((i) => prepared[i]!.symbolic!.obligation)];
-        const results = await judgeBySmt(model, judgedRows, { backend: z3, timeoutMs, pointChecks });
-        for (let k = 0; k < symbolic.length; k++) {
-          const i = symbolic[k]!;
-          rows[i] = symbolicRow(rows[i]!, results[k]!.judgement, timeoutMs);
+        // One link read in several contexts is several questions of one carrier: each is asked beside its own point.
+        const rounds: number[][] = [];
+        for (const i of symbolic) {
+          const round = rounds.find((r) => r.every((j) => prepared[j]!.symbolic!.carrier.id !== prepared[i]!.symbolic!.carrier.id));
+          if (round) round.push(i);
+          else rounds.push([i]);
+        }
+        for (const round of rounds) {
+          for (const i of round) pointChecks.set(prepared[i]!.symbolic!.carrier.id, prepared[i]!.symbolic!.check);
+          const judgedRows = [...modelRows, ...round.map((i) => prepared[i]!.symbolic!.obligation)];
+          const results = await judgeBySmt(model, judgedRows, { backend: z3, timeoutMs, pointChecks });
+          round.forEach((i, k) => {
+            rows[i] = symbolicRow(rows[i]!, results[k]!.judgement, timeoutMs);
+          });
         }
       }
     }
   }
-  const collapsed = collapseGroups(prepared, rows);
+  prepared.forEach((p, i) => {
+    if (p.noPass !== undefined && rows[i]!.verdict === 'proved') rows[i] = { ...rows[i]!, verdict: 'undecided', code: CODE_UNSUPPORTED, detail: p.noPass };
+  });
+  const folded = foldUncertain(prepared, rows);
+  const collapsed = collapseGroups(folded.prepared, folded.rows).map((r) =>
+    r.readAs === undefined ? r : { ...r, detail: `${r.detail}; ${r.readAs.map((x) => `\`${x.written}\` read as \`${x.read}\``).join(', ')}` });
   return {
     ...(opts.element !== undefined ? { element: q(model, opts.element) } : {}),
     rows: collapsed,

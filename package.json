@@ -29,6 +29,7 @@
     "classes": "tsx scripts/gen-constraint-classes.ts",
     "census:classes": "tsx scripts/census-constraint-classes.ts",
     "measure:classes": "tsx scripts/measure-classes.ts",
+    "metrics": "tsx scripts/metrics.ts",
     "bench": "tsx scripts/agent-repair-bench.ts",
     "shot:hero": "node scripts/shot-hero.mjs",
     "site:docs": "tsx scripts/gen-site-docs.ts"

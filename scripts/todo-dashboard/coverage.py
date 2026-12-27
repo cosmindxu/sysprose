@@ -93,7 +93,8 @@ SOURCE = os.path.join(HERE, 'coverage-universe-source.json')
 TIMELINE = os.path.join(HERE, 'timeline.json')
 OPEN = os.path.join(HERE, 'ds_open.json')
 SNAPSHOT = 'scripts/todo-dashboard/coverage-universe.json'
-CORPUS = '/home/xcos/Work/sysprose-soundness-artifacts/gate-tools/corpus'
+# The 637 corpus models the textual rows are weighted by; not kept in the repository. `SYSPROSE_CORPUS` names the folder.
+CORPUS = os.environ.get('SYSPROSE_CORPUS', os.path.expanduser('~/Work/sysprose-soundness-artifacts/gate-tools/corpus'))
 
 
 def read(p):

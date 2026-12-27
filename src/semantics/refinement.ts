@@ -70,6 +70,7 @@
  */
 
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { splitQualified } from '@core/names';
 import {
   bindingEquivalenceClasses,
   connectorEndsOf,
@@ -103,9 +104,10 @@ import {
   type Rational,
 } from './exact';
 import { type ExprNode } from './expr';
-import { redefinedClosure } from './inheritance';
 import {
   carriedEnd,
+  joinedEquality,
+  rowElement,
   obligationsOf,
   reachOf,
   reachedBy,
@@ -114,7 +116,7 @@ import {
   type ReachedSet,
   type RefusalReach,
 } from './obligations';
-import { lowerQualifiedLiterals, namesReadIn, NO_MARKERS } from './relations';
+import { lowerQualifiedLiterals, namesReadIn } from './relations';
 import {
   attachClasses,
   classifyRow,
@@ -144,7 +146,9 @@ import {
 } from './smt/z3-bridge';
 import { linkFailureCensus, withheldEdges, type LinkFailureCensus, type LinkFailureEvent } from './link-failures';
 import { type DerivationMemo } from './units-eval';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { featureNamed, STEP_KINDS } from './path-values';
 import {
   declaredDefinitions,
   definitionEndsFor,
@@ -670,6 +674,8 @@ interface EncodedContract {
   vars: EncodeVariable[];
   nonlinear: boolean;
   syntacticNonlinear: boolean;
+  /** The part of a system it is read at, by name, and the name there of what it reads ({@link placed}). */
+  at?: { place: string; move: (name: string) => string };
 }
 
 /**
@@ -710,7 +716,8 @@ function encodeContract(
   // A contract is read at the part that satisfies it — R's clauses with the
   // subject standing for that part, where that reads them differently
   // (`satisfiedBy` of {@link prepare}) — never at its subject type's values.
-  const clauses = (part ? rows.get(satisfiedBy(contract.id, part.id)) : undefined) ?? rows.get(contract.id) ?? [];
+  const key = part ? satisfiedBy(contract.id, part.id) : undefined;
+  const clauses = (key === undefined ? undefined : rows.get(key)) ?? rows.get(contract.id) ?? [];
   const assumptionIds = new Set(contract.assumptions.map((a) => a.id));
   const assumptions = clauses.filter((c) => assumptionIds.has(c.row.baseId));
   const guarantees = clauses.filter((c) => !assumptionIds.has(c.row.baseId));
@@ -784,21 +791,11 @@ function equalityRow(
   right: ElementId,
   memo: DerivationMemo,
 ): { row: RelationRow; left: string; right: string } | undefined {
-  if (!model.has(left) || !model.has(right) || left === right) return undefined;
-  const nameToId = new Map<string, ElementId>([
-    ['__l', left],
-    ['__r', right],
-  ]);
-  const node: ExprNode = {
-    kind: 'binary',
-    op: '==',
-    left: { kind: 'ref', path: ['__l'] },
-    right: { kind: 'ref', path: ['__r'] },
-  };
-  const leftName = model.qualifiedName(left);
-  const rightName = model.qualifiedName(right);
-  const expression = `${leftName} == ${rightName}`;
-  const reading = gateRelation(model, node, nameToId, NO_MARKERS, false, memo, true, expression);
+  // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
+  // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
+  const [l, r] = [carriedEnd(model, left)!, carriedEnd(model, right)!];
+  if (!model.has(l) || !model.has(r) || l === r) return undefined;
+  const { reading, expression } = joinedEquality(model, el, [left, l], [right, r], memo);
   return {
     row: {
       id: el.id,
@@ -811,8 +808,8 @@ function equalityRow(
       scaled: reading.scale !== undefined,
       encodable: reading.encodable,
     },
-    left: leftName,
-    right: rightName,
+    left: model.qualifiedName(l),
+    right: model.qualifiedName(r),
   };
 }
 
@@ -850,6 +847,298 @@ function reachableGamma(
     }
   }
   return kept;
+}
+
+/**
+ * A feature with a number of its own is one symbol in every part of its type ({@link DefiningEquations.symbolOf}): where
+ * the number is asserted, that is what it is. This command asserts none, so two parts of `part def C { attribute y default
+ * = 0.5; }` shared one y, and S's bound on c's was "refined" by what d promises. Here each part read has its own, by its place.
+ *
+ * `shared` names the symbols read of the type too, where several parts are: which part's that is, nothing says.
+ */
+function apartByPart(
+  model: Model,
+  contracts: readonly EncodedContract[],
+  gamma: readonly StatedGamma[],
+): { contracts: EncodedContract[]; gamma: EncodedGamma[]; shared: Map<string, string> } {
+  const definitions = sharedDefinitions(model);
+  const names = new Map<string, Set<string>>();
+  const ofType = new Set<string>();
+  /** The part each variable that has no instance is read in. */
+  const partsRead = (row: RelationRow, part: ContractRef | null, place: string | undefined, move: (name: string) => string): Map<ContractVariable, string> => {
+    const from = ORIGIN.get(row);
+    const el = from !== undefined ? rowElement(model, from) : model.get(row.baseId);
+    const out = new Map<ContractVariable, string>();
+    const vars = row.vars.filter((v) => v.instance === undefined);
+    if (el === undefined || vars.length === 0) return out;
+    const read = definitions.readersOf(el, vars.map((v) => v.path));
+    // A row read for an instance is read in it: S's c, where the walk begins at the subject `s` of the contract S is held to.
+    const there = from?.instance === undefined ? undefined : definitions.instancesRead(el, vars.map((v) => v.path), from.instance.path);
+    for (const v of vars) {
+      const frame = read.get(v.path);
+      const [head, ...below] = v.path.split('.').slice(0, -1);
+      const subject = frame !== undefined && head !== undefined && below.length === 0 && model.get(frame.reader)?.attrs.requirementRole === 'subject';
+      if (frame === undefined) {
+        // One end of a `bind t = c.y` by its name alone: a feature of what the equality is written in.
+        const holder = v.path.includes('.') ? null : (model.get(v.featureId)?.ownerId ?? null);
+        if (part === null && holder !== null && holder === el.ownerId) out.set(v, move(effectiveQualifiedName(model, holder)));
+        continue;
+      }
+      if (!subject && !isUsage(model.get(frame.reader)?.eClass ?? '')) continue;
+      // What a contract reads below its subject (`p.cell.charge`) is below the part it is read at, not below any of its type.
+      out.set(v, place === undefined || from?.instance !== undefined ? move(there?.get(v.path) ?? frame.instance) : [place, ...below].join('::'));
+    }
+    return out;
+  };
+  const note = (row: RelationRow, ...where: [ContractRef | null, string | undefined, (name: string) => string]): void => {
+    const parts = partsRead(row, ...where);
+    for (const v of row.vars) {
+      const p = parts.get(v);
+      if (p === undefined) ofType.add(v.qualifiedName);
+      else names.set(v.qualifiedName, (names.get(v.qualifiedName) ?? new Set()).add(p));
+    }
+  };
+  const same = (name: string): string => name;
+  for (const c of contracts) for (const r of [...c.assumptions, ...c.guarantees]) note(r.row, c.part, c.at?.place, c.at?.move ?? same);
+  for (const { g, rebase } of gamma) note(g.row.row, null, undefined, rebase);
+
+  const shared = new Map<string, string>();
+  const renamed = new Set<string>();
+  // Of one part alone it is that part's under any name, unless the part's own is there beside it.
+  const used = new Set([...contracts.flatMap((c) => [...c.assumptions, ...c.guarantees]), ...gamma.map(({ g }) => g.row)].flatMap((e) => e.row.vars.map((v) => v.qualifiedName)));
+  for (const [symbol, read] of names) {
+    if (read.size < 2 && ![...read].some((p) => `${p}::${symbol.split('::').pop()!}` !== symbol && used.has(`${p}::${symbol.split('::').pop()!}`))) continue;
+    if (ofType.has(symbol)) shared.set(symbol, `\`${symbol}\` is read in ${[...read].sort().map((r) => `\`${r}\``).join(' and ')}, and of the type both are of`);
+    else renamed.add(symbol);
+  }
+  if (renamed.size === 0) return { contracts: [...contracts], gamma: gamma.map(({ g }) => g), shared };
+
+  const again = (e: EncodedRow, ...where: [ContractRef | null, string | undefined, (name: string) => string]): EncodedRow => {
+    const parts = partsRead(e.row, ...where);
+    if (!e.row.vars.some((v) => parts.has(v) && renamed.has(v.qualifiedName))) return e;
+    const vars = e.row.vars.map((v) => {
+      const name = renamed.has(v.qualifiedName) ? parts.get(v) : undefined;
+      const f = model.get(v.featureId);
+      return name === undefined || f === undefined ? v : { ...v, qualifiedName: `${name}::${effectiveNameOf(model, f) ?? v.path.split('.').pop()!}` };
+    });
+    const row: RelationRow = { ...e.row, vars };
+    const from = ORIGIN.get(e.row);
+    if (from !== undefined) ORIGIN.set(row, from);
+    return encodeRow(row);
+  };
+  return {
+    contracts: contracts.map((c) => {
+      if (c.interface !== undefined) return c;
+      const rows = [...c.assumptions, ...c.guarantees];
+      return withRows(c, rows, rows.map((r) => again(r, c.part, c.at?.place, c.at?.move ?? same)));
+    }),
+    gamma: gamma.map(({ g, rebase }) => {
+      const row = again(g.row, null, undefined, rebase);
+      return row === g.row ? g : { edge: edgeNamed(g.edge, row.row.vars), row };
+    }),
+    shared,
+  };
+}
+
+/** `c`, whose clauses were `rows`, with the clauses `read`. */
+function withRows(c: EncodedContract, rows: readonly EncodedRow[], read: EncodedRow[]): EncodedContract {
+  if (read.every((r, i) => r === rows[i])) return c;
+  return { ...encodeContract(c.contract, c.part, new Map([[c.part ? satisfiedBy(c.contract.id, c.part.id) : c.contract.id, read]])), ...(c.at === undefined ? {} : { at: c.at }) };
+}
+
+/** One decomposition as its rows are read: the system, its components and the γ they reach, each part's features its own. */
+interface ReadGroup {
+  system: EncodedContract;
+  components: EncodedContract[];
+  gamma: GroupGamma;
+  /** Why the group is not read over the parts it names ({@link apartByPart}), or not by all that is promised of them. */
+  misread: string[];
+}
+
+/**
+ * One group is read in one part, the system's: S's t, S's c. What a type of it says is said of it too, so S0's `bind t = c.y` is
+ * S's for `part def S :> S0`, and `satisfy Sub by S0::c` is a promise of S's c ({@link promisesIn}). Read each where it is
+ * written, S's t met no promise, and a decomposition that holds was "not refined".
+ */
+function readGroup(model: Model, prepared: Prepared, d: Decomposition): ReadGroup {
+  const rebase = inSystem(model, d.systemPart, d.at);
+  const contracts = [placed(model, prepared, d.system, d.promise, d.at, rebase), ...d.components.map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase))];
+  const gamma = gammaIn(model, prepared.gamma.encoded, d.systemPart, d.at, rebase, contracts);
+  const reached = new Set(gammaFor(gamma.map(({ g }) => g), contracts).rows);
+  const apart = apartByPart(model, contracts, gamma.filter(({ g }) => reached.has(g)));
+  const [system, ...components] = apart.contracts as [EncodedContract, ...EncodedContract[]];
+  return { system, components, gamma: gammaFor(apart.gamma, apart.contracts), misread: [...apart.shared.values(), ...d.open.map((s) => unplacedSentence(model, s))] };
+}
+
+/** The contract `contract` as the promise `p` makes it, read at the part `place` of a system whose names `rebase` gives. */
+function placed(model: Model, prepared: Prepared, contract: Contract, p: WrittenPromise, place: string, rebase: (name: string) => string): EncodedContract {
+  const instance = prepared.instances.get(p.satisfy.id);
+  // Its own rows, or those of any subject: two promises of one element (`satisfy Top by A::p; satisfy Top by aa.p;`) are of two parts.
+  const part = partAt(model, { part: p.source, at: place });
+  const own = prepared.rows.get(asPromised(satisfiedBy(contract.id, p.source.id), p.satisfy.id)) ?? prepared.rows.get(contract.id) ?? [];
+  const there = encodeContract(contract, part, new Map([[contract.id, own]]));
+  // Refused because an heir reads the part otherwise (`unread-binding`): which part it is, `place` says, and it is read as of any.
+  const ofAny = prepared.rows.get(contract.id) ?? [];
+  const clauses = [...there.assumptions, ...there.guarantees];
+  const c = withRows(there, clauses, clauses.map((r) => (r.refusal?.reason === 'unread-binding' ? (ofAny.find((o) => o.row.baseId === r.row.baseId && o.encoded !== undefined) ?? r) : r)));
+  // The names its part has where the promise is written: what is read below one of them is read below `place`.
+  const from = [...new Set([...(instance === undefined ? [] : [instance]), effectiveQualifiedName(model, p.source.id), placeName(model, p.holder, pathNames(model, p))])].sort((a, b) => b.length - a.length);
+  const move = (name: string): string => {
+    const own = from.find((f) => name === f || name.startsWith(`${f}::`));
+    return own === undefined ? rebase(name) : `${place}${name.slice(own.length)}`;
+  };
+  const at = { place, move };
+  const rows = [...c.assumptions, ...c.guarantees];
+  return { ...withRows({ ...c, at }, rows, rows.map((r) => readAt(model, r, at))), at };
+}
+
+/** `d` with what is a component of it by the letter of `a::c` too. */
+const withLoose = (d: Decomposition): Decomposition => ({ ...d, components: [...d.components, ...d.loose], loose: [] });
+
+/** What a promise that cannot be placed ({@link promisesIn}) leaves unsaid. */
+const unplacedSentence = (model: Model, s: ElementRecord): string => {
+  const satisfied = effectiveNameOf(model, model.get(s.target?.[0] ?? '') ?? s) ?? '';
+  const by = String(s.attrs.sourceSpelled ?? s.attrs.sourceChain ?? s.attrs.sourceRef ?? (s.source?.[0] === undefined ? '' : model.qualifiedName(s.source[0])));
+  // No name where the text of it could not be read.
+  return by === ''
+    ? `a \`satisfy ${satisfied}\` has no part that could be read, and it may be one of this system`
+    : `\`satisfy ${satisfied} by ${by}\` names a part this lane cannot place, and it may be one of this system`;
+};
+
+/** Why nothing is said where a promise written `a::c` would change the answer. */
+const spellingSentence = (model: Model, loose: readonly Component[]): string =>
+  [...new Set(loose.map(({ promise: p }) => {
+    const [spelled, letter] = [String(p.satisfy.attrs.sourceSpelled ?? p.satisfy.attrs.sourceChain), effectiveQualifiedName(model, p.source.id).split('::').slice(-2).join('::')];
+    return `\`satisfy ${effectiveNameOf(model, model.get(p.satisfy.target![0]!)!) ?? ''} by ${spelled}\` names a part of one usage, or by its letter that of all of its type, and the answer here is another if it is the second: write \`${letter}\` for every one, or \`${[...pathNames(model, p)].reduce((path, name) => `${path}.${name}`, effectiveNameOf(model, p.holder) ?? '')}\` for this one`;
+  }))].join('; ');
+
+/**
+ * The name in the system `part`, read at `at`, of what `name` names in a type of it: `P::S0::c::y` is `P::S::c::y`, and
+ * `P::S::c2::y` where S has `part c2 :>> c;`. Any other name as it is.
+ */
+function inSystem(model: Model, part: ElementRecord, at: string): (name: string) => string {
+  // The name each feature of the system goes by there, by that of each feature it redefines.
+  const now = new Map<string, string>();
+  for (const f of effectiveFeatures(model, part.id)) {
+    const name = effectiveNameOf(model, f);
+    if (name === undefined || f.attrs.isLibrary === true) continue;
+    for (const g of redefinedClosure(model, f)) if (g.declaredName !== undefined && g.declaredName !== name) now.set(g.declaredName, name);
+  }
+  const types = [part, ...generalizationsOf(model, part.id)]
+    .filter((g) => g.attrs.isLibrary !== true)
+    .map((g) => ({ prefix: `${effectiveQualifiedName(model, g.id)}::`, has: new Set(model.children(g.id).filter((c) => isUsage(c.eClass)).map((c) => effectiveNameOf(model, c))) }));
+  // The features of a type further up are the nearer one's too, and named in it where a part of it is read.
+  const all = new Set(types.flatMap((t) => [...t.has]));
+  return (name) => {
+    const type = types.find((t) => name.startsWith(t.prefix));
+    if (types.some((t) => t.prefix === `${name}::`)) return at;
+    if (type === undefined || name.startsWith(`${at}::`)) return name;
+    const rest = name.slice(type.prefix.length);
+    const [head, ...below] = rest.split('::') as [string, ...string[]];
+    return all.has(head) ? [at, now.get(head) ?? head, ...below].join('::') : name;
+  };
+}
+
+/** `v` under the name `name`, as read in the part that holds it. */
+function named(model: Model, v: ContractVariable, name: string): ContractVariable {
+  if (name === v.qualifiedName) return v;
+  const path = name.split('::').slice(0, -1).join('::');
+  return { ...v, qualifiedName: name, instance: { path, reader: v.instance?.reader ?? model.get(v.featureId)?.ownerId ?? v.featureId, enclosing: v.instance?.enclosing ?? [] } };
+}
+
+/** `r` read at the part `at`: read as of any subject of its type, it is that part's own. A feature with a number of its own is {@link apartByPart}'s. */
+function readAt(model: Model, r: EncodedRow, at: { place: string; move: (name: string) => string }): EncodedRow {
+  const definitions = sharedDefinitions(model);
+  const from = ORIGIN.get(r.row);
+  const el = from === undefined ? model.get(r.row.baseId) : rowElement(model, from);
+  if (el === undefined) return r;
+  const frames = definitions.readersOf(el, r.row.vars.map((v) => v.path));
+  const vars = r.row.vars.map((v) => {
+    const f = model.get(v.featureId);
+    const frame = frames.get(v.path);
+    if (f === undefined || frame === undefined || (v.instance === undefined && definitions.pinnedIn(frame.reader, f))) return v;
+    const [head, ...below] = v.path.split('.');
+    const ofSubject = from?.instance === undefined && below.length > 0 && head !== undefined && v.qualifiedName === `${frame.instance}::${below.at(-1)!}`;
+    return named(model, v, ofSubject ? [at.place, ...below].join('::') : at.move(v.qualifiedName));
+  });
+  if (vars.every((v, i) => v === r.row.vars[i])) return r;
+  const row: RelationRow = { ...r.row, vars };
+  if (from !== undefined) ORIGIN.set(row, from);
+  return encodeRow(row);
+}
+
+/** The edge under the names `vars` have. */
+function edgeNamed(edge: GammaEdge, vars: readonly ContractVariable[]): GammaEdge {
+  const [left, right] = vars.map((v) => v.qualifiedName);
+  return { ...edge, expression: vars.map((v) => v.qualifiedName).join(' == '), ...(vars.length === 2 ? { left: left!, right: right! } : {}) };
+}
+
+/** One equality, and the name in the part it is said of there of what a type of that names. */
+interface StatedGamma {
+  g: EncodedGamma;
+  rebase: (name: string) => string;
+}
+
+/**
+ * `gamma` as it is said of the system `part`, read at `at`, and of every part below it that `contracts`, or an equality of one,
+ * read: S0's `bind t = c.y` holds of the p of A for `part p : S0`, as of S0.
+ */
+function gammaIn(model: Model, gamma: readonly EncodedGamma[], part: ElementRecord, at: string, rebase: (name: string) => string, contracts: readonly EncodedContract[]): StatedGamma[] {
+  const out = gammaWhere(model, gamma, rebase).map((g): StatedGamma => ({ g, rebase }));
+  const seen = new Set([at]);
+  const within = new Map<ElementId, Set<ElementId>>();
+  const statedIn = (g: EncodedGamma): Set<ElementId> => {
+    const id = g.row.row.baseId;
+    if (!within.has(id)) within.set(id, new Set(model.ancestors(id).map((a) => a.id)));
+    return within.get(id)!;
+  };
+  const names = [...contracts.flatMap((c) => [...c.assumptions, ...c.guarantees].flatMap((e) => e.row.vars)), ...out.flatMap(({ g }) => g.row.row.vars)].map((v) => v.qualifiedName);
+  for (const name of names) {
+    if (!name.startsWith(`${at}::`)) continue;
+    const on = new Set([part.id]);
+    let [here, place] = [part, at];
+    for (const step of name.slice(at.length + 2).split('::').slice(0, -1)) {
+      const next = featureNamed(model, here.id, step);
+      // A type that holds itself has no last part.
+      if (next === undefined || on.has(next.id)) break;
+      on.add(next.id);
+      [here, place] = [next, `${place}::${step}`];
+      if (seen.has(place)) continue;
+      seen.add(place);
+      const kinds = [here, ...generalizationsOf(model, here.id)].filter((g) => g.attrs.isLibrary !== true).map((g) => g.id);
+      const said = gamma.filter((g) => kinds.some((k) => statedIn(g).has(k)));
+      if (said.length === 0) continue;
+      const there = inSystem(model, here, place);
+      for (const g of gammaWhere(model, said, there)) {
+        out.push({ g, rebase: there });
+        names.push(...g.row.row.vars.map((v) => v.qualifiedName));
+      }
+    }
+  }
+  return out;
+}
+
+/** `gamma` with what a type of the system joins joined in the system, each equality once. */
+function gammaWhere(model: Model, gamma: readonly EncodedGamma[], rebase: (name: string) => string): EncodedGamma[] {
+  const seen = new Set<string>();
+  const out: EncodedGamma[] = [];
+  const key = (g: EncodedGamma): string => [g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n');
+  const moved = gamma.map((g) => {
+    const { row } = g.row;
+    const from = ORIGIN.get(row);
+    const vars = row.vars.map((v) => named(model, v, v.instance === undefined && model.get(v.featureId)?.attrs.value !== undefined ? v.qualifiedName : rebase(v.qualifiedName)));
+    if (vars.every((v, i) => v === row.vars[i])) return g;
+    const again: RelationRow = { ...row, vars };
+    if (from !== undefined) ORIGIN.set(again, from);
+    return { edge: edgeNamed(g.edge, vars), row: encodeRow(again) };
+  });
+  // Those the model states at the system itself first: a type's says the same again.
+  for (const g of [...moved.filter((g, i) => g === gamma[i]), ...moved.filter((g, i) => g !== gamma[i])]) {
+    if (seen.has(key(g))) continue;
+    seen.add(key(g));
+    out.push(g);
+  }
+  return out;
 }
 
 /** The γ one decomposition asserts, and the features it joins. */
@@ -938,17 +1227,16 @@ function buildGamma(
     const el = model.get(o.element.id);
     const ends = el ? connectorEndsOf(model, el.id) : [];
     const row = encodeRow(rowOf(o));
-    take(
-      {
-        kind: 'bind',
-        id: o.element.id,
-        qualifiedName: o.element.qualifiedName,
-        expression: o.expression,
-        left: ends[0] !== undefined ? model.qualifiedName(ends[0]) : '',
-        right: ends[1] !== undefined ? model.qualifiedName(ends[1]) : '',
-      },
-      row,
-    );
+    const edge: GammaEdge = {
+      kind: 'bind',
+      id: o.element.id,
+      qualifiedName: o.element.qualifiedName,
+      expression: o.expression,
+      left: ends[0] !== undefined ? model.qualifiedName(ends[0]) : '',
+      right: ends[1] !== undefined ? model.qualifiedName(ends[1]) : '',
+    };
+    // A type's, as it is of one instance: `t == c.y` alone says not whose t.
+    take(o.instance === undefined ? edge : edgeNamed(edge, row.row.vars), row);
   }
   // Every member of a binding class denotes one quantity, transitively, so the
   // whole class counts as connected once any of its edges encoded.
@@ -965,9 +1253,7 @@ function buildGamma(
     if (!el || !isUserModelElement(model, el)) continue;
     flowEdges.add(flow.id);
     if (flow.source === undefined || flow.target === undefined) continue;
-    // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
-    // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
-    const built = equalityRow(model, el, carriedEnd(model, flow.target)!, carriedEnd(model, flow.source)!, memo);
+    const built = equalityRow(model, el, flow.target, flow.source, memo);
     if (!built) continue;
     take(
       {
@@ -1017,7 +1303,7 @@ function buildGamma(
     // the OCRA reading, and a chain is what says so with n−1 equalities.
     let any = false;
     for (let i = 1; i < ends.length; i += 1) {
-      const built = equalityRow(model, el, carriedEnd(model, ends[i])!, carriedEnd(model, ends[i - 1])!, memo);
+      const built = equalityRow(model, el, ends[i]!, ends[i - 1]!, memo);
       if (!built) continue;
       any = true;
       take(
@@ -1048,32 +1334,34 @@ function buildGamma(
 
 /* ────────────────────────────── the grouping ─────────────────────────────── */
 
+/** One contract, as a promise makes it of a part of the system, and the name of that part. */
+interface Component {
+  contract: Contract;
+  part: ElementRecord;
+  promise: WrittenPromise;
+  at: string;
+}
+
 /** One system contract with the components the model says decompose it. */
 interface Decomposition {
   system: Contract;
   systemPart: ElementRecord;
-  components: Array<{ contract: Contract; part: ElementRecord }>;
+  promise: WrittenPromise;
+  /** The part the system contract is satisfied at, by name. */
+  at: string;
+  components: Component[];
+  /** What is a component by the letter of `a::c` alone ({@link promisesIn}). */
+  loose: Component[];
+  /** The promises that may be of a part of it and cannot be placed. */
+  open: readonly ElementRecord[];
   /**
    * Every part a contract is attached to, model-wide — the same set that
    * decided which system each component belongs to, kept so
    * {@link notEncodedFor} can attribute a connector by exactly that rule.
    */
   partIds: ReadonlySet<ElementId>;
-}
-
-/**
- * The part a contract is attached to, through the standard's own `satisfy`.
- *
- * The FIRST satisfier, and only when it is the reader's own element: a contract
- * satisfied by two parts is a contract about both, and picking one of them
- * would answer about a decomposition the file does not state — so a group is
- * formed from the first and the rest are visible in `contracts`, which is the
- * report that exists to show them. That is the SYSTEM side, and the part a
- * contract occupies in the grouping; as a COMPONENT a contract is every one of
- * its satisfiers ({@link satisfiersOf}).
- */
-function satisfierOf(model: Model, contract: Contract): ElementRecord | undefined {
-  return satisfiersOf(model, contract)[0];
+  /** The parts that satisfy the system contract, each with a group of its own. */
+  systemIds: ReadonlySet<ElementId>;
 }
 
 /**
@@ -1093,7 +1381,8 @@ function satisfiersOf(model: Model, contract: Contract): ElementRecord[] {
     // it at the definition would judge the contract over the definition's
     // generic ends — and file a `unread-binding` row for the unwired `s.<end>`.
     if (el && el.eClass === 'InterfaceDefinition') continue;
-    if (el && isUserModelElement(model, el) && !out.some((o) => o.id === el.id)) out.push(el);
+    // A part the loader wrote for one a `bind` or this `satisfy` names in an heir (`S::d` of a `d` S has from S0) is the reader's too.
+    if (el && el.attrs.isLibrary !== true && (isUserModelElement(model, el) || el.attrs.implicit === true) && !out.some((o) => o.id === el.id)) out.push(el);
   }
   return out;
 }
@@ -1132,8 +1421,8 @@ function usagesByType(model: Model): Map<ElementId, ElementId[]> {
  *
  * The breadth-first order matters when a definition is instantiated more than
  * once: each instantiation is an equally near enclosing part, and the caller
- * takes the first contract-bearing one it meets — see {@link satisfierOf} for
- * the same choice made about a contract satisfied by several parts.
+ * takes the first contract-bearing one it meets. The others that satisfy the
+ * same contract are asked by {@link enclosedBy}.
  */
 function enclosingChain(
   model: Model,
@@ -1142,6 +1431,8 @@ function enclosingChain(
 ): ElementId[] {
   const out: ElementId[] = [];
   const seen = new Set<ElementId>([id]);
+  // `part c2 :>> c;` is typed by c and is c: it encloses nothing of it, and what encloses c2 encloses c.
+  const itself = new Set<ElementId>([id]);
   let frontier: ElementId[] = [id];
   // Bounded by the element count: every id enters `seen` at most once.
   while (frontier.length > 0) {
@@ -1154,7 +1445,8 @@ function enclosingChain(
       for (const h of hops) {
         if (seen.has(h)) continue;
         seen.add(h);
-        out.push(h);
+        if (itself.has(cur) && h !== owner && isUsage(model.require(cur).eClass)) itself.add(h);
+        else out.push(h);
         next.push(h);
       }
     }
@@ -1163,57 +1455,90 @@ function enclosingChain(
   return out;
 }
 
+/** Does the promise `p` make the contract `c`: that of its requirement, or of one this specialises? */
+function makes(model: Model, p: WrittenPromise, c: Contract): boolean {
+  if (!c.satisfiedBy.some((ref) => ref.id === p.source.id)) return false;
+  return (p.satisfy.target ?? []).some((id) => {
+    const [made, asked] = [model.get(id), model.get(c.id)];
+    return made !== undefined && asked !== undefined && (isOfKind(model, made, c.id) || isOfKind(model, asked, id));
+  });
+}
+
 /**
  * Group the contracts into decompositions: a system, and the components under it.
  *
- * The rule is enclosure of the SATISFIERS — containment, and a part usage's own
- * type ({@link enclosingChain}) — and the nearest enclosing contract-bearing
- * part wins. A three-level tree — a system, its subsystem, and the subsystem's
- * parts — therefore yields two groups, each checked against the contracts one
- * level below it, which is what Cimatti's Theorem 1 is about. Flattening it
- * would ask whether the leaves entail the top directly, an obligation the model
- * never states and one whose failure would name the wrong level.
+ * A component is a promise that holds of a part of the system ({@link promisesIn}), and the nearest contract-bearing part wins. A
+ * three-level tree — a system, its subsystem, and the subsystem's parts — therefore yields two groups, each checked against the
+ * contracts one level below it, which is what Cimatti's Theorem 1 is about. Flattening it would ask whether the leaves entail the
+ * top directly, an obligation the model never states and one whose failure would name the wrong level.
  */
-function decompositionsOf(
-  model: Model,
-  contracts: readonly Contract[],
-  elementId: ElementId | undefined,
-): Decomposition[] {
-  const satisfiers = new Map<string, ElementRecord>();
-  for (const c of contracts) {
-    const part = satisfierOf(model, c);
-    if (part) satisfiers.set(c.id, part);
-  }
-  const byType = usagesByType(model);
-  const partIds = new Set([...satisfiers.values()].map((p) => p.id));
+function decompositionsOf(model: Model, prepared: Pick<Prepared, 'contracts'>, elementId: ElementId | undefined): Decomposition[] {
+  const { contracts } = prepared;
+  const order = new Map(contracts.map((c, i) => [c, i]));
+  const promises = promisesIn(model);
+  const all = new Map<string, ElementRecord[]>(contracts.map((c) => [c.id, satisfiersOf(model, c)]));
+  const partIds = new Set([...all.values()].flatMap((parts) => parts.map((p) => p.id)));
   const out: Decomposition[] = [];
   for (const system of contracts) {
-    const systemPart = satisfiers.get(system.id);
-    if (!systemPart) continue;
-    const components: Decomposition['components'] = [];
-    for (const candidate of contracts) {
-      if (candidate.id === system.id) continue;
-      // One component per part that satisfies it ({@link satisfiersOf}).
-      for (const part of satisfiers.has(candidate.id) ? satisfiersOf(model, candidate) : []) {
-        if (part.id === systemPart.id) continue;
-        // The NEAREST contract-bearing enclosing part decides which system this
-        // component belongs to; anything else flattens the tree.
-        const chain = enclosingChain(model, part.id, byType);
-        const nearest = chain.find((a) => partIds.has(a));
-        if (nearest !== systemPart.id) continue;
-        components.push({ contract: candidate, part });
+    const systemIds = new Set(all.get(system.id)!.map((p) => p.id));
+    const systems = new Map<string, { promise: WrittenPromise; names: readonly string[] }>();
+    for (const promise of promises.written) {
+      if (!systemIds.has(promise.source.id) || !makes(model, promise, system)) continue;
+      const names = pathNames(model, promise);
+      const at = placeName(model, promise.holder, names);
+      if (!systems.has(at)) systems.set(at, { promise, names });
+    }
+    const groups = [...systems].map(([at, { promise, names }]) => {
+      const { held, loose, open: around } = promises.of(promise.holder);
+      // One of a part that is there and not to be followed may be of any; one of no known part, of what is within this system.
+      const placedOnes = new Set(promises.written.map((p) => p.satisfy.id));
+      const open = [...new Set([...around.filter((s) => placedOnes.has(s.id)), ...promises.of(promise.source).open])].filter((s) => s.target![0] !== system.id); // another promise of what is asked changes no answer to it
+      const within = (place: readonly string[], around: readonly string[]): boolean => place.length > around.length && around.every((n, i) => n === place[i]);
+      const below = held.filter((h) => within(h.place, names));
+      const isSystem = new Set(held.filter((h) => makes(model, h.promise, system)).map((h) => placeName(model, promise.holder, h.place)));
+      // The NEAREST contract-bearing part around it decides which system a component belongs to; anything else flattens the tree.
+      const components = (of: readonly HeldPromise[]): Component[] =>
+        of.filter((h) => within(h.place, names) && !below.some((o) => within(o.place, names) && within(h.place, o.place))).flatMap((h) => {
+          const place = placeName(model, promise.holder, h.place);
+          return isSystem.has(place) ? [] : contracts.filter((c) => c.id !== system.id && all.get(c.id)!.some((p) => p.id === h.promise.source.id) && makes(model, h.promise, c)).map((contract) => ({ contract, part: h.promise.source, promise: h.promise, at: place }));
+        }).sort((a, b) => order.get(a.contract)! - order.get(b.contract)!);
+      return { part: promise.source, promise, at, components: components(held), loose: components(loose), open };
+    });
+    // A part that satisfies it beside one whose parts have contracts, and has none itself, is said and not decided. So is one
+    // where what is promised is promised of another of its kind (`satisfy Top by S; satisfy Sub by s.c;`): of s, not of S.
+    const ofAnother = (part: ElementRecord): boolean =>
+      promises.written.some((p) => p.path.length > 0 && p.holder.id !== part.id && [part, ...generalizationsOf(model, part.id)].some((g) => g.attrs.isLibrary !== true && isOfKind(model, p.holder, g.id)));
+    if (groups.every((g) => g.components.length === 0 && g.loose.length === 0 && g.open.length === 0 && !ofAnother(g.part))) continue;
+    for (const g of groups) {
+      if (
+        elementId !== undefined &&
+        elementId !== system.id &&
+        elementId !== g.part.id &&
+        !g.components.some((c) => c.contract.id === elementId || c.part.id === elementId)
+      ) {
+        continue;
       }
+      out.push({ system, systemPart: g.part, promise: g.promise, at: g.at, components: g.components, loose: g.loose, open: g.open, partIds, systemIds });
     }
-    if (components.length === 0) continue;
-    if (
-      elementId !== undefined &&
-      elementId !== system.id &&
-      elementId !== systemPart.id &&
-      !components.some((c) => c.contract.id === elementId || c.part.id === elementId)
-    ) {
-      continue;
+  }
+  return out;
+}
+
+/** The parts for which `bears` holds that enclose `id` ({@link enclosingChain}) with no other such part between. */
+function enclosedBy(model: Model, id: ElementId, byType: ReadonlyMap<ElementId, readonly ElementId[]>, bears: (id: ElementId) => boolean): Set<ElementId> {
+  const out = new Set<ElementId>();
+  const seen = new Set<ElementId>([id]);
+  const itself = new Set<ElementId>([id]);
+  for (const queue = [id]; queue.length > 0; ) {
+    const cur = queue.shift()!;
+    const owner = model.get(cur)?.ownerId ?? null;
+    for (const h of [...(owner != null ? [owner] : []), ...(byType.get(cur) ?? [])]) {
+      if (seen.has(h)) continue;
+      seen.add(h);
+      if (itself.has(cur) && h !== owner && isUsage(model.require(cur).eClass)) itself.add(h);
+      if (bears(h) && !itself.has(h)) out.add(h);
+      else queue.push(h);
     }
-    out.push({ system, systemPart, components, partIds });
   }
   return out;
 }
@@ -1239,8 +1564,9 @@ function notEncodedFor(
   byType: ReadonlyMap<ElementId, readonly ElementId[]>,
 ): UnencodedConnection[] {
   return all.filter((c) => {
-    const chain = enclosingChain(model, c.id, byType);
-    return chain.find((a) => decomposition.partIds.has(a)) === decomposition.systemPart.id;
+    const nearest = enclosingChain(model, c.id, byType).find((a) => decomposition.partIds.has(a));
+    if (nearest === undefined || !decomposition.systemIds.has(nearest)) return false;
+    return decomposition.systemIds.size === 1 || enclosedBy(model, c.id, byType, (id) => decomposition.systemIds.has(id)).has(decomposition.systemPart.id);
   });
 }
 
@@ -1790,6 +2116,8 @@ function derivationDetail(
 /** Everything a run needs before a solver is involved. */
 interface Prepared {
   contracts: Contract[];
+  /** The instance each `satisfy` reads its subject at (`satisfy Sub by s.c;`), by the relationship. */
+  instances: Map<ElementId, string>;
   rows: Map<ElementId, EncodedRow[]>;
   gamma: Gamma;
   worklist: Obligation[];
@@ -1828,12 +2156,20 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     // which is all normal form is built from.
     if (id === undefined || o.role === 'axiom' || o.source === 'none') continue;
     const encoded = encodeRow(rowOf(o));
-    const list = rows.get(id);
-    if (list) list.push(encoded);
-    else rows.set(id, [encoded]);
+    for (const key of satisfied ? [id, asPromised(id, o.instance!.contextId)] : [id]) {
+      const list = rows.get(key);
+      if (list) list.push(encoded);
+      else rows.set(key, [encoded]);
+    }
+  }
+  const instances = new Map<ElementId, string>();
+  for (const s of model.ofKind('Satisfy')) {
+    const instance = definitions.satisfaction(s.id) === undefined ? undefined : definitions.subjectInstance(s.id)?.instance;
+    if (instance !== undefined) instances.set(s.id, instance);
   }
   return {
     contracts: contractsOf(model),
+    instances,
     rows,
     gamma: buildGamma(model, worklist, connectionsAsEqualities),
     worklist,
@@ -1844,6 +2180,11 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
 /** The key {@link prepare} files a requirement read at the part that satisfies it under. */
 function satisfiedBy(requirementId: ElementId, partId: ElementId): string {
   return `${requirementId} satisfied by ${partId}`;
+}
+
+/** That of the rows it has as one `satisfy` of the two. */
+function asPromised(key: string, satisfy: ElementId): string {
+  return `${key} as ${satisfy}`;
 }
 
 /** The reference shape every row of this report names an element by. */
@@ -1908,7 +2249,7 @@ export function refinementCensus(
     return found.groups;
   });
   const decompositions = familiesOf(via).includes('composition')
-    ? decompositionsOf(model, prepared.contracts, opts.elementId)
+    ? decompositionsOf(model, prepared, opts.elementId)
     : [];
   for (const family of familiesOf(via)) {
     if (family === 'composition') {
@@ -1969,6 +2310,10 @@ function censusDerivation(
   };
 }
 
+/** The part read at `at`, named so: `aa::p` for `satisfy Top by aa.p;`, whose p is A's, and `aa::p::c`, whose c is S0's. */
+const partAt = (model: Model, { part, at }: Pick<Component, 'part' | 'at'>): ContractRef => ({ ...refOf(model, part), ...(at === effectiveQualifiedName(model, part.id) ? {} : { qualifiedName: at, declaredName: splitQualified(at).at(-1)! }) });
+const systemPartRef = (model: Model, d: Decomposition): ContractRef => partAt(model, { part: d.systemPart, at: d.at });
+
 /** One decomposition as an undecided census row. */
 function censusDecomposition(
   model: Model,
@@ -1977,22 +2322,18 @@ function censusDecomposition(
   connectionsAsEqualities: boolean,
   undecided: { code: string; detail: string },
 ): RefinementGroup {
-  const encodedSystem = encodeContract(d.system, refOf(model, d.systemPart), prepared.rows);
-  const encodedComponents = d.components.map((c) =>
-    encodeContract(c.contract, refOf(model, c.part), prepared.rows),
-  );
-  const gamma = gammaFor(prepared.gamma.encoded, [encodedSystem, ...encodedComponents]).edges;
+  const { system: encodedSystem, components: encodedComponents, gamma: { edges: gamma } } = readGroup(model, prepared, d);
   const notEncoded = notEncodedFor(model, prepared.gamma.notEncoded, d, prepared.byType);
   return {
     via: 'composition',
     system: contractRef(d.system),
     shortId: d.system.shortId,
     subject: d.system.subject,
-    part: refOf(model, d.systemPart),
+    part: systemPartRef(model, d),
     components: d.components.map((c) => ({
       contract: contractRef(c.contract),
       shortId: c.contract.shortId,
-      part: refOf(model, c.part),
+      part: partAt(model, c),
     })),
     outcome: 'inconclusive',
     code: undecided.code,
@@ -2100,18 +2441,18 @@ export async function checkRefinement(
   const run = new ClassRollup('refine');
   for (const family of familiesOf(via)) {
     if (family === 'composition') {
-      for (const d of decompositionsOf(model, prepared.contracts, opts.elementId)) {
-        const group = await judgeGroup({
-          model,
-          decomposition: d,
-          prepared,
-          connectionsAsEqualities,
-          backend: opts.backend,
-          timeoutMs: opts.timeoutMs,
-          rollup: run,
-        });
+      for (const d of decompositionsOf(model, prepared, opts.elementId)) {
+        const judge = (decomposition: Decomposition): Promise<RefinementGroup> =>
+          judgeGroup({ model, decomposition, prepared, connectionsAsEqualities, backend: opts.backend, timeoutMs: opts.timeoutMs, rollup: run });
+        const group = await judge(d);
         checks += group.checks;
-        groups.push(group);
+        const other = d.loose.length === 0 ? undefined : await judge(withLoose(d));
+        checks += other?.checks ?? 0;
+        groups.push(
+          other === undefined || other.outcome === group.outcome
+            ? group
+            : { ...group, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${spellingSentence(model, d.loose)}. ${gammaSentence(group.gamma, group.notEncoded, connectionsAsEqualities)}`, obligations: [] },
+        );
       }
       continue;
     }
@@ -2213,12 +2554,8 @@ const solverBasisOf = (g: RefinementGroup): 'solver' | 'none' => (g.outcome === 
  */
 async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   const { model, decomposition, prepared, connectionsAsEqualities } = input;
-  const systemPartRef = refOf(model, decomposition.systemPart);
-  const system = encodeContract(decomposition.system, systemPartRef, prepared.rows);
-  const components = decomposition.components.map((c) =>
-    encodeContract(c.contract, refOf(model, c.part), prepared.rows),
-  );
-  const groupGamma = gammaFor(prepared.gamma.encoded, [system, ...components]);
+  const systemPart = systemPartRef(model, decomposition);
+  const { system, components, gamma: groupGamma, misread } = readGroup(model, prepared, decomposition);
   const gammaEdges = groupGamma.edges;
   const notEncoded = notEncodedFor(
     model,
@@ -2242,11 +2579,11 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     system: contractRef(decomposition.system),
     shortId: decomposition.system.shortId,
     subject: decomposition.system.subject,
-    part: systemPartRef,
+    part: systemPart,
     components: decomposition.components.map((c) => ({
       contract: contractRef(c.contract),
       shortId: c.contract.shortId,
-      part: refOf(model, c.part),
+      part: partAt(model, c),
     })),
     obligations: [] as RefinementObligation[],
     gamma: gammaEdges,
@@ -2278,8 +2615,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     };
   }
   // A SUB-CONTRACT READ OVER ANOTHER INSTANCE than the system reads is no
-  // premise about the system's ({@link misreadComponents}).
-  const misread = misreadComponents(model, system, components);
+  // premise about the system's ({@link readGroup}).
   if (misread.length > 0) {
     return { ...base, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${misreadSentence(misread)}. ${census}` };
   }
@@ -2323,6 +2659,14 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   // AN EMPTY PREMISE SET IS NOT A REFINEMENT. `⊤ ∧ γ ⊨ nf(C)` is a claim about
   // the system contract standing alone, and calling it "refined" would say the
   // components entail something they never mentioned.
+  if (components.length === 0) {
+    return {
+      ...base,
+      outcome: 'inconclusive',
+      code: REFINEMENT_UNDECIDED_CODE,
+      detail: `no part of \`${systemPart.qualifiedName}\` satisfies a contract, so what it is made of promises nothing the system contract could follow from. ${census}`,
+    };
+  }
   if (premises.length === 0) {
     return {
       ...base,
@@ -2657,7 +3001,7 @@ function optionalSentence(optional: readonly string[]): string {
 /**
  * The sub-contracts satisfied by a DEFINITION whose features the system contract or the connections read at a part of
  * it: `satisfy SnkC by Snk;` reads `Snk::s`, while `bind a.v = k1.s;` equates `Sys::k1::s`. The contract holds of k1
- * too, but this lane asserts it of the type's own symbol alone, so the premises are PARTIAL, as {@link misreadComponents}
+ * too, but this lane asserts it of the type's own symbol alone, so the premises are PARTIAL, as {@link readGroup}
  * says of its case: a counterexample may break the contract at k1, a proof may stand on premises that cannot all hold
  * there, and a cut set may be one only because k1's contract is missing. Each is named with the reading it leaves out.
  */
@@ -2672,6 +3016,8 @@ function typeReadComponents(
   const out: string[] = [];
   for (const c of components) {
     if (c.part === null || !c.part.eClass.endsWith('Definition')) continue;
+    // Read at a part of the type, it is that part's.
+    if (c.at !== undefined && c.at.place !== effectiveQualifiedName(model, c.part.id)) continue;
     const own = new Set<ElementId>(varsOf(c).map((v) => v.featureId));
     const at = elsewhere.find((v) => {
       const f = model.get(v.featureId);
@@ -3039,75 +3385,7 @@ function withheldIn(withheld: readonly EncodedContract[], reached: ReachedSet): 
   );
 }
 
-/**
- * The sub-contracts read over an INSTANCE outside the one the system contract
- * reads its subject as — each named with the two — or `[]`.
- *
- * Each contract is read where its `satisfy` puts its subject, one symbol per
- * instance. `satisfy CellReq by Pack::c1` reads `c.x` at Pack's generic c1,
- * while `satisfy Top by pack` reads `sys.c1.x` at pack's own: two symbols, and
- * nothing in the premise set says of pack's c1 what CellReq says of every
- * Pack's — `refine` called the decomposition not refined, a witness with
- * pack's c1.x = 2. The other way round (`satisfy Top by Pack`, `satisfy CellReq
- * by pack.c1`) the generic c1 truly has no contract. This lane cannot read a
- * sub-contract at the system's instance, so a decomposition with one read
- * elsewhere — over a feature the system contract reads — is a PARTIAL premise
- * set, and nothing is claimed about it. A sub-contract read at an instance
- * below the system's (pack's c2, beside the c1 the system reads) is its own.
- */
-function misreadComponents(model: Model, system: EncodedContract, components: readonly EncodedContract[]): string[] {
-  // A part that a `bind` names, or that states a value, has its own copy of the feature: the two readings meet in what
-  // both redefine, not in one id.
-  const line = (id: ElementId): ElementId[] => {
-    const f = model.get(id);
-    return f === undefined ? [id] : [id, ...redefinedClosure(model, f).map((g) => g.id)];
-  };
-  const clauses = (c: EncodedContract): EncodedRow[] => [...c.assumptions, ...c.guarantees];
-  // The instances the system reads its subject as: `sys.c1.x` read at
-  // `R::pack::c1` reads its subject at `R::pack`.
-  const roots = new Set<string>();
-  const features = new Set<ElementId>();
-  for (const v of clauses(system).flatMap((r) => r.row.vars)) {
-    if (!v.instance) continue;
-    for (const id of line(v.featureId)) features.add(id);
-    const segments = v.path.split('.');
-    if (segments.length < 2) continue;
-    const below = segments
-      .slice(1, -1)
-      .map((n) => `::${n}`)
-      .join('');
-    if (v.instance.path.endsWith(below)) roots.add(v.instance.path.slice(0, v.instance.path.length - below.length));
-  }
-  const under = (path: string): boolean => [...roots].some((r) => path === r || path.startsWith(`${r}::`));
-  const out: string[] = [];
-  const systemVars = clauses(system).flatMap((r) => r.row.vars);
-  for (const c of components) {
-    // A part nothing binds is read at the type's own feature, with no instance. That stands for the part, unless the
-    // system reads the same part by a longer path (`satisfy C by Box::p0;`, and `s.box.p0.o` at `Sys::box::p0`).
-    const partName = c.part?.qualifiedName.split('::').pop();
-    const longer = (x: { featureId: ElementId; qualifiedName: string }): boolean =>
-      c.part !== null &&
-      systemVars.some(
-        (v) =>
-          v.instance !== undefined &&
-          v.instance.path !== c.part!.qualifiedName &&
-          v.instance.path.split('::').pop() === partName &&
-          v.qualifiedName !== x.qualifiedName &&
-          line(v.featureId).some((id) => line(x.featureId).includes(id)),
-      );
-    const v = clauses(c)
-      .flatMap((r) => r.row.vars)
-      .find((x) => (x.instance !== undefined ? line(x.featureId).some((id) => features.has(id)) && !under(x.instance.path) : longer(x)));
-    if (!v) continue;
-    out.push(
-      `${c.contract.qualifiedName}${c.part ? ` on \`${c.part.qualifiedName}\`` : ''} reads \`${v.path}\` at ` +
-        `\`${v.instance?.path ?? v.qualifiedName}\`, outside ${[...roots].map((r) => `\`${r}\``).join(', ') || 'every instance'} the system contract reads`,
-    );
-  }
-  return out;
-}
-
-/** The sentence a decomposition whose sub-contracts are read elsewhere stands down with ({@link misreadComponents}). */
+/** The sentence a decomposition whose sub-contracts are read elsewhere stands down with ({@link readGroup}). */
 function misreadSentence(misread: readonly string[]): string {
   return (
     `the sub-contracts are not read over the instances the system contract reads (${misread.join('; ')}): ` +
@@ -3348,6 +3626,8 @@ export interface InjectionTarget {
   refused: RefusedClause[];
   /** The γ census sentence every verdict line of this group must carry. */
   census: string;
+  /** The same with what is promised of a part by the letter of `a::c` alone, and what to say where the two answers differ. */
+  spelled?: { other: InjectionTarget; detail: string };
   /**
    * Non-null when NOTHING may be injected here, with the reason.
    *
@@ -3449,8 +3729,12 @@ export function faultInjectionTargets(
   const prepared = prepare(model, connectionsAsEqualities);
   const links = linkFailureCensus(model, prepared.gamma.encoded.map((g) => g.edge));
   const targets: InjectionTarget[] = [];
-  for (const decomposition of decompositionsOf(model, prepared.contracts, opts.elementId)) {
-    targets.push(injectionTarget(model, decomposition, prepared, connectionsAsEqualities, links));
+  for (const decomposition of decompositionsOf(model, prepared, opts.elementId)) {
+    const target = injectionTarget(model, decomposition, prepared, connectionsAsEqualities, links);
+    if (decomposition.loose.length > 0) {
+      target.spelled = { other: injectionTarget(model, withLoose(decomposition), prepared, connectionsAsEqualities, links), detail: spellingSentence(model, decomposition.loose) };
+    }
+    targets.push(target);
   }
   const kinds = prepared.gamma.encoded.map((g) => g.edge.kind);
   const refused: RefusedClause[] = [];
@@ -3480,12 +3764,8 @@ function injectionTarget(
   connectionsAsEqualities: boolean,
   links: LinkFailureCensus,
 ): InjectionTarget {
-  const systemPartRef = refOf(model, decomposition.systemPart);
-  const system = encodeContract(decomposition.system, systemPartRef, prepared.rows);
-  const components = decomposition.components.map((c) =>
-    encodeContract(c.contract, refOf(model, c.part), prepared.rows),
-  );
-  const groupGamma = gammaFor(prepared.gamma.encoded, [system, ...components]);
+  const systemPart = systemPartRef(model, decomposition);
+  const { system, components, gamma: groupGamma, misread } = readGroup(model, prepared, decomposition);
   const notEncoded = notEncodedFor(model, prepared.gamma.notEncoded, decomposition, prepared.byType);
   const census = gammaSentence(groupGamma.edges, notEncoded, connectionsAsEqualities);
   const refused = [
@@ -3509,7 +3789,6 @@ function injectionTarget(
     reachedOfScript([system, ...premises.map((p) => p.contract)], groupGamma.rows),
   );
 
-  const misread = misreadComponents(model, system, components);
   const byType = typeReadComponents(model, system, components, prepared.gamma);
   const optional = optionalParts(model, components, groupGamma.edges);
   const standDown: { code: string; detail: string } | null =
@@ -3604,11 +3883,11 @@ function injectionTarget(
     system: contractRef(decomposition.system),
     shortId: decomposition.system.shortId,
     subject: decomposition.system.subject,
-    part: systemPartRef,
+    part: systemPart,
     components: decomposition.components.map((c) => ({
       contract: contractRef(c.contract),
       shortId: c.contract.shortId,
-      part: refOf(model, c.part),
+      part: partAt(model, c),
     })),
     gamma: groupGamma.edges,
     notEncoded,
@@ -3702,7 +3981,7 @@ function injectionTarget(
 function premiseName(c: EncodedContract, all: readonly EncodedContract[]): string {
   const twice = all.filter((o) => o.contract.id === c.contract.id).length > 1;
   const at = c.part ?? c.interface;
-  return twice && at ? `${c.contract.qualifiedName} on ${at.qualifiedName}` : c.contract.qualifiedName;
+  return twice && at ? `${c.contract.qualifiedName} on ${c.at?.place ?? at.qualifiedName}` : c.contract.qualifiedName;
 }
 
 /**
@@ -4134,10 +4413,61 @@ const readsOf = (r: EncodedRow): string[] => r.encoded?.reads ?? [];
  */
 export async function checkCompose(model: Model, opts: ComposeOptions): Promise<ComposeResult> {
   const prepared = prepare(model, false);
-  const partEnc: EncodedContract[] = [];
-  for (const c of prepared.contracts) {
-    for (const part of satisfiersOf(model, c)) partEnc.push(encodeContract(c, refOf(model, part), prepared.rows));
+  const first = await composeOnce(model, prepared, opts, false);
+  if (first.loose.length === 0) return first.result;
+  // What the letter of `a::c` alone promises of a part is no premise, and no answer it would change is given.
+  const other = await composeOnce(model, prepared, opts, true);
+  const rows = first.result.rows.map((row, i): ComposeRow =>
+    other.result.rows[i]?.outcome === row.outcome
+      ? row
+      : { ...row, outcome: 'undecided', reason: 'usage-path-spelling', detail: spellingSentence(model, first.loose), witness: [], witnessConfirmed: false },
+  );
+  return { ...first.result, rows, checks: first.result.checks + other.result.checks };
+}
+
+/** Every promise at every part of the systems that promise something ({@link promisesIn}), each named by its place, and the γ of each. */
+function promisedParts(model: Model, prepared: Prepared, withLetter: boolean): {
+  enc: EncodedContract[];
+  /** Those asked for: at the parts of what the text promises something of. With what may be promised there and cannot be placed. */
+  asked: Map<EncodedContract, readonly ElementRecord[]>;
+  gamma: StatedGamma[];
+  loose: Component[];
+} {
+  const promises = promisesIn(model);
+  const holders = new Set(promises.written.map((p) => p.holder.id));
+  const roots = new Map<ElementId, ElementRecord>(promises.written.map((p) => [p.holder.id, p.holder]));
+  for (const el of model.all()) {
+    if (STEP_KINDS.has(el.eClass) && el.attrs.isLibrary !== true && el.ownerId !== null && model.get(el.ownerId)?.eClass.endsWith('Package') === true) roots.set(el.id, el);
   }
+  const satisfiers = new Map(prepared.contracts.map((c) => [c.id, new Set(satisfiersOf(model, c).map((p) => p.id))]));
+  const found: { c: EncodedContract; order: number; heir: boolean; asked?: readonly ElementRecord[] }[] = [];
+  const loose: Component[] = [];
+  const gamma = prepared.gamma.encoded.map((g) => ({ g, rebase: (name: string) => name }));
+  for (const root of roots.values()) {
+    const here = promises.of(root);
+    if (here.held.length === 0 && here.loose.length === 0) continue;
+    const rebase = inSystem(model, root, effectiveQualifiedName(model, root.id));
+    const before = found.length;
+    for (const [k, h] of [...here.held, ...here.loose].entries()) {
+      const byLetter = k >= here.held.length;
+      const at = placeName(model, root, h.place);
+      for (const [order, contract] of prepared.contracts.entries()) {
+        if (!satisfiers.get(contract.id)!.has(h.promise.source.id) || !makes(model, h.promise, contract)) continue;
+        if (byLetter) loose.push({ contract, part: h.promise.source, promise: h.promise, at });
+        if (byLetter && !withLetter) continue;
+        const c = placed(model, prepared, contract, h.promise, at, rebase);
+        found.push({ c, order, heir: h.promise.holder.id !== root.id, ...(!byLetter && holders.has(root.id) ? { asked: [...here.open, ...here.openOfItself] } : {}) });
+      }
+    }
+    gamma.push(...gammaIn(model, prepared.gamma.encoded, root, effectiveQualifiedName(model, root.id), rebase, found.slice(before).map((f) => f.c)));
+  }
+  // In the model's order, and first where it is written.
+  found.sort((a, b) => a.order - b.order || Number(a.heir) - Number(b.heir));
+  return { enc: found.map((f) => f.c), asked: new Map(found.flatMap((f) => (f.asked === undefined ? [] : [[f.c, f.asked] as const]))), gamma, loose };
+}
+
+async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOptions, withLetter: boolean): Promise<{ result: ComposeResult; loose: Component[] }> {
+  const { enc: partEnc, asked, gamma: gammaOf, loose } = promisedParts(model, prepared, withLetter);
 
   // Contracts on an interface definition are instantiated at every connected
   // interface usage, not at the definition: the clause's `s.<end>` is re-rooted
@@ -4210,12 +4540,17 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
     if (accepted === 0) uninstantiated += 1;
   }
 
-  const enc: EncodedContract[] = [...partEnc, ...interfaceEnc];
-  const gammaAll = prepared.gamma.encoded;
+  const apart = apartByPart(model, [...partEnc, ...interfaceEnc], gammaOf);
+  const enc = apart.contracts;
+  // What the text states once is said of each system it is of, and once of each.
+  const gammaAll = [...new Map(apart.gamma.map((g) => [[g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n'), g])).values()];
+  const openAt = new Map(partEnc.flatMap((c, i) => (asked.has(c) ? [[enc[i]!, asked.get(c)!] as const] : [])));
+  const samePart = (a: EncodedContract, b: EncodedContract): boolean => a.at !== undefined && a.at.place === b.at?.place;
   const rows: ComposeRow[] = [...interfaceRows];
   let checks = 0;
 
   for (const u of enc) {
+    if (u.interface === undefined && !openAt.has(u)) continue;
     if (
       opts.elementId !== undefined &&
       u.contract.id !== opts.elementId &&
@@ -4245,19 +4580,29 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
         continue;
       }
 
+      const open = openAt.get(u) ?? [];
+      if (open.length > 0) {
+        rows.push({ ...base, outcome: 'undecided', providers: [], reason: 'unplaced-promise', detail: `${open.map((o) => unplacedSentence(model, o)).join('; ')}, so nothing is claimed`, checks: 0 });
+        continue;
+      }
+
       // The providers closure: contracts whose guarantee shares a γ class with this clause's
-      // symbols, then those of THEIR assumptions, to a fixpoint — never the consumer itself nor another contract of
-      // the consumer's own part (a part's other promises are not what the wiring delivers to it).
+      // symbols, then every one whose guarantee shares a symbol or a γ class with what those read, to a fixpoint: `y > 3`
+      // beside `u > y` says as much of u as a promise that names it, and a counterexample that breaks it is none. Never the
+      // consumer itself nor another contract of the consumer's own part (a part's other promises are not what the wiring
+      // delivers to it).
       const chain: EncodedContract[] = [];
       const seeds = new Set<string>(readsOf(a));
       const queue: string[][] = [readsOf(a)];
       const withheld: EncodedContract[] = [];
+      /** What the providers read: what another promise says of it is said beside theirs, with no equality between them. */
+      const promised = new Set<string>();
       while (queue.length > 0) {
         const symbols = queue.shift()!;
         const viaClass = new Set<string>();
         for (const g of reachableGamma(gammaAll, symbols)) for (const s of readsOf(g.row)) viaClass.add(s);
         for (const p of enc) {
-          if (sameContractAt(p, u) || (p.part !== null && p.part.id === u.part?.id) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
+          if (sameContractAt(p, u) || samePart(p, u) || chain.includes(p) || withheld.includes(p) || p.nf === null) continue;
           // An interface instance reads actual feature symbols (`Cmp::a::p::rate`),
           // so it can be matched directly with a contract that reads the same
           // actual symbol: the equalities γ carries do not name interface ends.
@@ -4265,27 +4610,42 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
           // join two different usages.
           const direct =
             u.interface !== undefined || p.interface !== undefined || chain.some((c) => c.interface !== undefined);
-          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s) || (direct && seeds.has(s))));
+          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s) || promised.has(s) || (direct && seeds.has(s))));
           if (!touches) continue;
           if (p.hasRefusedAssumption) {
             withheld.push(p);
             continue;
           }
           chain.push(p);
-          for (const r of [...p.assumptions, ...p.guarantees]) for (const s of readsOf(r)) seeds.add(s);
-          for (const r of p.assumptions) queue.push(readsOf(r));
+          const read = [...p.assumptions, ...p.guarantees].flatMap(readsOf);
+          for (const s of read) {
+            seeds.add(s);
+            promised.add(s);
+          }
+          queue.push(read);
         }
       }
       const gammaRows = reachableGamma(gammaAll, [...seeds]);
       const reached = reachedOfScript([{ ...u, assumptions: [a], guarantees: [] }, ...chain], gammaRows);
       const refusedGamma = refusedGammaIn(prepared.gamma, reached);
-      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal)], reached);
+      const isOwn = (p: EncodedContract): boolean => sameContractAt(p, u) || samePart(p, u);
+      // A contract no promise of which was read is in neither list, and may exclude the point as well.
+      const unread = enc.filter((p) => !isOwn(p) && p.nf === null && p.guarantees.some((g) => g.encoded === undefined));
+      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal), ...(chain.length === 0 ? [] : unread)], reached);
+      // What a provider promises beside: nothing asked reads it, and a part that cannot keep it keeps none of its contracts.
+      const atParts = new Set(chain.flatMap((p) => p.at?.place ?? []));
+      const beside = enc.filter((p) => !isOwn(p) && p.nf !== null && !p.hasRefusedAssumption && p.at !== undefined && atParts.has(p.at.place) && !chain.includes(p));
       const providers = chain.map((p) => ({
         contract: contractRef(p.contract),
         part: p.part,
         ...(p.interface !== undefined ? { interface: p.interface } : {}),
       }));
 
+      const together = [...new Set([...seeds, ...gammaRows.flatMap((g) => readsOf(g.row))])].flatMap((symbol) => apart.shared.get(symbol) ?? []);
+      if (together.length > 0) {
+        rows.push({ ...base, outcome: 'undecided', providers, reason: 'stated-of-a-type', detail: misreadSentence(together), checks: 0 });
+        continue;
+      }
       if (chain.length === 0) {
         // Not an environment assumption when the wiring reaches this contract's part, or a provider's, and the contract
         // is stated of the type ({@link typeReadComponents}).
@@ -4343,6 +4703,25 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       };
       const own = { ...u, assumptions: [a], guarantees: [] as EncodedRow[] };
       const before = checks;
+      const CANNOT_HOLD = 'the providers\' contracts and the equalities between them cannot hold together';
+      /** The row where a provider cannot keep all it promises, the contracts nothing here reads included; `undefined` where it can. */
+      const unkept = async (): Promise<ComposeRow | undefined> => {
+        if (beside.length === 0) return undefined;
+        const joins = reachableGamma(gammaAll, [...seeds, ...beside.flatMap((p) => [...p.assumptions, ...p.guarantees].flatMap(readsOf))]);
+        checks += 1;
+        const script = scriptOf(
+          [
+            ...[...chain, ...beside].map((p) => ({ kind: 'premise' as const, name: premiseName(p, enc), term: p.nf! })),
+            ...joins.flatMap((g) => termsOf(g.row).map((t) => ({ kind: 'axiom' as const, name: g.edge.qualifiedName, term: t }))),
+          ],
+          [...chain, ...beside].flatMap((p) => p.vars).concat(joins.flatMap((g) => g.row.vars)),
+          { nonlinear: nonlinear || beside.some((p) => p.nonlinear), syntacticNonlinear: syntacticNonlinear || beside.some((p) => p.syntacticNonlinear) },
+        );
+        const out = await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols });
+        if (out.status === 'sat') return undefined;
+        if (out.status !== 'unsat') return undecidedRow(base, providers, out, checks - before);
+        return { ...base, outcome: 'undecided', providers, reason: 'vacuous', detail: `${CANNOT_HOLD}, what they promise beside what is read here included, so nothing is claimed`, checks: checks - before };
+      };
 
       const first = await run([...premises, ...gammaAssertions, goal]);
       if (first.status === 'unsat') {
@@ -4354,7 +4733,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
             outcome: 'undecided',
             providers,
             reason: 'vacuous',
-            detail: 'the providers\' contracts and the equalities between them cannot hold together, so the entailment holds for nothing and none is claimed',
+            detail: `${CANNOT_HOLD}, so the entailment holds for nothing and none is claimed`,
             checks: checks - before,
           });
         } else if (alive.status === 'sat' && optionalParts(model, chain, gammaRows.map((g) => g.edge), u.part?.id).length > 0) {
@@ -4368,7 +4747,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
             checks: checks - before,
           });
         } else if (alive.status === 'sat') {
-          rows.push({
+          rows.push((await unkept()) ?? {
             ...base,
             outcome: 'discharged',
             providers,
@@ -4446,7 +4825,7 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
         });
         continue;
       }
-      rows.push({
+      rows.push((await unkept()) ?? {
         ...base,
         outcome: 'refuted',
         providers,
@@ -4458,17 +4837,18 @@ export async function checkCompose(model: Model, opts: ComposeOptions): Promise<
       });
     }
   }
-  const binds = gammaAll.filter((g) => g.edge.kind === 'bind').length;
-  return {
+  const stated = prepared.gamma.encoded;
+  const result: ComposeResult = {
     rows,
-    bindEqualities: binds,
-    itemFlows: gammaAll.filter((g) => g.edge.kind === 'flow').length,
+    bindEqualities: stated.filter((g) => g.edge.kind === 'bind').length,
+    itemFlows: stated.filter((g) => g.edge.kind === 'flow').length,
     notEncoded: prepared.gamma.notEncoded,
-    contracts: partEnc.length,
+    contracts: asked.size,
     ...(interfaceContracts > 0 ? { interfaceContracts, interfaceInstances, uninstantiated } : {}),
     checks,
     timeoutMs: opts.timeoutMs,
   };
+  return { result, loose };
 }
 
 function refusedDetail(refused: readonly RefusedClause[], withheld: readonly EncodedContract[], why: string): string {
@@ -4476,7 +4856,11 @@ function refusedDetail(refused: readonly RefusedClause[], withheld: readonly Enc
     `${why}: ` +
     [
       ...refused.map((r) => `equality \`${r.expression}\` refused (${r.reason}: ${r.detail})`),
-      ...withheld.map((c) => `contract \`${c.contract.qualifiedName}\` withheld, an \`assume\` clause of it was refused`),
+      ...withheld.map((c) =>
+        c.hasRefusedAssumption
+          ? `contract \`${c.contract.qualifiedName}\` withheld, an \`assume\` clause of it was refused`
+          : `a promise of contract \`${c.contract.qualifiedName}\` left out: ${c.refused.map((r) => `\`${r.expression}\` (${r.reason})`).join(', ')}`,
+      ),
     ].join('; ')
   );
 }

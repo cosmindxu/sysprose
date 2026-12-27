@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../store';
-import { hasWait, isSimulatable, simulationAtRest } from '@semantics/index';
+import { hasWait, machinesToRun, simulationAtRest } from '@semantics/index';
 import { said } from '@semantics/written-text';
 import { SimPlot } from './SimPlot';
 
@@ -41,15 +41,7 @@ export function SimulationTab(): JSX.Element {
 
   // Simulatable state machines, outermost only (matches the report selection).
   const machines = useMemo(
-    () =>
-      model
-        .all()
-        .filter(
-          (e) =>
-            e.attrs.isLibrary !== true &&
-            isSimulatable(model, e.id) &&
-            !model.ancestors(e.id).some((a) => isSimulatable(model, a.id)),
-        ),
+    () => machinesToRun(model),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [model, rev],
   );

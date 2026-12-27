@@ -4,9 +4,8 @@ package RefinementSiblingShortfall {
          * their fixes are different and the codes must not be swapped.
          *
          *  - `NodeAssumes` wants 10 and its sibling `NodePromises` guarantees
-         *    1, over the very same quantity. Nothing is missing from the wiring
-         *    — the two contracts already talk about one symbol — so no `bind`
-         *    can repair it: it is `verification/refinement-failed`, "its
+         *    1, over the very same quantity, which the `bind` says. Nothing is
+         *    missing from the wiring, so no further one can repair it: it is `verification/refinement-failed`, "its
          *    siblings do not guarantee what it assumes". Deciding this from γ
          *    alone would file a pure DESIGN shortfall under a wiring hint, with
          *    a witness printed beside it showing the quantity constrained.
@@ -23,11 +22,8 @@ package RefinementSiblingShortfall {
          * `--allow-inconclusive` does not lower — and the command's headline
          * finding would vanish.
          *
-         * `a` and `b` are both typed `Node` on purpose: a constraint body
-         * reaches a quantity through the TYPE of each part, so the two
-         * contracts are about one symbol without any connector saying so. That
-         * is the only way this file states a shared quantity, and it is the
-         * behaviour `docs/CONFORMANCE.md` §8.3c already pins. */
+         * `a` and `b` are both typed `Node`, and are two parts: a level each,
+         * one quantity only because the file binds them. */
 
     part def Node { attribute level : Real = 5.0; }
     part def Isolated { attribute spare : Real = 5.0; attribute delivered : Real = 5.0; }
@@ -36,6 +32,7 @@ package RefinementSiblingShortfall {
         part a : Node;
         part b : Node;
         part lone : Isolated;
+        bind a.level = b.level;
     }
 
     requirement def RigTop {

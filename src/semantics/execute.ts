@@ -37,20 +37,24 @@ import {
 import { parseExpr, evaluate } from './expr';
 import { checkConstraints, type Scope, type ConstraintCheck } from './evaluate-model';
 import { bindingEquivalenceClasses, convertInto, propagateValues } from './connectors';
-import { effectiveFeatures, effectiveNameOf } from './inheritance';
-import { isRunScope, withNames, type RunScope } from './run-scope';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { anyOf, isRunScope, withNames, type RunScope } from './run-scope';
 // The step relation and the primitives it is built from. They were lifted out
 // of this file so a checker can ask what is enabled without firing it (plan
 // §3.8); the interpreter imports them back and takes the FIRST enabled
 // transition, which is the tie-break it always had.
 import { rootConfig, regionsAllFinal } from './mc/parallel';
+import { type Orders, entryOrders, inputOrders, regionsAfter, stepOrders, storeKey } from './mc/region-orders';
 import {
   SUCCESSION_KINDS,
-  advanceClock,
+  dueAt,
+  nextDue,
+  waitsOver,
   afterDuration,
   dwellTicks,
   dwellWhyNot,
   timeTriggerLabel,
+  triggerLabelOf,
   assignedPath,
   regionDwellRefusal,
   applyAssignment,
@@ -77,6 +81,7 @@ import {
   initialStateOf,
   entryStartUnreadOf,
   inlineAssign,
+  nameKept,
   isCompletion,
   isHistoryComposite,
   isHistoryPseudostate,
@@ -84,11 +89,12 @@ import {
   parallelRegions,
   entryControlEdges,
   isRegionNode,
-  isTruthy,
   leafOf,
   literalValueOf,
   machineRegion,
   outsideStatesSentence,
+  cascadeOf,
+  hashConfig,
   regionScope,
   runStatePhase,
   seedStore,
@@ -97,12 +103,27 @@ import {
   stepOutsideStates,
   strAttr,
   triggerEquals,
+  inheritedActions,
+  mayAct,
+  otherStatement,
+  otherStatementSaid,
+  statementPerformed,
+  foreignStatement,
+  touchOf,
+  touchesMeet,
+  stepLabel,
+  unorderedPair,
+  orderAmong,
+  type Touch,
   type EnabledTransition,
   type MachineConfig,
+  type ParConfig,
   type StepEffects,
   type StepInput,
 } from './mc/config';
 import { machineHolding } from './mc/explore';
+import { aloneSentence, outsideOf } from './mc/outside';
+import { Performed } from './performed';
 
 /* ───────────────────────────── action flow ───────────────────────────── */
 
@@ -235,8 +256,10 @@ export function runActionFlow(
   const maxDepth = Math.max(0, opts.maxDepth ?? 32);
 
   // Seed the value store from literal feature values, then caller overrides.
-  seedStore(model, action, valueStore, opts.store);
-  seedStoreById(model, action, valueById);
+  for (const x of [action, ...providersOf(model, action)]) {
+    seedStore(model, x, valueStore, opts.store, undefined, runsApart(model));
+    seedStoreById(model, x, valueById);
+  }
 
   const ctx: WalkContext = {
     model,
@@ -250,10 +273,18 @@ export function runActionFlow(
     visited: new Set<ElementId>(),
     unread: [],
     fed: new Set<ElementId>(),
+    lost: new Set<string>(),
     given: new Set(opts.store instanceof Map ? opts.store.keys() : Object.keys(opts.store ?? {})),
   };
 
-  const res = walkActionFlow(ctx, actionId, 0);
+  // `action ac : F;` holds no step: what it does is what `F` does, with the values `ac` gives F's parameters.
+  const from = runsItsBody(action) ? undefined : subBehaviorOf(model, action);
+  if (from !== undefined && from !== actionId) {
+    ctx.visited.add(from);
+    enterBehavior(ctx, combinedScope(model, action), action, model.require(from));
+  }
+  const res = walkActionFlow(ctx, from ?? actionId, 0);
+  for (const n of [...valueStore.keys()]) if (anyOf(n) === n || n === anyOf()) valueStore.delete(n);
   return {
     steps: res.steps,
     edgesFired: res.edgesFired,
@@ -282,8 +313,12 @@ interface WalkContext {
   unread: string[];
   /** The pins an item flow has brought a value to. */
   fed: Set<ElementId>;
+  /** The names whose value is not told for what was done, and not for what they mean: a later step may give them one. */
+  lost: Set<string>;
   /** The names the caller of the run gave a value. */
   given: ReadonlySet<string>;
+  /** Set where the run cannot go on at all: what is around the step it stands at is not gone on with either. */
+  halted?: boolean;
 }
 
 /** Result of walking one (sub-)flow. */
@@ -305,42 +340,58 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const action = model.get(actionId)!;
   if (depth > ctx.maxReachedDepth) ctx.maxReachedDepth = depth;
   if (isStoredLoop(action)) ctx.unread.push(`${action.declaredName ?? 'a loop'}: ${STORED_LOOP}`);
+  const mixed = depth === 0 ? otherStatement(model, action) : undefined;
+  if (mixed !== undefined) ctx.unread.push(otherStatementSaid(model, action, mixed));
+  for (const x of runsItsBody(action) ? [] : [action, ...providersOf(model, action)]) sayRefused(ctx, x);
   // A loop or an `if` run by itself or by who performs it (`perform a;` of `action a loop { … }`): its body goes round, and is no
   // list of steps to walk once.
   if (runsItsBody(action)) {
     ctx.stepCount++;
-    const eff = executeNode(model, action, valueStore, combinedScope(model, action), passesOf(ctx));
-    ctx.iterations += eff.iterations;
-    if (eff.unread !== undefined) ctx.unread.push(eff.unread);
+    const eff = performNode(ctx, action, combinedScope(model, action));
     return { steps: [{ id: action.id, name: action.declaredName ?? '', kind: action.eClass, ...(depth > 0 ? { depth } : {}), ...(eff.note !== undefined ? { note: eff.note } : {}) }], edgesFired: [], complete: true };
   }
 
   // 1. Flow nodes (declaration order), EXCLUDING nodes nested inside a loop or
   //    inside a COMPOSITE sub-action (those execute internally on recursion).
-  const allFlow = model.descendants(actionId).filter(isFlowNode);
+  //    The steps it inherits stand before its own: all of them are its steps.
+  const body = stepsOf(model, action);
+  if (body.why !== undefined) ctx.unread.push(`${action.declaredName ?? 'a step'}: ${body.why}`);
+  const providers = new Set<ElementId>([actionId, ...providersOf(model, action).map((g) => g.id)]);
+  const allFlow = body.elements.filter(isFlowNode);
   const loopNodes = allFlow.filter(isLoopNode);
-  const compositeNodes = allFlow.filter((n) => n.id !== actionId && ownsSubFlow(model, n));
+  const compositeNodes = allFlow.filter((n) => n.id !== actionId && holdsSteps(model, n));
   const inside = new Set<ElementId>();
   for (const loop of loopNodes) for (const d of model.descendants(loop.id)) inside.add(d.id);
   // An `if c { … } else { … }` runs its own branches (executeNode), so its members are not top-level nodes either.
   for (const n of allFlow) if (n.eClass === 'IfActionUsage' && strAttr(n, 'condition') !== undefined) for (const d of model.descendants(n.id)) inside.add(d.id);
   for (const comp of compositeNodes) for (const d of model.descendants(comp.id)) inside.add(d.id);
   // A definition written in the action is no step of it: it runs where a step is of it.
-  for (const d of model.descendants(actionId)) if (d.eClass.endsWith('Definition')) for (const x of model.descendants(d.id)) inside.add(x.id);
+  for (const d of body.elements) if (d.eClass.endsWith('Definition')) for (const x of model.descendants(d.id)) inside.add(x.id);
+  // Nor is a state in it, or what a state does on entry, while active and on exit: the machine performs those, and no walk of steps.
+  // What a transition does as it is taken is that transition's.
+  for (const d of body.elements) {
+    if (d.eClass !== 'TransitionUsage' || inside.has(d.id)) continue;
+    const does = model.descendants(d.id);
+    for (const x of does) inside.add(x.id);
+    const act = does.find((x) => isActionNode(x) && x.eClass !== 'TransitionUsage' && mayAct(model, x));
+    if (act !== undefined && action.eClass !== 'Package') ctx.unread.push(`${stepLabel(act)} is what a transition does as it is taken, and was not run`);
+  }
+  const ofStates = body.elements.filter((d) => !inside.has(d.id) && (d.eClass === 'StateUsage' || d.eClass === 'ExhibitStateUsage' || d.attrs.stateSubaction !== undefined));
+  for (const d of ofStates) for (const x of [d, ...model.descendants(d.id)]) inside.add(x.id);
+  if (ofStates.length > 0 && action.eClass !== 'Package') ctx.unread.push(`${action.declaredName ?? 'a step'}: it holds states, and this is a run of the steps of an action, so neither they nor what they do were run`);
   const nodeList = allFlow.filter((n) => !inside.has(n.id));
   const nodeIds = new Set(nodeList.map((n) => n.id));
   const declIndex = new Map<ElementId, number>();
   nodeList.forEach((n, i) => declIndex.set(n.id, i));
 
   // 2. Succession edges connecting those (top-level) nodes.
-  const successions = model
-    .descendants(actionId)
+  const successions = body.elements
     .filter(isStepEdge)
     .map((e) => {
       if (e.attrs.successionFlow !== true) return e;
       // `succession flow a.o to b.i;` orders the steps its two pins belong to (§7.16.1).
       const stepOf = (pin: ElementId | undefined): ElementId | undefined => {
-        for (let at = pin; at !== undefined && at !== actionId; at = model.get(at)?.ownerId ?? undefined) if (nodeIds.has(at)) return at;
+        for (let at = pin; at !== undefined && !providers.has(at); at = model.get(at)?.ownerId ?? undefined) if (nodeIds.has(at)) return at;
         return undefined;
       };
       const [s, t] = [stepOf(e.source?.[0]), stepOf(e.target?.[0])];
@@ -356,7 +407,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       if (s !== undefined && t !== undefined && nodeIds.has(s) && nodeIds.has(t)) return true;
       // An order this action states between steps it does not hold itself (`first x.k then y.k`, two steps of one
       // definition): dropped, the run took its own order and said it was complete.
-      if (e.ownerId === actionId && e.attrs.successionFlow !== true && e.attrs.payload === undefined) {
+      if (e.ownerId !== null && providers.has(e.ownerId) && e.attrs.successionFlow !== true && e.attrs.payload === undefined) {
         const say = (side: 'source' | 'target'): string => String(e.attrs[`${side}Chain`] ?? e.attrs[`${side}Ref`] ?? model.get(e[side]?.[0] ?? '')?.declaredName ?? 'a step it does not name');
         ctx.unread.push(`the order from ${say('source')} to ${say('target')} is not between two steps of this action, so it was not followed`);
       }
@@ -383,41 +434,179 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     });
   }
 
-  // 3. Parallel-group tagging (fork → branches up to the syncing join).
-  const groupOf = computeParallelGroups(model, nodeList, outgoing, declIndex);
+  // The successions into a step, each of which it waits for: the ends of a succession are 1..1, so a performance of the step comes
+  // after one of the step each starts from, and only a merge has one of them for all (§7.17.3). Of those out of one decision, one is
+  // taken for all. The end of the action is no step: a branch comes to it while others go on.
+  const waitsFor = new Map<ElementId, Set<ElementId>>();
+  const along = (e: ElementRecord): ElementId => (model.get(e.target![0])!.eClass !== 'JoinNode' && model.get(e.source![0])!.eClass === 'DecisionNode' ? e.source![0]! : e.id);
+  for (const e of successions) {
+    const t = e.target![0]!;
+    if (['MergeNode', 'DoneNode'].includes(model.get(t)!.eClass)) continue;
+    waitsFor.set(t, (waitsFor.get(t) ?? new Set()).add(along(e)));
+  }
+  const gathers = (id: ElementId): boolean => model.get(id)!.eClass === 'JoinNode' || (waitsFor.get(id)?.size ?? 0) > 1;
+
+  // 3. Parallel-group tagging (fork → branches up to the step where they come together).
+  const groupOf = computeParallelGroups(model, nodeList, outgoing, declIndex, gathers);
 
   // 4. Item/object flows internal to this action (pin-directional data passing).
-  const flows = itemFlowsWithin(model, actionId, nodeIds);
+  const flows = itemFlowsWithin(body.elements);
   const scope = combinedScope(model, action);
+  const foreign = foreignName(model, action, nodeList, scope);
+  if (foreign !== undefined) ctx.unread.push(`${action.declaredName ?? 'a step'}: ${foreign}`);
   propagateFlows(ctx, flows, scope);
 
   // 5. Token walk.
-  const arrived = new Map<ElementId, number>();
+  /** What has come to a join, or to another step that waits for several, and waits there, by the succession it came along. */
+  const arrived = new Map<ElementId, Map<ElementId, bigint[]>>();
   const guardOf = new Map<ElementId, string>();
   const steps: ExecutionStep[] = [];
   const edgesFired: ElementId[] = [];
   let doneReached = false;
+  const firstStep = ctx.stepCount;
+  const before = ctx.unread.length;
 
   const byDecl = (a: ElementId, b: ElementId): number =>
     (declIndex.get(a) ?? 0) - (declIndex.get(b) ?? 0);
 
-  const active: ElementId[] = [];
+  /** A step that is to be performed, and those performed before it that the text puts before it. */
+  interface Token {
+    id: ElementId;
+    after: bigint;
+  }
+  const active: Token[] = [];
   const initials = nodeList.filter((n) => n.eClass === 'InitialNode');
-  if (initials.length) for (const n of initials) active.push(n.id);
-  else {
-    for (const id of nodeIds) if ((indeg.get(id) ?? 0) === 0) active.push(id);
-    // Steps that change something, with no order stated between them (SysML v2 §7.17.2: they may overlap): run in the order
-    // written, which the text does not give.
-    const loose = active.filter((id) => /^(Assignment|If|WhileLoop|ForLoop|Send|Accept)ActionUsage$/.test(model.get(id)!.eClass));
-    if (loose.length > 1) ctx.unread.push(`${loose.length} steps that change or exchange something have no order stated between them, so they were run in the order written, which is one of several`);
+  for (const n of initials) active.push({ id: n.id, after: 0n });
+  const sources = nodeList.filter((n) => n.eClass !== 'InitialNode' && (indeg.get(n.id) ?? 0) === 0);
+  // A step that nothing leads to beside a start written in the same action is not run, and the run says so. One of its own beside
+  // the start of what it inherits is performed too (§7.17.2), at a time the text does not give; but no control node or exchange.
+  const apart = initials.length === 0 ? [] : sources.filter((n) => isControlNode(n.eClass) || EXCHANGES.has(n.eClass) || initials.some((i) => i.ownerId === n.ownerId)).filter((n) => n.eClass !== 'DoneNode');
+  for (const n of sources) if (initials.length === 0 || (!apart.includes(n) && n.eClass !== 'DoneNode')) active.push({ id: n.id, after: 0n });
+  if (initials.length === 0) {
+    const loose = sources.filter((n) => EXCHANGES.has(n.eClass));
+    if (loose.length > 1) ctx.unread.push(`${loose.length} steps that exchange something have no order stated between them, so they were run in the order written, which is one of several`);
   }
 
+  // What has been performed, one bit for each time a step was, and which bits are of which step. Two steps that the text puts in
+  // no order (branches of a fork, steps with no succession between them) may be performed either way round, or overlap (SysML v2
+  // §7.17.2, §7.17.3): where one changes what the other reads or changes, what they leave is not told.
+  let performed = 0n;
+  const timesOf = new Map<ElementId, bigint>();
+  const touches = new Map<ElementId, Touch>();
+  const touch = (id: ElementId): Touch => {
+    let t = touches.get(id);
+    if (t === undefined) {
+      const el = model.get(id)!;
+      t = touchOf(model, el, scope, (outgoing.get(id) ?? []).map((e) => e.attrs.guard));
+      // What a call leaves in the features of what it performs is in its own of the same name.
+      const pins = [...valuesOf(model, el).values()].filter((p) => !t!.writeIds.has(p.id) && redefinedClosure(model, p).some((g) => t!.writeIds.has(g.id)));
+      if (pins.length > 0) t = { ...t, writeIds: new Set([...t.writeIds, ...pins.map((p) => p.id)]) };
+      touches.set(id, t);
+    }
+    return t;
+  };
+  const within = (pin: ElementId, step: ElementId): boolean => pin === step || model.ancestors(pin).some((x) => x.id === step);
+  /** Does `a` bring `b` a value it works out itself? */
+  const feeds = (a: ElementId, b: ElementId): boolean => flows.some((f) => within(f.source, a) && within(f.target, b) && touch(a).writeIds.size > 0);
+  const perStep = <T>(of: (id: ElementId) => T): ((id: ElementId) => T) => {
+    const known = new Map<ElementId, T>();
+    return (id) => {
+      if (!known.has(id)) known.set(id, of(id));
+      return known.get(id)!;
+    };
+  };
+  /** The steps that `from` leads to, along any way. */
+  const leadsTo = (from: Iterable<ElementId>): Set<ElementId> => {
+    const out = new Set<ElementId>();
+    const queue = [...from];
+    for (let c = queue.pop(); c !== undefined; c = queue.pop()) {
+      for (const e of outgoing.get(c) ?? []) {
+        const t = e.target![0];
+        if (!out.has(t)) out.add(t), queue.push(t);
+      }
+    }
+    return out;
+  };
+  /** What was performed, and what still is told of it. */
+  const record = new Performed({
+    touch: perStep((id) => {
+      const [t, fed] = [touch(id), flows.filter((f) => within(f.target, id)).map((f) => f.target)];
+      return fed.length === 0 ? t : { ...t, readIds: new Set([...t.readIds, ...fed]) };
+    }),
+    changes: perStep((id) => {
+      const { writes, writeIds } = touch(id);
+      const ids = new Set(writeIds);
+      // A pin has the value the flow into it brought.
+      for (let more = true; more; ) {
+        more = false;
+        for (const f of flows) if (ids.has(f.source) && !ids.has(f.target)) ids.add(f.target), (more = true);
+      }
+      return { writes, writeIds: ids };
+    }),
+    leadsTo: perStep((id) => leadsTo([id])),
+    chooses: perStep((id) => (outgoing.get(id) ?? []).some(hasGuard)),
+    ends: perStep((id) => isTerminate(model.get(id)!) || [otherStatement(model, model.get(id)!)].some((x) => x !== undefined && isTerminate(x))),
+    withhold: (of) => withhold(model, scope, valueStore, of, valueById, ctx.lost),
+    names: (of) => namesChanged(model, scope, valueStore, of),
+    quiet: (x) => {
+      for (const s of steps.slice(x.from, x.to)) delete s.note, delete s.produced;
+    },
+  });
+  /** The `terminate` `el` ends this action: what it leads to is not performed, and what it stands in no order with may not have been. */
+  const terminate = (el: ElementRecord, after: bigint): void => {
+    // What is still to be performed may have been before it, though not before what leads there.
+    const due: Token[] = [...active, ...[...arrived].flatMap(([id, w]) => [...w.values()].flat().map((x) => ({ id, after: x })))];
+    const beside = new Set<ElementId>();
+    const names = new Set<string>();
+    for (const x of due) {
+      const open = leadsTo([x.id]).add(x.id);
+      open.delete(el.id);
+      for (const id of open) beside.add(id);
+      for (const n of record.maybe(open, x.after)) names.add(n);
+    }
+    for (const [id, times] of timesOf) if ((times & performed & ~after) !== 0n) beside.add(id);
+    for (const n of record.doubt(performed & ~after)) names.add(n);
+    beside.delete(el.id);
+    const steps = (ids: Iterable<ElementId>): ElementRecord[] => [...ids].sort(byDecl).map((id) => model.get(id)!).filter((x) => isActionNode(x));
+    const loose = steps(beside);
+    for (const x of loose) for (const n of namesChanged(model, scope, valueStore, touch(x.id))) names.delete(n);
+    for (const said of endedBy(action.declaredName === undefined ? 'the action it is in' : `\`${action.declaredName}\``, steps(leadsTo([el.id])).filter((x) => !beside.has(x.id)), loose, [...names].sort())) ctx.unread.push(said);
+    active.length = 0;
+    arrived.clear();
+    doneReached = true;
+  };
+  const told = new Set<string>();
+  /** The steps performed that stand in no order with `id`, which comes after `after`, and touch what it touches: the sentence for each new pair is started. */
+  const meeting = (id: ElementId, after: bigint): Array<{ other: ElementId; said?: number }> => {
+    const beside = performed & ~after;
+    const out: Array<{ other: ElementId; said?: number }> = [];
+    if (beside === 0n) return out;
+    for (const [other, times] of timesOf) {
+      if ((times & beside) === 0n) continue;
+      const [a, b] = [touch(id), touch(other)];
+      // One step twice over is the same twice, where it reads nothing it changes.
+      const meet = id === other ? [...a.writes].some((n) => a.reads.has(n)) || [...a.writeIds].some((x) => a.readIds.has(x)) : touchesMeet(a, b) || feeds(id, other) || feeds(other, id);
+      if (!meet) continue;
+      const pair = [id, other].sort().join(' ');
+      if (told.has(pair)) {
+        out.push({ other });
+        continue;
+      }
+      told.add(pair);
+      const [x, y] = [model.get(other)!, model.get(id)!].map(stepLabel);
+      out.push({ other, said: ctx.unread.push(`${x} and ${y}: one changes a value the other reads or changes, and nothing in the text puts one before the other (SysML v2 §7.17.2)`) - 1 });
+    }
+    return out;
+  };
   while (active.length && ctx.stepCount < ctx.budget) {
-    active.sort(byDecl);
-    const id = active.shift()!;
+    active.sort((x, y) => byDecl(x.id, y.id));
+    const { id, after } = active.shift()!;
     const el = model.get(id)!;
+    const met = meeting(id, after);
+    const bit = 1n << BigInt(ctx.stepCount - firstStep);
     ctx.stepCount++;
 
+    const from = steps.length;
     const step: ExecutionStep = { id, name: el.declaredName ?? '', kind: el.eClass };
     if (depth > 0) step.depth = depth;
     const grp = groupOf.get(id);
@@ -425,13 +614,24 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     const g = guardOf.get(id);
     if (g !== undefined) step.guard = g;
 
+    // One that is two kinds of step at once is not performed, and nothing after it is.
+    const other = otherStatement(model, el);
+    if (other !== undefined) {
+      steps.push(step);
+      record.add({ id, bit, after, from, to: steps.length, gives: false }, met.map((m) => ({ id: m.other, times: timesOf.get(m.other)! & performed & ~after })));
+      performed |= bit;
+      timesOf.set(id, (timesOf.get(id) ?? 0n) | bit);
+      const names = record.maybe([id, ...leadsTo([id])], after, true);
+      ctx.unread.push(`${otherStatementSaid(model, el, other)}, so neither it nor what comes after it was performed${names.length === 0 ? '' : `, and what ${named(names)} is not told`}`);
+      for (const { said } of met) if (said !== undefined) ctx.unread[said] += ', so what they change is not told';
+      continue;
+    }
+
     // Node effect against the value store (assignment / accept / send / loop).
-    // What a loop with a name leaves in its features is read by their path (`a.k`), as any step's.
-    const leaveLoop = isLoopNode(el) && el.declaredName !== undefined && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
-    const eff = executeNode(model, el, valueStore, scope, passesOf(ctx));
+    // What a loop or an `if` with a name leaves in its features is read by their path (`a.k`), as any step's.
+    const leaveLoop = runsItsBody(el) && (el.declaredName !== undefined || !isLoopNode(el)) && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
+    const eff = performNode(ctx, el, scope);
     leaveLoop?.();
-    ctx.iterations += eff.iterations;
-    if (eff.unread !== undefined) ctx.unread.push(eff.unread);
     if (eff.note !== undefined) step.note = eff.note;
     steps.push(step);
 
@@ -456,7 +656,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
         const clash = model.children(actionId).find((c) => c.eClass === 'AttributeUsage' && c.declaredName !== undefined && own.has(c.declaredName));
         if (clash) ctx.unread.push(`${el.declaredName ?? 'a step'}: it and this action each have an attribute named ${clash.declaredName}, and a run shows one value per name, this action's`);
       }
-      seedStoreById(model, subEl, valueById);
+      for (const x of [subEl, ...providersOf(model, subEl)]) seedStoreById(model, x, valueById);
       const leave = enterBehavior(ctx, scope, el, subEl);
       const sub = walkActionFlow(ctx, subId, depth + 1);
       ctx.visited.delete(subId);
@@ -480,10 +680,25 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     // Deliver this node's freshly-produced pin values downstream.
     propagateFlows(ctx, flows, scope);
 
+    const beside = met.map(({ other }) => ({ id: other, times: timesOf.get(other)! & performed & ~after }));
+    const names = record.add({ id, bit, after, from, to: steps.length, gives: el.eClass === 'AssignmentActionUsage' && assignedPath(el) === undefined }, beside);
+    const untold = names.length === 0 ? '' : `, so what ${named(names)} after them is not told`;
+    for (const { said } of met) if (said !== undefined) ctx.unread[said] += untold;
+
+    performed |= bit;
+    timesOf.set(id, (timesOf.get(id) ?? 0n) | bit);
+    const through = after | bit;
+
+    if (ctx.halted === true) break;
+    if (isTerminate(el)) {
+      terminate(el, after);
+      break;
+    }
+
+    // The end of the action comes after all its steps (Actions::Action::done is its end shot): what else is under way goes on.
     if (el.eClass === 'DoneNode') {
       doneReached = true;
-      active.length = 0; // terminate this (sub-)flow at a DoneNode
-      break;
+      continue;
     }
 
     // Determine which outgoing edges fire.
@@ -498,7 +713,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
     } else if (open.length > 0) {
       ctx.unread.push(`${here}: the guard \`${String(open[0]!.attrs.guard)}\` did not evaluate to true or false, so nothing after it was run`);
       firing = [];
-    } else if (el.eClass === 'DecisionNode' || el.eClass === 'IfActionUsage') {
+    } else if (el.eClass === 'DecisionNode' || (el.eClass === 'IfActionUsage' && outs.some(hasGuard))) {
       const holds = outs.filter((e) => hasGuard(e) && guardHoldsStore(e, valueStore, scope));
       const chosen = holds[0] ?? outs.find((e) => !hasGuard(e)); // else / default branch
       firing = chosen ? [chosen] : [];
@@ -513,31 +728,55 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
       const t = e.target![0];
       const guardStr = typeof e.attrs.guard === 'string' ? e.attrs.guard : undefined;
       if (guardStr !== undefined && !guardOf.has(t)) guardOf.set(t, guardStr);
-      const target = model.get(t)!;
-      if (target.eClass === 'JoinNode') {
-        arrived.set(t, (arrived.get(t) ?? 0) + 1);
-        if ((arrived.get(t) ?? 0) >= (indeg.get(t) ?? 0)) active.push(t);
+      if (gathers(t)) {
+        // It waits for every succession into it, each time it is performed.
+        let waiting = arrived.get(t);
+        if (waiting === undefined) arrived.set(t, (waiting = new Map()));
+        waiting.set(along(e), [...(waiting.get(along(e)) ?? []), through]);
+        if ([...waiting.values()].filter((x) => x.length > 0).length >= waitsFor.get(t)!.size) {
+          let before = 0n;
+          for (const x of waiting.values()) before |= x.shift()!;
+          active.push({ id: t, after: before });
+        }
       } else {
-        active.push(t);
+        active.push({ id: t, after: through });
       }
     }
   }
 
-  // Steps that nothing leads to, beside a start: they are performed too (§7.17.2, a composite step is part of its action),
-  // at a time the text does not give. They were left out, and the run said it was complete.
-  if (initials.length > 0) {
-    const ran = new Set(steps.map((s) => s.id));
-    const apart = nodeList.filter((n) => (indeg.get(n.id) ?? 0) === 0 && n.eClass !== 'InitialNode' && n.eClass !== 'DoneNode' && !ran.has(n.id));
-    if (apart.length > 0) ctx.unread.push(`${apart.map((n) => n.declaredName ?? `the unnamed ${n.eClass}`).slice(0, 3).join(', ')}${apart.length > 3 ? ` and ${apart.length - 3} more` : ''}: nothing in the text leads to ${apart.length === 1 ? 'it' : 'them'} from the start, so ${apart.length === 1 ? 'it was' : 'they were'} not run`);
-  }
+  // Steps that only lead to each other: none of them is a first one.
+  const known = leadsTo(sources.concat(initials).map((n) => n.id));
+  const round = nodeList.filter((n) => isActionNode(n) && !known.has(n.id) && !sources.includes(n));
+  if (round.length > 0) ctx.unread.push(`${listed(round)}: nothing in the text leads to ${round.length === 1 ? 'it' : 'them'} from a first step, so ${round.length === 1 ? 'it was' : 'they were'} not run`);
+  // They are steps of the action all the same, performed at a time the text does not give (§7.17.2).
+  const changed = apart.length === 0 ? [] : record.maybe([...leadsTo(apart.map((n) => n.id)), ...apart.map((n) => n.id)], 0n);
+  const apartSaid = changed.length === 0 ? '' : `, and what ${named(changed)} is not told: the text puts ${apart.length === 1 ? 'it' : 'them'} in no order with the others (SysML v2 §7.17.2)`;
+  if (apart.length > 0) ctx.unread.push(`${apart.map((n) => n.declaredName ?? `the unnamed ${n.eClass}`).slice(0, 3).join(', ')}${apart.length > 3 ? ` and ${apart.length - 3} more` : ''}: nothing in the text leads to ${apart.length === 1 ? 'it' : 'them'} from the start, so ${apart.length === 1 ? 'it was' : 'they were'} not run${apartSaid}`);
 
-  const complete = doneReached || active.length === 0;
+  if (ctx.halted === true) return { steps, edgesFired, complete: false };
+  const complete = active.length === 0;
+  // The steps ran out before the end of the action: what is left is not performed, and the action is not done.
+  if (complete) {
+    for (const [id, waiting] of arrived) {
+      const came = [...waiting.values()].filter((x) => x.length > 0).length;
+      const all = 'waits for every one of them';
+      const who = model.get(id)!.eClass === 'JoinNode' ? `a join ${all}` : `a step ${all}: only a merge takes one of several`;
+      if (came > 0) ctx.unread.push(`${stepLabel(model.get(id)!)}: ${came} of the ${waitsFor.get(id)!.size} successions into it ${came === 1 ? 'was' : 'were'} taken, and ${who} (SysML v2 §7.17.3), so neither it nor what comes after it was performed`);
+    }
+    const last = steps.filter((x) => x.event === undefined && (x.depth ?? 0) === depth).at(-1);
+    if (!doneReached && ctx.unread.length === before && nodeList.some((n) => n.eClass === 'DoneNode' && (indeg.get(n.id) ?? 0) > 0)) {
+      ctx.unread.push(`${action.declaredName ?? 'the action'}: no way on was taken${last === undefined ? '' : ` after ${stepLabel(model.get(last.id)!)}`}, so it stopped there and did not come to its \`done\``);
+    }
+  }
   const spent = `the run was still going at the step budget (${ctx.budget}), so where it ends was not reached`;
   if (!complete && !ctx.unread.includes(spent)) ctx.unread.push(spent);
   return { steps, edgesFired, complete };
 }
 
 /* ─────────────────────── action-flow node effects ────────────────────── */
+
+/** The kinds of step that send or wait for an item. */
+const EXCHANGES = new Set(['SendActionUsage', 'AcceptActionUsage']);
 
 /** A node metaclass is a bounded loop (While/For). */
 function isLoopNode(el: ElementRecord): boolean {
@@ -559,12 +798,111 @@ function hasGuard(edge: ElementRecord): boolean {
 interface Passes {
   left: number;
   readonly of: number;
+  /** What a body in the step leaves open though the step was gone on with. */
+  readonly said: Set<string>;
+  /** See {@link WalkContext.lost}. */
+  readonly lost: Set<string>;
+  /** See {@link WalkContext.halted}. */
+  halted?: boolean;
 }
 
 /** What is left of the step budget of the walk, for the loops of the step it stands at. */
 function passesOf(ctx: WalkContext): Passes {
   const of = Math.max(0, Math.min(ctx.budget - ctx.stepCount, 100000));
-  return { left: of, of };
+  return { left: of, of, said: new Set(), lost: ctx.lost };
+}
+
+/** A statement of `el` that was refused when the text was read is no step of it here, so a run of it is not the one written. */
+function sayRefused(ctx: WalkContext, el: ElementRecord): void {
+  const code = strAttr(el, 'stateFormRefused');
+  if (code === undefined) return;
+  const said = `${el.declaredName === undefined ? stepLabel(el) : `\`${el.declaredName}\``} holds a statement that was refused when the text was read (${code}), so it was not run`;
+  if (!ctx.unread.includes(said)) ctx.unread.push(said);
+}
+
+/** {@link executeNode} for a step of the walk, which keeps what it says of itself. */
+function performNode(ctx: WalkContext, el: ElementRecord, scope: Scope): NodeEffect {
+  if (runsItsBody(el)) for (const x of [el, ...ctx.model.descendants(el.id)]) sayRefused(ctx, x);
+  const passes = passesOf(ctx);
+  const eff = executeNode(ctx.model, el, ctx.valueStore, scope, passes);
+  ctx.iterations += eff.iterations;
+  ctx.unread.push(...passes.said);
+  if (eff.unread !== undefined) {
+    if (!runsItsBody(el) && (statementPerformed(ctx.model, el) ?? el).eClass === 'AssignmentActionUsage') for (const id of touchOf(ctx.model, el, scope).writeIds) ctx.valueById.set(id, undefined);
+    // A branch or a loop that was not run, or not to its end: what it would have changed has not the value it had before.
+    const names = runsItsBody(el) && passes.halted !== true && isRunScope(scope) ? withhold(ctx.model, scope, ctx.valueStore, touchOf(ctx.model, el, scope), ctx.valueById, ctx.lost) : [];
+    const said = names.length === 0 ? eff.unread : `${eff.unread}, and what ${named(names)} from there on is not told`;
+    // A step performed again and again says it once.
+    if (!ctx.unread.includes(said)) ctx.unread.push(said);
+  }
+  if (passes.halted === true) ctx.halted = true;
+  return eff;
+}
+
+/**
+ * Is `el` a `terminate`? With nothing after it, it ends the action it is written in and none around that one, and what comes after
+ * that action goes on (SysML v2 §7.17.10: "if the terminate action usage is in a nested action, it is that nested action that is
+ * terminated"). A branch of an `if` and the body of a loop are actions (§7.17.11, §7.17.12), and one pass of a loop is one of them.
+ */
+const isTerminate = (el: ElementRecord): boolean => el.attrs.actionKind === 'terminate';
+
+/** What a `terminate` names to be ended, as written; one with nothing after it may have a name of its own (`action stop terminate;`). */
+const terminates = (el: ElementRecord): string | undefined => (el.attrs.statementNamed === true ? undefined : el.declaredName);
+
+const listed = (steps: readonly ElementRecord[]): string =>
+  `${steps.slice(0, 3).map(stepLabel).join(steps.length > 2 ? ', ' : ' and ')}${steps.length > 3 ? ` and ${steps.length - 3} more` : ''}`;
+
+/** Names as the subject of a sentence, with its verb. */
+const named = (names: readonly string[]): string => {
+  const of = names.map((n) => `\`${n}\``);
+  return `${of.length === 1 ? of[0] : `${of.slice(0, -1).join(', ')} and ${of.at(-1)}`} ${of.length === 1 ? 'is' : 'are'}`;
+};
+
+/** What a run says of a `terminate` that ends `what`: `cut` are the steps only it leads to, `loose` those in no order with it. */
+function endedBy(what: string, cut: readonly ElementRecord[], loose: readonly ElementRecord[], from: readonly string[] = []): string[] {
+  return [
+    ...(cut.length === 0 ? [] : [`\`terminate\` ends ${what} (SysML v2 §7.17.10), so ${listed(cut)} after it ${cut.length === 1 ? 'is' : 'are'} not performed`]),
+    ...(loose.length === 0 ? [] : [`\`terminate\` ends ${what} (SysML v2 §7.17.10), and nothing in the text puts ${listed(loose)} before it, so whether ${loose.length === 1 ? 'that was' : 'those were'} performed, and the values ${loose.length === 1 ? 'it changes' : 'they change'}, are not told${from.length === 0 ? '' : `, and so neither is what may rest on that: ${from.map((n) => `\`${n}\``).join(', ')}`}`]),
+  ];
+}
+
+/** The names that what `touch` changes is read under in the store of a run, `*` where it cannot tell which it changes. */
+function namesChanged(model: Model, scope: Scope, store: ReadonlyMap<string, unknown>, touch: Pick<Touch, 'writes' | 'writeIds'>): string[] {
+  if (touch.writes.has('*')) return [...store.keys(), anyOf()];
+  const run = isRunScope(scope) ? scope : undefined;
+  const meant = (n: string): ElementRecord | undefined => run?.feature(n) ?? run?.around(n);
+  const out = new Set<string>();
+  for (const n of touch.writes) {
+    for (const k of store.keys()) if (k.startsWith(`${n}.`) || (n.startsWith('*') && anyOf(k) === n)) out.add(k);
+    const f = meant(n);
+    if (f === undefined || !isActionNode(f)) out.add(n);
+  }
+  // By its feature: under its name, where that is no other feature's here, and under the path through the step that has it.
+  for (const id of touch.writeIds) {
+    const f = model.get(id);
+    const n = f === undefined ? undefined : (f.declaredName ?? effectiveNameOf(model, f));
+    if (n === undefined) continue;
+    const here = meant(n);
+    if (here?.id === id || (here === undefined && store.has(n))) out.add(n);
+    const path = `${model.get(f!.ownerId ?? '')?.declaredName}.${n}`;
+    if (store.has(path)) out.add(path);
+  }
+  return [...out];
+}
+
+/** The value of `name` is not told from here on; a later step may give it another, which one that two features share is not given. */
+function lose(store: Map<string, unknown>, name: string, lost?: Set<string>): void {
+  if (!store.has(name) || store.get(name) !== undefined) lost?.add(name);
+  store.set(name, undefined);
+}
+
+/** Take back the values of what `touch` changes: which of several they are is not told. The names are given back. */
+function withhold(model: Model, scope: Scope, store: Map<string, unknown>, touch: Pick<Touch, 'writes' | 'writeIds'>, valueById?: Map<ElementId, unknown>, lost?: Set<string>): string[] {
+  const names = namesChanged(model, scope, store, touch);
+  for (const n of names) lose(store, nameKept(store, scope, n), lost);
+  // Under its feature, a value that is not told is there and has none: a flow from it brings that ({@link propagateFlows}).
+  for (const id of touch.writeIds) valueById?.set(id, undefined);
+  return names.filter((n) => !n.startsWith('*')).sort();
 }
 
 /** Result of a single node's effect on the value store. */
@@ -587,15 +925,23 @@ function executeNode(
   scope: Scope,
   budget: Passes,
 ): NodeEffect {
+  const performed = statementPerformed(model, el);
+  if (performed !== undefined) {
+    const foreign = foreignStatement(model, el, performed, scope);
+    if (foreign === undefined) return executeNode(model, performed, store, scope, budget);
+    withhold(model, scope, store, touchOf(model, el, scope), undefined, budget.lost);
+    return { iterations: 0, unread: `${foreign}, so it was not performed, and what it changes is not told` };
+  }
   switch (el.eClass) {
     case 'AssignmentActionUsage': {
       const path = assignedPath(el);
+      if (path !== undefined) withhold(model, scope, store, touchOf(model, el, scope), undefined, budget.lost);
       if (path !== undefined) return { iterations: 0, unread: `\`assign ${path} := …\` changes a feature of another element, and this run keeps values by the names of its own` };
-      const note = applyAssignment(el, store, scope);
+      const note = applyAssignment(el, store, scope, budget.lost);
       if (note === undefined) {
         // What it names has no value from here on: the one it had is not what the text gives it.
         const target = unquoteName(strAttr(el, 'target') ?? strAttr(el, 'referent') ?? el.declaredName);
-        if (target !== undefined && target !== '') store.set(target, undefined);
+        if (target !== undefined && target !== '') lose(store, nameKept(store, scope, target), budget.lost);
         return { iterations: 0, unread: `the value assigned to ${target ?? 'a feature'} could not be worked out, so nothing that reads it after is decided` };
       }
       return { iterations: 0, note };
@@ -623,6 +969,8 @@ function executeNode(
       // body). An `if` drawn as a decision with guarded successions out of it is routed by the walk instead.
       const cond = strAttr(el, 'condition');
       if (cond === undefined) return { iterations: 0 };
+      const from = inheritedActions(model, el).find((g) => mayAct(model, g));
+      if (from !== undefined) return { iterations: 0, unread: `${stepLabel(el)} is an \`if\` that also has the steps of \`${model.qualifiedName(from.id) || from.id}\`, and nothing says when they are performed, so it was not run` };
       const v = evalStr(cond, store, scope);
       const label = el.declaredName ?? `if ${cond}`;
       if (v !== true && v !== false) return { iterations: 0, unread: `${label}: the condition \`${cond}\` did not evaluate to true or false, so neither branch was run` };
@@ -636,6 +984,11 @@ function executeNode(
       return { iterations: r.iterations, note: `loop ×${r.iterations}`, ...(r.unread !== undefined ? { unread: r.unread } : {}) };
     }
     default:
+      if (isTerminate(el) && terminates(el) !== undefined) {
+        budget.halted = true;
+        return { iterations: 0, unread: `\`terminate ${terminates(el)}\` ends what it names (SysML v2 §7.17.10), which this run does not follow, so nothing after it was run` };
+      }
+      if (el.attrs.performByName === true) return { iterations: 0, unread: `${stepLabel(el)} performs an action that is not found` };
       return { iterations: 0, ...(isStoredLoop(el) ? { unread: `${el.declaredName ?? 'a loop'}: ${STORED_LOOP}` } : {}) };
   }
 }
@@ -684,7 +1037,10 @@ function iterate(
   const untold = loopUnread(model, loop);
   if (untold !== undefined) return { iterations: 0, unread: `${label}: ${untold}, so it was not run` };
 
-  const capped = (n: number) => ({ iterations: n, unread: `${label}: the loop was still running at the step budget (${budget.of}), so where it ends was not reached` });
+  const capped = (n: number): { iterations: number; unread: string } => {
+    budget.halted = true; // the run is over: its values are those it stopped with, and no step after it goes by them
+    return { iterations: n, unread: `${label}: the loop was still running at the step budget (${budget.of}), so where it ends was not reached` };
+  };
   /** One pass per item: `count` of them, the `k`-th being `item(k)`. */
   const forEach = (name: string, count: number, item: (k: number) => unknown): { iterations: number; unread?: string } => {
     for (let k = 0; k < count; k++) {
@@ -752,7 +1108,8 @@ function iterate(
 }
 
 /**
- * Run the statements of an `if` branch or a loop body once, in the order written. Each does what it does as a step of an action
+ * Run the statements of an `if` branch or a loop body once, in the order written: another the text allows gives the same, or the
+ * body is not run ({@link unorderedPair}). Each does what it does as a step of an action
  * ({@link executeNode}), an `if` or a loop inside included. What a body holds and this does not perform is given back as a
  * sentence, and stops it there: a value worked out past it would be the value of another body.
  */
@@ -768,25 +1125,54 @@ function runBody(
   if (inline !== undefined) inlineAssign(inline, store, scope);
   const here = owner.declaredName ?? (owner.eClass === 'IfActionUsage' ? 'an `if`' : 'a loop');
   const at = new Map(body.map((c, i) => [c.id, i]));
-  if (body.some((c) => isStepEdge(c) && (at.get(c.source?.[0] ?? '') ?? -1) > (at.get(c.target?.[0] ?? '') ?? body.length))) {
+  const order = orderAmong(model, body);
+  if (order.some((c) => (at.get(c.source?.[0] ?? '') ?? -1) > (at.get(c.target?.[0] ?? '') ?? body.length))) {
     return `the steps in ${here} are ordered against the order they are written in, which this run does not follow inside a branch or a loop`;
   }
-  if (body.some((c) => c.eClass === 'TransitionUsage' || c.eClass === 'DecisionNode' || c.eClass === 'ForkNode')) {
+  if ([...body, ...order].some((c) => c.eClass === 'TransitionUsage' || c.eClass === 'DecisionNode' || c.eClass === 'ForkNode')) {
     return `${here} holds a decision or a fork, and a branch or a loop is run here as a plain list of steps`;
   }
+  const met = unorderedPair(model, body.filter((c) => isActionNode(c) && c.eClass !== 'TransitionUsage' && mayAct(model, c)), order, scope);
+  if (met !== undefined) return `${met.map(stepLabel).join(' and ')} in ${here}: one changes a value the other reads or changes, and nothing in the text puts one before the other (SysML v2 §7.17.2), so ${here} was not run`;
   for (const stmt of body) {
-    if (isLoopNode(stmt) && stmt.declaredName !== undefined && valuesOf(model, stmt).size > 0) return `${stmt.declaredName} in ${here} is a loop with features of its own, which this run does not keep inside a branch or a loop`;
+    if (runsItsBody(stmt) && stmt.declaredName !== undefined && valuesOf(model, stmt).size > 0) return `${stmt.declaredName} in ${here} is ${isLoopNode(stmt) ? 'a loop' : 'an `if`'} with features of its own, which this run does not keep inside a branch or a loop`;
     if (isStoredLoop(stmt)) return `${stmt.declaredName ?? 'a loop'}: ${STORED_LOOP}`;
+    const other = otherStatement(model, stmt);
+    if (other !== undefined) return `${otherStatementSaid(model, stmt, other)}, so ${here} was not run past it`;
     if (stmt.eClass === 'ActionUsage' || stmt.eClass === 'PerformActionUsage') {
       if (subBehaviorOf(model, stmt) !== undefined) return `${stmt.declaredName ?? 'an unnamed action'} in ${here} has steps of its own, which this run does not follow inside a branch or a loop`;
-      continue;
     }
     if (!isFlowNode(stmt)) continue;
     const done = executeNode(model, stmt, store, scope, budget);
     if (done.unread !== undefined) return done.unread;
+    if (isTerminate(stmt)) {
+      const [before, after] = [reaching(order, stmt.id, 'source'), reaching(order, stmt.id, 'target')];
+      const others = body.filter((c) => c.id !== stmt.id && isActionNode(c));
+      const loose = others.filter((c) => !before.has(c.id) && !after.has(c.id));
+      for (const said of endedBy(here, others.filter((c) => after.has(c.id)), loose)) budget.said.add(said);
+      // Another `terminate` among them may have come first: what does not come before that one may not have been performed.
+      const first = loose.filter(isTerminate).map((c) => reaching(order, c.id, 'source'));
+      const open = others.filter((c) => loose.includes(c) || (!after.has(c.id) && first.some((b) => !b.has(c.id))));
+      for (const c of open) withhold(model, scope, store, touchOf(model, c, scope), undefined, budget.lost);
+      return undefined;
+    }
   }
   return undefined;
 }
+
+/** The steps that `edges` lead to from `from` (`target`), or that lead to it (`source`). */
+function reaching(edges: readonly ElementRecord[], from: ElementId, side: 'source' | 'target'): Set<ElementId> {
+  const back = side === 'source' ? 'target' : 'source';
+  const out = new Set<ElementId>();
+  const queue = [from];
+  for (let c = queue.pop(); c !== undefined; c = queue.pop()) {
+    for (const e of edges) if (e[back]?.includes(c) === true) for (const t of e[side] ?? []) if (!out.has(t)) out.add(t), queue.push(t);
+  }
+  return out;
+}
+
+/** Does a run go into a step and out of it again ({@link enterBehavior}), and so keep its features apart from those around it? */
+const runsApart = (model: Model) => (step: ElementId): boolean => subBehaviorOf(model, model.require(step)) !== undefined;
 
 /** The features `behavior` has of its own or inherits that hold a value, by name. */
 function valuesOf(model: Model, behavior: ElementRecord): Map<string, ElementRecord> {
@@ -809,67 +1195,113 @@ function valuesOf(model: Model, behavior: ElementRecord): Map<string, ElementRec
 function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, sub: ElementRecord): () => void {
   const { model, valueStore: store, valueById } = ctx;
   const inner = combinedScope(model, sub);
+  const line = new Set([sub, ...providersOf(model, sub), ...generalizationsOf(model, sub.id)].map((g) => g.id));
+  /** Does the name start at something `sub` holds, or what it is of? */
+  const within = (name: string): boolean => {
+    const f = meantIn(name.split('.')[0]!);
+    return f !== undefined && model.ancestors(f.id).some((a) => line.has(a.id));
+  };
   const own = valuesOf(model, sub);
   const pins = step.id === sub.id ? own : valuesOf(model, step);
-  const same = (a: ElementRecord, b: ElementRecord): boolean => inner.isA(a, b.id) || inner.isA(b, a.id);
+  const same = (a: ElementRecord, b: ElementRecord): boolean => inner.isA(a, b.id) || inner.isA(b, a.id) || restatesParameter(model, a, b);
+  const meantIn = (name: string): ElementRecord | undefined => inner.feature(name) ?? (name.includes('.') ? undefined : inner.around(name));
   /** Does the name mean one thing around the step and another in it? */
   const parted = (name: string): boolean => {
-    const b = inner.feature(name);
+    const b = meantIn(name);
     if (b === undefined) return false;
     const a = around.feature(name);
     if (around.locals?.has(name) === true) return true;
-    return a === undefined ? own.has(name) && !ctx.given.has(name) : !same(a, b);
+    if (a !== undefined) return !same(a, b);
+    if (ctx.given.has(name)) return false;
+    if (own.has(name)) return true;
+    // What a step of `sub` holds is of `sub` (`a.o`). What stands around `sub` is what the name means around the step, or another.
+    if (within(name)) return false;
+    const out = around.around(name);
+    return out === undefined || !same(out, b);
+  };
+  // Under a name that is none around the step, the run still shows what another step held.
+  const known = new Map([...store].filter(([n]) => !own.has(n) || around.around(n) !== undefined || around.locals?.has(n) === true));
+  /** The value a binding gives the parameter `f`, `pin` in the step: that of `a.o` for `bind a.o = b.i;`. Where the run has changed none of it, what the text gives it stands. */
+  const boundTo = (pin: ElementRecord, f: ElementRecord): { value: unknown } | undefined => {
+    if (f.attrs.direction !== 'in' || pin.attrs.value !== undefined) return undefined;
+    // Another parameter it is held to has its value from there too.
+    const others = bindingEquivalenceClasses(model).filter((c) => c.includes(pin.id)).flat().map((id) => model.require(id)).filter((g) => g.id !== pin.id && g.attrs.direction !== 'in');
+    const named = others.map((g) => {
+      const [at, n] = [model.get(g.ownerId ?? ''), g].map((x) => (x === undefined ? undefined : (x.declaredName ?? effectiveNameOf(model, x))));
+      return [[n], [at, n]].find((p) => !p.includes(undefined) && (around.denoted(p.join('.')) ?? around.around(p.join('.')))?.id === g.id);
+    });
+    if (named.length === 0 || named.includes(undefined)) return undefined;
+    const given = named.map((p) => evalStr(p!.map((x) => `'${x}'`).join('.'), known, withNames(around, new Map([[' given', f]])), ' given'));
+    const one = given.every((v) => v === given[0]) ? given[0] : undefined;
+    return one === undefined && !named.some((p) => known.has(p!.join('.'))) ? undefined : { value: one };
   };
   const values = new Map<string, unknown>();
+  const taken = new Set<string>();
   for (const [name, f] of own) {
     const pin = pins.get(name);
+    const bound = pin === undefined ? undefined : boundTo(pin, f);
     if (pin !== undefined && ctx.fed.has(pin.id)) values.set(name, convertInto(model, pin.id, f.id, valueById.get(pin.id)));
-    else if (pin !== undefined && step.id !== sub.id && pin.ownerId === step.id && (pin.attrs.value !== undefined || bindingEquivalenceClasses(model).some((c) => c.includes(pin.id)))) {
+    else if (bound !== undefined) taken.add(name), values.set(name, bound.value);
+    else if (pin !== undefined && step.id !== sub.id && pin.ownerId === step.id && (pin.attrs.value !== undefined || (f.attrs.direction !== 'out' && bindingEquivalenceClasses(model).some((c) => c.includes(pin.id))))) {
       const into = ' given';
       const text = pin.attrs.value;
       const path = step.declaredName === undefined ? undefined : `'${step.declaredName}'.'${name}'`;
       const scope = withNames(around, new Map([[into, f]]));
-      if (path !== undefined) values.set(name, evalStr(path, store, scope, into));
-      else if (typeof text === 'number' || typeof text === 'string') values.set(name, evalStr(typeof pin.attrs.unit === 'string' ? `(${text}) [${pin.attrs.unit}]` : String(text), store, scope, into));
+      if (path !== undefined) values.set(name, evalStr(path, known, scope, into));
+      else if (typeof text === 'number' || typeof text === 'string') values.set(name, evalStr(typeof pin.attrs.unit === 'string' ? `(${text}) [${pin.attrs.unit}]` : String(text), known, scope, into));
       else values.set(name, typeof text === 'boolean' ? text : undefined);
     }
   }
   const kept = new Map<string, unknown>();
+  const lost = new Set(ctx.lost);
   for (const [name, v] of [...store]) {
+    // `a.o` of a step of an action performed before: this one has an `a` of its own, not performed yet.
+    if (name.includes('.') && !ctx.given.has(name) && around.around(name) === undefined && inner.feature(name) !== undefined && within(name)) store.delete(name), ctx.lost.delete(name);
     if (!parted(name)) continue;
-    if (around.feature(name) !== undefined || around.locals?.has(name) === true) kept.set(name, v);
+    ctx.lost.delete(name);
+    if (!own.has(name) || around.around(name) !== undefined || around.locals?.has(name) === true) kept.set(name, v);
     store.delete(name);
   }
   for (const [name, v] of values) store.set(name, v);
-  const inside = new Map<string, unknown>();
-  seedStore(model, sub, inside);
-  for (const [name, v] of inside) {
+  const apart = runsApart(model);
+  /** Has a branch or a loop of `sub` a feature of that name, which the run would not tell from the one around? */
+  const blurred = (name: string): boolean => [sub, ...providersOf(model, sub)].some((o) => model.descendants(o.id).some((d) => d.declaredName === name && isUsage(d.eClass) && d.eClass !== 'AssignmentActionUsage' && d.ownerId !== null && !apart(d.ownerId)));
+  const stated = new Map<string, unknown>();
+  for (const x of [sub, ...providersOf(model, sub)]) seedStore(model, x, stated, undefined, undefined, apart);
+  for (const [name, v] of stated) {
     if (store.has(name)) continue;
     const other = around.feature(name);
     if (own.has(name) || other === undefined || model.ancestors(other.id).some((a) => a.id === sub.id)) store.set(name, v);
-    else if (usesName(model, sub.id, name)) store.set(name, undefined);
+    else if (blurred(name) && usesName(model, sub.id, name)) store.set(name, undefined);
   }
+  const at = new Map(store);
   return () => {
     const left = new Map<string, unknown>();
+    const others = new Set<string>();
     for (const [name, f] of own) {
       const v = store.has(name) ? store.get(name) : inner(name);
       const pin = pins.get(name) ?? f;
       for (const x of new Set([f, pin])) {
-        if (v === undefined) valueById.delete(x.id);
-        else valueById.set(x.id, convertInto(model, f.id, x.id, v));
+        valueById.set(x.id, v === undefined ? undefined : convertInto(model, f.id, x.id, v));
       }
       const path = `${step.declaredName}.${name}`;
-      if (step.declaredName !== undefined && around.feature(path) !== undefined && valueById.get(pin.id) !== around(path)) left.set(path, valueById.get(pin.id));
+      if (step.declaredName !== undefined && around.feature(path) !== undefined && (taken.has(name) || store.has(path) || valueById.get(pin.id) !== around(path))) left.set(path, valueById.get(pin.id));
     }
     for (const name of [...store.keys()]) {
-      const a = around.feature(name);
-      if (kept.has(name) || (a === undefined && around.locals?.has(name) !== true) || !parted(name)) continue;
-      const b = inner.feature(name)!;
-      if (own.get(name)?.id !== b.id && store.get(name) !== inner(name)) ctx.unread.push(`${step.declaredName ?? 'a step'}: it changes ${name}, which is another feature in the action that performs it, and a run keeps one value per name`);
-      store.delete(name);
+      // What `sub` holds under a name that is none around it stays to be read.
+      if (!parted(name) || (own.has(name) && around.feature(name) === undefined && around.locals?.has(name) !== true)) continue;
+      const b = meantIn(name)!;
+      if (own.get(name)?.id !== b.id && store.get(name) !== (at.has(name) ? at.get(name) : inner(name) ?? inner.outer(name))) others.add(name);
+      if (!kept.has(name)) store.delete(name);
     }
-    for (const [name, v] of kept) store.set(name, v);
+    for (const name of others) ctx.unread.push(`${step.declaredName ?? 'a step'}: it changes ${name}, which is another feature in the action that performs it, and a run keeps one value per name`);
+    for (const [name, v] of kept) {
+      store.set(name, v);
+      if (lost.has(name)) ctx.lost.add(name);
+      else ctx.lost.delete(name);
+    }
     for (const [name, v] of left) store.set(name, v);
+    if (others.size > 0) withhold(model, around, store, touchOf(model, step, around), valueById, ctx.lost);
   };
 }
 
@@ -916,18 +1348,113 @@ function ownsSubFlow(model: Model, node: ElementRecord): boolean {
 /** Statements that change a value or exchange an item: a body that holds one is run where its step stands, not beside it. */
 const CHANGES = new Set(['AssignmentActionUsage', 'IfActionUsage', 'SendActionUsage', 'AcceptActionUsage']);
 
+/** Does `node` hold steps itself: an order, a statement, a loop or a control node, or a step that does something by what it is of? */
+function holdsSteps(model: Model, node: ElementRecord): boolean {
+  if (ownsSubFlow(model, node)) return true;
+  if (runsItsBody(node) || node.eClass === 'IfActionUsage' || (!isActionNode(node) && node.eClass !== 'ActionDefinition')) return false;
+  // One refused when the text was read is a step too, and a run comes here to say so.
+  if ([node, ...model.descendants(node.id)].some((x) => x.attrs.stateFormRefused !== undefined && (isActionNode(x) || x.eClass === 'ActionDefinition'))) return true;
+  return model.children(node.id).some((c) => isActionNode(c) && c.eClass !== 'TransitionUsage' && mayAct(model, c));
+}
+
+/**
+ * The actions that `node` has steps from: what it performs, is typed by, specialises, subsets or redefines, where that has any
+ * (SysML v2 §7.6.3, §7.17.2: a usage inherits the features of what it is of, and the steps of an action are features of it).
+ */
+function stepSources(model: Model, node: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): ElementRecord[] {
+  if (seen.has(node.id)) return [];
+  const on = new Set([...seen, node.id]);
+  const named = callTargetOf(model, node);
+  const all = new Map([...(named === undefined ? [] : [named]), ...inheritedActions(model, node)].map((g) => [g.id, g]));
+  return [...all.values()].filter(
+    (g) => (isActionNode(g) || g.eClass === 'ActionDefinition') && g.attrs.isLibrary !== true && !on.has(g.id) && (holdsSteps(model, g) || runsItsBody(g) || stepSources(model, g, on).length > 0),
+  );
+}
+
+/** Every action a part of `node`'s steps is written in, itself left out, nearest first. */
+function providersOf(model: Model, node: ElementRecord, into = new Map<ElementId, ElementRecord>()): ElementRecord[] {
+  for (const g of stepSources(model, node)) {
+    if (into.has(g.id)) continue;
+    into.set(g.id, g);
+    providersOf(model, g, into);
+  }
+  return [...into.values()].filter((g) => g.id !== node.id);
+}
+
+/**
+ * What the action `action` is made of: what it has from {@link stepSources}, then what it holds itself. A step of its own that
+ * redefines an inherited one stands in its place. `why` says what of it cannot be put together.
+ */
+function stepsOf(model: Model, action: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): { elements: ElementRecord[]; why?: string } {
+  const own = model.descendants(action.id);
+  const sources = seen.has(action.id) ? [] : stepSources(model, action);
+  if (sources.length === 0) return { elements: own };
+  const out = new Map<ElementId, ElementRecord>();
+  let why: string | undefined;
+  for (const g of sources) {
+    if (runsItsBody(g)) {
+      why ??= `it has the steps of \`${model.qualifiedName(g.id) || g.id}\`, which is a loop or an \`if\`, beside others, and nothing says when they are performed`;
+      continue;
+    }
+    const from = stepsOf(model, g, new Set([...seen, action.id]));
+    why ??= from.why;
+    for (const e of from.elements) if (!out.has(e.id)) out.set(e.id, e);
+  }
+  const stands = new Map<ElementId, ElementId>();
+  for (const c of model.children(action.id)) {
+    if (!isFlowNode(c)) continue;
+    for (const r of model.relationshipsFrom(c.id)) {
+      if (r.eClass !== 'Redefinition') continue;
+      for (const t of r.target ?? []) if (out.has(t)) stands.set(t, c.id);
+    }
+  }
+  for (const t of stands.keys()) for (const d of [model.get(t)!, ...model.descendants(t)]) out.delete(d.id);
+  const at = (id: ElementId): ElementId => stands.get(id) ?? id;
+  const all = [...out.values(), ...own.filter((e) => !out.has(e.id))];
+  return {
+    elements: stands.size === 0 ? all : all.map((e) => ([...(e.source ?? []), ...(e.target ?? [])].some((x) => stands.has(x)) ? { ...e, source: e.source?.map(at), target: e.target?.map(at) } : e)),
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
+/** Is `here` a parameter stated again in an action that has `there` from what it is of, and so its redefinition without saying so (§7.17.2)? */
+function restatesParameter(model: Model, here: ElementRecord, there: ElementRecord): boolean {
+  if (here.attrs.direction === undefined || here.attrs.direction !== there.attrs.direction || here.declaredName !== there.declaredName || here.ownerId === null) return false;
+  const owner = model.get(here.ownerId);
+  return owner !== undefined && isUsage(owner.eClass) && providersOf(model, owner).some((g) => g.id === there.ownerId);
+}
+
+/**
+ * Where an inherited step among `nodes` names a feature that is another one in `action` than where the step is written, a sentence
+ * that says so: a run keeps values by name, and would read the one for the other.
+ */
+function foreignName(model: Model, action: ElementRecord, nodes: readonly ElementRecord[], scope: RunScope): string | undefined {
+  for (const n of nodes) {
+    if (n.ownerId === action.id || n.ownerId === null || isControlNode(n.eClass) || (n.eClass === 'ActionUsage' && subBehaviorOf(model, n) === n.id)) continue;
+    const t = touchOf(model, n, scope);
+    for (const name of new Set([...t.reads, ...t.writes])) {
+      const here = name === '*' ? undefined : (scope.feature(name) ?? scope.around(name));
+      const there = here === undefined ? undefined : combinedScope(model, model.require(n.ownerId)).around(name);
+      if (here !== undefined && there !== undefined && !scope.isA(here, there.id) && !restatesParameter(model, here, there)) {
+        return `its step ${stepLabel(n)} is written in \`${model.qualifiedName(n.ownerId) || n.ownerId}\`, where \`${name}\` is \`${model.qualifiedName(there.id)}\` and not \`${model.qualifiedName(here.id)}\`, and a run keeps one value per name`;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * The behavior a node executes as a sub-behavior, or `undefined` when it is a
  * plain leaf action. A COMPOSITE action returns its own id (its nested sub-flow
- * runs); a CALL action (PerformActionUsage, or an ActionUsage typed by / subset
- * of an ActionDefinition that owns a flow) returns the referenced behavior id.
+ * runs, with the steps it inherits: {@link stepsOf}); a CALL action, which has
+ * all its steps from one other (`perform a;`, `action f : F;`), returns the id
+ * of that one.
  */
 function subBehaviorOf(model: Model, node: ElementRecord): ElementId | undefined {
-  if (!isActionNode(node) || isLoopNode(node)) return undefined;
-  if (ownsSubFlow(model, node)) return node.id;
-  const target = callTargetOf(model, node);
-  if (target && (ownsSubFlow(model, target) || runsItsBody(target))) return target.id;
-  return undefined;
+  if (!isActionNode(node) || runsItsBody(node)) return undefined;
+  const from = stepSources(model, node);
+  if (holdsSteps(model, node) || from.length > 1) return node.id;
+  return from[0]?.id;
 }
 
 /** Resolve the action a CALL node references (typing / subsetting / attr id). */
@@ -966,7 +1493,8 @@ function pinDirection(el: ElementRecord): string | undefined {
 
 /** The out/return result parameters of an action (its produced pins). */
 function resultParamsOf(model: Model, actionId: ElementId): ElementRecord[] {
-  return model.children(actionId).filter((c) => {
+  const action = model.require(actionId);
+  return [action, ...providersOf(model, action)].flatMap((x) => model.children(x.id)).filter((c) => {
     if (!isUsage(c.eClass)) return false;
     const d = pinDirection(c);
     return d === 'out' || d === 'inout' || d === 'return' || c.attrs.isResult === true;
@@ -1003,17 +1531,13 @@ interface FlowEdge {
 }
 
 /**
- * The item/object flows internal to `actionId` (descendant ItemFlow / Flow /
+ * The item/object flows among the elements of an action (ItemFlow / Flow /
  * FlowUsage / SuccessionFlow, or a payload-carrying Succession) with resolved
- * source & target pin ids. `nodeIds` bounds the flows to this flow level.
+ * source & target pin ids.
  */
-function itemFlowsWithin(
-  model: Model,
-  actionId: ElementId,
-  _nodeIds: Set<ElementId>,
-): FlowEdge[] {
+function itemFlowsWithin(elements: readonly ElementRecord[]): FlowEdge[] {
   const out: FlowEdge[] = [];
-  for (const e of model.descendants(actionId)) {
+  for (const e of elements) {
     const isFlow = ITEM_FLOW_EDGE_KINDS.has(e.eClass);
     const payloadSuccession = e.eClass === 'Succession' && e.attrs.payload !== undefined;
     if (!isFlow && !payloadSuccession) continue;
@@ -1046,15 +1570,18 @@ function propagateFlows(ctx: WalkContext, flows: FlowEdge[], scope: RunScope): v
     changed = false;
     for (const flow of flows) {
       const from = byName(flow.source);
-      const sv = valueById.has(flow.source) ? valueById.get(flow.source) : from === undefined ? undefined : store.get(from);
-      if (sv === undefined) continue;
-      if (!valueById.has(flow.source)) valueById.set(flow.source, sv);
-      const tv = convertInto(model, flow.source, flow.target, sv);
+      // A feature of the action the flow is in has the value its steps gave the name.
+      const own = from !== undefined && store.has(from) && scope.feature(from)?.id === flow.source;
+      if (!own && !valueById.has(flow.source) && (from === undefined || !store.has(from))) continue;
+      const sv = own || !valueById.has(flow.source) ? store.get(from!) : valueById.get(flow.source);
+      if (valueById.get(flow.source) !== sv || !valueById.has(flow.source)) valueById.set(flow.source, sv);
+      const tv = sv === undefined ? undefined : convertInto(model, flow.source, flow.target, sv);
       ctx.fed.add(flow.target);
-      if (valueById.get(flow.target) !== tv) {
+      if (valueById.get(flow.target) !== tv || !valueById.has(flow.target)) {
         valueById.set(flow.target, tv);
         const to = byName(flow.target);
-        if (to !== undefined) store.set(to, tv);
+        if (to !== undefined && tv === undefined) lose(store, to, ctx.lost);
+        else if (to !== undefined) store.set(to, tv);
         changed = true;
       }
     }
@@ -1098,13 +1625,14 @@ function _topoOrder(
 
 /**
  * Tag each node that lies on a parallel branch spawned by a ForkNode with that
- * fork's id, walking forward from the fork and stopping at any JoinNode.
+ * fork's id, walking forward from the fork and stopping at any step that waits for several (`gathers`), a JoinNode or another.
  */
 function computeParallelGroups(
   model: Model,
   nodeList: ElementRecord[],
   outgoing: Map<ElementId, ElementRecord[]>,
   declIndex: Map<ElementId, number>,
+  gathers: (id: ElementId) => boolean,
 ): Map<ElementId, string> {
   const groupOf = new Map<ElementId, string>();
   const forks = nodeList
@@ -1119,7 +1647,7 @@ function computeParallelGroups(
       seen.add(id);
       const el = model.get(id);
       if (!el) continue;
-      if (el.eClass === 'JoinNode') continue; // sync point closes the region
+      if (gathers(id)) continue; // sync point closes the region
       if (!groupOf.has(id)) groupOf.set(id, fork.id);
       for (const e of outgoing.get(id) ?? []) stack.push(e.target![0]);
     }
@@ -1200,7 +1728,8 @@ export interface RunStateOptions {
    *
    * THE ONE CHOICE THE PROFILE LEAVES OPEN, AND NOTHING ELSE. Run-to-completion,
    * the chase budget, the priority rule and the event order are the
-   * interpreter's own whatever this says, so a run that cannot take a named
+   * interpreter's own whatever this says (but for a change that comes at once,
+   * {@link isChange}, which is taken where the driver has its label), so a run that cannot take a named
    * transition fires what the interpreter fires there and parts from the list —
    * which is what lets `check-behaviour` replay a witness that took the second
    * branch of a choice through this function rather than through a copy of its
@@ -1294,7 +1823,10 @@ export interface StateRunResult {
   regionCount?: number;
   /**
    * The guards the run came to and could not decide, each with its transition, in words. It took none of them, and one might
-   * have been taken: from the first on, the run is one the text does not give. Absent where every guard was decided.
+   * have been taken: from the first on, the run is one the text does not give. The regions of a parallel state that come to
+   * something else in another order too, with the value they meet over: the run is that of the order they are written in, and the
+   * text gives none (SysML v2 §7.18.1). And each value the machine reads that something beside it changes: the run is of the
+   * machine alone. Absent where every guard was decided and every order of the regions gives the same.
    */
   undecided?: string[];
 }
@@ -1354,8 +1886,15 @@ function runStateMachineChecked(
     return { visited: [], fired: [], performed: [], valueStore, activeStates: [], finalState: null };
   }
 
-  // The explorer refuses such a machine (an `edge-not-walked` census row); the run must not open at a guess either.
   const view = machineRegion(model, container.id);
+  const notRun = (why: string): StateRunResult =>
+    ({ visited: [], fired: [], performed: [], valueStore, activeStates: [], finalState: null, complete: false, unopened: `${model.qualifiedName(container.id) || container.id} is not run: ${why}` });
+  // Where the machine is not read together with what it inherits from, `view` holds only what is written in it: run so, it opened
+  // in a state of its own and took none of the steps it inherits (SysML v2 §7.6.3, §7.18.2).
+  if (view.refused !== undefined) {
+    return notRun(`${view.refused.sentence}; this run does not read such a machine together with what it inherits, so no state is shown.`);
+  }
+  // The explorer refuses such a machine (an `edge-not-walked` census row); the run must not open at a guess either.
   if (entryStartUnreadOf(model, view, view.directStates(container.id))) {
     const unopened =
       `${model.qualifiedName(container.id) || container.id} does not start: its entry action names where it opens ` +
@@ -1417,6 +1956,7 @@ function runStateMachineChecked(
   const maxCompletion = Math.max(0, opts.maxCompletion ?? MAX_COMPLETION);
   const performed: PerformedAction[] = [];
   const tie: TieBreak = { follow: opts.follow, at: 0, undecided: new Map() };
+  for (const m of outsideOf(model, container.id)?.all ?? []) tie.undecided.set(`beside ${m.value}`, aloneSentence(m));
 
   // A parallel machine ROOT (`state def M parallel { state nav {…} state comms {…} }`, SysML v2 §7.18.2) is performed
   // exactly as a parallel state nested in an ordinary machine is: `runHierRegion` opens the machine as the parallel
@@ -1479,8 +2019,7 @@ function stopClause(model: Model, machineId: ElementId, regions?: { stopped: num
  * SysML v2 §7.18.2, or the API's `attrs.parallel`)? {@link parallelRoot} adds that it has regions to perform.
  */
 export function runsParallel(model: Model, machineId: ElementId): boolean {
-  const el = model.get(machineId);
-  return el !== undefined && (isTruthy(el.attrs.parallel) || isTruthy(el.attrs.isParallel));
+  return isParallelState(model, machineId);
 }
 
 /**
@@ -1507,8 +2046,8 @@ export function parallelRoot(model: Model, container: ElementRecord): boolean {
  * TWO RUNS ARE WORDED APART, because the plain sentence would be false of them:
  * - On a parallel machine ({@link parallelRoot}) the regions are performed together, so
  *   the step stops every region; the sentence says so.
- * - A composite state run on its own — `executionReport` runs every element
- *   that owns a transition, a state written inside a machine among them — that
+ * - A composite state run on its own — only a direct call of `runStateMachine`
+ *   does that; `executionReport` and `simulate` run the outermost machine — that
  *   steps into ITSELF is not stepping into a machine's root: in the machine
  *   that holds it, a step to an ancestor exits it and enters it again
  *   (`docs/06` §8.10). Run alone, the composite has nothing above it to exit
@@ -1516,11 +2055,8 @@ export function parallelRoot(model: Model, container: ElementRecord): boolean {
  *   than calling the composite "the machine itself". ONLY WHERE A MACHINE
  *   HOLDS IT: the holder is the machine whose region holds the composite, by
  *   `stateMachinesIn`'s rule (`machineHolding`, `./mc/explore`), never just
- *   the state above it. A composite whose enclosing states own no transition
- *   — a `state S { state C { … } }`, or a lone `state def` holding it — is a
- *   machine itself, and naming `S` as a machine that would exit and re-enter
- *   it was false: the step is the plain one, into the machine itself, in the
- *   words `reach` prints for the same step.
+ *   the state above it. In `state S { state C { … } }` that is `S`, whether or
+ *   not `S` owns a transition itself: `S` enters `C`.
  */
 export function refusedStepSentence(
   model: Model,
@@ -1584,9 +2120,55 @@ const undecidedOf = (tie: TieBreak): { undecided?: string[] } => (tie.undecided.
 /** Did the machine end, in a run that nothing cut short or left in doubt: what every report calls complete. */
 export const runComplete = (r: StateRunResult): boolean => r.complete === true && r.completionBudgetHit !== true && r.undecided === undefined;
 
+/**
+ * Does the transition wait for a change (`accept when c`)? The signal is sent when `c` turns true, "or sent immediately if the
+ * expression is true when first evaluated" (SysML v2 §7.17.8), which is on entry to its source; nothing changes `c` while the
+ * machine rests there (the machines where something can are refused, `changeTriggerUnread`). So where `c` holds a run takes it once
+ * no completion is due, before any event it is driven with, which arrives later. An event may have been waiting already, and then
+ * comes first: the walk keeps both orders, and a run that follows one ({@link RunStateOptions.follow}) takes the change where that
+ * has it.
+ */
+const isChange = (tr: ElementRecord): boolean => tr.attrs.changeTrigger === true;
+
 /** Keep that the guard of `tr` was asked and gave neither true nor false. */
 function noteUndecided(model: Model, tie: TieBreak, tr: ElementRecord): void {
   tie.undecided.set(tr.id, `\`${model.qualifiedName(tr.id) || tr.id}\` was not taken, for its guard \`${String(tr.attrs.guard)}\` is neither true nor false with the values of the run`);
+}
+
+/** Keep that the wait of `tr` was over while its guard was false, and that the guard is true later. */
+function noteLate(model: Model, tie: TieBreak, tr: ElementRecord): void {
+  tie.undecided.set(tr.id, `\`${model.qualifiedName(tr.id) || tr.id}\` was not taken: its wait was over while its guard \`${String(tr.attrs.guard)}\` was false, the guard is true since, and the text does not say whether it is taken then (SysML v2 §7.17.8, §7.18.3)`);
+}
+
+/** The most times at which a wait is over that one advance of the clock goes through. */
+const MAX_INSTANTS = 10_000;
+
+/** How far a run follows the orders of the regions: whether two of them part, of the transitions it takes itself. */
+const TELL = { first: true, tell: true };
+
+const ORDERS = new WeakMap<object, Map<string, Orders>>();
+/**
+ * The orders of what the regions of `cfg` do on `what`, asked once: a session runs its machine from the start for every sample
+ * (`SimulationSession`, `./simulate`), and meets the same configurations each time.
+ */
+function ordersOf(model: Model, cfg: MachineConfig, what: string, ask: (extent: typeof TELL) => Orders): Orders {
+  const scope = regionScope(model, cfg.regionId);
+  let known = ORDERS.get(scope);
+  if (known === undefined) ORDERS.set(scope, (known = new Map()));
+  const since = (p: ParConfig): unknown => p.regs.map((r) => [[...r.entryTime], r.par === undefined ? 0 : since(r.par)]);
+  const key = JSON.stringify([what, cfg.clock, [...cfg.entryTime], cfg.stack, [...cfg.history], storeKey(new Map(cfg.store)), cfg.par === undefined ? 0 : [hashConfig(cfg, false), since(cfg.par)]]);
+  let orders = known.get(key);
+  if (orders === undefined) known.set(key, (orders = ask(TELL)));
+  return orders;
+}
+
+/** Notes on `tie` that the regions of `top`, a parallel state, may come to something else in another order, where they may. Once is enough. */
+function noteOrders(tie: TieBreak, top: ElementId, ask: () => Orders): void {
+  if (tie.undecided.has(top)) return;
+  const orders = ask();
+  const why = orders.outcomes.length > 1 ? orders.met : orders.unread;
+  if (why === undefined) return;
+  tie.undecided.set(top, `${why}: nothing puts one region of a parallel state before another (SysML v2 §7.18.1), the run is that of the order they are written in, and another ${orders.outcomes.length > 1 ? 'gives another' : 'may give another'}`);
 }
 
 /** The first of `offered` whose guard holds; one written before it whose guard is undecided might have been taken instead. */
@@ -1713,8 +2295,8 @@ function runRegion(
 }
 
 /**
- * Fire completion (trigger-less) transitions automatically after entering a
- * state, bounded by `budget`, applying entry/exit behaviors and effects — and
+ * Fire completion (trigger-less) transitions, and those whose change has come
+ * ({@link isChange}), automatically after entering a state, bounded by `budget`, applying entry/exit behaviors and effects — and
  * SAY whether it stopped at quiescence or ran out of budget.
  *
  * The budget state is returned for the same reason its hierarchical sibling
@@ -1739,17 +2321,19 @@ function chaseCompletion(
   let current = start;
   const due = (tr: ElementRecord): boolean =>
     tr.source![0] === current && isCompletion(tr) && guardHoldsStore(tr, store, scope);
-  const enabled = (): ElementRecord | undefined => firstHolding(model, tie, transitions.filter((tr) => tr.source![0] === current && isCompletion(tr)), store, scope);
+  const enabled = (): ElementRecord | undefined =>
+    firstHolding(model, tie, transitions.filter((tr) => tr.source![0] === current && isCompletion(tr)), store, scope) ??
+    (tie.follow === undefined ? firstHolding(model, tie, transitions.filter((tr) => tr.source![0] === current && isChange(tr)), store, scope) : undefined);
   for (let i = 0; i < budget; i++) {
     const head = enabled();
     if (!head) return { current, exhausted: false };
     // As at an event: the list only where a run asks for another branch.
     const t = tie.follow === undefined ? head : tieBreak(tie, transitions.filter(due), (tr) => tr.id);
     const to = t.target![0];
-    if (outside(t)) return { current, exhausted: false, refused: { transitionId: t.id, from: current, to, trigger: '' } };
+    if (outside(t)) return { current, exhausted: false, refused: { transitionId: t.id, from: current, to, trigger: triggerLabelOf(t) } };
     exitState(model, current, store, scope, performed);
     applyTransitionEffect(model, t, store, scope);
-    fired.push({ transitionId: t.id, from: current, to, trigger: '' });
+    fired.push({ transitionId: t.id, from: current, to, trigger: triggerLabelOf(t) });
     current = to;
     visited.push(to);
     enterState(model, to, store, scope, performed);
@@ -2037,6 +2621,10 @@ function runHierRegion(
   type RegNode = { id: ElementId; cfg: MachineConfig; par: ParNode | null };
   type ParNode = { id: ElementId; regs: RegNode[] };
   let par = null as ParNode | null;
+  const regionsOf = (n: ParNode): ParConfig => ({
+    id: n.id,
+    regs: n.regs.map((r) => ({ id: r.id, stack: r.cfg.stack, entryTime: r.cfg.entryTime, ...(r.par === null ? {} : { par: regionsOf(r.par) }) })),
+  });
   const regCfg = (rg: { cfg: MachineConfig }): MachineConfig => ({ ...rg.cfg, store: cfg.store, clock: cfg.clock });
   /** Enter the regions of parallel state `top` (held by region `scopeId`), each at its own start, nested ones at once. */
   const enterPar = (top: ElementId, w: Map<string, unknown>, scopeId: ElementId): ParNode => {
@@ -2128,20 +2716,31 @@ function runHierRegion(
    * What `input` enables below `depth` of the stack, and a note of each guard it could not decide that comes before the first of
    * them: from a state further in, or written before it.
    */
-  const offered = (cfgOf: MachineConfig, input: StepInput, depth = cfgOf.stack.length): EnabledTransition[] => {
-    const c = stepCandidates(model, cfgOf, input);
-    const enabled = c.enabled.filter((e) => e.level < depth);
-    const head = enabled[0];
+  const over = new Set<string>();
+  const waitKey = (cfgOf: MachineConfig, tr: ElementRecord): string => `${tr.id} ${dueAt(model, cfgOf, tr)}`;
+  const offered = (cfgOf: MachineConfig, input: StepInput, depth = cfgOf.stack.length, node: ParNode | null = cfgOf === cfg ? par : null): EnabledTransition[] => {
+    const c = stepCandidates(model, node === null ? cfgOf : { ...cfgOf, par: regionsOf(node) }, input);
+    // The signal of a wait is sent when it is over (§7.17.8). Where the guard was false then and is true now, the text does not say
+    // whether the signal is still there to be accepted: the transition is not taken, and the run says so.
+    const late = (e: EnabledTransition): boolean => input.kind === 'timeout' && over.has(waitKey(cfgOf, e.transition));
+    for (const e of c.enabled) if (e.level < depth && late(e)) noteLate(model, tie, e.transition);
     const order = (tr: ElementRecord): number => machineRegion(model, cfgOf.regionId).transitions.indexOf(tr);
+    // A guard that says something else once the states inside are left is asked before, as this run reads it, and the run says so.
+    const early = c.undetermined.filter((u) => u.now === true).map((u): EnabledTransition => ({ transition: u.transition, level: u.level, label: input.kind === 'trigger' ? input.trigger : input.kind === 'completion' ? '' : triggerLabelOf(u.transition) }));
+    const enabled = (early.length === 0 ? c.enabled : [...c.enabled, ...early].sort((a, b) => b.level - a.level || order(a.transition) - order(b.transition))).filter((e) => e.level < depth && !late(e));
+    const head = enabled[0];
     for (const u of c.undetermined) {
-      if (u.level < depth && (head === undefined || u.level > head.level || (u.level === head.level && order(u.transition) < order(head.transition)))) noteUndecided(model, tie, u.transition);
+      if (u.level < depth && (head === undefined || u.level > head.level || (u.level === head.level && order(u.transition) <= order(head.transition)))) {
+        if (u.why === undefined) noteUndecided(model, tie, u.transition);
+        else tie.undecided.set(u.transition.id, `the run is one reading of the text: \`${model.qualifiedName(u.transition.id) || u.transition.id}\` was ${u.now === true ? '' : 'not '}taken by what its guard \`${u.guard}\` says before the states inside are left, and ${u.why}`);
+      }
     }
     return enabled;
   };
   /** A trigger-less transition out of the parallel state a node ends in waits until every one of its regions is final. */
   const nodeShapes = (n: ParNode): RegionShape[] => n.regs.map((r) => ({ stack: r.cfg.stack, ...(r.par !== null && r.cfg.stack.length === 0 ? { sub: nodeShapes(r.par) } : {}) }));
   const nodeCompletion = (cfgOf: MachineConfig, node: ParNode | null): EnabledTransition[] =>
-    offered(cfgOf, COMPLETION, node === null || regionsAllFinal(model, nodeShapes(node)) ? cfgOf.stack.length : cfgOf.stack.length - 1);
+    offered(cfgOf, COMPLETION, node === null || regionsAllFinal(model, nodeShapes(node)) ? cfgOf.stack.length : cfgOf.stack.length - 1, node);
   /** Chase region `rg`'s trigger-less transitions to quiescence (same budget as the outer chase): its nested regions first, then the region. */
   const chaseRegion = (rg: RegNode, prefix: readonly ElementId[]): void => {
     for (let n = 0; n < maxCompletion; n++) {
@@ -2157,17 +2756,17 @@ function runHierRegion(
   };
   /** Does any region of `node`, at any depth, take `input`? */
   const anyEnabled = (node: ParNode, input: StepInput): boolean =>
-    node.regs.some((rg) => offered(regCfg(rg), input).length > 0 || (rg.par !== null && anyEnabled(rg.par, input)));
+    node.regs.some((rg) => offered(regCfg(rg), input, undefined, rg.par).length > 0 || (rg.par !== null && anyEnabled(rg.par, input)));
   /**
    * Offer `input` to the regions of `node` in flattened declaration order. Only the event transitions run here: the
    * completions (trigger-less transitions) follow once EVERY region, at every depth, has taken its event transition
-   * (`chaseAll`), the explorer's timing — the regions perform one step together, so a region's completion never
+   * (`settle`), the explorer's timing — the regions perform one step together, so a region's completion never
    * shows in the view another region has of the same event.
    */
   const offer = (node: ParNode, input: StepInput, prefix: readonly ElementId[]): void => {
     for (const rg of node.regs) {
       if (refused !== undefined) return;
-      const en = offered(regCfg(rg), input);
+      const en = offered(regCfg(rg), input, undefined, rg.par);
       if (en.length > 0) {
         // The region leaves the parallel state it ends in (or a state holding it) — unless a nested region would also take it.
         if (rg.par !== null && anyEnabled(rg.par, input)) {
@@ -2216,20 +2815,15 @@ function runHierRegion(
       };
       return false;
     }
+    if (hasRegions(choice)) {
+      const at = whole();
+      noteOrders(tie, par?.id ?? choice.transition.target![0]!, () => ordersOf(model, at, choice.transition.id, (x) => stepOrders(model, at, choice, x)));
+    }
     exitRegions();
     apply(stepConfig(model, cfg, choice));
     return true;
   };
 
-  /**
-   * Fire completion (trigger-less) transitions until none is enabled — and SAY
-   * whether it stopped because none was enabled or because the budget ran out.
-   *
-   * The budget state is the return value this closure did not use to have, and
-   * the reason it now does is honesty downstream: a chase that stopped at 64
-   * steps has left the machine mid-run, and a report that called the result
-   * quiescent would be reporting a bound as a fact (plan §3.8).
-   */
   /**
    * Completion transitions of the outer stack. A parallel state's own completion transitions are held back until
    * every one of its regions is at a final state (SysML v2 §7.18.2): it is complete then, not before.
@@ -2237,61 +2831,119 @@ function runHierRegion(
   const outerCompletion = (): EnabledTransition[] => {
     return nodeCompletion(cfg, par);
   };
-  const chaseHierCompletion = (): { fires: number; exhausted: boolean } => {
-    let fires = 0;
-    while (fires < maxCompletion) {
-      const enabled = outerCompletion();
-      if (enabled.length === 0) return { fires, exhausted: false };
-      if (!stepOrStop(take(enabled))) return { fires, exhausted: false };
-      fires++;
+  /** Does taking `choice` leave the regions of a parallel state, or enter some? */
+  const hasRegions = (choice: EnabledTransition): boolean => par !== null || isParallelState(model, cascadeOf(model, choice.transition.target![0]!, cfg.history).at(-1)!);
+  /** The machine as it stands, its regions with it. */
+  const whole = (): MachineConfig => (par === null ? cfg : { ...cfg, par: regionsOf(par) });
+  /** Say where the regions, taking the transitions that need no event until none is due, come to something else in another order. */
+  const noteChase = (): void => {
+    let at = whole();
+    for (let n = 0; at.par !== undefined && n < maxCompletion && !tie.undecided.has(at.par.id); n++) {
+      const from = at;
+      const orders = ordersOf(model, from, '', (x) => inputOrders(model, from, COMPLETION, x));
+      noteOrders(tie, at.par.id, () => orders);
+      const o = orders.outcomes[0];
+      if (o === undefined || o.fired.length === 0) return;
+      at = { ...at, store: o.store, par: regionsAfter(at.par, o) };
     }
-    // Budget spent. Exhausted only if something was still enabled: a chase that
-    // used its last step to reach quiescence did not run out of anything.
-    return { fires, exhausted: outerCompletion().length > 0 };
+  };
+  /** The transitions whose change has come, where the machine comes to rest ({@link isChange}). */
+  const changed = (): EnabledTransition[] => {
+    const labels = new Set(machineRegion(model, cfg.regionId).transitions.filter((tr) => isChange(tr) && cfg.stack.includes(tr.source![0]!)).map(triggerLabelOf));
+    for (const trigger of labels) {
+      const enabled = offered(cfg, { kind: 'trigger', trigger });
+      if (enabled.length > 0) return enabled;
+    }
+    return [];
+  };
+  /**
+   * Take the transitions that need no event until none is due: those of the regions first, then those out of the states around
+   * them, and again, for one of these may enter a parallel state whose regions have some at once. Cut off after
+   * `maxCompletion` of the outer ones, or of one region's, and then the run says so: where it stands is not where it comes to
+   * rest (plan §3.8).
+   */
+  const settle = (): void => {
+    for (let fires = 0; ; fires++) {
+      noteChase();
+      if (par !== null) for (const rg of par.regs) if (refused === undefined) chaseRegion(rg, cfg.stack);
+      if (refused !== undefined) return;
+      const completing = outerCompletion();
+      const enabled = completing.length > 0 || tie.follow !== undefined ? completing : changed();
+      if (enabled.length === 0) return;
+      if (fires >= maxCompletion) {
+        completionBudgetHit = true;
+        return;
+      }
+      if (!stepOrStop(take(enabled))) return;
+    }
   };
 
   const fire = (choice: EnabledTransition): void => {
-    if (!stepOrStop(choice)) return;
-    if (chaseHierCompletion().exhausted) completionBudgetHit = true;
+    if (stepOrStop(choice)) settle();
+  };
+
+  /** The configuration of the machine and of each region under way. */
+  const configs = (): MachineConfig[] => {
+    const regions = (node: ParNode): MachineConfig[] => node.regs.flatMap((rg) => [regCfg(rg), ...(rg.par === null ? [] : regions(rg.par))]);
+    return [cfg, ...(par === null ? [] : regions(par))];
+  };
+  /** The next time a wait out of any active state is over. */
+  const firstDue = (): number | undefined => configs().map((c) => nextDue(model, c)).reduce((x, y) => (x === undefined || (y !== undefined && y < x) ? y : x), undefined);
+  /** Keep the waits that are over and not taken: their signal has been sent. */
+  const passWaits = (): void => {
+    for (const c of configs()) for (const tr of waitsOver(model, c)) over.add(waitKey(c, tr));
+  };
+  /**
+   * Take the transitions whose wait is over at the time the clock stands at, innermost first, as many as there are. In a
+   * parallel state they are offered to the regions as an event is: one that leaves the state (or one holding it) while a
+   * region's is over too is not chosen between (the run stops, `refused`).
+   */
+  const expire = (): void => {
+    for (let k = 0; refused === undefined; k++) {
+      const enabled = offered(cfg, TIMEOUT);
+      const within = par !== null && anyEnabled(par, TIMEOUT);
+      if (enabled.length === 0 && !within) return passWaits();
+      if (k >= maxCompletion) {
+        completionBudgetHit = true;
+        return;
+      } else if (enabled.length > 0 && within) {
+        const c = enabled[0];
+        refused = { transitionId: c.transition.id, from: c.transition.source![0], to: c.transition.target![0], trigger: c.label };
+      } else if (enabled.length > 0) {
+        fire(take(enabled));
+      } else {
+        noteOrders(tie, par!.id, () => ordersOf(model, whole(), 'after', (x) => inputOrders(model, whole(), TIMEOUT, x)));
+        offer(par!, TIMEOUT, cfg.stack);
+        if (refused === undefined) settle();
+      }
+    }
   };
 
   if (cfg.stack.length === 0) return { leaf: null, complete: false, completionBudgetHit: false };
+  const first = cfg.stack.at(-1)!;
+  if (isParallelState(model, first)) noteOrders(tie, first, () => ordersOf(model, cfg, 'enter', (x) => entryOrders(model, cfg, x)));
   apply(opening);
-  const chaseAll = (): void => {
-    if (par !== null) for (const rg of par.regs) chaseRegion(rg, cfg.stack);
-    if (refused === undefined && chaseHierCompletion().exhausted) completionBudgetHit = true;
-  };
-  chaseAll();
+  settle();
 
   for (const step of steps) {
     // A run stopped at a step it does not take takes none after it.
     if (refused !== undefined) break;
     if (isTimedStep(step)) {
-      cfg = advanceClock(cfg, step.advance);
-      clockRef.clock = cfg.clock;
-      // Every `after(n)` whose dwell the advance met, innermost first, bounded
-      // by the same budget the chase uses.
-      // In a parallel state the dwells are offered to the regions exactly as an event is: one that leaves the state
-      // (or one holding it) while a region's would fire too is not chosen between (the run stops, `refused`).
-      for (let k = 0; k < maxCompletion && refused === undefined; k++) {
-        const enabled = offered(cfg, TIMEOUT);
-        if (par === null) {
-          if (enabled.length === 0) break;
-          fire(take(enabled));
-        } else if (enabled.length > 0) {
-          if (anyEnabled(par, TIMEOUT)) {
-            const c = enabled[0];
-            refused = { transitionId: c.transition.id, from: c.transition.source![0], to: c.transition.target![0], trigger: c.label };
-          } else {
-            fire(take(enabled));
-            chaseAll();
-          }
-        } else if (anyEnabled(par, TIMEOUT)) {
-          offer(par, TIMEOUT, cfg.stack);
-          if (refused === undefined) for (const rg of par.regs) chaseRegion(rg, cfg.stack);
-          if (refused === undefined && chaseHierCompletion().exhausted) completionBudgetHit = true;
-        } else break;
+      // Time passes: the clock stands at each time a wait is over before it goes on, and what a transition taken there enters
+      // begins its own waits then. Two advances are the one of both together.
+      const until = cfg.clock + Math.max(0, step.advance);
+      for (let instants = 0; ; instants++) {
+        expire();
+        const next = refused !== undefined ? undefined : firstDue();
+        if (next === undefined || next > until) break;
+        if (instants >= MAX_INSTANTS) {
+          tie.undecided.set(containerId, `the clock was to go on to ${until}, and at ${cfg.clock}, after ${MAX_INSTANTS} times at which a wait was over, the run was stopped`);
+          break;
+        }
+        cfg = { ...cfg, clock: next };
       }
+      cfg = { ...cfg, clock: until };
+      clockRef.clock = cfg.clock;
     } else {
       const input: StepInput = { kind: 'trigger', trigger: step };
       const enabled = offered(cfg, input);
@@ -2305,13 +2957,14 @@ function runHierRegion(
           refused = { transitionId: c.transition.id, from: c.transition.source![0], to: c.transition.target![0], trigger: c.label };
         } else {
           fire(take(enabled));
-          chaseAll();
         }
       } else {
+        noteOrders(tie, par.id, () => ordersOf(model, whole(), `on ${step}`, (x) => inputOrders(model, whole(), input, x)));
         offer(par, input, cfg.stack);
-        if (refused === undefined) for (const rg of par.regs) chaseRegion(rg, cfg.stack);
-        if (refused === undefined && chaseHierCompletion().exhausted) completionBudgetHit = true;
+        if (refused === undefined) settle();
       }
+      // A wait that was over while its guard was false, which the event has made true.
+      if (refused === undefined) void (offered(cfg, TIMEOUT), par !== null && anyEnabled(par, TIMEOUT));
     }
   }
 
@@ -2499,7 +3152,8 @@ export function executeBehavior(
   }
 
   const isActionEl = el.eClass === 'ActionDefinition' || isActionNode(el);
-  const stateLike = isStateEl(el) && hasStateMachine(model, el);
+  // A state is run as one whatever it holds itself: what it holds may all be inherited (`exhibit state st : D;`).
+  const stateLike = isStateEl(el);
   const actionLike = isActionEl && hasFlow(model, el);
 
   const runAsState = stateLike || (!actionLike && hasStateMachine(model, el));
@@ -2513,7 +3167,7 @@ export function executeBehavior(
     res.visited.forEach((sid, i) => {
       steps.push({
         id: sid,
-        name: model.get(sid)?.declaredName ?? '',
+        name: effectiveNameOf(model, model.require(sid)) ?? '',
         kind: 'StateUsage',
         note: i === 0 ? 'initial' : 'enter',
       });
@@ -2533,6 +3187,7 @@ export function executeBehavior(
       complete: runComplete(res),
       ...unfinished([
         ...(res.unopened !== undefined ? [res.unopened] : []),
+        ...(res.unopened === undefined && res.visited.length === 0 ? [`${model.qualifiedName(id) || id} holds no state, of its own or from what it is of, so there is none to open in and nothing was run`] : []),
         ...(res.refusals ?? []).map((f) => refusedStepSentence(model, id, f.transitionId, { stopped: res.refusals!.length, of: res.regionCount ?? 1 })),
         ...(res.completionBudgetHit === true ? [cutOffSentence(Math.max(0, opts.maxCompletion ?? MAX_COMPLETION))] : []),
         ...(res.undecided ?? []),

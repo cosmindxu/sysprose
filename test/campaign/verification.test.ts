@@ -4086,6 +4086,54 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
     ]);
   });
 
+  // AN OPTIMUM IS CONFIRMED WHATEVER ITS SORTS. z3 5.3.3 has open faults in its optimiser on scripts with no Real feature
+  // in them (issues 11517, 11558, 11581), so its word alone is not what `exactly` stands on: nothing feasible lies beyond
+  // the value, and a design takes it, each asked of the plain solver.
+  withZ3('an optimum the plain solver does not confirm is not claimed, on a script of one sort either', async () => {
+    const real = await loadZ3();
+    if (real.absent) throw new Error('the solver is required for this case');
+    const of = async (type: string, sense: 'min' | 'max', wrong: number | null, lies = 1) => {
+      const text = partText([`attribute x : ${type};`, 'assert constraint c0 { x >= 1.0 }', 'assert constraint c1 { x <= 4.0 }']);
+      const { model } = await loadModelText(text, { fileName: 'optimum.sysml' });
+      let asked = 0;
+      const backend: Z3Backend = {
+        ...real,
+        check: (script, opts) => real.check(script, opts),
+        optimize: async (script, way, opts) => {
+          const outcome = await real.optimize(script, way, opts);
+          if (wrong === null || (asked += 1) > lies || outcome.bound === null) return outcome;
+          const inside = wrong >= 1 && wrong <= 4;
+          // A point where it has one, so the point alone does not give the wrong value away.
+          const at = <W extends { symbol: string }>(ws: W[]): W[] => ws.map((w) => (inside && w.symbol.endsWith('::x') ? { ...w, term: String(wrong), value: wrong } : w));
+          return { ...outcome, bound: { ...outcome.bound, term: String(wrong), finite: String(wrong), value: wrong }, witness: at(outcome.witness), completion: at(outcome.completion) };
+        },
+      };
+      const measureId = model!.all().find((e) => e.attrs.isLibrary !== true && e.declaredName === 'x')!.id;
+      const [b] = (await checkBounds(model!, { backend, measureId, sense })).bounds;
+      return { row: [b.outcome, b.code, b.value], detail: b.detail };
+    };
+    const WITHHELD = ['inconclusive', 'verification/optimality-not-established', null];
+    for (const type of ['Real', 'Integer']) {
+      for (const [sense, right] of [['min', 1], ['max', 4]] as const) {
+        const honest = await of(type, sense, null);
+        expect(honest.row, `${type} ${sense}`).toEqual(['optimum', null, right]);
+        expect(honest.detail).toContain('confirmed by two plain checks beside z3’s νZ');
+        // Short of the best design, and past every design.
+        for (const wrong of sense === 'max' ? [3, 5] : [2, 0]) {
+          const said = `${type} ${sense} said to be ${wrong}`;
+          const always = await of(type, sense, wrong, Infinity);
+          expect(always.row[2], said).not.toBe(wrong);
+          if (type === 'Real') {
+            expect(always.row, said).toEqual(WITHHELD);
+            expect(always.detail, said).toContain('does not confirm');
+          }
+          // Wrong over the whole script alone: an Integer one is established over its branches.
+          expect((await of(type, sense, wrong)).row, said).toEqual(type === 'Real' ? WITHHELD : ['optimum', null, right]);
+        }
+      }
+    }
+  });
+
   // E1 CARRIES THE TYPE FLOOR AS A `type:` AXIOM. A feature typed `Natural` is `Int` here, and before E1 the lane
   // derived no axiom from the type: `Natural n` asserted `n > -3 and n < 4` gave `min n = -2` beside a type that
   // has no -2, so every relation over it was refused and the bound was not claimed. Now `min n = 0` and

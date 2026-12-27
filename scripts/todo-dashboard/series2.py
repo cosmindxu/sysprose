@@ -2,12 +2,12 @@
 """Corrected progress series for Sysprose's TODO.md: applies the extraction audit (wf_73df45f2) to
 entries.json / counts.json and joins the severity classes (classified.json).
 Writes timeline.json (one row per merge that changed TODO.md), entries_final.json, summary.json."""
-import json, collections, re
+import json, collections, os, re
+from severity import by_rule
 
 E = {e['id']: e for e in json.load(open('entries.json'))}
 C = json.load(open('counts.json'))
 K = {x['id']: x for x in json.load(open('classified.json'))['final']}
-import os
 EXTRA = json.load(open('labels_extra.json')) if os.path.exists('labels_extra.json') else {}
 OVER = json.load(open('label_overrides.json')) if os.path.exists('label_overrides.json') else {}
 CORR = json.load(open('corrections_extra.json')) if os.path.exists('corrections_extra.json') else {'pairs': []}
@@ -15,17 +15,8 @@ PROVISIONAL = set()
 
 
 def rule_label(e):
-    """a keyword rule for an entry no pass has classified yet (provisional)."""
-    t = (e['first_title'] + ' ' + e['first_body']).lower()
-    if re.search(r'false verdict|known_false|known-false|false witness|false pass|wrong answer|loses |overwrit|silently|hangs|livelock|crash|differs from (its|the) saved|page and (the )?file|reads t where f|reads f where t', t):
-        c = 'FALSE'
-    elif re.search(r'awaits (user )?decision|hold:|parked|waits on', t):
-        c = 'HELD'
-    elif re.search(r'abstain|sound[, ]+(but )?(only )?weaker|unknown where|inconclusive|loud', t) and 'optional' not in e['first_title'].lower():
-        c = 'WEAKER'
-    else:
-        c = 'POLISH'
-    return c
+    """the class of an entry no pass has classified yet (provisional): severity.py's rule."""
+    return by_rule(e['first_title'], e['first_body'], e['section'])
 
 
 for _i, _e in E.items():
@@ -35,7 +26,7 @@ for _i, _e in E.items():
         x = EXTRA[str(_i)]
         K[_i] = dict(id=_i, cls_first=x['cls_first'], cls_last=x['cls_last'], how=x.get('source', 'llm'))
     else:
-        K[_i] = dict(id=_i, cls_first=rule_label(_e), cls_last=rule_label(_e), how='rule')
+        K[_i] = dict(id=_i, cls_first=rule_label(_e), cls_last=by_rule(_e['titles'][-1], _e['last_body'], _e.get('last_section', _e['section'])), how='rule')
         PROVISIONAL.add(_i)
 for _i, _o in OVER.items():
     if int(_i) in K:
@@ -50,7 +41,7 @@ PAIRS = [(46, 59), (48, 60), (51, 83), (91, 110), (90, 111), (72, 122), (60, 134
          (155, 176), (133, 180), (134, 181), (126, 182), (122, 191), (158, 192), (117, 195), (188, 196),
          (149, 206), (150, 207), (216, 260)]
 # rewrites the matcher paired but that are two different problems: the old one closes, the other is new
-SPLIT = {145: 30, 177: 47}   # entry id -> idx of the commit
+SPLIT = {i: idx for i, idx in {145: 30, 177: 47}.items() if i in E}   # entry id -> idx of the commit
 
 PAIRS = PAIRS + [tuple(x) for x in CORR['pairs']]
 # a narrowing's new entry inherits the class of the entry it narrows when no pass labelled it
@@ -81,8 +72,8 @@ LAST_IDX = C[-1]['idx']
 def cls_at(i, idx):
     k = K[i]
     r = rew_first.get(i)
-    if str(i) in OVER and idx >= LAST_IDX:
-        return k['cls_last']   # independently verified (label_overrides.json): the current class, from the latest merge on
+    if idx >= LAST_IDX:
+        return k['cls_last']   # the latest merge shows the classes of now, the ones `severity.py` gives and `npm run metrics` counts
     return k['cls_last'] if (r is not None and idx >= r) else k['cls_first']
 
 
@@ -165,6 +156,7 @@ for r in rows:
     prev = r['open']
 for lo, hi, name in ((0, 12, 'before the review'), (12, 27, 'Oct 14-21'), (27, 51, 'Oct 21-29'), (12, 51, 'since the review')):
     sl = rows[lo:hi]
+    if not sl: continue
     n = sum(r['new'] for r in sl); cl = sum(r['closed'] for r in sl); nr = sum(r['narrowed'] for r in sl)
     nf = sum(r['new_by']['FALSE'] for r in sl); cf = sum(r['closed_by']['FALSE'] for r in sl)
     print(f"{name:20s} new {n:3d} closed {cl:3d} narrowed {nr:2d} | FALSE new {nf:3d} closed {cf:3d} | open {rows[lo-1]['open'] if lo else 0} -> {sl[-1]['open']}")

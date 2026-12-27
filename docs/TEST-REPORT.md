@@ -27,6 +27,9 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 > remaining gaps are enumerated in §6 (they are deliberate scope omissions and
 > depth limits, not untested interactions).
 
+The figures of each release, wrong answers and share answered among them, are in
+[`METRICS.md`](METRICS.md).
+
 ---
 
 ## 1. Executive summary
@@ -37,16 +40,16 @@ vs. mainstream MBSE tools** is in `docs/FEATURE-PARITY.md`.
 | **Unit/integration runner** | Vitest + jsdom + Testing Library |
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
-| **Date** | 2026-12-26 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **8068 passed / 0 failed / 0 skipped** across **215 files** |
-| &nbsp;&nbsp;— unit | 6227 passed across 172 files |
-| &nbsp;&nbsp;— integration | 1134 passed across 26 files |
+| **Date** | 2026-12-27 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
+| **Vitest checks** | **9198 passed / 0 failed / 0 skipped** across **249 files** |
+| &nbsp;&nbsp;— unit | 6935 passed across 190 files |
+| &nbsp;&nbsp;— integration | 1555 passed across 42 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 55 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
-| &nbsp;&nbsp;— campaign (L6–L8) | 571 passed across 5 files |
+| &nbsp;&nbsp;— campaign (L6–L8) | 572 passed across 5 files |
 | **E2E scenarios** | **243 passed / 0 failed / 0 flaky / 0 skipped** across **85 spec files** |
-| **Grand total** | **8311 automated checks passed / 0 failed** |
+| **Grand total** | **9441 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -271,7 +274,7 @@ wired relationship.
 | Interaction | Covered by | Result | Screenshot |
 |---|---|---|---|
 | Validate flags duplicate name → navigable row | `E validation`; `E panels-problems-text` | PASS | `06b-problem-selected` |
-| Validation engine — all 85 rules (pos/neg) | `U validation.rules` (199 cases); `I pipeline.validate` | PASS | — |
+| Validation engine — all 85 rules (pos/neg) | `U validation.rules` (203 cases); `I pipeline.validate` | PASS | — |
 | Check → constraint-check rows (satisfied/violated) | `E simulate-check`, `E toolbar-lifecycle`; `U semantics.constraints` | PASS | `simcheck-check` |
 | Simulate action flow → ordered trace in Problems | `E simulate`, `E simulate-check` (`ignite`→`accelerate`) | PASS | `simcheck-action` |
 | Simulate state machine → state trace in Problems | `E simulate-check` (`idle`→`running`) | PASS | `simcheck-state` |
@@ -495,7 +498,9 @@ it at all. That task is the edit's, run after every edit whether or not a check 
 is now a task for each validation rule, the text and the results (`docs/UI-ROADMAP.md`
 P4), and the guard's last step holds an edit and its recompute under 200 ms, times the
 load average per core when that is over 1 and up to 1.5, and is not asserted above that (353 ms
-before, at 14 busy loops on 16 cores).
+before, at 14 busy loops on 16 cores). A click that waits for it, on Reachability, Validate,
+Check or Solve, leaves it in those tasks and does its own work in tasks as well, held to the
+same limit (the longest task was 0.8 to 1.2 s before, 75 to 89 ms after, at a load average of about 13 on 16 cores).
 
 | Feature | Covered by | Result |
 |---|---|---|
@@ -1009,8 +1014,8 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **8311 green automated
-checks** (**8068** unit/integration/conformance/server/interop/campaign across **215 files**,
+SysML v2 standard family — all six read **Covered** — with **9441 green automated
+checks** (**9198** unit/integration/conformance/server/interop/campaign across **249 files**,
 **0 skips**, + **243 E2E** across **85 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
@@ -1029,8 +1034,8 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (8068 passed /
-0 skipped across 215 files) and Playwright (243/243 across 85 spec files), plus
+*End of report. Counts and verdicts derived from a live `vitest run` (9198 passed /
+0 skipped across 249 files) and Playwright (243/243 across 85 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
 verdict-bearing write probe — see `docs/CONFORMANCE.md` §6.1) and

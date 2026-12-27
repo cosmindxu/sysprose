@@ -27,6 +27,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Model, ModelFactory, type ElementId, type ElementRecord } from '@core/index';
 import { runStateMachine, type StateStep, type StateRunResult } from '@semantics/index';
+import { effectiveNameOf } from '../../src/semantics/inheritance';
 import {
   MAX_COMPLETION,
   advanceClock,
@@ -1328,8 +1329,9 @@ describe('a machine read through its general equals the machine written out whol
     return model!;
   };
 
-  const nameOf = (model: Model, id: ElementId | undefined | null): string | null => (id == null ? null : (model.get(id)?.declaredName ?? null));
-  /** Everything a reader is told about one machine, by declared name only. */
+  /** The name of an element, that of what it redefines where it has none of its own. */
+  const nameOf = (model: Model, id: ElementId | undefined | null): string | null => (id == null || !model.has(id) ? null : (effectiveNameOf(model, model.get(id)!) ?? null));
+  /** Everything a reader is told about one machine, by name only. */
   function digest(model: Model, machineId: ElementId): unknown {
     const m = reachReport(model).machines.find((r) => r.machine.id === machineId)!;
     const claims: Record<string, unknown> = {};
@@ -1337,9 +1339,9 @@ describe('a machine read through its general equals the machine written out whol
       for (const pattern of ['absence', 'cover'] as const) {
         const v = behaviourReport(model, {
           machineId,
-          pattern: `pattern=${pattern}, scope=globally, p=state ${s.declaredName}`,
+          pattern: `pattern=${pattern}, scope=globally, p=state ${nameOf(model, s.id)}`,
         }).properties.at(-1)!;
-        claims[`${pattern} ${s.declaredName}`] = [
+        claims[`${pattern} ${nameOf(model, s.id)}`] = [
           v.claim,
           v.code,
           v.witness.map((w) => [w.event, nameOf(model, w.transition?.id), w.leaf?.name ?? null]),
@@ -1407,7 +1409,7 @@ describe('a machine read through its general equals the machine written out whol
     expect(compared).toBeGreaterThan(60);
   }, 600_000);
 
-  it('reads a plain `state :>> s` of a general machine as that state (a step that names it too), and refuses an unnamed body redefinition and an attribute one (gen-115 with redefinitions; T-115 lifted the named-step refusal, see semantics.mc.redefinition.test.ts)', async () => {
+  it('reads a plain `state :>> s` of a general machine as that state (a step that names it too), one with a body in its place, and refuses an attribute whose bound value is given again (gen-115 with redefinitions)', async () => {
     let compared = 0;
     let refused = 0;
     for (let i = 0; i < 120; i++) {
@@ -1439,8 +1441,8 @@ describe('a machine read through its general equals the machine written out whol
       if (!hasOwn) continue; // no step of its own: the specialiser is no machine (B-walk)
       const m = reachReport(model).machines.find((r) => r.machine.id === spec.id);
       expect(m, where).toBeDefined();
-      if (bad !== null && !named) {
-        // Not read: refused as a machine-boundary, with no walk claimed about it.
+      if (bad === 'attr' || (bad === 'body' && redefs.filter((r) => r.includes(`:>> ${x.baseStates[0]}`)).length > 1)) {
+        // `n = 2` given again as `n = 7` contradicts itself, and one state redefined twice is not read: refused as a machine-boundary, with no walk claimed about it.
         expect(m!.unsupported.map((u) => u.construct), where).toContain('machine-boundary');
         expect(m!.exhaustive, where).toBe(false);
         refused++;
@@ -1449,14 +1451,16 @@ describe('a machine read through its general equals the machine written out whol
       expect(m!.unsupported, where).toEqual([]);
       // A step that names the redefining state resolves to the state it redefines.
       const namedStep = named ? `transition tr first ${x.baseStates[0]} then ${x.baseStates[1]};` : '';
-      const twin = await load(`package G {\nstate def Flat {\n${baseBody(x)}\n${namedStep}\n${ownBody(x)}\n}\n}`, [...x.baseSteps, ...x.ownSteps]);
+      // The state with a body has it in the twin.
+      const flat = baseBody(x).replace(`state ${x.baseStates[0]};`, bad === 'body' ? `state ${x.baseStates[0]} { entry action e0; }` : `state ${x.baseStates[0]};`);
+      const twin = await load(`package G {\nstate def Flat {\n${flat}\n${namedStep}\n${ownBody(x)}\n}\n}`, [...x.baseSteps, ...x.ownSteps]);
       const twinId = twin.all().find((e) => twin.qualifiedName(e.id) === 'G::Flat')!.id;
       expect(digest(model, spec.id), where).toEqual(digest(twin, twinId));
       expect(runs(model, spec.id, lists), `${where}\nruns`).toEqual(runs(twin, twinId, lists));
       compared++;
     }
     expect(compared).toBeGreaterThan(50);
-    expect(refused).toBeGreaterThan(5);
+    expect(refused).toBeGreaterThan(3);
   }, 600_000);
 
   it('reads a general machine with a composite state: steps into and out of its substates equal the twin', async () => {

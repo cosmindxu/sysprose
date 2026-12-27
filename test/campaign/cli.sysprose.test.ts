@@ -3573,9 +3573,11 @@ package P {
           rows: body.bounds.bounds.map((b) => [b.sense, b.outcome, b.code, b.value]),
         };
       };
-      expect(rows(dotted), 'the dotted path resolved to another feature or another symbol').toEqual(rows(control));
+      // u states its own k (`:>> k = 7.0`), a redefinition with no name of its own: `u.k` is that one.
+      expect(rows(dotted).rows, 'the two are fenced alike').toEqual(rows(control).rows);
+      expect(rows(control).measure).toBe('RS::U::k');
       expect(rows(dotted)).toEqual({
-        measure: 'RS::U::k',
+        measure: 'RS::u::k',
         rows: [
           ['min', 'inconclusive', 'verification/not-evaluable', null],
           ['max', 'inconclusive', 'verification/not-evaluable', null],
@@ -3748,7 +3750,8 @@ package P {
       'BoundsRefusedAxiom::TankA::level',
     ]);
     expect(far.code).toBe(0);
-    expect(far.stdout).toContain('max `BoundsRefusedAxiom::TankA::level` = 3');
+    // a's level, as asked: what TankA asserts of every tank's is asserted of it.
+    expect(far.stdout).toContain('max `BoundsRefusedAxiom::a::level` = 3');
     expect(far.stdout).toContain('1 relation(s) refused by a gate');
   }, 240_000);
 

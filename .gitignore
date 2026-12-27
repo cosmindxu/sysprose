@@ -20,3 +20,4 @@ coverage/
 scripts/todo-dashboard/counts.json
 scripts/todo-dashboard/entries.json
 scripts/todo-dashboard/state.json
+__pycache__/

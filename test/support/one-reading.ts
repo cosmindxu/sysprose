@@ -33,6 +33,7 @@ import { reachReport } from '../../src/semantics/mc/explore';
 import { behaviourReport } from '../../src/semantics/mc/patterns';
 import { SimulationSession, simulateStateMachine } from '../../src/semantics/simulate';
 import type { RunCase } from './run-cases';
+import { apart, type Apart } from './together';
 import { checkConstraintsNumeric, evaluateMoEs, solve, solveFeasible } from '../../src/semantics/solver';
 
 export type Truth = 'T' | 'F' | '-';
@@ -72,45 +73,59 @@ function named(model: Model, name: string): ElementRecord {
 
 const namesOf = (model: Model, ids: readonly ElementId[]): (string | undefined)[] => ids.map((id) => model.get(id)?.declaredName);
 
-function reached(model: Model): (string | undefined)[] {
-  return reachReport(model, {}).machines[0]!.states.reachable.map((s) => s.name);
+function reached(model: Model, of?: ElementId): (string | undefined)[] {
+  return reachReport(model, of === undefined ? {} : { scopeId: of }).machines[0]!.states.reachable.map((s) => s.name);
 }
 
 /** The relation as a constraint, a value, a proof goal, a guard and an `if`. */
-export async function askEverywhere({ beside = '', holds, relation }: Way): Promise<Record<string, Truth>> {
-  const got: Record<string, Truth> = {};
-  const m = await load(`${beside} part h { ${holds} attribute probe : Boolean = ${relation}; constraint k { ${relation} } }`);
-  const [k, probe] = [named(m, 'k').id, named(m, 'probe').id];
-  got.check = truthOf(new ModelApi(m).checkConstraints().find((c) => c.id === k)?.result);
-  const value = evaluateFeatureValue(m, probe);
-  got.value = truthOf('value' in value ? value.value : undefined);
-  got.table = truthOf(evaluateModel(m).values.get(probe));
-  got.solver = truthOf(checkConstraintsNumeric(m).find((c) => c.id === k)?.result);
-  got.constraints = truthOf(constraintReport(m).constraints.find((c) => c.id === k)?.result);
-  const analysis = analysisReport(m);
-  if (analysis.violations.some((v) => v.element.id === k)) got.analysis = 'F';
-  const design = solveFeasible(m);
-  // `feasible` with a value left open says a design exists, which is no answer to the relation.
-  if (design.decided && design.violations.some((v) => v.id === k)) got.feasible = 'F';
-  const bounded = await load(`${beside} part h { ${holds} attribute asked : Real; assert constraint { asked == if ${relation} ? 1.0 else 2.0 } }`);
-  const at = (await boundsReport(bounded, { measure: 'P::h::asked', sense: 'both' })).bounds.map((b) => Number(b.value));
-  got.bounds = at.length === 2 && at[0] === at[1] ? either(at[0] === 1, at[0] === 2) : '-';
-  const goal = await load(`${beside} requirement k { ${holds} require constraint { ${relation} } }`);
-  for (const engine of ['smt', 'literal'] as const) got[engine] = truthOf((await verifyModel(goal, { engine })).results[0]?.claim);
-  const machine = await load(`${beside} part h { ${holds} exhibit state st { entry; then off; state off; state yes; state no;
+export const askEverywhere = async (way: Way): Promise<Record<string, Truth>> => (await askAllEverywhere([way]))[0]!;
+
+/** {@link askEverywhere} of each of `ways`, which share the texts they are asked in. */
+export async function askAllEverywhere(ways: readonly Way[]): Promise<Record<string, Truth>[]> {
+  const texts = (body: (way: Way) => string): Promise<Apart[]> => apart(ways.map((w) => `${w.beside ?? ''} ${body(w)}`));
+  const plain = await texts(({ holds, relation }) => `part h { ${holds} attribute probe : Boolean = ${relation}; constraint k { ${relation} } }`);
+  const bounded = await texts(({ holds, relation }) => `part h { ${holds} attribute asked : Real; assert constraint { asked == if ${relation} ? 1.0 else 2.0 } }`);
+  const goals = await texts(({ holds, relation }) => `requirement k { ${holds} require constraint { ${relation} } }`);
+  const machines = await texts(({ holds, relation }) => `part h { ${holds} exhibit state st { entry; then off; state off; state yes; state no;
     transition first off accept go if ${relation} then yes; transition first off accept stop if not (${relation}) then no; } }`);
-  const st = named(machine, 'st').id;
-  const after = (trigger: string): (string | undefined)[] => namesOf(machine, runStateMachine(machine, st, [trigger]).visited);
-  got.run = either(after('go').includes('yes'), after('stop').includes('no'));
-  got.reach = either(reached(machine).includes('yes'), reached(machine).includes('no'));
-  const action = await load(`${beside} part h { ${holds} action ac { attribute got : Integer := 0; first start;
+  const actions = await texts(({ holds, relation }) => `part h { ${holds} action ac { attribute got : Integer := 0; first start;
     then if ${relation} { assign got := 1; } else { assign got := 2; } then done; } }`);
-  got.action = branchTaken(action);
-  return got;
+  const m = plain[0]!.model;
+  const checks = new ModelApi(m).checkConstraints();
+  const table = evaluateModel(m).values;
+  const solver = checkConstraintsNumeric(m);
+  const constraints = constraintReport(m).constraints;
+  const { violations } = analysisReport(m);
+  const design = solveFeasible(m);
+  const proofs = { smt: (await verifyModel(goals[0]!.model, { engine: 'smt' })).results, literal: (await verifyModel(goals[0]!.model, { engine: 'literal' })).results };
+  const all: Record<string, Truth>[] = [];
+  for (const i of ways.keys()) {
+    const got: Record<string, Truth> = {};
+    const [k, probe] = [plain[i]!.idOf('k'), plain[i]!.idOf('probe')];
+    got.check = truthOf(checks.find((c) => c.id === k)?.result);
+    const value = evaluateFeatureValue(m, probe);
+    got.value = truthOf('value' in value ? value.value : undefined);
+    got.table = truthOf(table.get(probe));
+    got.solver = truthOf(solver.find((c) => c.id === k)?.result);
+    got.constraints = truthOf(constraints.find((c) => c.id === k)?.result);
+    if (violations.some((v) => v.element.id === k)) got.analysis = 'F';
+    // `feasible` with a value left open says a design exists, which is no answer to the relation.
+    if (design.decided && design.violations.some((v) => v.id === k)) got.feasible = 'F';
+    const at = (await boundsReport(bounded[i]!.model, { measure: bounded[i]!.here('P::h::asked'), sense: 'both' })).bounds.map((b) => Number(b.value));
+    got.bounds = at.length === 2 && at[0] === at[1] ? either(at[0] === 1, at[0] === 2) : '-';
+    for (const engine of ['smt', 'literal'] as const) got[engine] = truthOf(proofs[engine].find((r) => goals[i]!.owns(r.requirement?.qualifiedName))?.claim);
+    const [machine, st] = [machines[i]!.model, machines[i]!.idOf('st')];
+    const after = (trigger: string): (string | undefined)[] => namesOf(machine, runStateMachine(machine, st, [trigger]).visited);
+    got.run = either(after('go').includes('yes'), after('stop').includes('no'));
+    got.reach = either(reached(machine, st).includes('yes'), reached(machine, st).includes('no'));
+    got.action = branchTaken(actions[i]!.model, actions[i]!.idOf('ac'));
+    all.push(got);
+  }
+  return all;
 }
 
-function branchTaken(model: Model): Truth {
-  const got = runActionFlow(model, named(model, 'ac').id).valueStore.get('got');
+function branchTaken(model: Model, action = named(model, 'ac').id): Truth {
+  const got = runActionFlow(model, action).valueStore.get('got');
   return got === 1 ? 'T' : got === 2 ? 'F' : '-';
 }
 
@@ -138,26 +153,33 @@ export async function askAfterRun({ holds, does, relation }: Run): Promise<Recor
 }
 
 /** A machine that took a step, asked by the run, the simulation, its constraints, a session and the walk of every state. */
-export async function askMachine({ beside = '', holds = '', inside = '', does = '', root = 'entry; then a;', state = '', relation }: RunCase): Promise<Record<string, Truth>> {
+export async function askMachine({ beside = '', holds = '', inside = '', does = '', root = 'entry; then a;', state = '', relation, whole, script = ['go', 'ask'] }: RunCase): Promise<Record<string, Truth>> {
   const general = /\bpart def A\b/.test(beside) ? ' : A' : '';
-  const m = await load(`${beside} part h${general} { ${holds} exhibit state st { ${inside} constraint k { ${relation} }
+  const m = await load(`${beside} part h${general} { ${holds} ${whole ?? `exhibit state st { ${inside} constraint k { ${relation} }
     ${root} state a; state b { ${state} } state yes; state no; transition first a accept go ${does} then b;
-    transition first b accept ask if ${relation} then yes; transition first b accept ask if not (${relation}) then no; } }`);
+    transition first b accept ask if ${relation} then yes; transition first b accept ask if not (${relation}) then no; }`} }`);
   const st = named(m, 'st').id;
-  const script = ['go', 'ask'];
   const end = (names: readonly (string | undefined)[]): Truth => either(names.includes('yes'), names.includes('no'));
-  const trace = simulateStateMachine(m, st, script.map((event) => ({ event })));
+  const driven = script.map((s) => (typeof s === 'string' ? s : { advance: s }));
+  const steps = driven.map((s) => (typeof s === 'string' ? { event: s } : s));
+  const trace = simulateStateMachine(m, st, steps);
   const session = new SimulationSession(m, st);
-  for (const e of script) session.inject(e);
+  for (const s of steps) session.step(s);
+  // A run that came to a guard it could not decide answers nothing.
+  const told = (undecided: unknown, t: Truth): Truth => (undecided === undefined ? t : '-');
+  const run = runStateMachine(m, st, driven);
+  const behaviour = executeBehavior(m, st, { triggers: driven });
+  const last = trace.samples.at(-1)!;
+  const report = simulationReport(m, 'st').trace;
   return {
-    run: end(namesOf(m, runStateMachine(m, st, script).visited)),
-    behaviour: end(executeBehavior(m, st, { triggers: script }).steps.map((s) => s.name)),
-    simulation: end(namesOf(m, trace.finalStates)),
-    constraint: truthOf(trace.samples.at(-1)!.constraints.find((c) => c.name === 'k')?.status),
-    session: end(namesOf(m, session.toTrace().finalStates)),
+    run: told(run.undecided, end(namesOf(m, run.visited))),
+    behaviour: told(behaviour.unfinished, end(behaviour.steps.map((s) => s.name))),
+    simulation: told(last.undecided, end(namesOf(m, trace.finalStates))),
+    ...(whole === undefined ? { constraint: truthOf(last.constraints.find((c) => c.name === 'k')?.status) } : {}),
+    session: told(session.trace.at(-1)!.undecided, end(namesOf(m, session.toTrace().finalStates))),
     // The report offers each event once, in the order written: `go`, then `ask`.
-    report: end(namesOf(m, simulationReport(m, 'st').trace?.finalStates ?? [])),
-    reach: end(reached(m)),
+    ...(driven.join() === 'go,ask' ? { report: told(report?.samples.at(-1)?.undecided, end(namesOf(m, report?.finalStates ?? []))) } : {}),
+    reach: end(reached(m, st)),
     check: end(['yes', 'no'].filter((x) => behaviourReport(m, { machineId: st, pattern: `pattern=cover, scope=globally, p=state ${x}` }).properties.some((r) => r.claim === 'covered'))),
   };
 }
@@ -213,7 +235,10 @@ export async function budgetReportOf(body: string): Promise<{ report: LinkBudget
 }
 
 /** The relation in the reports: requirements that hold together, a case, the evidence written of it, a family, a budget, a run, REST. */
-export async function askReports({ beside = '', holds, relation }: Way): Promise<Record<string, Truth>> {
+export const askReports = async (way: Way): Promise<Record<string, Truth>> => ({ ...(await askAlone(way)), ...(await askAllReports([way]))[0]! });
+
+/** The reports of {@link askReports} on a requirement: one with no subject is in one set with every other of the text. */
+export async function askAlone({ beside = '', holds, relation }: Way): Promise<Record<string, Truth>> {
   const got: Record<string, Truth> = {};
   const room = `${holds} attribute room : Real = if ${relation} ? 2.0 else 1.0;`;
   const goal = (asked: string): Promise<Model> =>
@@ -231,16 +256,27 @@ export async function askReports({ beside = '', holds, relation }: Way): Promise
     attachEvidence(carrying, run.records);
     got.evidence = truthOf(evidenceStatus(carrying).rows.find((r) => r.id === named(m, 'k').id)?.verdict);
   }
-  const runs = await load(`${beside} part h { ${holds} constraint k { ${relation} } action ac { attribute got : Integer := 0; first start; then if ${relation} { assign got := 1; } else { assign got := 2; } then done; }
-    exhibit state st { constraint c { ${relation} } entry; then off; state off; state on; transition first off accept go then on; } }
-    part def Q { attribute q : Real = 1.0; } part def Fam { ${holds} variation part pt : Q { variant part va; variant part vb; } assert constraint kf { (${relation}) and pt.q > 0.0 } }`);
-  got.family = truthOf(variabilityReport(runs).owners[0]?.evaluations[0]?.verdict);
-  const store = executionReport(runs).actionFlows.find((a) => a.action.id === named(runs, 'ac').id)?.valueStore.got;
-  got.execution = either(store === 1, store === 2);
-  got.simulation = truthOf(simulationReport(runs, named(runs, 'st').id).trace?.samples.at(-1)?.constraints.find((c) => c.name === 'c')?.status);
-  const rest = new SysmlApiServer(runs).apiFetch('GET', '/analytics/constraints').body as ReturnType<typeof constraintReport>;
-  got.rest = truthOf(rest.constraints.find((c) => c.id === named(runs, 'k').id)?.result);
   return got;
+}
+
+/** The reports of {@link askReports} on a part and on a family, of each of `ways`, which share a text. */
+export async function askAllReports(ways: readonly Way[]): Promise<Record<string, Truth>[]> {
+  const texts = await apart(ways.map(({ beside = '', holds, relation }) => `${beside} part h { ${holds} constraint k { ${relation} } action ac { attribute got : Integer := 0; first start; then if ${relation} { assign got := 1; } else { assign got := 2; } then done; }
+    exhibit state st { constraint c { ${relation} } entry; then off; state off; state on; transition first off accept go then on; } }
+    part def Q { attribute q : Real = 1.0; } part def Fam { ${holds} variation part pt : Q { variant part va; variant part vb; } assert constraint kf { (${relation}) and pt.q > 0.0 } }`));
+  const runs = texts[0]!.model;
+  const { owners } = variabilityReport(runs);
+  const { actionFlows } = executionReport(runs);
+  const rest = new SysmlApiServer(runs).apiFetch('GET', '/analytics/constraints').body as ReturnType<typeof constraintReport>;
+  return texts.map((t) => {
+    const store = actionFlows.find((a) => a.action.id === t.idOf('ac'))?.valueStore.got;
+    return {
+      family: truthOf(owners.find((o) => t.has(o.id))?.evaluations[0]?.verdict),
+      execution: either(store === 1, store === 2),
+      simulation: truthOf(simulationReport(runs, t.idOf('st')).trace?.samples.at(-1)?.constraints.find((c) => c.name === 'c')?.status),
+      rest: truthOf(rest.constraints.find((c) => c.id === t.idOf('k'))?.result),
+    };
+  });
 }
 
 /** What the reports print as the number of `x`: the axiom of it, the witness of a run, the dictionary of a draft. */
@@ -304,24 +340,34 @@ export async function askDesign(system: string, component: string, owes: string,
   };
 }
 
+export interface Instances { claims: string[]; readings: string[]; carried: string[]; status: string[]; after: boolean[]; same: boolean[] }
 /** Requirements read in each instance: the claim of each reading, what is written of it, and what an edit leaves standing. */
-export async function askInstances(body: string, edited: string): Promise<{ claims: string[]; readings: string[]; carried: string[]; status: string[]; after: boolean[]; same: boolean[] }> {
-  const m = await load(body);
+export const askInstances = async (body: string, edited: string): Promise<Instances> => (await askAllInstances([[body, edited]]))[0]!;
+
+/** {@link askInstances} of each `[body, edited]`, which share their texts. */
+export async function askAllInstances(cases: readonly (readonly [body: string, edited: string])[]): Promise<Instances[]> {
+  const texts = await apart(cases.map(([body]) => body));
+  const m = texts[0]!.model;
   const run = await verifyModel(m, { engine: 'smt' });
   const readings = modelReadings(m);
-  const carried = perInstanceReadings(m, run.records, readings).map((r) => (r === undefined ? '-' : `${m.qualifiedName(r.requirement.id)} in ${r.facet.reading}`));
-  const later = await load(edited);
-  const again = await load(body);
+  const carried = perInstanceReadings(m, run.records, readings);
+  const later = (await apart(cases.map(([, edited]) => edited)))[0]!.model;
+  const again = (await apart(cases.map(([body]) => body)))[0]!.model;
   const carrying = m.clone();
   attachEvidence(carrying, run.records);
-  return {
-    claims: run.results.map((r) => `${r.requirement?.qualifiedName} ${r.claim}`),
-    readings: [...readings()].flatMap(([id, all]) => [...all].map((r) => `${m.qualifiedName(id)} in ${r}`)).sort(),
-    carried,
-    status: evidenceStatus(carrying).rows.map((r) => `${r.qualifiedName} ${r.verdict}`),
-    after: run.records.map((r) => scopedStaleness(r, later).stale),
-    same: run.records.map((r) => scopedStaleness(r, again).stale),
-  };
+  const { rows } = evidenceStatus(carrying);
+  return texts.map((t) => {
+    // a record is of the row it was written from
+    const mine = [...run.records.keys()].filter((i) => t.owns(run.records[i]!.obligation.requirement));
+    return {
+      claims: run.results.filter((r) => t.owns(r.requirement?.qualifiedName)).map((r) => t.asP(`${r.requirement?.qualifiedName} ${r.claim}`)),
+      readings: [...readings()].filter(([id]) => t.has(id)).flatMap(([id, all]) => [...all].map((r) => t.asP(`${m.qualifiedName(id)} in ${r}`))).sort(),
+      carried: mine.map((i) => carried[i]).map((r) => (r === undefined ? '-' : t.asP(`${m.qualifiedName(r.requirement.id)} in ${r.facet.reading}`))),
+      status: rows.filter((r) => t.owns(r.qualifiedName)).map((r) => t.asP(`${r.qualifiedName} ${r.verdict}`)),
+      after: mine.map((i) => scopedStaleness(run.records[i]!, later).stale),
+      same: mine.map((i) => scopedStaleness(run.records[i]!, again).stale),
+    };
+  });
 }
 
 /** Every constraint and requirement of a model, by the check, both engines and the requirements together at their values. */
@@ -336,22 +382,37 @@ export async function askGoals(body: string): Promise<Record<'check' | 'smt' | '
 }
 
 /** Every answer to the required clauses of a model, in each instance they are read in: the check, the solver, both engines, their evidence, the set. */
-export async function askApplied(body: string): Promise<Record<string, Truth[]>> {
-  const m = await load(body);
-  const required = (r: { id: string }): boolean => m.get(r.id.split('@')[0]!)?.attrs.requirementRole !== 'assume';
+export const askApplied = async (body: string): Promise<Record<string, Truth[]>> => (await askAllApplied([body]))[0]!;
+
+/** {@link askApplied} of each of `bodies`, which share a text. */
+export async function askAllApplied(bodies: readonly string[]): Promise<Record<string, Truth[]>[]> {
+  const texts = await apart(bodies);
+  const m = texts[0]!.model;
+  const idOf = (r: { id: string }): string => r.id.split('@')[0]!;
+  const required = (r: { id: string }): boolean => m.get(idOf(r))?.attrs.requirementRole !== 'assume';
   const smt = await verifyModel(m, { engine: 'smt' });
+  const literal = await verifyModel(m, { engine: 'literal' });
   const carrying = m.clone();
   attachEvidence(carrying, smt.records);
   const claim = (c: string): Truth => either(c === 'proved' || c === 'holds-at-values', c === 'refuted');
-  return {
-    check: new ModelApi(m).checkConstraints().filter(required).flatMap((c) => [c.result, ...(c.instances ?? []).map((i) => i.result)]).map(truthOf),
-    solver: checkConstraintsNumeric(m).filter(required).map((c) => truthOf(c.result)),
-    smt: smt.results.map((r) => claim(r.claim)),
-    literal: (await verifyModel(m, { engine: 'literal' })).results.map((r) => claim(r.claim)),
-    evidence: evidenceStatus(carrying).rows.map((r) => truthOf(r.verdict)),
-    // That the set can hold is an answer where the clause is false: it cannot.
-    consistency: (await consistencyReport(m, { withValues: true })).groups.map((g) => either(g.outcome === 'consistent', g.outcome === 'inconsistent')),
-  };
+  const checks = new ModelApi(m).checkConstraints().filter(required);
+  const solver = checkConstraintsNumeric(m).filter(required);
+  const { rows } = evidenceStatus(carrying);
+  const { groups } = await consistencyReport(m, { withValues: true });
+  return texts.map((t) => {
+    // What a reading adds has an id of its own and no element of the text: it is of the one text there is.
+    const mine = (r: { id: string }): boolean => texts.length === 1 || t.has(idOf(r));
+    const read = (r: { requirement: { qualifiedName: string } | null }): boolean => texts.length === 1 || t.owns(r.requirement?.qualifiedName);
+    return {
+      check: checks.filter(mine).flatMap((c) => [c.result, ...(c.instances ?? []).map((i) => i.result)]).map(truthOf),
+      solver: solver.filter(mine).map((c) => truthOf(c.result)),
+      smt: smt.results.filter(read).map((r) => claim(r.claim)),
+      literal: literal.results.filter(read).map((r) => claim(r.claim)),
+      evidence: rows.filter(mine).map((r) => truthOf(r.verdict)),
+      // That the set can hold is an answer where the clause is false: it cannot.
+      consistency: groups.filter((g) => texts.length === 1 || t.owns(g.requirements[0]?.qualifiedName)).map((g) => either(g.outcome === 'consistent', g.outcome === 'inconsistent')),
+    };
+  });
 }
 
 /** What the proof says of each requirement with `free` released, and whether an edit leaves its evidence standing. */

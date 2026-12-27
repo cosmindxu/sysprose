@@ -44,10 +44,12 @@ export {
   naryConnections,
   signatureCensus,
   constraintReport,
+  constraintReportSteps,
   executionReport,
   simulationReport,
   unitReport,
   analysisReport,
+  analysisReportSteps,
   countUnfollowedTypings,
 } from './analytics';
 export type {

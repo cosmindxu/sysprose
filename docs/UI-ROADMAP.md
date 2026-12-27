@@ -278,8 +278,9 @@ than 47 ms (`constraint-violation`); the other 26 are 12 ms and under, so valida
 rules, and no one rule or one part of the model is the cost.
 
 **What was done:** the recompute is a generator, and a task that has run 40 ms (`RECOMPUTE_SLICE_MS`)
-lets the page draw and goes on in the next one. Validation steps once per rule (`validateSteps`,
-which `validate` drives to its end, so the lists are the same); the text is a step; the results are
+lets the page draw and goes on in the next one. Validation steps once per rule, and between the relations of
+the constraint rules, which had become one step of over 200 ms (`validateSteps`, which `validate`
+drives to its end, so the lists are the same); the text is a step; the results are
 set, and the diagram build started, in the last. The text and the last step cannot be divided, so
 each begins a task of its own once the task before it has run 10 ms (`RECOMPUTE_CUT_MS`); the task
 is then not up to 40 ms plus the step. On a model whose recompute takes under 10 ms it is still one
@@ -311,6 +312,16 @@ build begun: 90 – 156 ms), about 2.5 times their size at a load of 4.
 asserted: 400 ms is the size of the unsliced task), since the times are wall-clock; without
 the slicing it reads 353 ms under the busy loops. The session's first edit, with the code cold, can
 still be over 200 ms on a loaded machine; it is not in the guard.
+
+**A click over it** (`startAnalysis`, `whenLoadReadable`): Validate, Check, Solve and a palette check judged
+over the load used to run the waiting recompute in one task, and then their own work in one. They now wait for
+it in its tasks and run their own steps the same way: `constraintReportSteps` and `analysisReportSteps`, which
+the direct reports drive to their end. On the drone-swarm model just edited the longest step is about 50 ms in
+node, and under 20 once the recompute has filled the tables they read. The model changed meanwhile, they start
+again; replaced, they end. After four such turns (`GIVES_WAY`) they run to their end in one task, so that edits
+that never stop cannot keep the rows from coming: 0.2 to 0.5 s on that model, and up to 0.96 s with the
+recompute of the last edit still owed. Step 5 of the guard holds the four clicks to the limit of step 4. Simulate still runs
+both in one task, and equations that must be solved together (Newton's method) are one step, however many.
 
 **Not done:** the text is one step of 40 – 130 ms (the serializer writes one root in one pass, and
 the model has one), and the longest rule one of 47 ms in node: a model whose text takes over 200 ms to

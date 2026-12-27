@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { afterEach, describe, it, expect, beforeAll, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Model, ModelFactory, buildSampleModel } from '@core/index';
 import { loadModelText } from '@text/load';
@@ -17,7 +17,10 @@ import {
   relationshipsOfElement,
   whereUsed,
   connectivityReport,
+  analysisReport,
+  analysisReportSteps,
   constraintReport,
+  constraintReportSteps,
   promptsFor,
   signatureCensus,
   verifyModel,
@@ -1842,4 +1845,111 @@ describe('analytics — constraintReport carries a target read per specialisatio
     const t = results.find((v) => v.expression === 'm >= 0.9')!;
     expect(t.claim).toBe('inconclusive');
   });
+});
+
+/** What the page's Check and Solve run a few steps at a time: how the work is spread, and that the answer is the direct one's. */
+describe('constraintReport and analysisReport in steps', () => {
+  const ROOT = resolve(__dirname, '../..');
+  const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8');
+  const DRONE_SWARM = 'test/fixtures/drone-swarm-v9.sysml.txt';
+  const REPORTS: Array<[string, (m: Model) => unknown, (m: Model) => Generator<void, unknown>]> = [
+    ['constraintReport', constraintReport, constraintReportSteps],
+    ['analysisReport', analysisReport, analysisReportSteps],
+  ];
+  /** Coupled equations, a freedom, an inequality, and values read per instance: every part of the solve. */
+  const SOLVED = `package S {
+    part def P { attribute load default = 1.0; constraint c { load <= 10.0 } }
+    part def Q { attribute L default = 1.0; part p : P; bind p.load = L; }
+    part q1 : Q { attribute :>> L = 50.0; }
+    part def R { attribute x; attribute y; attribute z; attribute moeCost = x * 2.0;
+      constraint a { x + y == 10.0 } constraint b { x * y == 21.0 } constraint d { z >= x } }
+    part r : R;
+  }`;
+
+  async function load(text: string): Promise<Model> {
+    const { model } = await loadModelText(text);
+    if (!model) throw new Error('the text did not load');
+    return model;
+  }
+  /** An edit that empties every table kept per revision. */
+  function edit(m: Model, name: string): void {
+    m.update(m.ofKind('PartDefinition').find((e) => e.attrs.isLibrary !== true)!.id, { declaredName: name });
+  }
+  function run<T>(steps: Generator<void, T>, between: (n: number) => void = () => {}): T {
+    for (let n = 0; ; n++) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      between(n);
+    }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Unsplit, the share is 1. The largest step is the one that reads which scopes are left unread, for all that follows. */
+  it('do less than half of their work in one step, over the drone-swarm model just edited', async () => {
+    const m = await load(read(DRONE_SWARM));
+    let units = 0;
+    for (const name of ['get', 'children', 'relationshipsFrom', 'relationshipsTo'] as const) {
+      const real = Model.prototype[name] as (...args: unknown[]) => unknown;
+      vi.spyOn(Model.prototype, name).mockImplementation(function (this: Model, ...args: unknown[]) {
+        units++;
+        return real.apply(this, args) as never;
+      });
+    }
+    for (const [name, , steps] of REPORTS) {
+      edit(m, `Edited_${name}`);
+      const from = units;
+      let before = units;
+      let largest = 0;
+      run(steps(m), () => {
+        largest = Math.max(largest, units - before);
+        before = units;
+      });
+      largest = Math.max(largest, units - before);
+      expect(units - from, `${name}: the work was counted`).toBeGreaterThan(50_000);
+      expect(largest / (units - from), `${name}: the largest step’s share of ${units - from} elements read`).toBeLessThan(0.5);
+    }
+  }, 240_000);
+
+  it('say what the direct forms say, whatever else reads the model between the steps', async () => {
+    const texts = [
+      SOLVED,
+      read(DRONE_SWARM),
+      ...readdirSync(resolve(ROOT, 'examples')).filter((f) => f.endsWith('.sysml')).map((f) => read(`examples/${f}`)),
+    ];
+    for (const text of texts) {
+      const m = await load(text);
+      for (const [name, direct, steps] of REPORTS) {
+        const said = direct(m.clone());
+        expect(run(steps(m)), name).toEqual(said);
+        edit(m, m.ofKind('PartDefinition').find((e) => e.attrs.isLibrary !== true)?.declaredName ?? 'D');
+        const other = direct === constraintReport ? analysisReport : constraintReport;
+        expect(run(steps(m), (n) => void (n % 997 === 40 && (other(m), direct(m)))), `${name}, read meanwhile`).toEqual(said);
+      }
+    }
+  }, 240_000);
+
+  it.each(REPORTS)('%s dropped at an edit, or driven on past it, leaves nothing the next one would read of the model as it was', async (_name, direct, steps) => {
+    const m = await load(SOLVED);
+    const l = m.ofKind('AttributeUsage').find((e) => e.attrs.value === 50)!;
+    let whole = 0;
+    run(steps(m), () => whole++);
+    const seen = new Set<string>();
+    let turn = 0;
+    for (const on of [false, true]) {
+      for (let cut = 0; cut < whole; cut += Math.ceil(whole / 20)) {
+        m.setAttrs(l.id, { value: 100 + turn }); // every table empty as the pass begins
+        const pass = steps(m);
+        for (let n = 0; n <= cut; n++) pass.next();
+        m.setAttrs(l.id, { value: turn++ % 2 === 0 ? 7 : 60 });
+        if (on) while (!pass.next().done);
+        const next = direct(m);
+        expect(next, `cut after step ${cut}`).toEqual(direct(m.clone()));
+        seen.add(JSON.stringify(next));
+      }
+    }
+    expect(seen.size, 'the edit changes what is said').toBe(2);
+  }, 240_000);
 });

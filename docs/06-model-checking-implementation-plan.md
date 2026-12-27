@@ -2813,6 +2813,10 @@ wave 2.
   and where none does the sentence is the plain one, in `reach`'s words.
   The parallel machine and the composite, both ways, are pinned in
   `simulate.test.ts`.
+  *Superseded 2026-12-27: `executionReport`, `simulate`, the Simulate button
+  and the Simulation tab run the machines of `stateMachinesIn` and no state
+  inside one alone, which would start from values no run of its machine gives
+  it. The sentence is left for a direct call of `runStateMachine`.*
 - **What moved.** No output in the gate corpus or v9 moves: no property there is
   a count the search refused past the budget, no walk there reached the depth
   bound on its steps with fewer events, and no machine there holds a step into

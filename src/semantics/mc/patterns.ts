@@ -96,6 +96,7 @@ import {
   formulaHolds,
   formulaReadsStore,
   expressionRefusal,
+  expressionsIn,
   readAtom,
   type Atom,
   type AtomRefusal,
@@ -115,6 +116,7 @@ import {
   seedStore,
   defaultsReadBy,
   triggerLabelOf,
+  undecidedNow,
   type MachineConfig,
   type StepInput,
 } from './config';
@@ -133,6 +135,7 @@ import {
   DEFAULT_MAX_DEPTH,
   GUARD_UNDETERMINED_CODE,
   boundAdvice,
+  boundSentence,
   chaseEnds,
   boundsSentence,
   classifyBottoms,
@@ -155,12 +158,16 @@ import {
   type ExploreOptions,
   leafHolds,
   type ExploreResult,
+  stateRef,
+  transitionRef,
   type StateRef,
   type TransitionRef,
   type UnsupportedConstruct,
 } from './explore';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
-import { advanceConfig, candidatesOf, firesApplied, hasNestedParallel, isParallelRoot, openConfig, transitionsOf, type ParCandidates } from './parallel';
+import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasNestedParallel, isParallelRoot, openConfigs, transitionsOf, type ParCandidates } from './parallel';
+import { besideSentence, onlyWhile, outsideOf, type Meeting, type Outside } from './outside';
+import { ordersSpent, withinOrders } from './region-orders';
 import { carriersOn } from '../keywords';
 // The interpreter, for ONE reader: every witness this file publishes is replayed
 // through it first (`replayWitness`). A copy of its driving rules would be a
@@ -764,7 +771,7 @@ export function isPropertyCarrier(el: ElementRecord): boolean {
 }
 
 /**
- * A LONE DEFINITION: a `state def` that owns no transition and is written inside
+ * A LONE DEFINITION: a `state def` that owns no transition, nor does a state inside it, and is written inside
  * no machine. It is no machine of its own (`ownsMachine`, `./explore`), and no
  * machine's text holds it, so no machine's {@link propertiesOf} reads what it
  * carries — unlike a nested definition that owns no transition, whose carriers
@@ -1284,6 +1291,8 @@ interface ProductNode {
   readonly transition: ElementRecord | null;
   /** On a step of concurrent regions: every transition it fires, in the order applied, and whether that is declaration order. */
   readonly macro?: { readonly ids: readonly string[]; readonly declaration: boolean };
+  /** Some step to here, or the opening, takes the regions in another order than they are written in: no run of the interpreter. */
+  readonly otherOrder: boolean;
   /** Which of the property's atoms hold here, for the trace. */
   readonly holds: readonly string[];
 }
@@ -1317,6 +1326,15 @@ function valuationOf(
   }
   return { ok: true, value, holds };
 }
+
+/** What beside the machine changes something it or an atom of the property reads. */
+function besideOf(model: Model, machineId: ElementId, property: ResolvedProperty): Outside | undefined {
+  const texts = Object.values(property.atoms).flatMap((a) => (a === undefined ? [] : a.kind === 'expression' ? [a.argument] : a.kind === 'formula' ? expressionsIn(a.formula!) : []));
+  return outsideOf(model, machineId, texts);
+}
+
+/** Why a row whose atoms read such a value is not decided. */
+const askedBeside = (m: Meeting): string => `the property reads \`${m.value}\`, and ${besideSentence(m)}`;
 
 /**
  * Breadth-first search of the product of the configuration graph and the
@@ -1367,40 +1385,41 @@ function search(
   const seeded = new Map<string, unknown>();
   const machineEl = model.get(machineId);
   if (machineEl) seedStore(model, machineEl, seeded);
-  const opening = openConfig(model, machineId, { store: seeded });
+  const beside = besideOf(model, machineId, property);
+  const { openings } = openConfigs(model, machineId, { store: seeded }, beside);
+  // An atom reads what another beside the machine changes: what it says is so only as long as that one cannot have moved.
+  const unsure = (config: MachineConfig): boolean => beside?.asked !== undefined && config.beside?.moved === true;
   // The walk's key: the history map only where a composite resumes from it.
   const history = resumesHistory(model, machineId);
-  const first = valuationOf(model, property, {
-    config: opening.config,
-    input: null,
-    transition: null,
-  });
-  if (!first.ok) {
-    return {
-      violation: null,
-      activated: false,
-      pSeen: false,
-      configs: 0,
-      boundHit: 'none',
-      refusal: first.refusal,
+  let activated = false;
+  let pSeen = false;
+  // A violation on a run the interpreter does not take: it stands only where no run of its own breaks the property (`replayWitness`).
+  let violation: ProductNode | null = null;
+  const roots: ProductNode[] = [];
+  for (const [i, opening] of openings.entries()) {
+    const first = valuationOf(model, property, { config: opening.config, input: null, transition: null });
+    if (!first.ok) return { violation: null, activated: false, pSeen: false, configs: 0, boundHit: 'none', refusal: first.refusal };
+    const root: ProductNode = {
+      config: opening.config,
+      hash: hashConfig(opening.config, history),
+      monitor: stepMonitor(property, OPENING, first.value),
+      depth: 0,
+      events: 0,
+      completionRun: 0,
+      parent: null,
+      input: null,
+      transition: null,
+      // The regions entered in another order than they are written in.
+      ...(i === 0 ? {} : { macro: { ids: opening.effects.fired.map((f) => f.transitionId), declaration: false } }),
+      otherOrder: i > 0,
+      holds: first.holds,
     };
-  }
-  const root: ProductNode = {
-    config: opening.config,
-    hash: hashConfig(opening.config, history),
-    monitor: stepMonitor(property, OPENING, first.value),
-    depth: 0,
-    events: 0,
-    completionRun: 0,
-    parent: null,
-    input: null,
-    transition: null,
-    holds: first.holds,
-  };
-  let activated = root.monitor.activated;
-  let pSeen = root.monitor.pSeen;
-  if (root.monitor.violated) {
-    return { violation: root, activated, pSeen, configs: 1, boundHit: 'none', refusal: null };
+    activated ||= root.monitor.activated;
+    pSeen ||= root.monitor.pSeen;
+    if (root.monitor.violated && unsure(root.config)) continue;
+    if (!root.monitor.violated) roots.push(root);
+    else if (i === 0) return { violation: root, activated, pSeen, configs: 1, boundHit: 'none', refusal: null };
+    else violation ??= root;
   }
 
   // What the completion input finds at a configuration, asked once per
@@ -1415,6 +1434,16 @@ function search(
     }
     return found;
   };
+  // The orders of the regions are looked for once at a configuration, whatever the monitor says there: so no more than in the walk,
+  // and where that did not reach the end of them ({@link withinOrders}) neither is claimed to.
+  const triggerCache = new Map<string, ParCandidates['enabled']>();
+  const enabledAt = (here: ProductNode, input: Extract<StepInput, { kind: 'trigger' }>): ParCandidates['enabled'] => {
+    if (here.config.par === undefined) return candidatesOf(model, here.config, input).enabled;
+    const key = `${input.trigger}|${here.hash}`;
+    let found = triggerCache.get(key);
+    if (found === undefined) triggerCache.set(key, (found = candidatesOf(model, here.config, input).enabled));
+    return found;
+  };
   // The walk's key rule: the chase position joins the key only where the walk
   // carried it and a completion transition is due — the one place it decides
   // what happens next.
@@ -1423,16 +1452,25 @@ function search(
       ? `${hash}|${monitorKey(monitor)}#${run}`
       : `${hash}|${monitorKey(monitor)}`;
 
-  const rootKey = keyOf(root.config, root.hash, root.monitor, 0);
-  const seen = new Set<string>([rootKey]);
-  if (live !== undefined) {
-    live.nodes.set(rootKey, root);
-    live.order.push(rootKey);
+  const seen = new Set<string>();
+  const queue: ProductNode[] = [];
+  for (const root of roots) {
+    const rootKey = keyOf(root.config, root.hash, root.monitor, 0);
+    if (seen.has(rootKey)) continue;
+    seen.add(rootKey);
+    if (live !== undefined) {
+      live.nodes.set(rootKey, root);
+      live.order.push(rootKey);
+    }
+    queue.push(root);
   }
-  const queue: ProductNode[] = [root];
   let boundHit: BoundHit = 'none';
 
   while (queue.length > 0) {
+    if (ordersSpent()) {
+      boundHit = 'orders';
+      break;
+    }
     const here = queue.shift()!;
     // RUN-TO-COMPLETION IS THE PROFILE'S OWN RULE, SO THE SEARCH OBEYS IT TOO.
     // The interpreter fires a trigger-less (completion) transition before it
@@ -1454,12 +1492,12 @@ function search(
     }
     const offeredInputs: StepInput[] = stopped
       ? triggers
-      : due || completion.undetermined.length > 0
+      : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
         : inputs;
     for (const input of offeredInputs) {
       const enabled =
-        input.kind === 'completion' ? completion.enabled : candidatesOf(model, here.config, input).enabled;
+        input.kind === 'trigger' ? enabledAt(here, input) : completion.enabled;
       if (enabled.length === 0) continue;
       const priority = priorityLevel(enabled);
       for (const choice of enabled) {
@@ -1511,7 +1549,8 @@ function search(
                 parent: here,
                 input,
                 transition: choice.transition,
-                ...(choice.macro === undefined ? {} : { macro: firesApplied(choice) }),
+                ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
+                otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
                 holds: valued.holds,
               };
         if (live !== undefined && edgeNode !== null && !(!chaseKeyed && run > bounds.maxCompletion)) {
@@ -1571,10 +1610,16 @@ function search(
           parent: here,
           input,
           transition: choice.transition,
-          ...(choice.macro === undefined ? {} : { macro: firesApplied(choice) }),
+          ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
+          otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
           holds: valued.holds,
         };
         if (monitor.violated) {
+          if (unsure(node.config)) continue;
+          if (node.otherOrder) {
+            violation ??= node;
+            continue;
+          }
           return {
             violation: node,
             activated,
@@ -1603,7 +1648,7 @@ function search(
       }
     }
   }
-  return { violation: null, activated, pSeen, configs: seen.size, boundHit, refusal: null };
+  return { violation, activated, pSeen, configs: seen.size, boundHit, refusal: null };
 }
 
 /* ───────────────────────────── liveness: the lasso ───────────────────────── */
@@ -1878,31 +1923,6 @@ function lassoOf(p: ResolvedProperty, g: LiveGraph): LassoFound | null {
 
 /* ─────────────────────────── rows and rendering ─────────────────────────── */
 
-function stateRef(model: Model, id: ElementId): StateRef {
-  const el = model.get(id);
-  return {
-    id,
-    name: el?.declaredName ?? '',
-    qualifiedName: model.qualifiedName(id) || id,
-  };
-}
-
-function transitionRef(model: Model, tr: ElementRecord): TransitionRef {
-  const from = tr.source?.[0];
-  const to = tr.target?.[0];
-  return {
-    id: tr.id,
-    name: tr.declaredName ?? '',
-    qualifiedName: model.qualifiedName(tr.id) || tr.id,
-    from: from ? stateRef(model, from) : null,
-    to: to ? stateRef(model, to) : null,
-    // `triggerLabelOf`, not `attrs.trigger`: a completion transition has no
-    // label at all and a machine of them must never be shown one it does not
-    // have — the same rule `./explore` states for `reach`.
-    label: triggerLabelOf(tr),
-  };
-}
-
 /** The witness run, opening configuration first. */
 function traceOf(model: Model, leaf: ProductNode): TraceStep[] {
   const chain: ProductNode[] = [];
@@ -1921,6 +1941,10 @@ function traceOf(model: Model, leaf: ProductNode): TraceStep[] {
     };
   });
 }
+
+/** That the walk has a state in no configuration of a run that goes through it ({@link ExploreResult.passed}). */
+const passedSentence = (model: Model, state: ElementId): string =>
+  `a region may come to \`${model.qualifiedName(state) || state}\` and leave it again while another region is between two of its actions (SysML v2 §7.18.1), so the steps of the walk do not show every sequence of states`;
 
 /**
  * Why a cycle cannot be run for ever, where it takes time and never leaves a state with a dwell of its own: that state's
@@ -2096,7 +2120,7 @@ function replayParallelWitness(
   const qn = (id: ElementId | null | undefined): string => (id == null ? 'no state' : model.qualifiedName(id) || id);
   const steps = witness.slice(1);
   const wanted = steps.map((s) => (s.fires !== undefined ? [...s.fires] : s.transition === null ? [] : [s.transition.id]));
-  for (const s of steps) {
+  for (const s of witness) {
     if (s.declaration === false) {
       return {
         replays: false,
@@ -2225,20 +2249,6 @@ function restingLeaves(
     at = end + 1;
   }
   return out;
-}
-
-/** Why a walk stopped, in the words the report prints. */
-function boundSentence(hit: BoundHit): string {
-  switch (hit) {
-    case 'configs':
-      return 'the configuration bound was reached';
-    case 'depth':
-      return 'the depth bound was reached';
-    case 'completion':
-      return `a completion chain longer than the ${MAX_COMPLETION}-step chase budget was found`;
-    default:
-      return '';
-  }
 }
 
 /** The row a refused property produces: inconclusive, with the reason. */
@@ -2456,7 +2466,7 @@ function checkPropertyRow(
   // transition): the interpreter fires it on a clock advance after the chase
   // stopped, and the chase goes on from there. Read from the walk's own census.
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const found = search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun);
+  const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun));
   // ONE DEFINITION, in `./publishable`, and this is the reader that adds the
   // product-search conjunct: `found.boundHit === 'none'` becomes
   // `Publishability.searchComplete`, which is a field only a claim that ran a
@@ -2473,12 +2483,12 @@ function checkPropertyRow(
         // would be false too, and either word answers a question this row
         // declined. Same sentence `reachOne` prints, for the same reason.
         `undetermined under ${boundsSentence(bounds)} — ${walk.undeterminedGuards.length} guard(s) the walk could not evaluate${
-          boundHit === 'none' ? '' : `, and ${boundSentence(boundHit)}`
+          boundHit === 'none' ? '' : `, and ${boundSentence(boundHit, walk.ordersUnread)}`
         }`
       : `partial under ${boundsSentence(bounds)} — ${
           boundHit === 'none'
             ? 'a trigger the machine names was never offered'
-            : boundSentence(boundHit)
+            : boundSentence(boundHit, walk.ordersUnread)
         }`;
   const isCover = property.pattern.name === 'cover';
   const base = {
@@ -2596,6 +2606,19 @@ function checkPropertyRow(
   // `--max-configs` — and a reader given the wrong sentence raises the wrong
   // thing. `--allow-inconclusive` is scoped to `verification/timeout` and
   // `verification/unsupported-construct`, so this row keeps exit 2.
+  const about = besideOf(model, machineId, property);
+  const asked = about?.asked ?? about?.askedDoing;
+  if (asked !== undefined) {
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: ${isCover ? 'no witness was found, and the not-covered claim is not made' : 'no bad prefix was found, and that is no pass'}: ${askedBeside(asked)}.`,
+      exhaustive: false,
+      qualification: 'nothing was decided: the property reads a value the walk does not know',
+      witness: [],
+    };
+  }
   if (!guardsDecided) {
     const g = walk.undeterminedGuards[0];
     return {
@@ -2605,7 +2628,9 @@ function checkPropertyRow(
       detail:
         `inconclusive: ${walk.undeterminedGuards.length} guard(s) on this machine could not be ` +
         `evaluated — the first is \`${g.guard}\`${
-          g.unresolved.length > 0
+          g.why !== undefined
+            ? ` (${g.why})`
+            : g.unresolved.length > 0
             ? ` (no value is in scope for ${g.unresolved.map((n) => `\`${n}\``).join(', ')})`
             : ' (it did not evaluate to a value)'
         }. The walk did not decide whether those transitions are enabled, so this ` +
@@ -2639,6 +2664,16 @@ function checkPropertyRow(
       witness: [],
     };
   }
+  if (boundHit === 'orders') {
+    const none = isCover ? 'no witness was found, and the not-covered claim is not made' : found.activated ? 'no bad prefix was found' : "no explored run opened the property's scope";
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: ${none}: ${boundSentence(boundHit, walk.ordersUnread)}. A run in another order may be the one looked for. ${boundAdvice(boundHit)}`,
+      witness: [],
+    };
+  }
   if (!exhaustive) {
     return {
       ...base,
@@ -2647,11 +2682,24 @@ function checkPropertyRow(
       // `not-covered` is register row A5, a decreasing absence: it is withheld
       // here exactly where `pass` is, and this row says which claim went.
       detail: isCover
-        ? `inconclusive: bound exhausted — the not-covered claim is not made. No witness was found and the walk did not finish — ${boundSentence(boundHit) || 'a trigger the machine names was never offered'}. ` +
+        ? `inconclusive: bound exhausted — the not-covered claim is not made. No witness was found and the walk did not finish — ${boundSentence(boundHit, walk.ordersUnread) || 'a trigger the machine names was never offered'}. ` +
           `A missing witness in part of a graph is not a missing behaviour. ${boundAdvice(boundHit)}`
-        : `inconclusive: ${found.activated ? 'no bad prefix was found' : "no explored run opened the property's scope"}, and the walk did not finish — ${boundSentence(boundHit) || 'a trigger the machine names was never offered'}. ` +
+        : `inconclusive: ${found.activated ? 'no bad prefix was found' : "no explored run opened the property's scope"}, and the walk did not finish — ${boundSentence(boundHit, walk.ordersUnread) || 'a trigger the machine names was never offered'}. ` +
           'The absence of a violation in part of a graph is not the absence of one, and neither is ' +
           `the absence of an antecedent. ${boundAdvice(boundHit)}`,
+      witness: [],
+    };
+  }
+
+  // A state passed within one step is in no configuration of that run. Whether it is ever stood in the other orders tell, for the
+  // region may wait in it; what comes before or after it on that run nothing tells.
+  if (walk.passed !== undefined && !(property.scope.name === 'globally' && ['absence', 'universality', 'cover'].includes(property.pattern.name))) {
+    return {
+      ...base,
+      claim: 'inconclusive',
+      code: BEHAVIOUR_UNSUPPORTED_CODE,
+      detail: `inconclusive: no bad prefix was found, but ${passedSentence(model, walk.passed)}. ${boundAdvice('orders')}`,
+      exhaustive: false,
       witness: [],
     };
   }
@@ -2804,6 +2852,10 @@ function livenessRow(
   const refuse = (why: string): PropertyVerdict =>
     livenessRefusal(row, name, why, walk.boundHit, walk.unsupported);
   if (!gate.decreasingOk) return refuse(`${gate.sentence[0].toUpperCase()}${gate.sentence.slice(1)}.`);
+  if (walk.passed !== undefined) return refuse(`${passedSentence(model, walk.passed)}.`);
+  const about = besideOf(model, machineId, property);
+  const asked = about?.asked ?? about?.askedDoing;
+  if (asked !== undefined) return refuse(`Here ${askedBeside(asked)}.`);
   // A dwell the walk offers as an event at any time (a clock-free over-approximation): every run of the clocked
   // machine is a run of this graph (a dwell is taken only once its ticks have passed, which the graph allows), so a
   // pass here holds there, and a violating run is published only where it replays on the interpreter's abstract
@@ -2816,7 +2868,7 @@ function livenessRow(
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
   const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set() };
-  const found = search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph);
+  const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph));
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
   // A cut-graph decided row names the fenced states in its qualification; a cut-free one is byte-identical
   // to what it always printed (no golden row has a cut, so this moves no fixture row).
@@ -3069,7 +3121,7 @@ const GUARANTEED_SENTENCE = 'guaranteed — every maximal run of this machine re
  * The configurations of *G₀*: reachable from the opening WITHIN the
  * non-violating subgraph, in breadth-first order.
  *
- * SEEDED FROM NODE 0 AND NOWHERE ELSE, and empty when the opening itself
+ * SEEDED FROM THE OPENINGS AND NOWHERE ELSE, and empty when every opening itself
  * violates — `absence (state standby)` on a machine that opens in `standby`
  * is refuted at step 0 and every run violates. Reachability is taken INSIDE
  * *G*: a cycle entered only by passing through a violating configuration is
@@ -3078,12 +3130,12 @@ const GUARANTEED_SENTENCE = 'guaranteed — every maximal run of this machine re
  */
 function avoidingReach(
   successors: readonly (readonly number[])[],
+  openings: number,
   violates: (node: number) => boolean,
 ): number[] {
-  if (successors.length === 0 || violates(0)) return [];
   const seen = new Uint8Array(successors.length);
-  const order: number[] = [0];
-  seen[0] = 1;
+  const order = Array.from({ length: openings }, (_, v) => v).filter((v) => !violates(v));
+  for (const v of order) seen[v] = 1;
   for (let head = 0; head < order.length; head++) {
     for (const w of successors[order[head]]) {
       if (seen[w] === 1 || violates(w)) continue;
@@ -3101,11 +3153,10 @@ function avoidingReach(
  * the violation — which the chase budget bounds on a machine that names no
  * trigger.
  */
-function depthsFromOpening(successors: readonly (readonly number[])[]): Int32Array {
+function depthsFromOpening(successors: readonly (readonly number[])[], openings: readonly number[]): Int32Array {
   const depth = new Int32Array(successors.length).fill(-1);
-  if (successors.length === 0) return depth;
-  const queue = [0];
-  depth[0] = 0;
+  const queue = [...openings];
+  for (const v of openings) depth[v] = 0;
   for (let head = 0; head < queue.length; head++) {
     const v = queue[head];
     for (const w of successors[v]) {
@@ -3269,6 +3320,7 @@ function modalityOf(
   // even though `failedClause === null` already implies it, because this is
   // the line the MUST-NEVER list is about.
   if (!gate.walkIsExact) return withheld(`${NOT_DECIDED.walk} — ${gate.sentence}`);
+  if (walk.passed !== undefined) return withheld(`${NOT_DECIDED.walk} — ${passedSentence(model, walk.passed)}`);
 
   const target = atom.elementId!;
   const holdsAt = (i: number): boolean =>
@@ -3279,7 +3331,7 @@ function modalityOf(
         : leafHolds(walk, i, target);
   const violates = (i: number): boolean =>
     property.pattern.name === 'absence' ? holdsAt(i) : !holdsAt(i);
-  const g0 = avoidingReach(walk.successors, violates);
+  const g0 = avoidingReach(walk.successors, walk.openings, violates);
   const inG0 = new Uint8Array(walk.successors.length);
   for (const i of g0) inG0[i] = 1;
   const induced = walk.successors.map((targets, v) =>
@@ -3296,7 +3348,7 @@ function modalityOf(
   // named the cycle `a → b → a` as the run that avoids `v`, though the only
   // run that does is stopped by the budget at `p64`, and every run that
   // reaches the cycle goes through `v`.
-  const depth = walk.budgetStops.length > 0 ? depthsFromOpening(induced) : null;
+  const depth = walk.budgetStops.length > 0 ? depthsFromOpening(induced, g0.filter((v) => v < walk.openings)) : null;
   const withinBudget = (i: number): boolean =>
     depth === null || (depth[i] !== -1 && depth[i] <= bounds.maxCompletion);
   const comps = tarjanComponents(induced);
@@ -3341,7 +3393,7 @@ function modalityOf(
     // avoids the violation is a path of `maxCompletion` steps inside *G₀*,
     // and it ends where the budget stops it — there is one, since a path
     // inside *G₀* to a cycle or a sink past the budget is longer than that.
-    const ends = chaseEnds(walk.successors, bounds.maxCompletion, (i) => inG0[i] === 1);
+    const ends = chaseEnds(walk.successors, walk.openings, bounds.maxCompletion, (i) => inG0[i] === 1);
     if (ends.length === 0) return withheld(NOT_DECIDED.budget, 'budget');
     const stop = nameOf(ends[0]);
     return {
@@ -3365,7 +3417,7 @@ function modalityOf(
   // declaration-order run the budget stops at the 64th state.
   if (
     walk.budgetStops.length > 0 &&
-    chaseEnds(walk.successors, bounds.maxCompletion, (i) => inG0[i] === 1).length > 0
+    chaseEnds(walk.successors, walk.openings, bounds.maxCompletion, (i) => inG0[i] === 1).length > 0
   ) {
     return withheld(NOT_DECIDED.budget, 'budget');
   }
@@ -3427,11 +3479,11 @@ function trapOverlap(model: Model, walk: ExploreResult, cannot: ReadonlySet<numb
   return overlap;
 }
 
-/** The shortest number of steps from the opening into `target`, breadth-first over the relation. */
-function nearestDepth(successors: readonly (readonly number[])[], target: ReadonlySet<number>): number {
+/** The shortest number of steps from an opening into `target`, breadth-first over the relation. */
+function nearestDepth(successors: readonly (readonly number[])[], openings: number, target: ReadonlySet<number>): number {
   const depth = new Int32Array(successors.length).fill(-1);
-  const queue = [0];
-  depth[0] = 0;
+  const queue = Array.from({ length: openings }, (_, v) => v);
+  for (const v of queue) depth[v] = 0;
   for (let head = 0; head < queue.length; head++) {
     const v = queue[head];
     if (target.has(v)) return depth[v];
@@ -3441,7 +3493,7 @@ function nearestDepth(successors: readonly (readonly number[])[], target: Readon
       queue.push(w);
     }
   }
-  // Every node the walk numbered is reachable from node 0 by construction, so a
+  // Every node the walk numbered is reachable from an opening by construction, so a
   // non-empty target the loop never met is a defect in the producer.
   throw new Error('a configuration of the walk is not reachable from its opening');
 }
@@ -3582,8 +3634,8 @@ function recoveryRow(
   // residue, and both print the bound code.
   if (!gate.seenWhole) {
     return refused(
-      BOUND_EXHAUSTED_CODE,
-      `inconclusive: bound exhausted — the recovery claim is not made. ${gate.sentence}; neither "reachable from every configuration" nor its complement is a claim a partial relation supports. ${boundAdvice(walk.boundHit)}`,
+      walk.boundHit === 'orders' ? BEHAVIOUR_UNSUPPORTED_CODE : BOUND_EXHAUSTED_CODE,
+      `inconclusive: ${walk.boundHit === 'orders' ? '' : 'bound exhausted — '}the recovery claim is not made. ${gate.sentence}; neither "reachable from every configuration" nor its complement is a claim a partial relation supports. ${boundAdvice(walk.boundHit)}`,
       gate.sentence,
       withheld,
     );
@@ -3725,7 +3777,7 @@ function recoveryRow(
   return decided(
     'fail',
     'verification/refuted',
-    `not recoverable: ${cannot.length} configuration(s) cannot reach \`${atom.text}\`: {${names.join(', ')}}${resting}; the nearest is entered in ${nearestDepth(walk.successors, cannotSet)} step(s) from \`${opening}\`.${overlapClause(overlap)}`,
+    `not recoverable: ${cannot.length} configuration(s) cannot reach \`${atom.text}\`: {${names.join(', ')}}${resting}; the nearest is entered in ${nearestDepth(walk.successors, walk.openings, cannotSet)} step(s) from \`${opening}\`.${overlapClause(overlap)}`,
     cannot.length,
     overlap,
   );
@@ -4001,7 +4053,11 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
       );
     }
   }
-  for (const text of texts) rows.push(checkProperty(model, machineId, text, explore));
+  const only = onlyWhile(model, machineId);
+  for (const text of texts) {
+    const row = checkProperty(model, machineId, text, explore);
+    rows.push(only === '' ? row : { ...row, qualification: `${row.qualification}${only}` });
+  }
   // Each instance that redefines a value the machine's guards read checks the same properties over its own values
   // (`instanceContextsOf`, as `reach` walks it); a row is added where its verdict is not the definition's.
   const fenced: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [];

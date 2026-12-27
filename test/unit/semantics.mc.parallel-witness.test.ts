@@ -45,10 +45,10 @@ describe('a witness on a parallel machine is replayed through the interpreter', 
   });
 
   it('coupled regions whose shortest witness needs the other order: withheld, with the reason', async () => {
-    // r2 reads n, r1 writes it: n == 1 holds for r2 only when r1 fires first (declaration order below puts r2 first).
+    // r2 reads n, r1 writes it: n == 1 holds for r2 only when r1 fires first (declaration order below puts r2 first, to b3).
     const src = `package P { item def f; state def M { attribute n : Integer = 0; entry; then p;
       state p parallel {
-        state r2 { entry; then b1; state b1; state b2; transition t2 first b1 accept f if n == 1 then b2; }
+        state r2 { entry; then b1; state b1; state b2; state b3; transition t2 first b1 accept f if n == 1 then b2; transition t3 first b1 accept f if n == 0 then b3; }
         state r1 { entry; then a1; state a1; state a2 { entry assign n := 1; } transition t1 first a1 accept f then a2; }
       }
       state q; transition go first p accept g then q; } }`;
@@ -59,6 +59,10 @@ describe('a witness on a parallel machine is replayed through the interpreter', 
     expect(v.code).toBe(WITNESS_NOT_REPLAYED_CODE);
     expect(v.detail).toContain('declaration order');
     expect(v.witness).toEqual([]);
+    // Without t3, r2 waits in b1 and a second f takes it to b2 in the order written: a run of the interpreter, one step longer.
+    const later = await load(src.replace(/transition t3.*?b3; /, ''));
+    const w = checkProperty(later, find(later, 'P::M').id, prop({ pattern: 'absence', p: 'state b2' }));
+    expect([w.claim, w.witness.length]).toEqual(['fail', 3]);
   });
 
   it('the profile no longer says a witness is withheld on every parallel machine', () => {
@@ -98,7 +102,7 @@ describe('a witness that opens at the parallel composite is replayed region by r
   it('the coupled-order refusal still holds at a parallel root', async () => {
     const src = `package P { item def f; state def M { attribute n : Integer = 0; entry; then p;
       state p parallel {
-        state r2 { entry; then b1; state b1; state b2; transition t2 first b1 accept f if n == 1 then b2; }
+        state r2 { entry; then b1; state b1; state b2; state b3; transition t2 first b1 accept f if n == 1 then b2; transition t3 first b1 accept f if n == 0 then b3; }
         state r1 { entry; then a1; state a1; state a2 { entry assign n := 1; } transition t1 first a1 accept f then a2; }
       } } }`;
     const model = await load(src);

@@ -21,7 +21,8 @@
  *    constrain a measure by half a requirement while the line said no
  *    requirement had been read. The standard's own way to state a range as a
  *    FACT is `assert constraint { … }` (§2.1), and that is an axiom here.
- *  - **Optimality is claimed only where νZ can deliver it.** z3's `Optimize` is
+ *  - **Optimality is claimed only where νZ can deliver it, and never on its word.** An optimum is
+ *    published once two plain checks confirm it. z3's `Optimize` is
  *    complete for LINEAR real arithmetic; over a nonlinear objective or a
  *    nonlinear axiom set it still returns a value, and calling that value "the
  *    optimum" would be the one sentence §3.7 forbids outright. Such a run is
@@ -84,12 +85,16 @@ import { type ElementId, type Model } from '@core/index';
 import {
   contractsOf,
   type Contract,
+  type ContractVariable,
   type Fragment,
   type Refusal,
   type RefusalReason,
 } from './contracts';
 import { isLiteralValueAxiom } from './consistency';
 import { equatedPartsMeasureRefusal } from './defining-equation';
+import { effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { resolveFreeFeatures } from './engines/smt';
+import { releasedRows } from './released-values';
 import { operandDerivation, refusalSentence } from './units-eval';
 import { rereadRelation, termRational, tieSentence, type PointValues } from './exact';
 import {
@@ -100,6 +105,7 @@ import {
   reachedBy,
   refusalReaches,
   unreadRowRefusal,
+  valueNamed,
   type Obligation,
   type RefusalReach,
 } from './obligations';
@@ -108,12 +114,14 @@ import {
   encodeScript,
   encodeVariables,
   renderRational,
+  type Rational,
   symbolOf,
   type EncodeVariable,
   type EncodedRelation,
   type ScriptAssertion,
   type SmtScript,
 } from './smt/encode';
+import { shapeOfTerm } from './smt/shape';
 import {
   attachClasses,
   classifyRow,
@@ -220,7 +228,7 @@ export interface BoundsOptions {
 
 /** What one optimisation came to. */
 export type BoundOutcome =
-  /** An optimum whose optimality νZ established, attained at the witness. */
+  /** An optimum νZ gave and two plain checks confirmed, attained at the witness. */
   | 'optimum'
   /** An exact bound the design approaches and never attains (`x < 5`). */
   | 'supremum'
@@ -535,6 +543,58 @@ interface Prepared {
 }
 
 /**
+ * The name and the feature a measure spelled `spelling` has in `reading`, and whether that is of another instance than the one
+ * spelled: `P::uav::battery::capacity` names the uav's own as `uav.battery.capacity` does, though the feature it finds is the pack's.
+ */
+function measureOf(reading: Model, id: ElementId, spelling: string, rows: readonly Obligation[]): [readonly [string, ElementId] | undefined, boolean] {
+  const named = (s: string): readonly [string, ElementId] | undefined => resolveFreeFeatures(reading, [s], rows, { measure: true }).features.entries().next().value;
+  const steps = spelling.split('::');
+  if (steps.length === 1 || `::${reading.qualifiedName(id)}`.endsWith(`::${spelling}`)) return [named(spelling), false];
+  const read = new Map(rows.flatMap((r) => r.vars).filter((v) => `::${v.qualifiedName}`.endsWith(`::${spelling}`)).map((v) => [v.qualifiedName, v.featureId] as const));
+  if (read.size === 1) return [[...read][0], false];
+  for (let i = 0; i < steps.length - 1; i++) {
+    const own = named(steps.slice(i).join('.'));
+    if (own !== undefined && own[0] !== effectiveQualifiedName(reading, own[1])) return [own, false];
+  }
+  return [named(spelling), true];
+}
+
+/** A relation refused as its type states it is one relation, not one more for the instance the measure is of. */
+function once(refused: readonly RefusedAxiom[]): RefusedAxiom[] {
+  const ids = new Set(refused.map((r) => r.id));
+  return refused.filter((r) => !r.id.includes('@') || !ids.has(r.id.split('@')[0]!));
+}
+
+/**
+ * A requirement on H is read over the value every H has, `H::x`, and holds of h2 as of any. Beside each such value a requirement
+ * reads, the measure's instance has that value as its own: the two are one here. (The requirements are all that is read so:
+ * what a type asserts is filed for the instance itself.)
+ */
+function sameInstance(model: Model, at: NonNullable<ContractVariable['instance']>, assertions: readonly Assertion[], free: ReadonlySet<string>): Assertion[] {
+  const variables = (kind: 'axiom' | 'premise'): Map<string, { v: ContractVariable; row: EncodedRow }> =>
+    new Map(assertions.filter((a) => a.assertion.kind === kind).flatMap((a) => a.rows.flatMap((row) => row.row.vars.map((v) => [v.qualifiedName, { v, row }] as const))));
+  const [held, required] = [variables('axiom'), variables('premise')];
+  const out: Assertion[] = [];
+  for (const { instance, reader } of [...at.enclosing, { instance: at.path, reader: at.reader }]) {
+    const types = generalizationsOf(model, reader).filter((g) => g.attrs.isLibrary !== true).map((g) => effectiveQualifiedName(model, g.id));
+    for (const [name, own] of held) {
+      if (!name.startsWith(`${instance}::`)) continue;
+      for (const type of types) {
+        const other = required.get(`${type}${name.slice(instance.length)}`);
+        if (other === undefined || other.v.qualifiedName === name) continue;
+        const row: Obligation = { ...own.row.row, expression: `${name} == ${other.v.qualifiedName}`, node: null, vars: [own.v, other.v] };
+        const vars = encodeVariables(row.vars, {}, { scaled: false, free });
+        const [a, b] = [symbolOf(name), symbolOf(other.v.qualifiedName)];
+        if (a === undefined || b === undefined) continue;
+        const encoded: EncodedRelation = { ok: true, term: `(= ${a} ${b})`, nonlinear: false, syntacticNonlinear: false, nonlinearIn: [], sideConditions: [], reads: [name, other.v.qualifiedName], shape: shapeOfTerm(`(= ${a} ${b})`, vars, { syntacticNonlinear: false, hasSideConditions: false, reads: [name, other.v.qualifiedName] }) };
+        out.push({ assertion: { kind: 'axiom', name: row.expression, term: encoded.term }, rows: [{ row, vars, encoded, rereadable: false }] });
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The pure half of a run: release, encode, and gather what the measure reaches.
  *
  * Separated from the deciding half because BOTH halves are needed even when
@@ -557,11 +617,10 @@ export function prepareBounds(
 ): Prepared {
   // A caller's rows are used only if they are this model's own default worklist
   // at its current revision; any others are read afresh (C-F4).
-  const rows =
+  const stated =
     opts.rows !== undefined && opts.rowsRev === model.rev && isCurrentWorklist(model, opts.rows)
       ? opts.rows
       : obligationsOf(model);
-  const measureName = opts.measureSymbol ?? model.qualifiedName(opts.measureId);
 
   // THE RELEASE. `--free F` drops the axiom that PINS F, exactly as it does in
   // `verify`; `--free all` drops every feature value the file states, which is
@@ -569,16 +628,33 @@ export function prepareBounds(
   // `bind` edge and an `assert constraint` are separate statements about the
   // design and deleting them would widen the space past what was asked for.
   const explicit = opts.free ?? new Set<string>();
-  const free = new Set<string>(explicit);
+  const names = new Set<string>(explicit);
+  const literals = new Set<ElementId>();
   if (opts.freeAll === true) {
     // `all` is every value the file STATES — a closed expression — and not
     // every feature-value row: `mtow = emptyMass + payload` says how the model
     // COMPUTES a quantity, and releasing it would answer over a design that has
     // no equations in it. The rule is `consistency`'s, imported rather than
     // rewritten.
-    for (const r of rows) if (isLiteralValueAxiom(model, r)) free.add(r.element.qualifiedName);
+    for (const r of stated) {
+      if (!isLiteralValueAxiom(model, r)) continue;
+      names.add(r.element.qualifiedName);
+      literals.add(r.instance?.baseId ?? r.element.id);
+    }
   }
-  const released = [...free].sort();
+  const released = [...names].sort();
+  // `h2.x` is what h2 has: what the types of h2 assert of it is read for it, whether a relation of the model reads it or not.
+  const reads = opts.measureSpelling === undefined ? [] : [opts.measureSpelling];
+  const first = releasedRows(model, stated, names, { ids: literals, worklist: { reads } });
+  const asked = opts.measureSpelling === undefined ? undefined : valueNamed(first.model, opts.measureSpelling);
+  const isRead = (list: readonly Obligation[]): boolean => list.some((r) => r.vars.some((v) => v.qualifiedName === asked?.qualifiedName));
+  const run = asked === undefined || isRead(first.rows) || first.rows !== stated ? first : { ...first, rows: obligationsOf(model, { reads }) };
+  const { rows, free } = run;
+  // The measure has the name its instance has once values are released: `h.x` is not every H's x then.
+  const [own, ofAnother] = asked?.instance !== undefined && isRead(rows) ? [[asked.qualifiedName, asked.featureId] as const, false] : run.model === model || opts.measureSpelling === undefined ? [undefined, false] : measureOf(run.model, opts.measureId, opts.measureSpelling, rows);
+  const measureId = own?.[1] ?? opts.measureId;
+  const measureSymbol = own?.[0] ?? opts.measureSymbol;
+  const measureName = measureSymbol ?? model.qualifiedName(measureId);
 
   const encoded = rows.map((row) => encodeRow(row, free));
 
@@ -586,21 +662,21 @@ export function prepareBounds(
   // this run does not assert. A feature released by `--free all` is still the
   // feature the file declares, with the unit the file declares.
   let measure: MeasureRef | null = null;
-  for (const row of encoded) {
-    const v = row.row.vars.find(
-      (x) => x.featureId === opts.measureId && (opts.measureSymbol === undefined || x.qualifiedName === opts.measureSymbol),
-    );
-    if (!v) continue;
-    const el = model.get(opts.measureId);
+  const naming = (list: readonly Obligation[], is: (x: ContractVariable) => boolean): ContractVariable | undefined => list.flatMap((r) => r.vars).find(is);
+  const v =
+    naming(rows, (x) => x.featureId === measureId && (measureSymbol === undefined || x.qualifiedName === measureSymbol)) ??
+    // Released, it is read by no row where only the one that stated its value did: it is unbounded, not unknown.
+    (rows === stated || ofAnother ? undefined : naming(stated.filter((r) => r.encodable === true), (x) => x.featureId === opts.measureId));
+  if (v !== undefined) {
+    const el = model.get(measureId);
     measure = {
-      id: opts.measureId,
+      id: measureId,
       qualifiedName: measureName,
       ...(el?.declaredName !== undefined ? { declaredName: el.declaredName } : {}),
       unit: v.unit,
       siFactor: v.siFactor,
       siOffset: v.siOffset,
     };
-    break;
   }
 
   const assertions: Assertion[] = [];
@@ -688,15 +764,16 @@ export function prepareBounds(
     }
   }
 
+  if (requirements.length > 0 && asked?.instance !== undefined) assertions.push(...sameInstance(model, asked.instance, assertions, free));
   const { kept, reached } = reachable(assertions, [measureName]);
   const reachedSet = reachedBy([
     ...kept.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((v) => v.qualifiedName) }))),
     { vars: [], symbols: reached },
   ]);
   const features = new Set(reachedSet.features);
-  features.add(opts.measureId);
+  features.add(measureId);
   const relevant = refusedReach.filter((r) => refusalReaches(r.reach, { features, symbols: reachedSet.symbols }));
-  const relevantRefusals = relevant.map((r) => r.axiom);
+  const relevantRefusals = once(relevant.map((r) => r.axiom));
   const variables: EncodeVariable[] = [];
   const seen = new Set<string>();
   for (const a of kept) {
@@ -707,9 +784,9 @@ export function prepareBounds(
     }
   }
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
-  const read = free.has(measureName) ? undefined : operandDerivation(model, opts.measureId);
+  const read = free.has(measureName) ? undefined : operandDerivation(model, measureId);
   const equated =
-    equatedPartsMeasureRefusal(model, opts.measureId, measureName, opts.measureSpelling) ??
+    equatedPartsMeasureRefusal(model, measureId, measureName, opts.measureSpelling) ??
     (read !== undefined ? refusalSentence(read.derivation, measureName, read.byDefinition) : undefined) ??
     // Nor has one an asserted relation gives it over a name of two values: of those the model states for a feature,
     // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
@@ -717,7 +794,7 @@ export function prepareBounds(
   return {
     measure,
     assertions: kept,
-    refused,
+    refused: once(refused),
     relevantRefusals,
     relevantRefusedRows: relevant.map((r) => r.row),
     ...(equated !== undefined ? { equated } : {}),
@@ -1026,20 +1103,28 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
       { timeoutMs: opts.timeoutMs, variables: symbols },
     );
     checks += 1;
-    // A MIXED-SORT SCRIPT'S ANSWER IS CHECKED, NOT TRUSTED (see {@link mixesSorts}). An optimum is
-    // kept when two plain checks agree with it, a decision procedure that is not νZ: nothing feasible lies
-    // beyond it and the value itself is taken. Any other answer is replaced by one established over an integer
-    // branch ({@link establishedOverBranches}), or withheld.
-    if (mixed && prepared.relevantRefusals.length === 0 && outcome.status === 'sat' && outcome.bound !== null) {
+    // AN OPTIMUM IS CHECKED, NOT TRUSTED, WHATEVER THE SORTS: it is kept when two plain checks agree with it, a decision
+    // procedure that is not νZ: nothing feasible lies beyond it and the value itself is taken. z3's optimiser has open
+    // faults on scripts of Integers alone too (issues 11517, 11558, 11581). Of a mixed-sort script (see {@link mixesSorts})
+    // no other answer is kept either. What is not kept is replaced by one established over an integer branch
+    // ({@link establishedOverBranches}), or withheld.
+    const optimum = outcome.bound !== null && outcome.bound.infinite === 0 && outcome.bound.epsilon === 0;
+    if (
+      (mixed || (optimum && !prepared.syntacticNonlinear)) &&
+      prepared.relevantRefusals.length === 0 &&
+      outcome.status === 'sat' &&
+      outcome.bound !== null
+    ) {
       const b = outcome.bound;
-      const at = `(to_real ${symbol})`;
-      const term = `(to_real ${b.term})`;
-      let kept = b.infinite === 0 && b.epsilon === 0;
+      const value = optimum ? termRational(b.term) : undefined;
+      const claims = value === undefined ? [] : ([[sense === 'max' ? '>' : '<', 'unsat'], ['=', 'sat']] as const).map(([op, want]) => [measureIs(symbol!, objectiveSort, op, value), want] as const);
+      let kept = claims.length > 0;
       if (kept) {
-        for (const [claim, want] of [
-          [`(${sense === 'max' ? '>' : '<'} ${at} ${term})`, 'unsat'],
-          [`(= ${at} ${term})`, 'sat'],
-        ] as const) {
+        for (const [claim, want] of claims) {
+          if (claim === undefined) {
+            kept = false;
+            break;
+          }
           const answer = await opts.backend.check(`${script.text}${preamble}(assert ${claim})\n`, {
             timeoutMs: opts.timeoutMs,
             variables: symbols,
@@ -1055,7 +1140,9 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
       if (!kept) {
         const branched = prepared.syntacticNonlinear
           ? { why: 'the script is not linear, so no branch of it is the pure linear real arithmetic νZ decides', checks: 0 }
-          : await establishedOverBranches(sense, {
+          : !mixed && objectiveSort !== 'Int'
+            ? { why: 'no feature of the script is an Integer, so it has no other branch', checks: 0 }
+            : await establishedOverBranches(sense, {
               prepared,
               opts,
               script,
@@ -1075,10 +1162,15 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
           outcome: 'inconclusive',
           code: OPTIMALITY_NOT_ESTABLISHED_CODE,
           detail:
-            `no ${sense} of \`${prepared.measure.qualifiedName}\` is claimed: the script mixes Integer and Real ` +
-            `features, a shape on which z3’s νZ was found to answer with a bound that a feasible point lies beyond ` +
-            `(an infimum or a supremum approached from outside the feasible set, or an optimum that is not the ` +
-            `tightest), so an answer of that kind is withheld unless it is established: an optimum two plain checks ` +
+            `no ${sense} of \`${prepared.measure.qualifiedName}\` is claimed: ` +
+            (mixed
+              ? `the script mixes Integer and Real ` +
+                `features, a shape on which z3’s νZ was found to answer with a bound that a feasible point lies beyond ` +
+                `(an infimum or a supremum approached from outside the feasible set, or an optimum that is not the ` +
+                `tightest), so an answer of that kind is withheld unless it is established`
+              : `z3’s νZ answered \`${b.term}\`, which the plain solver does not confirm (that nothing feasible lies beyond ` +
+                `it, and that a design takes it), so it is withheld unless it is established`) +
+            `: an optimum two plain checks ` +
             `confirm, or a bound νZ finds over one integer branch (every Integer feature fixed at a feasible ` +
             `point’s value) that one plain check shows nothing feasible lies beyond. None was: ${branched.why}. A ` +
             `limit of this tool, not a defect in the model. ${census}`,
@@ -1091,19 +1183,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
         continue;
       }
     }
-    const row = boundRow(sense, outcome, prepared, census, checks - before);
-    // On a mixed script an optimum stands on the two plain checks above, not on νZ alone: say so.
-    bounds.push(
-      mixed && prepared.relevantRefusals.length === 0 && row.outcome === 'optimum'
-        ? {
-            ...row,
-            detail: row.detail.replace(
-              'optimality established by z3’s νZ',
-              'confirmed by two plain checks beside z3’s νZ',
-            ),
-          }
-        : row,
-    );
+    bounds.push(boundRow(sense, outcome, prepared, census, checks - before));
   }
 
   return {
@@ -1136,7 +1216,10 @@ function mixesSorts(symbols: readonly string[], variables: readonly EncodeVariab
 /** How many integer branches {@link establishedOverBranches} tries before it keeps the withheld answer. */
 export const MIXED_BRANCH_CAP = 16;
 
-/** What a mixed-sort row stands on in place of νZ alone, said on every row it established. */
+/** What every optimum stands on that no branch established. */
+const CONFIRMED_NOTE = 'confirmed by two plain checks beside z3’s νZ';
+
+/** What a row stands on that a branch established. */
 const BRANCH_ESTABLISHED_NOTE =
   'established over an integer branch: every Integer feature fixed at a feasible point’s value, z3’s νZ over the ' +
   'pure-Real rest, and one plain check over the whole script that nothing feasible lies beyond it';
@@ -1149,8 +1232,8 @@ const BRANCH_ESTABLISHED_NOTE =
  * trusted on in every all-Real script. So, starting from a feasible point a plain check gives:
  *  1. fix every Integer symbol at the point's value and optimise the branch with νZ, which gives `v`;
  *  2. check the WHOLE script for a point beyond `v` — strictly beyond for an attained value, at or beyond for
- *     a value the branch only approaches. `unsat` establishes `v`: the branch reaches it, nothing feasible
- *     lies past it, and nothing attains an approached one;
+ *     a value the branch only approaches. `unsat` establishes `v`: the branch reaches it (an attained one is asked for
+ *     in its turn), nothing feasible lies past it, and nothing attains an approached one;
  *  3. `sat` is a feasible point beyond `v`: the next branch starts from it.
  * An unbounded branch is a subset of the feasible set, so the whole set is unbounded and needs no check. An
  * Integer measure is constant in a branch, so its unboundedness is never established this way. What this relies
@@ -1238,9 +1321,17 @@ async function establishedOverBranches(
       return { why: `νZ over integer branch ${branch} answered \`${b.term}\`, which no plain check can compare`, checks };
     }
     const beyond = sense === 'max' ? (b.epsilon === 0 ? '>' : '>=') : b.epsilon === 0 ? '<' : '<=';
-    const past = await ask(`${script.text}${preamble}(assert (${beyond} (to_real ${symbol}) ${renderRational(v)}))\n`);
+    const claim = measureIs(symbol, run.objectiveSort, beyond, v);
+    if (claim === undefined) return { why: `νZ over integer branch ${branch} gave an Integer measure the value \`${b.term}\``, checks };
+    const past = await ask(`${script.text}${preamble}(assert ${claim})\n`);
     checks += 1;
     if (past.status === 'unsat') {
+      if (b.epsilon === 0) {
+        // Nor is νZ's word taken that the branch reaches it.
+        const taken = await ask(`${script.text}${preamble}(assert ${measureIs(symbol, run.objectiveSort, '=', v)!})\n`);
+        checks += 1;
+        if (taken.status !== 'sat') return { why: `νZ over integer branch ${branch} answered \`${b.term}\`, and the plain check for a design that takes it answered ${taken.status}`, checks };
+      }
       return { row: establishedRow(boundRow(sense, outcome, prepared, run.census, 0), run.census), checks };
     }
     if (past.status !== 'sat') {
@@ -1254,11 +1345,17 @@ async function establishedOverBranches(
 /** A row {@link establishedOverBranches} decided, saying what it stands on; an undecided one as it is. */
 function establishedRow(row: Bound, census: string): Bound {
   if (row.outcome === 'optimum') {
-    return { ...row, detail: row.detail.replace('optimality established by z3’s νZ', BRANCH_ESTABLISHED_NOTE) };
+    return { ...row, detail: row.detail.replace(CONFIRMED_NOTE, BRANCH_ESTABLISHED_NOTE) };
   }
   if (row.outcome !== 'unbounded' && row.outcome !== 'supremum' && row.outcome !== 'infimum') return row;
   const head = row.detail.endsWith(census) ? row.detail.slice(0, row.detail.length - census.length) : `${row.detail} `;
   return { ...row, detail: `${head}(${BRANCH_ESTABLISHED_NOTE}) ${census}` };
+}
+
+/** `symbol op v`, in the sort the measure is declared in; `undefined` where an Integer is compared with what is none. */
+function measureIs(symbol: string, sort: string, op: string, v: Rational): string | undefined {
+  if (sort !== 'Int') return `(${op} ${symbol} ${renderRational(v)})`;
+  return v.den === 1n ? `(${op} ${symbol} ${integerTerm(v.num)})` : undefined;
 }
 
 /** z3's rendering of an integer (`3`, `(- 2)`) as the integer it is, or `undefined` for anything else. */
@@ -1459,7 +1556,7 @@ function boundRow(
     siValue: si(value),
     witness: outcome.witness,
     detail:
-      `${word} \`${name}\` = ${inUnit(value)} exactly (linear optimum, optimality established by z3’s νZ) ` +
+      `${word} \`${name}\` = ${inUnit(value)} exactly (linear optimum, ${CONFIRMED_NOTE}) ` +
       `${census}`,
   };
 }

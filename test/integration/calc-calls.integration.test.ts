@@ -2,6 +2,8 @@
  * A call of a calculation, asked of every part of the tool that reads a value: each gives the answer the formula gives where the
  * call stands, or says it cannot ({@link ../support/one-reading}).
  */
+import { ModelApi } from '../../src/api/sdk';
+import { loadModelText } from '../../src/text/load';
 import { describe, expect, it } from 'vitest';
 import { askEverywhere, askReports, reportedX, valuesOfX, type Truth, type Way } from '../support/one-reading';
 
@@ -109,4 +111,40 @@ describe('a call of a calculation, every surface', () => {
     expect(Object.entries(got).filter(([, v]) => v !== undefined && !(typeof v === 'number' && x !== undefined && Math.abs(v - x) <= 1e-9 * Math.abs(x)))).toEqual([]);
     if (x !== undefined) expect(got.table).toBeCloseTo(x, 9);
   }, 120_000);
+});
+
+describe('a call where a value is a variant’s, a part’s own, or of nothing', () => {
+  const HEAD = 'private import ScalarValues::*; calc def Dbl { in x : Real; return r : Real = 2.0 * x; } calc def Un { in x : Real; in z : Real; return r : Real = x; } attribute w : Real;';
+  const CAR =
+    'part def Q { attribute q : Real default = 1.0; attribute k : Real = Dbl(2.0); } part def Car { variation part pt : Q { variant part va : Q { :>> q = 5.0; } variant part vb : Q { :>> q = 6.0; } } } part car : Car;';
+  const HELD = 'part def H { attribute m : Real; } requirement def R { subject s : H; require constraint { CALL <= 10.0 } } requirement r : R; part h : H { :>> m = 9.0; satisfy r; }';
+  const checksOf = async (body: string) => {
+    const { model } = await loadModelText(`package P { ${HEAD} ${body} }`);
+    return new ModelApi(model!).checkConstraints();
+  };
+
+  it('is undecided through a variation whose variants give the argument, as the formula by hand is', async () => {
+    for (const f of ['Dbl(car.pt.q)', '2.0 * car.pt.q']) {
+      const [c] = await checksOf(`${CAR} constraint c { ${f} <= 4.0 }`);
+      expect([f, c!.result]).toEqual([f, 'unknown']);
+      expect(c!.message).toContain('the variation pt');
+    }
+  });
+
+  it('is decided there where no variant changes what it reads', async () => {
+    expect((await checksOf(`${CAR} constraint c { car.pt.k <= 4.0 }`)).map((c) => c.result)).toEqual(['satisfied']);
+  });
+
+  it('says why it is not read, and in the author’s words what was, in a model with a variation', async () => {
+    const [un, dbl] = await checksOf(`${CAR} constraint c { Un(1.0, w) <= 4.0 } constraint d { Dbl(3.0) <= 4.0 }`);
+    expect(un!.message).toContain('`Un` is not read: its body does not read `z`');
+    expect([dbl!.result, (dbl as { written?: string }).written]).toEqual(['violated', 'Dbl(3.0) <= 4.0']);
+  });
+
+  it('is judged at the part that holds a satisfy with no `by`, as the formula by hand is', async () => {
+    for (const f of ['Dbl(s.m)', '2.0 * s.m']) {
+      const [c] = await checksOf(HELD.replace('CALL', f));
+      expect([f, c!.instances?.map((i) => i.result)]).toEqual([f, ['violated']]);
+    }
+  });
 });

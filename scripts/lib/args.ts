@@ -28,6 +28,8 @@ export interface FlagSpec {
   short?: string;
   /** `value` flags take an argument; `boolean` flags are present or absent. */
   kind: 'boolean' | 'value';
+  /** The value is a list with commas between, and what a repeat of the flag gives is added to it. */
+  list?: boolean;
   /** Metavariable shown in the help text for a value flag, e.g. `PATH`. */
   metavar?: string;
   /** One line, in the second person — this is what the user guide will quote. */
@@ -70,7 +72,8 @@ export function flagValue(args: ParsedArgs, name: string): string | undefined {
  * Accepts `--flag`, `--flag value`, `--flag=value` and short `-f` aliases;
  * `--` ends the options and makes every later token a positional. Repeating a
  * value flag keeps the last value, which is what a shell user expects from a
- * command they are editing in place.
+ * command they are editing in place. A flag whose value is a list keeps them all:
+ * `--free a --free b` answered with a still fixed would be read as an answer about both.
  */
 export function parseArgs(
   argv: readonly string[],
@@ -85,6 +88,10 @@ export function parseArgs(
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
   let optionsEnded = false;
+  const give = (spec: FlagSpec, value: string): void => {
+    const before = flags.get(spec.name);
+    flags.set(spec.name, spec.list === true && typeof before === 'string' ? `${before},${value}` : value);
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -112,7 +119,7 @@ export function parseArgs(
     if (eq !== -1) {
       const inline = token.slice(eq + 1);
       if (inline === '') return { error: `missing value for --${spec.name}` };
-      flags.set(spec.name, inline);
+      give(spec, inline);
       continue;
     }
     const next = argv[i + 1];
@@ -122,7 +129,7 @@ export function parseArgs(
     if (next === undefined || (next.startsWith('-') && next !== '-')) {
       return { error: `missing value for --${spec.name}` };
     }
-    flags.set(spec.name, next);
+    give(spec, next);
     i++;
   }
 

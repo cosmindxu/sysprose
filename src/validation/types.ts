@@ -13,7 +13,7 @@
  * but every diagnostic derived from parsing text carries `code` and `range`.
  */
 
-import type { Model } from '@core/index';
+import type { Model, Steps } from '@core/index';
 import type { InstanceCounts } from '@semantics/evaluate-model';
 
 /** Diagnostic severities, ordered most→least severe for sorting. */
@@ -128,6 +128,11 @@ export interface ValidationRule {
   severity: Severity;
   /** Inspect the model and return findings (no mutation). */
   run(model: Model): Diagnostic[];
+  /**
+   * The same in steps, for a rule that takes long on a large model: yields where
+   * the page may draw. `run` then drains it, so the two are one implementation.
+   */
+  steps?(model: Model): Steps<Diagnostic[]>;
 }
 
 /** Numeric rank used to sort diagnostics by severity (lower = more severe). */

@@ -518,6 +518,25 @@ describe('variability — flow residuals per configuration (var-flows2)', () => 
     expect(b[0].why).toContain('`in`');
     expect(broken(mk('PD'))).toEqual([]);
   });
+
+  it('a direction written in a conjugated port is as written, in the port and in a variant of it', () => {
+    const mk = (eng: string, variant: string) => `package P { ${HEAD} port def PD { in item f : Fuel; } port def PO { out item f : Fuel; } part def Eng { port p : ${eng} }
+      part def Car { variation part x : Eng { variant part a : Eng; variant part b : ${variant} }
+        part ecu { port q : Qw; } flow of Fuel from x.p.f to ecu.q.f; } ${cars} }`;
+    const OUT: [string, string][] = [
+      ['~PD;', 'Eng { port :>> p : ~PD { out item :>> f; } }'],
+      ['~PD;', 'Eng { port :>> p { out item :>> f; } }'],
+      ['~PD { out item :>> f; }', 'Eng;'],
+      ['~PD { out item :>> f; }', 'Eng { port :>> p; }'],
+      ['PO;', 'Eng { port :>> p : PO, ~PD; }'],
+    ];
+    for (const [eng, variant] of OUT) expect(broken(mk(eng, variant)), `${eng} / ${variant}`).toEqual([]);
+    for (const [eng, variant] of [['~PD;', 'Eng { port :>> p : ~PD { in item :>> f; } }'], ['PO;', 'Eng { port :>> p : PO { in item :>> f; } }'], ['~PD;', 'Eng { port :>> p : PD; }']] as const) {
+      const b = broken(mk(eng, variant));
+      expect(b.map((x) => x.why), `${eng} / ${variant}`).toEqual([expect.stringContaining('`in`')]);
+      expect(b[0]!.configuration).toContain('b');
+    }
+  });
 });
 
 describe('variability — deeper value chains per configuration (var-flows)', () => {

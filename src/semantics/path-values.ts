@@ -15,20 +15,32 @@
  *    not (it is on no line of the step's type), so there the two would differ.
  * Any other value given by a path stays where it is, and the feature gets one no check can read ({@link UNREAD}) in the
  * nested place: read past, the type's own `mass default = 300` would answer for a car whose text says 100.
+ *
+ * A `satisfy r;` with no `by` is read by the part that holds it ({@link satisfyByHolder}), as the text's meaning has it.
+ *
+ * A subject under another name than the general's (`requirement def B :> A { subject t : H2; }`) redefines it, as a parameter
+ * does ({@link subjectsRenamed}); and what a usage of multiplicity 0 would have is unread ({@link withholdAbsent}).
+ *
+ * A VARIATION is one of its variants (SysML v2 §7.6.7), and its own features say nothing of which: `variation part pt : Q`
+ * was read at Q's `q default = 1.0` beside variants with 5 and 6, and `pt.q <= 2.0` proved. So in the reading each feature a
+ * variant gives another value than the variation has is unread at the variation ({@link withholdVariations}). One every
+ * variant leaves as it is keeps its value, a variant its own, and what a configuration selects ({@link familyReading}) too.
  */
-import type { ElementId, ElementRecord } from '@core/index';
-import { isUsage, Model } from '@core/index';
-import { callsPutIn } from './calculation-calls';
+import type { AttrValue, ElementId, ElementRecord } from '@core/index';
+import { isDefinition, isUsage, Model } from '@core/index';
+import { callsNotedAs, callsPutIn } from './calculation-calls';
+import { conforms } from './conformance';
 import { isBindingEdge } from './connectors';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, redefinedBy, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure } from './inheritance';
 
-const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
+export const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
 /** What a step may say of itself without the two forms differing. */
 const LEAF_ATTRS: ReadonlySet<string> = new Set(['value', 'valueText', 'unit', 'type', 'lineComments', 'visibility', 'keywordless']);
 /** `attribute :>> engine.mass = 100;`, and `:>> engine.mass = 100;` with no keyword. */
 const isLeaf = (e: ElementRecord): boolean => e.eClass === 'AttributeUsage' || (e.eClass === 'ReferenceUsage' && e.attrs.keywordless === true);
 
 const readings = new WeakMap<Model, { rev: number; reading: Model }>();
+const families = new WeakMap<Model, { rev: number; reading: Model }>();
 const written = new WeakMap<Model, Model>();
 
 /** The model `m` is a reading of, or `m` itself. */
@@ -45,18 +57,112 @@ export function writtenElement(reading: Model, id: ElementId): ElementId {
 }
 
 /**
- * `model` with every value given by a path in its nested form and every call of its calculations put in
- * ({@link ./calculation-calls}), or `model` itself where there is neither.
+ * `model` as every check reads it: each value given by a path in its nested form, every call of its calculations put in
+ * ({@link ./calculation-calls}), and no value at a variation that its variants give otherwise; `model` itself where there is
+ * none of these. The calls come before the variations, so a call that reads what a variant gives is unread with it.
  */
 export function pathValuesNested(model: Model): Model {
+  if (written.has(model) && !isFamilyReading(model)) return model;
+  const from = familyReading(model);
+  const hit = readings.get(from);
+  if (hit !== undefined && hit.rev === from.rev) return hit.reading;
+  const reading = withholdVariations(from);
+  readings.set(from, { rev: from.rev, reading });
+  if (reading !== from) {
+    written.set(reading, writtenModel(from));
+    callsNotedAs(from, reading);
+  }
+  return reading;
+}
+
+/** {@link pathValuesNested} for a reader that selects the variants itself: a variation keeps what its type says of it. */
+export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
-  const hit = readings.get(model);
+  const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
   const reading = callsPutIn(read(model));
-  readings.set(model, { rev: model.rev, reading });
+  families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
 }
+
+/** The reading `model` in which each feature of `bound` has the value of the general it goes with, in place of its own. */
+export function boundReading(model: Model, bound: ReadonlyMap<ElementId, ElementRecord>): Model {
+  const reading = model.readingWith(new Map([...bound].map(([id, { attrs }]) => [id, { value: attrs.value, valueText: attrs.valueText, unit: attrs.unit }])));
+  written.set(reading, writtenModel(model));
+  callsNotedAs(model, reading);
+  return reading;
+}
+
+const releases = new WeakMap<Model, { released: ReadonlySet<ElementId>; from: Model }>();
+
+/** The reading `model` with no value at the features `released` ({@link ./released-values}); each keeps what it was as `released`. */
+export function releasedReading(model: Model, released: ReadonlySet<ElementId>): Model {
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  for (const id of released) {
+    const el = model.get(id);
+    // What a part or a subject is bound to is no value of the design.
+    if (el?.attrs.value === undefined || STEP_KINDS.has(el.eClass) || el.attrs.requirementRole !== undefined) continue;
+    // Without its own it would have the one it redefines, which nothing released: it keeps it, and no row states it.
+    if (redefinedClosure(model, el).some((g) => g.attrs.value !== undefined && !released.has(g.id))) {
+      changes.set(id, { released: el.attrs.value, ...(el.attrs.valueText === undefined ? {} : { releasedText: el.attrs.valueText }) });
+      continue;
+    }
+    const { value, valueText } = el.attrs;
+    changes.set(id, { value: undefined, valueText: undefined, released: value, ...(valueText === undefined ? {} : { releasedText: valueText }) });
+  }
+  const reading = model.readingWith(changes);
+  written.set(reading, writtenModel(model));
+  callsNotedAs(model, reading);
+  releases.set(reading, { released, from: model });
+  return reading;
+}
+
+/**
+ * For each of `sets`, the reading `model` in which the subject of each of its `requirements`, a V, is an `of`, a special of V:
+ * what a requirement asks of every V, asked of a W. It then reads what a W has, by the name and at the value it has there. A
+ * subject a value binds is that part, whatever its type is. Sets that read no subject at two types share one reading, for every
+ * reading is a worklist of its own; a set that changes nothing has `model`.
+ */
+export function readOf(model: Model, sets: readonly { requirements: readonly ElementId[]; of: ElementId | null | undefined }[]): Model[] {
+  // The subjects of each set, by their typings, and the type each is read at there.
+  const shared: { at: Map<ElementId, ElementId>; targets: Map<ElementId, readonly ElementId[]>; reading?: Model }[] = [];
+  const places = sets.map(({ requirements, of }) => {
+    const at = new Map<ElementId, ElementId>();
+    const targets = new Map<ElementId, readonly ElementId[]>();
+    if (of != null && isDefinition(model.get(of)?.eClass ?? '')) {
+      for (const subject of requirements.flatMap((r) => [r, ...generalizationsOf(model, r).map((g) => g.id)]).flatMap((r) => model.children(r))) {
+        if (subject.attrs.requirementRole !== 'subject' || subject.attrs.value !== undefined) continue;
+        const typing = model.edgesFrom(subject.id).find((e) => e.eClass === 'FeatureTyping');
+        const type = typing?.target?.[0];
+        if (type === undefined) continue;
+        const isOf = type !== of && conforms(model, of, type);
+        if (isOf) targets.set(typing!.id, [of]);
+        at.set(typing!.id, isOf ? of : type);
+      }
+    }
+    if (targets.size === 0) return undefined;
+    let place = shared.find((s) => [...at].every(([id, type]) => (s.at.get(id) ?? type) === type));
+    if (place === undefined) shared.push((place = { at: new Map(), targets: new Map() }));
+    for (const [id, type] of at) place.at.set(id, type);
+    for (const [id, to] of targets) place.targets.set(id, to);
+    return place;
+  });
+  for (const s of shared) {
+    s.reading = model.readingWith(new Map(), s.targets);
+    written.set(s.reading, writtenModel(model));
+    callsNotedAs(model, s.reading);
+  }
+  return places.map((p) => p?.reading ?? model);
+}
+
+/** Is the value of the feature `id` released in the reading `model`? It is then no one value, whatever it redefines says. */
+export const isReleasedIn = (model: Model, id: ElementId): boolean => releases.get(model)?.released.has(id) === true;
+
+/** The model whose values the reading `model` released; `undefined` where it is no such reading. */
+export const unreleasedOf = (model: Model): Model | undefined => releases.get(model)?.from;
+
+const isFamilyReading = (reading: Model): boolean => families.get(writtenModel(reading))?.reading === reading;
 
 /**
  * The feature `owner` has itself that `leaf`, a value by a path in it, redefines in a part of it; `undefined` where it has
@@ -100,8 +206,14 @@ interface PathValue {
 
 function read(model: Model): Model {
   const paths = pathValuesOf(model);
-  if (paths.length === 0) return model;
+  const held = satisfiesHeld(model);
+  const renamed = subjectsRenamed(model);
+  const absent = [...model.all()].filter(isAbsent);
+  if (paths.length === 0 && held.length === 0 && renamed.length === 0 && absent.length === 0) return model;
   const copy = model.clone();
+  for (const [own, general] of renamed) copy.create('Redefinition', { id: `${own}::subject::${general}`, ownerId: own, source: [own], target: [general] });
+  for (const s of held) copy.update(s.id, { source: [s.ownerId!] });
+  for (const s of held) satisfyByHolder(copy, s.id, s.ownerId!);
   const nested: { p: PathValue; owner: ElementId; at: ElementId }[] = [];
   // One that finds no way yet is tried again after the others: `:>> e.w` past an e whose definition still has its own `:>> f.w`,
   // and with it two features w.
@@ -121,8 +233,58 @@ function read(model: Model): Model {
     if (at !== p.leaf && own !== undefined) copy.remove(p.rel);
   }
   for (const n of nested) settle(copy, n.p, n.owner, n.at);
+  for (const e of absent) withholdAbsent(copy, e);
   return copy;
 }
+
+/**
+ * Each subject beside the one of a general it stands for without saying so: a subject is a
+ * parameter, and redefines that of every general by its place, whatever its name (KerML checkFeatureParameterRedefinition).
+ * Read apart, A's `s.x <= 4.0` was asked of no H2 in `B :> A { subject t : H2; }`.
+ */
+function subjectsRenamed(model: Model): [ElementId, ElementId][] {
+  const out: [ElementId, ElementId][] = [];
+  const isSubject = (e: ElementRecord): boolean => e.attrs.requirementRole === 'subject' && isUsage(e.eClass) && e.attrs.isLibrary !== true;
+  for (const own of model.all()) {
+    if (own.ownerId === null || own.declaredName === undefined || !isSubject(own)) continue;
+    const over = new Set(redefinedClosure(model, own).map((g) => g.id));
+    // The nearest one written; a general's own redefines those above it.
+    const near = generalizationsOf(model, own.ownerId).flatMap((g) => model.children(g.id)).find((f) => isSubject(f));
+    if (near !== undefined && near.declaredName !== undefined && near.declaredName !== own.declaredName && !over.has(near.id)) out.push([own.id, near.id]);
+  }
+  return out;
+}
+
+/** Each `satisfy r;` with no `by` in a definition or a usage. */
+function satisfiesHeld(model: Model): ElementRecord[] {
+  return model
+    .ofKind('Satisfy')
+    .filter((s) => s.attrs.isLibrary !== true && (s.source ?? []).length === 0 && s.attrs.sourceRef === undefined && s.attrs.sourceChain === undefined && (s.target ?? []).length > 0)
+    .filter((s) => holdsFeatures(s.ownerId === null ? undefined : model.get(s.ownerId)));
+}
+
+const holdsFeatures = (e: ElementRecord | undefined): boolean => e !== undefined && (isUsage(e.eClass) || (isDefinition(e.eClass) && !e.eClass.endsWith('Package')));
+
+/**
+ * `satisfy r;` in a part is `satisfy r by` that part: "the satisfying feature is considered to be given by the containing
+ * definition or usage" (SysML v2 §7.21.4). In a definition it is said of each of its own (the definition's `self`), so each
+ * usage of it satisfies r at its own values.
+ */
+function satisfyByHolder(m: Model, id: ElementId, holderId: ElementId): void {
+  const { target, attrs } = m.require(id);
+  const holder = m.require(holderId);
+  if (isUsage(holder.eClass) && holder.ownerId !== null) m.reparent(id, holder.ownerId);
+  const said = new Set(m.relationshipsTo(target![0]!).flatMap((r) => (r.eClass === 'Satisfy' ? (r.source ?? []) : [])));
+  for (const u of [...m.all()]) {
+    if (!isUsage(u.eClass) || u.attrs.isLibrary === true || u.ownerId === null || said.has(u.id) || isParameterOfBody(m, u)) continue;
+    if (!generalizationsOf(m, u.id).some((g) => g.id === holder.id)) continue;
+    m.create('Satisfy', { id: `${id}::by::${u.id}`, ownerId: u.ownerId, source: [u.id], target: [...target!], attrs: { ...attrs } });
+  }
+}
+
+/** A subject, a parameter, or what stands in a requirement, a constraint or a case: no part of the system. */
+const isParameterOfBody = (m: Model, u: ElementRecord): boolean =>
+  [u, ...m.ancestors(u.id)].some((e) => e.attrs.requirementRole !== undefined || e.attrs.direction !== undefined || /^(?:Requirement|Concern|Viewpoint|Constraint|Calculation|(?:Analysis|Verification|Use)?Case)(?:Usage|Definition)$/.test(e.eClass));
 
 function pathValuesOf(model: Model): PathValue[] {
   const out: PathValue[] = [];
@@ -176,13 +338,25 @@ function segmentsOf(chain: string): string[] | undefined {
 
 /** The value of a feature no check may read: a name nothing has, so whatever needs it says so and is undecided. */
 const UNREAD = (chain: string): string => `'the value given by the path ${chain.replace(/['\\]/g, '')}'`;
+/** That of a feature the variants of `variation` give values of their own. */
+const OF_VARIANTS = (path: readonly string[], variation: string): string =>
+  quoted(`the value of ${path.length > 0 ? `${path.join('.')} in ` : ''}the variation ${variation}, which its variants give and no configuration selects`);
+
+/** What the reading leaves `f` unread for where its variation's variants give its value, or there is none of it; `undefined` for any other feature. */
+export function unreadHere(f: ElementRecord): string | undefined {
+  const text = typeof f.attrs.value === 'string' ? f.attrs.value : '';
+  return text.startsWith("'") && (text.endsWith(" and no configuration selects'") || isAbsentValue(text)) ? text.slice(1, -1) : undefined;
+}
 
 function setUnread(m: Model, id: ElementId, chain: string): void {
   m.setAttrs(id, { value: UNREAD(chain), valueText: undefined, unit: undefined, defaultValue: undefined });
 }
 
+/** As a `default`: what a variant states in its place is no second value, nor is it one beside a binding (`noOne`). */
+const setNoOne = (m: Model, id: ElementId, value: string): ElementRecord => m.setAttrs(id, { value, valueText: undefined, unit: undefined, defaultValue: true, initialValue: undefined, noOne: true });
+
 /** The feature `scope` has under `name`, its own or inherited, the most specific; `undefined` where two answer. */
-function featureNamed(m: Model, scope: ElementId, name: string): ElementRecord | undefined {
+export function featureNamed(m: Model, scope: ElementId, name: string): ElementRecord | undefined {
   if (inheritedNameClashes(m, scope).has(name)) return undefined;
   const hits = effectiveFeatures(m, scope).filter((f) => effectiveNameOf(m, f) === name && f.attrs.isLibrary !== true);
   const own = hits.filter((f) => f.ownerId === scope);
@@ -294,7 +468,7 @@ function settle(m: Model, p: PathValue, owner: ElementId, at: ElementId): void {
 }
 
 /** Is `step` a part, item or port the model has exactly one of, and says no value for? */
-function isOne(m: Model, step: ElementRecord): boolean {
+export function isOne(m: Model, step: ElementRecord): boolean {
   if (step.attrs.isEnd === true) return false;
   for (const g of [step, ...redefinedClosure(m, step)]) {
     if (g.attrs.value !== undefined || g.attrs.isVariation === true || g.attrs.isVariant === true || g.attrs.isDerived === true) return false;
@@ -304,4 +478,187 @@ function isOne(m: Model, step: ElementRecord): boolean {
     if (redefinedBy(m, g).length === 0 && m.relationshipsFrom(g.id).some((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting')) return false;
   }
   return true;
+}
+
+/* ── A variation read apart from any configuration ─────────────────────────────────────────────────────────────────── */
+
+const isVariation = (e: ElementRecord): boolean => e.attrs.isVariation === true && e.attrs.isLibrary !== true && e.eClass !== 'EnumerationDefinition';
+const isVariantOf = (e: ElementRecord, variation: ElementId): boolean => e.attrs.isVariant === true && e.ownerId === variation;
+const NAME = '\u0000';
+
+/** Is `e` a part, a port, an item or a value of which every owner has none (`part w : W[0];`)? */
+const isAbsent = (e: ElementRecord): boolean =>
+  (STEP_KINDS.has(e.eClass) || e.eClass === 'AttributeUsage' || e.eClass === 'ReferenceUsage') && e.attrs.isLibrary !== true && e.attrs.isVariation !== true && /^\s*\[?\s*(?:0\s*\.\.\s*)?0\s*\]?\s*$/.test(String(e.attrs.multiplicity ?? ''));
+
+const ABSENT = 'of which the multiplicity 0 leaves none';
+
+/** Whether `value` is the one {@link withholdAbsent} gives. */
+export const isAbsentValue = (value: unknown): boolean => typeof value === 'string' && value.startsWith("'") && value.endsWith(`, ${ABSENT}'`);
+
+/**
+ * A name through a usage of multiplicity 0 reads nothing: `s.w.x <= 4.0` was proved at W's own x of a system that has no w.
+ * The usage has a value no check reads, which leaves unread what is read through it, and so has each value it would have.
+ */
+function withholdAbsent(m: Model, e: ElementRecord): void {
+  const name = effectiveNameOf(m, e) ?? '';
+  const paths: string[][] = [];
+  const gather = (of: ElementRecord, path: string[], on: readonly ElementId[]): void => {
+    for (const f of effectiveFeatures(m, of.id)) {
+      const n = effectiveNameOf(m, f);
+      if (n === undefined || f.attrs.isLibrary === true || path.length > 12) continue;
+      if (statedAt(m, f).attrs.value !== undefined) paths.push([...path, n]);
+      if (STEP_KINDS.has(f.eClass) && !on.includes(f.id)) gather(f, [...path, n], [...on, f.id]);
+    }
+  };
+  gather(e, [], []);
+  withholdBelow(m, e.id, paths, (path) => quoted(`${path.length === 0 ? '' : `the value of ${path.join('.')} in `}${name}, ${ABSENT}`));
+  // `ref redefines bar[0];` over a bar with a value: a second one would only contradict it.
+  if (redefinedClosure(m, e).every((g) => g.attrs.value === undefined)) setNoOne(m, e.id, quoted(`${name}, ${ABSENT}`));
+}
+
+/** Text as a name nothing has. */
+const quoted = (text: string): string => `'${text.replace(/['\\]/g, '')}'`;
+
+/** `model` with each value of a variation that a variant of it gives otherwise unread; `model` itself where there is none. */
+function withholdVariations(model: Model): Model {
+  const variations = [...model.all()].filter(isVariation).map((v) => ({ v, paths: givenByVariants(model, v) })).filter(({ v, paths }) => paths.length > 0 || variantsGiveIt(model, v));
+  if (variations.length === 0) return model;
+  const copy = model.clone();
+  for (const { v, paths } of variations) {
+    const name = effectiveNameOf(copy, v) ?? '';
+    const text = (path: readonly string[]): string => OF_VARIANTS(path, name);
+    if (variantsGiveIt(model, v)) for (const u of [v, ...usagesOf(copy, v.id)]) if (isUsage(u.eClass) && (u.id === v.id || isLiteral(u.attrs.value))) setNoOne(copy, u.id, text([]));
+    withholdBelow(copy, v.id, paths, text);
+  }
+  return copy;
+}
+
+/** The usages of `id` but its variants, and what selects one: what they say beside no variant is a value of none of them. */
+const usagesOf = (m: Model, id: ElementId): ElementRecord[] => [...m.all()].filter((u) => u.id !== id && isUsage(u.eClass) && u.attrs.isLibrary !== true && isOpen(m, u, id));
+
+/** Leave each of `paths` below `id` unread, there and where a usage of it states one. */
+function withholdBelow(m: Model, id: ElementId, paths: readonly string[][], text: (path: readonly string[]) => string): void {
+  if (paths.length === 0) return;
+  for (const u of usagesOf(m, id)) {
+    for (const path of paths) {
+      const f = ownAt(m, u.id, path);
+      if (f !== undefined && f.attrs.value !== undefined) setNoOne(m, f.id, text(path));
+    }
+  }
+  for (const path of paths) withhold(m, id, path, text(path));
+}
+
+const isLiteral = (value: unknown): boolean => typeof value === 'number' || typeof value === 'boolean';
+
+/** Is `u` one of the variation with no variant of it selected? */
+function isOpen(m: Model, u: ElementRecord, variation: ElementId): boolean {
+  if (!generalizationsOf(m, u.id).some((g) => g.id === variation)) return false;
+  return !isVariantOf(u, variation) && !generalizationsOf(m, u.id).some((g) => isVariantOf(g, variation));
+}
+
+/** Is the variation itself a value its variants state (`variation attribute w { variant attribute wa = 5.0; }`)? */
+function variantsGiveIt(m: Model, v: ElementRecord): boolean {
+  return m.children(v.id).some((x) => isVariantOf(x, v.id) && x.attrs.value !== undefined && !sameValue(x, v));
+}
+
+const sameValue = (a: ElementRecord, b: ElementRecord): boolean => isLiteral(a.attrs.value) && a.attrs.value === b.attrs.value && a.attrs.unit === b.attrs.unit;
+
+/** The paths below the variation `v` at which a variant states a value the variation does not have. */
+function givenByVariants(m: Model, v: ElementRecord): string[][] {
+  const found = new Map<string, string[]>();
+  const add = (path: string[]): void => void (path.length > 0 && at(m, v.id, path) !== undefined && found.set(path.join(NAME), path));
+  // What `own` has beside `base`, and each variant of it where it is a variation in its turn: its own value is one of theirs.
+  const compare = (own: ElementRecord, base: ElementRecord, path: string[], on: readonly ElementId[] = []): void => {
+    if (path.length > 12 || on.includes(own.id)) return;
+    const shared = new Set([base.id, ...generalizationsOf(m, base.id).map((g) => g.id)]);
+    for (const s of lineOf(m, own)) {
+      if (shared.has(s.id) || s.attrs.isLibrary === true) continue;
+      if (isVariation(s) && s.id !== v.id) {
+        for (const x of m.children(s.id).filter((c) => isVariantOf(c, s.id))) {
+          if (x.attrs.value !== undefined && !sameValue(x, statedAt(m, base))) add(path);
+          compare(x, base, path, [...on, own.id]);
+        }
+      }
+      for (const f of m.children(s.id)) {
+        if (!isUsage(f.eClass) || f.attrs.isVariant === true) continue;
+        const was = standsFor(m, base.id, f);
+        if (was === undefined) continue;
+        if (f.attrs.value !== undefined && !sameValue(f, statedAt(m, was.feature))) add([...path, was.name]);
+        compare(f, was.feature, [...path, was.name], on);
+      }
+    }
+  };
+  const variants = m.children(v.id).filter((x) => isVariantOf(x, v.id));
+  for (const x of variants) compare(x, v, []);
+  // A binding in a variant, or in what it is one of, gives what it ends at a value there, as one written would.
+  const shared = new Set([v.id, ...generalizationsOf(m, v.id).map((g) => g.id)]);
+  const bodies = new Set(variants.flatMap((x) => lineOf(m, x)).filter((s) => !shared.has(s.id) && s.attrs.isLibrary !== true).map((s) => s.id));
+  for (const e of bodies.size === 0 ? [] : m.all()) {
+    if (!isBindingEdge(e)) continue;
+    const around = m.ancestors(e.id).map((a) => a.id);
+    for (const x of bodies) {
+      for (const end of [...(e.source ?? []), ...(e.target ?? [])]) {
+        const f = m.get(end);
+        const path = f === undefined ? [] : (stepsUnder(m, x, end) ?? (around.includes(x) ? [effectiveNameOf(m, f) ?? ''] : []));
+        if (path.every((n) => n !== '')) add(path);
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/** `e` and all it is one of; for a variant that names a part (`variant xa;`), that part, and all it is one of. */
+function lineOf(m: Model, e: ElementRecord): ElementRecord[] {
+  return [...new Map([e, ...namedByVariant(m, e)].flatMap((f) => [f, ...generalizationsOf(m, f.id)]).map((f) => [f.id, f] as const)).values()];
+}
+
+/** The feature of `scope` that `f` stands for in a special of it, and its name there: the one of its name, or the one it redefines under another. */
+function standsFor(m: Model, scope: ElementId, f: ElementRecord): { name: string; feature: ElementRecord } | undefined {
+  const own = effectiveNameOf(m, f);
+  for (const g of [f, ...redefinedClosure(m, f)]) {
+    const name = g === f ? own : effectiveNameOf(m, g);
+    const feature = name === undefined ? undefined : featureOf(m, scope, name);
+    if (feature !== undefined && (g === f || feature.id === g.id || redefinedClosure(m, feature).some((h) => h.id === g.id))) return { name: name!, feature };
+  }
+  return undefined;
+}
+
+/** The names from `owner` down to `id`, one of them or more; `undefined` where it is not below. */
+function stepsUnder(m: Model, owner: ElementId, id: ElementId): string[] | undefined {
+  const f = m.get(id);
+  if (f?.ownerId === owner) return [effectiveNameOf(m, f) ?? ''];
+  return stepsDown(m, owner, id);
+}
+
+/** What states the value of `f`: itself, or the nearest it redefines that does. */
+const statedAt = (m: Model, f: ElementRecord): ElementRecord => [f, ...redefinedClosure(m, f)].find((g) => g.attrs.value !== undefined) ?? f;
+
+const featureOf = (m: Model, scope: ElementId, name: string): ElementRecord | undefined => effectiveFeatures(m, scope).find((f) => effectiveNameOf(m, f) === name && f.attrs.isLibrary !== true);
+const at = (m: Model, scope: ElementId, path: readonly string[]): ElementRecord | undefined => path.reduce<ElementRecord | undefined>((f, n) => (f === undefined ? f : featureOf(m, f.id, n)), m.get(scope));
+
+/** The feature at `path` that `scope` declares itself, step by step. */
+const ownAt = (m: Model, scope: ElementId, path: readonly string[]): ElementRecord | undefined =>
+  path.reduce<ElementRecord | undefined>((f, n) => (f === undefined ? f : m.children(f.id).find((c) => isUsage(c.eClass) && effectiveNameOf(m, c) === n)), m.get(scope));
+
+/** Leave the feature at `path` of the variation unread, for all but its variants ({@link effectiveFeatures} passes them none of what is added). */
+function withhold(m: Model, variation: ElementId, path: readonly string[], text: string): void {
+  let scope = variation;
+  for (const [i, name] of path.entries()) {
+    const f = featureOf(m, scope, name);
+    if (f === undefined) return;
+    const last = i === path.length - 1;
+    if (f.ownerId === scope) {
+      // The copy a binding's end made there (`bind t = pt.q`) says nothing of its own, and is stated here as one added is.
+      if (f.attrs.implicit === true) m.setAttrs(f.id, { implicit: undefined, ofVariation: variation });
+      if (last) setNoOne(m, f.id, text);
+      scope = f.id;
+      continue;
+    }
+    const id = `${scope}::variation::${f.id}`;
+    m.create(f.eClass, { id, ownerId: scope, attrs: { ofVariation: variation, ...(f.attrs.isRef === true ? { isRef: true } : {}) } });
+    m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id] });
+    if (last) setNoOne(m, id, text);
+    land(m, id, f.id, scope);
+    scope = id;
+  }
 }

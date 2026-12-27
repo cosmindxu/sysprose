@@ -30,6 +30,7 @@
 
 import { refSegments, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { parseExpr, writtenChains } from '../expr';
+import { effectiveNameOf } from '../inheritance';
 import {
   activeLeavesOf,
   activeStatesOf,
@@ -77,6 +78,13 @@ export type StateFormula =
   | { readonly op: 'expr'; readonly text: string }
   | { readonly op: 'not'; readonly a: StateFormula }
   | { readonly op: 'and' | 'or'; readonly a: StateFormula; readonly b: StateFormula };
+
+/** The expressions over values in a formula. */
+export function expressionsIn(f: StateFormula): string[] {
+  if (f.op === 'expr') return [f.text];
+  if (f.op === 'state') return [];
+  return f.op === 'not' ? expressionsIn(f.a) : [...expressionsIn(f.a), ...expressionsIn(f.b)];
+}
 
 /** Does the formula read the store (has an expression leaf)? Then a state-set-only walk cannot decide it. */
 export function formulaReadsStore(f: StateFormula): boolean {
@@ -267,9 +275,11 @@ function resolveNamed(
   kind: AtomKind,
   text: string,
 ): AtomResult {
+  const nameOf = (c: ElementRecord): string | undefined => effectiveNameOf(model, c);
   const hits = candidates.filter(
     (c) => {
-      if (c.declaredName === name) return true;
+      // A state that redefines one of a general machine without a name of its own has that one's.
+      if (nameOf(c) === name) return true;
       const qn = model.qualifiedName(c.id);
       // `r1::a2` names the state by the tail of its qualified name, on a segment boundary — a name a reader can
       // write to tell two same-named states of different regions apart. Still refused when it names several.
@@ -288,7 +298,7 @@ function resolveNamed(
       },
     };
   }
-  const names = candidates.map((c) => c.declaredName ?? '').filter((n) => n !== '');
+  const names = candidates.map((c) => nameOf(c) ?? '').filter((n) => n !== '');
   if (hits.length === 0) {
     return {
       ok: false,

@@ -67,6 +67,7 @@
  * the tests call them directly.
  */
 
+import { machineHolding } from '@semantics/mc/explore';
 import { create } from 'zustand';
 import * as Y from 'yjs';
 import {
@@ -85,6 +86,7 @@ import {
   type ElementId,
   type ElementRecord,
   type SerializedModel,
+  type Steps,
 } from '@core/index';
 // Browser-safe collaboration client (Yjs CRDT + y-websocket + awareness). This
 // re-export barrel never pulls in the Node-only "ws" relay (scripts/collab-server.ts).
@@ -118,9 +120,9 @@ import { unevaluatedConstraintFinding, validateSteps, type Diagnostic } from '@v
 import {
   ModelApi,
   SysmlApiServer,
-  constraintReport,
+  constraintReportSteps,
   executionReport,
-  analysisReport,
+  analysisReportSteps,
   evaluateQuery,
   type ActionFlowRun,
   type StateMachineRun,
@@ -195,6 +197,7 @@ import {
   clearStatementKind as semClearStatementKind,
   hasRequirementAttr,
   isSimulatable as semIsSimulatable,
+  machinesToRun,
   valueText,
   isWritableNoteBody,
   requirementShortId,
@@ -406,6 +409,8 @@ export interface AppState extends DriveActions {
   /** Whether to solve the parametric/constraint network each step (Phase 3). */
   simSolve: boolean;
   diagnostics: Diagnostic[];
+  /** Validate, Check or Solve while its work spans several tasks: the rows in {@link diagnostics} are not its own yet. */
+  analysisRunning: AnalysisKind | null;
   textBuffer: string;
   textDirty: boolean;
   /**
@@ -781,16 +786,23 @@ function safeValidate(model: Model): Diagnostic[] {
 }
 
 /**
- * {@link safeValidate} in steps (one per rule, see `validateSteps`), for the
- * recompute to run between frames. With `watch`, returns null, recording
- * nothing, when the model changed while it stepped: what it found is of a model
+ * {@link safeValidate} in steps (one per rule, or more, see `validateSteps`), for
+ * the recompute to run between frames. With `watch`, returns null, recording
+ * nothing, as soon as the model changed while it stepped: what it found is of a model
  * that is gone.
  */
 function* safeValidateSteps(model: Model, watch: boolean): Generator<void, Diagnostic[] | null> {
   const modelRev = model.rev;
   try {
-    const found = yield* validateSteps(model);
-    if (watch && model.rev !== modelRev) return null;
+    const steps = validateSteps(model);
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) {
+      yield;
+      // Not one more step of a pass over a model that has moved: a rule that
+      // yields inside itself would read the rest of it at another revision.
+      if (watch && model.rev !== modelRev) return null;
+    }
+    const found = step.value;
     validationHealth = {
       model: new WeakRef(model),
       modelRev,
@@ -900,18 +912,12 @@ function validSelection(
   return { selectionId, selectionIds: kept };
 }
 
-/** An element belongs to the bundled standard library (never edited by the user). */
-/** The first OUTERMOST, non-library simulatable state machine in the model (or null). */
+/** The first of the machines a run can be made of, the outermost ones of the user's model (or null). */
 function outermostSimulatable(model: Model): ElementId | null {
-  for (const el of model.all()) {
-    if (el.attrs.isLibrary === true) continue; // never auto-pick a library machine
-    if (!semIsSimulatable(model, el.id)) continue;
-    if (model.ancestors(el.id).some((a) => semIsSimulatable(model, a.id))) continue;
-    return el.id;
-  }
-  return null;
+  return machinesToRun(model)[0]?.id ?? null;
 }
 
+/** An element belongs to the bundled standard library (never edited by the user). */
 const isLibraryEl = (el: ElementRecord): boolean => el.attrs.isLibrary === true;
 /** An element belongs to the user's model (everything that isn't library). */
 const isUserEl = (el: ElementRecord): boolean => el.attrs.isLibrary !== true;
@@ -1855,8 +1861,8 @@ let recomputeJob: Generator<void | 'cut', 'done' | 'stale'> | null = null;
 let recomputeSliceTimer: ReturnType<typeof setTimeout> | null = null;
 /**
  * How long one task of a recompute may run before it lets the page draw: the
- * browser reports a task over 50 ms as long. A step that is itself longer (one
- * validation rule, the text) still runs whole.
+ * browser reports a task over 50 ms as long. A step that is itself longer (the
+ * text) still runs whole.
  */
 const RECOMPUTE_SLICE_MS = 40;
 /**
@@ -1892,6 +1898,46 @@ let autoRecomputeSuppressed = false;
 let recomputePendingForce = false;
 
 /**
+ * Validate, Check or Solve under way ({@link AnalysisKind}): asked for, and its
+ * rows not in Problems yet. One at a time, as each replaces the rows of the
+ * last. `steps` is null until it begins, and again while an edit's recompute is
+ * to end first.
+ */
+interface Analysis {
+  readonly kind: AnalysisKind;
+  readonly model: Model;
+  modelRev: number;
+  steps: Generator<void | 'cut', Diagnostic[]> | null;
+  /** How often it has given way to an edit so far ({@link GIVES_WAY}). */
+  gaveWay: number;
+}
+/**
+ * How often a command, or a palette check's read of the load, gives way to
+ * edits: it waits for a recompute, or begins again as the model has changed.
+ * After that it goes to its end in one task, which no edit can come into, with
+ * the recompute still owed first: edits that come faster than it ends (typing,
+ * a peer's, a script's) would otherwise keep it from ever ending. As the
+ * recompute's own cap, that holds the page once, for all of that work.
+ */
+const GIVES_WAY = 4;
+let analysis: Analysis | null = null;
+
+/** Whether a task that has run `spent` ms ends at this step, for the page to draw. */
+function taskEnds(step: void | 'cut', spent: number): boolean {
+  return spent >= RECOMPUTE_SLICE_MS || (step === 'cut' && spent >= RECOMPUTE_CUT_MS);
+}
+
+/** What waits for the page to have no recompute pending ({@link whenLoadReadable}): each is called once, in a task of its own. */
+let afterRecompute: Array<() => void> = [];
+
+/** No recompute is pending any more, however it ended: what waited for that goes on, each in the next tasks. */
+function recomputeOver(): void {
+  const waiting = afterRecompute;
+  afterRecompute = [];
+  for (const go of waiting) setTimeout(go, 0);
+}
+
+/**
  * True while an edit's recompute is still waiting out its quiet period, or
  * under way: the diagram, Problems and the Text tab do not show that edit yet.
  */
@@ -1909,6 +1955,9 @@ export function forcedRecomputePending(): boolean {
 
 /** The body of {@link flushRecompute}; the store factory, whose closure runs recomputes, installs it. */
 let flushRecomputeImpl: () => void = () => {};
+
+/** Start the waiting recompute now, in tasks (the store factory installs it); nothing when none waits, or one is under way. */
+let hastenRecompute: () => void = () => {};
 
 /**
  * The text just applied, or the library just merged, is binding its references (`resolveTypeReferences`,
@@ -2066,6 +2115,114 @@ export function proveInTerminalHint(command: string): string {
     return `The palette’s Checks can run the solver in this page where z3 loads; to keep the verdict as a record, run it in a terminal: ${command}`;
   }
   return `This page is not cross-origin isolated, so no in-browser engine could run here — run it in a terminal: ${command}`;
+}
+
+/* ───────── What Validate, Check and Solve list, in steps (see `startAnalysis`) ───────── */
+
+/** The rows of {@link AppState.runConstraintCheck}. */
+function* constraintCheckSteps(model: Model): Steps<Diagnostic[]> {
+  const base = ((yield* safeValidateSteps(model, true)) ?? []).filter(
+    (d) =>
+      d.ruleId !== 'constraint-violation' &&
+      d.ruleId !== 'target-by-specialisation' &&
+      d.ruleId !== 'constraint-by-instance',
+  );
+  let report;
+  try {
+    report = yield* constraintReportSteps(model);
+  } catch (err) {
+    console.error('constraint check failed', err);
+    report = { total: 0, satisfied: 0, violated: 0, unknown: 0, constraints: [] };
+  }
+  const constraintDiags: Diagnostic[] = [];
+  for (const [i, c] of report.constraints.entries()) {
+    yield;
+    const open = c.result === 'unknown' ? unevaluatedConstraintFinding(model, c) : undefined;
+    const rows: Diagnostic[] = [
+      {
+        id: `constraint-check#${i}`,
+        ruleId: 'constraint-check',
+        producer: 'check',
+        severity: open?.severity ?? (c.result === 'violated' ? 'warning' : 'info'),
+        ...(open ? { code: open.code } : {}),
+        message:
+          c.result === 'satisfied'
+            ? // An equation that defines a valueless feature (CV-17) says what it
+              // defines and the value it fixes; the bare expression would hide
+              // the one number the user is looking for.
+              c.message.startsWith('Constraint satisfied: defines')
+              ? `${c.message} (${said(c)})`
+              : `Constraint satisfied: ${said(c)}`
+            : (open?.message ?? c.message),
+        elementId: c.id,
+      } satisfies Diagnostic,
+    ];
+    // Non-binding context rows (a target over a measure nothing specialises
+    // in that context) stay one row each, worded as the validator words
+    // them, re-anchored at the anchor rule so an implicit specialiser never
+    // leaves a row with no source span to point at (H6a).
+    // A selection constraint `sysprose variability` decides has its verdict per configuration in its own row.
+    const instances = open?.decided ? [] : (c.instances ?? []);
+    instances.forEach((inst, j) => {
+      if (inst.via === true || inst.instance !== undefined || inst.generic === true || inst.unread !== undefined) return;
+      rows.push({
+        id: `constraint-check#${i}.${j}`,
+        ruleId: 'constraint-check',
+        producer: 'check',
+        severity: inst.result === 'violated' ? 'warning' : 'info',
+        message: inst.message,
+        elementId: anchorFor(model, c, inst),
+      });
+    });
+    // Rows read through a binding (`via`) and expanded group rows share the
+    // rule's formatter, so the Check and the validator say the same thing.
+    instanceRollup(model, c).forEach((r, k) => {
+      rows.push({
+        id: `constraint-check#${i}.r${k}`,
+        ruleId: 'constraint-check',
+        producer: 'check',
+        severity: r.severity,
+        message: r.message,
+        elementId: r.elementId,
+        ...(r.instances ? { instances: r.instances } : {}),
+        ...(r.instance !== undefined ? { instance: r.instance } : {}),
+        ...(r.relation !== undefined ? { relation: r.relation } : {}),
+      });
+    });
+    constraintDiags.push(...rows);
+  }
+  return [...base, ...constraintDiags];
+}
+
+/** The rows of {@link AppState.solveParametric}. */
+function* solveRowsSteps(model: Model): Steps<Diagnostic[]> {
+  let report: AnalysisReport;
+  try {
+    report = yield* analysisReportSteps(model);
+  } catch (err) {
+    console.error('solve failed', err);
+    return [{ id: 'solve#err', ruleId: 'solve', severity: 'error', message: 'Solve failed.' }];
+  }
+  yield;
+  return analysisDiagnostics(model, report);
+}
+
+/** A toolbar command whose work grows with the model, so that it runs in tasks (`startAnalysis`). */
+export type AnalysisKind = 'validate' | 'check' | 'solve';
+
+const ANALYSES: Record<AnalysisKind, (model: Model) => Steps<Diagnostic[]>> = {
+  *validate(model) {
+    return (yield* safeValidateSteps(model, true)) ?? [];
+  },
+  check: constraintCheckSteps,
+  solve: solveRowsSteps,
+};
+
+/** The rows of `kind`; before they are returned, a cut: showing them, which cannot be divided, is next. */
+function* rowsSteps(kind: AnalysisKind, model: Model): Generator<void | 'cut', Diagnostic[]> {
+  const rows = yield* ANALYSES[kind](model);
+  yield 'cut';
+  return rows;
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -2231,7 +2388,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (step.done && step.value === 'done') break;
         if (step.done) recomputeJob = current = recomputeSteps();
         const spent = performance.now() - started;
-        if (sliced && (spent >= RECOMPUTE_SLICE_MS || (step.value === 'cut' && spent >= RECOMPUTE_CUT_MS))) {
+        if (sliced && taskEnds(step.done ? undefined : step.value, spent)) {
           const later = current;
           recomputeSliceTimer = setTimeout(() => {
             recomputeSliceTimer = null;
@@ -2243,11 +2400,15 @@ export const useAppStore = create<AppState>((set, get) => {
     } catch (err) {
       recomputeJob = null;
       recomputePendingForce = false;
+      stopAnalysis(); // one that waits for this recompute would be over an edit the page does not show
+      recomputeOver();
       throw err;
     } finally {
       busyMs += performance.now() - started;
     }
-    if (recomputeJob === null) lastRecomputeMs = busyMs;
+    if (recomputeJob !== null) return;
+    lastRecomputeMs = busyMs;
+    recomputeOver();
   }
 
   /** Start a recompute: the timer's, or a flush's. */
@@ -2305,7 +2466,92 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     stopRecomputeJob();
     recomputePendingForce = false;
+    stopAnalysis();
+    recomputeOver();
   }
+
+  /**
+   * Validate, Check or Solve, clicked. Two things come first and then its own
+   * steps, in tasks of {@link RECOMPUTE_SLICE_MS} as the recompute's: on a
+   * small model all of it is over in the click's own task.
+   *
+   * An edit's recompute still waiting runs now, not never: these commands set
+   * their own rows, which it would overwrite later, but it also brings the Text
+   * view up to the edit — and with it what reads unsaved (`browserDirty`,
+   * `driveDirty`). Dropped, an edit a script made just before
+   * (`sysml.create(…)`, then Validate) never reached the text.
+   *
+   * What it finds is of the model at one revision. Changed meanwhile — an edit,
+   * a peer's, the library merged — the model is read again from the start, once
+   * the edit's recompute is over, and after {@link GIVES_WAY} such turns to its
+   * end in one task; a command that replaces the model or sets
+   * rows of its own ends it ({@link cancelRecompute}). A second click on the
+   * same command while it is under way changes nothing, and another command
+   * takes its place. `analysisRunning` says it is under way, from the end of the
+   * click's task until its rows are set, or it threw.
+   */
+  function startAnalysis(kind: AnalysisKind): void {
+    const { model } = get();
+    if (analysis?.kind === kind && analysis.model === model) return;
+    stopAnalysis();
+    const started = performance.now();
+    const job: Analysis = { kind, model, modelRev: model.rev, steps: null, gaveWay: 0 };
+    analysis = job;
+    hastenRecompute();
+    advanceAnalysis(job, started);
+  }
+
+  /** Run `job` for one task, begun at `started`: until it ends, or has to wait, or the page should draw. */
+  function advanceAnalysis(job: Analysis, started: number): void {
+    const { model } = job;
+    try {
+      while (analysis === job) {
+        if (get().model !== model) return stopAnalysis();
+        if (recomputePending()) {
+          job.steps = null;
+          if (job.gaveWay < GIVES_WAY) {
+            job.gaveWay++;
+            afterRecompute.push(() => advanceAnalysis(job, performance.now()));
+            break;
+          }
+          flushRecompute();
+          continue;
+        }
+        if (job.steps === null || model.rev !== job.modelRev) {
+          if (job.steps !== null) job.gaveWay++;
+          job.modelRev = model.rev;
+          job.steps = rowsSteps(job.kind, model);
+        }
+        const step = job.steps.next();
+        if (step.done) {
+          analysis = null;
+          set({ diagnostics: step.value, analysisRunning: null });
+          return;
+        }
+        if (job.gaveWay < GIVES_WAY && taskEnds(step.value, performance.now() - started)) {
+          setTimeout(() => advanceAnalysis(job, performance.now()), 0);
+          break;
+        }
+      }
+    } catch (err) {
+      if (analysis === job) stopAnalysis();
+      throw err;
+    }
+    if (analysis === job && get().analysisRunning !== job.kind) set({ analysisRunning: job.kind });
+  }
+
+  /** End the analysis under way, if one is: Problems keeps the rows it has. */
+  function stopAnalysis(): void {
+    analysis = null;
+    if (get().analysisRunning !== null) set({ analysisRunning: null });
+  }
+
+  hastenRecompute = () => {
+    if (recomputeTimer === null) return;
+    clearTimeout(recomputeTimer);
+    recomputeTimer = null;
+    startRecompute(true);
+  };
 
   flushRecomputeImpl = () => {
     if (recomputeTimer !== null) {
@@ -2588,6 +2834,7 @@ export const useAppStore = create<AppState>((set, get) => {
     grid: null,
     scene: null,
     diagnostics: safeValidate(initialModel),
+    analysisRunning: null,
     textBuffer: '',
     textDirty: false,
     serializeError: null,
@@ -3638,13 +3885,7 @@ export const useAppStore = create<AppState>((set, get) => {
     /* ─────────────────────────── Validation / text ────────────────────── */
 
     runValidation() {
-      // An edit's recompute still waiting runs now, not never: these four
-      // set their own rows, which it would overwrite later, but it also
-      // brings the Text view up to the edit — and with it what reads unsaved
-      // (`browserDirty`, `driveDirty`). Dropped, an edit a script made just
-      // before (`sysml.create(…)`, then Validate) never reached the text.
-      flushRecompute();
-      set({ diagnostics: safeValidate(get().model) });
+      startAnalysis('validate');
     },
 
     /**
@@ -3664,77 +3905,7 @@ export const useAppStore = create<AppState>((set, get) => {
      * navigable to the specialiser, the estimate the row is about.
      */
     runConstraintCheck() {
-      flushRecompute(); // the edit's text first, as `runValidation`
-      const { model } = get();
-      const base = safeValidate(model).filter(
-        (d) =>
-          d.ruleId !== 'constraint-violation' &&
-          d.ruleId !== 'target-by-specialisation' &&
-          d.ruleId !== 'constraint-by-instance',
-      );
-      let report;
-      try {
-        report = constraintReport(model);
-      } catch (err) {
-        console.error('constraint check failed', err);
-        report = { total: 0, satisfied: 0, violated: 0, unknown: 0, constraints: [] };
-      }
-      const constraintDiags: Diagnostic[] = report.constraints.flatMap((c, i) => {
-        const open = c.result === 'unknown' ? unevaluatedConstraintFinding(model, c) : undefined;
-        const rows: Diagnostic[] = [
-          {
-            id: `constraint-check#${i}`,
-            ruleId: 'constraint-check',
-            producer: 'check',
-            severity: open?.severity ?? (c.result === 'violated' ? 'warning' : 'info'),
-            ...(open ? { code: open.code } : {}),
-            message:
-              c.result === 'satisfied'
-                ? // An equation that defines a valueless feature (CV-17) says what it
-                  // defines and the value it fixes; the bare expression would hide
-                  // the one number the user is looking for.
-                  c.message.startsWith('Constraint satisfied: defines')
-                  ? `${c.message} (${said(c)})`
-                  : `Constraint satisfied: ${said(c)}`
-                : (open?.message ?? c.message),
-            elementId: c.id,
-          } satisfies Diagnostic,
-        ];
-        // Non-binding context rows (a target over a measure nothing specialises
-        // in that context) stay one row each, worded as the validator words
-        // them, re-anchored at the anchor rule so an implicit specialiser never
-        // leaves a row with no source span to point at (H6a).
-        // A selection constraint `sysprose variability` decides has its verdict per configuration in its own row.
-        const instances = open?.decided ? [] : (c.instances ?? []);
-        instances.forEach((inst, j) => {
-          if (inst.via === true || inst.instance !== undefined || inst.generic === true || inst.unread !== undefined) return;
-          rows.push({
-            id: `constraint-check#${i}.${j}`,
-            ruleId: 'constraint-check',
-            producer: 'check',
-            severity: inst.result === 'violated' ? 'warning' : 'info',
-            message: inst.message,
-            elementId: anchorFor(model, c, inst),
-          });
-        });
-        // Rows read through a binding (`via`) and expanded group rows share the
-        // rule's formatter, so the Check and the validator say the same thing.
-        instanceRollup(model, c).forEach((r, k) => {
-          rows.push({
-            id: `constraint-check#${i}.r${k}`,
-            ruleId: 'constraint-check',
-            producer: 'check',
-            severity: r.severity,
-            message: r.message,
-            elementId: r.elementId,
-            ...(r.instances ? { instances: r.instances } : {}),
-            ...(r.instance !== undefined ? { instance: r.instance } : {}),
-            ...(r.relation !== undefined ? { relation: r.relation } : {}),
-          });
-        });
-        return rows;
-      });
-      set({ diagnostics: [...base, ...constraintDiags] });
+      startAnalysis('check');
     },
 
     /**
@@ -3750,7 +3921,8 @@ export const useAppStore = create<AppState>((set, get) => {
      * and the REST `/analytics/execution` route show identical traces.
      */
     simulate() {
-      flushRecompute(); // the edit's text first, as `runValidation`
+      stopAnalysis(); // its rows would replace these
+      flushRecompute(); // the edit's text first, as `startAnalysis`
       const { model, activeView, selectionId } = get();
       let report;
       try {
@@ -3769,8 +3941,8 @@ export const useAppStore = create<AppState>((set, get) => {
       // Prefer an exact selection match, then the active view's kind, then any.
       let flow = selectionId ? actionFlows.find((f) => f.action.id === selectionId) : undefined;
       let machine = selectionId
-        ? stateMachines.find((m) => m.stateMachine.id === selectionId)
-        : undefined;
+        ? (stateMachines.find((m) => m.stateMachine.id === selectionId) ?? stateMachines.find((m) => m.stateMachine.id === machineHolding(model, selectionId)))
+        : undefined; // a state in a machine is run with its machine, never alone
       if (!flow && !machine) {
         if (activeView === 'state') machine = stateMachines[0];
         else if (activeView === 'action') flow = actionFlows[0];
@@ -3808,21 +3980,7 @@ export const useAppStore = create<AppState>((set, get) => {
      * view's "Solve" affordance and mirrors the REST `/analytics/analysis` route.
      */
     solveParametric() {
-      flushRecompute(); // the edit's text first, as `runValidation`
-      const { model } = get();
-      let report: AnalysisReport;
-      try {
-        report = analysisReport(model);
-      } catch (err) {
-        console.error('solve failed', err);
-        set({
-          diagnostics: [
-            { id: 'solve#err', ruleId: 'solve', severity: 'error', message: 'Solve failed.' },
-          ],
-        });
-        return;
-      }
-      set({ diagnostics: analysisDiagnostics(model, report) });
+      startAnalysis('solve');
     },
 
     /* ── Interactive simulation (Phase 2) ── */
@@ -3976,6 +4134,7 @@ export const useAppStore = create<AppState>((set, get) => {
     /* ───────────────────────────── Projects ───────────────────────────── */
 
     newProject(name = 'NewModel') {
+      stopAnalysis(); // of the model this replaces
       if (get().simSession) get().simStop(); // a new model orphans the sim target
       const { model } = get();
       pushUndo({ pins: true });
@@ -4042,6 +4201,7 @@ export const useAppStore = create<AppState>((set, get) => {
     async loadProject(name) {
       const data = await projectStore.loadProject(name);
       if (!data) throw new Error(`No such project: ${name}`);
+      stopAnalysis(); // of the model this replaces
       const { model } = get();
       pushUndo({ pins: true });
       get().driveDetach(); // the attached Drive file no longer holds this model
@@ -4111,6 +4271,7 @@ export const useAppStore = create<AppState>((set, get) => {
     importFmi(xml) {
       const parsed = parseModelDescription(xml);
       if (!parsed.valid) {
+        stopAnalysis(); // its rows would replace this one
         // Not a real FMI modelDescription — don't silently create a junk block.
         set({
           diagnostics: [
@@ -4998,6 +5159,49 @@ export function loadHealthAtHand(): boolean {
   if (recomputePending()) return false;
   const { model } = useAppStore.getState();
   return writtenNow(model) !== null && validatedNow(model);
+}
+
+/**
+ * Call `then` once {@link loadHealthNow} can be read without the work an edit
+ * owes: the edit's recompute, started now, and where the model has changed with
+ * none waiting (a raw call on it) its validation, each in tasks that let the
+ * page draw. At once where they fit in this task; otherwise in a task of their
+ * own. `then` is called whatever becomes of the recompute: ended by an edit, it
+ * is waited for again; failed, `loadHealthNow` finds what is missing, as it
+ * does, in one task, once this has given way to edits {@link GIVES_WAY} times.
+ */
+export function whenLoadReadable(then: () => void): void {
+  hastenRecompute();
+  let validation: ReturnType<typeof safeValidateSteps> | null = null;
+  let of = -1; // the revision `validation` is of
+  let gaveWay = 0;
+  const go = (): void => {
+    const started = performance.now();
+    for (;;) {
+      if (gaveWay >= GIVES_WAY) return then();
+      if (recomputePending()) {
+        validation = null;
+        gaveWay++;
+        afterRecompute.push(go);
+        return;
+      }
+      const { model } = useAppStore.getState();
+      if (validatedNow(model)) return then();
+      if (validation !== null && model.rev !== of) {
+        validation = null;
+        gaveWay++;
+        continue;
+      }
+      of = model.rev;
+      validation ??= safeValidateSteps(model, true);
+      if (validation.next().done) validation = null; // done, or the model moved: the look above says which
+      if (taskEnds(undefined, performance.now() - started)) {
+        setTimeout(go, 0);
+        return;
+      }
+    }
+  };
+  go();
 }
 
 /**

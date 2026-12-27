@@ -597,8 +597,8 @@ async function renameFirstPartDef(page: Page, name: string): Promise<void> {
 }
 
 /**
- * Rename the first part definition of the user's, then press Run on the palette row `check` in
- * the next task: the edit's own rendering is done, and its recompute — a timer due no sooner than
+ * Rename the first part definition of the user's, then press Run on the palette row `check` (or the
+ * toolbar's button of that test id) in the next task: the edit's own rendering is done, and its recompute — a timer due no sooner than
  * 80 ms after it, which the next task's timer comes before — still waits, however fast or loaded
  * the machine. Returns whether that recompute was waiting at the click and still was after it (the
  * click left it for later), when the click came, and how long the click's handler held the page.
@@ -615,8 +615,10 @@ function editThenRun(page: Page, check: string, name: string): Promise<{ waiting
       w.sysml.update(def.id, { declaredName: name });
       await new Promise((next) => setTimeout(next, 0));
       const waiting = w.sysprose.diagram.recomputePending();
-      const run = document.querySelector<HTMLButtonElement>(`[data-testid="palette-check"][data-check="${check}"] [data-testid="palette-check-run"]`);
-      if (run === null) throw new Error(`no Run button on the ${check} row`);
+      const run = document.querySelector<HTMLButtonElement>(
+        check.startsWith('tb-') ? `[data-testid="${check}"]` : `[data-testid="palette-check"][data-check="${check}"] [data-testid="palette-check-run"]`,
+      );
+      if (run === null) throw new Error(`no Run button on the ${check} row, or no ${check} in the toolbar`);
       const at = performance.now();
       run.click();
       const held = performance.now() - at;
@@ -737,7 +739,31 @@ test('on the drone-swarm model, a check clicked after an edit holds the page for
   }
   expect(await page.evaluate(() => (window as unknown as { sysprose: { diagram: { recomputePending(): boolean } } }).sysprose.diagram.recomputePending()), 'the recompute ended').toBe(false);
 
+  // 5. Reachability, Validate, Check and Solve straight after an edit: each first waits for the edit's recompute and then
+  // does its own work, both in tasks the page draws between. Each ran them in one task before: 0.3 to 1.5 s here. The
+  // toolbar's button is aria-disabled until its rows are in Problems. The limit stretches with the load as in step 4.
+  const held: Array<{ what: string; longest: number; limit: number }> = [];
+  for (const [i, what] of ['reach', 'tb-validate', 'tb-check', 'tb-solve'].entries()) {
+    await diagramSettled(page);
+    await page.waitForTimeout(1000);
+    await clearPageThread(page);
+    const load = loadavg()[0];
+    const clicked = await editThenRun(page, what, `SwarmClicked${i}`);
+    expect(clicked.waiting, `${what}: the edit’s recompute was still waiting at the click`).toBe(true);
+    if (what === 'reach') await expect(reach).toHaveAttribute('data-verdict', answered, { timeout: 120_000 });
+    else await expect(page.getByTestId(what)).not.toHaveAttribute('aria-disabled', /./, { timeout: 60_000 });
+    await diagramSettled(page);
+    await page.waitForTimeout(1000);
+    const long = (await pageThread(page)).long.filter((t) => t.start + t.duration >= clicked.at).map((t) => Math.round(t.duration));
+    const ratio = Math.max(1, load / cpus().length, loadavg()[0] / cpus().length);
+    measured.push(`${what} straight after an edit: long tasks ${JSON.stringify(long)} ms, at ${ratio.toFixed(2)} runnable tasks a core`);
+    if (ratio <= 1.5) held.push({ what, longest: Math.max(0, ...long), limit: 200 * ratio });
+  }
+  await page.getByTestId('tab-problems').click();
+  await expect(page.getByTestId('problem-row').filter({ hasText: 'Solve:' }).first(), 'Solve’s rows are in Problems').toBeVisible();
+
   testInfo.annotations.push({ type: 'page thread on the drone-swarm model', description: measured.join('; ') });
+  expect(held.filter((h) => h.longest >= h.limit), `clicks that held the page over their limit (${measured.slice(-4).join('; ')})`).toEqual([]);
   expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 

@@ -1,0 +1,20 @@
+/** What the walk of a random state machine calls unreachable or dead, against every run of the machine. */
+import { it } from 'vitest';
+import { compareBeside, compareRegions, compareWalk } from '../support/compared/behaviour-answers';
+import { holdTo } from '../support/compared/held-to';
+
+it('no run stands in a state called unreachable or takes a transition called dead', async () => {
+  await holdTo('walk', 100, compareWalk, { comparisons: 520, definite: 490 });
+}, 180_000);
+
+it('nor where regions that touch the same values fall between each other’s actions', async () => {
+  await holdTo('walk', 150, compareRegions, { comparisons: 1540, definite: 1530 });
+}, 180_000);
+
+it('nor where something beside the machine changes the values it reads', async () => {
+  await holdTo('walk', 150, compareBeside, { comparisons: 870, definite: 730 });
+}, 180_000);
+
+it('nor where it reads them by a path, is there twice itself, or is in a part that a state holds', async () => {
+  await holdTo('walk', 225, (seeds) => compareBeside({ ...seeds, from: seeds.from + 1000 }), { comparisons: 1000, definite: 680 });
+}, 180_000);

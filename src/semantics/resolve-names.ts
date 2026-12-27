@@ -9,6 +9,7 @@
  *     denormalised metamodel, its non-relationship children), plus *alias*
  *     memberships (a `Membership` relationship carrying `attrs.memberName`,
  *     re-exposing another element under a new name — the KerML `as` alias).
+ *     An unnamed redefinition is one of them, by its effective name ({@link resolveRestated}).
  *  2. **Inherited members** — the (public) owned members of every general type
  *     in {@link generalizationsWithImplicit}, so a Usage sees the features it
  *     inherits from its types and from the implicit standard-library base.
@@ -56,6 +57,7 @@ import { type ElementId, type ElementRecord, type Model, isRelationship, isUsage
 import { findLibraryType } from '@core/index';
 import { keywordFeatures } from './bind';
 import { generalizationsWithImplicit } from './featuring';
+import { redefinedClosure } from './inheritance';
 
 /* ─────────────────────────── memoisation caches ─────────────────────────── */
 
@@ -279,6 +281,44 @@ function resolveVariantReference(
 }
 
 /**
+ * The features of each scope that declare no name, by the name of what they redefine (KerML 7.3.4.5, `effectiveName` and
+ * `effectiveShortName`), the first of a name: read once for one revision of the model. `null` for a scope that has none.
+ */
+const restatedIn = new WeakMap<Model, { rev: number; byScope: Map<ElementId, Map<string, ElementRecord> | null> }>();
+
+function restatedNames(model: Model, scopeId: ElementId): Map<string, ElementRecord> | null {
+  let cache = restatedIn.get(model);
+  if (cache === undefined || cache.rev !== model.rev) {
+    cache = { rev: model.rev, byScope: new Map() };
+    restatedIn.set(model, cache);
+  }
+  const known = cache.byScope.get(scopeId);
+  if (known !== undefined) return known;
+  const names = new Map<string, ElementRecord>();
+  for (const child of model.children(scopeId)) {
+    if (child.declaredName !== undefined || child.declaredShortName !== undefined || !isUsage(child.eClass) || child.attrs.implicit === true) continue;
+    const from = redefinedClosure(model, child).find((g) => g.declaredName !== undefined);
+    for (const name of [from?.declaredName, from?.declaredShortName]) {
+      if (name !== undefined && !names.has(name)) names.set(name, child);
+    }
+  }
+  const found = names.size > 0 ? names : null;
+  cache.byScope.set(scopeId, found);
+  return found;
+}
+
+/**
+ * The feature of `scopeId` that redefines one named `name` and declares no name itself: with `part def S :> S0 { part :>> c; }`
+ * the `c` of `S::c` is this one, and S0's is no member of S (KerML 7.3.4.5: a redefined feature is not inherited). Asked after
+ * the members that declare the name and before what the scope inherits. Passed over, `satisfy R by S::c;` was a promise of
+ * every S0, and Save wrote it `by S0::c`.
+ */
+function resolveRestated(model: Model, scopeId: ElementId, name: string, publicOnly: boolean): ElementRecord | undefined {
+  const hit = restatedNames(model, scopeId)?.get(name);
+  return hit !== undefined && (!publicOnly || isPublic(hit)) ? hit : undefined;
+}
+
+/**
  * Resolve `name` among the members INHERITED by `scopeId` — the public owned
  * members of each of its general types (explicit generals + implicit library
  * base), and what those types import publicly. Cycle-safe via {@link generalizationsWithImplicit} (itself memoised) and,
@@ -296,7 +336,7 @@ export function resolveInherited(
     if (effect) return effect;
   }
   for (const general of generalizationsWithImplicit(model, scopeId)) {
-    const hit = resolveOwned(model, general.id, name, /* publicOnly */ true);
+    const hit = resolveOwned(model, general.id, name, /* publicOnly */ true) ?? resolveRestated(model, general.id, name, true);
     if (hit) return hit;
   }
   // What a general type imports with `public import` or `protected import` is inherited with its own members (KerML
@@ -319,8 +359,9 @@ export function resolveInherited(
   }
   // A semantic keyword on a general type (`#project occurrence def P`, `occurrence p : P`) gives its features to what P types too.
   const keyed = generalizationsWithImplicit(model, scopeId).filter((g) => g.attrs.isLibrary !== true).flatMap((g) => keywordFeatures(model, g.id));
+  const memberOf = (id: ElementId): ElementRecord | undefined => resolveOwned(model, id, name, true) ?? resolveRestated(model, id, name, true);
   for (const general of [...referencedFeatures(model, scopeId), ...keywordFeatures(model, scopeId), ...keyed]) {
-    const hit = resolveOwned(model, general.id, name, true) ?? generalizationsWithImplicit(model, general.id).map((g) => resolveOwned(model, g.id, name, true)).find((h) => h !== undefined);
+    const hit = memberOf(general.id) ?? generalizationsWithImplicit(model, general.id).map((g) => memberOf(g.id)).find((h) => h !== undefined);
     if (hit) return hit;
   }
   return undefined;
@@ -393,7 +434,7 @@ function resolveImportedFrom(
   visited.add(key);
 
   // Public owned + inherited members of the imported namespace.
-  const owned = resolveOwned(model, nsId, name, /* publicOnly */ true);
+  const owned = resolveOwned(model, nsId, name, /* publicOnly */ true) ?? resolveRestated(model, nsId, name, true);
   if (owned) return owned;
   const inherited = resolveInherited(model, nsId, name, visited);
   if (inherited) return inherited;
@@ -546,7 +587,7 @@ export function importedAnswers(
     }
     return found;
   }
-  const shadow = resolveOwned(model, scopeId, query, /* publicOnly */ false) ?? resolveInherited(model, scopeId, query);
+  const shadow = resolveOwned(model, scopeId, query, /* publicOnly */ false) ?? resolveRestated(model, scopeId, query, false) ?? resolveInherited(model, scopeId, query);
   if (shadow && accept(shadow)) return undefined;
   const out: ElementRecord[] = [];
   for (const rel of model.children(scopeId)) {
@@ -628,7 +669,7 @@ export function resolveName(
   cache.set(key, undefined);
 
   let result: ElementRecord | undefined = resolveOwned(model, scopeId, query, /* publicOnly */ false);
-  if (!result && scopeId !== null) result = resolveInherited(model, scopeId, query);
+  if (!result && scopeId !== null) result = resolveRestated(model, scopeId, query, false) ?? resolveInherited(model, scopeId, query);
   if (!result && scopeId !== null) {
     result = resolveViaImports(model, scopeId, query, new Set<string>(), /* publicOnly */ false, undefined, allowNonPublicImports);
   }

@@ -6,53 +6,19 @@ titles[], first_title, last_title, first_body, last_body, tag, optional}, and co
 new / closed / rewritten / reopened with entry ids. An entry survives a rewrite (narrowing, residual
 replacement) under a new title: the pairing is by title similarity (+ the same origin tag).
 """
-import json, os, re, subprocess, difflib
+import json, os, re, subprocess
+from severity import REWRITTEN, likeness, parse
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # the checkout this folder lives in
+# The checkout this folder lives in, and the branch whose history is read: `MAIN=origin/main` where the local main is behind.
+REPO = os.environ.get('REPO') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+MAIN = os.environ.get('MAIN', 'main')
 
 
 def sh(*a):
     return subprocess.run(a, cwd=REPO, capture_output=True, text=True, check=True).stdout
 
 
-def norm(s):
-    s = re.sub(r'`', '', s)
-    s = re.sub(r'\s+', ' ', s).strip()
-    return s.rstrip('.').strip()
-
-
-def parse(text):
-    out = {}
-    lines = text.split('\n')
-    sec = ''
-    i = 0
-    while i < len(lines):
-        if lines[i].startswith('## '):
-            sec = lines[i][3:].strip()
-        m = re.match(r'^- \[( |x|X)\] \*\*(.*)$', lines[i])
-        if m:
-            checked = m.group(1) != ' '
-            rest = m.group(2)
-            j = i
-            while '**' not in rest and j + 1 < len(lines) and not lines[j + 1].startswith('- ['):
-                j += 1
-                rest += ' ' + lines[j].strip()
-            title = norm(rest.split('**', 1)[0])
-            k = i + 1
-            body = [lines[i]]
-            while k < len(lines) and not lines[k].startswith('- [') and not lines[k].startswith('## '):
-                body.append(lines[k]); k += 1
-            btxt = re.sub(r'\s+', ' ', ' '.join(body)).strip()
-            tags = re.findall(r'\[([^\]\[]{3,70})\]\s*$', btxt)
-            if not checked:
-                out[title] = dict(body=btxt, tag=tags[-1] if tags else '', section=sec)
-            i = k
-        else:
-            i += 1
-    return out
-
-
-commits = [l.split('\t') for l in sh('git', 'log', '--first-parent', 'main', '--reverse', '--format=%H\t%h\t%aI\t%s', '--', 'TODO.md').strip().split('\n')]
+commits = [l.split('\t') for l in sh('git', 'log', '--first-parent', MAIN, '--reverse', '--format=%H\t%h\t%aI\t%s', '--', 'TODO.md').strip().split('\n')]
 entries = {}      # id -> record
 by_title = {}     # current title -> id (open entries)
 ever = {}         # any title ever seen -> id
@@ -70,12 +36,10 @@ for idx, (H, h, when, subj) in enumerate(commits):
     for g in list(gone):
         best, bs = None, 0.0
         for a in left:
-            s = difflib.SequenceMatcher(None, g.lower(), a.lower()).ratio()
-            if prev[g]['tag'] and prev[g]['tag'] == cur[a]['tag']:
-                s += 0.15
+            s = likeness(g, prev[g]['tag'], a, cur[a]['tag'])
             if s > bs:
                 best, bs = a, s
-        if best is not None and bs >= 0.62:
+        if best is not None and bs >= REWRITTEN:
             rewrites.append((g, best)); left.remove(best); gone.remove(g)
     ev = dict(new=[], closed=[], rewritten=[], reopened=[])
     for g, a in rewrites:
@@ -107,6 +71,7 @@ for idx, (H, h, when, subj) in enumerate(commits):
     for t in cur:   # keep last_body fresh
         if t in by_title:
             entries[by_title[t]]['last_body'] = cur[t]['body']
+            entries[by_title[t]]['last_section'] = cur[t]['section']
             entries[by_title[t]]['optional'] = entries[by_title[t]]['optional'] or ('optional' in t.lower())
     counts.append(dict(idx=idx, sha=h, when=when, subject=subj[:140], open=len(cur), **{k: v for k, v in ev.items()}))
     prev = cur

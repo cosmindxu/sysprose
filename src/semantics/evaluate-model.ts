@@ -14,9 +14,9 @@
  */
 
 import { propagatedValue } from './connectors';
-import { pathValuesNested } from './path-values';
+import { unreadHere, pathValuesNested, writtenModel } from './path-values';
 import { unreadCall } from './calculation-calls';
-import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
+import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
 import {
   DefiningEquations,
   GUARD_CONTACT,
@@ -1709,6 +1709,17 @@ export interface InstanceCounts {
  * once per context — see {@link SpecialisationInstance}.
  */
 export function checkConstraints(model: Model): ConstraintCheck[] {
+  return drain(checkConstraintsSteps(model));
+}
+
+/**
+ * {@link checkConstraints} in steps: yields after the instance groups are read,
+ * between the readings of each relation and between those at the end, so that the page's
+ * recompute can draw in between. Every step leaves the tables kept per revision
+ * whole; the pass itself is of the model as it was at the first step, and is to
+ * be dropped when the model changes.
+ */
+export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
   const out: ConstraintCheck[] = [];
   // One pass for the sweep — its derivations, scalar and unit-aware, are
   // settled once; every constraint reads the same features.
@@ -1722,6 +1733,7 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
     else groupsByRelation.set(g.relationId, [g]);
   }
   for (const el of model.ofKind('ConstraintUsage', 'RequirementUsage')) {
+    yield;
     const expr = el.attrs.expression;
     if (typeof expr !== 'string' || expr.trim() === '') {
       // An assert or a plain constraint typed by a constraint definition and no body of its own states the
@@ -1747,7 +1759,9 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
           ...(judged.sides ? { sides: judged.sides } : {}),
         };
         const groups = groupsByRelation.get(el.id) ?? [];
+        yield;
         if (judged.gap) readThroughSpecialisers(model, el, typed.text, check, pass, groups);
+        yield;
         readInContexts(model, el, typed.text, check, pass, groups);
         out.push(check);
         continue;
@@ -1764,6 +1778,11 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
     // (past a cap) it keeps today's refusal, in the group's sentence.
     const owned = groups.find((g) => g.usageId === el.ownerId);
     const shared = usageOwnedRefusal(model, el, relationNamesOf(expr));
+    // The first relation that reads a table shared by all of them builds it, so each reading is a step of its own; and
+    // the scopes left unread, which every judgement asks for and which take as long as the rest of the first, are another.
+    yield;
+    pass.definitions.withheldCauses();
+    yield;
     const judged: Judgement =
       owned !== undefined
         ? owned.expanded
@@ -1784,7 +1803,9 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
       ...(judged.reads ? { reads: judged.reads } : {}),
       ...(judged.sides ? { sides: judged.sides } : {}),
     };
+    yield;
     if (judged.gap) readThroughSpecialisers(model, el, expr, check, pass, groups);
+    yield;
     readInContexts(model, el, expr, check, pass, groups);
     // A usage-owned relation's own row is its generic row; file each other
     // instance beside it (F7), no separate generic row.
@@ -1799,8 +1820,10 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
   // value (equatedPartsRefusal): no row that may read one is decided, on any
   // surface. A row that abstains already keeps its sentence. Where listing
   // what may carry one threw (A.2.9), every row abstains as `internal`.
+  yield;
   const internal = equatedPartsFailed(model);
   for (const c of out) {
+    yield;
     const own = c.result === 'unknown' ? undefined : equatedPartsRefusal(model, c.id, c.expression);
     if (own !== undefined) {
       c.result = 'unknown';
@@ -1834,6 +1857,7 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
   // cannot compare them, and, where listing them or reading the row against them threw (A.2.9), `internal`.
   const apart = contradictedApart(model, pass);
   for (const c of out) {
+    yield;
     const own = c.result === 'unknown' ? undefined : contradictedDefinitionRefusal(model, c.id, c.expression);
     if (own !== undefined) {
       c.result = 'unknown';
@@ -1873,6 +1897,7 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
   // The predicate also holds where M is written with `=` and the assert is a violated check (GH110): such a row is
   // left unknown too, an abstention.
   for (const c of out) {
+    yield;
     const names = relationNamesOf(c.expression);
     const el = model.get(c.id);
     const own =
@@ -1901,14 +1926,18 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
       delete i.sides;
     }
   }
+  yield;
   // A relation left undecided by a call this tool does not read says why it does not read it.
   for (const c of out) {
     const call = unreadCall(model, c.id);
     if (call === undefined) continue;
     for (const row of [c, ...(c.instances ?? [])]) if (row.result === 'unknown') row.message = `Could not evaluate: ${call}`;
   }
+  yield;
   out.push(...contradictions(model, pass));
+  yield;
   out.push(...bindingConflicts(model, pass));
+  yield;
   out.push(...definitionConflicts(model, apart));
   return out;
 }
@@ -4599,10 +4628,35 @@ function unknownCause(
   scope: Scope,
   pass: ScalarPass = newPass(model),
 ): string {
+  const lacking = [...new Set(names)].filter((n) => scope(n) === undefined);
+  // Only a reading of the model withholds a variation's values.
+  for (const n of writtenModel(model) === model ? [] : lacking) {
+    const chosen = el.ownerId === null ? undefined : variantsGive(model, pass, el.ownerId, n);
+    if (chosen !== undefined) return `\`${n}\` has no one value here: it reads ${chosen}`;
+  }
   const known = chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass);
   if (known !== undefined) return known;
-  const lacking = [...new Set(names)].filter((n) => scope(n) === undefined);
   return lacking.length > 0 ? `${lacking.map((n) => `\`${n}\``).join(', ')} ${lacking.length === 1 ? 'has' : 'have'} no value here that this tool can work out` : 'a referenced value is unknown';
+}
+
+/** The value of a variation `name` reads, itself or through a derivation or a binding ({@link unreadHere}). */
+function variantsGive(model: Model, pass: ScalarPass, contextId: ElementId, name: string, seen = new Set<ElementId>()): string | undefined {
+  const at = [contextId, ...model.ancestors(contextId).map((a) => a.id)].find((c) => pass.definitions.scope(c, 'all').has(name));
+  const f = at === undefined ? undefined : model.get(pass.definitions.scope(at, 'all').get(name)!);
+  if (at === undefined || f === undefined || seen.size > 24) return undefined;
+  const beside = name.slice(0, name.lastIndexOf('.') + 1);
+  for (const g of [f, ...[...joinedTo(model, f.id)].map((id) => model.get(id))]) {
+    if (g === undefined || seen.has(g.id)) continue;
+    seen.add(g.id);
+    const said = unreadHere(g);
+    if (said !== undefined) return said;
+    if (typeof g.attrs.value !== 'string') continue;
+    for (const n of relationNamesOf(g.attrs.value)) {
+      const through = variantsGive(model, pass, at, `${beside}${n}`, seen) ?? (g.ownerId === null ? undefined : variantsGive(model, pass, g.ownerId, n, seen));
+      if (through !== undefined) return through;
+    }
+  }
+  return undefined;
 }
 
 /**

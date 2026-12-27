@@ -78,6 +78,8 @@ import { dwellTicks, isDwellLabel, isParallelState, machineRegion, triggerLabelO
  */
 export interface PublishabilityWalk {
   readonly exhaustive: boolean;
+  /** An order of the regions of a parallel state the walk does not follow, and why. */
+  readonly ordersUnread?: string;
   readonly bounds: { readonly alphabet: readonly string[] };
   /** The events actually offered — a bound can stop the walk before some are. */
   readonly offered: ReadonlySet<string>;
@@ -163,6 +165,10 @@ export interface Publishability {
   readonly sentence: string;
 }
 
+/** That the walk does not follow every order of the regions, and why not. */
+export const ordersSentence = (why: string): string =>
+  `the regions of a parallel state are performed in no order (SysML v2 §7.18.1), and not every one was followed: ${why}`;
+
 /** The decreasing conjunction, in one place, for every reader of it. */
 export function publishabilityOf(
   walk: PublishabilityWalk,
@@ -190,7 +196,9 @@ export function publishabilityOf(
     : !guardsDetermined
       ? 'a guard the walk consulted decided nothing, so an edge the model states may be missing'
       : !exhaustive
-        ? 'the walk did not finish, so an absence list would be a lower bound'
+        ? walk.ordersUnread !== undefined
+          ? ordersSentence(walk.ordersUnread)
+          : 'the walk did not finish, so an absence list would be a lower bound'
         : searchComplete === false
           ? 'the product search did not finish, so no bad prefix having been found is not the absence of one'
           : !alphabetOffered
@@ -540,6 +548,8 @@ export function walkIsExact(
         ? EXACT_SENTENCE
         : failedClause === 'bound' && walk.boundHit === 'none'
           ? RESIDUAL_SENTENCE
+          : failedClause === 'bound' && walk.boundHit === 'orders'
+            ? ordersSentence(walk.ordersUnread ?? 'two of them meet')
           : CLAUSE_SENTENCE[failedClause],
   };
 }

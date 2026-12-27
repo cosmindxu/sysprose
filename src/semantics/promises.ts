@@ -1,0 +1,240 @@
+/**
+ * WHICH PROMISES HOLD OF THE PARTS OF X. One question, asked by `refine`, `fault-tree` and `compose` per system, and never written
+ * into the model: a promise copied to an heir could be read from elsewhere, and was.
+ *
+ * A promise (`satisfy R by …;`) is of the part at a path p of a holder H, a type or a usage of a package. It holds of the part at p
+ * of X exactly when X is H, or is typed by, specialises, subsets or redefines H, by any number of steps. Never the other way: what
+ * is promised of a usage says nothing of its type, of an heir of that, or of another usage. A step of the path is the same feature,
+ * or a redefinition of it (`part c2 :>> c;`).
+ *
+ * H is the owner of the feature the name denotes: `S::c` of an S that states no c is S0's. A feature chain (`a.p.c`) is of its
+ * usage. What is written inside a type or a usage (`part s : S0 { satisfy R by c; }`) is of that one. A part the loader made for a
+ * name (`implicit`) holds nothing.
+ *
+ * `a::c` through a usage has two readings, a's c as `a.c` is and, by the letter, the c of every S0. It holds of what both say, a;
+ * what the letter alone reaches is {@link Holding.loose}: where such a promise would change an answer, there is none.
+ *
+ * What cannot be placed at all is {@link Holding.open} for each system it may be of: nothing is claimed there.
+ */
+import type { ElementId, ElementRecord } from '@core/index';
+import { isDefinition, isUsage, type Model } from '@core/index';
+import { refSegments } from '@core/names';
+import { resolveFullName } from './bind';
+import { conforms } from './conformance';
+import { firstNameAmbiguous } from './defining-equation';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedBy, redefinedClosure } from './inheritance';
+import { featureNamed, STEP_KINDS } from './path-values';
+
+/** A part, as the type or usage of a package that holds it and the path to it: empty where it is that one itself. */
+interface Placed {
+  holder: ElementRecord;
+  path: readonly ElementRecord[];
+}
+
+/** One `satisfy`, placed. */
+export interface WrittenPromise extends Placed {
+  satisfy: ElementRecord;
+  /** What the relationship records as satisfying it. */
+  source: ElementRecord;
+  /** What `a::c` names by its letter, where that is another part. */
+  letter?: Placed;
+}
+
+/** A promise that holds of a part of a system, and the names that lead from the system to the part. */
+export interface HeldPromise {
+  promise: WrittenPromise;
+  place: readonly string[];
+}
+
+export interface Holding {
+  held: readonly HeldPromise[];
+  /** Those that hold here by the letter of `a::c` alone. */
+  loose: readonly HeldPromise[];
+  open: readonly ElementRecord[];
+  /** And those that can only be of the system itself: a promise beside its own, of none of its parts. */
+  openOfItself: readonly ElementRecord[];
+}
+
+export interface Promises {
+  written: readonly WrittenPromise[];
+  /** What holds of `root` and of the parts below it. */
+  of(root: ElementRecord): Holding;
+}
+
+/** A definition that is no package, which {@link isDefinition} counts as one. */
+const isType = (el: ElementRecord): boolean => isDefinition(el.eClass) && !el.eClass.endsWith('Package');
+const isPackaged = (model: Model, el: ElementRecord): boolean => el.ownerId === null || model.get(el.ownerId)?.eClass.endsWith('Package') === true;
+
+/** Is `x` the type or usage `h`, or typed by it, or does it specialise, subset or redefine it? */
+export const isOfKind = (model: Model, x: ElementRecord, h: ElementId): boolean => x.id === h || generalizationsOf(model, x.id).some((g) => g.id === h);
+
+/** The type nearest around `el`, or the outermost usage where it is in none, and the path from it to `el`. */
+function ownPath(model: Model, el: ElementRecord): Placed | undefined {
+  const path: ElementRecord[] = [];
+  for (let at: ElementRecord | undefined = el; at !== undefined; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    if (isType(at) || (isUsage(at.eClass) && isPackaged(model, at))) return { holder: at, path };
+    if (!isUsage(at.eClass)) return undefined;
+    path.unshift(at);
+  }
+  return undefined;
+}
+
+/** {@link ownPath}, as named from `ownerId`: a feature of a type, named within what is of that type, is that one's. */
+function pathWithin(model: Model, ownerId: ElementId | null, el: ElementRecord): Placed | undefined {
+  const own = ownPath(model, el);
+  if (own === undefined || own.path.length === 0) return own;
+  for (let at = ownerId === null ? undefined : model.get(ownerId); at !== undefined; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
+    if ((!isType(at) && !isUsage(at.eClass)) || !isOfKind(model, at, own.holder.id)) continue;
+    const around = ownPath(model, at);
+    return around === undefined ? undefined : { holder: around.holder, path: [...around.path, ...own.path] };
+  }
+  return own;
+}
+
+/** The names of a written path and what stands before each: `P::s.'my c'` is P, `::` s, `.` 'my c'. */
+const stepsOf = (written: string): { sep: string; name: string }[] => {
+  const parts = written.trim().match(/'(?:[^'\\]|\\.)*'|::|\.|[^\s.:']+/g) ?? [];
+  return parts.flatMap((name, i) => (name === '::' || name === '.' ? [] : [{ sep: i === 0 ? '' : parts[i - 1]!, name }]));
+};
+
+function placeOf(model: Model, s: ElementRecord): (Placed & { letter?: Placed }) | undefined {
+  let source = model.get(s.source?.[0] ?? '');
+  if (source === undefined || (s.source ?? []).length !== 1) return undefined;
+  while (source.attrs.implicit === true) {
+    const of: ElementRecord | undefined = redefinedBy(model, source)[0];
+    if (of === undefined) break;
+    source = of;
+  }
+  const written = s.attrs.sourceSpelled ?? s.attrs.sourceChain;
+  if (typeof written !== 'string') return pathWithin(model, s.ownerId, source);
+  const steps = stepsOf(written);
+  if (steps[0] === undefined || (s.ownerId !== null && firstNameAmbiguous(model, s.ownerId, refSegments(steps[0].name).join('::')))) return undefined;
+  // The first usage on the way: what comes after it is of it.
+  let head: ElementRecord | undefined;
+  let n = 0;
+  for (let so = ''; n < steps.length && (head === undefined || !isUsage(head.eClass)); n += 1) {
+    so += `${steps[n]!.sep}${steps[n]!.name}`;
+    head = resolveFullName(model, so, s.ownerId);
+  }
+  const at = head === undefined ? undefined : pathWithin(model, s.ownerId, head);
+  if (head === undefined || at === undefined) return undefined;
+  const path = [...at.path];
+  let scope = head.id;
+  for (const { name } of steps.slice(n)) {
+    const step = featureNamed(model, scope, refSegments(name)[0] ?? name);
+    if (step === undefined) return undefined;
+    path.push(step);
+    scope = step.id;
+  }
+  const letter = steps.slice(n).some((x) => x.sep === '::') ? ownPath(model, source) : undefined;
+  return { holder: at.holder, path, ...(letter === undefined ? {} : { letter }) };
+}
+
+/** The feature `scope` has for `step`, a feature of it or of a general of it: the nearest one that is it or redefines it. */
+function stepIn(model: Model, scope: ElementRecord, step: ElementRecord): ElementRecord | undefined {
+  // A step the loader made for a name is the feature it redefines.
+  const same = new Set([step.id, ...(step.attrs.implicit === true ? redefinedBy(model, step).map((g) => g.id) : [])]);
+  const line = [scope, ...generalizationsOf(model, scope.id)].flatMap((g) => model.children(g.id)).filter((f) => same.has(f.id) || redefinedClosure(model, f).some((g) => same.has(g.id)));
+  return line.find((f) => !line.some((o) => o.id !== f.id && redefinedClosure(model, o).some((g) => g.id === f.id)));
+}
+
+/** The names that lead from `scope` along `path`; `undefined` where it has no such part. */
+function namesAlong(model: Model, scope: ElementRecord, path: readonly ElementRecord[]): string[] | undefined {
+  const names: string[] = [];
+  let at = scope;
+  for (const step of path) {
+    const next = stepIn(model, at, step);
+    const name = next === undefined ? undefined : effectiveNameOf(model, next);
+    if (next === undefined || name === undefined) return undefined;
+    names.push(name);
+    at = next;
+  }
+  return names;
+}
+
+const cache = new WeakMap<Model, { rev: number; promises: Promises }>();
+
+export function promisesIn(model: Model): Promises {
+  const hit = cache.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.promises;
+  const promises = read(model);
+  cache.set(model, { rev: model.rev, promises });
+  return promises;
+}
+
+function read(model: Model): Promises {
+  const written: WrittenPromise[] = [];
+  const unplaced: ElementRecord[] = [];
+  for (const satisfy of model.ofKind('Satisfy')) {
+    if (satisfy.attrs.isLibrary === true || (satisfy.target ?? []).length === 0) continue;
+    const at = placeOf(model, satisfy);
+    if (at === undefined) unplaced.push(satisfy);
+    else written.push({ satisfy, source: model.get(satisfy.source![0]!)!, ...at });
+  }
+  const parts = new Map<ElementId, ElementRecord[]>();
+  const partsOf = (el: ElementRecord): ElementRecord[] => {
+    let hit = parts.get(el.id);
+    if (hit === undefined) parts.set(el.id, (hit = effectiveFeatures(model, el.id).filter((f) => STEP_KINDS.has(f.eClass) && f.attrs.isLibrary !== true)));
+    return hit;
+  };
+  type At = { promise: WrittenPromise; path: readonly ElementRecord[]; loose: boolean };
+  const byHolder = new Map<ElementId, At[]>();
+  const file = (holder: ElementRecord, at: At): void => void byHolder.set(holder.id, [...(byHolder.get(holder.id) ?? []), at]);
+  for (const promise of written) file(promise.holder, { promise, path: promise.path, loose: false });
+  for (const promise of written) if (promise.letter !== undefined) file(promise.letter.holder, { promise, path: promise.letter.path, loose: true });
+  const mine = new Map<ElementId, At[]>();
+  const promisedOf = (el: ElementRecord): At[] => {
+    let hit = mine.get(el.id);
+    if (hit === undefined) mine.set(el.id, (hit = [el, ...generalizationsOf(model, el.id)].flatMap((g) => byHolder.get(g.id) ?? [])));
+    return hit;
+  };
+  const asked = new Map<ElementId, Holding>();
+  const of = (root: ElementRecord): Holding => {
+    const hit = asked.get(root.id);
+    if (hit !== undefined) return hit;
+    const all = new Set([root]);
+    for (const el of all) for (const f of partsOf(el)) all.add(f);
+    // The parts that something is promised of, or that lead to one: no other is gone into.
+    const leads = new Set([...all].filter((el) => promisedOf(el).length > 0));
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const el of all) if (!leads.has(el) && partsOf(el).some((f) => leads.has(f))) grew = leads.add(el) !== undefined;
+    }
+    const open = new Set<ElementRecord>();
+    const openOfItself: ElementRecord[] = [];
+    for (const s of unplaced) {
+      const subject = effectiveFeatures(model, s.target![0]!).find((f) => f.attrs.requirementRole === 'subject');
+      const type = subject === undefined ? undefined : model.typesOf(subject.id)[0];
+      if (type === undefined || [...all].some((el) => el !== root && conforms(model, el.id, type.id))) open.add(s);
+      else if (conforms(model, root.id, type.id)) openOfItself.push(s);
+    }
+    const found: { [k in 'held' | 'loose']: Map<string, HeldPromise> } = { held: new Map(), loose: new Map() };
+    const walk = (el: ElementRecord, place: readonly string[], around: ReadonlySet<ElementId>): void => {
+      for (const { promise, path, loose } of promisedOf(el)) {
+        const names = namesAlong(model, el, path);
+        if (names === undefined) {
+          open.add(promise.satisfy);
+          continue;
+        }
+        const into = loose ? found.loose : found.held;
+        const key = JSON.stringify([promise.satisfy.target, ...place, ...names]);
+        if (!into.has(key)) into.set(key, { promise, place: [...place, ...names] });
+      }
+      for (const f of partsOf(el)) {
+        const name = effectiveNameOf(model, f);
+        if (leads.has(f) && name !== undefined && !around.has(f.id)) walk(f, [...place, name], new Set([...around, f.id]));
+      }
+    };
+    walk(root, [], new Set([root.id]));
+    const out = { held: [...found.held.values()], loose: [...found.loose].flatMap(([key, p]) => (found.held.has(key) ? [] : [p])), open: [...open], openOfItself };
+    asked.set(root.id, out);
+    return out;
+  };
+  return { written, of };
+}
+
+/** The name of the place `names` lead to from `root`. */
+export const placeName = (model: Model, root: ElementRecord, names: readonly string[]): string => [effectiveQualifiedName(model, root.id), ...names].join('::');
+
+/** The names from its holder to the part `p` is of. */
+export const pathNames = (model: Model, p: WrittenPromise): readonly string[] => namesAlong(model, p.holder, p.path) ?? p.path.map((s) => effectiveNameOf(model, s) ?? '');

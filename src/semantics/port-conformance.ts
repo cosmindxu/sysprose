@@ -35,7 +35,7 @@
  */
 
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { resolveName } from './resolve-names';
 import { connectorEndsOf } from './connectors';
 
@@ -69,33 +69,146 @@ function directionDeclaration(model: Model, id: ElementId): { direction: Directi
   const own = asDirection(el.attrs.direction);
   if (own !== undefined && el.attrs.implicit !== true) return { direction: own, at: el };
   for (const g of generalizationsOf(model, id)) {
-    if (isDefinition(g)) continue;
+    if (isDefinition(g) || g.attrs.implicit === true) continue;
     const d = asDirection(g.attrs.direction);
     if (d !== undefined) return { direction: d, at: g };
   }
   return own === undefined ? undefined : { direction: own, at: el };
 }
 
-/** Net conjugation of a port: its own `~` and every `~` along its generalizations (twice cancels). */
+const TYPING_KINDS = new Set(['FeatureTyping', 'ConjugatedPortTyping']);
+
+/** Whether the relationship `r` types `el` by the conjugate of its target. `el`'s own `~` is of all its types, but where they differ. */
+export function typingConjugated(el: ElementRecord, r: ElementRecord): boolean {
+  return typeof r.attrs.conjugated === 'boolean' ? r.attrs.conjugated : el.attrs.conjugated === true;
+}
+
+/**
+ * How `id` has each of its types: as it is written (`false`), as its conjugate (`true`), or both ways. THE reading of `~`; every
+ * other one here asks it. A `~` is of one typing and not of the port (§7.12.3: `port p : ~P;` is `port p : P::'~P';`), so
+ * what a port redefines or subsets passes its types on as they are: `port :>> p : ~D;` over `port p : ~D;` is typed by ~D
+ * twice, which is ~D. It reverses all the conjugated definition has, what that inherits included (KerML §7.3.2.4), and a second
+ * `~` on one way reverses it back (KerML Type::directionOfExcluding).
+ */
+export function conjugationsOf(model: Model, id: ElementId): ReadonlyMap<ElementId, ReadonlySet<boolean>> {
+  let memo = conjugationMemos.get(model);
+  if (memo === undefined || memo.rev !== model.rev) conjugationMemos.set(model, (memo = { rev: model.rev, byPort: new Map() }));
+  const hit = memo.byPort.get(id);
+  if (hit !== undefined) return hit;
+  const ways = new Map<ElementId, Set<boolean>>([[id, new Set([false])]]);
+  const queue: [ElementId, boolean][] = [[id, false]];
+  for (let i = 0; i < queue.length; i++) {
+    const [cur, turned] = queue[i]!;
+    const el = model.get(cur);
+    if (el === undefined) continue;
+    const rels = model.relationshipsFrom(cur);
+    const typings = rels.filter((r) => TYPING_KINDS.has(r.eClass));
+    const bare = el.attrs.conjugated === true && typings.length === 0 && el.attrs.typeRef === undefined;
+    const next: [ElementId, boolean][] = typings.flatMap((r) => (r.target ?? []).map((t): [ElementId, boolean] => [t, typingConjugated(el, r)]));
+    const typed = new Set(next.map(([t]) => t));
+    for (const g of [...model.typesOf(cur), ...variantGeneral(model, cur)]) if (!typed.has(g.id)) next.push([g.id, bare]);
+    for (const [t, flips] of next) {
+      const way = turned !== flips;
+      const seen = ways.get(t);
+      if (seen?.has(way)) continue;
+      if (seen) seen.add(way);
+      else ways.set(t, new Set([way]));
+      queue.push([t, way]);
+    }
+  }
+  memo.byPort.set(id, ways);
+  return ways;
+}
+const conjugationMemos = new WeakMap<Model, { rev: number; byPort: Map<ElementId, ReadonlyMap<ElementId, ReadonlySet<boolean>>> }>();
+
+/** Whether `id` has the definition `defId` conjugated: `'both'` where one of its types says so and another does not. */
+export function conjugationOf(model: Model, id: ElementId, defId: ElementId): boolean | 'both' {
+  const ways = conjugationsOf(model, id).get(defId);
+  if (ways === undefined) return false;
+  return ways.size === 2 ? 'both' : ways.has(true);
+}
+
+/** Whether a port is written with the `~` of the definition it is known by ({@link declaredDefinitions}); not where it has it both ways. */
 export function portConjugated(model: Model, id: ElementId): boolean {
-  const el = model.get(id);
-  if (!el) return false;
-  let c = el.attrs.conjugated === true;
-  for (const g of generalizationsOf(model, id)) if (g.attrs.conjugated === true) c = !c;
-  return c;
+  const def = declaredDefinitions(model, id)[0];
+  if (def !== undefined) return conjugationOf(model, id, def.id) === true;
+  return [model.get(id), ...generalizationsOf(model, id)].find((g) => g !== undefined && !isDefinition(g) && g.attrs.conjugated === true) !== undefined;
+}
+
+/** Whether two ports have a definition the same way round, or one of them both ways ({@link conjugationOf}). */
+function sameWay(a: boolean | 'both', b: boolean | 'both'): boolean {
+  return a === 'both' || b === 'both' || a === b;
+}
+
+/** Whether two ports are conjugated alike, each with respect to the definition it is known by. */
+export function conjugatedAlike(model: Model, a: ElementId, b: ElementId): boolean {
+  const way = (id: ElementId): boolean | 'both' => {
+    const def = declaredDefinitions(model, id)[0];
+    return def === undefined ? portConjugated(model, id) : conjugationOf(model, id, def.id);
+  };
+  return sameWay(way(a), way(b));
 }
 
 /**
  * The direction of the feature `id` relative to the port `portId`. A `~` reverses what the port INHERITS through it, and leaves
  * what is written beside it: `port p : ~P { out ref :>> x; }` has an `out x` (KerML Type::directionOfExcluding, "if
  * feature.owningType = self then feature.direction"). `along` is the conjugation of the ports the path came through.
+ * `contradicts`: the port has the feature both ways (`port p : D, ~D;`), and no direction is chosen.
  */
-function directionFrom(model: Model, portId: ElementId, id: ElementId, along = false): Direction | undefined {
+function directionFrom(model: Model, portId: ElementId, id: ElementId, along = false): { direction: Direction; contradicts?: true } | undefined {
   const d = directionDeclaration(model, id);
   if (d === undefined) return undefined;
-  const home = d.at.ownerId === null ? undefined : model.get(d.at.ownerId);
-  const reversed = portConjugated(model, portId) !== (home !== undefined && isPortLike(model, home) && portConjugated(model, home.id));
-  return along !== reversed ? conjugateDirection(d.direction) : d.direction;
+  const ways = conjugationsOf(model, portId);
+  const reversed = ways.get(d.at.ownerId ?? '') ?? ways.get(model.get(id)?.ownerId ?? '') ?? new Set([portConjugated(model, portId)]);
+  if (reversed.size === 2 && d.direction !== 'inout') return { direction: 'inout', contradicts: true };
+  return { direction: along !== reversed.has(true) ? conjugateDirection(d.direction) : d.direction };
+}
+
+/** A directed feature of a port nested in one that has the type it comes from both ways: `inner.x` of `port p : D, ~D`. */
+function nestedConflict(model: Model, portId: ElementId): { el: ElementRecord; name: string; nested: ElementRecord } | undefined {
+  for (const n of effectiveFeatures(model, portId)) {
+    if (!isNestedPort(model, n) || !turnedBothWays(model, portId, n)) continue;
+    const inner = hasDirectedFeatureDeep(model, n.id) ? firstDirected(model, n.id) : undefined;
+    if (inner !== undefined) return { el: inner.el, name: `${effectiveNameOf(model, n) ?? '?'}.${inner.name}`, nested: n };
+  }
+  return undefined;
+}
+
+/** Whether the port has the definition its nested port `n` is written in both as it is and conjugated. */
+function turnedBothWays(model: Model, portId: ElementId, n: ElementRecord): boolean {
+  return [n, ...redefinedClosure(model, n)].some((g) => conjugationsOf(model, portId).get(g.ownerId ?? '')?.size === 2);
+}
+
+function firstDirected(model: Model, portId: ElementId, depth = 0): { el: ElementRecord; name: string } | undefined {
+  const f = directedFeaturesOf(model, portId).find((x) => x.direction !== 'inout');
+  if (f !== undefined || depth >= MAX_NEST) return f;
+  for (const n of effectiveFeatures(model, portId).filter((x) => isNestedPort(model, x))) {
+    const deeper = firstDirected(model, n.id, depth + 1);
+    if (deeper !== undefined) return { el: deeper.el, name: `${effectiveNameOf(model, n) ?? '?'}.${deeper.name}` };
+  }
+  return undefined;
+}
+
+const eitherWay = (f: DirectedFeature): DirectedFeature => (f.direction === 'inout' ? f : { ...f, direction: 'inout', contradicts: true });
+
+/** The first directed feature a port has both ways, with the two types that give it so: `port :>> p : D;` over `port p : ~D;`. */
+export function conjugationConflict(model: Model, portId: ElementId): { feature: string; types: [string, string] } | undefined {
+  const direct = directedFeaturesOf(model, portId).find((x) => x.contradicts === true);
+  const f = direct ?? nestedConflict(model, portId);
+  if (f === undefined) return undefined;
+  const homes = 'nested' in f ? [f.nested, ...redefinedClosure(model, f.nested)].map((g) => g.ownerId) : [directionDeclaration(model, f.el.id)?.at.ownerId, f.el.ownerId];
+  const said: [string, string] = ['', ''];
+  for (const g of [model.get(portId), ...generalizationsOf(model, portId)]) {
+    if (g === undefined || isDefinition(g)) continue;
+    for (const r of model.relationshipsFrom(g.id)) {
+      if (!TYPING_KINDS.has(r.eClass)) continue;
+      const own = typingConjugated(g, r);
+      for (const t of r.target ?? []) {
+        for (const h of homes) for (const w of (h ? conjugationsOf(model, t).get(h) : undefined) ?? []) said[w !== own ? 1 : 0] ||= `${own ? '~' : ''}${model.get(t)?.declaredName ?? '?'}`;
+      }
+    }
+  }
+  return { feature: f.name, types: said };
 }
 
 /** A port, or an end standing for one (`end a : ~P;` maps to a reference usage that keeps the `~`). */
@@ -116,7 +229,8 @@ export function effectiveDirection(model: Model, id: ElementId): Direction | und
   const ownerId = model.get(id)?.ownerId ?? null;
   const owner = ownerId === null ? undefined : model.get(ownerId);
   if (owner === undefined || !isPortLike(model, owner)) return declaredDirection(model, id);
-  return directionFrom(model, owner.id, id);
+  const d = directionFrom(model, owner.id, id);
+  return d?.contradicts ? undefined : d?.direction;
 }
 
 /** The definitions a feature is typed by directly (own typings, else its prototype's), without library supertypes. */
@@ -162,7 +276,10 @@ export function definitionsConform(model: Model, a: ElementId, b: ElementId): bo
 export interface DirectedFeature {
   el: ElementRecord;
   name: string;
+  /** `inout` where `contradicts`. */
   direction: Direction;
+  /** The port's types give the feature opposite directions ({@link conjugationConflict}): it is known to go neither way. */
+  contradicts?: true;
 }
 
 /**
@@ -184,9 +301,9 @@ export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFea
     if (f.attrs.isLibrary === true || f.attrs.isEnd === true) continue;
     // A nested port is its own pair; a keyword-less `out x : T;` is a ReferenceUsage, a directed feature of this port.
     if (isNestedPort(model, f)) continue;
-    const direction = directionFrom(model, portId, f.id);
-    if (direction === undefined) continue;
-    out.push({ el: f, name: f.declaredName ?? effectiveNameOf(model, f) ?? `«${f.eClass}»`, direction });
+    const d = directionFrom(model, portId, f.id);
+    if (d === undefined) continue;
+    out.push({ el: f, name: f.declaredName ?? effectiveNameOf(model, f) ?? `«${f.eClass}»`, ...d });
   }
   return out;
 }
@@ -199,19 +316,22 @@ export interface PortMismatch {
   /**
    * Why: `direction` — a feature of a conforming definition exists but its direction is not the conjugate;
    * `definition` — none conforms; `undirected` — an undirected feature has no same-named counterpart;
-   * `nested` — a nested port has no same-named counterpart.
+   * `nested` — a nested port has no same-named counterpart; `contradiction` — the port's own types give the feature
+   * opposite directions, so nothing says which it meets.
    */
-  reason: 'direction' | 'definition' | 'undirected' | 'nested';
+  reason: 'direction' | 'definition' | 'undirected' | 'nested' | 'contradiction';
   /** The other side's same-definition feature, when the reason is direction. */
   other?: DirectedFeature;
   /** Names of the nested ports descended through from `port` to the feature (empty at the top). */
   path: string[];
+  /** The port around it whose own types are what contradict, where that is not `port`; the end the path starts at. */
+  typed?: ElementId;
 }
 
 /** Words for a mismatch's feature: `out x : T`, `attribute x`, `port x`, with the nested path in front. */
 export function mismatchFeatureText(m: PortMismatch, typeSuffix: string): string {
   const prefix = m.path.length > 0 ? `${m.path.join('.')}.` : '';
-  const kw = m.feature.direction ?? (m.reason === 'nested' ? 'port' : 'undirected');
+  const kw = m.reason === 'contradiction' ? 'in or out' : m.feature.direction ?? (m.reason === 'nested' ? 'port' : 'undirected');
   return `${kw} ${prefix}${m.feature.name}${typeSuffix}`;
 }
 
@@ -265,7 +385,7 @@ function featuresByKind(model: Model, portId: ElementId, acc: boolean): PortFeat
       continue;
     }
     if (d !== undefined) {
-      out.directed.push({ el: f, name: name ?? `«${f.eClass}»`, direction: d });
+      out.directed.push({ el: f, name: name ?? `«${f.eClass}»`, ...d });
       continue;
     }
     if (name !== undefined && UNDIRECTED_KINDS.has(f.eClass) && !seen.has(`u:${name}`)) {
@@ -309,17 +429,25 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
   const out: PortMismatch[] = [];
   let anyDirected = false;
   const visited = new Set<string>();
-  const walk = (pa: ElementId, pb: ElementId, accA: boolean, accB: boolean, path: string[], depth: number): void => {
+  // `bothA`/`bothB`: a port around this one has the type it comes from both ways, so its features go neither way.
+  const walk = (pa: ElementId, pb: ElementId, accA: boolean, accB: boolean, path: string[], depth: number, bothA = false, bothB = false): void => {
     const key = `${pa}|${pb}`;
     if (visited.has(key)) return; // cycle guard (a port def whose nested port is typed by itself)
     visited.add(key);
     const A = featuresByKind(model, pa, accA);
     const B = featuresByKind(model, pb, accB);
+    if (bothA) A.directed = A.directed.map(eitherWay);
+    if (bothB) B.directed = B.directed.map(eitherWay);
     if (A.directed.length > 0 || B.directed.length > 0) anyDirected = true;
     const side = (port: ElementId, mine: PortFeatures, theirs: PortFeatures) => {
       for (const f of mine.directed) {
+        if (f.contradicts) {
+          out.push({ port, feature: f, reason: 'contradiction', path, ...(path.length > 0 && !directedFeaturesOf(model, port).some((x) => x.contradicts) ? { typed: mine === A ? a : b } : {}) });
+          continue;
+        }
         const conforming = theirs.directed.filter((g) => definitionsConform(model, f.el.id, g.el.id));
-        if (conforming.some((g) => g.direction === conjugateDirection(f.direction))) continue;
+        // One the other port has both ways is that port's to say.
+        if (conforming.some((g) => g.contradicts || g.direction === conjugateDirection(f.direction))) continue;
         if (conforming.length > 0) out.push({ port, feature: f, reason: 'direction', other: conforming[0], path });
         else out.push({ port, feature: f, reason: 'definition', path });
       }
@@ -350,6 +478,8 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
         accB !== portConjugated(model, pb),
         [...path, n.name],
         depth + 1,
+        bothA || turnedBothWays(model, pa, n.el),
+        bothB || turnedBothWays(model, pb, m.el),
       );
     }
   };
@@ -574,7 +704,7 @@ function endMismatchesOfPairs(model: Model, pairs: readonly PairedEnd[]): EndMis
     }
     const rel = model.get(related);
     if (rel?.eClass === 'PortUsage' && required.some((r) => r.eClass === 'PortDefinition')) {
-      if (portConjugated(model, end.id) !== portConjugated(model, related)) {
+      if (required.some((r) => r.eClass === 'PortDefinition' && !sameWay(conjugationOf(model, end.id, r.id), conjugationOf(model, related, r.id)))) {
         out.push({ end, related, reason: 'conjugation', required, actual });
       }
     }

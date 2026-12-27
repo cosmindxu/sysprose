@@ -42,7 +42,7 @@ import { isRelationship, statementSubject } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { findLibraryType, isUnimportedLibraryName, resolveDeclaredTypeName } from '../library/resolve';
 import { conforms } from '../semantics/conformance';
-import { definitionEndsOf, directedFeaturesOf, endPairs, portConjugated } from '../semantics/port-conformance';
+import { definitionEndsOf, directedFeaturesOf, endPairs, conjugatedAlike, portConjugated } from '../semantics/port-conformance';
 import { resolveQualifiedNameFull } from '../semantics';
 import { childNamed, findTypeFeature, keywordFeatures, namedInContext, namesPayload, namesStatementLocal, resolveFullName, specialisesImplied } from '../semantics/bind';
 import { evaluate, parseExpr } from '../semantics/expr';
@@ -316,7 +316,7 @@ export const bindingConformance: ValidationRule = {
         mk(
           `Binding ${qualifiedLabel(model, el)} relates ${qualifiedLabel(model, a)} : ${model.get(ta)?.declaredName ?? ta} to ${qualifiedLabel(model, b)} : ${model.get(tb)?.declaredName ?? tb}, and neither type specialises the other: a binding makes its two features equivalent, so their types must be compatible (§7.13.3, §8.2.3.13).`,
         );
-      } else if (ta && tb && a.eClass === 'PortUsage' && b.eClass === 'PortUsage' && portConjugated(model, a.id) !== portConjugated(model, b.id)) {
+      } else if (ta && tb && a.eClass === 'PortUsage' && b.eClass === 'PortUsage' && !conjugatedAlike(model, a.id, b.id)) {
         // `bind q = inner.p` with `q : ~P`, `p : P`: a conjugated port definition specialises nothing (KerML disallows an
         // ownedSpecialization on a conjugated type, §8.3.12), so ~P and P do not conform either way.
         const [c, plain] = portConjugated(model, a.id) ? [a, b] : [b, a];
@@ -418,7 +418,7 @@ export const subsetTypeConformance: ValidationRule = {
         // One occurrence may be of two definitions neither of which knows the other (KerML §7.3.2.1), as the standard's own causes
         // are situations: legal, and said as such.
         severity: 'warning',
-        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${qualifiedLabel(model, sup)} : ${name(supType)}, and neither type specialises the other: ` +
+        message: `${featureLabel(model, sub)} : ${subTypes.map(name).join(', ')} subsets ${effectiveQualifiedName(model, sup.id)} : ${name(supType)}, and neither type specialises the other: ` +
           (things ? 'each of its values is both (§7.6.1), which is legal, and rarely meant.' : `a subset of the values must be values of the subsetted feature's type (§7.6.1).`),
         elementId: sub.id,
       });
@@ -1391,18 +1391,20 @@ export const connectorEndMultiplicity: ValidationRule = {
         // A chain end (`a.p`) is the usage-scoped feature the chain materialises, owned by `a`. Its instances are counted
         // along the chain: the product of the multiplicities of every usage the chain passes through (feature chaining,
         // KerML 7.3.4.6: a value of the chain is a value of p of a value of a). An undecided or unbounded factor leaves it unread.
-        if (rel.attrs.implicit !== true) return undefined;
+        // One written where the path leads (`axle.wheel` over `part axle [2] { part wheel [2]; }`) is counted the same way.
+        const usage = (x: ElementRecord): boolean => isKindOf(x.eClass, 'Usage');
+        if (rel.attrs.implicit !== true && !usage(rel)) return undefined;
         let lo = 1;
         let hi = 1;
         let many = false;
         // A port or part that writes no multiplicity is one of its whole (§7.6.3), here as on an end named without a path.
         const plainOne = generalizationsOf(model, rel.id).find((g) => !g.eClass.endsWith('Definition'));
-        const own = rangeOf(model, rel) ?? (plainOne !== undefined && implicitlyOne(model, plainOne) ? { lo: 1, hi: 1 } : undefined);
+        const own = rangeOf(model, rel) ?? (implicitlyOne(model, rel.attrs.implicit === true && plainOne !== undefined ? plainOne : rel) ? { lo: 1, hi: 1 } : undefined);
         if (!own || !Number.isFinite(own.hi)) return undefined;
         lo *= own.lo;
         hi *= own.hi;
         for (let o = rel.ownerId ? model.get(rel.ownerId) : undefined; o && o.id !== el.ownerId; o = o.ownerId ? model.get(o.ownerId) : undefined) {
-          if (o.attrs.implicit !== true && o.ownerId !== el.ownerId) return undefined;
+          if (o.attrs.implicit !== true && o.ownerId !== el.ownerId && !(usage(o) && (statedRange(o) !== undefined || implicitlyOne(model, o)))) return undefined;
           let r = statedRange(o);
           if (!r && o.attrs.multiplicity !== undefined) return undefined;
           if (!r && model.relationshipsFrom(o.id).some((x) => ['Subsetting', 'Redefinition'].includes(x.eClass))) return undefined;

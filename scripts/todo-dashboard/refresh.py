@@ -20,7 +20,7 @@ if len(sys.argv) > 1 and sys.argv[1] == '--commit':
         state.setdefault('hashes', {})[k] = sha(FILES[k])
     state['head'] = state.get('pending_head', state.get('head'))
     json.dump(state, open(ST, 'w'), indent=1); print('committed', list(state['blobs'].items())); sys.exit(0)
-head = subprocess.run(['git', '-C', os.path.abspath('../..'), 'log', '-1', '--format=%h', '--first-parent', 'main', '--', 'TODO.md'], capture_output=True, text=True).stdout.strip()
+head = subprocess.run(['git', '-C', os.path.abspath('../..'), 'log', '-1', '--format=%h', '--first-parent', os.environ.get('MAIN', 'main'), '--', 'TODO.md'], capture_output=True, text=True).stdout.strip()
 if head == state.get('head') and '--force' not in sys.argv:
     print(json.dumps({'status': 'NOCHANGE', 'head': head})); sys.exit(0)
 def run(*a):

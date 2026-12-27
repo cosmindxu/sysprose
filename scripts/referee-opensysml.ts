@@ -85,7 +85,7 @@ async function sysprose(text: string): Promise<Reading> {
         while (t?.attrs.implicit === true) t = model.get(model.relationshipsFrom(t.id).find((x) => x.eClass === 'Redefinition')?.target?.[0] ?? '');
         const to = t && pathOf(model, t);
         // `: ~FP` is a typing by FP's conjugate: this tool keeps the `~` on the port, the metamodel types it by `FP::'~FP'`.
-        const conj = (r.eClass === 'FeatureTyping' || r.eClass === 'ConjugatedPortTyping') && s.attrs.conjugated === true ? '~' : '';
+        const conj = (r.eClass === 'FeatureTyping' || r.eClass === 'ConjugatedPortTyping') && (r.attrs.conjugated ?? s.attrs.conjugated) === true ? '~' : '';
         if (to !== undefined) add(edges, r.eClass === 'ConjugatedPortTyping' ? 'FeatureTyping' : r.eClass, from, conj + to);
       }
     }

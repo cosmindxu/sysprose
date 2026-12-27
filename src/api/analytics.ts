@@ -9,11 +9,13 @@
  * inventory, and connectivity checks.
  */
 
-import { isUsage,
+import { noMachineRefusal } from '@semantics/mc/report-lines';
+import { drain, isUsage,
   REQUIREMENT_KINDS,
   type ElementId,
   type ElementRecord,
   type Model,
+  type Steps,
   isControlNode,
   isDefinition,
   isRelationship,
@@ -28,8 +30,8 @@ import {
   isConnector,
   isKindOf,
   itemFlowsOf,
-  checkConstraints,
-  checkConstraintsNumeric,
+  checkConstraintsSteps,
+  checkConstraintsNumericSteps,
   isNonNormativeStatement,
   refusedStepSentence,
   cutOffSentence,
@@ -39,10 +41,11 @@ import {
   runStateMachine,
   simulateStateMachine,
   isSimulatable,
+  machinesToRun,
   hasWait,
   discoverTriggers as simTriggers,
-  solve,
-  evaluateMoEs,
+  solveSteps,
+  evaluateMoEsSteps,
   statementKindOf,
   type ConstraintCheck,
   type MeasureResult,
@@ -63,7 +66,8 @@ import { evaluateFeatureValue } from '@semantics/evaluate-model';
 import { propagatedValue, propagateValues } from '@semantics/connectors';
 import { pathValuesNested } from '@semantics/path-values';
 import { withWritten } from '@semantics/written-text';
-import { afterDuration, dwellTicks, machineRegion } from '@semantics/mc/config';
+import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
+import { stateMachinesIn } from '@semantics/mc/explore';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
 
 /** A compact, serialisable reference to an element. */
@@ -2260,6 +2264,11 @@ export interface ConstraintReport {
  * reference. JSON-serialisable for the REST facade and UI.
  */
 export function constraintReport(model: Model): ConstraintReport {
+  return drain(constraintReportSteps(model));
+}
+
+/** {@link constraintReport} in steps, for the page (`checkConstraintsSteps`): of the model as it was at the first one. */
+export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
   // Library elements are not the user's, and a statement the author tagged
   // `#prose` / `#prompt` binds nothing, so it has no verdict to report. The
   // second filter is not cosmetic: `runConstraintCheck` DROPS the validator's
@@ -2267,7 +2276,8 @@ export function constraintReport(model: Model): ConstraintReport {
   // without it the very rows the rule now suppresses came back into the same
   // Problems panel by the other door.
   const read = pathValuesNested(model);
-  const checks = checkConstraints(read).filter((c) => {
+  yield;
+  const checks = (yield* checkConstraintsSteps(read)).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });
@@ -2276,6 +2286,7 @@ export function constraintReport(model: Model): ConstraintReport {
   let unknown = 0;
   const constraints: ConstraintReportEntry[] = [];
   for (const c of checks) {
+    yield;
     if (c.result === 'satisfied') satisfied++;
     else if (c.result === 'violated') violated++;
     else unknown++;
@@ -2501,11 +2512,18 @@ export interface AnalysisReport {
  * the reported values. JSON-serialisable for the REST facade and UI.
  */
 export function analysisReport(model: Model): AnalysisReport {
-  return withWritten(pathValuesNested(model), analysisOf(model));
+  return drain(analysisReportSteps(model));
 }
 
-function analysisOf(model: Model): AnalysisReport {
-  const solved = solve(model);
+/** {@link analysisReport} in steps, for the page (`solveSteps`): of the model as it was at the first one. */
+export function* analysisReportSteps(model: Model): Steps<AnalysisReport> {
+  const read = pathValuesNested(model);
+  yield;
+  return withWritten(read, yield* analysisOf(model));
+}
+
+function* analysisOf(model: Model): Steps<AnalysisReport> {
+  const solved = yield* solveSteps(model);
   const values: SolvedValue[] = [];
   const instanceValues: SolvedValue[] = [];
   for (const [id, value] of solved.values) {
@@ -2521,10 +2539,12 @@ function analysisOf(model: Model): AnalysisReport {
   values.push(...instanceValues);
 
   // Numeric feasibility: violated equalities/inequalities at the solved values.
-  const numeric = checkConstraintsNumeric(model);
+  yield;
+  const numeric = yield* checkConstraintsNumericSteps(model);
   const violations: AnalysisViolation[] = [];
   const unknowns: AnalysisUnknown[] = [];
   for (const c of numeric) {
+    yield;
     const element = numericRef(model, c);
     if (c.result === 'violated') {
       violations.push({
@@ -2569,7 +2589,7 @@ function analysisOf(model: Model): AnalysisReport {
     iterations: solved.iterations,
     residual: solved.residual,
     values,
-    measures: evaluateMoEs(model),
+    measures: yield* evaluateMoEsSteps(model),
     feasible,
     violations,
     unknowns,
@@ -2766,7 +2786,7 @@ function isFlowNode(el: ElementRecord): boolean {
  *    {@link runActionFlow} (topological token walk with fork/join + decision
  *    handling).
  *  - **State machines** — every non-library element that directly owns a
- *    TransitionUsage is a state machine; driven with {@link runStateMachine}
+ *    TransitionUsage, or is a machine whose states alone do; driven with {@link runStateMachine}
  *    against the distinct trigger alphabet discovered on its transitions (in
  *    declaration order), a deterministic "exercise every trigger" run.
  *
@@ -2784,6 +2804,7 @@ function isFlowNode(el: ElementRecord): boolean {
 export function executionReport(model: Model): ExecutionReport {
   const actionFlows: ActionFlowRun[] = [];
   const stateMachines: StateMachineRun[] = [];
+  const machines = new Set(stateMachinesIn(model).map((m) => m.id));
 
   for (const el of model.all()) {
     if (isRelationship(el.eClass) || el.attrs.isLibrary === true) continue;
@@ -2826,8 +2847,9 @@ export function executionReport(model: Model): ExecutionReport {
       });
     }
 
-    // State machine: directly owns ≥1 transition.
-    const transitions = children.filter((c) => c.eClass === 'TransitionUsage');
+    // State machine: the outermost, whose transitions it owns itself or the states inside it do. One inside it is no run of its own.
+    const own = children.filter((c) => c.eClass === 'TransitionUsage');
+    const transitions = !machines.has(el.id) ? [] : own.length > 0 ? own : regionTransitions(model, el.id).filter((t) => t.eClass === 'TransitionUsage');
     if (transitions.length > 0 && !(isAction && !model.descendants(el.id).some((d) => d.eClass === 'StateUsage'))) {
       const triggers = discoverTriggers(transitions);
       const result = runStateMachine(model, el.id, triggers);
@@ -2884,9 +2906,9 @@ export interface SimulationReport {
 
 /** The machine `asked` names (an id, a qualified name, or a name one machine of the model has), or the first outermost one. */
 function machineToSimulate(model: Model, asked: string | undefined): { id: ElementId } | { why: string } {
-  const machines = model.all().filter((el) => !isRelationship(el.eClass) && el.attrs.isLibrary !== true && isSimulatable(model, el.id));
+  const machines = machinesToRun(model);
   if (asked === undefined) {
-    const first = machines.find((el) => !model.ancestors(el.id).some((a) => isSimulatable(model, a.id)));
+    const first = machines[0];
     return first === undefined ? { why: 'No state machine to simulate.' } : { id: first.id };
   }
   const called = (el: ElementRecord): boolean => {
@@ -2902,6 +2924,9 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
   }
   const meant = el ?? model.all().find((e) => !isRelationship(e.eClass) && e.attrs.isLibrary !== true && called(e));
   if (meant === undefined) return { why: `Nothing in the model is named ${asked}.` };
+  // A state inside a machine is refused in the words `reach` refuses it in.
+  const inside = isSimulatable(model, meant.id) ? null : noMachineRefusal(model, meant.id);
+  if (inside !== null && inside.holder !== null) return { why: inside.message };
   // An element of another kind that owns transitions itself is run too, as the execution report does.
   if (isSimulatable(model, meant.id) || model.children(meant.id).some((c) => c.eClass === 'TransitionUsage')) return { id: meant.id };
   const typed = model.typesOf(meant.id).filter((t) => isSimulatable(model, t.id)).map((t) => model.qualifiedName(t.id));
@@ -2943,7 +2968,7 @@ function simulationOf(model: Model, machine?: ElementId | string): SimulationRep
   const unopened = trace.samples.at(-1)?.unopened;
   if (unopened !== undefined) return { ran: false, trace, message: `"${name}" was not simulated: ${unopened}` };
   const last = trace.samples.at(-1);
-  const stopped = last?.cutOff !== undefined ? ' The run was cut off before it came to rest.' : last?.refused !== undefined ? ' The run stopped at a step it does not take.' : last?.undecided !== undefined ? ' It came to a guard it could not decide.' : '';
+  const stopped = last?.cutOff !== undefined ? ' The run was cut off before it came to rest.' : last?.refused !== undefined ? ' The run stopped at a step it does not take.' : last?.undecided !== undefined ? ' It came to something it could not decide.' : '';
   return { ran: true, trace, message: `Simulated "${name}" over ${trace.samples.length} samples.${stopped}` };
 }
 

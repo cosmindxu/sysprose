@@ -1,0 +1,136 @@
+/**
+ * A state machine of a part with something beside it that changes the values it reads: a second machine of the part, or an action the
+ * part performs, a machine of a part inside it whose value it reads by a path, the same machine in another instance, or the machine one
+ * of whose states holds the part it is in. Printer, and a reader that gives every run of the two together.
+ *
+ * Reads: machines of simple states with entry, do and exit actions, transitions on an event or on none, a guard and an effect.
+ * Written from SysML 7.17.6 and 7.18:
+ *  - the part exhibits both machines and performs the action at once, and nothing puts a step of one before a step of another;
+ *  - an event reaches both, each when it is at rest, and one it does not accept is dropped;
+ *  - a do action goes on while its state is active: an event may come before it has given its value, and then it never does, or
+ *    after that and before the action is over;
+ *  - a part written in a state is there, and its machine runs, from when that state is entered until it is left, and anew each time;
+ *  - a transition with no trigger waits for the do action of its source, and comes before the next event.
+ *
+ * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
+ */
+export type BVar = 'g' | 'y';
+export type BAct = { v: BVar; k: 'set'; d: number } | { v: BVar; k: 'add'; d: number } | { v: BVar; k: 'copy'; w: BVar };
+export interface BGuard { v: BVar; op: '==' | '!=' | '<'; k: number }
+export interface BState { name: string; entry?: BAct; do?: BAct; exit?: BAct }
+export interface BTransition { name: string; src: number; tgt: number; trig?: string; guard?: BGuard; effect?: BAct }
+export interface BMachine { name: string; states: BState[]; start: number; trs: BTransition[] }
+/** The machine asked about, what runs beside it, and how the action writes what it changes. */
+export interface Beside {
+  st: BMachine;
+  other?: BMachine;
+  /** `g` and the other machine are in a part inside, and the machine asked about reads `i.g`. */
+  inner?: boolean;
+  action?: { act: BAct; from: 'part' | 'around' };
+  /** The machine is there twice: in a part that is there twice, or as a definition used in two parts. */
+  twice?: 'parts' | 'definition';
+  /** The state of the other machine that holds the part the machine asked about is in. */
+  within?: number;
+}
+
+const MOD = 4;
+type Named = (v: BVar) => string;
+const rhs = (a: BAct, as: Named): string => (a.k === 'set' ? `${a.d}` : a.k === 'add' ? `(${as(a.v)} + ${a.d}) % ${MOD}` : as(a.w));
+const actText = (a: BAct, as: Named = (v) => v): string => `assign ${as(a.v)} := ${rhs(a, as)}`;
+
+function machineText(m: BMachine, as: Named = (v) => v, head = `exhibit state ${m.name}`, held: { in?: number; text: string } = { text: '' }): string {
+  const state = (s: BState, i: number): string => `state ${s.name} { ${(['entry', 'do', 'exit'] as const).map((p) => (s[p] === undefined ? '' : `${p} ${actText(s[p], as)}; `)).join('')}${held.in === i ? held.text : ''}}`;
+  const tr = (t: BTransition): string =>
+    `transition ${t.name} first ${m.states[t.src]!.name}${t.trig === undefined ? '' : ` accept ${t.trig}`}${t.guard === undefined ? '' : ` if ${as(t.guard.v)} ${t.guard.op} ${t.guard.k}`}${t.effect === undefined ? '' : ` do ${actText(t.effect, as)}`} then ${m.states[t.tgt]!.name};`;
+  return `${head} { entry; then ${m.states[m.start]!.name}; ${m.states.map(state).join(' ')} ${m.trs.map(tr).join(' ')} }`;
+}
+export function emitBeside(b: Beside): string {
+  const act = b.action;
+  const inside = act?.from === 'part' ? `perform action act { ${actText(act.act)}; }` : '';
+  const G = 'attribute g : Integer := 0;', Y = 'attribute y : Integer := 0;';
+  if (b.inner === true) return `part h { ${Y} part i { ${G} ${machineText(b.other!)} } ${machineText(b.st, (v) => (v === 'g' ? 'i.g' : v))} }`;
+  if (b.within !== undefined) return `part h { ${G} ${Y} ${machineText(b.other!, undefined, undefined, { in: b.within, text: `part p { ${machineText(b.st)} } ` })} }`;
+  if (b.twice === 'parts') return `part h { ${G} ${Y} part p[2] { ${machineText(b.st)} } }`;
+  if (b.twice === 'definition') return `part h { ${G} ${Y} ${machineText(b.st, undefined, 'state def st')} part p { exhibit state u : st; } part q { exhibit state w : st; } }`;
+  const part = `part h { ${G} ${Y} ${b.other === undefined ? '' : machineText(b.other)} ${inside} ${machineText(b.st)} }`;
+  if (act?.from !== 'around') return part;
+  // From the part around, `h.` stands before every name.
+  return `part o { ${part} perform action far { assign h.${act.act.v} := ${act.act.k === 'copy' ? `h.${act.act.w}` : act.act.k === 'add' ? `(h.${act.act.v} + ${act.act.d}) % ${MOD}` : act.act.d}; } }`;
+}
+
+/** Where a machine stands; `NOT_THERE` while the part it is in is not. */
+const NOT_THERE = -1;
+interface At { s: number; /** How far its do action is: to come, its value given, or over. */ does: 'to come' | 'given' | 'over'; event: string | null }
+interface Now { vars: Record<BVar, number>; at: At[]; acting: boolean }
+
+const holds = (n: Now, g: BGuard | undefined): boolean => g === undefined || (g.op === '==' ? n.vars[g.v] === g.k : g.op === '!=' ? n.vars[g.v] !== g.k : n.vars[g.v] < g.k);
+function give(n: Now, a: BAct | undefined): void {
+  if (a === undefined) return;
+  n.vars[a.v] = a.k === 'set' ? a.d : a.k === 'add' ? (n.vars[a.v] + a.d) % MOD : n.vars[a.w];
+}
+
+/**
+ * May the machine go round without end on transitions that need no event? A run then never comes to the next one, and the tool gives
+ * up after a number of them, which the standard does not know.
+ */
+export function goesRound(m: BMachine): boolean {
+  const free = m.trs.filter((t) => t.trig === undefined);
+  const from = (s: number, path: readonly number[]): boolean => path.includes(s) || free.some((t) => t.src === s && from(t.tgt, [...path, s]));
+  return m.states.some((_, i) => from(i, []));
+}
+
+/**
+ * Every state the first machine stands in on some run, every transition it takes, and every pair of values met while it is there. With
+ * `stays`, the state that holds its part may also stay active where an event would leave it: what is reached "while that state is active".
+ */
+export function everyRun(b: Beside, events: readonly string[], stays = false): { states: Set<string>; fired: Set<string>; values: Record<BVar, Set<number>> } {
+  const machines = b.twice !== undefined ? [b.st, b.st] : b.other === undefined ? [b.st] : [b.st, b.other];
+  const states = new Set<string>(); const fired = new Set<string>(); const values = { g: new Set<number>(), y: new Set<number>() };
+  const seen = new Set<string>(); const todo: Now[] = [];
+  const meet = (n: Now): void => {
+    const k = JSON.stringify(n);
+    if (seen.has(k)) return;
+    seen.add(k); todo.push(n);
+    if (n.at[0]!.s === NOT_THERE) return;
+    states.add(b.st.states[n.at[0]!.s]!.name); values.g.add(n.vars.g); values.y.add(n.vars.y);
+  };
+  const enter = (n: Now, i: number, s: number): void => { const to = machines[i]!.states[s]!; give(n, to.entry); n.at[i] = { s, does: to.do !== undefined ? 'to come' : 'over', event: n.at[i]?.event ?? null };
+    if (i !== 1 || b.within === undefined) return;
+    n.at[0] = { s: NOT_THERE, does: 'over', event: null };
+    if (s === b.within) enter(n, 0, b.st.start);
+  };
+  // Both open before the first event, in either order.
+  for (const order of machines.length === 1 ? [[0]] : b.within !== undefined ? [[1]] : [[0, 1], [1, 0]]) {
+    const n: Now = { vars: { g: 0, y: 0 }, at: machines.map((m) => ({ s: m.start, does: 'over', event: null })), acting: b.action !== undefined };
+    for (const i of order) enter(n, i, machines[i]!.start);
+    meet(n);
+  }
+  const copy = (n: Now): Now => ({ vars: { ...n.vars }, at: n.at.map((a) => ({ ...a })), acting: n.acting });
+  while (todo.length > 0) {
+    const n = todo.pop()!;
+    const take = (i: number, t: BTransition, ate: boolean): void => {
+      const x = copy(n);
+      if (i === 0) fired.add(t.name);
+      if (ate) x.at[i]!.event = null;
+      give(x, machines[i]!.states[t.src]!.exit); give(x, t.effect); enter(x, i, t.tgt);
+      meet(x);
+    };
+    if (n.acting) { const x = copy(n); give(x, b.action!.act); x.acting = false; meet(x); }
+    machines.forEach((m, i) => {
+      const at = n.at[i]!;
+      if (at.s === NOT_THERE) return;
+      if (at.does === 'to come') { const x = copy(n); give(x, m.states[at.s]!.do); x.at[i]!.does = 'given'; meet(x); }
+      if (at.does === 'given') { const x = copy(n); x.at[i]!.does = 'over'; meet(x); }
+      const from = m.trs.filter((t) => t.src === at.s && holds(n, t.guard));
+      const free = at.does !== 'over' ? [] : from.filter((t) => t.trig === undefined);
+      for (const t of free) take(i, t, false);
+      if (stays && i === 1 && at.s === b.within && at.event !== null) { const x = copy(n); x.at[i]!.event = null; meet(x); }
+      if (at.event === null || free.length > 0) return;
+      const on = from.filter((t) => t.trig === at.event);
+      for (const t of on) take(i, t, true);
+      if (on.length === 0) { const x = copy(n); x.at[i]!.event = null; meet(x); }
+    });
+    if (n.at.every((a) => a.event === null)) for (const e of events) { const x = copy(n); for (const a of x.at) if (a.s !== NOT_THERE) a.event = e; meet(x); }
+  }
+  return { states, fired, values };
+}

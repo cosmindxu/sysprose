@@ -972,7 +972,7 @@ describe('a nested state def: the machine that holds it, and a transition across
    */
   it('refuses a specialisation this walk does not read, with the reason, and keeps what it cannot read unexplored', async () => {
     const model = await modelOf(`package Rf {
-      state def Base { state a; state b; transition ab first a accept go then b; }
+      state def Base { state a; state b { exit action x0; } transition ab first a accept go then b; }
       state def Other { state a; transition oo first a accept x then a; }
       state def Two :> Base, Other { state t; transition bt first b accept y then t; }
       state def Redef :> Base { state :>> b { entry action e0; } transition ba first b accept back then a; }
@@ -1269,24 +1269,35 @@ describe('a nested state def: the machine that holds it, and a transition across
     ]);
     expect(behaviourMachineFor(model, idOf(model, 'T1::Plain')).ok).toBe(false);
 
-    // A composite state that owns a transition is a machine of its own in a
-    // definition that is no machine, and is named beside a nested one.
+    // Two of them inside it are both named.
     const two = await modelOf(`package L2 {
       state def Lone {
         @SysproseVerification::PropertyPattern { attribute pattern = "absence"; attribute scope = "globally"; attribute p = "state b"; }
-        state a { state x; state y; transition xy first x accept go then y; }
+        state def A { state x; state y; transition xy first x accept go then y; }
         state b;
         state def Deep { state q; state r; transition qr first q accept go then r; }
       }
     }`);
     const twoLone = idOf(two, 'L2::Lone');
     expect(behaviourMachineFor(two, twoLone)).toMatchObject({ ok: true, machine: { id: twoLone } });
-    expect(behaviourMachineFor(two, idOf(two, 'L2::Lone::a'))).toMatchObject({ ok: true, machine: { id: idOf(two, 'L2::Lone::a') } });
+    expect(behaviourMachineFor(two, idOf(two, 'L2::Lone::A'))).toMatchObject({ ok: true, machine: { id: idOf(two, 'L2::Lone::A') } });
     const twoRows = behaviourReport(two, { machineId: twoLone }).properties;
     expect(twoRows.map((p) => [p.claim, p.code])).toEqual([['inconclusive', 'verification/behaviour-unsupported-construct']]);
     expect(twoRows[0].detail).toContain(
-      'The machines written inside it — `L2::Lone::a`, `L2::Lone::Deep` — are each checked when named themselves.',
+      'The machines written inside it — `L2::Lone::A`, `L2::Lone::Deep` — are each checked when named themselves.',
     );
+    // A transition in a composite state is one of the machine around it, whose own property is then checked.
+    const held = await modelOf(`package L3 {
+      state def Holds {
+        @SysproseVerification::PropertyPattern { attribute pattern = "absence"; attribute scope = "globally"; attribute p = "state b"; }
+        entry; then a;
+        state a { entry; then x; state x; state y; transition xy first x accept go then y; }
+        state b;
+      }
+    }`);
+    const holds = idOf(held, 'L3::Holds');
+    expect(behaviourMachineFor(held, idOf(held, 'L3::Holds::a'))).toMatchObject({ ok: false, holder: holds });
+    expect(behaviourReport(held, { machineId: holds }).properties.map((p) => p.claim)).toEqual(['pass']);
 
     const file = fileOf('top-stranded.sysml', TOP_STRANDED);
     const lone = await reachCli(['check-behaviour', file, '--no-library', '--element', 'T1::Lone']);
@@ -3663,13 +3674,11 @@ describe('the producer census: every edge is walked, or refused with a code', ()
     const src =
       'package Root {\n' +
       '    part def C {\n' +
-      '        state def M {\n' +
-      '            state outer {\n' +
-      '                state a;\n' +
-      '                state b;\n' +
-      '                transition a then b;\n' +
-      '                transition outer then b;\n' +
-      '            }\n' +
+      '        state outer {\n' +
+      '            state a;\n' +
+      '            state b;\n' +
+      '            transition a then b;\n' +
+      '            transition outer then b;\n' +
       '        }\n' +
       '    }\n' +
       '}\n';
@@ -3677,7 +3686,7 @@ describe('the producer census: every edge is walked, or refused with a code', ()
     expect(loaded.report.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     const model = loaded.model!;
     const machine = stateMachinesIn(model)[0];
-    expect(model.qualifiedName(machine.id)).toBe('Root::C::M::outer');
+    expect(model.qualifiedName(machine.id)).toBe('Root::C::outer');
 
     const census = edgeCensus(model, machine.id);
     const rootEdge = census.rows.find((r) => r.account === 'off-stack')!;
@@ -4439,7 +4448,7 @@ describe('event completeness is a reading: one info line, never a finding', () =
       `package P { item def e1; item def e2; state def M { entry; then run; state run parallel {
         state r1 { entry; then a1; state a1; state a2; transition x first a1 accept e1 then a2; }
         state r2 { entry; then b1; state b1; state b2; transition y first b1 accept e2 then b2; } } } }`,
-      'run',
+      'M',
     );
     expect(m.eventCompleteness === null || m.eventCompleteness.states.length === 0).toBe(true);
   });
@@ -4450,7 +4459,7 @@ describe('event completeness is a reading: one info line, never a finding', () =
       `package P { item def e1; item def e2; state def M { entry; then run; state run parallel {
         state r1 { entry; then a1; state a1; transition x first a1 accept e1 then a1; }
         state r2 { entry; then b1; state b1; transition y first b1 accept e2 then b1; } } } }`,
-      'run',
+      'M',
     );
     expect(complete.eventCompleteness.parallel.configs).toEqual([]);
     expect(complete.eventCompleteness.parallel.configsRead).toBeGreaterThan(0);
@@ -4460,7 +4469,7 @@ describe('event completeness is a reading: one info line, never a finding', () =
       `package P { item def e1; item def e2; item def e3; state def M { entry; then run; state run parallel {
         state r1 { entry; then a1; state a1; state a2; transition x first a1 accept e1 then a2; transition z first a2 accept e3 then a1; }
         state r2 { entry; then b1; state b1; transition y first b1 accept e2 then b1; } } } }`,
-      'run',
+      'M',
     );
     const rows = gap.eventCompleteness.parallel.configs.map((c: any) => [c.leaves.map((l: any) => l.name).sort(), c.ignored]);
     expect(rows).toContainEqual([['a1', 'b1'], ['e3']]);

@@ -1,0 +1,155 @@
+# Metrics
+
+Seven figures say how far Sysprose has come towards one goal: that what it says of a model is what the model's text says, and
+that it says it of most models. They are measured with `npm run metrics` and noted here once for each release.
+
+Three pages belong together:
+
+- **This table** has the figures of each release, side by side.
+- **[The open-items dashboard](../scripts/todo-dashboard/standalone.html)** has the detail behind metric 4: every open item of
+  [`TODO.md`](../TODO.md), how serious it is, and how the list has moved from merge to merge.
+- **[The coverage page](../scripts/todo-dashboard/coverage.html)** has the detail behind metric 7: every element of the
+  language that is followed, what is known of it, and the test or example that shows it.
+
+The two pages are files: open them in a browser from a copy of the repository.
+[`scripts/todo-dashboard/README.md`](../scripts/todo-dashboard/README.md) says how to bring them up to date.
+
+## The releases
+
+| Release | Date | 1. Wrong for each 1,000 definite answers | 2. OMG formulas answered | 3. OMG files loaded and saved without loss | 4. Known wrong answers, in items | 5. Load; longest task after an edit | 6. Use by others | 7. Language elements decided / partial / refused / unmeasured |
+|---|---|---|---|---|---|---|---|---|
+| `c1f66425` | 2026-12-26 | 7.2 (40 of 5,571; seeds 20000 to 20199) | 1 of 67, where 7 could be | 252 of 252 | 4 | 1,428 ms; 407 ms (load average 8 to 9 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
+| the third, the commit that adds this row | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
+
+Notes on the third release (2026-12-27):
+
+- *Metric 1.* No wrong answer in any of the nine areas, on the models of the last row and on models nobody had seen. The readers
+  and the fixes were written side by side, so this says that the faults these models can show are gone. It does not say that
+  there are none: every item of metric 4 is a wrong answer that these models do not draw. Links between parts are a new area.
+- *Metric 4.* The wrong answers named in the last row's items are put right. Of the 7 items now open, 6 name wrong answers that
+  the searches and reviews for this release found, some of them also in the release before, and one is an open question of how
+  the standard is to be read, which the count takes in.
+- *Metric 5.* The check after an edit now runs in short steps, so the page is held for less.
+- *Metrics 2 and 7.* Not worked on in this release.
+
+Notes on `c1f66425`:
+
+- *Metric 1, by area.* Requirement values 4 of 1,531 (2.6 for each 1,000), refinement 27 of 523 (51.6), state machines 9 of 844
+  (10.7). None in proofs (500 definite answers), bounds (100), actions (298), values over a run (564) and the walk (1,211).
+- *Metric 2.* 89 more rows state no formula. Of the 66 undecided, 14 have no value given in the model, 39 are not relations
+  the tool reads, 5 are about a unit or a type, and 8 are left open by another part of the file.
+- *Metric 4.* Two of the 4 items name several wrong answers. The other two were work that stood in the same section of the
+  list on that day: a test to write, and a slow search.
+- *Metric 7.* The remaining 15 elements are 4 notations that a check reads and 11 views that are drawn.
+
+## What each figure means
+
+### 1. Wrong answers for each 1,000 definite ones
+
+A definite answer is one that says true, false, "nothing to show", a value, a bound or an end state. "Cannot tell" is not one.
+
+Small models are drawn at random. A second reader, written from the text of the standard and sharing no code with the tool,
+works out what each model says. Where the tool gives a definite answer that the text does not give, it is wrong. There are
+eight areas: requirement values, proofs, bounds, refinement, actions, values over a run, state machines, and the walk over
+all states. The seeds are named beside the figures, so that anybody can draw the same models again.
+
+What it does not say:
+
+- The random models are small and use the part of the language the second reader knows. Links, items, interfaces, variants,
+  fault trees and views are not drawn. No wrong answer here means none of these kinds was found, not that there is none.
+- The second reader can be wrong too. Each disagreement was settled by hand from the standard, and in many of them
+  it was the second reader that had to be put right.
+- For proofs, bounds and refinement the second reader looks for a design that breaks the answer, over a grid of values. A
+  wrong answer that only a value between the grid's points shows is missed.
+- One fault can give several wrong answers, and a fault of a rare kind of model gives none in most samples.
+- The numeric check may give an answer for a feature with no value, at a value it solved for. Those are counted apart and
+  not compared.
+- A question the standard leaves open is not asked. There is one: when a composite state counts as completed while a state
+  further in is at its end.
+
+The same comparisons run in the test suite over fixed seeds. What they find and is not fixed yet is listed in
+`test/support/compared/known-faults.ts`; a wrong answer that is not in that table makes the suite fail, and so does one
+that is in it and no longer there.
+
+### 2. Formulas answered
+
+Of the formulas in the example models the OMG publishes, how many `verify` answers. A row that states no formula, a
+requirement in words for instance, is counted apart: there is nothing in it to work out.
+
+The others are sorted by the first obstacle the tool met:
+
+- **no value given in the model**: the formula reads a feature the text gives no value;
+- **not a relation the tool reads**: a function, a name or a connection it does not follow. `sum(...)` over a list, a value
+  that comes through the end of an interface, and a constraint definition with no plain formula are the usual ones;
+- **unit or type**: a quantity whose unit or type cannot be told;
+- **other**: another part of the same file leaves every proof over it open, or the solver gave no answer.
+
+Only the first obstacle is counted. A formula in the second class may have no value either, and many do.
+
+So the share answered cannot reach 100%. **How many could be answered at all** was judged by hand, by reading all 67
+formulas: one can be when every feature it reads leads, through the values and connections the text writes, to a number the
+text gives. There are 7. The list, with the reason for each, is `scripts/lib/omg-answerable.ts`. The other 60 read a mass, a
+range or a fuel economy that no line gives. Somebody else might count one or two more or fewer; one of the 7 needs
+`(a length) [mm]` to be read as that length in millimetres.
+
+This is a small sample of teaching examples. It says little about a model written to be checked.
+
+### 3. Models loaded and saved without loss
+
+Of the same example files, how many load with no error of their own, each with the files it imports, and give the same model
+when they are saved and read again: the same elements, names, ends and attributes. It does not say that the tool
+understands every line, only that it keeps it.
+
+### 4. Known wrong answers
+
+The open items of [`TODO.md`](../TODO.md) that say the tool gives a wrong answer. The dashboard calls their class FALSE, and
+both take the number from one place, `scripts/todo-dashboard/severity.py`.
+
+Items are counted, not faults: one item may name several. The number goes up when somebody looks harder, so a rise is not
+by itself bad news, and a zero would mean that nobody knows of one. Most items are classed by the section they stand in or
+by a word in them, not one by one.
+
+### 5. Speed
+
+On one model of about 3,900 elements (`test/fixtures/drone-swarm-v9.sysml.txt`): the time to load it, and the longest time
+the page is held at once after an edit, while the model is checked and its text and diagram are made again. Both are the
+median of several, each edit made when the page is at rest, measured in Node and not in a browser, where the layout of the diagram runs beside the page and is left
+out here too. They depend on the machine and on what else runs on it, so its load is noted beside them. Two rows measured
+on different machines cannot be compared.
+
+### 6. Use by others
+
+Not measured. The app does not track anyone: it sends nothing about who uses it or for what, so there is no number to give.
+
+### 7. Coverage of the language
+
+The coverage page follows 157 elements of the language and its surroundings. Each has a state:
+
+- **decided**: a test or an example shows that the tool reads the element and gives an answer that depends on it;
+- **partial**: some ways to write it are read, others are not, or it is shown and not used in an answer;
+- **refused**: the tool says that it does not read it;
+- **unmeasured**: no test or example shows either;
+- **read** and **rendered**: a notation some check reads, and a kind of view that is drawn. The words of the page for those rows.
+
+**Decided does not mean right.** It means that one test or example shows the element read. It does not mean that every
+combination with other elements is right. For state machines, 12 of 14 elements were decided while the second reader of
+metric 1 found wrong answers in them. The 157 are also not the whole standard: the page lists the clauses that have no row.
+
+The figure is as old as the page's last measurement, whose date is given with it.
+
+## Measuring
+
+```sh
+npm run metrics -- --only 4,7                              # seconds
+npm run metrics -- --only 5 --edits 7                      # a minute
+npm run metrics -- --only 1 --seeds 20000:200              # some ten minutes; take seeds nobody has looked at
+npm run metrics -- --only 2,3 --omg list.txt               # some ten minutes
+npm run metrics -- --only 2,3 --omg list.txt --part 1/4 --json > part1.json    # or in parts,
+npm run metrics -- --add part1.json part2.json part3.json part4.json           # added up
+```
+
+`list.txt` names the `.sysml` files of [the OMG's repository](https://github.com/Systems-Modeling/SysML-v2-Release), one
+path to a line: `find SysML-v2-Release/sysml/src -name '*.sysml' | sort > list.txt`. They are not kept here.
+
+A row is added at a release, with figures measured on that commit and nothing else. A figure nobody measured stays "not
+measured".

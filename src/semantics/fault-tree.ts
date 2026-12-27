@@ -432,9 +432,9 @@ export interface MachineAnswer {
 export interface BehaviouralLaneCensus {
   /**
    * State machines the file states, the bundled library excluded — under
-   * `reach`'s definition ({@link stateMachinesIn}): an element that DIRECTLY
-   * owns a `TransitionUsage`, or a parallel container holding one, and is not
-   * inside another such element. A `state def` whose states are joined only
+   * `reach`'s definition ({@link stateMachinesIn}): an element that owns
+   * a `TransitionUsage`, itself or in a state inside it, and is not inside
+   * another such element. A `state def` whose states are joined only
    * by successions owns no transition and is NOT counted, exactly as `reach`
    * walks nothing over it; and a state INSIDE a machine is a region of it, not
    * a second machine. The route that answers a machine holds to the same
@@ -490,7 +490,7 @@ export function machineRouteRefusal(model: Model, id: ElementId): string | null 
   if (root === null) {
     return (
       `\`${named}\` owns no transition, so it is not one of this tool's state machines: \`reach\` reads a ` +
-      'machine as an element that owns a transition, this command measures the same machines ' +
+      'machine as an element that owns a transition, itself or in a state inside it, this command measures the same machines ' +
       '`reach` walks, and a `state def` whose states are joined only by successions is walked by ' +
       'neither — there is nothing here to count and no contract to withdraw'
     );
@@ -922,7 +922,15 @@ async function judgeTarget(
   // What the decomposition left out is context refused, whether or not a script gets as far as being sent.
   rollup.guard((r) => r.refuse(target.refusedClasses?.() ?? []));
   if (target.notEncoded.length > 0) rollup.markPartial();
-  const group = await judgeTargetInner(model, target, all, opts, rollup);
+  let group = await judgeTargetInner(model, target, all, opts, rollup);
+  if (target.spelled !== undefined) {
+    const other = await judgeTargetInner(model, target.spelled.other, all, opts, rollup);
+    const said = (g: FaultTreeGroup): string => JSON.stringify([g.outcome, g.cutSets.map((c) => c.events)]);
+    const checks = group.checks + other.checks;
+    group = said(group) === said(other)
+      ? { ...group, checks }
+      : { ...group, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, cutSets: [], undecided: [], singlePointOfFailure: null, checks, detail: `${target.spelled.detail}. No cut set is claimed and none is ruled out. ${target.census}` };
+  }
   return attachClasses(group, rollup.statement({ scope: 'group', basis: group.outcome === 'inconclusive' ? 'none' : 'solver', z3: opts.backend.version }));
 }
 
@@ -1068,7 +1076,9 @@ async function judgeTargetInner(
   const shortIds = [
     ...target.components.map((c) => {
       const id = c.shortId || c.contract.declaredName || c.contract.qualifiedName;
-      return twice(c) ? `${id} on ${c.part!.declaredName ?? c.part!.qualifiedName}` : id;
+      // By its last name, unless the other part has the same (`a.c` and `b.c`).
+      const alike = target.components.some((o) => o !== c && o.contract.id === c.contract.id && o.part?.declaredName === c.part?.declaredName);
+      return twice(c) ? `${id} on ${alike ? c.part!.qualifiedName : (c.part!.declaredName ?? c.part!.qualifiedName)}` : id;
     }),
     ...target.linkFaults.map((f) => `link:${f.link.declaredName ?? f.link.qualifiedName}`),
   ];

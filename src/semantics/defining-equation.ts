@@ -48,6 +48,7 @@ import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { isKindOf } from './metaclasses';
+import { isAbsentValue, isReleasedIn } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, quantityKindDimension, resolveUnit, type Dimension } from './units';
@@ -363,6 +364,8 @@ export interface ReadOtherwise {
   via?: ReadOtherwise;
   /** For `satisfy`: written outside the definition `scope` whose feature it names, by a path not resolved where it is written. */
   outside?: true;
+  /** For `satisfy`: more than one place gives the first name of `path` where it is written. */
+  twice?: true;
   /**
    * For `subsetting` read the other way ({@link DefiningEquations.subsettedOtherwise}): `written` is the subsetted
    * usage, this the usage that subsets it — the NEAREST one that is read otherwise, or that subsets what is.
@@ -1978,6 +1981,10 @@ export class DefiningEquations {
       scope = outward ? this.model.get(outward.scope) : written.ownerId != null ? this.model.get(written.ownerId) : undefined;
       const outside = outward ? undefined : this.satisfierFromOutside(written, satisfied.satisfier, typeof chain === 'string' ? (spelled ?? chain.trim()) : undefined, pathIsPlain);
       if (outside) return outside;
+      // `w.p1` where two imports give a w: the one the loader took is the first of them, and the order of imports says nothing.
+      if (outward === undefined && scope !== undefined && path !== undefined && satisfierFirstAmbiguous(this.model, written)) {
+        return { kind: 'satisfy', written, scope, path, instance: undefined, twice: true };
+      }
     } else {
       // A subject's value, from where it is written outward ({@link standsIn}).
       if (typeof subject.attrs.value !== 'string') return undefined;
@@ -2564,6 +2571,12 @@ export class DefiningEquations {
   }
 
   /**
+   * WHAT A SYMBOL STANDS FOR: one feature of one instance. A feature a W has from V is one value, read in that W, whether V's
+   * relation or W's reads it; it is another value in another part, in a V that is no W, and beside the one that redefines it.
+   * The one name for all of them, where each has the same stated number, holds only while the number is stated: a run that
+   * releases it ({@link ./released-values}), asserts none ({@link ./refinement}'s parts) or asks a set of one type
+   * ({@link ./path-values}' `readOf`) reads each by its own.
+   *
    * The symbol the verification lane reads a name that denotes `d` by — one
    * per INSTANCE of the feature whose value it reads: `R::g1::g` and
    * `R::g2::g` for `g1.g` and `g2.g` over `part def G { attribute g; }`, where
@@ -2649,6 +2662,16 @@ export class DefiningEquations {
     return out;
   }
 
+  /** {@link instancesRead}, with the element each is an instance of: the usage on the path, or the type a generic subject is one of. */
+  readersOf(el: ElementRecord, paths: readonly string[]): Map<string, InstanceFrame> {
+    const out = new Map<string, InstanceFrame>();
+    for (const path of paths) {
+      const d = [el.ownerId, el.id].filter((c): c is ElementId => c != null).map((c) => this.denote(c).get(path)).find((x) => x !== undefined);
+      if (d) out.set(path, { instance: d.instance, reader: d.reader });
+    }
+    return out;
+  }
+
   /** The re-rooting of {@link instanceReadings}: a name read by `el` (from its owner's scope, or its own) for `instance`. */
   private rebaseFor(el: ElementRecord, instance: string | undefined): (symbol: string, root: ElementId) => string {
     return (symbol, root) => {
@@ -2687,6 +2710,7 @@ export class DefiningEquations {
   }
 
   private pinnedUncached(contextId: ElementId, f: ElementRecord): boolean {
+    if (isReleasedIn(this.model, f.id)) return false;
     // A `default` a binding holds ({@link defaultGivesWay}), or one a held
     // redefinition falls through to somewhere ({@link
     // BindingEnds.heldSomewhere}), is another value in each instance it reads
@@ -8212,6 +8236,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
       );
     }
     const head = `\`satisfy ${req} by ${s.path || '…'}\` in ${where}`;
+    if (s.twice) return `${head}: more than one place gives the name \`${s.path.split('.')[0]}\` there, and this tool takes none of them for it${so('no relation it requires of the satisfier')}`;
     if (inPackage) return `${head} reads its satisfier ${through}${so('no relation it requires of the satisfier')}`;
     return `${head} ${tail} its satisfier otherwise${via}${so('no relation it requires of the satisfier')}`;
   }
@@ -8304,6 +8329,12 @@ function equatedSentence(model: Model, b: ElementRecord): string {
       `redefines ${writtenName(model, contradicted.binding)} = ${writtenValue(contradicted.binding)}, a reference every ` +
       `${owner?.declaredName ?? owner?.declaredShortName ?? 'instance of its owner'} holds (a value written with \`=\`, not a ` +
       '`default`): the model states both, and this tool reads a reference through neither'
+    );
+  }
+  if (isAbsentValue(b.attrs.value)) {
+    return (
+      `\`${effectiveNameOf(model, b) ?? `«${b.eClass}»`}\` in ${effectiveQualifiedName(model, b.ownerId!)} has the multiplicity [0]: ` +
+      'there is none in any instance, so a name through it reads no value'
     );
   }
   if (!isBindingConnector(b)) {
@@ -10010,20 +10041,24 @@ export function bindingEndPath(model: Model, id: ElementId | undefined, ownerId:
   return reachedHeadPath(model, id, ownerId);
 }
 
-/** Is `name`, read from `ownerId` outward, exposed by more than one place at the nearest scope that exposes it (two imports, or an import and a member)? Then the loader's pick depends on import order: refused. */
-function firstNameAmbiguous(model: Model, ownerId: ElementId, name: string): boolean {
+/** Is `name`, read from `ownerId` outward, exposed by more than one place at the nearest scope that exposes it (two imports, or two members)? Then the loader's pick depends on import order: refused. */
+export function firstNameAmbiguous(model: Model, ownerId: ElementId, name: string): boolean {
   const seen = new Set<ElementId>();
   for (let cur = model.get(ownerId); cur && !seen.has(cur.id); cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
     seen.add(cur.id);
     const hits = new Set<ElementId>();
+    const own = new Set<ElementId>();
+    let unread = false;
     for (const c of model.children(cur.id)) {
       if (c.eClass === 'NamespaceImport' || c.eClass === 'MembershipImport') {
         const t = c.target?.[0] !== undefined ? model.get(c.target[0]) : undefined;
-        if (!t) return true;
-        for (const m of namesExposedBy(model, c, t, name)) hits.add(m.id);
-      } else if (effectiveNameOf(model, c) === name) hits.add(c.id);
+        if (!t) unread = true;
+        else for (const m of namesExposedBy(model, c, t, name)) hits.add(m.id);
+      } else if (effectiveNameOf(model, c) === name) own.add(c.id);
     }
-    if (hits.size > 1) return true;
+    // A member of its own hides what is imported under the name, whichever is written first: a namespace's own are asked first.
+    if (own.size > 0) return own.size > 1;
+    if (unread || hits.size > 1) return true;
     if (hits.size === 1) return false;
   }
   return false;
@@ -17316,7 +17351,8 @@ export interface BindingConflict {
  */
 export function contradictedBindingOf(model: Model, f: ElementRecord): BindingConflict | undefined {
   const v = f.attrs.value;
-  if (v === undefined || v === null) return undefined;
+  // What a reading says of a value it leaves out (`setNoOne` in ./path-values) is no second value of the file.
+  if (v === undefined || v === null || f.attrs.noOne === true) return undefined;
   for (const g of overriddenBy(model, f)) {
     const w = g.attrs.value;
     // The standard library's own values are its modelling, not a design's

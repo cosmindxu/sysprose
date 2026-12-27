@@ -278,9 +278,12 @@ function unfit(walk: ExploreResult): { reason: string; bound: boolean } | null {
   if (walk.unsupported.length > 0) {
     return { reason: `the walk does not explore it: ${walk.unsupported.map((u) => u.detail).join(' ')}`, bound: false };
   }
+  if (walk.boundHit === 'orders') return { reason: `not every order of its regions was followed: ${walk.ordersUnread}`, bound: false };
   if (!walk.exhaustive || walk.openFrontier) {
     return { reason: `its walk did not finish (${walk.boundHit === 'none' ? 'a bound was hit' : `bound hit: ${walk.boundHit}`})`, bound: true };
   }
+  // The comparison follows the one opening of a run, and a parallel state alone has more.
+  if (walk.openings > 1 || walk.passed !== undefined) return { reason: 'its regions may be performed in several orders, which this comparison does not follow', bound: false };
   if (walk.undeterminedGuards.length > 0) {
     return { reason: `${walk.undeterminedGuards.length} guard(s) its walk could not evaluate left edges undecided`, bound: false };
   }

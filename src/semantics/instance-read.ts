@@ -8,10 +8,10 @@
  */
 
 import { isUsage, type ElementRecord, type Model } from '@core/index';
-import { defaultGivesWay, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
+import { defaultGivesWay, defaultGivesWayIn, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import { evaluate, parseExpr, type ExprNode } from './expr';
-import { effectiveFeatures, redefinedClosure } from './inheritance';
+import { effectiveFeatures, namedByVariant, ownFeatures, redefinedClosure } from './inheritance';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { declaredFacetsOf } from './units-eval';
@@ -41,8 +41,13 @@ export function nameOf(model: Model, f: ElementRecord): string | undefined {
   return undefined;
 }
 
-/** The feature named `name` that `inst` has: its own, else the nearest one it inherits (a redefinition masks). */
+/**
+ * The feature named `name` that `inst` has: its own, else the nearest one it inherits (a redefinition masks); of a variant
+ * that names a part declared elsewhere, what it does not say itself is what that part has.
+ */
 export function featureIn(model: Model, inst: ElementRecord, name: string): ElementRecord | undefined {
+  const [named] = namedByVariant(model, inst);
+  if (named !== undefined) return ownFeatures(model, inst.id).find((f) => nameOf(model, f) === name) ?? featureIn(model, named, name);
   return effectiveFeatures(model, inst.id).find((f) => nameOf(model, f) === name);
 }
 
@@ -57,7 +62,10 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
   if (sources.length > 1) return undefined;
   const variants = model.children(sources[0]!.id).filter((v) => v.attrs.isVariant === true);
   const sel = variants.filter((v) => kept.has(v.id));
-  return sel.length === 1 ? sel[0] : undefined;
+  if (sel.length !== 1) return undefined;
+  // `variant xa;` with nothing of its own is the part `xa`.
+  const [named] = namedByVariant(model, sel[0]!);
+  return named !== undefined && ownFeatures(model, sel[0]!.id).length === 0 ? named : sel[0];
 }
 
 /**
@@ -144,7 +152,8 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   if (sharedDefinitions(model).contradiction(holder) !== undefined || statedAgainstBoundSomewhere(model, holder)) {
     return { refusal: `${q(model, holder.id)} is given another value by a binding: the model contradicts itself — no verdict` };
   }
-  if (defaultGivesWay(model, holder)) {
+  // Or it does in this instance alone: `bind q = k;` in a variant is no fact of the others.
+  if (defaultGivesWay(model, holder) || defaultGivesWayIn(model, holder, sharedDefinitions(model).instanceNameOf(inst.id))) {
     return { refusal: `the default of ${q(model, holder.id)} gives way to a binding or an asserted equation, which this reading does not follow` };
   }
   if (typeof raw === 'boolean') return { value: raw };

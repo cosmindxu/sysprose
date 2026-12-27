@@ -10,3 +10,4 @@ export { unquoteName, splitQualified, refSegments, globalName, globalStep, plain
 export { isStatementLabel, statementSubject } from './statement-name';
 export { collectSubtrees, pasteSubtrees } from './paste';
 export type { ClipboardPayload } from './paste';
+export { drain, type Steps } from './steps';

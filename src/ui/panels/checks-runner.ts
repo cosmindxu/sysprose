@@ -92,7 +92,7 @@
  * cost the page — an edit's recompute still waiting, which validates the model and
  * writes its text — the run begins first and reads once its row is drawn
  * ({@link runCheckedOnceDrawn}): the page does the edit's work after showing
- * `checking the load…`, not before. An E2E guard holds the drone-swarm model to it:
+ * `checking the load…`, not before, and in tasks that let it draw. An E2E guard holds the drone-swarm model to it:
  * with the edit's recompute done, no task of the page over 200 ms from the click
  * to the answer; with it still waiting, a click that leaves it waiting and holds
  * the page under 50 ms, the row under way at once, and a frame drawn before the
@@ -129,8 +129,9 @@ export const IDLE_MS = 60_000;
 
 /**
  * How long a run may go without a reply before the page runs the check itself. A
- * walk is bounded by configurations (the longest measured, `docs/TEST-REPORT.md`
- * §2.15, took a second), so this is for a worker that has stopped answering — a
+ * walk is bounded by configurations and by the orders of coupled regions it
+ * follows (`MAX_WALK_ORDER_STATES`: the longest measured took about four seconds
+ * on a busy machine), so this is for a worker that has stopped answering — a
  * library download that stalls, a process killed without an `error` — and
  * nothing a walk reaches. Without it the row would say `running…` for good, and
  * every walk queued behind it would wait too.
@@ -422,34 +423,38 @@ function afterFrame(fn: () => void): void {
  * health is not at hand (`loadHealthAtHand`, `../store.ts`) — an edit's
  * recompute is still waiting, which validates the model and writes its text,
  * up to about 0.6 s on the drone-swarm model. The run begins at once, reading
- * `checking the load…`, and `read` is called once the row has been drawn, so the
- * click itself does not hold the page and the person sees the run under way
- * before the page does that work. What `read` returns — the model, its revision
- * and the load health, read in one turn — is what the run is of: an edit made in
- * the frame between the click and the read is part of it. A run cancelled before
+ * `checking the load…`; once the row has been drawn, `ready` has the page do that
+ * work in tasks that let it draw (`whenLoadReadable`, `../store.ts`), and `read` is
+ * called when it is done. What `read` returns — the model, its revision
+ * and the load health, read in one turn — is what the run is of: an edit made
+ * between the click and the read is part of it. A run cancelled before
  * then reads nothing. One whose read or start throws lands as a check that threw
  * does (`checks/internal-error`, against the click's revision): begun at the
  * click with no job behind it yet, it would otherwise read `checking the load…`
  * until cancelled, since no reply and no watchdog would end it.
  */
-export function runCheckedOnceDrawn(spec: CheckSpec, ctx: CheckContext, rev: number, read: () => RunStart): void {
+export function runCheckedOnceDrawn(spec: CheckSpec, ctx: CheckContext, rev: number, read: () => RunStart, ready: (then: () => void) => void = (then) => then()): void {
   const store = useChecksStore.getState();
   if (store.running[spec.id] !== undefined) return;
   const selection = selectionKey(spec, ctx);
   const token = nextToken++;
   store.begin(spec.id, token, rev, 'load');
-  afterFrame(() => {
-    // Cancelled since, or another run of it begun: this one is no longer wanted.
+  /** `step`, unless the run was cancelled since, or another run of it begun; one that throws ends the run. */
+  const wanted = (step: () => void) => (): void => {
     if (useChecksStore.getState().running[spec.id]?.token !== token) return;
     try {
-      const start = read();
-      launch(spec, { ...ctx, model: start.model }, start.rev, start.health, token);
+      step();
     } catch (err) {
       console.error('a palette check could not start', err);
       const now = useChecksStore.getState();
       if (now.running[spec.id]?.token === token) now.land(spec.id, checkThrew(err), rev, 'page', selection);
     }
+  };
+  const start = wanted(() => {
+    const s = read();
+    launch(spec, { ...ctx, model: s.model }, s.rev, s.health, token);
   });
+  afterFrame(wanted(() => ready(start)));
 }
 
 /**

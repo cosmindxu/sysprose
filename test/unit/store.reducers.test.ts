@@ -106,6 +106,7 @@ import {
   setDriveServices,
   useAppStore,
   whenLibrarySettled,
+  whenLoadReadable,
   withFinalNewline,
   type AppState,
 } from '../../src/ui/store';
@@ -165,6 +166,19 @@ function reset(): void {
 }
 
 const st = () => useAppStore.getState();
+/**
+ * Validate, Check or Solve with all of its work in this task, as on a small model over a machine at rest: here the first
+ * model solved, or a loaded machine, takes longer than the page gives one task, and the rows then come in a later one.
+ */
+function atOnce(command: 'runValidation' | 'runConstraintCheck' | 'solveParametric'): void {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    st()[command]();
+  } finally {
+    clock.mockRestore();
+  }
+  expect(st().analysisRunning).toBeNull();
+}
 
 describe('useAppStore — reducers / undo-redo (C12)', () => {
   beforeEach(reset);
@@ -1690,9 +1704,10 @@ describe('useAppStore.simulate — a run stopped at a step it does not take says
 
   it('every row that shows a value of an action whose loop never ends says the run is not complete', () => {
     const flow = (until: string): string => `package P { action def F { attribute n : Integer := 0; out o : Integer; first start; then loop { assign n := n + 1; } until n == ${until}; then assign o := n; then done; } action ac { first start; then action f : F; then done; } }`;
-    for (const [until, ends] of [['5', true], ['-1', false]] as const) {
+    // What comes after a loop that never ends is not performed: `o` is given no value, and no row shows one.
+    for (const [until, ends, shows] of [['5', true, ['loop ×5', 'o = 5', 'store: n = 5', 'store: o = 5']], ['-1', false, ['loop ×9998', 'store: n = 9998']]] as const) {
       const got = valueRows(flow(until), 'action');
-      expect(got.rows.length).toBeGreaterThan(2);
+      expect(got.rows.map((r) => r.replace(' (the run is not complete)', '').replace(/^.* — /, ''))).toEqual(shows);
       expect(new Set(got.said)).toEqual(new Set([!ends]));
       expect(got.warned).toBe(!ends);
     }
@@ -1755,7 +1770,7 @@ describe('useAppStore.solveParametric — the Solve rows carry their units (I6)'
   function solveRows(src: string): string[] {
     const { model } = parseModel(src);
     useAppStore.setState({ model });
-    st().solveParametric();
+    atOnce('solveParametric');
     return st().diagnostics.map((d) => d.message);
   }
 
@@ -3972,7 +3987,7 @@ describe('store — Check lists one row per specialisation of a target', () => {
   it('follows the target’s own row with a row per context, at the specialiser', () => {
     const model = parseModel(BRIEF_TARGETS).model;
     useAppStore.setState({ model });
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     const id = (q: string) => model.all().find((e) => model.qualifiedName(e.id) === q)!.id;
     const rows = st().diagnostics.filter((d) => d.ruleId === 'constraint-check');
     const at = rows.findIndex((d) => d.elementId === id('B::Common::t'));
@@ -4003,7 +4018,7 @@ describe('store — Check lists one row per specialisation of a target', () => {
       ].join('\n'),
     ).model;
     useAppStore.setState({ model });
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     const cli = validationApi.validate(model).filter((d) => d.ruleId === 'constraint-by-instance' || d.ruleId === 'target-by-specialisation');
     expect(cli.filter((d) => d.ruleId === 'target-by-specialisation')).toEqual([]);
     const app = st().diagnostics.filter((d) => d.ruleId === 'constraint-check' && (d.instance !== undefined || d.instances !== undefined));
@@ -4023,22 +4038,22 @@ describe('store — Check lists one row per specialisation of a target', () => {
     const open = 'package U { part def A { attribute m : ScalarValues::Real; attribute k : ScalarValues::Real = 3.0; constraint c { m <= 5.0 } constraint bad { k <= 2.0 } constraint ok { k <= 4.0 } } part a : A; }';
     for (const [text, unevaluated] of [[open, 'tool info'], [family('e4'), 'tool info'], [family('e6'), 'design warning']] as const) {
       useAppStore.setState({ model: parseModel(text).model });
-      st().runValidation();
+      atOnce('runValidation');
       const validated = classes('constraint-violation');
       expect(validated.some((r) => r.startsWith(unevaluated))).toBe(true);
-      st().runConstraintCheck();
+      atOnce('runConstraintCheck');
       // Check lists the satisfied ones too, about the design; what is left is what Validate said, word for word.
       expect(classes('constraint-check').filter((r) => !r.startsWith('design info Constraint satisfied'))).toEqual(validated);
     }
     useAppStore.setState({ model: parseModel(open).model });
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     expect(classes('constraint-check')).toContain('design info Constraint satisfied: k <= 4.0');
   });
 
   it('still says what an equation defines', () => {
     const model = parseModel(BRIEF_TARGETS).model;
     useAppStore.setState({ model });
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     expect(st().diagnostics.map((d) => d.message)).toContain(
       'Constraint satisfied: defines m = 0.6 (m == fleet * share)',
     );
@@ -4070,7 +4085,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
     part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P; bind p.load = L; }
     part q : Q { attribute :>> L = 50.0; }
 }`);
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     const rows = st().diagnostics.filter((d) => d.ruleId === 'constraint-check');
     // The relation's own row is unchanged.
     expect(rows.some((d) => d.message.startsWith('Constraint satisfied: load <= 10.0'))).toBe(true);
@@ -4093,7 +4108,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
     part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P { constraint c2 { load <= 10.0 } } bind p.load = L; }
     part q1 : Q { attribute :>> L = 50.0; }
 }`);
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     const rows = st().diagnostics.filter((d) => d.ruleId === 'constraint-check' && /\.r\d+$/.test(d.id));
     expect(rows.map((d) => [d.severity, d.instance, d.relation, d.instances])).toEqual([
       ['warning', 'R17::q1::p', 'R17::Q::p::c2', undefined],
@@ -4109,7 +4124,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
     part p1 : P { attribute :>> load = 50.0; }
     part p2 : P { attribute :>> load = 70.0; }
 }`);
-    st().solveParametric();
+    atOnce('solveParametric');
     const rows = st().diagnostics.filter((d) => d.id.startsWith('solve#viol#'));
     expect(rows.map((d) => d.message).sort()).toEqual([
       'violated inequality: load <= 10.0 in CV::p1',
@@ -4130,11 +4145,11 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
     part q : Q { attribute :>> L = 50.0; }
     constraint m2NegT { q.p.m2 <= 0.0 }
 }`);
-    st().runConstraintCheck();
+    atOnce('runConstraintCheck');
     const checks = st().diagnostics.filter((d) => d.ruleId === 'constraint-check');
     expect(checks.length).toBeGreaterThan(0);
     expect(checks.every((d) => d.producer === 'check')).toBe(true);
-    st().solveParametric();
+    atOnce('solveParametric');
     const solves = st().diagnostics.filter((d) => d.ruleId === 'solve');
     expect(solves.length).toBeGreaterThan(0);
     expect(solves.every((d) => d.producer === 'solve')).toBe(true);
@@ -4148,7 +4163,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
       levels.push(`part def N${i} { part a : N${i - 1}; part b : N${i - 1}; attribute s : ScalarValues::Real = a.s + b.s; }`);
     }
     load(`package Perf9 {\n${levels.join('\n')}\npart top : N9; constraint cT { top.s <= 5120.0 }\n}`);
-    st().solveParametric();
+    atOnce('solveParametric');
     const rows = st().diagnostics.filter((d) => d.ruleId === 'solve');
     // 1024 leaves each leave `x` and `s` free, and every level's `s` too: the
     // fold caps this at one row per feature, far below the unbounded ~4,600.
@@ -4175,7 +4190,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
       st().diagnostics.filter((d) => d.id.startsWith('solve#unknown#') && d.message.startsWith(`unjudged inequality: ${expr} in `));
     // Ten unjudged instances of each relation (a's x, whose default and L's differ, everywhere but top's a's a's).
     load(levels('part top : N3 { part :>> a { part :>> a { attribute :>> L = 50.0; } } }', 3));
-    st().solveParametric();
+    atOnce('solveParametric');
     for (const expr of ['x >= 0.0', 'x <= 10.0']) {
       const rows = unjudged(expr);
       expect(rows.map((d) => d.message.replace(/ — .*/, ''))).toEqual([
@@ -4186,7 +4201,7 @@ describe('store — per-instance Check and Solve rows (F6)', () => {
     }
     // Five or fewer are listed one by one, each with the sentence of the instance it names.
     load(levels('part top : N2 { part :>> a { attribute :>> L = 50.0; } }', 2));
-    st().solveParametric();
+    atOnce('solveParametric');
     const rows = unjudged('x <= 10.0');
     expect(rows.map((d) => /^unjudged inequality: x <= 10\.0 in (\S+) — x has no value in (\S+):/.exec(d.message)!.slice(1))).toEqual([
       ['F::N1::a', 'F::N1::a'],
@@ -4339,7 +4354,7 @@ describe('google drive — the boot, and opening a file’s text', () => {
   /**
    * Review 2026-10-14, D-3: on the drone-swarm model one task of 0.2 to 0.4 s validated
    * the model and wrote its text after every edit. A recompute that has run 40 ms now lets
-   * the page draw and goes on in the next task — validation a rule at a time, then the text,
+   * the page draw and goes on in the next task — validation a rule at a time or less, then the text,
    * then the results in one step — and is pending until it ends. A clock that runs 100 ms
    * a read makes every step end a task, as a large model does.
    */
@@ -4366,7 +4381,7 @@ describe('google drive — the boot, and opening a file’s text', () => {
       return tasks;
     }
 
-    it('validateSteps yields once for each rule and returns what validate returns, with the rule filters', () => {
+    it('validateSteps yields after each rule, or more often, and returns what validate returns, with the rule filters', () => {
       const m = new Model();
       const p = m.create('PartDefinition', { declaredName: 'P' });
       m.create('PartDefinition', { declaredName: 'P' }); // a duplicate name
@@ -4383,7 +4398,7 @@ describe('google drive — the boot, and opening a file’s text', () => {
         const ran = validationApi.RULES.filter(
           (r) => (opts.ruleIds === undefined || opts.ruleIds.includes(r.id)) && !(opts.excludeRuleIds ?? []).includes(r.id),
         ).length;
-        expect(yielded).toBe(ran);
+        expect(yielded).toBeGreaterThanOrEqual(ran);
         expect(step.value).toEqual(validationApi.validate(m, opts));
       }
     });
@@ -4411,6 +4426,21 @@ describe('google drive — the boot, and opening a file’s text', () => {
       runToTheEnd();
       expect(st().textBuffer).toContain('part def First');
       expect(st().textBuffer).toContain('part def Second');
+      expect(st().diagnostics).toEqual(validationApi.validate(st().model));
+    });
+
+    it('drops the pass at its next step when the model changes under it, and makes another of the model as it is', () => {
+      const last = vi.spyOn(validationApi.RULES[validationApi.RULES.length - 1]!, 'run');
+      st().createElement('PartDefinition', null, 'Before');
+      vi.advanceTimersToNextTimer();
+      vi.advanceTimersToNextTimer();
+      expect(recomputePending()).toBe(true);
+      // A change no command made, so nothing ends the recompute: only its own look at the revision does.
+      const other = st().model.create('PartDefinition', { declaredName: 'Under' });
+      runToTheEnd();
+      expect(last, 'the first pass went no further').toHaveBeenCalledTimes(1);
+      expect(st().model.has(other.id)).toBe(true);
+      expect(st().textBuffer).toContain('part def Under');
       expect(st().diagnostics).toEqual(validationApi.validate(st().model));
     });
 
@@ -4464,6 +4494,351 @@ describe('google drive — the boot, and opening a file’s text', () => {
       expect(st().textBuffer).toBe('typed meanwhile');
       expect(st().textDirty).toBe(true);
       expect(st().diagnostics).toEqual(validationApi.validate(st().model));
+    });
+
+    /**
+     * Validate, Check and Solve, and a palette check judged over the load, clicked over such a model: the edit's
+     * recompute first, in its tasks, then their own work, in tasks as well.
+     */
+    describe('a command clicked over it', () => {
+      const SRC = `package W { part def D { attribute x = 5.0; attribute y; constraint c { x <= 4.0 } constraint d { y == x * 2.0 } constraint u { x <= nowhere } } part d : D; }`;
+      type Kind = NonNullable<AppState['analysisRunning']>;
+      const CLICK: Record<Kind, () => void> = {
+        validate: () => st().runValidation(),
+        check: () => st().runConstraintCheck(),
+        solve: () => st().solveParametric(),
+      };
+      const KINDS = Object.keys(CLICK) as Kind[];
+      /** The rows the command sets over the model as it is, made in one task. */
+      function inOneTask(kind: Kind): AppState['diagnostics'] {
+        const before = st().diagnostics;
+        const ticking = vi.mocked(performance.now).getMockImplementation()!;
+        vi.mocked(performance.now).mockImplementation(() => clock);
+        CLICK[kind]();
+        vi.mocked(performance.now).mockImplementation(ticking);
+        expect(st().analysisRunning).toBeNull();
+        const rows = st().diagnostics;
+        expect(rows).not.toBe(before);
+        useAppStore.setState({ diagnostics: before });
+        return rows;
+      }
+      /** Run the timers until the command and the recompute are over, counting them; `at` is called after each. */
+      function runOut(at: (task: number) => void = () => {}): number {
+        let tasks = 0;
+        while ((st().analysisRunning !== null || recomputePending()) && tasks < 5000) {
+          vi.advanceTimersToNextTimer();
+          at(++tasks);
+        }
+        expect(st().analysisRunning, 'no command stays busy').toBeNull();
+        return tasks;
+      }
+      beforeEach(() => {
+        useAppStore.setState({ model: parseModel(SRC).model, undoStack: [], redoStack: [], diagnostics: [], textDirty: false });
+      });
+
+      it.each(KINDS)('%s runs in tasks, after the edit’s recompute, and lists what it lists in one', (kind) => {
+        st().createElement('PartDefinition', null, 'Edited');
+        const old = st().diagnostics;
+        CLICK[kind]();
+        expect(st().analysisRunning).toBe(kind);
+        expect(recomputePending(), 'the click’s task did not run the whole recompute').toBe(true);
+        expect(st().diagnostics).toBe(old);
+        let recomputed = 0;
+        const tasks = runOut((n) => {
+          if (recomputed === 0 && !recomputePending()) recomputed = n;
+        });
+        expect(recomputed, 'the recompute, in tasks').toBeGreaterThan(validationApi.RULES.length);
+        expect(tasks - recomputed, 'then its own work, in tasks').toBeGreaterThan(20);
+        expect(st().textBuffer, 'the edit reached the text').toContain('part def Edited');
+        const rows = st().diagnostics;
+        expect(rows.length).toBeGreaterThan(1);
+        expect(rows).toEqual(inOneTask(kind));
+        // Nothing left behind: no timer sets them again, or others.
+        vi.runAllTimers();
+        expect(st().diagnostics).not.toBe(old);
+        expect(st().analysisRunning).toBeNull();
+      });
+
+      it.each(KINDS)('%s over a small model is over when the click is', (kind) => {
+        vi.mocked(performance.now).mockImplementation(() => clock);
+        st().createElement('PartDefinition', null, 'Edited');
+        CLICK[kind]();
+        expect([st().analysisRunning, recomputePending()]).toEqual([null, false]);
+        expect(st().textBuffer).toContain('part def Edited');
+        expect(st().diagnostics.length).toBeGreaterThan(1);
+      });
+
+      it.each(KINDS)('%s, the model edited under it at any task, lists the model as it is', (kind) => {
+        CLICK[kind]();
+        const whole = runOut();
+        let cuts = 0;
+        const x = (): ElementRecord => st().model.all().find((e) => e.declaredName === 'x')!;
+        for (let cut = 1; cut < whole; cut += Math.ceil(whole / 12)) {
+          for (const raw of [false, true]) {
+            const value = x().attrs.value === 3 ? 5 : 3;
+            CLICK[kind]();
+            const shown = new Set<unknown>();
+            const stop = useAppStore.subscribe((s) => shown.add(s.diagnostics));
+            let edited = false;
+            runOut((n) => {
+              if (n !== cut || st().analysisRunning === null) return;
+              edited = true;
+              shown.clear();
+              // An edit in the app, which owes a recompute; or a raw call on the model, which owes none.
+              if (raw) st().model.setAttrs(x().id, { value });
+              else st().setAttr(x().id, 'value', value);
+            });
+            stop();
+            if (!edited) continue; // over sooner than the first time
+            cuts++;
+            expect(x().attrs.value).toBe(value);
+            const now = inOneTask(kind);
+            expect(st().diagnostics, `cut at task ${cut} of ${whole}`).toEqual(now);
+            // Between the edit and the end only the recompute's own rows are shown, which are of the model as it is.
+            const valid = JSON.stringify(validationApi.validate(st().model));
+            for (const rows of [...shown].slice(1, -1)) expect([valid, JSON.stringify(now)]).toContain(JSON.stringify(rows));
+          }
+        }
+        expect(cuts).toBeGreaterThan(15);
+      });
+
+      it.each(KINDS)('%s is ended by a load, a New and an Undo, whose rows stand', (kind) => {
+        const replace: Array<() => void> = [
+          () => st().importModel('package Other { part def Q; constraint c { 1.0 <= 0.5 } }', 'sysml'),
+          () => st().newProject('Fresh'),
+          () => st().undo(),
+        ];
+        for (const run of replace) {
+          CLICK[kind]();
+          for (let n = 0; n < 5; n++) vi.advanceTimersToNextTimer();
+          expect(st().analysisRunning).toBe(kind);
+          run();
+          expect(st().analysisRunning).toBeNull();
+          runToTheEnd();
+          vi.runAllTimers();
+          expect(st().diagnostics).toEqual(validationApi.validate(st().model));
+        }
+      });
+
+      /** Click `kind` and run it as far as its own steps, where nothing but it is under way. */
+      function underWay(kind: Kind): void {
+        CLICK[kind]();
+        for (let n = 0; n < 5; n++) vi.advanceTimersToNextTimer();
+        expect([st().analysisRunning, recomputePending()]).toEqual([kind, false]);
+      }
+
+      it.each(KINDS)('%s is ended by an Open and by a switch of branch, whose rows stand', async (kind) => {
+        const { api } = st();
+        await st().saveProject('opened under a command');
+        api.repository.commit(api.projectId, api.branchId, st().model, 'as it is');
+        for (const run of [() => st().loadProject('opened under a command'), () => st().switchBranch(api.branchId)]) {
+          underWay(kind);
+          await run();
+          expect(st().analysisRunning).toBeNull();
+          runToTheEnd();
+          vi.runAllTimers();
+          expect(st().analysisRunning).toBeNull();
+          expect(st().diagnostics).toEqual(validationApi.validate(st().model));
+        }
+      });
+
+      it.each(KINDS)('%s is ended by an FMI file that is none, whose row stands, and by another model on screen', (kind) => {
+        underWay(kind);
+        st().importFmi('<nope/>');
+        expect(st().analysisRunning).toBeNull();
+        vi.runAllTimers();
+        expect(st().diagnostics.map((d) => d.ruleId)).toEqual(['fmi-import']);
+
+        underWay(kind);
+        const old = st().diagnostics;
+        useAppStore.setState({ model: parseModel('package Other { part def Q; }').model });
+        vi.runAllTimers();
+        expect(st().analysisRunning).toBeNull();
+        expect(st().diagnostics, 'no rows of the model that is gone').toBe(old);
+      });
+
+      /**
+       * Each edit has the command begin again: without a bound, edits that come faster than it ends keep it busy for
+       * ever. `every`: in the middle of the recompute, in the middle of the command's own steps, and at every task.
+       */
+      it.each(KINDS.flatMap((kind) => (['edit', 'raw', 'room'] as const).map((how) => [kind, how] as const)))(
+        '%s is not starved by edits that never stop (%s), and its rows are of the model as it is when they come',
+        (kind, how) => {
+          for (const every of [100, 200, 40, 1]) {
+            useAppStore.setState({ model: parseModel(SRC).model, undoStack: [], redoStack: [], diagnostics: [], textDirty: false });
+            if (how === 'room') st().connectCollab('starve');
+            try {
+              const x = st().model.all().find((e) => e.declaredName === 'x')!;
+              let edits = 0;
+              const edit = (): void => {
+                edits++;
+                if (how === 'edit') st().setAttr(x.id, 'value', 10 + edits);
+                else st().model.setAttrs(x.id, { value: 10 + edits });
+              };
+              CLICK[kind]();
+              edit();
+              for (let task = 1; st().analysisRunning !== null && task < 4000; task++) {
+                vi.advanceTimersToNextTimer();
+                if (st().analysisRunning !== null && task % every === 0) edit();
+              }
+              expect(st().analysisRunning, `an edit every ${every} tasks`).toBeNull();
+              expect(edits, 'the bound is on edits, not on time').toBeLessThan(every === 1 ? 4000 : 30);
+              expect(recomputePending(), 'and no recompute is left to take them away').toBe(false);
+              expect(st().diagnostics).toEqual(inOneTask(kind));
+            } finally {
+              if (how === 'room') st().disconnectCollab();
+              vi.clearAllTimers();
+            }
+          }
+        },
+      );
+
+      it('a second click changes nothing, and another command takes the place of the one under way', () => {
+        CLICK.check();
+        const whole = runOut();
+        CLICK.check();
+        const again = runOut((n) => {
+          if (n % 7 === 0 && st().analysisRunning !== null) CLICK.check();
+        });
+        expect(again, 'not begun again').toBe(whole);
+        CLICK.check();
+        for (let n = 0; n < 5; n++) vi.advanceTimersToNextTimer();
+        useAppStore.setState({ diagnostics: [] });
+        const seen: unknown[] = [];
+        const stop = useAppStore.subscribe((s) => void (s.diagnostics !== seen.at(-1) && seen.push(s.diagnostics)));
+        CLICK.solve();
+        expect(st().analysisRunning).toBe('solve');
+        runOut();
+        vi.runAllTimers();
+        stop();
+        expect(st().diagnostics.every((d) => d.ruleId === 'solve')).toBe(true);
+        expect(seen.filter((rows) => (rows as AppState['diagnostics']).some((d) => d.ruleId === 'constraint-check')), 'Check’s rows never came').toEqual([]);
+        // Simulate, which is one task, as well.
+        CLICK.check();
+        st().simulate();
+        const rows = st().diagnostics;
+        expect(st().analysisRunning).toBeNull();
+        vi.runAllTimers();
+        expect(st().diagnostics).toBe(rows);
+      });
+
+      it('is not busy for ever when its work throws, or the recompute it waits on', () => {
+        const last = validationApi.RULES[validationApi.RULES.length - 1]!;
+        const failing = (): void => {
+          vi.spyOn(last, 'run').mockImplementation(() => {
+            throw new Error('boom');
+          });
+          // What catches a rule's error logs it: here that throws too, so nothing catches it.
+          vi.spyOn(console, 'error').mockImplementation(() => {
+            throw new Error('uncaught');
+          });
+        };
+        const old = st().diagnostics;
+        CLICK.check();
+        failing();
+        expect(() => runOut()).toThrow('uncaught');
+        expect(st().analysisRunning).toBeNull();
+        expect(st().diagnostics).toBe(old);
+        // The same in the recompute of an edit.
+        st().createElement('PartDefinition', null, 'Edited');
+        CLICK.check();
+        expect(() => runOut()).toThrow('uncaught');
+        expect([st().analysisRunning, recomputePending()]).toEqual([null, false]);
+        vi.runAllTimers();
+        // And the next click works.
+        vi.mocked(last.run).mockRestore();
+        vi.mocked(console.error).mockRestore();
+        CLICK.check();
+        runOut();
+        expect(st().diagnostics).toEqual(inOneTask('check'));
+      });
+
+      it('whenLoadReadable waits for the recompute in tasks, then the load is at hand; edited meanwhile, for that edit’s too', () => {
+        for (const edits of [1, 2]) {
+          st().createElement('PartDefinition', null, `E${edits}`);
+          let at = -1;
+          let tasks = 0;
+          whenLoadReadable(() => {
+            expect(loadHealthAtHand()).toBe(true);
+            at = tasks;
+          });
+          expect([at, recomputePending()], 'not in this task').toEqual([-1, true]);
+          while (at < 0 && tasks < 500) {
+            tasks++;
+            vi.advanceTimersToNextTimer();
+            if (edits === 2 && tasks === 5) st().createElement('PartDefinition', null, 'Meanwhile');
+          }
+          expect(at).toBeGreaterThan(validationApi.RULES.length);
+          expect(st().textBuffer).toContain(`part def E${edits}`);
+        }
+        expect(st().textBuffer).toContain('part def Meanwhile');
+      });
+
+      it('whenLoadReadable starts the recompute at once, and is called where an Undo takes the recompute away', () => {
+        st().createElement('PartDefinition', null, 'Edited');
+        const clicked = Date.now();
+        let called = 0;
+        whenLoadReadable(() => called++);
+        vi.advanceTimersToNextTimer();
+        expect(Date.now() - clicked, 'its next task is not after the quiet period').toBeLessThan(80);
+        runToTheEnd();
+        vi.advanceTimersToNextTimer();
+        expect(called).toBe(1);
+        st().createElement('PartDefinition', null, 'Undone');
+        whenLoadReadable(() => called++);
+        st().undo();
+        expect(recomputePending()).toBe(false);
+        vi.runAllTimers();
+        expect(called).toBe(2);
+      });
+
+      it.each(['edit', 'raw'] as const)('whenLoadReadable is not starved by edits that never stop (%s)', (how) => {
+        for (const every of [1, 30]) {
+          let called = 0;
+          whenLoadReadable(() => {
+            called++;
+            loadHealthNow();
+            expect(loadHealthAtHand(), 'what is missing is read here').toBe(true);
+          });
+          let task = 0;
+          for (; called === 0 && task < 4000; task++) {
+            if (task % every === 0) {
+              if (how === 'edit') st().createElement('PartDefinition', null, `E${task}`);
+              else st().model.create('PartDefinition', { declaredName: `R${task}` });
+            }
+            vi.advanceTimersToNextTimer();
+          }
+          expect(called, `an edit every ${every} tasks`).toBe(1);
+        }
+      });
+
+      it('whenLoadReadable validates in tasks a model a raw call changed, and is called where the recompute fails', () => {
+        st().model.create('PartDefinition', { declaredName: 'Raw' });
+        let called = 0;
+        whenLoadReadable(() => called++);
+        expect([called, recomputePending()]).toEqual([0, false]);
+        let tasks = 0;
+        for (; called === 0 && tasks < 500; tasks++) vi.advanceTimersToNextTimer();
+        expect(tasks).toBeGreaterThan(validationApi.RULES.length);
+        // At hand now: at once.
+        whenLoadReadable(() => called++);
+        expect(called).toBe(2);
+        st().createElement('PartDefinition', null, 'Edited');
+        whenLoadReadable(() => called++);
+        const { rebuildDiagram } = st();
+        useAppStore.setState({
+          rebuildDiagram: () => {
+            throw new Error('uncaught');
+          },
+        });
+        try {
+          expect(() => runToTheEnd()).toThrow('uncaught');
+        } finally {
+          useAppStore.setState({ rebuildDiagram });
+        }
+        vi.runAllTimers();
+        expect(called).toBe(3);
+      });
     });
   });
 
@@ -8448,10 +8823,10 @@ describe('edits through the SDK on window.sysml — the Text view, and what read
    */
   it('an edit, then Validate, Check, Simulate or Solve before its refresh: the Text view shows it, and New asks', async () => {
     const actions: Array<[string, () => void]> = [
-      ['Validated', () => st().runValidation()],
-      ['Checked', () => st().runConstraintCheck()],
+      ['Validated', () => atOnce('runValidation')],
+      ['Checked', () => atOnce('runConstraintCheck')],
       ['Simulated', () => st().simulate()],
-      ['Solved', () => st().solveParametric()],
+      ['Solved', () => atOnce('solveParametric')],
     ];
     for (const [name, run] of actions) {
       await st().saveProject('Swarm');

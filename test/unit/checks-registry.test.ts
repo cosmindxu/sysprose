@@ -1947,6 +1947,37 @@ describe('running a check from the palette', () => {
     expect(useChecksStore.getState().runs).toBe(1);
   });
 
+  it('reads the page once the page says it is ready, and nothing for a run cancelled meanwhile', () => {
+    withFrames();
+    withFakeWorker();
+    const waiting: Array<() => void> = [];
+    const ready = (then: () => void): void => void waiting.push(then);
+    const r = reading({ model: machine, rev: 2, health: { known: healthy } });
+    runCheckedOnceDrawn(reach, walkable(), 1, r.read, ready);
+    expect(waiting, 'not before the row is drawn').toHaveLength(0);
+    vi.advanceTimersByTime(FRAME_WAIT_MS);
+    expect([waiting.length, r.reads()]).toEqual([1, 0]);
+    expect(runningVerdict(useChecksStore.getState().running.reach)).toBe('checking');
+    cancelChecked('reach');
+    waiting[0]();
+    expect(r.reads()).toBe(0);
+    runCheckedOnceDrawn(reach, walkable(), 1, r.read, ready);
+    vi.advanceTimersByTime(FRAME_WAIT_MS);
+    waiting[1]();
+    expect(r.reads()).toBe(1);
+    FakeWorker.made[0].answer();
+    expect(stored('reach')).toMatchObject({ rev: 2, ranIn: 'worker' });
+    // The page's own work throwing ends the run, as a read that throws does.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    runCheckedOnceDrawn(reach, walkable(), 3, r.read, () => {
+      throw new Error('boom');
+    });
+    vi.advanceTimersByTime(FRAME_WAIT_MS);
+    logged.mockRestore();
+    expect(running('reach')).toBe(false);
+    expect(stored('reach')).toMatchObject({ rev: 3, result: { rows: [{ code: 'checks/internal-error', message: 'boom' }] } });
+  });
+
   it('ends a run whose read throws as a check that threw does, not `checking the load…` until cancelled', () => {
     withFrames();
     withFakeWorker();

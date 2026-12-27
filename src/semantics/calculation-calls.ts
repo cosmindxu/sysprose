@@ -103,6 +103,14 @@ export function callsPutIn(model: Model): Model {
   return reading;
 }
 
+/** What is known of the calls of the reading `from`, for `to`, a reading made of it. */
+export function callsNotedAs(from: Model, to: Model): void {
+  const unread = UNREAD.get(from);
+  if (unread?.rev === from.rev) UNREAD.set(to, { rev: to.rev, of: unread.of });
+  const put = PUT_IN.get(from);
+  if (put !== undefined) PUT_IN.set(to, put);
+}
+
 /** A clause written in the element `ownerId`, which the model does not hold: with the calls put in, or why one is not read. */
 export function clausePutIn(model: Model, ownerId: ElementId, text: string): { formula: string } | { unread: string } {
   if (!CALL.test(text)) return { formula: text };

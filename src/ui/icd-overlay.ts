@@ -9,7 +9,7 @@
  * a model that does not use exchange allocation looks exactly as before.
  */
 import type { ElementId, Model } from '@core/index';
-import { icdReport, type IcdRow, type IcdStatus } from '../semantics/icd';
+import { icdEndType, icdReport, type IcdRow, type IcdStatus } from '../semantics/icd';
 import { LINK_KINDS } from '../validation/rules-allocation';
 
 /** The edge class of a status, or undefined for "no colour change". */
@@ -42,7 +42,7 @@ export interface IcdEdgeMark {
 function endLabel(end: IcdRow['ends'][number]): string {
   const name = (end.port ?? end.part).split('::').pop() ?? end.part;
   if (end.portDefinition === undefined) return name;
-  return `${name} : ${end.conjugated ? '~' : ''}${end.portDefinition}`;
+  return `${name}${icdEndType(end)}`;
 }
 
 /** The edge label: both ends' names and interface types, `~` on a conjugated end. */

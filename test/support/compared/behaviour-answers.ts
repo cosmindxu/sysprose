@@ -1,0 +1,210 @@
+/**
+ * What runs and the walk say of drawn behaviours, against the readers in ../independent: actions, values over a run, state
+ * machines with the events and the time they are given, and which states and transitions are ever reached.
+ *
+ * Where the text leaves an order open the reference has a set of ends, and a run is held to be one of them.
+ */
+import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution, type StateRunResult } from '../../../src/semantics/execute';
+import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
+import { reachReport } from '../../../src/semantics/mc/explore';
+import { behaviourReport } from '../../../src/semantics/mc/patterns';
+import { drawAction } from '../independent/actions';
+import { drawMachine } from '../independent/machine-models';
+import { TooMany, completionLeftOpen, emit, leaves, reachable, run as outcomesOf, type Machine, type Step } from '../independent/machine-runs';
+import { BESIDE_EVENTS, drawBeside } from '../independent/beside-models';
+import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
+import { drawRegions, eventsOf } from '../independent/region-models';
+import { TooManyOrders, emitRegions, everyOrder } from '../independent/region-runs';
+import { drawRunOfValues } from '../independent/run-values';
+import { Tally, loaded, packageOf, seedOf, type Compared, type Seeds } from './compared';
+
+export async function compareActions(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('actions');
+  for await (const { model, drawn, idOf } of loaded(seeds, 20, drawAction, tally)) {
+    for (const [seed, { text, ref }] of drawn) {
+      const id = idOf(`${packageOf(seed)}::h::ac`);
+      const flow = runActionFlow(model, id);
+      const whole = executeBehavior(model, id, {});
+      for (const [reader, complete, left, store] of [['flow', flow.complete, flow.unread, flow.valueStore], ['behaviour', whole.complete, whole.unfinished, whole.valueStore]] as const) {
+        if (!complete || (left !== undefined && left.length > 0)) { tally.open(`${reader}: not run to its end`); continue; }
+        tally.definite(`${reader}: complete`);
+        const x = store.get('x') ?? 0, g = store.get('g') ?? 0;
+        if (ref === 'diverges' || x !== ref.x || g !== ref.g) tally.wrong(seed, 'ANOTHER END', `${reader} ends with x=${String(x)} g=${String(g)}; the text gives ${ref === 'diverges' ? 'no end' : `x=${ref.x} g=${ref.g}`}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
+export async function compareRunValues(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('values over a run');
+  for await (const { model, drawn, idOf } of loaded(seeds, 20, drawRunOfValues, tally)) {
+    for (const [seed, { text, want }] of drawn) {
+      const run = runActionFlow(model, idOf(`${packageOf(seed)}::h::ac`));
+      for (const [probe, value] of Object.entries(want)) {
+        if (!run.complete || run.unread !== undefined) { tally.open('not run to its end'); continue; }
+        tally.definite('a value at the end');
+        const got = run.valueStore.get(probe);
+        if (got !== value) tally.wrong(seed, 'ANOTHER VALUE', `${probe} is ${String(got)}; the text gives ${value}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
+/** Where a run stands: the active states with `done` for one at its end, the two values, and whether the machine ended. */
+const standing = (active: readonly string[], x: unknown, g: unknown, complete: unknown): string =>
+  JSON.stringify([active.map((s) => (s.endsWith('/done') ? 'done' : s)).sort(), x ?? 0, g ?? 0, complete === true]);
+
+const OPEN_COMPLETION = 'when a composite state has completed is left open by the text';
+
+export async function compareMachines(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('state machines');
+  const draw = (seed: number): { m: Machine; steps: Step[]; text: string } => { const d = drawMachine(seed); return { ...d, text: emit(d.m) }; };
+  for await (const { model, drawn, idOf } of loaded(seeds, 15, draw, tally)) {
+    const nameOf = (id: string): string => model.get(id)?.declaredName ?? 'done';
+    for (const [seed, { m, steps, text }] of drawn) {
+      if (completionLeftOpen(m)) { tally.bump(OPEN_COMPLETION); continue; }
+      const ends = outcomesOf(m, steps);
+      if (ends === null) { tally.bump('more orders than the reference follows'); continue; }
+      const allowed = new Set(ends.map((c) => (c.cut ? 'CUT' : standing(leaves(m, c), c.x, c.g, c.complete))));
+      const id = idOf(`${packageOf(seed)}::h::st`);
+      const run: StateRunResult = runStateMachine(model, id, steps);
+      const definite = run.unopened === undefined && run.refused === undefined && run.undecided === undefined && run.completionBudgetHit !== true;
+      const judge = (reader: string, told: boolean, active: readonly string[], get: (name: string) => unknown, complete: unknown): void => {
+        if (!told) { tally.open(`${reader}: not run`); return; }
+        tally.definite(`${reader}: ${allowed.size === 1 ? 'one end' : 'one of several ends'}`);
+        const at = standing(active.map(nameOf), get('x'), get('g'), complete);
+        if (!allowed.has(at)) tally.wrong(seed, 'ANOTHER END', `${reader} after ${JSON.stringify(steps)}: ${at}; the text gives ${[...allowed].join(' or ')}`, text);
+      };
+      judge('run', definite, run.activeStates, (n) => run.valueStore.get(n), run.complete);
+      if (definite && ends.length === 1 && !ends[0]!.cut) {
+        const kinds = (state: string): object => m.states.get(state) ?? {};
+        const did = run.performed.filter((p) => p.phase in kinds(nameOf(p.stateId)) && (kinds(nameOf(p.stateId)) as Record<string, unknown>)[p.phase] !== undefined).map((p) => `${nameOf(p.stateId)}.${p.phase}`).join(' ');
+        const due = ends[0]!.perf.filter((p) => !p.startsWith('effect')).join(' ');
+        tally.definite('run: what was performed, in order');
+        if (did !== due) tally.wrong(seed, 'PERFORMED OTHERWISE', `after ${JSON.stringify(steps)}: ${did}; the text gives ${due}`, text);
+      }
+      const simulated = simulateStateMachine(model, id, steps.map((s) => (typeof s === 'string' ? { event: s } : s)));
+      const last = simulated.samples.at(-1)!;
+      judge('simulation', definite && !last.unopened, simulated.finalStates, (n) => last.values[n], last.complete);
+      const session = new SimulationSession(model, id);
+      for (const s of steps) if (typeof s === 'string') session.inject(s); else session.advance(s.advance);
+      const trace = session.toTrace();
+      const end = trace.samples.at(-1)!;
+      judge('session', definite && !end.unopened, trace.finalStates, (n) => end.values[n], end.complete);
+      const whole: BehaviorExecution = executeBehavior(model, id, { triggers: steps });
+      judge('behaviour', definite && !whole.unfinished?.length, whole.activeStates ?? [], (n) => whole.valueStore.get(n), whole.complete);
+    }
+  }
+  return tally.result;
+}
+
+/** The walk: every state it calls unreachable and every transition it calls dead is looked for among all runs of the reference. */
+export async function compareWalk(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  const draw = (seed: number): { m: Machine; text: string } => {
+    // in the odd seeds every state of the machine that can be is parallel: regions side by side are where walks go wrong
+    // (from a million on, a seed is the one less a million with every kind of state as likely as elsewhere)
+    const { m } = seed >= 1_000_000 ? drawMachine(seed - 1_000_000, { logless: true, timers: 0 }) : drawMachine(seed, { logless: true, timers: 0, ...(seed % 2 === 1 ? { par: 1 } : {}) });
+    // a walk names the priority it was made under, and is held to that one
+    return { m: { ...m, innerFirst: true }, text: emit(m) };
+  };
+  for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
+    for (const walked of reachReport(model).machines) {
+      const seed = seedOf(walked.machine.qualifiedName);
+      const { m, text } = drawn.get(seed)!;
+      // the machine is the outermost state: it is what enters the states inside (SysML v2 7.18.2)
+      tally.definite('machine');
+      if (walked.machine.name !== m.root.name) { tally.wrong(seed, 'A STATE WALKED AS A MACHINE OF ITS OWN', walked.machine.name, text); continue; }
+      if (completionLeftOpen(m)) { tally.bump(OPEN_COMPLETION); continue; }
+      if (!walked.exhaustive) { tally.open('not walked to the end'); continue; }
+      let all: ReturnType<typeof reachable>;
+      try { all = reachable(m, ['e1', 'e2']); } catch (e) { if (!(e instanceof TooMany)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      const states = (some: readonly { name: string }[]): string[] => some.map((s) => s.name).filter((n) => m.states.has(n));
+      const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
+        for (const n of names) {
+          tally.definite(what);
+          if (isWrong(n)) tally.wrong(seed, fault, n, text);
+        }
+      };
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => all.states.has(n));
+      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))));
+      if (all.exact) check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable).filter((n) => n !== m.root.name), (n) => !all.states.has(n));
+      else tally.bump('more configurations than the reference follows');
+    }
+  }
+  return tally.result;
+}
+
+/** The walk of machines whose regions touch the same values, against every order of their actions, one at a time. */
+export async function compareRegions(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  const draw = (seed: number): { m: ReturnType<typeof drawRegions>; text: string } => { const m = drawRegions(seed); return { m, text: emitRegions(m) }; };
+  for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
+    for (const walked of reachReport(model).machines) {
+      const seed = seedOf(walked.machine.qualifiedName);
+      const { m, text } = drawn.get(seed)!;
+      tally.definite('machine');
+      if (walked.machine.name !== m.root.name) { tally.wrong(seed, 'A STATE WALKED AS A MACHINE OF ITS OWN', walked.machine.name, text); continue; }
+      if (!walked.exhaustive) { tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end'); continue; }
+      let all: ReturnType<typeof everyOrder>;
+      try { all = everyOrder(m, eventsOf(m), 20_000); } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
+        for (const n of names) {
+          tally.definite(what);
+          if (isWrong(n)) tally.wrong(seed, fault, n, text);
+        }
+      };
+      const states = (some: readonly { name: string }[]): string[] => some.map((s) => s.name).filter((n) => m.states.has(n) && n !== m.root.name);
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', states(walked.states.unreachable), (n) => all.states.has(n));
+      check('dead', 'DEAD BUT A RUN TAKES IT', walked.transitions.dead.map((t) => t.name).filter((n) => /^t\d+$/.test(n)), (n) => all.fired.has(Number(n.slice(1))));
+      let more = all.states;
+      if (states(walked.states.reachable).some((n) => !all.states.has(n))) {
+        try { more = everyOrder(m, eventsOf(m), 20_000, true).states; } catch (e) { if (!(e instanceof TooManyOrders)) throw e; tally.bump('more orders than the reference follows'); continue; }
+      }
+      check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', states(walked.states.reachable), (n) => !more.has(n));
+    }
+  }
+  return tally.result;
+}
+
+/** The walk of a machine with another machine or an action beside it, and what is said of the values it reads, against every run of the two. */
+export async function compareBeside(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  const draw = (seed: number): { b: Beside; text: string } => { const b = drawBeside(seed); return { b, text: emitBeside(b) }; };
+  for await (const { model, drawn } of loaded(seeds, 15, draw, tally)) {
+    const walks = reachReport(model).machines.filter((w) => w.machine.name === 'st');
+    for (const walked of walks) {
+      const seed = seedOf(walked.machine.qualifiedName);
+      const { b, text } = drawn.get(seed)!;
+      const all = everyRun(b, BESIDE_EVENTS);
+      // Of a part in a state, the tool says what is reached while that state is active, not that it stays so for long enough.
+      const whileThere = b.within === undefined ? all : everyRun(b, BESIDE_EVENTS, true);
+      const never = whileThere.states.size === 0;
+      if (walked.exhaustive) tally.definite('walked to the end'); else tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end');
+      const check = (what: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
+        for (const n of names) {
+          tally.definite(what);
+          if (isWrong(n)) tally.wrong(seed, fault, n, text);
+        }
+      };
+      const named = (some: readonly { name: string }[]): string[] => some.map((s) => s.name);
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', named(walked.states.unreachable), (n) => all.states.has(n));
+      check('dead', 'DEAD BUT A RUN TAKES IT', named(walked.transitions.dead), (n) => all.fired.has(n));
+      const endless = goesRound(b.st);
+      if (endless) tally.bump('goes round without an event');
+      else if (never) tally.bump('its part is never there');
+      else check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', named(walked.states.reachable), (n) => !whileThere.states.has(n));
+      for (const v of ['g', 'y'] as const) {
+        const k = seed % 4;
+        const claim = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=${b.inner === true && v === 'g' ? 'i.g' : v} == ${k}` }).properties[0]!.claim;
+        if (claim !== 'pass' && claim !== 'fail') { tally.open('property not decided'); continue; }
+        tally.definite(`property: ${claim}`);
+        if (claim === 'fail' && (endless || never)) continue;
+        if (claim === 'fail' ? !whileThere.values[v].has(k) : all.values[v].has(k)) tally.wrong(seed, claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence ${v} == ${k}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
