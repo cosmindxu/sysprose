@@ -8,7 +8,7 @@ import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution
 import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
 import { reachReport } from '../../../src/semantics/mc/explore';
 import { behaviourReport } from '../../../src/semantics/mc/patterns';
-import { drawAction } from '../independent/actions';
+import { drawAction, drawActionWithOwn } from '../independent/actions';
 import { drawInheritedAction } from '../independent/inherited-actions';
 import { drawMachine } from '../independent/machine-models';
 import { TooMany, completionLeftOpen, emit, leaves, reachable, run as outcomesOf, type Machine, type Step } from '../independent/machine-runs';
@@ -32,6 +32,30 @@ export async function compareActions(seeds: Seeds): Promise<Compared> {
         tally.definite(`${reader}: complete`);
         const x = store.get('x') ?? 0, g = store.get('g') ?? 0;
         if (ref === 'diverges' || x !== ref.x || g !== ref.g) tally.wrong(seed, 'ANOTHER END', `${reader} ends with x=${String(x)} g=${String(g)}; the text gives ${ref === 'diverges' ? 'no end' : `x=${ref.x} g=${ref.g}`}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
+/**
+ * The same with values of their own in the bodies of a loop, an `if`, a step and what a step performs. A run that is not complete shows
+ * no value that is not the one of the end: what it cannot tell it leaves out.
+ */
+export async function compareOwnValues(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('actions');
+  for await (const { model, drawn, idOf } of loaded(seeds, 20, drawActionWithOwn, tally)) {
+    for (const [seed, { text, ref }] of drawn) {
+      const run = runActionFlow(model, idOf(`${packageOf(seed)}::h::ac`));
+      if (run.complete) tally.definite('complete'); else tally.open(ref === 'diverges' ? 'not run to its end, and it has none' : 'not run to its end');
+      if (ref === 'diverges') { if (run.complete) tally.wrong(seed, 'AN END', 'the text gives none', text); continue; }
+      for (const v of ['x', 'g'] as const) {
+        // One that a run not complete does not name is no value it shows.
+        if (!run.valueStore.has(v) && !run.complete) { tally.open('a value left out'); continue; }
+        const got = run.valueStore.has(v) ? run.valueStore.get(v) : 0;
+        if (got === undefined) { tally.open('a value left out'); continue; }
+        tally.definite(run.complete ? 'a value at the end' : 'a value of a run not complete');
+        if (got !== ref[v]) tally.wrong(seed, run.complete ? 'ANOTHER VALUE' : 'A VALUE SHOWN THAT IS NOT TOLD', `${v} is ${String(got)}; the text gives ${ref[v]}${run.complete ? '' : `; ${run.unread?.join('; ')}`}`, text);
       }
     }
   }
@@ -224,7 +248,7 @@ export async function compareBeside(seeds: Seeds): Promise<Compared> {
       if (endless) tally.bump('goes round without an event');
       else if (never) tally.bump('its part is never there');
       else check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', named(walked.states.reachable), (n) => !whileThere.states.has(n));
-      for (const v of ['g', 'y'] as const) {
+      for (const v of b.starts === undefined ? (['g', 'y'] as const) : (['g', 'y', 'q'] as const)) {
         const k = seed % 4;
         const claim = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=${b.inner === true && v === 'g' ? 'i.g' : v} == ${k}` }).properties[0]!.claim;
         if (claim !== 'pass' && claim !== 'fail') { tally.open('property not decided'); continue; }

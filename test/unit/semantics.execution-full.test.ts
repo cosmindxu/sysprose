@@ -1172,9 +1172,9 @@ describe('what an action leaves undone (SysML v2 §7.17.3, §7.17.10)', () => {
         const r = await run(`then ${decl} if g == 0 { assign x := 1; } else { assign x := 2; } then assign y := x + 3; then done; ${T}`);
         expect([r.at('x'), r.at('y'), r.complete], decl).toEqual([1, 4, true]);
       }
-      // What it has from its definition is not under a name of the run, as for a loop: not told.
+      // What it has from its definition is its own, and read in it.
       const reads = await run(`then action w : T if g == 0 { assign x := k; } then done; ${T}`);
-      expect([reads.at('x'), reads.complete]).toEqual([undefined, false]);
+      expect([reads.at('x'), reads.complete]).toEqual([5, true]);
     });
 
     it('is not told where it also has the steps of what it is of: the text does not say when they are performed', async () => {
