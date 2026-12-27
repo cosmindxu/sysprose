@@ -47,7 +47,11 @@ export function drawBeside(seed: number): Beside {
     other.trs.push({ name: `kt${other.trs.length}`, src: 0, tgt: within === 0 ? 1 : within, trig: d.of(BESIDE_EVENTS), effect: { v, k: 'set', d: 1 + d.upTo(3) } });
     if (d.chance(0.7)) other.trs.push({ name: `kt${other.trs.length}`, src: within === 0 ? 1 : within, tgt: 0, trig: d.of(BESIDE_EVENTS) });
     st.trs.push({ name: `st${st.trs.length}`, src: 0, tgt: 1 + d.upTo(st.states.length - 1), trig: d.of(BESIDE_EVENTS), guard: { v, op: d.of(['==', '!='] as const), k: d.upTo(2) } });
-    return { st, other, within, by, ...(d.chance(0.25) ? { also: true } : {}) };
+    const also = d.chance(0.25) ? { also: true } : {};
+    const added = d.chance(0.35) ? { added: 1 + d.upTo(other.trs.length) } : {};
+    // In some, the machine alone changes what it reads: it finds what it left itself where it is entered again.
+    if (d.chance(0.4)) { for (const s of other.states) { delete s.entry; delete s.do; delete s.exit; } for (const t of other.trs) delete t.effect; }
+    return { st, other, within, by, ...also, ...added };
   }
   // (From a thousand on, a seed is of one of the three kinds that came later: those below keep the models they had.)
   if (seed >= 1000) {

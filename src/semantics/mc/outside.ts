@@ -55,6 +55,8 @@ export interface Meeting {
   readonly by: string;
   /** Set where it is the do action of a state of the machine itself. */
   readonly inside?: true;
+  /** Set where it is the machine itself, which may be entered again and never runs beside itself. */
+  readonly again?: true;
 }
 
 /** What the do actions of the states of a machine may not have done yet where an event comes. */
@@ -84,10 +86,14 @@ export interface Outside {
 /** Why a guard is not decided, in the words of the reports. */
 export const besideSentence = (m: Meeting): string => m.inside === true
   ? `the do action of ${m.by} changes \`${m.value}\`, and an event may come before it has (SysML v2 §7.18.2), so the value is not known until that action is done`
+  : m.again === true
+  ? `${m.by} changes \`${m.value}\` itself and may be entered again, starting then from what it left, so the value is not known to a walk that starts it once`
   : `${m.by} changes \`${m.value}\` beside this machine, and nothing puts the one before the other, so its value is not known to a walk of this machine alone`;
 
 /** The same for a run. */
-export const aloneSentence = (m: Meeting): string => `the run is of this machine alone: ${m.by} changes \`${m.value}\`, which it reads, and nothing puts the one before the other`;
+export const aloneSentence = (m: Meeting): string => m.again === true
+  ? `the run starts this machine once: ${m.by} changes \`${m.value}\`, which it reads, and may be entered again, starting then from what it left`
+  : `the run is of this machine alone: ${m.by} changes \`${m.value}\`, which it reads, and nothing puts the one before the other`;
 
 /** Something that runs by itself and changes values. */
 interface Writer {
@@ -105,13 +111,14 @@ interface Writer {
   readonly performs: ReadonlySet<ElementId>;
   /** Does a part perform it, whatever else does? */
   readonly always?: boolean;
+  readonly again?: true;
 }
 
 interface Cached {
   rev: number;
   writers?: Writer[];
   redefiners?: ReadonlyMap<ElementId, readonly ElementRecord[]>;
-  usages: Map<ElementId, readonly ElementRecord[]>;
+  kinds: Map<ElementId, readonly ElementRecord[]>;
   late: Map<ElementId, boolean>;
   /** The machines whose walk is under way ({@link unchangedFor}). */
   walking: Set<ElementId>;
@@ -121,7 +128,7 @@ const CACHE = new WeakMap<Model, Cached>();
 
 function cacheOf(model: Model): Cached {
   let c = CACHE.get(model);
-  if (c === undefined || c.rev !== model.rev) CACHE.set(model, (c = { rev: model.rev, usages: new Map(), late: new Map(), walking: new Set(), of: new Map() }));
+  if (c === undefined || c.rev !== model.rev) CACHE.set(model, (c = { rev: model.rev, kinds: new Map(), late: new Map(), walking: new Set(), of: new Map() }));
   return c;
 }
 
@@ -163,13 +170,16 @@ function sameValue(model: Model, f: ElementRecord): ReadonlySet<ElementId> {
   return out;
 }
 
-/** The usages that are of `x`, a definition or another usage, or of a kind of it. */
-function kindsOf(model: Model, x: ElementRecord): readonly ElementRecord[] {
-  const { usages } = cacheOf(model);
-  let hit = usages.get(x.id);
-  if (hit === undefined) usages.set(x.id, (hit = model.all().filter((u) => u.attrs.isLibrary !== true && isUsage(u.eClass) && generalizationsOf(model, u.id).some((g) => g.id === x.id))));
+/** What is of `x`, a definition or a usage, or of a kind of it. */
+function allOf(model: Model, x: ElementRecord): readonly ElementRecord[] {
+  const { kinds } = cacheOf(model);
+  let hit = kinds.get(x.id);
+  if (hit === undefined) kinds.set(x.id, (hit = model.all().filter((u) => u.attrs.isLibrary !== true && generalizationsOf(model, u.id).some((g) => g.id === x.id))));
   return hit;
 }
+
+/** The usages among them. */
+const kindsOf = (model: Model, x: ElementRecord): readonly ElementRecord[] => allOf(model, x).filter((u) => isUsage(u.eClass));
 
 /** The usages of a definition or of a kind of it, one that states another anew left out. */
 function usagesOf(model: Model, def: ElementRecord): ElementRecord[] {
@@ -252,36 +262,48 @@ function holderFromStart(model: Model, x: ElementRecord, seen: Set<ElementId>, u
 
 const atMostOne = (m: unknown): boolean => m === undefined || /^\s*\[?\s*(?:\d+\s*\.\.\s*)?[01]\s*\]?\s*(?:ordered|nonunique|\s)*$/.test(String(m));
 
-/** May the state `s`, written in the state or machine `inside`, be entered again: does a way of transitions lead from it to it? */
+/**
+ * May the state `s`, written in the state or machine `inside`, be entered again: does a way of transitions lead from it to it? Asked of
+ * every machine that has the state: a kind of the one it is written in may add the way (SysML v2 §7.6.3), and what it states anew is
+ * the same state there. Where one of them is not read, it may.
+ */
 function comesBack(model: Model, s: ElementRecord, inside: ElementRecord): boolean {
   let root = inside;
   for (let up = model.get(root.ownerId ?? ''); up !== undefined && isState(root) && (isState(up) || up.eClass === 'StateDefinition'); up = model.get(root.ownerId ?? '')) root = up;
-  const line = (id: ElementId): ElementId[] => [id, ...model.ancestors(id).map((a) => a.id), ...model.descendants(id).map((d) => d.id)];
-  const { transitions } = machineRegion(model, root.id);
-  const outer = new Set([root.id, ...model.ancestors(root.id).map((a) => a.id)]);
-  const here = new Set(line(s.id).filter((id) => !outer.has(id)));
-  const met = new Set(here);
-  for (const id of met) {
-    for (const t of transitions) {
-      if (t.source?.[0] !== id) continue;
-      if (here.has(t.target![0]!)) return true;
-      for (const to of line(t.target![0]!)) if (!outer.has(to)) met.add(to);
+  const withAncestors = (id: ElementId): ElementId[] => [id, ...model.ancestors(id).map((a) => a.id)];
+  return [root, ...allOf(model, root)].some((machine) => {
+    const { transitions, refused } = machineRegion(model, machine.id);
+    if (refused !== undefined) return true;
+    const outer = new Set([...withAncestors(root.id), ...withAncestors(machine.id)]);
+    const line = (id: ElementId): ElementId[] =>
+      [...sameValue(model, model.require(id))].flatMap((one) => [...withAncestors(one), ...model.descendants(one).map((d) => d.id)]).filter((x) => !outer.has(x));
+    const here = new Set(line(s.id));
+    const met = new Set(here);
+    for (const id of met) {
+      for (const t of transitions) {
+        if (t.source?.[0] !== id) continue;
+        if (here.has(t.target![0]!)) return true;
+        for (const to of line(t.target![0]!)) met.add(to);
+      }
     }
-  }
-  return false;
+    return false;
+  });
 }
 
-/** May there be more than one of `x` in one `within`, or at all where that is `undefined`? A part in a state is there anew each time, and so is a state in it. */
-function many(model: Model, x: ElementRecord, within: ElementId | undefined, seen = new Set<ElementId>()): boolean {
+/**
+ * May there be more than one of `x` in one `within`, or at all where that is `undefined`? A part in a state is there anew each time, and
+ * so is a state in it: those come one after another, and with `atOnce` only the ones that may run beside each other are asked for.
+ */
+function many(model: Model, x: ElementRecord, within: ElementId | undefined, atOnce = false, seen = new Set<ElementId>()): boolean {
   let from = x;
   for (let at: ElementRecord | undefined = x; at !== undefined && at.id !== within; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
     if (seen.has(at.id)) return true;
     seen.add(at.id);
-    if (at !== x && isBehaviour(at) && !(isState(from) && (isState(at) || at.eClass === 'StateDefinition') && !comesBack(model, from, at))) return true;
+    if (!atOnce && at !== x && isBehaviour(at) && !(isState(from) && (isState(at) || at.eClass === 'StateDefinition') && !comesBack(model, from, at))) return true;
     from = at;
     if (isDefinition(at.eClass)) {
       const usages = usagesOf(model, at);
-      return usages.length > 1 || (usages.length === 1 && many(model, usages[0]!, within, seen));
+      return usages.length > 1 || (usages.length === 1 && many(model, usages[0]!, within, atOnce, seen));
     }
     if (isUsage(at.eClass) && !atMostOne([at, ...redefinedClosure(model, at)].find((g) => g.attrs.multiplicity !== undefined)?.attrs.multiplicity)) return true;
   }
@@ -310,7 +332,8 @@ function otherInstance(model: Model, machine: ElementRecord, far: ReadonlySet<El
     const all = sameValue(model, model.get(id)!);
     if ([...all].some((x) => far.has(x) || shared(x))) for (const x of [id, ...all]) ids.add(x);
   }
-  return ids.size === 0 ? undefined : { ...w, label: `another instance of ${w.label}`, ids, early: new Set([...w.early].filter((id) => ids.has(id))), names: new Set() };
+  const again = !many(model, machine, undefined, true);
+  return ids.size === 0 ? undefined : { ...w, ...(again ? { again } : { label: `another instance of ${w.label}` }), ids, early: new Set([...w.early].filter((id) => ids.has(id))), names: new Set() };
 }
 
 /** The features `touches` change, read in the scope they were made in, and the names no feature was found for. */
@@ -524,6 +547,7 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
     return shared.length > 0 && model.ancestors(id).some((a) => shared.includes(a.id));
   };
   const met = new Set<Writer>();
+  const meeting = (value: string, w: Writer): Meeting => ({ value, by: w.label, ...(w.again === true ? { again: true } : {}) });
   /** What the machine works out itself from a value of another. */
   const worked = new Map<ElementId, Meeting>();
   const reads = (touch: Touch): Meeting | undefined => {
@@ -535,14 +559,14 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
         if (ofEach(id, w)) continue;
         if (!w.ids.has(id) && !w.names.has('*') && !(name !== undefined && w.names.has(name))) continue;
         met.add(w);
-        first ??= { value: name ?? id, by: w.label };
+        first ??= meeting(name ?? id, w);
         break;
       }
       // A path that leads to nothing found may lead to what has that name.
       const name = touch.farNames.size === 0 ? undefined : [...touch.farNames].find((n) => w.names.has('*') || w.names.has(n) || [...w.ids].some((id) => nameOf(id) === n));
       if (name === undefined) continue;
       met.add(w);
-      first ??= { value: name, by: w.label };
+      first ??= meeting(name, w);
     }
     return first;
   };
