@@ -2257,55 +2257,8 @@ relation. A bound on an Integer is carried alike, and a pair
 on one meets where it leaves a single whole number (`load >= 4.5` with `L <= 5.5`); a conjunction of bounds is read as
 its conjuncts. A bound in a unit, or on an `UnlimitedNatural` that no integral literal pins, is not carried, and the row says so. An
 assert typed by a constraint definition (`assert constraint e : Eq { in a = L; }` over `constraint
-def Eq { in a; a == 50.0 }`) is read by the check and the numeric surface where every parameter of the usage
-redefines the definition's parameter at its position — by `:>>` or by carrying its name — and is given a value:
-the check judges the substituted equation (here `L == 50.0`) and reports it satisfied or violated (`e : Eq, with
-a = L`), and the numeric surface reads it alike. `verify` and `obligations` still carry no reading of it: its own
-obligation is `unread-definition` (*`e` is typed by the constraint definition `Eq`, whose body the check and the
-numeric surface read with the parameters' values; the proof lane files no relation of it*), and the literal and SMT engines judge no relation of it as an assertion, since
-it may contradict a value the model writes with `=`; reading it as an obligation is TY2's half. Where a parameter's
-name and its position disagree, no surface reads the usage, and the row says so.
-Where the definition's body holds an equation — alone, or in a conjunction (`a
-== 50.0 and a >= 0.0`) — a feature the substituted equation names but no reading carries stays unread: every feature a
-name in it reads — each value it gives a parameter, bare or dotted (`in a =
-p.load`), and each feature it binds one to (`bind a = L;`), resolved where the
-assert is written, in a definition, a usage or a package — or in a constraint
-usage the assert specialises (`assert constraint ea :> e0;` over `constraint e0 :
-Eq { in a = p.load; }`) — and each name the body, or a value the definition gives
-a parameter, reads: one that is no parameter, and one read through a parameter as
-what the parameter is given (`x.load` over `in x = p`, or `bind x = p`, is p's
-load; where the rest of the name is nothing of p's, every feature below p) — with
-what that feature redefines and what redefines it. This is a limit of the
-tool, not a rule — no assertion replaces a `default` — and it holds where a reading does not carry the
-substituted equation: a `default` named by an assert written in a usage is not read in the definition's own
-rows (an assert written in `part q : Q` leaves Q's own
-rows *could not be evaluated* too), a feature the definition inherits is not carried the equation its
-instances read (*L is not read: its
-`default = 1.0` is named by `assert constraint e : Eq` in Q, whose equation this
-tool reads in each instance of Q, and this reading does not carry it to `L`*), one with no value is no design freedom to
-the numeric surface, which solves no relation over it as a design equation, and
-a relation over either is *could not be evaluated*. A value written
-with `=` is read as written. Where it holds none (an inequality), the default stands, as
-beside an untyped inequality; and a feature with no value that such an assert
-constrains (`assert constraint ca : Cd { in x = L; }` over `x >= 0.0 and x <= 100.0`) is
-no design freedom, as one an untyped inequality constrains is not: a lone plain `p.L == 200.0` is
-not imposed over it, and is *unknown* on the numeric surface (*… an assert constrains it in a form
-the numeric solve does not read (ca, a typed assert) …*), where it was "satisfied by construction"
-past the definition's bound. So it is where the assert gives the parameter by `bind x = L`, through a constraint usage it
-specialises (`assert constraint ea :> e0`) or as a name the definition's body reads (`x <= limit`): the feature is held in
-the instance the assert's value is read in, and below it — the usage the assert is written in, the instance the value
-names where it is written (`in x = p.load` reads the value in p, and so does `in x = p.load + 1.0`; a value a usage the
-assert specialises writes is read where that usage writes it), or the usage a binding's end is read in (a dotted
-`bind x = p.L` places p's L, not the instance the assert sits in) — and not in a sibling instance that reads the same
-feature otherwise, where a plain relation over it is read as it is with no assert at all. Where the reading cannot be
-placed — a value whose path runs through a part a definition holds, which stands for every instance of the definition
-(`in x = p.q.L` over `part def W { part q : Q; }` with `part p : W` and `part p2 : W` reads W's `q`) — the sibling that
-reads it the same way is held too. An assert whose value no instance reading places is held in every instance (one
-written in a definition, whose value is read there for every instance of it); so is a name only the definition's body
-reads that no value gives it (`x <= other.cap`): the definition reads it for every instance of the assert. One written
-in a definition whose value names an instance (`assert constraint ca : Cd { in x = other.L; }` over P's `other`) is
-placed on that instance and below it, so the definition's own `L`, which no instance reads through that assert, is a
-design freedom again. An equation that
+def Eq { in a; a == 50.0 }`) is the relation it states with your values in it, here `L == 50.0`, and
+all that is said here of an assert holds of it (*A rule with a name: constraints with parameters*). An equation that
 names a feature by its path, `assert constraint { p.x == 3.0 }` over `part p :
 P` whose P declares `x` with no value, gives p's x that value, and P's `y = x *
 2.0` is 6 in p; not where a binding gives p's x a value (the assert is checked
@@ -2347,7 +2300,8 @@ read in q1: every reading of the pair — J, K, q1's p's x, the assert's own row
 assertion replaces: the assert holds in that instance too, and this tool does
 not read it there, so the model may contradict itself unreported …*), and
 `verify` exits 2.
-A plain `constraint nl : Eq { in a = L; }`, with no `assert`, is read as a check by the check and the numeric surface where every parameter redefines the definition's parameter at its position and is given a value: the check reports it satisfied or violated (`nl : Eq, with a = L`) and the numeric surface reads it alike. `verify` and `obligations` still file its own row `unread-definition` (*`nl` is typed by the constraint definition `Eq`, whose body the check and the numeric surface read with the parameters' values; the proof lane files no relation of it*, `verification/not-evaluable`, which `--allow-inconclusive` does not forgive), and it holds no other row back, since nothing is asserted. A requirement set that holds one reads *inconclusive* on `consistency` (exit 2), since the proof lane carries no relation it did not read.
+A plain `constraint nl : Eq { in a = L; }`, with no `assert`, is checked as `constraint nl { L == 50.0 }` is. It asserts
+nothing, so no other row rests on it.
 
 **Two asserted equations that disagree.** A feature declared without a value
 that two asserted equations define with two different values — `assert

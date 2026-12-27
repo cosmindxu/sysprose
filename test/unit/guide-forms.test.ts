@@ -5,6 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ModelApi } from '../../src/api/sdk';
+import { verifyModel } from '../../src/api/verification';
+import { checkConstraintsNumeric } from '../../src/semantics/solver';
 import { loadModelText } from '../../src/text/load';
 
 const GUIDE = readFileSync(resolve(process.cwd(), 'docs/USER-GUIDE.md'), 'utf8');
@@ -50,6 +53,47 @@ const DEFINITIONS = `private import ScalarValues::*; private import ISQ::*; priv
   part def Seat { attribute mass : MassValue; }
   part def Car { part disc : Disc; part wheel : Wheel; attribute mass : MassValue = 90 [kg]; }`;
 
+/** `@` is the constraint `e`: typed by a definition, or its relation written out. */
+interface Shape { of: string; model: string; typed: string; written: string }
+const EQ = { typed: ': Eq { in a = L; }', written: '{ L == 50.0 }' };
+const Q = (features: string, more = ''): string => `part def Q { ${features} } part q : Q;${more}`;
+/** The assert contradicts a value: that stands, and nothing is proved of what it touches. */
+const AGAINST_A_VALUE: readonly Shape[] = [
+  { of: 'a default', model: Q('attribute L : Real default = 1.0; assert constraint e @ constraint k { L <= 10.0 }'), ...EQ },
+  { of: 'a default, in a usage', model: 'part def Q { attribute L : Real default = 1.0; constraint k { L <= 10.0 } } part q : Q { assert constraint e @ }', ...EQ },
+  { of: 'a feature it inherits', model: `part def P { attribute L : Real default = 1.0; constraint k { L <= 10.0 } } part def Q :> P { assert constraint e @ } part q : Q; part p : P;`, ...EQ },
+  { of: 'a value', model: Q('attribute L : Real = 40.0; assert constraint e @ constraint k { L <= 45.0 }'), ...EQ },
+];
+const WITH_NO_OTHER_VALUE: readonly Shape[] = [
+  { of: 'a feature', model: Q('attribute L : Real; assert constraint e @ constraint k { L == 50.0 } constraint j { L <= 10.0 }'), ...EQ },
+  { of: 'an inequality', model: 'part def Q { attribute L : Real; assert constraint e @ } part p : Q; constraint k { p.L == 200.0 } constraint j { p.L <= 100.0 }', typed: ': Cd { in x = L; }', written: '{ L >= 0.0 and L <= 100.0 }' },
+  { of: 'one of two parts', model: 'part def Q { attribute L : Real; } part p : Q { assert constraint e @ } part r : Q; constraint k { p.L == 200.0 } constraint j { r.L == 200.0 }', typed: ': Cd { in x = L; }', written: '{ L >= 0.0 and L <= 100.0 }' },
+  { of: 'a dotted value', model: Q('part p : T; assert constraint e @ constraint k { p.load == 50.0 }', ' constraint j { q.p.load <= 10.0 }'), typed: ': Eq { in a = p.load; }', written: '{ p.load == 50.0 }' },
+  { of: 'a binding', model: Q('attribute L : Real; assert constraint e @ constraint k { L == 50.0 }'), typed: ': Eq { in a; bind a = L; }', written: '{ L == 50.0 }' },
+  { of: 'a part', model: Q('part p : T; assert constraint e @ constraint k { p.load == 5.0 }', ' constraint j { q.p.load <= 1.0 }'), typed: ': Lo { in x = p; }', written: '{ p.load == 5.0 }' },
+  { of: 'another part', model: 'part def Q { attribute L : Real; } part def P { part other : Q; attribute L : Real; assert constraint e @ constraint k { L == 50.0 } constraint j { other.L == 50.0 } } part p : P;', typed: ': Eq { in a = other.L; }', written: '{ other.L == 50.0 }' },
+  { of: 'a formula', model: Q('attribute L : Real; attribute M : Real = L * 2.0; assert constraint e @ constraint k { M == 90.0 }'), typed: ': Eq { in a = L + 5.0; }', written: '{ L + 5.0 == 50.0 }' },
+  { of: 'a package', model: Q('attribute L : Real; constraint k { L == 50.0 }', ' assert constraint e @ constraint j { q.L == 50.0 }'), typed: ': Eq { in a = q.L; }', written: '{ q.L == 50.0 }' },
+  { of: 'a part of a part', model: 'part def W { part q : T; } part p : W; part p2 : W; assert constraint e @ constraint k { p.q.load == 200.0 } constraint j { p2.q.load == 200.0 }', typed: ': Cd { in x = p.q.load; }', written: '{ p.q.load >= 0.0 and p.q.load <= 100.0 }' },
+  { of: 'a check alone', model: Q('attribute L : Real = 40.0; constraint e @ constraint k { L <= 45.0 }'), ...EQ },
+  { of: 'a check alone, of an open feature', model: 'part def Q { attribute L : Real; constraint e @ constraint k { L <= 45.0 } } part q : Q { attribute :>> L = 50.0; }', ...EQ },
+  { of: 'a requirement', model: 'part def Q { attribute L : Real = 40.0; } requirement r { subject s : Q; require constraint e @ } part q : Q; satisfy r by q;', typed: ': Eq { in a = s.L; }', written: '{ s.L == 50.0 }' },
+  { of: 'a constraint it specialises', model: Q('attribute L : Real; constraint e0 : Eq { in a = L; } assert constraint e @ constraint k { L == 50.0 }'), typed: ':> e0;', written: '{ L == 50.0 }' },
+];
+/** What the check, the numeric check and both proof engines say of each constraint, wherever they read it. */
+async function saidOf(shapes: readonly Shape[], how: 'typed' | 'written'): Promise<Record<string, string>> {
+  const { model } = await loadModelText(`package G { private import ScalarValues::*;
+    constraint def Eq { in a : Real; a == 50.0 } constraint def Cd { in x : Real; x >= 0.0 and x <= 100.0 } constraint def Lo { in x : T; x.load == 5.0 } part def T { attribute load : Real; }
+    ${shapes.map((s, i) => `package S${i} { ${s.model.replace('@', s[how])} }`).join('\n')} }`);
+  const out: Record<string, string> = {};
+  const nameOf = (id: string): string => id.split('@').map((x) => model!.qualifiedName(x)).join(' in ');
+  const say = (reader: string, name: string, answer: string): void => { if (!/::e0( in |$)/.test(name)) out[`${shapes[Number(/^G::S(\d+)/.exec(name)?.[1] ?? NaN)]?.of}, ${reader}: ${name}`] = answer; };
+  for (const c of new ModelApi(model!).checkConstraints()) { say('check', nameOf(c.id), c.result); for (const i of c.instances ?? []) say('check', `${nameOf(c.id)} in ${model!.qualifiedName(i.contextId)}`, i.result); }
+  for (const c of checkConstraintsNumeric(model!)) say('numeric', nameOf(c.id), c.result);
+  for (const engine of ['smt', 'literal'] as const) for (const r of (await verifyModel(model!, { engine })).results) say(engine, r.clause.qualifiedName, r.claim);
+  return out;
+}
+
 describe('the guide on the forms a relation can be written in', () => {
   it.each(TITLES)('%s: the example gives the lines quoted under it', async (title) => {
     const section = sectionOf(title);
@@ -71,4 +115,10 @@ describe('the guide on the forms a relation can be written in', () => {
     }
     expect(wrong).toEqual([]);
   });
+
+  it.each([['against a value', AGAINST_A_VALUE, 16], ['with no other value', WITH_NO_OTHER_VALUE, 60]] as const)('a constraint typed by a definition is the relation it states, on every surface: %s', async (_, shapes, definite) => {
+    const [typed, written] = [await saidOf(shapes, 'typed'), await saidOf(shapes, 'written')];
+    expect(typed).toEqual(written);
+    expect(Object.values(typed).filter((a) => /^(satisfied|violated|proved|refuted|holds|holds-at-values)$/.test(a)).length).toBeGreaterThanOrEqual(definite);
+  }, 60_000);
 });
