@@ -37,6 +37,7 @@ import {
   getRequirementAttrs,
   requirementShortId,
 } from '@semantics/requirements';
+import { goneFrom } from '@semantics/promises';
 import { evidenceHolders, evidenceStatus, type EvidenceStatusRow } from '@api/evidence';
 import type {
   RequirementsTableModel,
@@ -180,7 +181,8 @@ function referencesFor(model: Model, reqId: ElementId, kinds: string[]): ReqRefe
   const out: ReqReference[] = [];
   const seen = new Set<string>();
   for (const rel of model.edgesTo(reqId)) {
-    if (!kindSet.has(rel.eClass)) continue;
+    // `satisfy R by S::c` of an S that has redefined c away names no part.
+    if (!kindSet.has(rel.eClass) || goneFrom(model, rel) !== undefined) continue;
     for (const sid of rel.source ?? []) {
       const el = model.get(sid);
       if (!el) continue;

@@ -18,7 +18,24 @@ export interface KnownFault {
   todo: string;
 }
 
-export const KNOWN_FAULTS: readonly KnownFault[] = [];
+/** One fault of the tool, and every seed that meets it. */
+const rows = (area: Area, kind: string, seeds: readonly number[], reason: string): KnownFault[] =>
+  seeds.map((seed) => ({ area, seed, kind, reason, todo: 'Links and interfaces' }));
+
+const ITSELF = '`satisfy r;` with no `by`, in a part: the part is what satisfies r (SysML 7.21.4). `requirements` and `trace` say that nothing does.';
+const OBJECTIVE = '`verify r;` in the objective of a verification case, the form the standard gives (SysML 7.24.2): the case verifies r. `requirements --json` and `trace` say that nothing does.';
+const DERIVATION = '`#derivation connection` with `#original` and `#derive` ends (SysML 9.6) derives one requirement from the other. `requirements --json` and `trace` say that nothing does.';
+const OTHER_NAME = '`connectivity` calls a port of a part dangling where the connection names it by a redefinition or a subset of it, or by another name of the part. It is the same port (KerML 7.3.4.4, 7.3.4.5, SysML 7.13.3).';
+const INNER = '`icd`, and `exchange-allocation` in `check`, ask only the port itself for the item of an allocated flow. A port in a port is a feature of it too (SysML 7.12.1): a flow right by it is called UNCARRIED where the port has another item, and one that goes against it CONSISTENT where it has none.';
+
+export const KNOWN_FAULTS: readonly KnownFault[] = [
+  ...rows('coverage', 'SATISFIED, AND NOT SAID TO BE', [5, 6, 11, 14, 15, 33, 36, 42, 44], ITSELF),
+  ...rows('coverage', 'VERIFIED, AND NOT SAID TO BE', [7, 26, 30, 36, 46], OBJECTIVE),
+  ...rows('coverage', 'DERIVED, AND NOT SAID TO BE', [7, 36, 37, 41, 42, 43], DERIVATION),
+  ...rows('nested ports', 'JOINED, AND SAID NOT TO BE', [7, 9, 10, 31, 40, 47], OTHER_NAME),
+  ...rows('nested ports', 'CARRIED, AND SAID NOT TO BE', [17, 20, 23, 25, 31, 40], INNER),
+  ...rows('nested ports', 'NOT CARRIED, AND SAID TO BE', [38, 44, 46], INNER),
+];
 
 export const knownIn = (area: Area): readonly KnownFault[] => KNOWN_FAULTS.filter((k) => k.area === area);
 

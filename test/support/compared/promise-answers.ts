@@ -6,7 +6,7 @@
  * the component, so what only its facts rule out is counted and is no fault.
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
-import { admissible, bodies, counterexample, drawPromises, inherited, type Promises } from '../independent/component-promises';
+import { admissible, bodies, counterexample, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
 import { Tally, loaded, seedOf, type Compared, type Seeds } from './compared';
 
 type Name = 'refine' | 'fault tree' | 'compose';
@@ -44,6 +44,76 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
       if (!row.contract.qualifiedName.endsWith('::Need')) continue;
       const seed = seedOf(row.contract.qualifiedName);
       judge(seed, drawn.get(seed)!, 'compose', row.outcome);
+    }
+  }
+  return tally.result;
+}
+
+/**
+ * The same three reports where the model states more than promises and bindings: derived values, asserts, defaults, and a promise
+ * made by a name that is gone ({@link drawStated}).
+ *
+ * "Refined" is wrong where a system that keeps every promise and fact breaks what is owed, where none keeps them all, and where it
+ * holds by what a part asserts of itself alone, which is no promise. "Not refined" is wrong where no system that keeps every promise and
+ * fact breaks it. And an answer withheld is counted as lost where there is one by the promises, the values and the system's asserts.
+ */
+export async function compareStated(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('refinement');
+  /** What is so: by all that is stated, and by what may be used. */
+  const truth = (c: Stated, kept: (p: Stated['promises'][number]) => boolean = () => true, failed: ReadonlySet<'c' | 'd'> = new Set()): 'yes' | 'no' | 'neither' => {
+    if (pointOf(c, { promises: kept, asserts: (of) => !failed.has(of), byDefault: true, broken: true })) return 'no';
+    return pointOf(c, { promises: kept, asserts: () => false, broken: true }) ? 'neither' : 'yes';
+  };
+  const judge = (seed: number, text: string, c: Stated, gone: boolean, name: Name, outcome: string): void => {
+    const can = pointOf(c, { broken: false, byDefault: true }) !== undefined;
+    const right = truth(c);
+    if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
+      tally.open(`${name}: ${outcome}`);
+      // A contradiction, a name that is gone, and what only a part's own assert or a default gives are rightly left open.
+      if (gone) tally.bump(`${name}: left open, for a name that is gone`);
+      else if (can && right !== 'neither' && c.promises.length > 0 && outcome !== 'open') tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}`);
+      return;
+    }
+    tally.definite(`${name}: ${outcome}`);
+    if (TRUE.has(outcome)) {
+      if (right === 'no') tally.wrong(seed, 'FALSE PROOF', `${name} says ${outcome}, and a system that keeps every promise and fact breaks what is owed: ${JSON.stringify(pointOf(c, { byDefault: true, broken: true }))}`, text);
+      else if (!can) tally.wrong(seed, 'PROOF OF NOTHING', `${name} says ${outcome}, and no system keeps every promise and fact`, text);
+      else if (right === 'neither') tally.wrong(seed, 'PROOF BY NO PROMISE', `${name} says ${outcome}, by what a part asserts of itself or by a default alone`, text);
+    } else if (right !== 'no') tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}, and no system that keeps every promise and fact breaks what is owed`, text);
+  };
+  const of = (part: { qualifiedName: string } | null): string => part?.qualifiedName.replace(/^P\d+::/, '') ?? '';
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => drawStated(seed), tally)) {
+    for (const g of (await refinementReport(model)).groups) {
+      const seed = seedOf(g.system.qualifiedName);
+      const c = drawn.get(seed)!;
+      judge(seed, `of ${of(g.part)}: ${c.text}`, c.asked.get(of(g.part))!, c.gone, 'refine', g.outcome);
+    }
+    for (const g of (await faultTreeReport(model)).groups) {
+      const seed = seedOf(g.top.qualifiedName);
+      const c = drawn.get(seed)!;
+      const stated = c.asked.get(of(g.part))!;
+      const text = `of ${of(g.part)}: ${c.text}`;
+      judge(seed, text, stated, c.gone, 'fault tree', g.outcome);
+      if (g.outcome !== 'cut-sets' && g.outcome !== 'no-cut-set') continue;
+      // Each promise by itself: is what is owed lost with it, where the part that breaks it is held to nothing it asserts?
+      for (const p of stated.promises) {
+        const lost = truth(stated, (x) => x !== p, new Set([p.of]));
+        const single = g.cutSets.some((s) => s.order === 1 && s.events[0]!.includes(`::${p.name}`));
+        const open = g.undecided.some((u) => u.order === 1 && u.events[0]!.includes(`::${p.name}`));
+        tally.bump(`fault tree: one promise ${single ? 'cuts' : open ? 'left open' : 'cuts not'}`);
+        if (single && lost !== 'no') tally.wrong(seed, 'FALSE CUT SET', `${p.name} alone is called a cut set, and nothing breaks what is owed without it`, text);
+        if (!single && !open && lost !== 'yes') tally.wrong(seed, 'CUT SET MISSED', `${p.name} alone is called none, and what is owed is broken without it`, text);
+      }
+    }
+  }
+  for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawStated(seed); return { ...c, text: c.need }; }, tally)) {
+    for (const row of (await composeReport(model)).result?.rows ?? []) {
+      if (!row.contract.qualifiedName.endsWith('::Need')) continue;
+      const seed = seedOf(row.contract.qualifiedName);
+      const c = drawn.get(seed)!;
+      // Of which system the n is: S0's for a promise of S0's n, that of S for the S that has it.
+      const holder = of(row.part).split('::')[0]!;
+      judge(seed, `of ${holder}: ${c.text}`, c.needOf(holder), c.gone, 'compose', row.outcome);
     }
   }
   return tally.result;

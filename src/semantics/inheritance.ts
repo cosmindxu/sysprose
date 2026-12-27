@@ -18,7 +18,7 @@
  * order) and never mutate the model.
  */
 
-import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 
 /**
  * All direct and transitive general types of `typeId`, via the specialization
@@ -395,6 +395,23 @@ export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecor
     result.push(feat);
   }
   return result;
+}
+
+/**
+ * Is `f` a feature of a general of the type `t` that `t` does not have, having redefined it away: the c of S0 for an S with `part c2
+ * :>> c;`, or with a private one of its own? A redefined feature is not inherited (KerML 7.3.4.5), so `S::c` names nothing, though
+ * the name search finds S0's.
+ */
+export function isRedefinedAway(model: Model, t: ElementRecord, f: ElementRecord): boolean {
+  if (!isDefinition(t.eClass) || f.ownerId === null || f.ownerId === t.id || !isUsage(f.eClass)) return false;
+  const generals = generalizationsOf(model, t.id);
+  return generals.some((g) => g.id === f.ownerId) && [t, ...generals].some((g) => model.children(g.id).some((c) => c.id !== f.id && redefinedClosure(model, c).some((x) => x.id === f.id)));
+}
+
+/** The type around `ownerId` that has redefined `f` away ({@link isRedefinedAway}), so that `f` is not found by its bare name there. */
+export function goneAround(model: Model, ownerId: ElementId | null, f: ElementRecord): ElementRecord | undefined {
+  for (let at = ownerId === null ? undefined : model.get(ownerId); at !== undefined; at = at.ownerId === null ? undefined : model.get(at.ownerId)) if (isRedefinedAway(model, at, f)) return at;
+  return undefined;
 }
 
 /**

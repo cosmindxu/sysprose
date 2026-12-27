@@ -1623,6 +1623,9 @@ function clauseRole(el: ElementRecord): 'assume' | 'require' | undefined {
   return undefined;
 }
 
+/** {@link clauseRole}, for a reader of what a requirement inherits. */
+export const clauseRoleOf = clauseRole;
+
 /** The `objective` clause of a case, if it has one of its own. */
 function objectiveOf(model: Model, el: ElementRecord): ElementRecord | undefined {
   return model
