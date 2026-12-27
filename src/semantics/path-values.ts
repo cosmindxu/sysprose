@@ -29,10 +29,12 @@
 import type { AttrValue, ElementId, ElementRecord } from '@core/index';
 import { isDefinition, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn } from './calculation-calls';
+import { bodiesPutIn } from './constraint-bodies';
 import { conforms } from './conformance';
 import { connectedEndsPutIn, relationsPutBack, stoodInFor } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure } from './inheritance';
+import { listsPutIn } from './written-lists';
 
 export const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
 /** What a step may say of itself without the two forms differing. */
@@ -82,7 +84,8 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  const reading = callsPutIn(connectedEndsPutIn(read(model)));
+  // The ends first: a list, a call or a body may read through one.
+  const reading = bodiesPutIn(callsPutIn(listsPutIn(connectedEndsPutIn(read(model)))));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
@@ -373,7 +376,10 @@ const setNoOne = (m: Model, id: ElementId, value: string): ElementRecord => m.se
 
 /** The feature `scope` has under `name`, its own or inherited, the most specific; `undefined` where two answer. */
 export function featureNamed(m: Model, scope: ElementId, name: string): ElementRecord | undefined {
-  if (inheritedNameClashes(m, scope).has(name)) return undefined;
+  // `in most default = 5.0;` of a usage is the parameter its definition declares: the two are one feature.
+  const [first, ...others] = inheritedNameClashes(m, scope).get(name) ?? [];
+  const above = first === undefined || first.attrs.direction === undefined ? [] : generalizationsOf(m, first.ownerId!).map((g) => g.id);
+  if (first !== undefined && !others.every((f) => f.attrs.direction !== undefined && above.includes(f.ownerId!))) return undefined;
   const hits = effectiveFeatures(m, scope).filter((f) => effectiveNameOf(m, f) === name && f.attrs.isLibrary !== true);
   const own = hits.filter((f) => f.ownerId === scope);
   return own.length === 1 ? own[0] : hits.length === 1 ? hits[0] : undefined;
@@ -407,7 +413,7 @@ function nest(m: Model, p: PathValue): ElementId | null | undefined {
     scope = id;
   }
   let target = featureNamed(m, scope, p.steps[p.steps.length - 1]!);
-  if (target === undefined || target.eClass !== 'AttributeUsage' || target.id === p.leaf) return giveUp();
+  if (target === undefined || !(target.eClass === 'AttributeUsage' || isValueParameter(target)) || target.id === p.leaf) return giveUp();
   if (p.plain && one && target.ownerId === scope) target = pastEndCopy(m, target, p.leaf) ?? target;
   if (target.ownerId === scope && p.plain && one && ![target, ...redefinedClosure(m, target)].some((g) => g.attrs.value !== undefined)) {
     // The part has a feature of that name and says nothing of its value (`part e { attribute z; }`): this is it.
@@ -482,6 +488,9 @@ function settle(m: Model, p: PathValue, owner: ElementId, at: ElementId): void {
     else if (homes.some((h) => h !== owner && generalizationsOf(m, h).some((g) => g.id === owner))) setUnread(m, f.id, p.chain);
   }
 }
+
+/** `in most : Real;` of a constraint or an action: a value like an attribute's, that a path may give. */
+const isValueParameter = (f: ElementRecord): boolean => f.eClass === 'ReferenceUsage' && f.attrs.direction !== undefined;
 
 /** Is `step` a part, item or port the model has exactly one of, and says no value for? */
 export function isOne(m: Model, step: ElementRecord): boolean {

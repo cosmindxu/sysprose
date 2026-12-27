@@ -16,6 +16,7 @@
 import { propagatedValue } from './connectors';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
 import { unreadCall } from './calculation-calls';
+import { scopesOf } from './constraint-generals';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
 import {
   DefiningEquations,
@@ -45,7 +46,6 @@ import {
   defaultGivesWayTo,
   typedAssertHolding,
   typedAssertNames,
-  typedConstraintRelation,
   bindsDifferingWrittenValues,
   bindsUndecidedWrittenValues,
   defaultStandsIn,
@@ -745,7 +745,7 @@ function valueDefinedByEquation(
 ): ScalarAnswer | undefined {
   if (name.includes('.')) return undefined;
   let feature = pass.definitions.feature(contextId, name);
-  // TY1: a `default` an asserted TYPED constraint usage names gives way to the substituted equation, and a value
+  // A `default` an asserted constraint typed by a definition names gives way to the substituted equation, and a value
   // derived over the feature reads it from the enclosing scope that writes the equation (`m2` over `10.0 - load`,
   // whose `load` reads Q's `L`). The name is lexical there, so the equation is looked up on the owner chain.
   let written = contextId;
@@ -1736,37 +1736,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     yield;
     const expr = el.attrs.expression;
     if (typeof expr !== 'string' || expr.trim() === '') {
-      // An assert or a plain constraint typed by a constraint definition and no body of its own states the
-      // definition's body with the values its parameters are given, by position (TY1): judge that relation here.
-      const typed = typedConstraintRelation(model, el);
-      if (typed !== undefined) {
-        if ('refused' in typed) {
-          out.push({ id: el.id, ownerId: el.ownerId, expression: '', result: 'unknown', message: `Could not evaluate: ${typed.refused}` });
-          continue;
-        }
-        // The substituted text is the relation, so the unit-aware reader must see it as the element's body too: it
-        // reads `attrs.expression`, and with the usage's own empty one every `[unit]` value's reading was `empty`.
-        const judged = judgeConstraint(model, { ...el, attrs: { ...el.attrs, expression: typed.text } }, typed.text, pass);
-        const message = judged.result === 'unknown' ? judged.message : `${judged.message} (${typed.clause})`;
-        const check: ConstraintCheck = {
-          id: el.id,
-          ownerId: el.ownerId,
-          expression: typed.text,
-          result: judged.result,
-          message,
-          ...(judged.tie ? { tie: true as const } : {}),
-          ...(judged.reads ? { reads: judged.reads } : {}),
-          ...(judged.sides ? { sides: judged.sides } : {}),
-        };
-        const groups = groupsByRelation.get(el.id) ?? [];
-        yield;
-        if (judged.gap) readThroughSpecialisers(model, el, typed.text, check, pass, groups);
-        yield;
-        readInContexts(model, el, typed.text, check, pass, groups);
-        out.push(check);
-        continue;
-      }
-      // An assert typed by a constraint definition and no body of its own: its own row abstains (A4).
+      // Its body is written elsewhere, and this model is no reading that has it put in.
       const unread = typedAssertRefusal(model, el);
       if (unread !== undefined) out.push({ id: el.id, ownerId: el.ownerId, expression: '', result: 'unknown', message: `Could not evaluate: ${unread}` });
       continue;
@@ -4468,7 +4438,7 @@ function equationBindings(
   }
   // A chain to a feature its asserted definition fixes, where the chain reads
   // it ({@link valueThroughChain}): bound the same way, from where it is defined.
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   // The instance the relation is read in, as {@link judgeBound} reads it.
   const at = inst ?? (readsPerInstance(model) && el.ownerId != null ? pass.definitions.instanceNameOf(el.ownerId) : undefined);
   for (const name of namesIn(expr)) {
@@ -4572,7 +4542,7 @@ function boundSiteOf(
   name: string,
   pass: ScalarPass,
 ): { feature: ElementRecord; derivation: FeatureDerivation } | undefined {
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   for (let i = 0; i < contexts.length; i++) {
     const held = boundOf(model, contexts[i]!, name, pass);
     if (!held) continue;
@@ -4591,7 +4561,7 @@ function boundSiteOf(
  * when it does ({@link DefiningEquations.definitionReadIn}).
  */
 function equationSiteOf(model: Model, el: ElementRecord, name: string, pass: ScalarPass): EquationSite | undefined {
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   for (let i = 0; i < contexts.length; i++) {
     const contextId = contexts[i]!;
     const feature = pass.definitions.feature(contextId, name);
@@ -4714,7 +4684,7 @@ function renamedCause(model: Model, el: ElementRecord, chain: string, pass: Scal
   if (el.ownerId == null || model.get(el.id)?.ownerId !== el.ownerId) return undefined;
   const { definitions } = pass;
   const [head, ...rest] = chain.split('.');
-  let feature = definitions.chain([el.ownerId, el.id], head!)?.feature;
+  let feature = definitions.chain(scopesOf(el), head!)?.feature;
   let path = head!;
   for (const segment of rest) {
     if (!feature) return undefined;
@@ -4817,7 +4787,7 @@ export function unreadValuesOf(
 export function undecidedPartnersRead(model: Model, el: ElementRecord, names: readonly string[], memo?: DerivationMemo): string[] {
   if (el.ownerId == null || !hasUndecidedPartners(model)) return [];
   const pass = passFor(model, memo);
-  const contexts = [el.ownerId, el.id];
+  const contexts = scopesOf(el);
   const out: string[] = [];
   for (const name of new Set(names)) {
     const feature = name.includes('.')
@@ -4852,7 +4822,7 @@ export function unreadDependenciesOf(
   memo?: DerivationMemo,
 ): ElementId[] {
   const pass = passFor(model, memo);
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   const out = new Set<ElementId>();
   for (const name of new Set(names)) {
     let feature: ElementRecord | undefined;
@@ -4886,7 +4856,7 @@ export function unreadDependenciesOf(
  * never a value read off the parameter's default.
  */
 function callOnChain(model: Model, el: ElementRecord, name: string, pass: ScalarPass): ElementRecord | undefined {
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   const segments = name.split('.');
   for (let i = 1; i < segments.length; i++) {
     const link = pass.definitions.chain(contexts, segments.slice(0, i).join('.'))?.feature;
@@ -4923,7 +4893,7 @@ function derivedElsewhere(
   const key = `${el.id} ${el.ownerId ?? ''} ${name}`;
   const hit = pass.elsewhere.get(key);
   if (hit !== undefined) return hit ?? undefined;
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   // The value first — a walk of the context's own features — and the scope's
   // names only for a name that is one: most names are not.
   let derived: ElementRecord | undefined;
@@ -5017,7 +4987,7 @@ function clashOf(
   name: string,
   pass: ScalarPass,
 ): { contextId: ElementId; clash: NameClash } | undefined {
-  for (const c of [el.ownerId, el.id]) {
+  for (const c of scopesOf(el)) {
     if (c == null) continue;
     const d = pass.definitions.denote(c).get(name);
     if (!d) continue;
@@ -5038,7 +5008,7 @@ function partedCause(el: ElementRecord, name: string, pass: ScalarPass): string 
   if (said === undefined) return undefined;
   // A feature's own value that a binding joins to such a scope: the end it meets is not read, so neither is it.
   const prefix = `${name} is not read: `;
-  for (const c of [el.ownerId, el.id]) {
+  for (const c of scopesOf(el)) {
     if (c == null || pass.definitions.withheldOwner(c, name) === undefined) continue;
     if (pass.definitions.withheldJoined(c, name)) {
       return `${prefix}it states a value, and a binding joins it to a feature of a scope the saved file may read otherwise, whose end this tool cannot follow; ${said.slice(prefix.length)}`;
@@ -5049,7 +5019,7 @@ function partedCause(el: ElementRecord, name: string, pass: ScalarPass): string 
 }
 
 function partedSentence(el: ElementRecord, name: string, pass: ScalarPass): string | undefined {
-  for (const c of [el.ownerId, el.id]) {
+  for (const c of scopesOf(el)) {
     const owner = c == null ? undefined : pass.definitions.withheldOwner(c, name);
     if (owner) {
       const of = pass.definitions.qualifiedNameOf(owner.id);
@@ -5096,7 +5066,7 @@ function partedSentence(el: ElementRecord, name: string, pass: ScalarPass): stri
 function referenceSubsettingCause(model: Model, el: ElementRecord, name: string, pass: ScalarPass): string | undefined {
   const parts = name.split('.');
   if (parts.length < 2) return undefined;
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   if (pass.definitions.chain(contexts, name) !== undefined) return undefined;
   for (let k = parts.length - 1; k >= 1; k--) {
     const hit = pass.definitions.chain(contexts, parts.slice(0, k).join('.'));
@@ -5145,7 +5115,7 @@ function clashCause(model: Model, el: ElementRecord, name: string, pass: ScalarP
  * contradicts P::load = 1.0, …` — or `undefined`.
  */
 function contradictionCause(model: Model, el: ElementRecord, name: string, pass: ScalarPass): string | undefined {
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   for (const c of contexts) {
     const id = idsIn(pass, c).get(name);
     if (id === undefined) continue;
@@ -5210,7 +5180,7 @@ function inheritedDefinition(
   name: string,
   pass: ScalarPass,
 ): ElementRecord | undefined {
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   // A stated value of that name, or an equation this surface reads, answers it.
   if (contexts.some((c) => idsIn(pass, c).has(name))) return undefined;
   if (equationSiteOf(model, el, name, pass)) return undefined;
@@ -5251,9 +5221,8 @@ function inheritedCause(model: Model, el: ElementRecord, name: string, pass: Sca
  * default gives way to (`defaultGivesWayTo`): `T::L states \`default =
  * 2.0\`, which gives way to an asserted equation` (decision 14, before it was
  * amended), `T::L states \`default = 2.0\` and is not read: it is named by
- * \`assert constraint e : Eq\` in T, whose equation this tool reads in the
- * instance its parameters are valued in, and this reading is not that instance`
- * (an assert typed by an equation's definition, read where the assert states it), `p::load
+ * \`assert constraint e : Eq\` in T, whose equation this tool does not read`
+ * (an assert typed by an equation's definition), `p::load
  * states \`default = 2.0\`, which gives way to BW4::Q's \`bind p.load = L\``
  * (BW4, a model with no assert, had been told of one), or `… which is not
  * read here`. It was said to be declared without one.
@@ -5264,7 +5233,7 @@ function declaredWithout(model: Model, feature: ElementRecord): string {
   const shown = typeof written.attrs.valueText === 'string' ? written.attrs.valueText : String(written.attrs.value);
   const states = `${shortName(model, feature)} states \`default = ${shown}\``;
   const to = defaultGivesWayTo(model, feature);
-  if (to?.to === 'typed') return `${states} and is not read: it is named by ${typedAssertText(model, to.assert, feature)}`;
+  if (to?.to === 'typed') return `${states} and is not read: it is named by ${typedAssertText(model, to.assert)}`;
   if (to?.to === 'assert') return `${states}, which gives way to an asserted equation`;
   if (to?.to === 'binding') return `${states}, which gives way to ${to.bindingId !== undefined ? bindingText(model, to.bindingId) : 'a `bind`'}`;
   return `${states}, which is not read here`;
@@ -5340,7 +5309,7 @@ export function readRefusalOf(
   const skip = new Set(opts.unread ?? unreadValuesOf(model, el, names, memo));
   // A chain this surface reads the definition of where it ends is judged as
   // that feature's own name is ({@link valueThroughChain}).
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   const { definitions } = passFor(model, memo);
   const chains = new Set(names.filter((n) => n.includes('.') && definitions.chainDefinition(contexts, n) !== undefined));
   const amounts = foreignNames(model, nameToId, markers, memo);
@@ -5472,7 +5441,7 @@ function chainEnd(
   pass: ScalarPass,
 ): { feature: ElementRecord; name: string; sites: ElementId[]; asserted: boolean; read: boolean } | undefined {
   if (!chain.includes('.')) return undefined;
-  const contexts = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+  const contexts = scopesOf(el);
   const end = pass.definitions.chain(contexts, chain);
   const feature = end?.feature;
   const name = feature ? pass.definitions.nameOf(feature) : undefined;
@@ -5617,9 +5586,6 @@ function readThroughSpecialisers(
   }
   if (missing.length === 0) return;
 
-  const walks = new Map<string, Specialisers>();
-  for (const m of [...missing, ...valued]) walks.set(m.name, specialisersOf(model, m.feature));
-
   // Contexts in the order the walk met them, from the measures with no value
   // only: a context that merely overrides a valued name has nothing to answer.
   // A context that SPECIALISES the constraint's owner (`part light : D`)
@@ -5629,6 +5595,20 @@ function readThroughSpecialisers(
   const specialising = new Set(
     pass.definitions.specialisersOf(el.ownerId).map((x) => x.id),
   );
+  // A measure the owner has from its general is one of its siblings' as well: what they say of it is of them, not of the owner.
+  const walks = new Map<string, Specialisers>();
+  const besides = new Set<string>();
+  for (const m of [...missing, ...valued]) {
+    const walk = specialisersOf(model, m.feature);
+    if (m.feature.ownerId !== el.ownerId) {
+      for (const ctx of [...walk.byContext.keys()]) {
+        if (ctx !== null && specialising.has(ctx)) continue;
+        besides.add(m.name);
+        walk.byContext.delete(ctx);
+      }
+    }
+    walks.set(m.name, walk);
+  }
   // Nor one an expanded group reads as its own instance (RB5's q1 `bind p.x = K` makes q1's p, the
   // instance Q's p group files a row for): a second row of that name, on the same element.
   const standing = new Set(groups.filter((g) => g.expanded).flatMap((g) => [...(g.standsFor?.values() ?? [])]));
@@ -5677,7 +5657,8 @@ function readThroughSpecialisers(
       // one, an agent would set the wrong thing.
       const capped = pastCapCause(model, m.feature, pass);
       if (capped) return capped;
-      if (reader) return `${m.name} has no value anywhere: ${assertedReaderSentence(model, reader, m.name)}`;
+      if (reader) return `${m.name} has no value ${besides.has(m.name) ? 'here' : 'anywhere'}: ${assertedReaderSentence(model, reader, m.name)}`;
+      if (besides.has(m.name)) return `${m.name} has no value here${checked ? ' and no asserted equation' : ''}`;
       return checked
         ? `${m.name} has no value anywhere, no asserted equation, and nothing specialises it`
         : `${m.name} has no value anywhere and nothing specialises it`;
@@ -6063,7 +6044,7 @@ function givenWayCause(model: Model, ownerId: ElementId, feature: ElementRecord,
   const written = chain.find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
   if (written === undefined) {
     const typed = typedAssertHolding(model, feature);
-    return typed ? `${name} has no value this tool reads: it is named by ${typedAssertText(model, typed, feature)}` : undefined;
+    return typed ? `${name} has no value this tool reads: it is named by ${typedAssertText(model, typed)}` : undefined;
   }
   if (written.attrs.defaultValue !== true) return undefined;
   // Only a default an assertion may replace gives way to one (`replaceableDefaults`: none since decision 14 was
@@ -6082,46 +6063,16 @@ function givenWayCause(model: Model, ownerId: ElementId, feature: ElementRecord,
   const typed = typedAssertHolding(model, feature);
   if (typed) {
     const shown = typeof written.attrs.valueText === 'string' ? written.attrs.valueText : String(written.attrs.value);
-    return `${name} is not read: its \`default = ${shown}\` is named by ${typedAssertText(model, typed, feature)}`;
+    return `${name} is not read: its \`default = ${shown}\` is named by ${typedAssertText(model, typed)}`;
   }
   return undefined;
 }
 
-/**
- * An assert typed by a constraint definition whose body holds an equation, and
- * why the feature it names is not read where it is read ({@link
- * typedAssertHolding}): ``
- * `assert constraint e : Eq` in CD6::Q, whose equation this tool reads in the
- * instance its parameters are valued in, and this reading is not that instance
- * `` for an assert written in a usage, and `` `assert constraint e : Eq` in
- * CD8::Q, whose equation this tool reads in each instance of CD8::Q, and this
- * reading does not carry it to `L` `` for one written in a definition whose
- * named feature it inherits (the equation is read in every instance there, so
- * `not that instance` would be false; the substitute is not carried to the
- * inherited feature). No assertion replaces a `default` (decision 14 amended
- * 2026-10-22), but a body this tool reads (TY1) gives the feature its value
- * where the assert's parameters are valued. A body this tool REFUSES (a
- * parameter and its position naming different parameters) is still not read
- * anywhere.
- */
-function typedAssertText(model: Model, a: ElementRecord, feature: ElementRecord): string {
+/** An assert whose body is written elsewhere, holds an equation and is not read, as the reason the feature it names has no value. */
+function typedAssertText(model: Model, a: ElementRecord): string {
   const type = generalizationsOf(model, a.id).find((t) => t.attrs.isLibrary !== true && typeof t.attrs.expression === 'string');
   const spelled = `assert constraint ${effectiveNameOf(model, a) ?? ''}${type ? ` : ${effectiveNameOf(model, type) ?? ''}` : ''}`.replace('  ', ' ');
   const where = a.ownerId != null ? ` in ${effectiveQualifiedName(model, a.ownerId)}` : '';
-  const relation = typedConstraintRelation(model, a);
-  const body = relation !== undefined && !('refused' in relation) ? parseRelationBody(relation.text)?.node : undefined;
-  if (body?.kind === 'binary' && (body.op === '==' || body.op === '=')) {
-    // An assert written in a definition is read in every instance of it, so `not that instance` would be false: the
-    // substituted equation is read there, and this surface does not carry it to a feature the definition inherits.
-    const owner = a.ownerId != null ? model.get(a.ownerId) : undefined;
-    if (owner !== undefined && isDefinition(owner.eClass)) {
-      const inherited = feature.ownerId != null && feature.ownerId !== owner.id;
-      if (inherited) {
-        return `\`${spelled}\` in ${effectiveQualifiedName(model, owner.id)}, whose equation this tool reads in each instance of ${effectiveQualifiedName(model, owner.id)}, and this reading does not carry it to \`${effectiveNameOf(model, feature) ?? '?'}\``;
-      }
-    }
-    return `\`${spelled}\`${where}, whose equation this tool reads in the instance its parameters are valued in, and this reading is not that instance`;
-  }
   return `\`${spelled}\`${where}, whose equation this tool does not read`;
 }
 
@@ -6216,12 +6167,12 @@ function derivedBareLiteralRefusal(
   markers: MarkerDimensions = NO_MARKERS,
 ): string | undefined {
   const ownerIds = el.ownerId != null ? idsIn(pass, el.ownerId) : undefined;
-  const selfIds = idsIn(pass, el.id);
+  const selfIds = el.attrs.bodyPutIn === true ? undefined : idsIn(pass, el.id);
   // A name read through a specialiser is that feature here: its derivation
   // is the one a bare literal would be compared against.
   const readOf = (name: string): { id: ElementId; q?: Quantity; derivation: FeatureDerivation } | undefined => {
     const bound = bindings?.get(name);
-    const id = bound?.featureId ?? ownerIds?.get(name) ?? selfIds.get(name);
+    const id = bound?.featureId ?? ownerIds?.get(name) ?? selfIds?.get(name);
     if (id === undefined) return undefined;
     const derivation = bound?.derivation ?? dimensionClaimDetail(model, id, pass.memo);
     return { id, q: bound ? bound.quantity : derivation.q, derivation };
@@ -6286,7 +6237,7 @@ function unreadRefusal(
 ): string | undefined {
   const names = [...new Set(referencedNames(node))].filter((n) => !markers.has(n));
   const idOf = (name: string): ElementId | undefined =>
-    (el.ownerId != null ? idsIn(pass, el.ownerId).get(name) : undefined) ?? idsIn(pass, el.id).get(name);
+    scopesOf(el).map((scope) => idsIn(pass, scope).get(name)).find((id) => id !== undefined);
   for (const name of names) {
     if (bindings?.has(name)) continue;
     const id = idOf(name);
@@ -6393,7 +6344,7 @@ function combinedAnswer(
   const at = inst ?? (readsPerInstance(model) && el.ownerId != null ? pass.definitions.instanceNameOf(el.ownerId) : undefined);
   return (name: string) => {
     const fromOwner = el.ownerId != null ? answerFor(model, el.ownerId, name, pass, at) : undefined;
-    if (fromOwner?.value !== undefined) return fromOwner;
+    if (fromOwner?.value !== undefined || !scopesOf(el).includes(el.id)) return fromOwner;
     const fromSelf = answerFor(model, el.id, name, pass, at);
     return fromSelf?.value !== undefined ? fromSelf : (fromOwner ?? fromSelf);
   };

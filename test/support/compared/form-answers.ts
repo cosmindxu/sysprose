@@ -55,7 +55,14 @@ function judge(seed: number, drawn: DrawnForms, said: readonly Said[], tally: Ta
   }
   for (const w of drawn.wants) {
     if (w.truth === 'open' || w.same) continue;
-    for (const r of READERS) tally.bump(`${w.form}, ${w.at.length === 0 ? 'declared' : 'in a part'}, ${r}: ${answered.has(key(w, r)) ? 'answered' : 'lost'}`);
+    // One answer given under two names is one answer, and what the text leaves open needs none.
+    if (w.truth === 'none' || (w.mayBeOpen === 'all' && w.constraint.includes('«'))) continue;
+    for (const r of READERS) {
+      const declared = drawn.wants.find((o) => o.constraint === w.constraint && o.at.length === 0);
+      const has = answered.has(key(w, r)) || (w.asDeclared === true && declared !== undefined && answered.has(key(declared, r)));
+      const word = has ? 'answered' : w.mayBeOpen === 'all' || w.mayBeOpen === r || (w.mayBeOpen === 'proofs' && (r === 'smt' || r === 'literal')) ? 'open by a rule' : 'lost';
+      tally.bump(`${w.form}, ${w.at.length === 0 ? 'declared' : 'in a part'}, ${r}: ${word}`);
+    }
   }
 }
 
