@@ -2588,6 +2588,8 @@ function variabilityRead(model: Model): VariabilityReport {
     const cfgReports = configurations(model, e, f, diagnostics, breaksOf, completeCfgs, cfgs, withheld);
     const own: OwnReadings = new Map();
     const evaluations = evaluateFamily(model, e, f, rows, settled, f.valid === null ? new Map() : completeCfgs, diagnostics, name, own);
+    // One that is already reported as not read is not reported again under another name.
+    const reported = new Set(displaced.map((d) => d.id));
     for (const a of asserts && f.valid !== null ? assertedInConfigurations(model, f, completeCfgs) : []) {
       const { id, name: cfgName } = a.configuration;
       const inFamily = settled.rows.find((x) => x.row.id === a.row.id && x.row.name === a.row.name);
@@ -2597,7 +2599,7 @@ function variabilityRead(model: Model): VariabilityReport {
         diagnostics.push({ code: VARIABILITY_CODES.configurationViolates, severity: qualified ? 'warning' : 'error', message: `${cfgName}: the constraint ${a.row.name} is VIOLATED (${a.r.values.join(', ')})`, elementId: id });
       }
       // Undecided in the family too, it is listed there, and the configuration holds over the constraints read.
-      if (a.r.word !== 'UNDECIDED' || rows.some((r) => r.id === a.row.id && r.name === a.row.name)) continue;
+      if (a.r.word !== 'UNDECIDED' || reported.has(a.row.id) || rows.some((r) => r.id === a.row.id && r.name === a.row.name)) continue;
       const reason = `a definition that the configuration ${cfgName} uses asserts it, and it is not evaluated here: ${a.r.reason ?? 'it is undecided'}`;
       displaced.push({ id: a.row.id, name: a.row.name, text: a.row.text, placement: 'configuration-body', scope: 'configuration', configurationId: id, holder: cfgName, reason });
       diagnostics.push({ code: VARIABILITY_CODES.constraintNotRead, severity: 'info', message: `${name}: the constraint ${a.row.name} is not read — ${reason}`, elementId: a.row.id });
