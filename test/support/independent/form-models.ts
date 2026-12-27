@@ -280,7 +280,7 @@ class Forms {
       const port = `port p${i} : ${P}${value};`.replace('};', '}');
       const inPart = d.chance(0.35);
       lines.push(inPart ? `part u${i} { ${port} }` : port);
-      return { path: inPart ? `u${i}.p${i}` : `p${i}`, v, plain: how <= 1 };
+      return { path: inPart ? `u${i}.p${i}` : `p${i}`, v, plain: how <= 1, fixed: how > 2 };
     });
 
     const given = new Map<string, Wanted>();
@@ -358,7 +358,8 @@ class Forms {
       const p = d.of(ports);
       const other = d.chance(0.5);
       this.out.push(`part def D${n} { ${all.replace(/ {2,}/g, ' ')} }`, `part ${S} : D${n};`);
-      if (other && !p.path.includes('.')) {
+      // (a value written with `=` is the only one there is)
+      if (other && !p.fixed && !p.path.includes('.')) {
         this.out.push(`part t${n} : D${n} { port :>> ${p.path} { attribute :>> m = ${this.written(this.amount(), mass)}; } }`);
       }
       for (const w of this.wants) if (w.at.some((a) => a.startsWith(`${S}::`))) {
