@@ -47,9 +47,13 @@ export interface RunScope extends Scope {
   joined(f: ElementRecord): ReadonlySet<ElementId>;
   /** The expression the value of `f` is written as, with the feature each name of it means where it is written. */
   written(f: ElementRecord): Written | undefined;
+  /** The same for the one its start value (`:=`) is written as. */
+  starting(f: ElementRecord): Written | undefined;
   nameOf(id: ElementId): string | undefined;
   /** Is `f` the feature `id`, or a redefinition of it? */
   isA(f: ElementRecord, id: ElementId): boolean;
+  /** Is the feature `id`, or one it redefines, among `on`? */
+  among(id: ElementId, on: ReadonlySet<ElementId>): boolean;
   /** Is `f` in no definition, so that every name that means it means one feature of one thing? */
   single(f: ElementRecord): boolean;
   facetsOf(f: ElementRecord): Facets;
@@ -199,8 +203,10 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     rests: (f: ElementRecord) => restsOn(model, f.id),
     joined: (f: ElementRecord) => joinedTo(model, f),
     written: (f: ElementRecord) => writtenOf(model, f),
+    starting: (f: ElementRecord) => writtenOf(model, f, true),
     nameOf: (id: ElementId) => effectiveNameOf(model, model.require(id)),
     isA: (f: ElementRecord, id: ElementId) => f.id === id || redefinedClosure(model, f).some((x) => x.id === id),
+    among: (id: ElementId, on: ReadonlySet<ElementId>) => on.has(id) || redefinedClosure(model, model.require(id)).some((x) => on.has(x.id)),
     single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
     facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
   });
@@ -358,9 +364,9 @@ function statedBy(model: Model, f: ElementRecord): ElementRecord | undefined {
   return [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
 }
 
-function writtenOf(model: Model, f: ElementRecord): Written | undefined {
+function writtenOf(model: Model, f: ElementRecord, start = false): Written | undefined {
   const g = statedBy(model, f);
-  if (g === undefined || g.ownerId === null || typeof g.attrs.value !== 'string' || g.attrs.initialValue === true) return undefined;
+  if (g === undefined || g.ownerId === null || typeof g.attrs.value !== 'string' || (g.attrs.initialValue === true) !== start) return undefined;
   const owner = g.ownerId;
   return {
     text: typeof g.attrs.unit === 'string' ? `(${g.attrs.value}) [${g.attrs.unit}]` : g.attrs.value,
@@ -397,6 +403,29 @@ function restsOn(model: Model, id: ElementId): Rests {
   if (hit !== undefined) return hit;
   const out = restingOn(model, id, kept);
   kept.on.set(id, out);
+  return out;
+}
+
+/**
+ * What the start value (`:=`) of a feature is worked out from, once, when what has it begins (KerML §7.4.11): the features its
+ * expression names, all they rest on, and what those of them started from that have such a value themselves. `undefined` where it has none.
+ */
+export function startsFrom(model: Model, id: ElementId): ReadonlySet<ElementId> | undefined {
+  const started = (f: ElementRecord | undefined): f is ElementRecord & { ownerId: ElementId } => f?.ownerId != null && f.attrs.initialValue === true && typeof f.attrs.value === 'string';
+  const f = model.get(id);
+  if (!started(f)) return undefined;
+  const out = new Set<ElementId>();
+  const queue = [f];
+  for (const g of queue) {
+    for (const n of namedIn(model, g.attrs.value as string, g.ownerId).ids) {
+      for (const on of restsOn(model, n).on) {
+        if (out.has(on)) continue;
+        out.add(on);
+        const h = model.get(on);
+        if (started(h)) queue.push(h);
+      }
+    }
+  }
   return out;
 }
 
@@ -541,8 +570,10 @@ export function scopeOver(first: RunScope, then: RunScope | undefined): RunScope
     rests: first.rests,
     joined: first.joined,
     written: first.written,
+    starting: first.starting,
     nameOf: first.nameOf,
     isA: first.isA,
+    among: first.among,
     single: first.single,
     facetsOf: first.facetsOf,
   });
@@ -636,6 +667,17 @@ function changedIn(store: ReadonlyMap<string, unknown>, scope: RunScope): Map<st
 /** The key a store holds for every feature of the last name of `name`, where one of them was changed and which is not told; for every one there is without it. */
 export const anyOf = (name?: string): string => (name === undefined ? '*' : `*.${name.split(/::|\./).at(-1)!}`);
 
+/** The key a store holds for a feature the run has changed while another hides its name: what rests on it is not told there. */
+export const hiddenKey = (id: ElementId): string => `*${id}`;
+
+/** The keys of the features of `names` the run has changed ({@link hiddenKey}). */
+export function hiddenChanges(names: readonly string[], store: ReadonlyMap<string, unknown>, scope: RunScope): string[] {
+  const changed = names.length === 0 ? undefined : changedIn(store, scope);
+  return names.flatMap((n) => (changed?.has(n) === true ? [hiddenKey(changed.get(n)!.id)] : []));
+}
+
+const hiddenIn = (keys: Iterable<string>): ElementId[] => [...keys].filter((n) => n.startsWith('*') && n.length > 1 && !n.startsWith('*.')).map((n) => n.slice(1));
+
 /** Is `name` what one step held, while the store has the one it would mean here by its path (`o` of a second step beside `a.o`)? */
 function leftOver(store: ReadonlyMap<string, unknown>, scope: RunScope, name: string): boolean {
   const g = name.includes('.') || scope.feature(name) !== undefined ? undefined : scope.inside(name);
@@ -645,10 +687,21 @@ function leftOver(store: ReadonlyMap<string, unknown>, scope: RunScope, name: st
   });
 }
 
+/** Has the run changed something the start value of `f` is worked out from? */
+export function startMoved(model: Model, f: ElementRecord, store: ReadonlyMap<string, unknown>, scope: RunScope): boolean {
+  const from = startsFrom(model, f.id);
+  return from !== undefined && ([...changedIn(store, scope).values()].some((g) => [...from].some((id) => scope.isA(g, id))) || hiddenIn(store.keys()).some((id) => scope.among(id, from)));
+}
+
+/** The start value of `f`, which is `name` in `scope`, worked out now: over what the run holds as what has it begins (KerML §7.4.11). */
+export const startInRun = (name: string, f: ElementRecord, store: ReadonlyMap<string, unknown>, scope: RunScope): unknown => readerOf(store, scope).begun(name, f);
+
 interface Reader {
   /** Is the value of `name` the one the run has for it, and not the one of the text? */
   holds(name: string): boolean;
   held(name: string): unknown;
+  /** What `name` starts from, where it begins now. */
+  begun(name: string, f: ElementRecord): unknown;
 }
 
 /**
@@ -680,12 +733,19 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     // What a binding joins to a value the run changed is not what its text says any more (`r default = a / b; bind r = w;`, w set).
     const joined = scope.joined(scope.denoted(name) ?? f);
     if ([...(changed ?? [])].some(([, g]) => [...joined].some((id) => scope.isA(g, id)))) return undefined;
-    const w = following.size < FOLLOW && !following.has(name) ? scope.written(f) : undefined;
-    if (w === undefined) return undefined;
+    return follow(name, scope.written(f));
+  };
+  const follow = (name: string, w: Written | undefined): unknown => {
+    if (w === undefined || following.size >= FOLLOW || following.has(name)) return undefined;
     const dot = name.lastIndexOf('.');
     const here = new Map<string, string>();
     for (const n of quantityRefsIn(w.text) ?? []) {
       const meant = w.meant(n);
+      // The item of the loop it is written in.
+      if (meant === undefined && scope.locals?.has(n) === true && store.has(n)) {
+        here.set(n, n);
+        continue;
+      }
       const inIt = dot < 0 ? undefined : `${name.slice(0, dot)}.${n}`;
       const as = [inIt, dot >= 0 && meant !== undefined && w.beside(meant) ? undefined : n].find((c) => {
         const g = c === undefined ? undefined : scope.around(c);
@@ -730,6 +790,9 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     wild ??= [...store.keys()].filter((n) => n.startsWith('*'));
     if (wild.length === 0) return false;
     const rests = f === undefined ? undefined : scope.rests(scope.denoted(name) ?? f);
+    const hidden = hiddenIn(wild);
+    if (rests !== undefined && hidden.some((id) => rests.open || scope.among(id, rests.on))) return true;
+    if (hidden.length === wild.length) return false;
     return wild.includes(anyOf()) || wild.includes(anyOf(name)) || rests === undefined || rests.open || [...rests.on].some((id) => wild!.includes(anyOf(scope.nameOf(id) ?? '')));
   };
   const holds = (name: string): boolean => {
@@ -765,7 +828,7 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     else settled.add(name);
     return followed.has(name);
   };
-  const reader: Reader = { holds, held: (name) => (followed.has(name) ? followed.get(name) : store.get(name)) };
+  const reader: Reader = { holds, held: (name) => (followed.has(name) ? followed.get(name) : store.get(name)), begun: (name, f) => follow(name, scope.starting(f)) };
   return reader;
 }
 

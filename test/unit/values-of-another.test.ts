@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { loadModelText } from '@text/load';
-import { runActionFlow } from '../../src/semantics/execute';
+import { runActionFlow, runStateMachine } from '../../src/semantics/execute';
 import { reachReport } from '../../src/semantics/mc/explore';
 import { behaviourReport } from '../../src/semantics/mc/patterns';
 
@@ -185,5 +185,167 @@ describe('a state definition whose every use begins later', () => {
     }
     // With no way back in any of them, it is entered once.
     for (const uses of [`exhibit state st { ${steps} }`, `state def D { ${steps} } state def MD :> D { state z; transition w first b accept E then z; } exhibit state st : MD;`]) expect((await inOne(uses)).unreachable, uses).toEqual(['d']);
+  });
+});
+
+describe('a value that starts from another when what has it begins', () => {
+  const st = (guard = 'q == 1', own = ''): string => `exhibit state st { ${own} entry; then c; state c; accept E if ${guard} then d; state d; }`;
+  const Q = 'attribute q : Integer := x;';
+  /** A machine that changes `x` on the way into the state that holds `held`. */
+  const top = (held: string, act = 'do assign x := 1', more = ''): string => `exhibit state top { entry; then a; state a; accept F ${act} then b; state b { ${held} } ${more} }`;
+  const z = (body: string): string => `item def E; item def F; item def G; part z { attribute x : Integer := 0; ${body} }`;
+  const never = async (body: string, p = 'state d'): Promise<string[]> => {
+    const m = await load(body);
+    return reachReport(m).machines.filter((w) => ['st', 'SD'].includes(w.machine.name)).flatMap((w) => behaviourReport(m, { machineId: w.machine.id, pattern: `pattern=absence, scope=globally, p=${p}` }).properties.map((x) => x.claim));
+  };
+  const of = async (body: string): Promise<{ reached: string[]; unreachable: string[]; findings: string[] }[]> => Object.entries(await rows(body)).filter(([n]) => /::(st|SD)\b/.test(n)).map(([, r]) => r);
+
+  it('is not said to be what it would be at the start, where that has changed before', async () => {
+    const later: Record<string, string> = {
+      'a part in the state': z(top(`part p { ${Q} ${st()} }`)),
+      'a default': z(top(`part p { attribute q : Integer default := x; ${st()} }`)),
+      'the machine itself': z(top(`part p { ${st('q == 1', Q)} }`)),
+      'a part of a definition': z(`part def PD { ${Q} ${st()} } ${top('part p : PD;')}`),
+      'worked out': z(top(`part p { attribute q : Integer := x + 0; ${st()} }`)),
+      'what rests on it': z(top(`part p { ${Q} attribute r : Integer = q; ${st('r == 1')} }`)),
+      'from another that starts so': z(top(`part p { attribute r : Integer := x; attribute q : Integer := r; ${st()} }`)),
+      'from one held to it': z(top(`part p { attribute r : Integer = x; attribute q : Integer := r; ${st()} }`)),
+      'by a path': `item def E; item def F; part w { attribute x : Integer := 0; } part z { ${top(`part p { attribute q : Integer := w.x; ${st()} }`, 'do assign w.x := 1')} }`,
+      'as the state is entered': z(top(`entry assign x := 1; part p { ${Q} ${st()} }`, '')),
+      'entered again': z(`exhibit state top { entry; then b; state b { part p { ${Q} ${st()} } } accept F do assign x := 1 then a; state a; accept F then b; }`),
+      'a state definition in a part': z(`state def SD { ${Q} entry; then c; state c; accept E if q == 1 then d; state d; } ${top('part p { exhibit state s : SD; }')}`),
+      'a state definition of the state': z(`state def SD { ${Q} entry; then c; state c; accept E if q == 1 then d; state d; } ${top('').replace('state b { }', 'state b : SD;').replace('state b {  }', 'state b : SD;')}`),
+    };
+    for (const [form, text] of Object.entries(later)) {
+      const all = await of(text);
+      expect(all.length, form).toBeGreaterThan(0);
+      for (const r of all) expect(r.unreachable, form).toEqual([]);
+      expect(all[0]!.findings.join('\n'), form).toContain('`P::z::top` changes `x`');
+      expect(await never(text), form).toEqual(all.map(() => 'inconclusive'));
+    }
+    expect(await never(z(top(`part p { ${Q} ${st('true')} }`)), 'q == 1'), 'a property that alone reads it').toEqual(['inconclusive']);
+  });
+
+  it('nor where a part of a definition gives the value by it', async () => {
+    // The row of the definition is for the values written there, and says so; the one of the part is not told.
+    for (const [form, text] of Object.entries({
+      'a start value stated anew': z(`part def PD { attribute q : Integer default := 0; ${st()} } ${top('part p : PD { attribute :>> q := x; }')}`),
+      'a value held to it': z(`part def PD { attribute k : Integer default = 0; ${st('k == 1')} } ${top('part p : PD { attribute :>> k = x; }')}`),
+    })) {
+      const at = await rows(text);
+      expect(at['P::z::PD::st']!.unreachable, form).toEqual(['d']);
+      expect(at['P::z::PD::st']!.says, form).toContain('`P::z::top::b::p` gives');
+      expect(at['P::z::PD::st in P::z::top::b::p']!.unreachable, form).toEqual([]);
+    }
+    // One part has the machine from the start, and one gives a value of its own and begins later: nothing of the first holds for it.
+    const both = await of(z(`part def PD { attribute k : Integer default := 0; ${st('x == 0 and k == 1')} } part p0 : PD; ${top('part p : PD { attribute :>> k := 1; }')}`));
+    for (const r of both) expect([r.reached.includes('d'), r.unreachable]).toEqual([false, []]);
+  });
+
+  it('a state entered again has its own values anew, and neither the walk nor the run goes by what it was left with', async () => {
+    // s is entered with q = 0 each time: left at q = 1 with x = 1, and entered again, it goes to d.
+    const text = (q: string): string => `item def E; item def F; item def G; part z { attribute x : Integer := 0; exhibit state st { entry; then s; state s { ${q} entry; then c; state c; accept E if x == 0 do assign q := 1 then c1; transition t first c accept E if x == 1 and q == 0 then d; state c1; accept F do assign x := 1 then c2; state c2; state d; } accept G if x == 1 then a; state a; accept G then s; } }`;
+    for (const q of ['attribute q : Integer := 0;', 'attribute q : Integer default := 0;', 'attribute q : Integer := x - x;']) {
+      expect((await of(text(q)))[0]!.unreachable, q).toEqual([]);
+      const m = await load(text(q));
+      const r = runStateMachine(m, id(m, 'st'), ['E', 'F', 'G', 'G', 'E']);
+      expect(r.undecided?.join(), q).toContain('`q` starts anew each time `P::z::st::s` is entered');
+    }
+  });
+
+  it('and is where every such beginning comes before a change', async () => {
+    for (const [form, text] of Object.entries({
+      'there from the start': z(`${top('')} part p { ${Q} ${st()} }`),
+      'the state it opens in, once': z(`exhibit state top { entry; then b; state b { part p { ${Q} ${st()} } } accept F do assign x := 1 then a; state a; }`),
+      'nothing changes it': z(top(`part p { ${Q} ${st()} }`, '')),
+      'changed only after': z(top(`part p { ${Q} ${st()} }`, '', 'state e; transition t first b accept F do assign x := 1 then e;')),
+      'changed while it is there': z(top(`part p { ${Q} ${st()} } entry; then b1; state b1; accept G do assign x := 1 then b2; state b2;`, '')),
+      'and further in': z(top(`entry; then b1; state b1 { part p { ${Q} ${st()} } } state b2; transition t first b1 accept G do assign x := 1 then b2;`, '')),
+    })) {
+      expect((await of(text)).map((r) => r.unreachable), form).toEqual([['d']]);
+      expect(await never(text), form).toEqual(['pass']);
+      expect(await never(text, 'q == 1'), form).toEqual(['pass']);
+    }
+  });
+});
+
+describe('a value a step of an action begins with', () => {
+  /** What `z` is at the end of the run of `ac`, `open` where the run says it does not tell it. */
+  const ends = async (body: string): Promise<unknown> => {
+    const m = await load(`part h { attribute x : Integer := 0; attribute z : Integer := 9; ${body} }`);
+    const r = runActionFlow(m, id(m, 'ac'));
+    if (r.valueStore.get('z') === undefined) expect(r.complete, body).toBe(false);
+    return r.valueStore.get('z') ?? 'open';
+  };
+  const each = async (forms: Record<string, [body: string, z: unknown]>): Promise<void> => {
+    for (const [form, [body, z]] of Object.entries(forms)) expect(await ends(body), form).toBe(z);
+  };
+  const after = (step: string, more = ''): string => `action ac { action s1 assign x := 1; then ${step} ${more} }`;
+  const thrice = (body: string): string => `action ac { attribute n : Integer := 0; ${body} }`;
+  const PASS = 'then action c3 assign n := n + 1;';
+
+  it('is worked out as the step begins, wherever it is written (KerML §7.4.11)', async () => {
+    await each({
+      'a step with steps': [after('action s2 { attribute q : Integer := x; assign z := q; }'), 1],
+      'by default': [after('action s2 { attribute q : Integer default := x; assign z := q; }'), 1],
+      'and stays that': [after('action s2 { attribute q : Integer := x; action c1 assign x := 2; then action c2 assign z := q; }'), 1],
+      'from another that begins with it': [after('action s2 { attribute r : Integer := q + 1; attribute q : Integer := x; assign z := r; }'), 2],
+      'from what a step before left': ['action ac { action s1 { out o : Integer; assign o := 4; } then action s2 { attribute q : Integer := s1.o; assign z := q; } }', 4],
+      'an output of a step that does nothing': [after('action s2 { out q : Integer := x; }', 'then action s4 assign x := 5; then action s3 assign z := s2.q;'), 1],
+      'in what is performed': [`action def B { attribute q : Integer := x; assign z := q; } ${after('action s2 : B;')}`, 1],
+      'given by who performs it': [`action def B { in q : Integer default := 7; assign z := q; } ${after('action s2 : B { in :>> q := x; }')}`, 1],
+      'in a step that stands in the place of another': ['action def D { action s1 assign x := 1; then action s2 { out o : Integer default := 7; } then action s3 assign z := s2.o; } action ac : D { action :>> s2 { out :>> o := x; } }', 1],
+      'in a branch': [after('if x == 1 { attribute q : Integer := x; assign z := q; }'), 1],
+      'of the action itself': ['action ac { attribute q : Integer := x; action s1 assign x := 1; then action s2 assign z := q; }', 0],
+      'in a part of the step': [after('action s2 { part p { attribute q : Integer := x; } assign z := p.q; }'), 'open'],
+    });
+  });
+
+  it('is there anew with each pass of a loop, and each time a step is gone to', async () => {
+    const twice = (step: string): string => thrice(`first start; then merge m; then ${step} then action s4 assign n := n + 1; then decide k; if n < 3 then m; if n >= 3 then done;`);
+    await each({
+      'a number': [thrice(`loop action b { attribute q : Integer := 0; action c1 assign q := q + 1; then action c2 assign z := q; ${PASS} } until n == 3;`), 1],
+      'a loop with a name': [thrice(`action b while n < 3 { attribute q : Integer := 0; action c1 assign q := q + 1; then action c2 assign z := q; ${PASS} }`), 1],
+      'worked out': [thrice(`while n < 3 { attribute q : Integer := n; action c2 assign z := q; ${PASS} }`), 2],
+      'from the item': ['action ac { for i in (1, 2, 3) { attribute q : Integer := i * 2; action c1 assign q := q + 1; then action c2 assign z := q; } }', 7],
+      'none': ['action ac { for i in (1, 2, 3) { attribute q : Integer; if i == 1 { assign q := 5; } then action c2 assign z := q; } }', 'open'],
+      'a loop in a loop': [thrice(`loop { attribute m : Integer := 0; loop { attribute q : Integer := m; action c1 assign z := q; then action c2 assign m := m + 1; } until m == 2; ${PASS} } until n == 2;`), 1],
+      'a branch in a loop': [thrice(`loop { if n < 9 { attribute q : Integer := 0; action c1 assign q := q + 1; then action c2 assign z := q; } then assign n := n + 1; } until n == 3;`), 1],
+      'a loop that who performs it gives a number': ['action def D { attribute n : Integer := 0; action l loop { attribute q : Integer default := 0; action c1 assign q := q + 1; then action c2 assign z := q; then action c3 assign n := n + 1; } until n == 3; } action ac : D { action :>> l { attribute :>> q := 5; } }', 6],
+      'and a value that a pass changes': ['action def D { attribute n : Integer := 0; action l loop { in q : Integer default = 0; action c2 assign z := q; then action c3 assign n := n + 1; } until n == 3; } action ac : D { action :>> l { in :>> q = n; } }', 'open'],
+      'brought by a flow': [thrice(`action s1 { out o : Integer; assign o := 4; } then action b loop { inout q : Integer; action c1 assign q := q + 1; then action c2 assign z := q; ${PASS} } until n == 3; flow s1.o to b.q;`), 5],
+      'a step gone to again': [twice('action s2 { attribute q : Integer := n; assign z := q; }'), 2],
+      'and given a value by its place': [`action def B { in q : Integer; assign z := q; } ${twice('action s2 : B { in q = n; }')}`, 2],
+    });
+  });
+
+  it('is one of its own beside another of its name, and what rests on that one is not told while it is hidden', async () => {
+    const own = 'attribute q : Integer := 0; action c1 assign q := q + 5;';
+    await each({
+      'the one around, after a loop': [thrice(`attribute q : Integer := 7; loop action b { ${own} ${PASS} } until n == 3; then action s3 assign z := q;`), 7],
+      'its own, by the path of the loop': [thrice(`attribute q : Integer := 7; action b loop { ${own} ${PASS} } until n == 3; then action s3 assign z := b.q;`), 5],
+      'the one around, after a branch': ['action ac { attribute q : Integer := 7; if x == 0 action b { attribute q : Integer := 0; action c1 assign q := q + 5; } then action s3 assign z := q; }', 7],
+      'the branch not taken has one': ['action ac { attribute b : Integer := 0; action s1 assign b := 1; then if x == 0 { assign z := b; } else { attribute b : Integer := 7; assign z := b; } }', 'open'],
+      'the branch taken has it second': ['action ac { if x == 1 { attribute b : Integer := 3; assign z := b; } else { attribute b : Integer := 7; assign z := b; } }', 'open'],
+      'what rests on the one around': [`action ac { attribute q : Integer := 7; attribute r : Integer = q + 1; action s0 assign q := 1; then action s2 { ${own} then action c2 assign z := r; } }`, 'open'],
+      'and where that was not changed': [`action ac { attribute q : Integer := 7; attribute r : Integer = q + 1; action s2 { ${own} then action c2 assign z := r; } }`, 8],
+      'and after it': [`action ac { attribute q : Integer := 7; attribute r : Integer = q + 1; action s0 assign q := 1; then action s2 { ${own} } then action s3 assign z := r; }`, 2],
+      'and what its own holds': [`action ac { attribute q : Integer := 7; action s0 assign q := 1; then action s2 { ${own} attribute s : Integer = q * 2; then action c2 assign z := s; } }`, 10],
+    });
+  });
+
+  it('a value held to another is not told in a step that changes that one', async () => {
+    const B = 'action def B { in q : Integer; action c1 assign x := 2; then action c2 assign z := q; }';
+    await each({
+      'given with `=`': [`${B} ${after('action s2 : B { in q = x; }')}`, 'open'],
+      'given with `:=`': [`${B} ${after('action s2 : B { in q := x; }')}`, 1],
+      'stated in the step': [after('action s2 { in q : Integer = x; action c1 assign x := 2; then action c2 assign z := q; }'), 2],
+    });
+  });
+
+  it('and one the caller of the run gives is what the rest of the action starts from', async () => {
+    const m = await load('part h { attribute x : Integer := 0; attribute z : Integer := 9; action ac { in n : Integer := 0; attribute q : Integer := n + 1; assign z := q; } }');
+    expect(runActionFlow(m, id(m, 'ac'), { store: { n: 4 } }).valueStore.get('z')).toBe(5);
+    expect(runActionFlow(m, id(m, 'ac')).valueStore.get('z')).toBe(1);
   });
 });

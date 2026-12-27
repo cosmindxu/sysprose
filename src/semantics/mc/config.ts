@@ -533,7 +533,7 @@ function cacheFor(model: Model): RegionCache {
   return fresh;
 }
 
-const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, nameOf: () => undefined, isA: () => false, single: () => false, facetsOf: () => ({}) });
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
 
 /** The value scope a region's guards and effects are evaluated in. */
 export function regionScope(model: Model, regionId: ElementId): RunScope {
@@ -1219,7 +1219,7 @@ export function seedStore(
     // A step of an action may have a feature of a name that means another one around it. The run holds values by name:
     // the step's is not taken for the other, and where the step uses it neither is known.
     if (outer !== undefined && v !== undefined && f.ownerId !== behavior.id) {
-      const other = own.get(name) ?? outer.feature(name);
+      const other = own.get(name) ?? outer.around(name);
       if (other !== undefined && other.id !== f.id) {
         // One that is run on its own has its features then ({@link enterBehavior} in `../execute.ts`).
         if (apart?.(f.ownerId!) !== true && usesName(model, f.ownerId!, name)) store.set(name, undefined);

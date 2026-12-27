@@ -16,6 +16,12 @@
  * still hold, and `g` may never be set. The walk follows the runs in which it is done at once, which are runs; what rests on a value it
  * changes is not denied by them, until something gives the value anew or the state is left because the action is done.
  *
+ * A START VALUE (`attribute q : Integer := x;`) IS WORKED OUT WHEN WHAT HAS IT BEGINS (KerML §7.4.11). A part in a state, and what it
+ * has, begins as that state is entered, each time: by then the others, or the machine itself the time before, may have changed `x`. The
+ * walk starts from the `x` of the start, so where that may be ({@link beginsUnchanged}) it does not know `q`. What changes `x` later
+ * does not matter. An attribute of a state of the machine itself starts anew each time that state is entered, too, and the walk keeps
+ * what it was left with: where the machine changes it and may come back, it is not known either.
+ *
  * Which features two names mean is read as everywhere else ({@link RunScope}, `../run-scope`): `h.g` from the part around, a
  * redefinition under another name, and what a binding holds equal.
  */
@@ -24,10 +30,11 @@ import { itemFlowsOf } from '../connectors';
 import { exploreMachine, type StepActs } from './explore';
 import { effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { isKindOf } from '../metaclasses';
-import { oneWith } from '../run-scope';
+import { oneWith, startsFrom } from '../run-scope';
 import {
   assignedPath,
   cascadeOf,
+  currentInstance,
   effectTouch,
   guardTouch,
   initialSubstate,
@@ -53,6 +60,10 @@ import {
 export interface Meeting {
   readonly value: string;
   readonly by: string;
+  /** Set where the value starts from this one, and that is what is changed. */
+  readonly from?: string;
+  /** Set where it is of this state of the machine, which starts it anew each time it is entered. */
+  readonly anew?: string;
   /** Set where it is the do action of a state of the machine itself. */
   readonly inside?: true;
   /** Set where it is the machine itself, which may be entered again and never runs beside itself. */
@@ -84,14 +95,22 @@ export interface Outside {
 }
 
 /** Why a guard is not decided, in the words of the reports. */
-export const besideSentence = (m: Meeting): string => m.inside === true
+export const besideSentence = (m: Meeting): string => m.anew !== undefined
+  ? `\`${m.value}\` starts anew each time ${m.anew} is entered (KerML §7.4.11), and this walk keeps what it was left with, so the value is not known to it`
+  : m.from !== undefined
+  ? `\`${m.value}\` starts from \`${m.from}\` when what has it begins (KerML §7.4.11), and ${m.by} changes \`${m.from}\`, which may be before that, so the value is not known to a walk of this machine alone`
+  : m.inside === true
   ? `the do action of ${m.by} changes \`${m.value}\`, and an event may come before it has (SysML v2 §7.18.2), so the value is not known until that action is done`
   : m.again === true
   ? `${m.by} changes \`${m.value}\` itself and may be entered again, starting then from what it left, so the value is not known to a walk that starts it once`
   : `${m.by} changes \`${m.value}\` beside this machine, and nothing puts the one before the other, so its value is not known to a walk of this machine alone`;
 
 /** The same for a run. */
-export const aloneSentence = (m: Meeting): string => m.again === true
+export const aloneSentence = (m: Meeting): string => m.anew !== undefined
+  ? `\`${m.value}\` starts anew each time ${m.anew} is entered (KerML §7.4.11), and the run keeps what it was left with`
+  : m.from !== undefined
+  ? `the run is of this machine alone: \`${m.value}\`, which it reads, starts from \`${m.from}\` when what has it begins, and ${m.by} changes \`${m.from}\`, which may be before that`
+  : m.again === true
   ? `the run starts this machine once: ${m.by} changes \`${m.value}\`, which it reads, and may be entered again, starting then from what it left`
   : `the run is of this machine alone: ${m.by} changes \`${m.value}\`, which it reads, and nothing puts the one before the other`;
 
@@ -205,9 +224,10 @@ type Unchanged = (machine: ElementId, states: readonly ElementId[]) => boolean;
 
 /**
  * {@link Unchanged} for the features `read` by the machine `x`, where only the machines that hold it change them: a way of the walk of
- * the one it is in that leads there, no step of which changes one. What `x` does itself as it opens is its own.
+ * the one it is in that leads there, no step of which changes one. What `x` does itself as it opens is its own. With `every`, no way
+ * leads there on which one has been changed.
  */
-function unchangedFor(model: Model, x: ElementRecord, read: ReadonlySet<ElementId>, changing: ReadonlySet<ElementId>): Unchanged {
+function unchangedFor(model: Model, x: ElementRecord, read: ReadonlySet<ElementId>, changing: ReadonlySet<ElementId>, every = false): Unchanged {
   return (machine, states) => {
     const { walking } = cacheOf(model);
     if (walking.has(machine) || [...changing].some((w) => w !== machine)) return false;
@@ -219,10 +239,19 @@ function unchangedFor(model: Model, x: ElementRecord, read: ReadonlySet<ElementI
       const free = (acts: StepActs): boolean =>
         acts.performed.every((p) => model.ancestors(p.actionId).some((a) => a.id === x.id) || !changes(touchOf(model, model.require(p.actionId), scope))) && acts.fired.every((t) => !changes(effectTouch(model, model.require(t), scope)?.touch));
       const known = walk.actTable.map(free);
+      const stands = (i: number): boolean => states.every((s) => walk.configStates[i]!.includes(s));
+      if (every) {
+        // The openings come first; where there are several, what each of them performed is not told.
+        const opens = Array.from({ length: walk.openings }, (_, i) => i);
+        const changed = new Set<number>(free(walk.openingActs) && walk.openings === 1 ? [] : opens);
+        walk.successors.forEach((to, i) => to.forEach((t, k) => known[walk.successorActs[i]![k]!] !== true && changed.add(t)));
+        for (const i of changed) for (const t of walk.successors[i]!) changed.add(t);
+        return walk.exhaustive && !opens.some((i) => stands(i) && changed.has(i)) && !walk.successors.some((to, i) => to.some((t, k) => stands(t) && !stands(i) && (changed.has(i) || known[walk.successorActs[i]![k]!] !== true)));
+      }
       const met = new Set<number>();
       if (free(walk.openingActs) && walk.openings === 1) met.add(0);
       for (const i of met) {
-        if (states.every((s) => walk.configStates[i]!.includes(s))) return true;
+        if (stands(i)) return true;
         walk.successors[i]!.forEach((to, k) => known[walk.successorActs[i]![k]!] === true && met.add(to));
       }
       return false;
@@ -260,6 +289,28 @@ function holderFromStart(model: Model, x: ElementRecord, seen: Set<ElementId>, u
   return true;
 }
 
+/** Is every `x` there may be there from the start: in no state and no action, nor is anything it is written in? */
+function allFromStart(model: Model, x: ElementRecord, seen = new Set<ElementId>()): boolean {
+  if (seen.has(x.id)) return false;
+  seen.add(x.id);
+  for (let at: ElementRecord | undefined = x; at !== undefined; at = model.get(at.ownerId ?? '')) {
+    if (at !== x && isBehaviour(at)) return false;
+    if (isDefinition(at.eClass)) return kindsOf(model, at).every((u) => allFromStart(model, u, seen));
+  }
+  return kindsOf(model, x).every((u) => allFromStart(model, u, seen));
+}
+
+/**
+ * Does every `x` there may be begin before `writers` have changed any of the features `on`? One that is there from the start does: its
+ * values are there before anything is performed, where it is no behaviour itself. So does the only one there is, in a state that no way
+ * leads to on which one has been changed.
+ */
+function beginsUnchanged(model: Model, x: ElementRecord, on: ReadonlySet<ElementId>, writers: readonly Writer[]): boolean {
+  const atOnce = writers.some((w) => w.names.size > 0 || [...w.early].some((id) => on.has(id)));
+  if (allFromStart(model, x)) return !atOnce || !isBehaviour(x);
+  return !atOnce && !many(model, x, undefined) && fromStart(model, x, new Set(), unchangedFor(model, x, on, new Set(writers.map((w) => w.id)), true));
+}
+
 const atMostOne = (m: unknown): boolean => m === undefined || /^\s*\[?\s*(?:\d+\s*\.\.\s*)?[01]\s*\]?\s*(?:ordered|nonunique|\s)*$/.test(String(m));
 
 /**
@@ -279,9 +330,11 @@ function comesBack(model: Model, s: ElementRecord, inside: ElementRecord): boole
       [...sameValue(model, model.require(id))].flatMap((one) => [...withAncestors(one), ...model.descendants(one).map((d) => d.id)]).filter((x) => !outer.has(x));
     const here = new Set(line(s.id));
     const met = new Set(here);
+    // A transition between two states inside it leaves it as it is.
+    const inner = new Set([...sameValue(model, model.require(s.id))].flatMap((one) => model.descendants(one).map((d) => d.id)));
     for (const id of met) {
       for (const t of transitions) {
-        if (t.source?.[0] !== id) continue;
+        if (t.source?.[0] !== id || (inner.has(id) && inner.has(t.target![0]!))) continue;
         if (here.has(t.target![0]!)) return true;
         for (const to of line(t.target![0]!)) met.add(to);
       }
@@ -299,7 +352,8 @@ function many(model: Model, x: ElementRecord, within: ElementId | undefined, atO
   for (let at: ElementRecord | undefined = x; at !== undefined && at.id !== within; at = at.ownerId === null ? undefined : model.get(at.ownerId)) {
     if (seen.has(at.id)) return true;
     seen.add(at.id);
-    if (!atOnce && at !== x && isBehaviour(at) && !(isState(from) && (isState(at) || at.eClass === 'StateDefinition') && !comesBack(model, from, at))) return true;
+    // What a state holds is there once each time that state is entered, and the state itself as often as a way leads back to it.
+    if (!atOnce && at !== x && isBehaviour(at) && (!(isState(at) || at.eClass === 'StateDefinition') || (isState(from) && comesBack(model, from, at)))) return true;
     from = at;
     if (isDefinition(at.eClass)) {
       const usages = usagesOf(model, at);
@@ -507,7 +561,7 @@ export function onlyWhile(model: Model, machineId: ElementId): string {
 /** What beside the machine changes something it reads, or something `texts` read over its names; `undefined` where nothing does. */
 export function outsideOf(model: Model, machineId: ElementId, texts: readonly string[] = []): Outside | undefined {
   const { of } = cacheOf(model);
-  const key = [machineId, ...texts].join('\n');
+  const key = [currentInstance()?.instance ?? '', machineId, ...texts].join('\n');
   if (of.has(key)) return of.get(key);
   const out = readOutside(model, machineId, texts);
   of.set(key, out);
@@ -517,24 +571,61 @@ export function outsideOf(model: Model, machineId: ElementId, texts: readonly st
 function readOutside(model: Model, machineId: ElementId, texts: readonly string[]): Outside | undefined {
   const machine = model.get(machineId);
   if (machine === undefined) return undefined;
-  const { bases, descendants, transitions } = machineRegion(model, machineId);
+  const { bases, descendants, transitions, parentOf } = machineRegion(model, machineId);
   const scope = regionScope(model, machineId);
   const own = new Set<ElementId>([machineId, ...bases]);
+  /** The attributes the states of the machine have of their own, by name: what stands in such a state means that one by it. */
+  const kept = new Map<ElementId, Map<string, ElementId>>();
+  for (const s of descendants.filter(isState)) {
+    const has = [s, ...generalizationsOf(model, s.id)].flatMap((g) => (g.attrs.isLibrary === true ? [] : model.children(g.id))).filter((c) => isUsage(c.eClass) && !isBehaviour(c) && c.eClass !== 'ConstraintUsage');
+    if (has.length > 0) kept.set(s.id, new Map(has.reverse().map((c) => [c.declaredName ?? effectiveNameOf(model, c) ?? c.id, c.id])));
+  }
+  const ofState = (from: ElementId | null, name: string): ElementId | undefined => {
+    for (let s = from; s !== null; s = parentOf(s)) {
+      const hit = kept.get(s)?.get(name);
+      if (hit !== undefined) return hit;
+    }
+    // The run holds one under its bare name, and so does what stands outside that state read it.
+    const f = kept.size === 0 || scope.feature(name) !== undefined || scope.around(name) !== undefined ? undefined : scope.inside(name);
+    return f?.ownerId != null && kept.has(f.ownerId) ? f.id : undefined;
+  };
+  // Read in a part that gives values of its own, the machine is the one of that part and begins with it, and what it reads is what
+  // stands there in the place of what the definition has (`part p : PD { :>> k = x; }`).
+  const at = currentInstance();
+  const begins = at === undefined ? machine : model.require(at.instance);
+  const line = at === undefined ? undefined : new Set([at.instance, ...generalizationsOf(model, at.instance).map((g) => g.id)]);
+  const there = (ids: ReadonlySet<ElementId>): ReadonlySet<ElementId> => {
+    if (line === undefined) return ids;
+    const out = new Set(ids);
+    for (const id of out) for (const r of redefinersOf(model).get(id) ?? []) if (r.ownerId !== null && line.has(r.ownerId)) for (const x of [r.id, ...scope.rests(r).on]) out.add(x);
+    return out;
+  };
+  /** The touch of what stands in `from`. */
+  const inPlace = (t: Touch, from: ElementId | null): Touch => {
+    if (line === undefined && kept.size === 0) return t;
+    const named = (names: ReadonlySet<string>): ElementId[] => (kept.size === 0 ? [] : [...names].flatMap((n) => ofState(from, n) ?? []));
+    return { ...t, readIds: there(new Set([...t.readIds, ...named(t.reads)])), writeIds: new Set([...t.writeIds, ...named(t.writes)]) };
+  };
   const acts: Array<{ touch: Touch; performs: readonly ElementRecord[] }> = [];
-  for (const s of [machineId, ...descendants.filter(isState).map((d) => d.id)]) for (const a of phasesOf(model, s, machineId)) acts.push({ touch: touchOf(model, a, scope), performs: performedActions(model, a) });
+  for (const s of [machineId, ...descendants.filter(isState).map((d) => d.id)]) for (const a of phasesOf(model, s, machineId)) acts.push({ touch: inPlace(touchOf(model, a, scope), s), performs: performedActions(model, a) });
   for (const t of transitions) {
     const e = effectTouch(model, t, scope);
-    if (e !== undefined) acts.push({ touch: e.touch, performs: e.acts.flatMap((a) => performedActions(model, a)) });
+    if (e !== undefined) acts.push({ touch: inPlace(e.touch, parentOf(t.id)), performs: e.acts.flatMap((a) => performedActions(model, a)) });
   }
+  const asksOf = (t: ElementRecord): Touch | undefined => {
+    const g = guardTouch(model, t, scope);
+    return g === undefined ? undefined : inPlace(g, parentOf(t.id));
+  };
   const mine = new Set(acts.flatMap((a) => a.performs.map((x) => x.id)));
   const others = writersOf(model).filter((w) => !own.has(w.id) && !w.bases.has(machineId) && (!mine.has(w.id) || w.always === true));
-  const asks: Touch = textTouch(model, texts, scope);
-  const touches = [asks, ...acts.map((a) => a.touch), ...transitions.flatMap((t) => guardTouch(model, t, scope) ?? [])];
+  const asks: Touch = inPlace(textTouch(model, texts, scope), null);
+  const touches = [asks, ...acts.map((a) => a.touch), ...transitions.flatMap((t) => asksOf(t) ?? [])];
   const far = new Set(touches.flatMap((t) => [...t.farIds]));
   const self = acts.some((a) => a.touch.writeIds.size > 0) ? otherInstance(model, machine, far) : undefined;
   if (self !== undefined) others.push(self);
   const { doing, dones } = doingOf(model, machineId, phasesOf);
-  if (others.length === 0 && doing === undefined) return undefined;
+  const changed = new Set(acts.flatMap((a) => [...a.touch.writeIds]));
+  if (others.length === 0 && doing === undefined && changed.size === 0) return undefined;
 
   const nameOf = (id: ElementId): string | undefined => {
     const f = model.get(id);
@@ -546,10 +637,46 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
     const shared = [...own].filter((x) => x === w.id || w.bases.has(x));
     return shared.length > 0 && model.ancestors(id).some((a) => shared.includes(a.id));
   };
+  /** What the start value of a feature is worked out from, as it is where the machine is read. */
+  const startsAt = (id: ElementId): ReadonlySet<ElementId> | undefined => {
+    const from = startsFrom(model, id);
+    if (from === undefined || line === undefined) return from;
+    const out = new Set(from);
+    for (const f of out) for (const x of [...there(new Set([f])), ...(startsFrom(model, f) ?? [])]) out.add(x);
+    return out;
+  };
   const met = new Set<Writer>();
   const meeting = (value: string, w: Writer): Meeting => ({ value, by: w.label, ...(w.again === true ? { again: true } : {}) });
   /** What the machine works out itself from a value of another. */
   const worked = new Map<ElementId, Meeting>();
+  /** What the start values it reads are worked out from, where that may have been changed by then. */
+  const before = new Set<ElementId>();
+  /** Is one of these not known even where the machine opens? */
+  let unsure = false;
+  const label = `\`${model.qualifiedName(machineId) || machineId}\``;
+  for (const id of new Set(touches.flatMap((t) => [...t.readIds]))) {
+    const value = nameOf(id) ?? id;
+    const owner = model.get(model.require(id).ownerId ?? '');
+    if (owner === undefined) continue;
+    const inside = descendants.some((d) => d.id === owner.id || (isState(d) && model.ancestors(owner.id).some((a) => a.id === d.id)));
+    if (inside && isState(owner) && changed.has(id) && comesBack(model, owner, model.require(owner.ownerId!))) {
+      worked.set(id, { value, by: label, anew: `\`${model.qualifiedName(owner.id) || owner.id}\`` });
+      unsure = true;
+      continue;
+    }
+    const from = startsAt(id);
+    if (from === undefined) continue;
+    const writers: { label: string; ids: ReadonlySet<ElementId>; names: ReadonlySet<string> }[] = others.filter((w) => w.names.has('*') || [...from].some((f) => w.ids.has(f) || w.names.has(nameOf(f) ?? '')));
+    if (inside && [...from].some((f) => changed.has(f))) {
+      writers.unshift({ label, ids: changed, names: new Set() });
+      unsure = true;
+    } else if (writers.length === 0 || beginsUnchanged(model, at !== undefined && owner.id === at.owner ? begins : owner, from, writers as Writer[])) continue;
+    const w = writers[0]!;
+    const one = [...from].find((f) => w.ids.has(f)) ?? [...from].find((f) => w.names.has(nameOf(f) ?? ''));
+    worked.set(id, { value, by: w.label, from: (one === undefined ? undefined : nameOf(one)) ?? 'a value' });
+    for (const x of others) if (writers.includes(x)) met.add(x);
+    for (const f of from) before.add(f);
+  }
   const reads = (touch: Touch): Meeting | undefined => {
     let first: Meeting | undefined;
     for (const id of touch.readIds) first ??= worked.get(id);
@@ -587,10 +714,10 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
   const keep = (m: Meeting | undefined): Meeting | undefined => (m === undefined || all.has(m.value) ? m : (all.set(m.value, m), m));
   for (const m of worked.values()) keep(m);
   for (const t of transitions) {
-    const g = guardTouch(model, t, scope);
+    const g = asksOf(t);
     guards.set(t.id, g === undefined ? undefined : keep(reads(g)));
   }
-  const read = new Set<ElementId>(touches.flatMap((t) => [...t.readIds]));
+  const read = new Set<ElementId>([...touches.flatMap((t) => [...t.readIds]), ...before]);
   const asked = keep(reads(asks));
   let askedDoing: Meeting | undefined;
   for (const id of asks.readIds) askedDoing ??= dones.get(id);
@@ -598,8 +725,8 @@ function readOutside(model: Model, machineId: ElementId, texts: readonly string[
 
   const sends = acts.some((a) => a.performs.some((x) => x.eClass === 'SendActionUsage'));
   const changing = new Set([...met].filter((w) => w !== self).map((w) => w.id));
-  const late = met.size > 0 && comesLate(model, machine) && !fromStart(model, machine, new Set(), unchangedFor(model, machine, read, changing));
-  const atOnce = late || [...met].some((w) => w.names.size > 0 || touches.some((t) => t.farNames.size > 0) || (w.on.size > 0 && sends) || [...w.early].some((id) => read.has(id)));
+  const late = met.size > 0 && comesLate(model, begins) && !fromStart(model, begins, new Set(), unchangedFor(model, machine, read, changing));
+  const atOnce = late || unsure || [...met].some((w) => w.names.size > 0 || touches.some((t) => t.farNames.size > 0) || (w.on.size > 0 && sends) || [...w.early].some((id) => read.has(id)));
   const labels = [...new Set([...met].flatMap((w) => [...w.on]))];
   const known = new Map<string, boolean>();
   return {
