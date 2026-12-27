@@ -4,7 +4,8 @@
  *
  * A definite answer is wrong where a reading of the text says otherwise: "refined" where a system that keeps the nearest promises
  * breaks what is owed, one of these promises rests on what the others do not give, or none can be built; "not refined" where none of
- * this is so, or none can be built; "vacuous" where one can be built; and a cut set where it is none, is not minimal, or one within the bound is left out. An answer that is withheld is counted
+ * this is so, or none can be built; "vacuous" where one can be built; and a cut set where it is none, is not minimal, or one within the
+ * bound is left out; the failure of one of several may be told by its own name or by that of the several. An answer that is withheld is counted
  * with what the search says, and as lost where every reading says the same and every part is there for certain.
  */
 import { faultTreeReport, refinementReport } from '../../../src/api/verification';
@@ -47,8 +48,8 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
       const said = t.cutSets.map((s) => ({ minimal: s.minimal, events: s.events.map((n) => (events.find((e) => e.on === n) ?? events.find((e) => e.name === n)!).as).sort() }));
       for (const s of said) for (const truth of truths) {
         if (!truth.can) wrong('A CUT SET OF WHAT CANNOT BE BUILT', shown([s.events]));
-        else if (!truth.cutSets.some((c) => c.every((x) => s.events.includes(x)))) wrong('NO CUT SET', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
-        else if (s.minimal && !truth.cutSets.some((c) => same(c, s.events))) wrong('NOT MINIMAL', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
+        else if (![...truth.cutSets, ...truth.named].some((c) => c.every((x) => s.events.includes(x)))) wrong('NO CUT SET', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
+        else if (s.minimal && ![...truth.cutSets, ...truth.named].some((c) => same(c, s.events))) wrong('NOT MINIMAL', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
       }
       if (t.outcome === 'inconclusive') { open('fault tree'); if (sure) tally.bump('fault tree: lost'); continue; }
       tally.definite(`fault tree: ${t.outcome}`);

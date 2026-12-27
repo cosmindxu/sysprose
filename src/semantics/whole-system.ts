@@ -166,6 +166,10 @@ export function doubted(model: Model, root: ElementRecord, at: string, of: reado
 export const twoVariants = (of: readonly Several[], names: readonly string[]): Several | undefined =>
   of.find((s) => s.variants && s.ones.filter((o) => names.some((n) => isWithin(n, o))).length > 1);
 
+/** Of each variation the variant that `names` reads: the systems in which there is that one are those in which it has these values. */
+export const variantsRead = (of: readonly Several[], names: readonly string[]): { place: string; one: string }[] =>
+  of.filter((s) => s.variants).flatMap((s) => s.ones.filter((one) => names.some((n) => isWithin(n, one))).map((one) => ({ place: s.place, one })));
+
 /** The feature `name` of `part`, or the variant of that name where it varies by its type. */
 const stepTo = (model: Model, part: ElementRecord, name: string): ElementRecord | undefined => featureNamed(model, part.id, name) ?? variantsOf(model, part).find((v) => v.declaredName === name);
 /** The feature `place` leads to from `root`. */
