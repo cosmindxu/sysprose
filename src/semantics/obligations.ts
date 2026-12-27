@@ -129,7 +129,8 @@ import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
-import { unreadHere } from './path-values';
+import { isValueForEnds } from './connected-ends';
+import { unreadHere, writtenModel } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
@@ -1175,6 +1176,8 @@ function featureValueAxiom(
   // `assign got := 1;` says what got becomes when the step runs: beside `got := 0` it is no contradiction, and no fact.
   if (el.eClass === 'AssignmentActionUsage') return undefined;
   if (underMetadata(model, el)) return undefined;
+  // Which feature an end of a connection is, the reading says and not the text; a relation through one that is not read says why.
+  if (isValueForEnds(el)) return undefined;
   // Nor is one the reading leaves unread for its variants to give, which is a fact of each of them all the same: what reads
   // through it is bounded by none of what this lane is given.
   const unread = unreadHere(el);
@@ -1195,7 +1198,10 @@ function featureValueAxiom(
   // `(k * 2.0) [GiB]` is `k * 2.0` in GiB: the unit beside the expression is
   // part of the value, as the evaluator and the solver lane read it.
   const reading = readRelation(model, el, text, memo, name, el);
-  const encodable: Encodable = unread !== undefined ? { reason: 'unread-definition', detail: unread } : unreadAxiom('axiom', reading.encodable, reading.unread);
+  const encodable: Encodable = unread !== undefined ? { reason: 'unread-definition', detail: el.attrs.noOne === true ? unread : `${unread} is not read there` } : unreadAxiom('axiom', reading.encodable, reading.unread);
+  // The words of the reading stand in place of the value, and the row says what the text has there: its value, or none.
+  const written = unread === undefined ? undefined : writtenModel(model).get(el.id)?.attrs;
+  const stated = written?.value === undefined ? '' : ` == ${String(written.valueText ?? written.value)}${typeof written.unit === 'string' && written.unit !== '' ? ` [${written.unit}]` : ''}`;
   return {
     requirement: null,
     shortId: '',
@@ -1203,7 +1209,7 @@ function featureValueAxiom(
     role: 'axiom',
     source: 'feature-value',
     element: ref(model, el),
-    expression: reading.expression,
+    expression: unread === undefined ? reading.expression : `${name}${stated}`,
     node: reading.node,
     vars: reading.variables,
     sortPerVar: reading.sortPerVar,

@@ -55,8 +55,8 @@ export function writtenModel(m: Model): Model {
 export function writtenElement(reading: Model, id: ElementId): ElementId {
   const m = writtenModel(reading);
   let at: ElementRecord | undefined = reading.get(id);
-  while (at !== undefined && !m.has(stoodInFor(at.id)) && at.ownerId !== null) at = reading.get(at.ownerId);
-  return at === undefined ? id : stoodInFor(at.id);
+  while (at !== undefined && !m.has(stoodInFor(at)) && at.ownerId !== null) at = reading.get(at.ownerId);
+  return at === undefined ? id : stoodInFor(at);
 }
 
 /**
@@ -361,18 +361,24 @@ const UNREAD = (chain: string): string => `'the value given by the path ${chain.
 const OF_VARIANTS = (path: readonly string[], variation: string): string =>
   quoted(`the value of ${path.length > 0 ? `${path.join('.')} in ` : ''}the variation ${variation}, which its variants give and no configuration selects`);
 
-/** What the reading leaves `f` unread for where its variation's variants give its value, or there is none of it; `undefined` for any other feature. */
-export function unreadHere(f: ElementRecord): string | undefined {
-  const text = typeof f.attrs.value === 'string' ? f.attrs.value : '';
-  return text.startsWith("'") && (text.endsWith(" and no configuration selects'") || isAbsentValue(text)) ? text.slice(1, -1) : undefined;
-}
+/**
+ * What the reading leaves the value of `f` unread for: a path gives it, the variants of its variation do, there is none of it, or
+ * it is of an end that is not read. Its value is then this text, which is no text of the model: a report says it as the reason.
+ */
+export const unreadHere = (f: ElementRecord): string | undefined => (typeof f.attrs.unread === 'string' && f.attrs.value === `'${f.attrs.unread}'` ? f.attrs.unread : undefined);
+
+/** The attributes of a value that is not read: `text`, quoted, in its place. */
+const unread = (text: string): Record<string, AttrValue> => ({ value: text, unread: text.slice(1, -1) });
 
 function setUnread(m: Model, id: ElementId, chain: string): void {
-  m.setAttrs(id, { value: UNREAD(chain), valueText: undefined, unit: undefined, defaultValue: undefined });
+  m.setAttrs(id, { ...unread(UNREAD(chain)), valueText: undefined, unit: undefined, defaultValue: undefined });
 }
 
 /** As a `default`: what a variant states in its place is no second value, nor is it one beside a binding (`noOne`). */
-const setNoOne = (m: Model, id: ElementId, value: string): ElementRecord => m.setAttrs(id, { value, valueText: undefined, unit: undefined, defaultValue: true, initialValue: undefined, noOne: true });
+const setNoOne = (m: Model, id: ElementId, value: string): ElementRecord => m.setAttrs(id, { ...unread(value), valueText: undefined, unit: undefined, defaultValue: true, initialValue: undefined, noOne: true });
+
+/** Leave the value of the feature `id` unread, for the reason `why`. */
+export const leaveUnread = (m: Model, id: ElementId, why: string): ElementRecord => setNoOne(m, id, quoted(why));
 
 /** The feature `scope` has under `name`, its own or inherited, the most specific; `undefined` where two answer. */
 export function featureNamed(m: Model, scope: ElementId, name: string): ElementRecord | undefined {
@@ -435,7 +441,7 @@ function nest(m: Model, p: PathValue): ElementId | null | undefined {
     return p.leaf;
   }
   const id = `${scope}::path::${target.id}`;
-  m.create('AttributeUsage', { id, ownerId: scope, attrs: { value: UNREAD(p.chain) } });
+  m.create('AttributeUsage', { id, ownerId: scope, attrs: unread(UNREAD(p.chain)) });
   m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [target.id] });
   land(m, id, target.id, scope);
   return id;

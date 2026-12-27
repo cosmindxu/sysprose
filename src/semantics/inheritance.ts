@@ -290,7 +290,7 @@ export function hiddenByName(
   return found;
 }
 /** A directed feature, or a requirement's subject, actor or stakeholder (a ParameterMembership): it redefines the general's. */
-function isParameter(f: ElementRecord): boolean {
+export function isParameter(f: ElementRecord): boolean {
   return f.attrs.direction !== undefined || f.attrs.requirementRole !== undefined;
 }
 const hiddenCaches = new WeakMap<

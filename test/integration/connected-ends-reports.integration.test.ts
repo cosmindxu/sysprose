@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { serializeModel } from '../../src/text/serializer';
 import { loadModelText } from '../../src/text/load';
 import { ModelApi } from '../../src/api/sdk';
+import type { Model } from '../../src/core';
+import { boundsReport, consistencyReport, obligationsReport, verifyModel } from '../../src/api/verification';
 import { icdReport } from '../../src/semantics/icd';
 import { linkBudgetReport } from '../../src/semantics/link-budgets';
 import { pathValuesNested } from '../../src/semantics/path-values';
@@ -90,6 +92,20 @@ describe('a value read through an end', () => {
     expect(said.hint).toContain('A constraint written in it is checked for each allocation typed by it');
   });
 
+  // Each hint said that no verdict rests on it, and to read the results as if it were not there; the first message, that it has no ends.
+  it.each([
+    ['allocation al : L { end x ::> u; end y ::> v; }', 'names its ends in its body'],
+    ['allocation al : L allocate (u, v, w);', 'more than two ends'],
+    ['allocation al : L;', 'no ends of its own'],
+  ])('what is said of an allocation that is kept as written agrees with the checks: %s', async (written, why) => {
+    const { model, report } = await loadModelText(`package P { private import ScalarValues::*; part def Q { attribute dia : Real default = 1.0; } allocation def L { end part x : Q; end part y : Q; constraint c { x.dia == y.dia } }
+      part sys { part u : Q { attribute :>> dia = 2.0; } part v : Q; part w : Q; ${written} } }`);
+    expect(new ModelApi(model!).checkConstraints().map((r) => r.result)).toEqual(['unknown']);
+    const said = report.diagnostics.find((d) => d.code === 'mapper/kept-as-written' && d.message.includes('allocation al'))!;
+    expect(said.message).toContain(why);
+    expect(said.hint).toContain('a constraint that its definition states over its ends is left undecided');
+  });
+
   // Read at the default of the port's type, 1.0, the constraint was VIOLATED in both configurations; it holds in both.
   it('a family says that it does not read one', async () => {
     const { model } = await loadModelText(`package P { private import ScalarValues::*; port def NP { attribute dia : Real default = 1.0; } interface def F { end a : NP; end b : NP; } part def Q { attribute q : Real = 1.0; }
@@ -110,5 +126,57 @@ describe('a value read through an end', () => {
     expect(saved.slice(0, saved.indexOf('\n}'))).not.toMatch(/\bref\b|::end|::relation|redefines/);
     expect(saved).toMatch(/interface i : F\s+connect n to s/);
     expect(found.every((f) => !f.includes('::end::') && !f.includes('::relation'))).toBe(true);
+  });
+});
+
+describe('what this tool says in place of a value it does not read', () => {
+  const load = async (body: string): Promise<Model> => (await loadModelText(`package P { private import ScalarValues::*; port def NP { attribute dia : Real default = 2.0; } ${body} }`)).model!;
+  const F = 'interface def F { end a : NP; end b : NP; constraint k { a.dia <= b.dia } }';
+  const PT = 'part def Q { attribute q : Real default = 1.0; } variation part pt : Q { variant part va { attribute :>> q = 5.0; } variant part vb { attribute :>> q = 6.0; } }';
+  const WHY = /connected to it|another order|in place of the default|the variation pt|multiplicity 0/;
+
+  it.each([
+    ['of an end nothing is connected to', `${F} part s { interface i : F; }`, ['dia == 2']],
+    ['of ends in another order', `${F} part s { port n : NP; port m : NP; interface i : F connect b ::> n to a ::> m; }`, ['dia == 2']],
+    ['of a port an interface gives a value', `interface def F { end a : NP; end b : NP { attribute :>> dia = 7.0; } } part s { port n : NP; port m : NP; interface i : F connect n to m; }`, ['dia == 2', 'dia == 7']],
+    ['of a variation', `part s { ${PT} }`, ['dia == 2', 'q == 1', 'q == 5', 'q == 6', 'q']],
+    ['of a part there is none of', `part def Q { attribute q : Real default = 1.0; } part s { part w : Q[0]; constraint k { w.q <= 2.0 } }`, ['dia == 2', 'q == 1', 'w', 'q']],
+  ])('is no axiom %s: it is the reason why there is none', async (_name, body, axioms) => {
+    const model = await load(body);
+    const { obligations } = obligationsReport(model);
+    const values = obligations.filter((o) => o.source === 'feature-value');
+    expect(values.map((o) => o.expression)).toEqual(axioms);
+    // One without a value stands with its name alone, and is counted among those refused.
+    for (const o of values) if (!o.expression.includes('==')) expect(o.encodable).toMatchObject({ reason: 'unread-definition', detail: expect.stringMatching(WHY) as string });
+    for (const report of [obligationsReport(model), await consistencyReport(model, { withValues: true })]) {
+      expect(JSON.stringify(report)).not.toMatch(/"(?:expression|name|value|text)":"[^"]*(?:connected to it|another order|in place of the default|the variation pt|multiplicity 0)/);
+    }
+  });
+
+  it('nor is a word of it a name of the model', async () => {
+    // `none` was read out of "the multiplicity 0 leaves none", so what is written in the part of that name was undecided for w.
+    const model = await load(`${F} part def Q { attribute q : Real; } part none { interface i : F; attribute g : Real = i.a.dia; constraint c { g <= 5.0 } } part s { part w : Q[0]; }`);
+    const row = new ModelApi(model).checkConstraints().find((r) => r.expression === 'g <= 5.0')!;
+    expect(row).toMatchObject({ result: 'unknown', message: expect.stringContaining('the end `a` of P::none::i is not read: nothing is connected to it') as string });
+  });
+
+  it('nor a bound', async () => {
+    const model = await load(`${F} part s { interface i : F; attribute g : Real = i.a.dia; }`);
+    const { bounds } = await boundsReport(model, { measure: 'P::s::g', sense: 'both' });
+    expect(bounds.map((b) => [b.value, b.outcome])).toEqual([[null, 'inconclusive'], [null, 'inconclusive']]);
+    for (const b of bounds) expect(b.detail).toContain('nothing is connected to it');
+  });
+
+  // `check` said that `a.dia` has no value this tool can work out, where `verify` named the connection and why.
+  it.each([
+    ['nothing is connected', 'interface i : F;', 'the end `a` of P::s::i is not read: nothing is connected to it'],
+    ['the order is another', 'interface i : F connect b ::> n to a ::> m;', 'the end `a` of P::s::i is not read: the ends are written in another order than its definition has them'],
+  ])('and it is the same sentence in the check and in `verify` where %s', async (_name, i, why) => {
+    const model = await load(`${F} part s { port n : NP; port m : NP; ${i} constraint c { i.a.dia <= 5.0 } }`);
+    const checked = new ModelApi(model).checkConstraints().flatMap((r) => [...(r.expression.includes('i.a') ? [r.message] : []), ...(r.instances ?? []).map((x) => x.message)]);
+    const verified = (await verifyModel(model, { engine: 'literal' })).results.filter((r) => r.claim === 'inconclusive').map((r) => r.detail);
+    expect(checked).toHaveLength(2);
+    expect(verified).toHaveLength(2);
+    for (const said of [...checked, ...verified]) expect(said).toContain(why);
   });
 });

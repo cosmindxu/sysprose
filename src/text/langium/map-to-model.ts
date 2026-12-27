@@ -2970,10 +2970,21 @@ class Mapper {
    */
   private readonly keptNodes = new Set<AstNode>();
 
-  private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string): void {
+  private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string, hint?: string): void {
     this.keptNodes.add(node);
     this.create('ReferenceUsage', { ownerId: ownerId ?? undefined, attrs: { keywordless: true, keptStatement: form, unparsedText: node.$cstNode?.text ?? '' } });
-    this.sayKept(node, form, why);
+    this.sayKept(node, form, why, hint);
+  }
+
+  /** What its definition states over its ends is asked of it too, and has no answer there ({@link endUnreadBecause} of `connected-ends`). */
+  private keepAllocation(node: Allocate | Definition, ownerId: ElementId | null): void {
+    const inBody = node.body?.members.some((m) => 'prefixes' in m && (m.prefixes as string[]).includes('end')) === true;
+    const why = inBody
+      ? 'an allocation that names its ends in its body (SysML v2 §7.15); the allocation checks follow `allocate … to …`'
+      : 'source' in node && node.source !== undefined
+        ? 'an allocation among more than two ends (SysML v2 §7.15); the allocation checks follow pairs'
+        : 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here';
+    this.keepAsWritten(node, ownerId, 'allocation', why, 'Nothing has to change. The allocation checks do not follow it, and a constraint that its definition states over its ends is left undecided.');
   }
 
   private sayKept(node: AstNode, form: string, why: string, hint?: string): void {
@@ -3806,7 +3817,7 @@ class Mapper {
 
   private mapAllocate(node: Allocate, ownerId: ElementId | null): void {
     if (node.source === undefined || node.moreEnds.length > 0) {
-      this.keepAsWritten(node, ownerId, 'allocation', node.source === undefined ? 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here' : 'an allocation among more than two ends (SysML v2 §7.15); the allocation checks follow pairs');
+      this.keepAllocation(node, ownerId);
       return;
     }
     const definedBy = node.specializations.filter((sp) => sp.op === ':').flatMap((sp) => sp.types);
@@ -4435,7 +4446,7 @@ class Mapper {
     if (node.keyword === 'connect') (node as { keyword: string }).keyword = 'connection';
     // `abstract ref allocation f2l [0..1] { … }`: declared, and given its ends elsewhere.
     if (node.keyword === 'allocation' && !node.isDef) {
-      this.keepAsWritten(node, ownerId, 'allocation', 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here');
+      this.keepAllocation(node, ownerId);
       return;
     }
     if (this.isNamedByKermlWord(node, ownerId)) {
