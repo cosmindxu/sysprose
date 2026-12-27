@@ -9,6 +9,7 @@ import { executionReport, simulationReport } from '../../src/api/analytics';
 import { isSimulatable, machinesToRun } from '../../src/semantics/simulate';
 import { reachReport, stateMachinesIn } from '../../src/semantics/mc/explore';
 import { useAppStore } from '../../src/ui/store';
+import { machinesInsideSentence } from '../../src/semantics/mc/patterns';
 import { noMachineRefusal } from '../../src/semantics/mc/report-lines';
 
 const load = async (body: string): Promise<any> => (await loadModelText(`package P { private import ScalarValues::*; item def e; item def f; ${body} }`, { fileName: 'm.sysml' })).model;
@@ -92,6 +93,11 @@ describe('one list of machines', () => {
       const m = await load(body);
       expect(noMachineRefusal(m, named(m, name).id)!.message).toMatch(/is a state machine that is not walked: no transition/);
     }
+    // what it says of the machines written inside such a definition does not name the definition
+    const lone = await load(`${D} state def MD :> D { ${machineOf('q').replace('exhibit state', 'state def')} }`);
+    expect(machinesInsideSentence(lone, named(lone, 'MD').id)).toBe('The machine written inside it, `P::MD::q`, is checked when it is named itself.');
+    const plain = await load(`${D} state def MD :> D;`);
+    expect(machinesInsideSentence(plain, named(plain, 'MD').id)).toBe('');
     // a usage of a machine is reported through that, one with states and no transition anywhere is none, and one of the list is not named twice
     for (const body of [`${D} part h { exhibit state u1 : D; }`, 'state def N { entry; then a; state a; } state M : N;', `${D} state def MD :> D { state c; transition first b accept e then c; }`]) expect((await of(body))[1], body).toEqual([]);
   });

@@ -1079,8 +1079,8 @@ describe('well-formedness rules against findings worked out from the declaration
     expect(await claim('state b : BD;', 'state def BD { entry assign n := 5; }')).toBe('inconclusive');
     expect(await claim('state b :> bb;', 'state bb { entry assign n := 5; }')).toBe('inconclusive');
     expect(await claim('state b : BD;', 'state def BD { state x; state y; }')).toBe('pass'); // nothing inherited moves it
-    // Nothing leaves `c`, and what it inherits has no effect: it stays inside.
-    expect(await claim('state b; state k : BD;', 'state def BD { state x; state y; transition first x accept E then y; }')).toBe('pass');
+    // Nothing leaves `k`, and its states move: it was called stuck at once.
+    expect(await claim('state b; state k : BD;', 'state def BD { state x; state y; transition first x accept E then y; }')).toBe('inconclusive');
   });
 
   it('a run performs what a step is of, a body where its step stands, and names what nothing leads to', async () => {

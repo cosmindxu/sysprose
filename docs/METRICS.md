@@ -52,17 +52,20 @@ A definite answer is one that says true, false, "nothing to show", a value, a bo
 
 Small models are drawn at random. A second reader, written from the text of the standard and sharing no code with the tool,
 works out what each model says. Where the tool gives a definite answer that the text does not give, it is wrong. There are
-eight areas: requirement values, proofs, bounds, refinement, actions, values over a run, state machines, and the walk over
-all states. The seeds are named beside the figures, so that anybody can draw the same models again.
+fourteen areas: requirement values, proofs, bounds, refinement, actions, values over a run, state machines, the walk over
+all states, the load on links, rules written in other forms (constraints with parameters, sums over several parts, the ends
+of an interface), fault trees, which requirements are covered, ports in ports, and designs left open. The last five are new
+with the fourth release. The seeds are named beside the figures, so that anybody can draw the same models again.
 
 What it does not say:
 
-- The random models are small and use the part of the language the second reader knows. Links, items, interfaces, variants,
-  fault trees and views are not drawn. No wrong answer here means none of these kinds was found, not that there is none.
+- The random models are small and use the part of the language the second reader knows. Variants and views, for example, are
+  not drawn. No wrong answer here means none of these kinds was found, not that there is none.
 - The second reader can be wrong too. Each disagreement was settled by hand from the standard, and in many of them
   it was the second reader that had to be put right.
 - For proofs, bounds and refinement the second reader looks for a design that breaks the answer, over a grid of values. A
-  wrong answer that only a value between the grid's points shows is missed.
+  wrong answer that only a value between the grid's points shows is missed. The area of designs left open has no such grid:
+  its models hold only sums and multiples, and for those each question is worked out exactly.
 - One fault can give several wrong answers, and a fault of a rare kind of model gives none in most samples.
 - The numeric check may give an answer for a feature with no value, at a value it solved for. Those are counted apart and
   not compared.

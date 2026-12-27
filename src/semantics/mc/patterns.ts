@@ -833,7 +833,8 @@ export function loneCarriersIn(model: Model, scopeId?: ElementId): ElementRecord
  * `reach` walks — so a refusal never speaks for the other command.
  */
 export function machinesInsideSentence(model: Model, definitionId: ElementId, verb = 'checked'): string {
-  const inside = stateMachinesIn(model, definitionId).map((m) => `\`${model.qualifiedName(m.id) || m.id}\``);
+  // One that has its steps from another is a machine where it is asked for, and is not written inside itself.
+  const inside = stateMachinesIn(model, definitionId).filter((m) => m.id !== definitionId).map((m) => `\`${model.qualifiedName(m.id) || m.id}\``);
   if (inside.length === 0) return '';
   return inside.length === 1
     ? `The machine written inside it, ${inside[0]}, is ${verb} when it is named itself.`

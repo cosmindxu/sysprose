@@ -37,6 +37,23 @@ describe('`satisfy r;` with no `by` (SysML §7.21.4)', () => {
   });
 });
 
+describe('`satisfy r by S::c;` where the type S has redefined c away (KerML §7.3.4.5)', () => {
+  const body = (heir: string): string => `requirement r; part def C; part def S0 { part c : C; } part def S :> S0 { ${heir} } satisfy r by S::c;`;
+  it('is a link in no report', async () => {
+    const m = await load(body('part c2 :>> c;'));
+    expect(links(m, 'Satisfy')).toEqual([]);
+    expect(requirementSatisfaction(m).satisfied).toBe(0);
+    expect(traceabilityMatrix(m, 'PartUsage', 'RequirementUsage', 'Satisfy').links).toEqual([]);
+    expect(buildTraceabilityMatrix(m, 'PartUsage', 'RequirementUsage', 'Satisfy').cells).toEqual([]);
+    expect(buildRequirementsTable(m).rows[0]!.refs.satisfiedBy).toEqual([]);
+    expect(contractsOf(m)[0]!.satisfiedBy).toEqual([]);
+  });
+  it('and is one where S has it from its general, or gives it under its own name', async () => {
+    expect(links(await load(body('part e : C;')), 'Satisfy')).toEqual(['S0::c r']);
+    expect(links(await load(body('part c :>> c;')), 'Satisfy')).toEqual(['S::c r']);
+  });
+});
+
 describe('`verify r;` in an objective (SysML §7.24.2)', () => {
   it('is said by the case, and by each case that has the objective from it', async () => {
     const m = await load('requirement r; requirement q; verification def C { objective { verify r; } } verification a : C; verification b :> a; verification c { objective { verify q; } } verification d;');

@@ -79,6 +79,36 @@ describe('interface conformance', () => {
     expect(f[0]).toMatch(/do not conform \(SysML v2 §7\.12\.1\): `out update : Msg`.*meets `out update`/);
   });
 
+  describe('nested ports that go the same way: by the letter they fit, and it is said (§8.4.8.1)', () => {
+    const NEST = `package P { item def Fluid; port def Tap { out item f : Fluid; out item g : Fluid; } port def Panel { port tap : Tap; }
+      part def A { port a : Panel; } part def B { port b : Panel; } part def C { port c : ~Panel; }`;
+    const said = async (more: string) => on(await bound(`${NEST} ${more} }`), connectionCompatibility, 'P::sys::n');
+
+    it('names the feature at the end it is of, and what it meets at the other', async () => {
+      expect(await said('part sys { part x : A; part y : B; connection n connect x.a to y.b; }')).toEqual([
+        'Connection "P::sys::n" joins ports with nested ports that are not opposite in direction: `out tap.f : Fluid` of P::sys::x::a meets `out tap.f` on P::sys::y::b (3 more features). ' +
+          'By the letter of the standard they fit, because a nested port has no direction (SysML v2 §8.4.8.1); usually it is a mistake all the same.',
+      ]);
+    });
+
+    it('says nothing where one of the two is conjugated', async () => {
+      expect(await said('part sys { part x : A; part y : C; connection n connect x.a to y.c; }')).toEqual([]);
+    });
+
+    it('says what the standard does ask first, where that is missing too', async () => {
+      const both = await said(`port def Q { port tap : Tap; out item h : Fluid; } part def D { port d : Q; } part sys { part x : D; part y : D; connection n connect x.d to y.d; }`);
+      expect(both).toHaveLength(1);
+      expect(both[0]).toMatch(/do not conform \(SysML v2 §7\.12\.1\): `out h : Fluid` of P::sys::x::d meets `out h` on P::sys::y::d/);
+      expect(both[0]).not.toContain('By the letter');
+    });
+
+    it('names the right ends for a nested feature that has no counterpart', async () => {
+      const [f] = await said(`port def Tap2 { attribute k : ScalarValues::Real; out item f : Fluid; } port def Panel2 { port tap : Tap2; } part def E { port e : Panel2; }
+        port def Tap3 { in item f : Fluid; } port def Panel3 { port tap : Tap3; } part def F { port e : Panel3; } part sys { part x : F; part y : E; connection n connect x.e to y.e; }`);
+      expect(f).toMatch(/`undirected tap\.k : [\w:]*Real` of P::sys::y::e has no same-named feature of a conforming definition on P::sys::x::e/);
+    });
+  });
+
   it('G4: a flow whose payload conforms to neither end feature', async () => {
     const m = await bound(`package P {${DEFS}
     part sys { part a : Drone; part b : Drone; flow g4 of Report from a.meshOut.update to b.meshIn.update; }

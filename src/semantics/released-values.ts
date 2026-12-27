@@ -11,13 +11,16 @@
  * `bind Bus::voltage = Pack::voltage;` in a rack names the features of the types for those of its parts: what the one Bus of
  * the model has. While there is one, that value stays one value under the type's name; where there are more, the relation does
  * not say of which it holds, and is not read.
+ *
+ * What says one thing of several items for the one value the model states of them, `4 * w.mass` for the sum of four masses, is not
+ * read either once that value is released ({@link readingWithout}).
  */
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { conforms } from './conformance';
 import { effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Refusal } from './contracts';
 import { obligationsOf, type Obligation, type ObligationOptions } from './obligations';
-import { boundReading, isOne, releasedReading, STEP_KINDS } from './path-values';
+import { boundReading, isOne, readingWithout, releasedReading, STEP_KINDS } from './path-values';
 
 export interface ReleasedRows {
   /** The model without the values released: what `rows` is the worklist of. */
@@ -40,7 +43,13 @@ export function releasedRows(
   if (names.size === 0 && (opts.ids === undefined || opts.ids.size === 0)) return { model, rows, free: names };
   const released = new Set<ElementId>(opts.ids ?? []);
   for (const el of model.all()) if (el.attrs.isLibrary !== true && names.has(effectiveQualifiedName(model, el.id))) released.add(el.id);
-  if (released.size === 0) return { model, rows, free: names };
+  // The value of one instance is released by its symbol, which no element has.
+  const open = new Set(released);
+  for (const { vars } of rows) for (const v of vars) if (names.has(v.qualifiedName) && !open.has(v.featureId)) for (const g of [v.featureId, ...redefinedClosure(model, model.require(v.featureId)).map((f) => f.id)]) open.add(g);
+  if (released.size === 0) {
+    const reading = readingWithout(model, (id) => open.has(id));
+    return { model: reading, rows: reading === model ? rows : obligationsOf(reading, opts.worklist ?? {}), free: names };
+  }
   const bound = new Map([...released].flatMap((id) => { const g = boundAbove(model, id, released); return g === undefined ? [] : [[id, g] as const]; }));
   const key = `${[...released].sort().join('\n')}\n\n${[...names].sort().join('\n')}\n\n${opts.worklist?.scopeId ?? ''}\n\n${(opts.worklist?.reads ?? []).join('\n')}`;
   const hit = last.get(rows);
@@ -57,14 +66,15 @@ export function releasedRows(
   // A value the relations name by its type stays where there is one of that type. The worklist at hand names it as the released
   // one does, so this is settled before that one is made: to make it is what a run spends its time on.
   const stays = (list: readonly Obligation[]): ElementId[] => [...new Set([...namedByType(model, list, released).values()].flat())].filter((id) => isInstantiatedOnce(model, model.get(id)!.ownerId!));
-  for (const id of stays(rows)) released.delete(id);
-  let reading = released.size === 0 ? model : releasedReading(model, released);
-  let again: readonly Obligation[] = released.size === 0 ? rows : obligationsOf(reading, opts.worklist ?? {});
+  for (const id of stays(rows)) [released, open].forEach((s) => s.delete(id));
+  const from = readingWithout(model, (id) => open.has(id));
+  let reading = released.size === 0 ? from : releasedReading(from, released);
+  let again: readonly Obligation[] = reading === model ? rows : obligationsOf(reading, opts.worklist ?? {});
   const more = stays(again);
   if (more.length > 0) {
     for (const id of more) released.delete(id);
-    reading = released.size === 0 ? model : releasedReading(model, released);
-    again = released.size === 0 ? rows : obligationsOf(reading, opts.worklist ?? {});
+    reading = released.size === 0 ? from : releasedReading(from, released);
+    again = reading === model ? rows : obligationsOf(reading, opts.worklist ?? {});
   }
   const byType = namedByType(model, again, released);
   if ([...byType.values()].flat().some((id) => released.has(id))) again = again.map((r) => ((byType.get(r.element.id) ?? []).some((id) => released.has(id)) && r.encodable === true ? { ...r, encodable: OF_WHICH } : r));

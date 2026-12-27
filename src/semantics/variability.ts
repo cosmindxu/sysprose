@@ -99,7 +99,8 @@
  */
 import { familyReading } from './path-values';
 import { withWritten } from './written-text';
-import type { ElementRecord, Model } from '@core/index';
+import type { ElementId, ElementRecord, Model } from '@core/index';
+import { unreadCall } from './calculation-calls';
 import { assertedOfFeatures, assertedOutside, isAssertion, type Asserted, type Points } from './family-assertions';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
@@ -178,6 +179,8 @@ export interface ConstraintRow {
   asserted?: true;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   read: boolean;
   reason?: string;
 }
@@ -227,6 +230,8 @@ export interface FamilyEvaluation {
   id: string;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   /** holds only when EVERY enumerated configuration holds; never while one is undecided. */
   verdict: 'holds' | 'violated' | 'undecided';
   holds: number;
@@ -318,6 +323,8 @@ export interface DisplacedConstraint {
   id: string;
   name: string;
   text: string;
+  /** The words of the file, where `text` is what they are read as. */
+  written?: string;
   reason: string;
   placement: 'configuration-body' | 'variant-body' | 'enclosing-element' | 'nested-element' | 'require-assume';
   /** `configuration`: it withholds that configuration's verdict; `family`: it makes the family count an upper bound. */
@@ -1658,8 +1665,11 @@ function pointIn(model: Model, cfg: ElementRecord, p: VariabilityPoint, variant:
   return variant;
 }
 
-function evaluateText(model: Model, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
+/** The text of the constraint `id` in one configuration. */
+function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
   const configuration = selText([...sc.alias.values()], sel).join(', ');
+  const why = unreadCall(model, id);
+  if (why !== undefined) return { configuration, word: 'UNDECIDED', values: [], reason: why };
   const read: string[] = [];
   let node;
   // A body with `[unit]` literals is parsed with each folded; both forms are evaluated with units, as a check's body is.
@@ -1846,7 +1856,7 @@ const assertedIn = (a: Asserted, sel: Sel): boolean => a.of.length === 0 || a.of
 
 /** An assertion of {@link assertedOfFeatures} read in one configuration: nothing is violated where it is not asserted. */
 function evaluateAsserted(model: Model, a: Asserted, text: string, sc: EvalScope, sel: Sel): ConfigurationEvaluation {
-  return assertedIn(a, sel) ? evaluateText(model, text, sc, sel) : { configuration: selText([...sc.alias.values()], sel).join(', '), word: 'HOLDS', values: [] };
+  return assertedIn(a, sel) ? evaluateText(model, a.constraint.id, text, sc, sel) : { configuration: selText([...sc.alias.values()], sel).join(', '), word: 'HOLDS', values: [] };
 }
 
 /** An assertion of {@link assertedOfFeatures} as a row of the family, which no `point == point::variant` stands in. */
@@ -1894,7 +1904,7 @@ function evaluateFamily(
     const inDefinition = inDefinitions.get(row);
     const per = (all ?? []).map((sel) => ({
       cfg: `the configuration ${selText(f.points, sel).join(', ')}`,
-      r: inDefinition === undefined ? evaluateText(model, row.text, sc, sel) : evaluateAsserted(model, inDefinition.asserted, row.text, sc, sel),
+      r: inDefinition === undefined ? evaluateText(model, row.id, row.text, sc, sel) : evaluateAsserted(model, inDefinition.asserted, row.text, sc, sel),
     }));
     const ev = summarise('constraint', row.id, nameOrText(row.name, row.text), row.text, per.map((x) => x.r), all?.length ?? 0, unreadOther(inDefinition?.open === false ? 0 : 1), all !== null);
     out.push(ev);
@@ -1903,7 +1913,7 @@ function evaluateFamily(
     for (const [cid, c] of inDefinition !== undefined ? [] : completeCfgs) {
       // In the configuration's own values: it may replace a default of the family.
       const cfg = model.require(cid);
-      const r = evaluateText(model, row.text, { alias, holder: cfg, cfg }, c.sel);
+      const r = evaluateText(model, row.id, row.text, { alias, holder: cfg, cfg }, c.sel);
       readIn(own, cid, { id: row.id, name: ev.name, r, qualified: ev.qualified });
       if (r.word === 'VIOLATED') {
         diags.push({ code: VARIABILITY_CODES.configurationViolates, severity: ev.qualified ? 'warning' : 'error', message: `${c.name}: the constraint ${ev.name} is VIOLATED (${r.values.join(', ')})`, elementId: cid });
@@ -1939,7 +1949,7 @@ function evaluateFamily(
       if (subjectName === undefined || bodies.length === 0 || texts.some((t) => t === '') || assumes.length > 0) {
         return { configuration: cfgLabel, word: 'UNDECIDED', values: [], reason: 'the requirement has no subject, no `require constraint` body, or an `assume` (not read)' };
       }
-      const rs = texts.map((t) => evaluateText(model, t, at, sel));
+      const rs = texts.map((t, i) => evaluateText(model, bodies[i]!.id, t, at, sel));
       const bad = rs.find((r) => r.word === 'VIOLATED');
       const und = rs.find((r) => r.word === 'UNDECIDED');
       const values = [...new Set(rs.flatMap((r) => r.values))];
@@ -1993,7 +2003,7 @@ function assertedInConfigurations(model: Model, f: Formula, completeCfgs: Map<st
     const cfg = model.require(id);
     return assertedOfFeatures(model, cfg, points).filter((a) => assertedIn(a, c.sel)).map((a) => {
       const row = assertedRow(a);
-      const r: ConfigurationEvaluation = 'text' in a.as ? evaluateText(model, row.text, { alias, holder: cfg, cfg }, c.sel) : { configuration: c.name, word: 'UNDECIDED', values: [], reason: a.as.why };
+      const r: ConfigurationEvaluation = 'text' in a.as ? evaluateText(model, row.id, row.text, { alias, holder: cfg, cfg }, c.sel) : { configuration: c.name, word: 'UNDECIDED', values: [], reason: a.as.why };
       return { configuration: { id, name: c.name }, row, r };
     });
   });
@@ -2090,6 +2100,8 @@ function constraintsOf(model: Model, owner: ElementRecord, points: VariabilityPo
     try {
       if (c.attrs.negated === true || c.attrs.isNegated === true) throw new Refuse('is a negated assertion');
       if (text === '') throw new Refuse('has no expression body');
+      const why = unreadCall(model, c.id);
+      if (why !== undefined) throw new Refuse(`says what this tool does not read: ${why}`);
       if (!points.some((p) => text.includes(p.name))) throw new Refuse('mentions no variation point of this owner (not a selection constraint)');
       const ast = resolveAst(parseConstraint(text), points);
       row.read = true;

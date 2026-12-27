@@ -89,10 +89,10 @@ class Forms {
     else this.out.push(`part ${part} : ${def} { ${redefs.join(' ')} }`);
     return { own, given, def, parts: special ? [part, `${def}s`] : [part] };
   }
-  private want(form: Wanted['form'], h: { def: string; parts: readonly string[]; own: Amounts; given: Amounts }, name: string, truth: (v: Amounts) => Truth, reads: readonly string[], mayBeOpen?: Wanted['mayBeOpen']): void {
-    const more = mayBeOpen === undefined ? {} : { mayBeOpen };
+  private want(form: Wanted['form'], h: { def: string; parts: readonly string[]; own: Amounts; given: Amounts }, name: string, truth: (v: Amounts) => Truth, reads: readonly string[], open?: (v: Amounts) => Wanted['mayBeOpen']): void {
+    const more = (v: Amounts): Pick<Wanted, 'mayBeOpen'> => { const mayBeOpen = open?.(v); return mayBeOpen === undefined ? {} : { mayBeOpen }; };
     const constraint = `${h.def}::${name}`;
-    this.wants.push({ constraint, at: [], truth: truth(h.own), form, ...more }, { constraint, at: h.parts, truth: truth(h.given), form, asDeclared: reads.every((k) => h.own[k] === h.given[k]), ...more });
+    this.wants.push({ constraint, at: [], truth: truth(h.own), form, ...more(h.own) }, { constraint, at: h.parts, truth: truth(h.given), form, asDeclared: reads.every((k) => h.own[k] === h.given[k]), ...more(h.given) });
   }
 
   /** `sum((a, b, c)) <= limit`, plainly, times a number, beside another term, or through a feature worked out from it. */
@@ -202,7 +202,7 @@ class Forms {
     // a value written with `=` is given once
     const how = where === 2 ? 0 : d.upTo(5);
     if (how < 2) return this.want('bodies', h, name, (v) => this.judge(v.a, op, q), ['a']);
-    this.want('bodies', h, name, (v) => this.judge(v.a, op, q), ['a'], 'all');
+    this.want('bodies', h, name, (v) => this.judge(v.a, op, q), ['a'], () => 'all');
     const other = this.amount();
     const [x, value] = [`x${n}`, this.written(other, mass)];
     this.out.push(
@@ -234,7 +234,7 @@ class Forms {
     const name = all ? `lim${n}` : `c${n}`;
     const use = `${all ? `assert lim${n}` : `constraint c${n} :> lim${n}`} { in p = a;${given ? ` in q = ${this.written(most, mass)};` : ''} }`;
     this.out.push(`part def H${n} { attribute a : ${type} default = ${this.written(u, mass)}; ${use} }`, `part h${n} : H${n} { attribute :>> a = ${this.written(v, mass)}; }`);
-    this.want('bodies', { def: `H${n}`, parts: [`h${n}`], own: { a: u }, given: { a: v } }, name, (x) => this.judge(x.a, op, most), ['a'], all ? 'proofs' : undefined);
+    this.want('bodies', { def: `H${n}`, parts: [`h${n}`], own: { a: u }, given: { a: v } }, name, (x) => this.judge(x.a, op, most), ['a'], () => (all ? 'proofs' : undefined));
   }
 
   /** A requirement that requires, or assumes, a constraint of a definition. */
@@ -285,7 +285,7 @@ class Forms {
       // The second half is as true of any amount as of none: a proof may say so where the amount is not given.
       const [x, y] = [this.judge(v.a, op, there), this.judge(v.most ?? 0, op, this.add([v.most ?? 0, there]))];
       return x === 'false' || y === 'false' ? 'false' : x === 'open' || y === 'open' ? 'open' : 'true';
-    }, ['a', 'most'], mass ? 'all' : 'numeric');
+    }, ['a', 'most'], (v) => (mass || (!beside && v.most === undefined) ? 'all' : 'numeric'));
   }
 
   /** A plain number beside a mass, in the body or as the value of a parameter: which unit it is in is said nowhere. */

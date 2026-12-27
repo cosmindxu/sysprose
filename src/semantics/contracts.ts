@@ -66,7 +66,7 @@ import {
 } from './defining-equation';
 import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import {
   parseRelationBody,
@@ -1627,6 +1627,45 @@ function clauseRole(el: ElementRecord): 'assume' | 'require' | undefined {
 /** {@link clauseRole}, for a reader of what a requirement inherits. */
 export const clauseRoleOf = clauseRole;
 
+/** A requirement in a requirement is a required constraint of it, unless it is only referred to, given to it or a variant (SysML v2 §7.21.1). */
+const isRequirementIn = (model: Model, f: ElementRecord): boolean =>
+  (f.eClass === 'RequirementUsage' || f.eClass === 'ConcernUsage') &&
+  f.attrs.isRef !== true && f.attrs.direction === undefined && f.attrs.isVariant !== true && !isNonNormativeStatement(model, f.id);
+
+/**
+ * What a requirement assumes and requires, its own and what it inherits, however each is written (SysML v2 §7.21.1): with a formula, by
+ * a type, by a name (`require lim;`), as a concern it frames (§8.3.21.5), as a requirement in it, or in a way this tool does not read.
+ * A constraint that redefines a clause is one (KerML §7.3.4.5). A {@link Contract} holds those of `assume` and `require` with a formula.
+ */
+export function statedClauses(model: Model, id: ElementId): ElementRecord[] {
+  const isClause = (f: ElementRecord): boolean => f.eClass === CLAUSE_KIND && (clauseRole(f) !== undefined || f.attrs.requirementRole === 'frame');
+  return effectiveFeatures(model, id).filter((f) => {
+    if (!isRequirementIn(model, f) && !(f.eClass === CLAUSE_KIND && [f, ...redefinedClosure(model, f)].some(isClause))) return false;
+    const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+    return owner !== undefined && (owner.id === id || filesOwnClauses(model, owner, 'requirement'));
+  });
+}
+
+/** `a`, `b` and 7 more. */
+const someOf = (names: readonly string[]): string =>
+  names.length === 1 ? names[0]! : names.length <= 4 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
+
+/**
+ * What to say of a requirement that has clauses and no formula: "`require lim` holds no formula here, so there is nothing to encode",
+ * "`a` in it is judged by itself, …". `undefined` where it has no clause, or one with a formula.
+ */
+export function noFormulaSentence(model: Model, id: ElementId): string | undefined {
+  const clauses = statedClauses(model, id);
+  if (clauses.some((c) => typeof c.attrs.expression === 'string')) return undefined;
+  const [written, inIt] = [clauses.filter((c) => c.eClass === CLAUSE_KIND), clauses.filter((c) => c.eClass !== CLAUSE_KIND)];
+  const words = (c: ElementRecord): string => [c.attrs.requirementRole ?? 'constraint', c.attrs.declares, effectiveNameOf(model, c)].filter((w) => typeof w === 'string').join(' ');
+  const said = [
+    ...(written.length === 0 ? [] : [`${someOf(written.map((c) => `\`${words(c)}\``))} ${written.length === 1 ? 'holds' : 'hold'} no formula here`]),
+    ...(inIt.length === 0 ? [] : [`${someOf(inIt.map((c) => { const name = effectiveNameOf(model, c); return name === undefined ? 'a requirement with no name' : `\`${name}\``; }))} in it ${inIt.length === 1 ? 'is judged by itself' : 'are judged by themselves'}`]),
+  ];
+  return said.length === 0 ? undefined : `${said.join(', and ')}, so there is nothing to encode`;
+}
+
 /** The `objective` clause of a case, if it has one of its own. */
 function objectiveOf(model: Model, el: ElementRecord): ElementRecord | undefined {
   return model
@@ -2196,7 +2235,7 @@ export function claimedVerdictOf(model: Model, id: ElementId): string | undefine
 
 /** What the requirements of a model are made of: how many could be decided at all, and never how many were. */
 export interface RequirementForms {
-  /** An `assume` or `require` clause of their own, or one inherited. */
+  /** A clause of their own, or one inherited, in any form and read or not ({@link statedClauses}). */
   withClause: number;
   /** A text and no clause: no engine can decide them. */
   textOnly: number;
@@ -2207,10 +2246,10 @@ export interface RequirementForms {
 /** {@link RequirementForms} over the requirements coverage counts: the user's own, `#prose` and `#prompt` left out. */
 export function requirementForms(model: Model): RequirementForms {
   const forms: RequirementForms = { withClause: 0, textOnly: 0, empty: 0 };
-  for (const c of contractsOf(model)) {
-    if (!REQUIREMENT_SET.has(c.eClass)) continue;
-    if (c.assumptions.length + c.guarantees.length + c.clausesInheritedFrom.length > 0) forms.withClause++;
-    else if (requirementStatement(model, c.id).trim() !== '') forms.textOnly++;
+  for (const el of model.all()) {
+    if (!REQUIREMENT_SET.has(el.eClass) || !isUserModelElement(model, el) || isNonNormativeStatement(model, el.id)) continue;
+    if (statedClauses(model, el.id).length > 0) forms.withClause++;
+    else if (requirementStatement(model, el.id).trim() !== '') forms.textOnly++;
     else forms.empty++;
   }
   return forms;

@@ -16,7 +16,7 @@
 import { propagatedValue } from './connectors';
 import { heldBack } from './connected-ends';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
-import { unreadCall } from './calculation-calls';
+import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isUsage } from '@core/index';
 import {
@@ -1906,6 +1906,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     const call = unreadCall(model, c.id);
     if (call === undefined) continue;
     for (const row of [c, ...(c.instances ?? [])]) if (row.result === 'unknown') row.message = `Could not evaluate: ${call}`;
+    c.expression = shownOf(model, c.id, c.expression);
   }
   yield;
   out.push(...contradictions(model, pass));

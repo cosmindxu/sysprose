@@ -109,6 +109,8 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     const g = f === undefined ? undefined : statedBy(model, f);
     return g === undefined || g.attrs.defaultValue === true || g.attrs.initialValue === true || typeof g.attrs.value === 'string';
   };
+  /** What the name is a feature of: the part before its last step, or what the scope is of. */
+  const partOf = (name: string): ElementId | undefined => (name.includes('.') ? around(name.slice(0, name.lastIndexOf('.')))?.id : contextId);
   const kept = new Map<string, Reading | undefined>();
   const reading = (name: string): Reading | undefined => {
     if (kept.has(name)) return kept.get(name);
@@ -131,6 +133,7 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
       else if (d.b !== undefined) r = { b: d.b };
       else r = boundReading(model, f) ?? r;
     }
+    if (r !== undefined && !('refused' in r) && f !== undefined && subsetElsewise(model, f, partOf(name), r)) r = { refused: 'contradiction' };
     if (r !== undefined && !('refused' in r) && id !== undefined && id === names.get(name)) {
       const check = checkedRead(model, contextId, name);
       const path = name.includes('.');
@@ -203,14 +206,48 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
   });
 }
 
+/**
+ * Does something that subsets `f`, as the part `at` has it, have another value than `r`? Where `f` has one value, that is the value of
+ * both (KerML §7.3.4.4), and a `default` is not: it binds nothing (KerML §8.4.4.11).
+ */
+function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefined, r: Reading): boolean {
+  if (at === undefined) return false;
+  const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
+  for (const g of [f, ...redefinedClosure(model, f)]) {
+    for (const s of valuedSubsets(model, g.id)) {
+      if (!line.has(s.of)) continue;
+      const v = valueDerivation(model, s.by.id, new Map());
+      if (!('b' in r ? v.b === r.b : 'q' in r && v.q !== undefined && near(quantityIn(v.q, undefined)?.magnitude, quantityIn(r.q, undefined)?.magnitude))) return true;
+    }
+  }
+  return false;
+}
+
+const near = (a: number | undefined, b: number | undefined): boolean => a !== undefined && b !== undefined && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
+/** A feature with a value that subsets one of one value, and the part whose feature it subsets: the one it is written in, or the one its path leads to. */
+export interface ValuedSubset {
+  readonly by: ElementRecord;
+  readonly of: ElementId;
+}
+
+/** The {@link ValuedSubset}s of a feature. */
+export function valuedSubsets(model: Model, id: ElementId): readonly ValuedSubset[] {
+  return restsOf(model).subsets.get(id) ?? [];
+}
+
+/** The asserted constraints that name a feature. */
+export function assertsOf(model: Model, id: ElementId): readonly ElementRecord[] {
+  return (restsOf(model).equations.get(id) ?? []).flatMap((n) => (n.by === undefined ? [] : [n.by]));
+}
+
 /** Does the check read what `r` says; where it reads nothing, may `r` stand (not one taken `from` a definition)? */
 function agrees(r: Reading, check: ReturnType<typeof checkedRead>, from: boolean): boolean {
   if ('b' in r) return !from || check.holds?.() === r.b;
   if (!('q' in r)) return true;
   if (check.si === undefined) return !from;
   // The check says it in SI or in the unit the feature declares.
-  const near = (v: number | undefined): boolean => v !== undefined && Math.abs(v - check.si!) <= 1e-9 * Math.max(Math.abs(v), Math.abs(check.si!));
-  return near(quantityIn(r.q, undefined)?.magnitude) || near(r.q.magnitude);
+  return near(quantityIn(r.q, undefined)?.magnitude, check.si) || near(r.q.magnitude, check.si);
 }
 
 /**
@@ -333,13 +370,13 @@ function writtenOf(model: Model, f: ElementRecord): Written | undefined {
 }
 
 /** {@link restsOn}, and the asserted equations by the features they name, kept for one revision of the model. */
-const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]>; near: Map<ElementId, Near[]>; joined: Map<ElementId, ReadonlySet<ElementId>>; one: Map<ElementId, ReadonlySet<ElementId>> }>();
+const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]>; near: Map<ElementId, Near[]>; joined: Map<ElementId, ReadonlySet<ElementId>>; one: Map<ElementId, ReadonlySet<ElementId>>; subsets: Map<ElementId, ValuedSubset[]> }>();
 /** A feature another one subsets, or that subsets it; `same` where the subsetted one has one value, so that both have it (KerML §7.3.4.4). */
 interface Near {
   readonly id: ElementId;
   readonly same: boolean;
 }
-type Named = { ids: ElementId[]; open: boolean };
+type Named = { ids: ElementId[]; open: boolean; by?: ElementRecord };
 
 /** The features the names of `text` mean in `owner`. */
 function namedIn(model: Model, text: string, owner: ElementId): Named {
@@ -414,7 +451,7 @@ export function oneWith(model: Model, f: ElementRecord): ReadonlySet<ElementId> 
 function restsOf(model: Model): Kept {
   let kept = RESTS.get(model);
   if (kept === undefined || kept.rev !== model.rev) {
-    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map(), near: new Map(), joined: new Map(), one: new Map() };
+    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map(), near: new Map(), joined: new Map(), one: new Map(), subsets: new Map() };
     for (const members of bindingEquivalenceClasses(model)) for (const m of members) kept.bound.set(m, members);
     for (const kind of ['Subsetting', 'ReferenceSubsetting']) {
       for (const r of model.ofKind(kind)) {
@@ -425,13 +462,17 @@ function restsOf(model: Model): Kept {
             const same = isOne(model, b);
             kept.near.set(from, [...(kept.near.get(from) ?? []), { id: to, same }]);
             kept.near.set(to, [...(kept.near.get(to) ?? []), { id: from, same }]);
+            if (!same || a.ownerId === null || (statedBy(model, a) === undefined && !kept.bound.has(a.id))) continue;
+            const chain = r.attrs.chain;
+            const of = typeof chain === 'string' && chain.includes('.') ? featureFrom(model, a.ownerId, chain.slice(0, chain.lastIndexOf('.'))) : a.ownerId;
+            kept.subsets.set(to, [...(kept.subsets.get(to) ?? []), { by: a, of: of ?? a.id }]);
           }
         }
       }
     }
     for (const c of model.ofKind('ConstraintUsage')) {
       if (c.attrs.isLibrary === true || c.ownerId === null || typeof c.attrs.expression !== 'string' || !isAsserted(c)) continue;
-      const named = namedIn(model, c.attrs.expression, c.ownerId);
+      const named = { ...namedIn(model, c.attrs.expression, c.ownerId), by: c };
       for (const i of new Set(named.ids)) kept.equations.set(i, [...(kept.equations.get(i) ?? []), named]);
     }
     RESTS.set(model, kept);

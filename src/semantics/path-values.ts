@@ -13,7 +13,7 @@
  *  - the value is a number or a boolean, for a name in it would be looked up from another place;
  *  - no other value is stated for the feature. The nested form overrides one it inherits; a redefinition of a chain does
  *    not (it is on no line of the step's type), so there the two would differ.
- * Any other value given by a path stays where it is, and the feature gets one no check can read ({@link UNREAD}) in the
+ * Any other value given by a path stays where it is, and the feature gets one no check can read ({@link UNREAD_PATH}) in the
  * nested place: read past, the type's own `mass default = 300` would answer for a car whose text says 100.
  *
  * A `satisfy r;` with no `by` is read by the part that holds it ({@link satisfyByHolder}), as the text's meaning has it.
@@ -28,13 +28,16 @@
  */
 import type { AttrValue, ElementId, ElementRecord } from '@core/index';
 import { isDefinition, isUsage, Model } from '@core/index';
-import { callsNotedAs, callsPutIn } from './calculation-calls';
+import { callsNotedAs, callsPutIn, noted, putInTexts, unreadText, type Need } from './calculation-calls';
 import { bodiesPutIn } from './constraint-bodies';
 import { conforms } from './conformance';
 import { connectedEndsPutIn, relationsPutBack, stoodInFor } from './connected-ends';
 import { isBindingEdge } from './connectors';
+import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure } from './inheritance';
 import { listsPutIn } from './written-lists';
+
+export { isAbsentValue };
 
 export const STEP_KINDS: ReadonlySet<string> = new Set(['PartUsage', 'ItemUsage', 'PortUsage']);
 /** What a step may say of itself without the two forms differing. */
@@ -84,8 +87,10 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  // The ends first: a list, a call or a body may read through one.
-  const reading = bodiesPutIn(callsPutIn(listsPutIn(connectedEndsPutIn(read(model)))));
+  // The ends first: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
+  // those of the place it is put in.
+  const ends = connectedEndsPutIn(read(model));
+  const reading = bodiesPutIn(callsPutIn(listsPutIn(ends)), ends);
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
@@ -104,6 +109,36 @@ export function relationReading(model: Model): Model {
   return reading;
 }
 const relationReadings = new WeakMap<Model, { rev: number; reading: Model }>();
+
+/**
+ * The reading `model` for a question that leaves open the values `gone` holds for, or `model` itself where no text put in needs
+ * one: `4 * w.mass` for the sum of four masses is right while the model states the one mass of a wheel ({@link ./written-lists}).
+ */
+export function readingWithout(model: Model, gone: (id: ElementId, how: Need) => boolean): Model {
+  const changes = new Map<ElementId, Record<string, AttrValue | undefined>>();
+  const unread = new Map<ElementId, string[]>();
+  for (const { id, field, written: text, needs } of putInTexts(model)) {
+    const open = [...(needs ?? [])].find(([of, { how }]) => gone(of, how))?.[1];
+    if (open === undefined) continue;
+    changes.set(id, { ...changes.get(id), [field]: unreadText(text), ...(field === 'value' ? { valueText: undefined, unit: undefined } : {}), bodyPutIn: undefined, bodyUnread: true });
+    const why = open.how === 'alike' ? 'it is the value of several items, which need not be alike where the value the model states is left open' : 'its value is put in here, and is left open';
+    unread.set(id, [...(unread.get(id) ?? []), `\`${open.name}\` is not read: ${why}`]);
+  }
+  if (changes.size === 0) return model;
+  const reading = noted(model, changes, unread, []);
+  written.set(reading, writtenModel(model));
+  return reading;
+}
+
+/** The reading `model` for a question asked for every value of its features, as a refinement is. */
+export function everyValueReading(model: Model): Model {
+  const hit = everyValue.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.reading;
+  const reading = readingWithout(model, (_, how) => how === 'alike');
+  everyValue.set(model, { rev: model.rev, reading });
+  return reading;
+}
+const everyValue = new WeakMap<Model, { rev: number; reading: Model }>();
 
 /** The reading `model` in which each feature of `bound` has the value of the general it goes with, in place of its own. */
 export function boundReading(model: Model, bound: ReadonlyMap<ElementId, ElementRecord>): Model {
@@ -355,8 +390,6 @@ export function segmentsOf(chain: string): string[] | undefined {
   return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
 }
 
-/** The value of a feature no check may read: a name nothing has, so whatever needs it says so and is undecided. */
-const UNREAD = (chain: string): string => `'the value given by the path ${chain.replace(/['\\]/g, '')}'`;
 /** That of a feature the variants of `variation` give values of their own. */
 const OF_VARIANTS = (path: readonly string[], variation: string): string =>
   quoted(`the value of ${path.length > 0 ? `${path.join('.')} in ` : ''}the variation ${variation}, which its variants give and no configuration selects`);
@@ -371,7 +404,7 @@ export const unreadHere = (f: ElementRecord): string | undefined => (typeof f.at
 const unread = (text: string): Record<string, AttrValue> => ({ value: text, unread: text.slice(1, -1) });
 
 function setUnread(m: Model, id: ElementId, chain: string): void {
-  m.setAttrs(id, { ...unread(UNREAD(chain)), valueText: undefined, unit: undefined, defaultValue: undefined });
+  m.setAttrs(id, { ...unread(UNREAD_PATH(chain)), valueText: undefined, unit: undefined, defaultValue: undefined });
 }
 
 /** As a `default`: what a variant states in its place is no second value, nor is it one beside a binding (`noOne`). */
@@ -441,7 +474,7 @@ function nest(m: Model, p: PathValue): ElementId | null | undefined {
     return p.leaf;
   }
   const id = `${scope}::path::${target.id}`;
-  m.create('AttributeUsage', { id, ownerId: scope, attrs: unread(UNREAD(p.chain)) });
+  m.create('AttributeUsage', { id, ownerId: scope, attrs: unread(UNREAD_PATH(p.chain)) });
   m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [target.id] });
   land(m, id, target.id, scope);
   return id;
@@ -520,11 +553,6 @@ const NAME = '\u0000';
 /** Is `e` a part, a port, an item or a value of which every owner has none (`part w : W[0];`)? */
 const isAbsent = (e: ElementRecord): boolean =>
   (STEP_KINDS.has(e.eClass) || e.eClass === 'AttributeUsage' || e.eClass === 'ReferenceUsage') && e.attrs.isLibrary !== true && e.attrs.isVariation !== true && /^\s*\[?\s*(?:0\s*\.\.\s*)?0\s*\]?\s*$/.test(String(e.attrs.multiplicity ?? ''));
-
-const ABSENT = 'of which the multiplicity 0 leaves none';
-
-/** Whether `value` is the one {@link withholdAbsent} gives. */
-export const isAbsentValue = (value: unknown): boolean => typeof value === 'string' && value.startsWith("'") && value.endsWith(`, ${ABSENT}'`);
 
 /**
  * A name through a usage of multiplicity 0 reads nothing: `s.w.x <= 4.0` was proved at W's own x of a system that has no w.
