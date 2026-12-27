@@ -86,6 +86,7 @@ import {
   spellsInstance,
   undecidedPartnerOf,
   type InstanceGroup,
+  type ReadClause,
   type InstanceLookup,
   hasStatedValue,
   isAsserted,
@@ -1588,6 +1589,12 @@ export interface SpecialisationInstance {
   /** The instance path the row names, for an expanded group (F7 only). */
   instance?: string;
   /**
+   * On a reading of the clause as one of a requirement IN the one asked for there ({@link ./requirement-clauses}): the way to the
+   * requirement that says it, outermost first, and what is read, by the names of the one around.
+   */
+  through?: readonly ElementId[];
+  expression?: string;
+  /**
    * On a group row whose instance is an element's own instance (q2's `part
    * :>> p { … }` for q2's p; {@link InstanceGroup.standsFor}): that element.
    * The row is the relation read in it, and no context row reads it there.
@@ -1777,6 +1784,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     if (judged.gap) readThroughSpecialisers(model, el, expr, check, pass, groups);
     yield;
     readInContexts(model, el, expr, check, pass, groups);
+    for (const c of pass.definitions.saidThrough(el.id)) readInContexts(model, c.el, c.said.text, check, pass, undefined, c);
     // A usage-owned relation's own row is its generic row; file each other
     // instance beside it (F7), no separate generic row.
     if (owned !== undefined && owned.expanded) {
@@ -1804,7 +1812,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     }
     for (const i of c.instances ?? []) {
       if (i.result === 'unknown') continue;
-      const each = equatedPartsRefusal(model, c.id, c.expression, { contextId: i.contextId, path: i.instance });
+      const each = equatedPartsRefusal(model, c.id, i.expression ?? c.expression, { contextId: i.contextId, path: i.instance });
       if (each === undefined) continue;
       i.result = 'unknown';
       i.message = `Could not evaluate: ${each}`;
@@ -1838,7 +1846,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     }
     for (const i of c.instances ?? []) {
       if (i.result === 'unknown') continue;
-      const each = contradictedDefinitionRefusalOf(model, c.id, c.expression, { contextId: i.contextId, path: i.instance });
+      const each = contradictedDefinitionRefusalOf(model, c.id, i.expression ?? c.expression, { contextId: i.contextId, path: i.instance });
       if (each === undefined) continue;
       i.result = 'unknown';
       i.message = `Could not evaluate: ${each.sentence}`;
@@ -1883,7 +1891,7 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
     }
     for (const i of c.instances ?? []) {
       if (i.result === 'unknown') continue;
-      const each = names
+      const each = (i.expression === undefined ? names : relationNamesOf(i.expression))
         .map((n) => headStandsAgainstAbove(model, i.contextId, nameAtInstance(model, i.contextId, i.instance, n)))
         .find((x) => x !== undefined);
       if (each === undefined) continue;
@@ -2080,6 +2088,10 @@ function readSide(
   return { value: v, ...(chosen.exact ? { exact: chosen.exact } : {}), dimension: DIMENSIONLESS, ...shown(v) };
 }
 
+/** The id of the worklist row that reads the relation there. */
+export const checkRowId = (c: Pick<ConstraintCheck, 'id'>, i: Pick<SpecialisationInstance, 'instance' | 'contextId' | 'through'>): string =>
+  [`${c.id}@${i.instance ?? i.contextId}`, ...(i.through ?? [])].join('/');
+
 /**
  * The checks of a sweep by the id a worklist row carries: a constraint's own
  * by its element id, and its reading in a context ({@link readInContexts}) by
@@ -2096,18 +2108,18 @@ export function checksByRow(checks: readonly ConstraintCheck[]): Map<ElementId, 
   for (const c of checks) {
     out.set(c.id, c);
     for (const i of c.instances ?? []) {
-      const at = i.instance ?? i.contextId;
+      const id = checkRowId(c, i);
       const row: ConstraintCheck = {
-        id: `${c.id}@${at}`,
+        id,
         ownerId: i.contextId,
-        expression: c.expression,
+        expression: i.expression ?? c.expression,
         result: i.result,
         message: i.detail ?? i.message,
         ...(i.reads ? { reads: i.reads } : {}),
         ...(i.sides ? { sides: i.sides } : {}),
         ...(i.cause !== undefined ? { cause: i.cause } : {}),
       };
-      out.set(`${c.id}@${at}`, row);
+      out.set(id, row);
       if (i.elementId !== undefined && !out.has(`${c.id}@${i.elementId}`)) out.set(`${c.id}@${i.elementId}`, row);
     }
   }
@@ -3173,7 +3185,9 @@ function rereadClause(model: Model, reread: SubsettingReread): string {
  * `light : D { :>> k = 0.1 }` read `lim = 10.0 * k` as D's 20. A clause of a
  * requirement is read so in every context that binds its subject — `satisfy R
  * by p`, `requirement r : R { subject s = p; }` — at p's values, not at those
- * of the subject's type.
+ * of the subject's type. With `clause`, `el` is one of a requirement in another,
+ * read by the names of that one, and in that one itself where that reads it
+ * otherwise ({@link DefiningEquations.readsAround}).
  */
 function readInContexts(
   model: Model,
@@ -3182,6 +3196,7 @@ function readInContexts(
   check: ConstraintCheck,
   pass: ScalarPass,
   groups?: readonly InstanceGroup[],
+  clause?: ReadClause,
 ): void {
   if (el.ownerId == null) return;
   const allNames = namesIn(expr);
@@ -3209,11 +3224,12 @@ function readInContexts(
   // each such instance, the usage read as one of what that feature is there ({@link subsettingRereadsOf}).
   const rereads = subsettingRereadsOf(model, el.id);
   const contexts = [...walked.contexts, ...[...rereads.values()].map((r) => r.context).filter((c) => !walked.contexts.some((x) => x.id === c.id))];
+  if (clause !== undefined && pass.definitions.readsAround(clause)) contexts.unshift(model.require(el.ownerId));
   if (contexts.length === 0) return;
   const owner = el.ownerId;
   const ownIds = pass.definitions.scope(owner, 'all');
   const ownValues = idsIn(pass, owner);
-  const target = targetName(model, el);
+  const target = targetName(model, el, clause?.said.through);
   const instances = check.instances ?? [];
   const groupFor = new Map((groups ?? []).map((g) => [g.usageId, g] as const));
   let broken = 0;
@@ -3377,6 +3393,7 @@ function readInContexts(
       result: judged.result,
       message: kept !== undefined ? `${said} — ${kept}` : said,
       detail: judged.message,
+      ...(clause !== undefined ? { through: clause.said.through.map((q) => q.id), expression: text } : {}),
       ...(kept !== undefined ? { standing: kept } : {}),
       ...(readAs !== undefined ? { via: true as const, readAs } : {}),
       ...(anchor !== undefined ? { anchorId: anchor } : {}),
@@ -6101,10 +6118,10 @@ function chainCausesIn(model: Model, el: ElementRecord, expr: string, scope: Sco
     .filter((c): c is string => c !== undefined);
 }
 
-/** `Common::t`, or "a constraint in Common" for an unnamed one. */
-function targetName(model: Model, el: ElementRecord): string {
+/** `Common::t`, or "a constraint in Common" for an unnamed one; `R::b::t` for one that `b` in R says. */
+function targetName(model: Model, el: ElementRecord, through: readonly ElementRecord[] = []): string {
   const owner = el.ownerId != null ? model.get(el.ownerId) : undefined;
-  const ownerName = nameOf(owner);
+  const ownerName = [owner, ...through].map(nameOf).join('::');
   const own = el.declaredName ?? el.declaredShortName;
   return own ? quotePath(`${ownerName}::${own}`) : `a constraint in ${quotePath(ownerName)}`;
 }

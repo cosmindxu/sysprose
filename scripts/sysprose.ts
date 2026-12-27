@@ -210,6 +210,7 @@ import {
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
+import { countedByName } from '../src/semantics/case-rows';
 import { requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
@@ -3505,6 +3506,8 @@ function judgedFromRecords(
     if (qn !== '' && !byName.has(qn)) byName.set(qn, el);
   }
   const readings = perInstanceReadings(model, records, modelRead);
+  // What a record finds of a clause counts for each requirement that says it ({@link countedByName}); a record names its row.
+  const counted = countedByName(model, modelRead.rows);
   const rows: JudgedObligation[] = [];
   for (const [i, record] of records.entries()) {
     const requirement = record.obligation.requirement;
@@ -3534,6 +3537,9 @@ function judgedFromRecords(
         ...read,
         requirement: { id: reading.definition.id, qualifiedName: qname(model, reading.definition.id) },
       });
+    }
+    for (const id of counted(requirement, record.obligation.clause)) {
+      if (id !== req.id && id !== reading?.definition?.id) rows.push({ ...row, ...read, requirement: { id, qualifiedName: qname(model, id) } });
     }
   }
   return rows;

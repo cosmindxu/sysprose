@@ -123,6 +123,7 @@ import {
   statedValueOf,
   usageOwnedRefusal,
   type InstanceGroup,
+  type ReadClause,
 } from './defining-equation';
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
@@ -279,6 +280,12 @@ export interface Obligation {
    * `element.qualifiedName` `<the relation's> in <path>`, and `contextId` the
    * context the walk reads the instance's names in. On the VALUE an instance's
    * feature has there, `symbol` is the symbol the instance reads it by.
+   *
+   * `through` is set on a clause of a requirement IN the one asked for there ({@link ./requirement-clauses}): the way
+   * to the requirement that says it, outermost first. It is read by the names of the requirement around, `text`, and
+   * its `element.id` ends with that way: one definition may be asked twice.
+   *
+   * `sameAs` is the row whose reading this one is, on a row that stands under more assumptions than that one.
    */
   instance?: {
     baseId: ElementId;
@@ -287,6 +294,9 @@ export interface Obligation {
     requirementId?: ElementId;
     path?: string;
     symbol?: string;
+    through?: readonly ElementId[];
+    text?: string;
+    sameAs?: ElementId;
   };
 }
 
@@ -732,7 +742,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   let out: Obligation[] = [];
   /** Requirements that contributed at least one relation, for the `no-formal-clause` sweep. */
   const withClause = new Set<ElementId>();
-  /** Every relation read, as it was filed: what {@link satisfierRows} reads again at a satisfier. */
+  /** Every relation read, as it was filed: what {@link wholeRequirementRows} reads again at a satisfier. */
   const read = new Map<ElementId, FiledRelation>();
   // The shared-usage and usage-owned groups F7 expands into per-instance GOAL
   // rows, keyed by relation, and the all-or-nothing goal budget they draw on.
@@ -903,8 +913,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     if (row) out.push(row);
     out.push(...bindingInstanceRows(model, el, memo));
   }
-  out.push(...satisfierRows(model, out, read, memo, inScope));
-  out.push(...inheritedPremises(model, out, read, memo));
+  out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
   const measured = (opts.reads ?? []).flatMap((spelling) => valueNamed(model, spelling) ?? []);
   out.push(...instanceRelationRows(model, out, memo, measured));
   out = withoutUnreadParameters(model, out, measured.map((v) => v.featureId));
@@ -1276,6 +1285,7 @@ export function rowElement(model: Model, row: Pick<Obligation, 'element' | 'inst
   if (!row.instance) return conjunct ? conjunctRecord(conjunct.part) : model.get(row.element.id);
   const base = model.get(row.instance.baseId);
   if (!base) return undefined;
+  if (row.instance.text !== undefined) return { ...base, ownerId: row.instance.contextId, attrs: { ...base.attrs, expression: row.instance.text } };
   return conjunct ? conjunctRecord(conjunct.part, { ...base, ownerId: row.instance.contextId }) : { ...base, ownerId: row.instance.contextId };
 }
 
@@ -1812,51 +1822,109 @@ export function axiomCheckOf<C extends { result: string }>(model: Model, checks:
   return clause?.result === 'satisfied' ? clause : undefined;
 }
 
-/** A relation as {@link obligationsOf} filed it: what {@link satisfierRows} reads again. */
+/** The checks of `rows` by the id of each: a row whose reading is another one's, under more assumptions, has that one's. */
+export function checksOfRows<C>(checks: ReadonlyMap<string, C>, rows: readonly Obligation[]): ReadonlyMap<string, C> {
+  const same = rows.filter((r) => r.instance?.sameAs !== undefined && checks.has(r.instance.sameAs) && !checks.has(r.element.id));
+  return same.length === 0 ? checks : new Map([...checks, ...same.map((r) => [r.element.id, checks.get(r.instance!.sameAs!)!] as const)]);
+}
+
+/** A relation as {@link obligationsOf} filed it, to be read again elsewhere. */
 interface FiledRelation {
   el: ElementRecord;
   raw: string;
   filed: FiledRole;
   contract?: Contract;
+  /** Set on a clause of a requirement, where it may be one of a requirement in another. */
+  clause?: ReadClause;
+}
+
+const wayOf = (c: ReadClause | undefined): string => (c === undefined ? '' : c.id.slice(c.said.clause.id.length));
+
+/** The relation read in `only`, or, without it, wherever it is read otherwise. */
+function rowsOfRelation(model: Model, f: FiledRelation, memo: DerivationMemo, only?: readonly ElementRecord[]): Obligation[] {
+  const { rows } = instanceRows(model, f.el, f.raw, f.filed, memo, f.contract, only);
+  const through = f.clause?.said.through ?? [];
+  if (through.length === 0) return rows;
+  return rows.map((r) => ({
+    ...r,
+    element: { ...r.element, id: `${r.element.id}${wayOf(f.clause)}` },
+    instance: { ...r.instance!, through: through.map((q) => q.id), text: r.expression },
+  }));
 }
 
 /**
- * A requirement's clauses read where its subject is BOUND — at the satisfier
- * of a `satisfy R by x` (KerML's SatisfyRequirementUsage, {@link
- * DefiningEquations.satisfaction}), and in a usage of R that binds its
- * subject by value (`requirement r1 : R { subject s = q1; }`) — when the
- * instance bound holds something R's generic subject does not, and no value
- * tells the two readings apart, so {@link DefiningEquations.readingContexts}
- * does not: only their symbols do.
+ * THE ROWS OF WHOLE REQUIREMENTS. A requirement is all its clauses, wherever they are written: in it, in a definition of it, in what it
+ * specialises and in the requirements in it ({@link ./requirement-clauses}, by which `refine` and the check read them too). Each is
+ * filed once, where it is written. Here are the rows it needs besides, so that wherever a requirement is asked for each clause of it has
+ * a row that says of it there what it says, and no part that satisfies one is left out:
  *
- * R's `s.x <= 0.0` over `subject s : P` is read at the generic P, whose x
- * nothing pins; at a satisfier `p1 { assert constraint { x >= 1.0 } }`, at a
- * `q1.p` whose Q asserts `p.x >= 1.0`, or at an x some relation of the model
- * reads (`assert constraint { p1.x >= 1.0 }`), it is read over p1's own x,
- * which the model constrains. Read only at P, `consistency` called a model
- * consistent whose satisfier cannot meet R. A subject bound to an instance
- * that holds exactly what the generic subject holds — typed by the subject's
- * type alone, saying nothing of its own, enclosed by no instance, read by
- * nothing else — reads R as the generic subject does under other names, and
- * adds no row.
+ *  - THE CLAUSES OF A REQUIREMENT IN IT, wherever one of its clauses is read otherwise ({@link DefiningEquations.readingContexts}, which
+ *    lists those contexts for its other clauses).
+ *  - WHERE ITS SUBJECT IS BOUND — a `satisfy R by x` (KerML's SatisfyRequirementUsage, {@link DefiningEquations.satisfaction}), a
+ *    requirement that binds its subject by value (`requirement r1 : R { subject s = q1; }`) — and no value tells the two readings
+ *    apart, but what the instance bound holds does. R's `s.x <= 0.0` over `subject s : P` is read at the generic P, whose x nothing
+ *    pins; at a satisfier `p1 { assert constraint { x >= 1.0 } }`, at a `q1.p` whose Q asserts `p.x >= 1.0`, or at an x some relation
+ *    of the model reads, it is read over p1's own x, which the model constrains: read only at P, `consistency` called a model
+ *    consistent whose satisfier cannot meet R. An instance that holds exactly what the generic subject holds reads R as that does under
+ *    other names, and adds no row.
+ *  - UNDER ITS OWN ASSUMPTIONS: a clause it has from elsewhere, where it assumes more than what that clause is filed under does.
+ *  - WHAT IS NOT READ, where something satisfies it: undecided, with the reason.
+ *
+ * And each goal has the premises it stands on beside its own: `B :> A` inherits A's `assume { s.x > 5.0 }` as it does A's `require`, and
+ * what either requires of B is asked only where every assumption of B holds. Filed under A alone, it left B's `s.x > 4.0` refuted where
+ * A's assumption is false.
  */
-function satisfierRows(
+function wholeRequirementRows(
   model: Model,
-  rows: readonly Obligation[],
+  filed: readonly Obligation[],
   read: ReadonlyMap<ElementId, FiledRelation>,
+  contracts: ReadonlyMap<ElementId, Contract>,
   memo: DerivationMemo,
   inScope: (el: ElementRecord) => boolean,
 ): Obligation[] {
   const definitions = sharedDefinitions(model);
   const out: Obligation[] = [];
+  /** Per clause and way, the contexts it has a row in. */
+  const places = new Set<string>();
   const own = new Map<ElementId, Obligation>();
-  for (const r of rows) if (!r.instance) own.set(r.element.id, r);
+  const place = (id: ElementId, contextId: ElementId): string => `${id} ${contextId}`;
+  const add = (rows: readonly Obligation[], c?: ReadClause): void => {
+    for (const r of rows) if (r.instance !== undefined && r.instance.path === undefined) places.add(place(c?.id ?? r.instance.baseId, r.instance.contextId));
+    if (c !== undefined) out.push(...rows);
+  };
+  add(filed);
+  for (const r of filed) if (r.instance === undefined) own.set(r.element.id, r);
+
+  const requirements = model.all().filter((el) => REQUIREMENT_KINDS.has(el.eClass) && isUserModelElement(model, el) && !isNonNormativeStatement(model, el.id) && !underNonNormativeStatement(model, el));
+  const relationOf = (c: ReadClause): FiledRelation | undefined => {
+    if (c.said.refused !== undefined) return undefined;
+    const by = c.said.through.at(-1);
+    if (by === undefined) return read.has(c.el.id) ? { ...read.get(c.el.id)!, clause: c } : undefined;
+    const contract = contracts.get(by.id);
+    return { el: c.el, raw: c.said.text, filed: { role: 'obligation', source: 'require' }, clause: c, ...(contract ? { contract } : {}) };
+  };
+  const goals = (c: ReadClause): boolean => c.said.role === 'require';
+  /** The clauses a requirement stands under, by the names of the one that writes each. */
+  const assumedBy = (id: ElementId): ReadClause[] => definitions.clausesAt(id).filter((c) => !goals(c));
+
+  // What a requirement in another says, where a clause of the one around is read otherwise than where it is written.
+  for (const req of requirements) {
+    if (!inScope(req)) continue;
+    for (const c of definitions.clausesIn(req.id)) {
+      if (c.said.through.length === 0) continue;
+      const f = relationOf(c);
+      if (f === undefined || c.said.within !== req.id) continue;
+      add(rowsOfRelation(model, f, memo), c);
+      if (definitions.readsAround(c)) add(rowsOfRelation(model, f, memo, [req]), c);
+    }
+  }
+
   let reached: Set<string> | undefined;
   // Every symbol a row of the model reads, and every instance it reads through.
   const readThrough = (): Set<string> => {
     if (reached) return reached;
     reached = new Set();
-    for (const r of rows) {
+    for (const r of filed) {
       for (const v of r.vars) {
         reached.add(v.qualifiedName);
         if (!v.instance) continue;
@@ -1870,18 +1938,17 @@ function satisfierRows(
     for (const name of readThrough()) if (name === instance || name.startsWith(`${instance}::`)) return true;
     return false;
   };
+  const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
+  const seen = new Set<string>();
   for (const context of model.all()) {
-    if (context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') continue;
-    if (!isUserModelElement(model, context) || !inScope(context)) continue;
+    if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
-    if (!subject) continue;
-    const members = model
-      .children(subject.requirement.id)
-      .map((c) => read.get(c.id))
-      .filter((m): m is FiledRelation => m !== undefined);
+    if (subject === undefined) continue;
+    const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id);
+    const members = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId);
     // None, or read there already for a value that differs.
-    if (members.length === 0 || members.some((m) => readAt(rows, m.el.id, context.id))) continue;
-    const type = definitions.subjectTypeOf(subject.requirement.id);
+    if (members.length === 0 || members.some((m) => places.has(place(m.clause!.id, context.id)))) continue;
+    const type = definitions.subjectTypeOf(definitions.askedAt(context.id));
     const kinds = new Set([type?.id, ...(type ? generalizationsOf(model, type.id).map((g) => g.id) : [])]);
     const distinguished =
       definitions.saysOwn(subject.bound) ||
@@ -1890,28 +1957,99 @@ function satisfierRows(
       readsUnder(subject.instance);
     if (!distinguished) continue;
     const instance = definitions.instanceNameOf(context.id);
-    const differs = members.some((m) => {
-      const reading = readRelation(model, { ...m.el, ownerId: context.id }, m.raw, memo, undefined, undefined, instance);
-      const generic = own.get(m.el.id);
-      const symbols = (vars: readonly ContractVariable[]): string => vars.map((v) => v.qualifiedName).join(' ');
-      return !generic || symbols(generic.vars) !== symbols(reading.variables);
+    const there = members.map((m) => symbols(readRelation(model, { ...m.el, ownerId: context.id }, m.raw, memo, undefined, undefined, instance).variables));
+    const generic = (m: FiledRelation): string | undefined => {
+      if (m.clause!.said.through.length === 0) return own.has(m.el.id) ? symbols(own.get(m.el.id)!.vars) : undefined;
+      return symbols(readRelation(model, m.el, m.raw, memo).variables);
+    };
+    if (!members.some((m, i) => generic(m) !== there[i])) continue;
+    const under = members.flatMap((m, i) => (goals(m.clause!) ? [] : [`${m.clause!.id}=${there[i]}`])).join('\n');
+    members.forEach((m, i) => {
+      // One part may satisfy two requirements of one definition: what that says is asked of it once.
+      const asked = `${m.clause!.id}=${there[i]}\n${under}`;
+      if (seen.has(asked)) return;
+      seen.add(asked);
+      add(rowsOfRelation(model, m, memo, [context]), m.clause);
     });
-    if (!differs) continue;
-    for (const m of members) out.push(...instanceRows(model, m.el, m.raw, m.filed, memo, m.contract, [context]).rows);
   }
+
+  // A clause from elsewhere, under assumptions it is not filed under. A more general requirement that assumes as much has the row.
+  for (const req of requirements) {
+    const assumed = assumedBy(req.id);
+    if (assumed.length === 0 || !inScope(req)) continue;
+    const under = (id: ElementId): boolean => {
+      const has = new Set(assumedBy(id).map((c) => c.id));
+      return assumed.every((a) => has.has(a.id));
+    };
+    const generals = generalizationsOf(model, req.id).filter((g) => REQUIREMENT_KINDS.has(g.eClass) && g.attrs.isLibrary !== true && under(g.id));
+    for (const c of definitions.clausesAt(req.id)) {
+      const f = goals(c) ? relationOf(c) : undefined;
+      if (f === undefined || c.said.within !== c.el.ownerId || places.has(place(c.id, req.id))) continue;
+      if (c.said.through.length === 0 && c.el.ownerId === req.id) continue;
+      if (generals.some((g) => definitions.clausesAt(g.id).some((x) => x.id === c.id))) continue;
+      const rows = rowsOfRelation(model, f, memo, [req]);
+      const alone = own.get(c.said.clause.id);
+      add(rows.map((r) => (alone !== undefined && symbols(alone.vars) === symbols(r.vars) ? { ...r, instance: { ...r.instance!, sameAs: alone.element.id } } : r)), c);
+    }
+  }
+  out.push(...unreadClauses(model, contracts, own, inScope));
+  out.push(...inheritedPremises(model, [...filed, ...out], relationOf, memo));
   return out;
 }
 
-/**
- * The assumptions a requirement stands on beside its own: `B :> A` inherits A's `assume { s.x > 5.0 }` as it does A's
- * `require`, and what either requires of B is asked only where every assumption of B holds (SysML v2 §7.21.2). Each clause is
- * filed under the requirement that writes it, so the premises of B's `s.x > 4.0` were B's own, none, and it was refuted
- * where A's assumption is false. Here each missing one is filed under the requirement whose goals stand on it, read
- * where they are read: in B for B's own, and in `satisfy B by p` for A's clause and B's alike.
- */
-function inheritedPremises(model: Model, rows: readonly Obligation[], read: ReadonlyMap<ElementId, FiledRelation>, memo: DerivationMemo): Obligation[] {
-  const assumed = new Set([...read.values()].filter((f) => f.filed.role === 'premise').map((f) => f.el.id));
-  if (assumed.size === 0) return [];
+/** What a requirement that something satisfies says and this tool does not read: a row for each, undecided, with the reason. */
+function unreadClauses(model: Model, contracts: ReadonlyMap<ElementId, Contract>, own: ReadonlyMap<ElementId, Obligation>, inScope: (el: ElementRecord) => boolean): Obligation[] {
+  const definitions = sharedDefinitions(model);
+  const out = new Map<string, Obligation>();
+  const asked = [
+    ...model.ofKind('Satisfy').filter((x) => isUserModelElement(model, x) && inScope(x)).map((x) => x.target?.[0]),
+    ...model.ofKind('RequirementUsage').filter((x) => isUserModelElement(model, x) && inScope(x) && definitions.bindsSubject(x.id)).map((x) => x.id),
+  ];
+  for (const id of new Set(asked)) {
+    const req = id === undefined ? undefined : model.get(id);
+    if (req === undefined || !REQUIREMENT_KINDS.has(req.eClass) || isNonNormativeStatement(model, req.id) || underNonNormativeStatement(model, req)) continue;
+    const said = definitions.clausesAt(req.id);
+    for (const c of said) {
+      const writer = c.said.through[0]?.ownerId ?? c.said.clause.ownerId;
+      const by = c.said.through.at(-1);
+      const around = writer == null ? undefined : model.get(writer);
+      if (around === undefined || (c.said.refused === undefined && c.said.within === around.id)) continue;
+      // A requirement that says nothing else has a row that says so.
+      if (by === undefined && (own.has(c.said.clause.id) || !said.some((x) => x !== c && x.said.refused === undefined))) continue;
+      const contract = contracts.get(by?.id ?? around.id);
+      const detail = c.said.refused ?? `${described(around)} names no subject, so of what the requirement ${described(by!)} in it requires something is not told`;
+      const encodable: Encodable = { reason: 'unread-definition', detail };
+      const row: Obligation = {
+        requirement: contract ? instanceRef(model, contractRef(contract), around) : null,
+        shortId: contract?.shortId ?? '',
+        subject: contract?.subject ?? null,
+        role: c.said.role === 'assume' ? 'premise' : 'obligation',
+        source: c.said.role,
+        element: { ...instanceRef(model, c.said.clause, around), id: `${c.said.clause.id}@${around.id}${wayOf(c)}` },
+        expression: c.said.text,
+        node: null,
+        vars: [],
+        sortPerVar: {},
+        scaled: false,
+        encodable,
+        nonlinear: false,
+        verifiedBy: [],
+        method: null,
+        evidence: [],
+        status: statusOf(encodable),
+        instance: { baseId: c.said.clause.id, contextId: around.id, ...(contract ? { requirementId: contract.id } : {}), ...(by !== undefined ? { through: c.said.through.map((q) => q.id), text: c.said.text } : {}) },
+      };
+      out.set(row.element.id, row);
+    }
+  }
+  return [...out.values()];
+}
+
+const described = (el: ElementRecord): string => `\`${el.declaredName ?? el.declaredShortName ?? 'a requirement with no name'}\``;
+
+/** The assumptions each goal stands on beside those filed with it: every one of the requirement it is asked for in, read where it is read. */
+function inheritedPremises(model: Model, rows: readonly Obligation[], relationOf: (c: ReadClause) => FiledRelation | undefined, memo: DerivationMemo): Obligation[] {
+  if (!rows.some((r) => r.role === 'premise')) return [];
   const definitions = sharedDefinitions(model);
   const goals = new Map<ElementId, Obligation>();
   const stands = new Map<ElementId, Set<ElementId>>();
@@ -1923,13 +2061,12 @@ function inheritedPremises(model: Model, rows: readonly Obligation[], read: Read
   const out: Obligation[] = [];
   for (const [id, goal] of goals) {
     const context = goal.instance === undefined ? undefined : model.get(goal.instance.contextId);
-    const asked = context === undefined ? model.get(id) : (definitions.satisfaction(context.id)?.requirement ?? context);
-    if (asked === undefined || !REQUIREMENT_KINDS.has(asked.eClass)) continue;
-    const clauses = [asked, ...generalizationsOf(model, asked.id)].flatMap((g) => model.children(g.id)).filter((c) => assumed.has(c.id));
-    const redefined = new Set(clauses.flatMap((c) => redefinedClosure(model, c).map((g) => g.id)));
-    for (const c of clauses) {
-      if (redefined.has(c.id) || stands.get(id)?.has(c.id) === true) continue;
-      const row = premiseIn(model, rows, read.get(c.id)!, context ?? asked, memo);
+    const asked = context ?? model.get(id);
+    if (asked === undefined || (asked.eClass !== 'Satisfy' && !REQUIREMENT_KINDS.has(asked.eClass))) continue;
+    for (const c of definitions.clausesAt(asked.id)) {
+      if (c.said.role !== 'assume' || stands.get(id)?.has(c.said.clause.id) === true) continue;
+      const f = relationOf(c);
+      const row = f === undefined ? rows.find((r) => r.role === 'premise' && r.instance?.baseId === c.said.clause.id && r.encodable !== true) : premiseIn(model, rows, f, asked, memo);
       if (row !== undefined) out.push({ ...row, requirement: goal.requirement, shortId: goal.shortId, subject: goal.subject });
     }
   }
@@ -1944,11 +2081,6 @@ function premiseIn(model: Model, rows: readonly Obligation[], f: FiledRelation, 
   const [here] = instanceRows(model, f.el, f.raw, f.filed, memo, f.contract, [context]).rows;
   const symbols = (r: Obligation): string => r.vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
   return own !== undefined && (here === undefined || symbols(own) === symbols(here)) ? own : here;
-}
-
-/** Is the relation `id` read in the context `contextId` among `rows` already? */
-function readAt(rows: readonly Obligation[], id: ElementId, contextId: ElementId): boolean {
-  return rows.some((r) => r.instance?.baseId === id && r.instance.contextId === contextId);
 }
 
 /**

@@ -2,9 +2,12 @@
  * What a promise says and of which part: a requirement with all that it inherits and all that the requirements in it say (SysML
  * 7.21.2), of a part by whatever name it goes. By `refine` and `fault-tree`; what is not read leaves the answer open, and is named.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
+
+// Each test loads several models with the library: seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (body: string) => {
   const { model, report } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute y : Real; attribute u : Real; } ${body} }`);
@@ -49,11 +52,15 @@ describe('a requirement in a requirement is part of it', () => {
     ['one that may be absent', 'requirement b [0..1] : E;', 'is there [0..1] times'],
     ['one of another subject', 'requirement b : D { subject c = s.c2; }', 'is of another subject'],
     ['one named by `require`', 'require other;', 'is written elsewhere'],
-    ['a constraint of a definition', 'require constraint l : Lim { in v = s.z; }', 'is written elsewhere'],
   ])('and %s is not read, and named', async (_name, inner, why) => {
-    const { outcome, said } = await refine(`constraint def Lim { in v : Real; v >= 1.0 } ${D} requirement def E { subject s : S; require constraint { s.z >= 1.0 } } requirement other : E; ${top(inner).replace('attribute z : Real;', 'attribute z : Real; part c2 : C;')}`);
+    const { outcome, said } = await refine(`${D} requirement def E { subject s : S; require constraint { s.z >= 1.0 } } requirement other : E; ${top(inner).replace('attribute z : Real;', 'attribute z : Real; part c2 : C;')}`);
     expect(outcome).toBe('inconclusive');
     expect(said).toContain(why);
+  });
+  it.each([['of its own', (l: string) => l], ['of one in it', (l: string) => `requirement b { ${l} }`]])('and so is a constraint of a definition, %s, by the value its parameter is given', async (_name, inner) => {
+    const lim = (v: string): string => `constraint def Lim { in v : Real; v >= 1.0 } ${top(inner(`require constraint l : Lim { in v = ${v}; }`))}`;
+    expect((await refine(lim('s.z'))).outcome).toBe('not-refined');
+    expect((await refine(lim('s.c1.y'))).outcome).toBe('refined');
   });
   it('and so in a promise, where what it lacks could change the answer', async () => {
     const { outcome, said } = await refine(`${D} requirement P { subject c : C; ref requirement q : D; } ${ONE} ${OWED}`);

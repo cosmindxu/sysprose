@@ -3,10 +3,13 @@
  * computed and what the system asserts is a premise; what a part asserts of itself, a `default` and a value of another part is none,
  * and leaves the answer open where it alone would give one. And a promise by a name its type has redefined away, which is of nothing.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { requirementSatisfaction } from '../../src/api';
 import { loadModelText } from '../../src/text/load';
+
+// Each test loads several models with the library: seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (body: string) => {
   const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);

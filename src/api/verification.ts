@@ -152,6 +152,7 @@ import {
   type VerificationCaseReport,
   type VerificationCaseVerdict,
 } from '../semantics/verify';
+import { countedFor } from '../semantics/case-rows';
 import {
   CLAIMED_WITHOUT_EVIDENCE_CODE,
   VERDICT_OVERSTATES_EVIDENCE_CODE,
@@ -1594,22 +1595,27 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // each reading under the requirement it reads, as `evidence-attach` does;
   // `results` and the records keep the reading's own name.
   const instances = instanceFacets(model, rows);
+  // And a clause of a requirement another says too is a row of that one ({@link countedFor}).
+  const counted = countedFor(model, () => rows);
   const cases = runVerificationCases(model, {
     judged: judged.flatMap((r) => {
+      if (r.requirement === null) return [r];
       const reading = instances.get(r.clause.id);
-      if (reading === undefined || r.requirement === null) return [r];
-      const filed = (requirementId: ElementId, qualifiedName: string): ObligationVerdict & { reading: string } => ({
+      const filed = (requirementId: ElementId, qualifiedName: string): ObligationVerdict & { reading?: string } => ({
         ...r,
         requirement: { ...r.requirement!, id: requirementId, qualifiedName },
-        reading: reading.facet.reading,
+        ...(reading !== undefined ? { reading: reading.facet.reading } : {}),
       });
-      // A reading re-targeted to a usage is also a row of the definition it reads.
-      return [
-        filed(reading.requirementId, reading.facet.requirement),
-        ...(reading.definition
-          ? [filed(reading.definition.requirementId, reading.definition.requirement)]
-          : []),
-      ];
+      const own =
+        reading === undefined
+          ? [r]
+          : [
+              filed(reading.requirementId, reading.facet.requirement),
+              // A reading re-targeted to a usage is also a row of the definition it reads.
+              ...(reading.definition ? [filed(reading.definition.requirementId, reading.definition.requirement)] : []),
+            ];
+      const more = (counted.get(r.clause.id) ?? []).filter((id) => !own.some((o) => o.requirement!.id === id));
+      return [...own, ...more.map((id) => filed(id, model.qualifiedName(id)))];
     }),
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
