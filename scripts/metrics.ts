@@ -26,8 +26,11 @@ import { saveRoundTripLosses } from '../src/text/save-roundtrip';
 import { compareActions, compareMachines, compareRunValues, compareWalk } from '../test/support/compared/behaviour-answers';
 import { AREAS, type Area, type Compared, type Seeds } from '../test/support/compared/compared';
 import { compareBounds, compareProofs } from '../test/support/compared/design-answers';
+import { compareCoverage } from '../test/support/compared/coverage-answers';
+import { compareFaults } from '../test/support/compared/fault-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
 import { compareForms } from '../test/support/compared/form-answers';
+import { comparePorts } from '../test/support/compared/port-answers';
 import { compareRefinement } from '../test/support/compared/promise-answers';
 import { compareValues } from '../test/support/compared/requirement-answers';
 import { ANSWERABLE } from './lib/omg-answerable';
@@ -39,6 +42,7 @@ const DASHBOARD = join(ROOT, 'scripts', 'todo-dashboard');
 const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
+  'fault trees': compareFaults, coverage: compareCoverage, 'nested ports': comparePorts,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────
