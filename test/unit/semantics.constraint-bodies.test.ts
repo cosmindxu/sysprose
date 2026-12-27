@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
 import { consistencyReport, contractReport } from '../../src/api/verification';
+import { checkConstraints } from '../../src/semantics/evaluate-model';
+import { pathValuesNested } from '../../src/semantics/path-values';
 import { parseModel, serializeModel } from '../../src/text/index';
 import { modelOf, readingOf } from '../support/calc-calls';
 import { answers } from '../support/forms';
@@ -47,6 +49,17 @@ describe('answers that were wrong', () => {
   it('a constraint with two bodies is not read by one of them', async () => {
     const def = 'constraint def Both :> Limit { in m : Real; in most : Real; m >= 0.0 }';
     expect((await answers(`${LIMIT} ${def} part v { attribute mass : Real = 50.0; constraint both : Both { in m = mass; in most = 10.0; } }`))['v::both']).toBe('----');
+  });
+
+  it.each([
+    ['assert lim { mass >= 1.0 }', 'lim', 'unknown'],
+    ['assert constraint q :> lim { mass >= 1.0 }', 'q', 'unknown'],
+    ['assert lim;', 'lim', 'violated'],
+    ['require lim;', 'lim', 'violated'],
+  ])('a clause beside the constraint it refers to: %s', async (clause, name, result) => {
+    const model = await modelOf(`part v { attribute mass : Real = 50.0; constraint lim { mass <= 10.0 } ${clause} }`);
+    const { id } = model.all().find((e) => e.declaredName === name && typeof e.attrs.requirementRole === 'string')!;
+    expect(checkConstraints(pathValuesNested(model)).find((c) => c.id === id)?.result).toBe(result);
   });
 
   it('an instance reads the units of its own values', async () => {

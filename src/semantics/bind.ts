@@ -50,6 +50,7 @@ import {
   type ElementRecord,
   type Model,
 } from '@core/index';
+import { namesOne } from './constraint-generals';
 import { generalizationsWithImplicit, kindBaseOf } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
 import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveInherited, resolveName, resolveSegment } from './resolve-names';
@@ -429,6 +430,8 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
     if (!typed(e.ownerId) || e.attrs.isLibrary === true || e.attrs.implicit === true || isRelationship(e.eClass)) continue;
     // `assign got := 1;` is held under the name it sets, and declares no second `got`.
     if (e.eClass === 'AssignmentActionUsage') continue;
+    // `assert lim;` beside `constraint lim { … }` refers to it by its name (SysML v2 §7.20.2), and declares no second `lim`.
+    if (namesOne(model, e)) continue;
     let seen = names.get(e.ownerId);
     for (const n of new Set([e.declaredName, e.declaredShortName])) {
       if (n === undefined || n === '') continue;

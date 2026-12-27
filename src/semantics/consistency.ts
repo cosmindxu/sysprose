@@ -138,6 +138,7 @@ import {
   type RowClass,
   type ScriptClass,
 } from './smt/classes';
+import { aboutOf } from './unread-reach';
 
 /**
  * The largest core `--minimize` will attempt to reduce, by default.
@@ -692,6 +693,11 @@ function sentOver(
  * the gathered read set of the row's own body, so the question is asked of the
  * relation this lane actually asserts rather than of the bytes it came from.
  *
+ * Of a body no gate or encoder reads, the read set is short: `= sum(w.m)` or
+ * `= max(y, 2.0)` lists nothing but its own feature. Released as a stated value
+ * it was gone, and the sum of two parts of at least 1.5 each had no least. So
+ * the text has to be about no feature either ({@link aboutOf}).
+ *
  * What a run releases of these is what the design states ({@link isDesignValueAxiom}).
  */
 export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
@@ -701,7 +707,10 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
-  return row.vars.every((v) => v.qualifiedName === row.element.qualifiedName);
+  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName)) return false;
+  const id = row.instance?.baseId ?? row.element.id;
+  const about = aboutOf(model, id);
+  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id);
 }
 
 /**

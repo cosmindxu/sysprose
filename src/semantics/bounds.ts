@@ -102,6 +102,7 @@ import {
   isCurrentWorklist,
   isFreedValueAxiom,
   obligationsOf,
+  reachesAnything,
   reachOfRow,
   reachedBy,
   refusalReaches,
@@ -696,6 +697,7 @@ export function prepareBounds(
       features: r.flatMap((x) => x.features),
       symbols: r.flatMap((x) => x.symbols),
       extraDeps: r.flatMap((x) => x.extraDeps ?? []),
+      anything: r.some(reachesAnything),
     };
   };
   for (const row of encoded) {
@@ -1409,9 +1411,9 @@ function boundRow(
       code: 'verification/not-evaluable',
       detail:
         `the ${word} of \`${name}\` was computed over a PARTIAL axiom set: ` +
-        `${prepared.relevantRefusals.length} relation(s) a gate refused share a symbol with what this ` +
+        `${prepared.relevantRefusals.length} relation(s) a gate refused read, or may read, what this ` +
         `objective reaches (${prepared.relevantRefusals
-          .map((r) => `${r.qualifiedName}: ${r.reason}`)
+          .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
           .join('; ')}), and the very relation that was dropped may be the one that bounds it. A bound ` +
         `over a widened space is looser than the model’s, so none is claimed. ${census}`,
     };

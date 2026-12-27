@@ -143,6 +143,8 @@ describe('what is not read, as its author wrote it and once', () => {
     }
     const listed = obligationsReport(m).obligations.find((r) => r.element.id === id)!;
     expect([listed.expression, listed.written]).toEqual([words, undefined]);
+    // A row that says it can be handed to a solver is counted among what a question was asked over.
+    expect(listed.encodable, 'with the reason, where it is listed').toMatchObject({ reason: 'unread-definition', detail: expect.stringMatching(/ (?:is|has|does|names|says|holds) .*/) });
   }, 60_000);
 
   it('in a family, with the reason', async () => {
