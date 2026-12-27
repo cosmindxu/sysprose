@@ -4140,10 +4140,12 @@ export class DefiningEquations {
     // through an end or a reference an instance reads otherwise ({@link
     // satisfierTaint}): F's `g <= 5.0` over its `assert constraint { g == a.dia }`,
     // in the i of A that connects a to n — none asked while those are listed.
-    const taints = [
-      ...(equatedParts(this.model).unread.length > 0 ? [equatedTaint(this.model)] : []),
-      ...(openBeingListed(this.model) ? [] : [satisfierTaint(this.model).taint]),
-    ].filter((t) => t.size > 0);
+    // Not one read through a subject the context has itself: what R reads through
+    // it is asked by {@link satisfierOtherwise}, which knows the names R reads.
+    const unread = equatedParts(this.model).unread.length > 0 ? equatedTaint(this.model) : undefined;
+    const open = openBeingListed(this.model) ? undefined : satisfierTaint(this.model).taint;
+    const taintsOf = (x?: ElementId): ScopedTaint[] => [unread, open && x !== undefined ? besideSubjectsOf(this.model, open, x) : open].filter((t) => t !== undefined && t.size > 0) as ScopedTaint[];
+    const taints = taintsOf();
     const ownTainted = new Map<string, boolean>();
     // What the relation reads, with what the bindings it reads through read ({@link partnerReads}), once asked.
     let partnered: ReadonlySet<ElementId> | undefined;
@@ -4207,7 +4209,7 @@ export class DefiningEquations {
         if (taints.length > 0) {
           let own = ownTainted.get(n);
           if (own === undefined) ownTainted.set(n, (own = taints.some((t) => readsTainted(this.model, t, [owner], n) !== undefined)));
-          const there = own ? undefined : taints.map((t) => readsTainted(this.model, t, [x.id], nx)).find((b) => b !== undefined);
+          const there = own ? undefined : taintsOf(x.id).map((t) => readsTainted(this.model, t, [x.id], nx)).find((b) => b !== undefined);
           // Each such context its own row: read alike with another the
           // source taints too, it read the owner's value (RF's p1, which Q's `r =
           // p1` reaches, beside Q's own r: P's `c` held there unread).
@@ -8347,6 +8349,28 @@ function unionSubsetting(model: Model, defs: DefiningEquations, f: ElementRecord
 function without(taint: ScopedTaint, exempt: ReadonlySet<ElementId> | undefined): ScopedTaint {
   if (!exempt || exempt.size === 0) return taint;
   return new Map([...taint].filter(([k]) => !exempt.has(k)));
+}
+
+/** The subjects a taint has a source in, and that taint without what is read through those of one element ({@link besideSubjectsOf}). */
+const SUBJECT_SOURCES = new WeakMap<ScopedTaint, { size: number; subjects: readonly ElementRecord[]; beside: Map<string, ScopedTaint> }>();
+
+/** `taint` without what is read through a subject `x` has, itself or from the requirement usage it specialises. */
+function besideSubjectsOf(model: Model, taint: ScopedTaint, x: ElementId): ScopedTaint {
+  let known = SUBJECT_SOURCES.get(taint);
+  if (known === undefined || known.size !== taint.size) {
+    const subjects = [...new Set([...taint.values()].map((e) => e.source))].filter((e) => e.attrs.requirementRole === 'subject');
+    SUBJECT_SOURCES.set(taint, (known = { size: taint.size, subjects, beside: new Map() }));
+  }
+  if (known.subjects.length === 0) return taint;
+  const homes = new Set(homesOf(model, x));
+  const own = known.subjects.filter((s) => s.ownerId !== null && homes.has(s.ownerId)).map((s) => s.id);
+  if (own.length === 0) return taint;
+  const key = own.join(' ');
+  const hit = known.beside.get(key);
+  if (hit !== undefined) return hit;
+  const rest: ScopedTaint = new Map([...taint].filter(([, e]) => !own.includes(e.source.id)));
+  known.beside.set(key, rest);
+  return rest;
 }
 
 /** The {@link SubsettingReread}s of the asserted relation `relationId`, by context; empty for any other. */
