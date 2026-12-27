@@ -8707,18 +8707,32 @@ describe('the instance index — frames, components, and bound sources', () => {
       part q1 : Q { attribute :>> L = 2.0; }
       part q2 : Q2 { attribute :>> L = 3.0; }
     }`);
-    const clash =
-      'Could not evaluate: extra has no value: G::Q2::p inherits P::extra = 0.0 and P2::extra = 9.5 under the one ' +
-      'name `extra`, and which one an instance has is not decided by reading them, so neither is read';
-    const hc = checkConstraints(h!).find((c) => h!.qualifiedName(c.id) === 'G::P::c')!;
+    // P2 states extra = 9.5 with `=`, and `bind p.extra = X` makes X that: its `default = 0.0` gives way. The extra which that
+    // binding gives Q's p says nothing of its own, so it hides P2's from no p of a Q2. 1 + 9.5 = 10.5 in a Q2 as written, and
+    // 3 + 9.5 = 12.5 in q2, both above 10.
     expect(rowsOf(h!, 'G::P::c')).toEqual([
       'G::P2 violated',
       'generic satisfied',
       'G::q1::p satisfied',
-      'generic unknown',
-      'G::q2::p unknown',
+      'generic violated',
+      'G::q2::p violated',
     ]);
-    for (const i of (hc.instances ?? []).filter((x) => x.result === 'unknown')) expect(i.message).toBe(clash);
+    // A and B each redefine P's extra and neither the other's, and both are defaults: the p of a Q2, which is both, has 5.0 or
+    // 9.5, at which `1 + extra <= 10` holds and does not.
+    const { model: two } = await loadModelText(`package G {
+      ${head}
+      part def A :> P { attribute :>> extra default = 5.0; }
+      part def B :> P { attribute :>> extra default = 9.5; }
+      part def AB :> A, B;
+      part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P; bind p.load = L; }
+      part def Q2 :> Q { part :>> p : AB; }
+      part q2 : Q2 { attribute :>> L = 3.0; }
+    }`);
+    const clash =
+      'Could not evaluate: extra has no value: G::Q2::p inherits A::extra = 5.0 and B::extra = 9.5 under the one ' +
+      'name `extra`, and which one an instance has is not decided by reading them, so neither is read';
+    const read = (checkConstraints(two!).find((c) => two!.qualifiedName(c.id) === 'G::P::c')!.instances ?? []).filter((i) => i.instance?.endsWith('::p') === true || i.generic === true);
+    expect(read.filter((i) => i.result === 'unknown').map((i) => i.message)).toEqual([clash, clash]);
     const { model: b } = await loadModelText(`package G {
       ${head}
       part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P; bind p.load = L; }

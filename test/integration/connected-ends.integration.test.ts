@@ -6,46 +6,10 @@
  * one and both proof engines.
  */
 import { describe, expect, it } from 'vitest';
-import { ModelApi } from '../../src/api/sdk';
-import { verifyModel } from '../../src/api/verification';
-import { checkConstraintsNumeric } from '../../src/semantics/solver';
+import { connectedAtPlaces } from '../../src/semantics/connected-ends';
+import { effectiveNameOf } from '../../src/semantics/inheritance';
 import { loadModelText } from '../../src/text/load';
-
-type Truth = 'T' | 'F' | '-';
-const truthOf = (word: string): Truth => (/^(satisfied|proved|holds-at-values|holds)$/.test(word) ? 'T' : /^(violated|refuted)$/.test(word) ? 'F' : '-');
-
-interface Read {
-  /** By the constraint and the usage it is read in, `F::low in assy::i`: what each reader says, `check numeric smt literal`. */
-  rows: Map<string, string>;
-  why: Map<string, string>;
-}
-
-async function read(body: string): Promise<Read> {
-  const text = `package M { private import ScalarValues::*; port def NP { attribute dia : Real default = 1.0; } port def OP { attribute dia : Real; }\n${body}\n}`;
-  const { model } = await loadModelText(text, { fileName: 'm.sysml' });
-  if (!model) throw new Error('no model');
-  const said = new Map<string, Truth[]>();
-  const why = new Map<string, string>();
-  const put = (row: string, reader: number, word: string, reason?: string): void => {
-    const key = row.replace(/\bM::/g, '');
-    const at = said.get(key) ?? ['-', '-', '-', '-'];
-    at[reader] = truthOf(word);
-    said.set(key, at);
-    if (truthOf(word) === '-' && reason !== undefined) why.set(key, `${why.get(key) ?? ''}${reason}\n`);
-  };
-  for (const [reader, engine] of [[2, 'smt'], [3, 'literal']] as const) {
-    for (const r of (await verifyModel(model, { engine })).results) put(r.clause.qualifiedName, reader, r.claim, r.detail);
-  }
-  for (const c of new ModelApi(model).checkConstraints()) {
-    put(model.qualifiedName(c.id), 0, c.result, c.message);
-    for (const i of c.instances ?? []) put(`${model.qualifiedName(c.id)} in ${model.qualifiedName(i.contextId)}`, 0, i.result);
-  }
-  for (const c of checkConstraintsNumeric(model)) {
-    const [of, at] = c.id.split('@');
-    put(`${model.qualifiedName(of!)}${at === undefined ? '' : ` in ${model.qualifiedName(at)}`}`, 1, c.result);
-  }
-  return { rows: new Map([...said].map(([k, v]) => [k, v.join('')])), why };
-}
+import { EVERY, read, type Truth } from '../support/four-readers';
 
 const DEF = (kind: string, more = ''): string => `${kind} def F { end a : NP; end b : NP; ${more}constraint low { a.dia <= 5.0 } }`;
 const PORTS = 'port n : NP { attribute :>> dia = 14.0; } port s : NP { attribute :>> dia = 12.0; } port t : NP;';
@@ -86,7 +50,6 @@ const N = (n: string, v: string): string => `port ${n} : NP { attribute :>> dia 
 const F = DEF('interface');
 
 /** What a row says: a truth every reader gives, or that none gives one. */
-const EVERY = { T: 'TTTT', F: 'FFFF', '-': '----' } as const;
 
 describe('an end is the feature it is connected to', () => {
   // a.dia <= 5.0 where nothing else is said: n is 14.0, s is 12.0, t has the 1.0 of its type.
@@ -161,5 +124,28 @@ describe('an end whose feature is not known is not read, and the reason is said'
     const { rows, why } = await read(body);
     expect(`${rows.get(row)} ${[...rows].join(' ')}`).toMatch(/^----/);
     expect(why.get(row)).toMatch(reason);
+  });
+});
+
+describe('what a connection connects at each end, for a report that lists what it joins', () => {
+  /** `a=n b=s` for the connection `x` of the text, or why it is not known. */
+  const at = async (body: string): Promise<string> => {
+    const { model } = await loadModelText(`package M { port def NP; requirement def R;\n${body}\n}`, { fileName: 'm.sysml' });
+    const said = connectedAtPlaces(model!, model!.all().find((e) => e.declaredName === 'x')!);
+    return 'why' in said ? said.why : said.places.map(({ end, to }) => `${end.map((e) => effectiveNameOf(model!, e)).find((n) => n !== undefined)}=${to.map((id) => model!.get(id)!.declaredName).join('+')}`).join(' ');
+  };
+  const DC = '#derivation connection def DC { end #original requirement o : R; end #derive requirement d : R; } requirement r1 : R; requirement r2 : R;';
+  const PORT = 'connection def C { end a : NP; end b : NP; } port n : NP; port s : NP; port t : NP;';
+  it.each<[string, string, string]>([
+    ['in the order written', `${PORT} connection x : C connect n to s;`, 'a=n b=s'],
+    ['by name', `${PORT} connection x : C connect a ::> n to b ::> s;`, 'a=n b=s'],
+    ['written in the body', `${PORT} connection x : C { end a ::> n; end b ::> s; }`, 'a=n b=s'],
+    ['three of them', `${PORT} connection def C3 { end a : NP; end b : NP; end c : NP; } connection x : C3 connect (n, s, t);`, 'a=n b=s c=t'],
+    ['nothing', `${PORT} connection x : C;`, 'a= b='],
+    ['a derivation', `${DC} connection x : DC connect o ::> r1 to d ::> r2;`, 'o=r1 d=r2'],
+    ['a derivation with its ends named in another order', `${DC} connection x : DC connect d ::> r2 to o ::> r1;`, 'the ends are written in another order than its definition has them'],
+    ['the same written in the body', `${DC} connection x : DC { end d ::> r2; end o ::> r1; }`, 'the ends are written in another order than DC has them'],
+  ])('%s', async (_name, body, want) => {
+    expect(await at(body)).toBe(want);
   });
 });

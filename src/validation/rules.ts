@@ -67,7 +67,7 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { conjugationConflict, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
+import { conjugationConflict, definitionEndsFor, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
 import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import { endsInheritedFrom } from '../semantics/connectors';
@@ -711,7 +711,7 @@ const connectorEndpoints: ValidationRule = {
         // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
         // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
         // The library's too (`connection causes : Causation [*];`).
-        const inherited = Math.max(effectiveFeatures(model, el.id).filter((f) => f.attrs.isEnd === true).length, hasLibraryEnds(model, el.id) ? 2 : 0);
+        const inherited = Math.max(definitionEndsFor(model, el.id).length, hasLibraryEnds(model, el.id) ? 2 : 0);
         const flow = count === 0 && ['Flow', 'FlowUsage', 'MessageUsage'].includes(el.eClass);
         if (inherited >= 2 || flow) {
           out.push({
@@ -745,17 +745,16 @@ const requirementSubject: ValidationRule = {
     'Requirement has no subject (attribute, subject feature declared or inherited, or satisfy/verify).',
   severity: 'warning',
   run(model) {
-    const mk = diagBuilder(this.id, this.severity);
-    const out: Diagnostic[] = [];
-    for (const el of model.all()) {
-      if (!lacksSubject(model, el)) continue;
-      out.push(mk(`Requirement "${label(model, el)}" has no subject.`, el.id));
-    }
-    return out;
+    // One finding for all of a file, at the first: a definition without one and its usages are one thing to mend.
+    const without = [...model.all()].filter((el) => lacksSubject(model, el));
+    if (without.length === 0) return [];
+    const names = without.map((el) => `"${label(model, el)}"`);
+    const said = names.length === 1 ? `Requirement ${names[0]} has no subject.` : `${names.length} requirements have no subject: ${names.join(', ')}.`;
+    return [diagBuilder(this.id, this.severity)(said, without[0]!.id)];
   },
 };
 
-/** True when {@link requirementSubject} reports this element: the missing subject is its own to mend. */
+/** True when {@link requirementSubject} names this element: the missing subject is its own to mend. */
 function lacksSubject(model: Model, el: ElementRecord): boolean {
   // A subrequirement takes its container's subject (§7.21.2), so where the container is without one, that is said once.
   const container = containingRequirement(model, el);

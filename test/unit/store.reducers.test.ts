@@ -3828,14 +3828,15 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
           ['rename Zd2', () => st().updateElement(feature(st().model, 'D2', 0).id, { declaredName: 'K2' })],
         ]));
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
-        // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named.
+        // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
+        // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
         const F = 'F/F/F/X';
         const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
         expect(out).toEqual([
-          { rename: { 'G::c4': ['?/?/?/?', '?/?/?/X'], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
+          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
           { delete: {}, rename: weaker42267, 'raw remove': weaker42267, 'rename N': renamedN42267 },
           { retarget: {}, delete: {}, 'raw rename': {}, 'retarget D2': {} },
           { rename: {}, delete: {}, 'rename Zd2': {} },
