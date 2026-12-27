@@ -68,12 +68,14 @@ export function drawCoverage(seed: number): CoverageModel {
   };
 
   /* The parts, and what each satisfies. */
-  const usages: { text: string; by: string[] }[] = [];
+  /** `says`: whom its own statement names, another name of it too. */
+  const usages: { text: string; by: string[]; says?: string[] }[] = [];
   /** In one model of six a part says itself what it satisfies, in one of the four ways. */
   const says = d.chance(0.17) ? 1 + d.upTo(3) : 0;
   out.push('part def V { attribute m : Real = 1.0; }');
   for (let i = 1 + d.upTo(3); i > 0; i--) {
     const name = `p${i}`;
+    let own: string[] | undefined;
     const how = i !== says ? 'typed' : d.of(['in itself', 'in its type', 'in a general type', 'in a part it subsets'] as const);
     if (how === 'typed') out.push(`part ${name} : V;`);
     else {
@@ -81,15 +83,16 @@ export function drawCoverage(seed: number): CoverageModel {
       const where = how === 'in itself' ? name : how === 'in its type' ? `W${i}` : how === 'in a general type' ? `W${i}` : `q${i}`;
       const inside = `{ satisfy ${x.text}; }`;
       const by = [where, name];
+      own = by;
       if (how === 'in itself') out.push(`part ${name} : V ${inside}`);
       else if (how === 'in its type') out.push(`part def ${where} :> V ${inside} part ${name} : ${where};`);
       else if (how === 'in a general type') { out.push(`part def ${where} :> V ${inside} part def X${i} :> ${where}; part ${name} : X${i};`); by.push(`X${i}`); }
       else out.push(`part ${where} : V ${inside} part ${name} :> ${where};`);
       say(x.path, 'satisfied', by, `with no \`by\`, ${how}`);
     }
-    usages.push({ text: name, by: [name] });
+    usages.push({ text: name, by: [name], ...(own ? { says: own } : {}) });
   }
-  if (d.chance(0.4)) { const p = d.of(usages); out.push(`ref part z : V ${d.of(['=', ':>', '::>'])} ${p.text};`); usages.push({ text: 'z', by: ['z', ...p.by] }); }
+  if (d.chance(0.4)) { const p = d.of(usages); out.push(`ref part z : V ${d.of(['=', ':>', '::>'])} ${p.text};`); p.says?.push('z'); usages.push({ text: 'z', by: ['z', ...p.by] }); }
   if (d.chance(0.4)) {
     // A part of a system: its statement is written in the definition, and a usage and a special of that have it too.
     const x = pick();

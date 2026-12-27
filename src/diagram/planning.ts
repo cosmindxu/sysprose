@@ -13,6 +13,7 @@ import { readsContradictedDefinition } from '@semantics/defining-equation';
 import { keySegment } from '@semantics/expr';
 import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { pathValuesNested } from '@semantics/path-values';
+import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { runScope } from '@semantics/run-scope';
 import { DIMENSIONLESS, dimEqual, siSymbolOf } from '@semantics/units';
 import { isRefusalReason, quantityIn, type Quantity } from '@semantics/units-eval';
@@ -108,12 +109,7 @@ function groupIdOf(model: Model, atomic: ElementRecord, config: PlanConfig): Ele
   // Relationship-based (satisfy / refine / derive / trace): group = the OTHER
   // endpoint of a relationship whose target is this atomic (source = the block).
   const kinds = GROUPING_KINDS[g];
-  for (const rel of model.edgesTo(atomic.id)) {
-    if (!kinds.has(rel.eClass)) continue;
-    const src = (rel.source ?? []).find((s) => s !== atomic.id);
-    if (src && model.get(src)) return src;
-  }
-  return undefined;
+  return linksToRequirement(model, atomic.id, kinds).find((l) => l.by !== atomic.id && model.has(l.by))?.by;
 }
 
 /* ──────────────────────────── group graphs ───────────────────────────────── */
@@ -128,13 +124,9 @@ function precedenceOf(
     groupIds.has(id) ? id : atomicToGroup.get(id);
   const prec = new Map<ElementId, Set<ElementId>>();
   for (const g of groupIds) prec.set(g, new Set());
-  for (const rel of model.all()) {
-    if (!DEPENDENCY_KINDS.has(rel.eClass)) continue;
-    const s = (rel.source ?? [])[0];
-    const t = (rel.target ?? [])[0];
-    if (!s || !t) continue;
-    const gs = resolve(s);
-    const gt = resolve(t);
+  for (const { by, requirement } of [...DEPENDENCY_KINDS].flatMap((kind) => requirementLinks(model, kind))) {
+    const gs = resolve(by);
+    const gt = resolve(requirement);
     if (!gs || !gt || gs === gt) continue;
     // source depends on target ⇒ source's group AFTER target's group.
     prec.get(gs)!.add(gt);

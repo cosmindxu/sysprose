@@ -210,6 +210,7 @@ import {
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
+import { requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
 import type { Diagnostic, TextRange } from '../src/validation/types';
@@ -928,18 +929,9 @@ function traceAxes(
   model: Model,
   relKinds: readonly string[],
 ): { fromKinds: string[]; toKinds: string[] } {
-  const edges = model.all().filter((el) => relKinds.includes(el.eClass) && isUserElement(model, el));
-  const kindsOn = (end: 'source' | 'target'): string[] => {
-    const seen: string[] = [];
-    for (const e of edges) {
-      for (const id of e[end] ?? []) {
-        const k = model.get(id)?.eClass;
-        if (k && !seen.includes(k)) seen.push(k);
-      }
-    }
-    return seen;
-  };
-  return { fromKinds: kindsOn('source'), toKinds: kindsOn('target') };
+  const links = relKinds.flatMap((kind) => requirementLinks(model, kind)).filter((l) => isUserElement(model, model.require(l.statement)));
+  const kindsOn = (end: 'by' | 'requirement'): string[] => [...new Set(links.flatMap((l) => model.get(l[end])?.eClass ?? []))];
+  return { fromKinds: kindsOn('by'), toKinds: kindsOn('requirement') };
 }
 
 /**
