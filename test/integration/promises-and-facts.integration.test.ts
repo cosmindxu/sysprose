@@ -70,6 +70,18 @@ describe('what is no promise is not taken for one, and is named', () => {
   it('but a plain value of what is promised is one design of many, and does not make up for a weak promise', async () => {
     expect((await refine(`part def C { attribute y : Real = 9.0; } part def S { part c : C; attribute t : Real = c.y; } ${AT_LEAST(2)} ${OWED(4)} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('not-refined');
   });
+  it('nor is a plain value of what is owed, where no promise bounds it', async () => {
+    const S = 'part def C { attribute y : Real = 9.0; } part def S { part c : C; part d : C; }';
+    const owed = 'requirement Top { subject s : S; require constraint { s.c.y + s.d.y >= 4.0 } }';
+    expect((await refine(`${S} ${AT_LEAST(2)} ${owed} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('not-refined');
+  });
+  it('but one that a computed value reads is read with it', async () => {
+    expect((await refine(`${C} part def S { part c : C; attribute k : Real = 2.0; attribute t : Real = c.y * k; } ${AT_LEAST(2)} requirement Top { subject s : S; require constraint { s.t >= 2.0 * s.k } } satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('refined');
+  });
+  it('and two values the wiring makes one are no design', async () => {
+    const [g] = await refine(`part def C { attribute y : Real = 9.0; } part def S { part c : C; attribute t : Real = 5.0; bind t = c.y; } ${AT_LEAST(4)} ${OWED(4)} satisfy Sub by S::c; satisfy Top by S;`);
+    expect(['vacuous', 'inconclusive']).toContain(g!.outcome);
+  });
   it('and values to start from that cannot stand with an assert exclude nothing', async () => {
     const S = 'part def S { part c : C; part e : E; attribute t : Real = c.y; }';
     expect((await refine(`${C} part def E { attribute u : Real default = 4.0; assert constraint { u < 2.0 } } ${S} ${AT_LEAST(2)} ${OWED(4)} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('not-refined');

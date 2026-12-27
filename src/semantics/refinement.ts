@@ -1018,8 +1018,9 @@ function readGroup(model: Model, prepared: Prepared, d: Decomposition): ReadGrou
  *  - KNOWN, and never a premise: what a part asserts, a `default`, a plain value read from another part, and what is asserted
  *    elsewhere. A part's own assert is no promise of it: taken for one, the promise the model lacks would look unneeded. So where it
  *    alone excludes every counterexample, nothing is said, and it is named.
- *  - A plain value of a feature that a promise or the wiring speaks of is a DESIGN POINT and is not read at all: a refinement is about
- *    every part that keeps its promises, and not about the one the file holds.
+ *  - A plain value of a feature that a promise or the wiring speaks of, or that what is owed speaks of and nothing else the model states
+ *    reads, is a DESIGN POINT and is not read at all: a refinement is about every part that keeps its promises, and not about the one
+ *    the file holds.
  *
  * And nothing is claimed of a system that cannot be ({@link askTogether}): where what is asserted, of the parts too, and how values are
  * computed, by a `default` too, cannot hold together with the promises; or where all the file fixes, the design points included,
@@ -1089,6 +1090,20 @@ interface WithFacts {
   facts: Fact[];
 }
 
+/** Is all that is stated beside promises and wiring one design point, that gives what the wiring makes one quantity one value? */
+function isOneDesign(prepared: Prepared, facts: readonly Fact[], gamma: readonly EncodedGamma[]): boolean {
+  if (!facts.every((f) => f.of !== undefined && f.refusal === undefined && prepared.facts.isPlain(f))) return false;
+  const groups = new Map<string, Set<string>>();
+  for (const f of facts) groups.set(f.of!, new Set([...(groups.get(f.of!) ?? []), f.row.expression.slice(f.row.expression.indexOf('==') + 2).trim()]));
+  for (const g of gamma) {
+    const names = readsOf(g.row);
+    const values = new Set(names.flatMap((n) => [...(groups.get(n) ?? [])]));
+    for (const [n, s] of [...groups]) if (names.some((x) => groups.get(x) === s)) groups.set(n, values);
+    for (const n of names) groups.set(n, values);
+  }
+  return [...groups.values()].every((s) => s.size < 2);
+}
+
 function readWithFacts(model: Model, prepared: Prepared, contracts: readonly EncodedContract[], gammaFrom: (names: readonly string[]) => StatedGamma[], keepAll = false): WithFacts {
   let facts: Fact[] = [];
   let names: string[] = [];
@@ -1101,6 +1116,7 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
     const own = apartByPart(model, contracts, kept, 'all');
     const more = prepared.facts.about([...readNames([...clausesOf(own.contracts), ...own.gamma.map((g) => g.row)])]);
     if (more.length === facts.length) {
+      if (isOneDesign(prepared, facts, own.gamma)) return { ...apartByPart(model, contracts, kept, []), facts: [] };
       return { ...apartByPart(model, contracts, kept, names), facts };
     }
     facts = more;
@@ -1120,7 +1136,9 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     grew = false;
     for (const f of read.facts) if (f.of !== undefined && !plain.has(f.of) && !spoken.has(f.of) && isPlain(f)) grew = plain.add(f.of) !== undefined;
   }
-  const isDesign = (f: Fact): boolean => isPlain(f) && f.of !== undefined && spoken.has(f.of);
+  const owed = new Set(readNames(clausesOf(of.asked)).map((n) => n.name));
+  const readByFacts = new Set(read.facts.filter((f) => !isPlain(f)).flatMap((f) => f.vars.map((v) => v.qualifiedName)));
+  const isDesign = (f: Fact): boolean => isPlain(f) && f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   const every = read.facts
     .map((fact): FactRow => {
       const origin = rowOf(fact.row);
