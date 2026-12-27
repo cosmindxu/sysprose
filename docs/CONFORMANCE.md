@@ -611,9 +611,11 @@ with the count of what it left out.** `verify` asks whether each requirement
 holds of the design the file describes; `consistency` asks whether the
 requirements on a subject could be met by any design at all, and the two
 disagree by construction on a file whose values break a requirement. By default
-every feature carrying a literal value is RELEASED and only the structural
-axioms are asserted — `assert constraint` bodies, `bind` equalities, the
-defining equations of derived features — because a requirement set is
+every number the design states is RELEASED. Asserted are the structural
+axioms — `assert constraint` bodies, `bind` equalities, the defining
+equations of derived features — and the limits a requirement states and the
+constants of packages, which are what is asked for and no design's to choose —
+because a requirement set is
 inconsistent when nothing satisfies it, and answering that with the values that
 happen to be in the file is a question about one design point;
 `--with-values` re-pins them and asks the weaker question, and every verdict

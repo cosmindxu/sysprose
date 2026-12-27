@@ -3284,10 +3284,12 @@ $ echo $?
 0
 ```
 
-**By default the numbers in your file do not get to answer.** Every feature that
-carries a literal value is **released**, and only the structural axioms —
-`assert constraint` bodies, `bind` equalities and the defining equations of
-derived features — are kept. A requirement set is inconsistent when *nothing* can
+**By default the numbers of your design do not get to answer.** Every number the
+design states is **released**. Kept are the structural axioms — `assert
+constraint` bodies, `bind` equalities and the defining equations of derived
+features — and two kinds of number that are not the design's to choose: **a
+limit a requirement states** (`attribute top : Real = 4.0;` in a requirement)
+and **a constant of a package**. A requirement set is inconsistent when *nothing* can
 satisfy it, and answering that with whatever `mtow` happens to be today would be
 a question about one design point rather than about the requirements. The report
 says which values it let go and how many. `--with-values` re-pins them and asks
@@ -3304,6 +3306,14 @@ against `assume { mode == ferry }` is **not** a conflict, because no single
 design point is ever required to meet both guarantees. Read as a conjunction
 they would be reported as contradictory, which is a false alarm on one of the
 commonest patterns in systems engineering.
+
+**A requirement is asked with all it says.** What a requirement inside another
+requires belongs to the outer one, under the outer one's assumptions, and is not
+counted as a requirement of its own. What a requirement definition without a
+subject says is asked in each requirement that has a subject and is typed by it.
+A requirement inside another that speaks of a different subject is not read into
+the outer one: it is asked about its own subject, and the outer set is
+`inconclusive`, with the reason.
 
 The price of that reading is paid rather than hidden. A set of implications is
 satisfiable by falsifying every antecedent, so each requirement that carries
@@ -3665,9 +3675,10 @@ you want named on the row is one the file should declare a unit for.
 
 **`--free` decides what may move.** With nothing released every value the file
 states is an axiom, so the bound *is* the value in the file. Release a feature
-and the bound ranges over it; `--free all` releases every value the file
-**states** and keeps every equation that says how a quantity is **computed** —
-the same rule `consistency` releases under, so the two commands cannot answer
+and the bound ranges over it; `--free all` releases every number the design
+**states** and keeps every equation that says how a quantity is **computed**,
+every limit a requirement states and every constant of a package (name one in
+`--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
 over different design spaces.
 
 **Exact, or honest about not being exact.** Four answers, and they are not the

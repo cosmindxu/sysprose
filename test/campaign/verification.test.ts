@@ -1452,7 +1452,7 @@ describe('L8 — consistency: a requirement set, and the subset that conflicts',
       'UAVSurveillanceSystem::AirVehicle::mtow',
     );
     expect(released.released).toContain('UAVSurveillanceSystem::AirVehicle::cruisePower');
-    expect(released.groups[0].detail).toContain('every literal feature value released');
+    expect(released.groups[0].detail).toContain('every number the design states released');
     // And the point the solver chose is NOT the model's own, precisely because
     // the model's own values were not asserted.
     const mtow = released.groups[0].witness.find((w) => w.symbol.endsWith('::mtow'));

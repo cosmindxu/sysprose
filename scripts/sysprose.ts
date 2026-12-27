@@ -2600,9 +2600,9 @@ async function reportConsistency(
       : withValues
         ? '  asked at the model’s own values (`--with-values`): the answer is about this requirement set ' +
           'TOGETHER WITH the design point the file states, which is the weaker of the two questions'
-        : `  asked with every literal feature value released (${r.released.length} of them): a consistency ` +
-          'question about a requirement set is not answered by the values that happen to be in the file — ' +
-          '`--with-values` asks the other one',
+        : `  asked with every number the design states released (${r.released.length} of them), and the limits ` +
+          'of the requirements and the constants of packages as written: whether any design can meet a requirement ' +
+          'set is not answered by the values of the one in the file — `--with-values` asks that one',
     // THE READING, on the run as well as on every verdict line. "Consistent"
     // under `assume ⇒ require` and under `assume ∧ require` are different
     // claims about a model, and this is the one the shipped library states —
