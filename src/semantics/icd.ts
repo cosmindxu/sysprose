@@ -22,7 +22,7 @@
  * (`exchange-unallocated`).
  */
 
-import { pathValuesNested } from './path-values';
+import { pathValuesNested, relationReading } from './path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { endsInheritedFrom, payloadOf } from './connectors';
 import { redefinedClosure } from './inheritance';
@@ -117,7 +117,7 @@ function endOf(model: Model, endId: ElementId | undefined): IcdEnd {
 }
 
 export function icdReport(model: Model, owner?: ElementId): IcdReport {
-  model = pathValuesNested(model);
+  model = relationReading(pathValuesNested(model));
   const inScope = (el: ElementRecord) => el.attrs.isLibrary !== true && (owner === undefined || within(model, el, owner));
   const findingsByAlloc = new Map<ElementId, string>();
   for (const d of exchangeAllocation.run(model)) if (d.elementId) findingsByAlloc.set(d.elementId, d.message);
