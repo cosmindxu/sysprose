@@ -66,3 +66,19 @@ it('a port with one of its own definition in it is read to an end', async () => 
   const r = await joined('port def O { out item x : F; port i : O; } port def Q { in item x : F; }', 'O', 'Q', 'a.p.x', 'b.q.x');
   expect(r.row.status).toBe('CONSISTENT');
 });
+
+it('`check` and `icd` say the same of the direction of a flow\'s end', async () => {
+  const said = async (parts: string, flow = 'from a.p.i.x to b.q.i.x'): Promise<string[]> =>
+    validate(await load(`${OUT} port def J { in item x : F; } port def O { port i : I; } port def N { port i : ~I; } port def T { port i : J; } ${parts} flow f of F ${flow};`)).filter((d) => d.ruleId === 'flow-end-compatibility').map((d) => /`(in|out)`/.exec(d.message)![1]!);
+  // A `~` around the port that has it: not decided, so no warning.
+  expect(await said('part a { port p : O; } part b { port q : ~O; }')).toEqual([]);
+  expect(await said('part a { port p : ~O; } part b { port q : N; }')).toEqual([]);
+  // None around: as it is written, its own `~` counted.
+  expect(await said('part a { port p : O; } part b { port q : O; }')).toEqual(['out']);
+  expect(await said('part a { port p : N; } part b { port q : T; }')).toEqual(['in']);
+  expect(await said('part a { port p : O; } part b { port q : N; }')).toEqual([]);
+  // One level down in a part, and a port of its own.
+  expect(await said('part a { port p : O; } part c { part b { port q : ~O; } }', 'from a.p.i.x to c.b.q.i.x')).toEqual([]);
+  expect(await said('part a { port p : I; } part b { port q : I; }', 'from a.p.x to b.q.x')).toEqual(['out']);
+  expect(await said('part a { port p : I; } part b { port q : ~I; }', 'from a.p.x to b.q.x')).toEqual([]);
+});

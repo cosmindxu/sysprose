@@ -9,11 +9,13 @@
  *  - `verify r;` in the objective of a verification case (§7.24.2): the case verifies r, and so does each case that has the
  *    objective from it, by its type or by specialising it.
  *  - a derivation connection (§9.6), `#derivation connection { end #original ::> a; end #derive ::> b; }`: b is derived from a.
+ *    Where it is not told which end is which ({@link connectedAtPlaces}), it is no link, and {@link derivationsUnread} says why.
  *
  * Any other link is an edge, read as it is: its source is the related element and its target the requirement.
  * `satisfy r by S::c;` of an S that has redefined c away is none: it names no part ({@link goneFrom}).
  */
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { connectedAtPlaces } from './connected-ends';
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { hasKeyword } from './keywords';
 import { familyReading } from './path-values';
@@ -100,7 +102,11 @@ const ROLES = [
   ['derived', 'RequirementDerivation::DerivedRequirementMetadata', /^DerivationConnections::(?:Derivation::derivedRequirements|derivedRequirements)$/],
 ] as const;
 
-function derivationConnections(model: Model): RequirementLink[] {
+/** The derivation connections that give no link because the text of their ends is not read, and why. */
+export const derivationsUnread = (model: Model): { statement: ElementId; why: string }[] => derivationConnectionsRead(model).flatMap((c) => ('why' in c ? [c] : []));
+const derivationConnections = (model: Model): RequirementLink[] => derivationConnectionsRead(model).flatMap((c) => ('why' in c ? [] : [c]));
+
+function derivationConnectionsRead(model: Model): (RequirementLink | { statement: ElementId; why: string })[] {
   const roleOf = (end: ElementRecord): 'original' | 'derived' | undefined => {
     const line = [end, ...redefinedClosure(model, end)];
     return ROLES.find(([, keyword, feature]) => line.some((f) => hasKeyword(model, f.id, keyword) || feature.test(model.qualifiedName(f.id))))?.[0];
@@ -110,16 +116,25 @@ function derivationConnections(model: Model): RequirementLink[] {
     const rels = model.relationshipsFrom(end.id);
     return rels.filter((r) => r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? []);
   };
-  return model.ofKind('ConnectionUsage').filter((c) => c.attrs.isLibrary !== true).flatMap((c) => {
+  return model.ofKind('ConnectionUsage').filter((c) => c.attrs.isLibrary !== true).flatMap((c): (RequirementLink | { statement: ElementId; why: string })[] => {
     const line = [c, ...generalizationsOf(model, c.id)];
     if (!line.some((g) => DERIVATION.has(model.qualifiedName(g.id)) || hasKeyword(model, g.id, 'RequirementDerivation::DerivationMetadata'))) return [];
-    // The ends it writes, or `connect a to b` by the ends of its definition, in their order (KerML §7.4.6.2).
+    const links = (ends: readonly { role: string | undefined; of: readonly ElementId[] }[]): RequirementLink[] => {
+      const at = (role: string): ElementId[] => ends.filter((e) => e.role === role).flatMap((e) => e.of);
+      return at('original').flatMap((by) => at('derived').map((requirement) => ({ by, requirement, statement: c.id })));
+    };
+    // By the ends a definition of the model declares, each by its name; which is which is told there or not at all.
+    if (c.attrs.unparsedText !== undefined || line.slice(1).some((g) => g.attrs.isLibrary !== true && endsOf(g.id).length > 0)) {
+      const read = connectedAtPlaces(model, c);
+      if ('why' in read) return [{ statement: c.id, why: read.why }];
+      return links(read.places.map(({ end, to }) => ({ role: end.map(roleOf).find((r) => r !== undefined), of: to })));
+    }
+    // The ends it writes, or `connect a to b` by the ends of the library's definition, in their order (KerML §7.4.6.2).
     const own = endsOf(c.id);
     const roles = line.slice(1).map((g) => endsOf(g.id)).find((ends) => ends.length > 0) ?? [];
     const ends = own.length > 0
       ? own.map((e, i) => ({ role: roleOf(e) ?? (roles[i] && roleOf(roles[i]!)), of: connected(e) }))
       : [c.source ?? [], c.target ?? []].map((of, i) => ({ role: roles[i] && roleOf(roles[i]!), of }));
-    const at = (role: string): ElementId[] => ends.filter((e) => e.role === role).flatMap((e) => e.of);
-    return at('original').flatMap((by) => at('derived').map((requirement) => ({ by, requirement, statement: c.id })));
+    return links(ends);
   });
 }
