@@ -9541,12 +9541,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
           assert constraint holds : Rule { in cap = c; in need = d; } }
         constraint def Rule { in cap : ScalarValues::Real; in need : ScalarValues::Real; cap >= need }
       }`, {
-      // TY1A reads the typed body `holds : Rule` with the values its parameters are given, so the assert no longer
-      // leaves the file every literal and SMT row abstained on: tc and tx decide there too, and `holds` itself reads
-      // T on the check and the numeric surface (`cap >= need` at 10 and 4). B's `in attribute x` is a value the same
-      // positional reading carries, so tx reads b.x = 5.
-      'MP::tc': ['T/T/T/?', 'T'],
-      'MP::tx': ['T/T/T/?', 'T'],
+      // The typed body `holds : Rule` is read with the values its parameters are given, so no row of the file waits on
+      // it, and `holds` itself reads T (`cap >= need` at 10 and 4). B's `in attribute x` is a value the same positional
+      // reading carries, so tx reads b.x = 5.
+      'MP::tc': ['T/T/T/T', 'T'],
+      'MP::tx': ['T/T/T/T', 'T'],
       'MP::V::holds': ['T/-/T/-', null],
     }),
     // A name the walk places nowhere (contradicted-pair-meet's review): in a package that holds two features under one
@@ -9721,9 +9720,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'SEM::tM1': ['F/X/F/X', null],
       'SEM::tM50': ['T/X/T/X', null],
     }),
-    // An assert typed by an equation's definition over a `default`: TY1A reads the substituted equation at the
-    // feature level, so L is 50 (t50 T, t1 F) — the `=` twin is read as written (F3). And a feature WITHOUT a
-    // value, which an asserted equation defines (v9's CV-17 shape).
+    // An assert typed by an equation's definition over a `default`: the default stands and the assert is violated, as
+    // where the equation is written out (t50 F, t1 T). And a feature WITHOUT a value, which an asserted equation
+    // defines (v9's CV-17 shape).
     'stand-typed': probe(`package ST {
         constraint def Eq { in x : ScalarValues::Real; x == 50.0 }
         part def P { attribute L : ScalarValues::Real default = 1.0; assert constraint ca : Eq { in x = L; } }
@@ -9731,9 +9730,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t50 { p.L == 50.0 }
         constraint t1 { p.L == 1.0 }
       }`, {
-      'ST::P::ca': ['T/-/T/-', 'T'],
-      'ST::t1': ['F/F/F/?', 'F'],
-      'ST::t50': ['T/T/T/?', 'T'],
+      'ST::P::ca': ['F/-/F/-', 'F'],
+      'ST::t1': ['T/X/T/X', 'T'],
+      'ST::t50': ['F/X/F/X', 'F'],
     }),
     'stand-valueless': probe(`package SN {
         part def P { attribute L : ScalarValues::Real; assert constraint ca { L == 50.0 } }
@@ -9928,7 +9927,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t1 { p.L == 200.0 }
       }`, {
       // a5 S4: the plain typed `e0` files its own row (it filed none), in the sentence the assert's row has.
-      'U1::P::e0': ['?/?/?/?', null],
+      'U1::P::e0': ['?/?/?/T', null],
       'U1::P::ea': ['?/-/?/-', null],
       'U1::t1': ['?/?/?/?', null],
     }),
@@ -9949,7 +9948,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint t1 { p.L == 5.0 }
       }`, {
       'T1V::P::ca': ['T/-/T/-', 'T'],
-      'T1V::t1': ['T/T/T/?', 'T'],
+      'T1V::t1': ['T/T/T/T', 'T'],
     }),
     // default-stands' branch review. A binding to a value written with `=` that holds a `default` only in ANOTHER
     // context — a specialisation never instantiated (T4C's `Q5 :> Q { :>> L = 7.0 }`) or a sibling instance (T4D's
@@ -13505,12 +13504,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'R38::Q::c': ['T/T/T/T', 'T'],
       'R38::Q::c in R38::q2': ['?/?/?/?', 'F'],
     }),
-    // An assert typed by a constraint definition whose body is an equation (CD1's `e : Eq { in a = L; }` over
-    // Eq's `a == 50.0`) makes L 50 (decision 14): TY1A reads the given-way default and the substituted equation
-    // at the feature level, so L is 50, the derived `p.m2` over `:>> load = L` is −40, and c/topF are F while
-    // cl/topL are T. Its own row `e` decides (`defines L = 50`) rather than abstaining; the literal and SMT
-    // engines read the typed body only once TY2 files it as an obligation. The ref is decision 14's: `a == 50.0`
-    // holds.
+    // An assert typed by a constraint definition whose body is an equation (CD1's `e : Eq { in a = L; }` over Eq's
+    // `a == 50.0`) says `L == 50.0`. Written over a `default` it is violated and the default stands, as for the same
+    // equation written out: L is 1, the derived `p.m2` over `:>> load = L` is 9, so c/topF are T and cl/topL F, and
+    // both engines report the contradiction.
     'name-cd1': probe(`package CD1 {
         part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
         constraint def Eq { in a : ScalarValues::Real; a == 50.0 }
@@ -13525,11 +13522,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint topF { q.p.m2 >= 0.0 }
         constraint topL { q.L == 50.0 }
       }`, {
-      'CD1::Q::c': ['F/F/F/?', 'F'],
-      'CD1::Q::e': ['T/-/T/-', 'T'],
-      'CD1::Q::cl': ['T/T/T/?', 'T'],
-      'CD1::topF': ['F/F/F/?', 'F'],
-      'CD1::topL': ['T/T/T/?', 'T'],
+      'CD1::Q::c': ['T/X/T/X', 'T'],
+      'CD1::Q::e': ['F/-/F/-', 'F'],
+      'CD1::Q::cl': ['F/X/F/X', 'F'],
+      'CD1::topF': ['T/X/T/X', 'T'],
+      'CD1::topL': ['F/X/F/X', 'F'],
     }),
     // Its sibling with a design relation that disagrees with the typed equation (`cl { p.load == 5.0 }`, where L
     // and so load are 50): the numeric surface solved cl as a design equation over the given-way L, then
@@ -13548,10 +13545,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         }
         part q : Q;
       }`, {
-      'CD13::Q::c': ['F/F/F/?', 'F'],
-      'CD13::Q::e': ['T/-/T/-', 'T'],
-      'CD13::Q::c2': ['T/T/T/?', 'T'],
-      'CD13::Q::cl': ['F/F/F/?', 'F'],
+      'CD13::Q::c': ['T/X/T/X', 'T'],
+      'CD13::Q::e': ['F/-/F/-', 'F'],
+      'CD13::Q::c2': ['F/X/F/X', 'F'],
+      'CD13::Q::cl': ['F/X/F/X', 'F'],
     }),
     // A typed assert placed elsewhere than beside the default it names read that default on all four surfaces
     // until S3's review (each identical at 7565eb2): in a usage over its type's default (cd9, cd4), over a default
@@ -13571,12 +13568,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint topF { q.p.m2 >= 0.0 }
         constraint topL { q.L == 50.0 }
       }`, {
-      'CD9::Q::c': ['?/?/?/?', 'T'],
-      'CD9::q::e': ['T/-/T/-', 'T'],
-      'CD9::Q::cl': ['?/?/?/?', 'F'],
-      'CD9::Q::cl in CD9::q': ['T/T/T/?', 'T'],
-      'CD9::topF': ['?/?/?/?', 'F'],
-      'CD9::topL': ['T/T/T/?', 'T'],
+      'CD9::Q::c': ['T/X/T/X', 'T'],
+      'CD9::q::e': ['F/-/F/-', 'F'],
+      'CD9::Q::cl': ['F/X/F/X', 'F'],
+      'CD9::topF': ['T/X/T/X', 'T'],
+      'CD9::topL': ['F/X/F/X', 'F'],
     }),
     'name-cd4': probe(`package CD4 {
         constraint def Eq { in a : ScalarValues::Real; a == 50.0 }
@@ -13587,10 +13583,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q : Q { assert constraint e : Eq { in a = L; } }
         constraint top { q.L == 50.0 }
       }`, {
-      'CD4::Q::cl': ['?/?/?/?', 'F'],
-      'CD4::Q::cl in CD4::q': ['T/T/T/?', 'T'],
-      'CD4::q::e': ['T/-/T/-', 'T'],
-      'CD4::top': ['T/T/T/?', 'T'],
+      'CD4::Q::cl': ['F/X/F/X', 'F'],
+      'CD4::q::e': ['F/-/F/-', 'F'],
+      'CD4::top': ['F/X/F/X', 'F'],
     }),
     'name-cd8': probe(`package CD8 {
         part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
@@ -13606,13 +13601,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint topF { q.p.m2 >= 0.0 }
         constraint topL { q.L == 50.0 }
       }`, {
-      'CD8::Q::c': ['F/F/F/?', 'F'],
-      'CD8::Q::e': ['T/-/T/-', 'T'],
-      'CD8::Q::e in CD8::q': ['?/-/?/-', null],
-      'CD8::Q::cl': ['T/T/T/?', 'T'],
-      'CD8::Q::cl in CD8::q': ['?/?/?/?', null],
-      'CD8::topF': ['F/F/F/?', 'F'],
-      'CD8::topL': ['?/?/T/?', 'T'],
+      'CD8::Q::c': ['T/X/T/X', 'T'],
+      'CD8::Q::e': ['F/-/F/-', 'F'],
+      'CD8::Q::cl': ['F/X/F/X', 'F'],
+      'CD8::topF': ['T/X/T/X', 'T'],
+      'CD8::topL': ['F/X/F/X', 'F'],
     }),
     'name-cd2': probe(`package CD2 {
         part def P { attribute load : ScalarValues::Real default = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
@@ -13627,11 +13620,11 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint topF { q.p.m2 >= 0.0 }
         constraint topL { q.p.load == 50.0 }
       }`, {
-      'CD2::Q::c': ['F/F/F/?', 'F'],
-      'CD2::Q::e': ['T/-/T/-', 'T'],
-      'CD2::Q::cl': ['T/T/T/?', 'T'],
-      'CD2::topF': ['F/F/F/?', 'F'],
-      'CD2::topL': ['T/T/T/?', 'T'],
+      'CD2::Q::c': ['T/X/T/X', 'T'],
+      'CD2::Q::e': ['F/-/F/-', 'F'],
+      'CD2::Q::cl': ['F/X/F/X', 'F'],
+      'CD2::topF': ['T/X/T/X', 'T'],
+      'CD2::topL': ['F/X/F/X', 'F'],
     }),
     'name-cd6': probe(`package CD6 {
         constraint def Eq { in a : ScalarValues::Real; a == 50.0 }
@@ -13643,9 +13636,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q : Q;
         constraint top { q.p.load <= 10.0 }
       }`, {
-      'CD6::P::c': ['?/?/?/?', 'T'],
-      'CD6::Q::e': ['T/-/T/-', 'T'],
-      'CD6::top': ['F/F/F/?', 'F'],
+      'CD6::P::c': ['T/X/T/X', 'T'],
+      'CD6::Q::e': ['F/-/F/-', 'F'],
+      'CD6::top': ['T/X/T/X', 'T'],
     }),
     'name-cd5': probe(`package CD5 {
         constraint def Eq { in a : ScalarValues::Real; a == 50.0 }
@@ -13657,13 +13650,12 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         assert constraint e : Eq { in a = q.L; }
         constraint top { q.L == 50.0 }
       }`, {
-      'CD5::Q::cl': ['?/?/?/?', 'F'],
-      'CD5::e': ['T/-/T/-', 'T'],
-      'CD5::top': ['T/T/T/?', 'T'],
+      'CD5::Q::cl': ['F/X/F/X', 'F'],
+      'CD5::e': ['F/-/F/-', 'F'],
+      'CD5::top': ['F/X/F/X', 'F'],
     }),
-    // A typed assert's body that reads a parameter's feature (`x.load` over `in x = p`) defines p's load, and one
-    // that specialises a constraint usage (`ea :> e0`) takes e0's parameter values: TY1A reads the substituted
-    // equation where the assert's parameters are valued (p's load is 50, so c/top are F and e is T).
+    // A typed assert's body that reads a parameter's feature (`x.load` over `in x = p`) is read over p's load, and one
+    // that specialises a constraint usage (`ea :> e0`) takes e0's parameter values. P's `default = 1.0` stands in both.
     'name-tp1': probe(`package TP1 {
         part def P { attribute load : ScalarValues::Real default = 1.0; }
         constraint def Eq { in x : P; x.load == 50.0 }
@@ -13675,9 +13667,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q : Q;
         constraint top { q.p.load <= 10.0 }
       }`, {
-      'TP1::Q::c': ['F/F/F/?', 'F'],
-      'TP1::Q::e': ['T/-/T/-', 'T'],
-      'TP1::top': ['F/F/F/?', 'F'],
+      'TP1::Q::c': ['T/X/T/X', 'T'],
+      'TP1::Q::e': ['F/-/F/-', 'F'],
+      'TP1::top': ['T/X/T/X', 'T'],
     }),
     'name-tp2': probe(`package TP2 {
         part def P { attribute load : ScalarValues::Real default = 1.0; }
@@ -13691,14 +13683,14 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q : Q;
         constraint top { q.p.load <= 10.0 }
       }`, {
-      'TP2::Q::c': ['F/F/F/?', 'F'],
+      'TP2::Q::c': ['T/X/T/X', 'T'],
       // a5 S4: the plain typed `e0` files its own row too.
-      'TP2::Q::e0': ['T/T/T/?', 'T'],
-      'TP2::Q::ea': ['T/-/T/-', 'T'],
-      'TP2::top': ['F/F/F/?', 'F'],
+      'TP2::Q::e0': ['F/X/F/X', 'F'],
+      'TP2::Q::ea': ['F/-/F/-', 'F'],
+      'TP2::top': ['T/X/T/X', 'T'],
     }),
     // A typed assert over a value written with `=` that its definition's equation contradicts (`a == 50.0` over `in
-    // a = Z`, Z = 3). TY1A reads the body, so it now matches its untyped twin (`assert constraint e { Z == 50.0 }`):
+    // a = Z`, Z = 3). The body is read, so it matches its untyped twin (`assert constraint e { Z == 50.0 }`):
     // e is F, the model contradicts itself, and Z's readers report inconsistent axioms on the literal and SMT engines
     // (I7_ALLOWED). The check reads the values as written, as for the twin.
     'name-cd-eq': probe(`package CDE {
@@ -13710,7 +13702,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint top3 { Z <= 10.0 }
       }`, {
       'CDE::e': ['F/-/F/-', null],
-      'CDE::top2': ['T/X/T/X', null],
+      'CDE::top2': ['T/T/T/X', null],
       'CDE::top3': ['T/X/T/X', null],
     }),
     // A binding into one instance reaches the path it binds, not every feature typed alike (O2 S4's residual):
@@ -14073,9 +14065,10 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }),
     ),
     // Where the axioms are read through such a usage in a shape this tool does not read again, the SMT engine claims
-    // nothing (the same branch): a subsetting usage that states a value of its own (SV2: p2's 2 and w's p1's 50, two
-    // values of one feature on symbols no axiom joins), and an assert of the type of `part p2 : T1 :> p1;` (STC: T1's
-    // `tc { load <= 5.0 }`, which w's p2 breaks). Both read `x <= 5.0` T and `x >= 5.0` F on all four surfaces.
+    // nothing about it (unread-statements.integration.test.ts): a subsetting usage that states a value of its own (SV2:
+    // p2's 2 and w's p1's 50, two values of one feature on symbols no axiom joins), and an assert of the type of `part
+    // p2 : T1 :> p1;` (STC: T1's `tc { load <= 5.0 }`, which w's p2 breaks). `x` is no value of either: `x <= 5.0` is T
+    // and `x >= 5.0` F on all four surfaces.
     'sub-contra-two': probe(`package SV2 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
         part def W { part p1 : T0; part p2 :> p1 { attribute :>> load = 2.0; } }
@@ -14084,8 +14077,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint k { x <= 5.0 }
         constraint kF { x >= 5.0 }
       }`, {
-      'SV2::k': ['T/T/T/?', 'T'],
-      'SV2::kF': ['F/F/F/?', 'F'],
+      'SV2::k': ['T/T/T/T', 'T'],
+      'SV2::kF': ['F/F/F/F', 'F'],
     }),
     'sub-contra-tc': probe(`package STC {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
@@ -14098,8 +14091,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'STC::T1::tc': ['T/-/T/-', 'T'],
       'STC::T1::tc in STC::W::p2': ['?/-/?/-', 'T'],
-      'STC::k': ['T/T/T/?', 'T'],
-      'STC::kF': ['F/F/F/?', 'F'],
+      'STC::k': ['T/T/T/T', 'T'],
+      'STC::kF': ['F/F/F/F', 'F'],
     }),
     // Review fixes (instance3-pass): p2 is p1 again only where it is p1's only value, and no asserted equation names
     // it, however the name is spelt. An equation over `'p2'.load` (SQ, SQ2: the quote is no word boundary) or over a
@@ -17031,6 +17024,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PS::k1': ['?/?/?/?', 'F'],
       'PS::k3': ['?/?/?/?', 'F'],
     }),
+    // An end is read as the feature it is connected to, which may state what the end's type does not: w's p1, at 50. The
+    // ends are connected in the order the definition declares them, so exchanged there, `a` is t, at 1.
     'conn-end-redefined': probe(`package CE {
   part def T0 { attribute load default = 1.0; }
   part def W { part p1 : T0[1]; }
@@ -17041,7 +17036,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   constraint kc { cn.a.load <= 5.0 }
   constraint kw { w.p1.load <= 5.0 }
 }`, {
-      'CE::kc': ['?/?/?/?', 'F'],
+      'CE::kc': ['F/F/F/F', 'F'],
       'CE::kw': ['F/F/F/F', 'F'],
     }),
     'conn-end-redefined-rev': probe(`package CE {
@@ -17049,13 +17044,26 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   constraint kc { cn.a.load <= 5.0 }
   connection cn : C connect w.p1 to t;
   part t : T0;
-  connection def C { end b : T0; end a : T0; }
+  connection def C { end a : T0; end b : T0; }
   part w : W { part :>> p1 { attribute :>> load = 50.0; } }
   part def W { part p1 : T0[1]; }
   part def T0 { attribute load default = 1.0; }
 }`, {
-      'CE::kc': ['?/?/?/?', 'F'],
+      'CE::kc': ['F/F/F/F', 'F'],
       'CE::kw': ['F/F/F/F', 'F'],
+    }),
+    'conn-end-exchanged': probe(`package CX {
+  part def T0 { attribute load default = 1.0; }
+  part def W { part p1 : T0[1]; }
+  part w : W { part :>> p1 { attribute :>> load = 50.0; } }
+  connection def C { end b : T0; end a : T0; }
+  part t : T0;
+  connection cn : C connect w.p1 to t;
+  constraint kc { cn.a.load <= 5.0 }
+  constraint kb { cn.b.load <= 5.0 }
+}`, {
+      'CX::kc': ['T/T/T/T', 'T'],
+      'CX::kb': ['F/F/F/F', 'F'],
     }),
     'line-twice-valueless-first': probe(`package TV {
   part def A { attribute x default = 1.0; }
@@ -17340,7 +17348,7 @@ package AT {
       'CC::s::«AttributeUsage»#binding': ['F/-/F/-', 'F'],
     }),
     // W3's `q :> p2 { attribute :>> load = 50.0; }` says something of its own while w reads p2 otherwise: the SMT engine
-    // claims nothing on any row of the file since instance3-pass S1 (the model may state two values for one feature;
+    // claims nothing on a row it is about since instance3-pass S1 (the model may state two values for one feature;
     // here p1's is a `default`, which gives way, so RF's own T is true and the SMT engine's `?` an abstention).
     'sub-rv3-sentence-spec': probe(`package SE {
   part def T0 { attribute load default = 1.0; }
@@ -19042,10 +19050,9 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
       'CONDBAD::nE': ['?/?/?/?', null],
       'CONDBAD::nT': ['?/?/?/?', null],
     }),
-    // a5 S4: a plain `constraint nl : Newton { in f = force; … }` files its own row, ?/?/?/? in the one sentence the typed assert's row has
-    // (tp1, tp3, g5d); it filed none on any surface, so a violated `nl` (2500 against 1000 * 2) was silent. It is no axiom: the plain constraints
-    // beside it read T/F as before on all four, in either text order. TY1A reads the body (`nl` is F for
-    // `2500 != 1000 * 2`); the literal and SMT engines read it once TY2 files it as an obligation.
+    // a5 S4: a plain `constraint nl : Newton { in f = force; … }` files its own row, and is read as Newton's body with those
+    // values on all four: `nl` is F for `2500 != 1000 * 2`. It is no axiom: the plain constraints beside it read T/F as
+    // they do without it, in either text order.
     ...Object.fromEntries(
       (['a5-typed-row', 'a5-typed-row-rev'] as const).map((k) => {
         const text = `package TYR {
@@ -19061,8 +19068,8 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
 }`;
         return [k, probe(k === 'a5-typed-row' ? text : reversedMembers(text), {
           'TYR::car::nl': ['F/F/F/F', 'F'],
-          'TYR::car2::nl2': ['T/T/T/?', 'T'],
-          'TYR::c': ['T/T/T/?', 'T'],
+          'TYR::car2::nl2': ['T/T/T/T', 'T'],
+          'TYR::c': ['T/T/T/T', 'T'],
           'TYR::kForce': ['T/T/T/T', 'T'],
           'TYR::kForce2': ['F/F/F/F', 'F'],
           'TYR::kX': ['T/T/T/T', 'T'],
@@ -19721,7 +19728,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
       'H5T2::p2::cb': ['?/-/?/-', null],
       'H5T2::t1': ['?/?/?/?', null],
       'H5T2::t2': ['?/?/?/?', null],
-      'H5T2::t3': ['?/?/?/?', null],
+      'H5T2::t3': ['?/?/t/?', null],
     }),
     'a5-hd5-two-rev': probe(`package H5T2 {
   constraint t3 { p3.L == 200.0 }
@@ -19737,7 +19744,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
       'H5T2::p2::cb': ['?/-/?/-', null],
       'H5T2::t1': ['?/?/?/?', null],
       'H5T2::t2': ['?/?/?/?', null],
-      'H5T2::t3': ['?/?/?/?', null],
+      'H5T2::t3': ['?/?/t/?', null],
     }),
     // A name only the assert's definition BODY reads, that no value gives it (`x <= other.cap`), is read in the
     // definition for every instance of the assert: no instance tells the readings apart, so its hold stays
@@ -19788,7 +19795,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   constraint t2 { p2.L >= 200.0 }
 }`, {
       'H5BE::q::ca': ['?/-/?/-', null],
-      // The bind's end (p.L) is not below the usage's owner, so TY1A spells it by its qualified name (never a bare
+      // The bind's end (p.L) is not below the usage's owner, so the body spells it by its qualified name (never a bare
       // `L`, which q's own inherited L would win): a qualified name with no `=` literal is refused, so no instance row
       // is filed — the sound abstention its own row already carries.
       'H5BE::t1': ['?/?/?/?', null],
@@ -19804,7 +19811,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   constraint def Cd { in x : ScalarValues::Real; x >= 0.0 and x <= 100.0 }
 }`, {
       'H5BE::q::ca': ['?/-/?/-', null],
-      // The bind's end (p.L) is not below the usage's owner, so TY1A spells it by its qualified name (never a bare
+      // The bind's end (p.L) is not below the usage's owner, so the body spells it by its qualified name (never a bare
       // `L`, which q's own inherited L would win): a qualified name with no `=` literal is refused, so no instance row
       // is filed — the sound abstention its own row already carries.
       'H5BE::t1': ['?/?/?/?', null],
@@ -20933,6 +20940,41 @@ assert constraint t0 { x - x == 0.0 }
           ] as const,
       ),
     ),
+    // An assertion typed by a constraint definition is checked against the default as one written out is.
+    ...[
+      'stand-typed | ST::t50',
+      'stand-typed | ST::t1',
+      'name-cd1 | CD1::Q::c',
+      'name-cd1 | CD1::Q::cl',
+      'name-cd1 | CD1::topF',
+      'name-cd1 | CD1::topL',
+      'name-cd13 | CD13::Q::c',
+      'name-cd13 | CD13::Q::c2',
+      'name-cd13 | CD13::Q::cl',
+      'name-cd9 | CD9::topF',
+      'name-cd9 | CD9::topL',
+      'name-cd4 | CD4::top',
+      'name-cd8 | CD8::Q::c',
+      'name-cd8 | CD8::Q::cl',
+      'name-cd8 | CD8::topF',
+      'name-cd8 | CD8::topL',
+      'name-cd2 | CD2::Q::c',
+      'name-cd2 | CD2::Q::cl',
+      'name-cd2 | CD2::topF',
+      'name-cd2 | CD2::topL',
+      'name-cd6 | CD6::P::c',
+      'name-cd6 | CD6::top',
+      'name-cd5 | CD5::Q::cl',
+      'name-cd5 | CD5::top',
+      'name-tp1 | TP1::Q::c',
+      'name-tp1 | TP1::top',
+      'name-tp2 | TP2::Q::e0',
+      'name-tp2 | TP2::Q::c',
+      'name-tp2 | TP2::top',
+      'name-cd9 | CD9::Q::c',
+      'name-cd9 | CD9::Q::cl',
+      'name-cd4 | CD4::Q::cl',
+    ].map((key) => [key, `an assertion typed by \`Eq\`, whose body says 50, over a default of 1: ${AXIOMS}`] as const),
     ...['stand-use', 'stand-use-eq', 'stand-use-rev'].flatMap((probe) =>
       ['SU::t1', 'SU::t50'].map(
         (row) =>
@@ -21190,7 +21232,7 @@ assert constraint t0 { x - x == 0.0 }
       (key) =>
         [
           key,
-          'TY1A reads the typed assert `e : D` over `in a = Z` (Z = 3) as the equation `Z == 50.0`, which contradicts Z’s `= 3.0`: the model states two values for Z, so its axioms are inconsistent and the literal and SMT engines report it beside the check’s read of the row’s own value (9 and 3), exactly as the untyped twin does (decision 1)',
+          'the typed assert `e : D` is read over `in a = Z` (Z = 3) as the equation `Z == 50.0`, which contradicts Z’s `= 3.0`: the model states two values for Z, so its axioms are inconsistent and the literal and SMT engines report it beside the check’s read of the row’s own value (9 and 3), exactly as the untyped twin does (decision 1)',
         ] as const,
     ),
   ]);
@@ -21318,19 +21360,7 @@ assert constraint t0 { x - x == 0.0 }
   // P5G's q2's p read Q's bound L, which only the asserted `L == 2.0 * K` gave a value (E9); since decision 14 was
   // amended (2026-10-22) L keeps its `default = 7.0`, which the binding joins to P's `load default = 1.0`, and no
   // row there is decided. None is listed.
-  const SAME_POINT_DEMOTED = new Map<string, string>([
-    // TY1A: the check reads `cl` in the instance that holds the typed assert (L is the assert's 50 there), which the
-    // SMT engine — filing the typed body only once TY2 does — refutes at the general's `default = 1.0`; the same-point
-    // gate demotes its witness with nothing freed. CD4's assert is written in the instance q; CD9's `cl` is read in q.
-    [
-      'name-cd4 | CD4::Q::cl in CD4::q',
-      'TY1A reads the instance row at `e`’s L = 50 in q (cl holds there); the SMT engine refutes it at the general’s default 1.0, so its witness is not confirmed with nothing freed (TY2 files the typed body as an obligation)',
-    ],
-    [
-      'name-cd9 | CD9::Q::cl in CD9::q',
-      'TY1A reads the instance row at `e`’s L = 50 in q; the SMT engine refutes it at the general’s default 1.0, so its witness is not confirmed with nothing freed (TY2 files the typed body as an obligation)',
-    ],
-  ]);
+  const SAME_POINT_DEMOTED = new Map<string, string>([]);
   withZ3('I13: an SMT refutation with nothing freed against the check’s verdict only where listed', () => {
     const demoted = each().filter(
       (r) =>
@@ -21529,7 +21559,6 @@ assert constraint t0 { x - x == 0.0 }
     ['sub-rv3-chain-target', 'CT::k1', /`p1` in CT::S is one usage with `q`, which says something of its own and is declared outside the instances and definitions that have `p1` as a feature \(in a package, or naming it through a path\)/],
     ['sub-rv3-bridge-definition', 'BD::k1', /`u1` in BD::W is one usage with `u3`, which says something of its own \(`u4` subsets more than one usage, which joins them\): this tool reads `u1` at BD::W's own values, never as the `u3` it is/],
     ['sub-rv3-bridge-definition', 'BD::k3', /`u3` in BD::W says something of its own, and `u4` subsets more than one usage, which joins it with the others/],
-    ['conn-end-redefined', 'CE::kc', /`cn` connects features to the end `a` of CE::C: the end is the feature it is connected to, which may state what the end's type does not/],
     ['line-twice-hiding', 'TH::c5', /TH::a states `x` twice \(declared beside a redefinition of it\), with 5\.0 and 6\.0, so the model states both/],
     ['line-twice-units', 'TU::c5', /TU::a redefines `x` twice, with 5\.0 \[kg\] and 5000\.0 \[g\], so the model states both/],
     ['line-sentence-twice-renamed', 'ST::c5y', /ST::a redefines `x` twice, with 6\.0 and 5\.0, so the model states both for the one feature and neither is read/],

@@ -191,7 +191,7 @@ import {
 } from '../src/semantics/index';
 import { holdsBackVerdicts } from '../src/text/langium/diagnostic-codes';
 import { said } from '../src/semantics/written-text';
-import { requirementForms } from '../src/semantics/contracts';
+import { noFormulaSentence, requirementForms, statedClauses } from '../src/semantics/contracts';
 import { isAsserted } from '../src/semantics/defining-equation';
 import {
   variabilityLines,
@@ -1407,7 +1407,7 @@ function inheritedClauseLines(contract: Contract): string[] {
 }
 
 /**
- * What a contract with no clause of its own is, which is four different things.
+ * What a contract with no clause of its own is, which is six different things.
  *
  * `requirement massOk : MassLimit;` inherits a `require constraint` from its
  * definition and owns none — it is not prose, and saying so would be false
@@ -1419,7 +1419,10 @@ function inheritedClauseLines(contract: Contract): string[] {
  * does): the assert is a fact of the model that the check judges, so the row
  * says it is that, not that the requirement carries prose. A fourth: it writes a
  * clause this tool refused (`require not constraint c { … }`), which is a body
- * the file states and no surface read — saying it wrote none would deny it.
+ * the file states and no surface read — saying it wrote none would deny it. A
+ * fifth: what it requires holds no formula of its own (`require other;`, or a
+ * requirement in it). A sixth: it redefines an inherited clause by a plain
+ * constraint, which is filed as one.
  */
 function emptyClauseLine(model: Model, contract: Contract): string {
   if (contract.clausesInheritedFrom.length === 0) {
@@ -1443,7 +1446,14 @@ function emptyClauseLine(model: Model, contract: Contract): string {
         'not a clause of the requirement — nothing to encode as one'
       );
     }
-    return '    no formal clause: prose only, nothing to encode';
+    // `constraint :>> c { … }` over a clause it inherits is that clause, and filed as the constraint it is written as.
+    const redefining = statedClauses(model, contract.id).map((c) => c.attrs.expression).filter((x) => typeof x === 'string');
+    if (redefining.length > 0) {
+      const one = redefining.length === 1;
+      return `    no formal clause: its ${redefining.map((x) => `\`${x.replace(/\s+/g, ' ').trim()}\``).join(', ')} ${one ? 'redefines a clause it inherits, and is' : 'redefine clauses it inherits, and are'} judged as ${one ? 'a constraint' : 'constraints'}`;
+    }
+    // `require other;`, `require constraint c;`, a requirement in it: clauses all the same.
+    return `    no formal clause: ${noFormulaSentence(model, contract.id) ?? 'prose only, nothing to encode'}`;
   }
   const where = contract.clausesInheritedFrom.map((d) => d.qualifiedName || label(d)).join(', ');
   return `    no clause of its own: the clauses are on its definition ${where}`;
@@ -2524,7 +2534,7 @@ function consistencyLines(group: ConsistencyReportGroup): string[] {
         (r.clausesUnderTag
           ? ` — ${underTagSentence(r.clausesUnderTag)}`
           : r.asserted + r.refused === 0
-            ? ' — prose only, nothing to encode'
+            ? ` — ${r.noFormula ?? 'prose only, nothing to encode'}`
             : ''),
     ),
   ];
@@ -2576,6 +2586,8 @@ async function reportConsistency(
 
   // Each requirement once: a contract on a supertype is in the set of every subtype.
   const underTag = new Set(r.groups.flatMap((g) => g.requirements.filter((q) => q.clausesUnderTag).map((q) => q.id))).size;
+  const elsewhere = new Set(r.groups.flatMap((g) => g.requirements.filter((q) => q.noFormula).map((q) => q.id))).size;
+  const prose = r.noFormalClause - underTag - elsewhere;
   const rendered = [
     // The two undecided-or-failing figures lead, for the reason §2 gives for
     // `verify`: a line that opened with the green number reads as a pass with a
@@ -2612,9 +2624,8 @@ async function reportConsistency(
             'since the very relation that was refused may exclude the point found',
         ]
       : []),
-    ...(r.noFormalClause - underTag > 0
-      ? [`  ${r.noFormalClause - underTag} requirement(s) carry prose and no relation — no gate refused them`]
-      : []),
+    ...(prose > 0 ? [`  ${prose} requirement(s) carry prose and no relation — no gate refused them`] : []),
+    ...(elsewhere > 0 ? [`  ${elsewhere} requirement(s) have a clause and no relation of their own — see the line of each`] : []),
     ...(underTag > 0 ? [`  ${underTag} requirement(s) have a clause that a \`#prose\` or \`#prompt\` tag leaves out`] : []),
     ...(r.allowInconclusive
       ? [

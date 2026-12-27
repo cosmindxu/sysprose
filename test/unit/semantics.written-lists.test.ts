@@ -93,6 +93,60 @@ describe('the sum of a list', () => {
   });
 });
 
+describe('one of several items, or all of them', () => {
+  const CAR = 'part def Car { attribute a : Real = 1.0; attribute b : Real = 2.0; }';
+  it('a sum inside `forAll` adds up what the one item has', async () => {
+    const got = await answers(`${CAR} part v { part cars : Car[2]; constraint k { cars->forAll { in c : Car; sum((c.a, c.b)) <= 4.0 } } constraint twin { cars->forAll { in c : Car; c.a + c.b <= 4.0 } } constraint l { cars->forAll { in c : Car; sum((c.a, c.b)) < 3.0 } } }`);
+    expect(got).toEqual({ 'v::k': 'TTTT', 'v::twin': 'TTTT', 'v::l': 'FFFF' });
+  });
+
+  it.each([
+    ['beside an item', 'cars->forAll { in c : Car; c.a <= cars.a }', 'cars.a'],
+    ['alone in the test', 'cars->forAll { in c : Car; cars.a <= 4.0 }', 'cars.a'],
+    ['in an expression that is an item of a sum', 'sum((cars.a, 2.0 * cars.b)) <= 6.0', 'cars.b'],
+    ['beside a sum of the same', 'sum(cars.a) + cars.a <= 6.0', 'cars.a'],
+    ['in a sum inside the test', 'cars->forAll { in c : Car; sum((c.a, 2.0 * cars.b)) <= 6.0 }', 'cars.b'],
+  ])('the name of several is no value %s', async (_, test, name) => {
+    const text = `${CAR} part v { part cars : Car[2]; constraint k { ${test} } }`;
+    expect((await read(text)).why).toEqual([`\`${name}\` is not read: it holds more than one value`]);
+    expect((await answers(text))['v::k']).toBe('----');
+  }, 30_000);
+
+  it('what is not stated need not be one value for all of them', async () => {
+    const text = (n: string, more = ''): string => `part def W { attribute n : Real${n}; attribute z : Real = n + 1.0; } part def V { part w : W[4]; constraint either { w->forAll { in i : W; i.n <= 5.0 } or w->forAll { in i : W; i.n > 5.0 } } assert constraint some { not w->forAll { in i : W; i.n <= 5.0 } } constraint every { w->forAll { in i : W; i.n > 5.0 } } constraint z { w->forAll { in i : W; i.z <= 6.0 } or w->forAll { in i : W; i.z > 6.0 } } } ${more}`;
+    const none = { 'V::either': '----', 'V::some': '----', 'V::every': '----', 'V::z': '----' };
+    expect(await answers(text('')), 'no value').toEqual(none);
+    expect(await answers(text(' := 1.0')), 'one that a run may change').toEqual(none);
+    expect(await answers(text(' default = 1.0', 'part v : V { part :>> w { attribute :>> n := 7.0; } }')), 'one that a run may change in a special').toMatchObject(none);
+    expect((await answers(text(' = 9.0')))['V::either'], 'stated').toBe('TTTT');
+    expect((await read(text('').replace('constraint either', 'constraint k'))).why).toEqual(['`forAll` is not read: `w.n` has no value']);
+  }, 30_000);
+
+  it('says that there is none where the count is 0', async () => {
+    const got = await read(`${CAR} part v { part cars : Car[0]; constraint k { cars->forAll { in c : Car; c.a <= 1.0 } } }`);
+    expect(got.why).toEqual(['`forAll` is not read: there is no `cars`: its multiplicity is 0']);
+  });
+});
+
+describe('what another part of the model says', () => {
+  const [DEFS, SUM] = ['port def Pt { attribute m : Real default = 1.0; } interface def F { end a : Pt; end b : Pt; } part def W { port p : Pt; attribute m : Real default = 1.0; }', 'part def T { part w : W[2]; port q : Pt[2]; constraint k { sum(w.m) == 2.0 } constraint l { sum(q.m) == 2.0 } }'];
+  it.each([
+    ['one there is none of', 'part other { part none : W[0]; }'],
+    ['an interface nothing is connected by', 'part other { interface i : F; }'],
+    ['one that a run may change', 'part other { part x : W { attribute :>> m := 5.0; } }'],
+  ])('of a part of the same kind does not matter: %s', async (_, other) => {
+    expect(await answers(`${DEFS} ${SUM} ${other}`)).toMatchObject({ 'T::k': 'TTTT', 'T::l': 'TTTT' });
+  }, 30_000);
+
+  it('counts where a special of the part has it from its own kind', async () => {
+    const list = 'part def Q { attribute a : Real = 1.0; attribute b : Real = 2.0; attribute xs : Real[0..*] default = (a, b); } part def Q2 :> Q { attribute :>> xs = (a, b, 9.0); } part def T { part q : Q { constraint k { sum(xs) <= 5.0 } } } part t : T { part :>> q : Q2; }';
+    expect((await read(list)).why[0]).toContain('`xs` is given another value in `P::Q2`');
+    const run = `${DEFS} ${SUM} part def Run :> W { attribute :>> m := 5.0; } part t : T { part :>> w : Run; }`;
+    expect((await read(run)).why[0]).toContain('`w.m` can be given another value while it runs');
+    expect(await answers(`${DEFS} ${SUM} part def Big :> W { attribute :>> m = 5.0; } part t : T { part :>> w : Big; }`)).toMatchObject({ 'T::k': 'TTTT', 'T::k in t': 'FFFF' });
+  }, 30_000);
+});
+
 describe('what `forAll` asks', () => {
   it.each([
     ['of each part of a list', 'part w : Wheel; part x : Wheel;', '(w, x)->forAll { in i : Wheel; i.mass <= 9 [kg] }', '(w.mass <= 9 [kg]) and (x.mass <= 9 [kg])'],

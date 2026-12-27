@@ -37,7 +37,7 @@
  * answer the same kind of question.
  */
 
-import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -45,6 +45,7 @@ import { collapsedText } from '../text/visible-text';
 import {
   clauseInheritanceCensus,
   contractsOf,
+  noFormulaSentence,
   isUserModelElement,
   type ClauseInheritanceCensus,
   type Contract,
@@ -2217,6 +2218,8 @@ export interface ConsistencyReportGroup extends ConsistencyGroup {
   requirements: (ConsistencyRequirement & {
     /** Present when nothing of the requirement was asserted because a tag leaves its clause out. */
     clausesUnderTag?: ClausesUnderTag;
+    /** Present when the requirement has a clause and no relation of its own: where its clauses are, or that they hold no formula. */
+    noFormula?: string;
   })[];
   core: (CoreMember & {
     /**
@@ -2230,11 +2233,22 @@ export interface ConsistencyReportGroup extends ConsistencyGroup {
 /** {@link ConsistencyReportGroup} for each group of a run. */
 function reportGroups(model: Model, groups: readonly ConsistencyGroup[]): ConsistencyReportGroup[] {
   const left = clausesUnderTag(model);
+  const inherited = new Map(contractsOf(model).map((c) => [c.id, c.clausesInheritedFrom]));
+  // Clauses it inherits are filed on their owner, which is asked about here only where it stands on this subject too.
+  const onOwner = (g: ConsistencyGroup, id: ElementId): string | undefined => {
+    const owners = inherited.get(id) ?? [];
+    if (owners.length === 0) return undefined;
+    const here = owners.filter((o) => g.requirements.some((q) => q.id === o.id)).length;
+    return `its clauses are on ${owners.map((o) => `\`${o.qualifiedName}\``).join(' and ')}, and are ${here === owners.length ? 'counted there' : `not ${here > 0 ? 'all ' : ''}part of this question`}`;
+  };
   return groups.map((g) => ({
     ...g,
     requirements: g.requirements.map((q) => {
-      const t = q.asserted + q.refused === 0 ? left.get(q.id) : undefined;
-      return t === undefined ? q : { ...q, clausesUnderTag: t };
+      if (q.asserted + q.refused > 0) return q;
+      const t = left.get(q.id);
+      if (t !== undefined) return { ...q, clausesUnderTag: t };
+      const noFormula = onOwner(g, q.id) ?? noFormulaSentence(model, q.id);
+      return noFormula === undefined ? q : { ...q, noFormula };
     }),
     core: g.core.map((m) => (m.requirement === null ? m : { ...m, statement: requirementStatement(model, m.requirement.id).trim() })),
   }));
@@ -2496,13 +2510,15 @@ function consistencyFindings(
       const t = requirement.clausesUnderTag;
       out.push({
         severity: 'info',
-        message: `"${requirement.declaredName ?? requirement.qualifiedName}" ${t ? underTagSentence(t) : 'carries prose and no relation'}, so it was not part of the question.`,
+        message: `"${requirement.declaredName ?? requirement.qualifiedName}" ${t ? `${underTagSentence(t)}, so it was not part of the question` : requirement.noFormula !== undefined ? `has a clause and no relation of its own: ${requirement.noFormula}` : 'carries prose and no relation, so it was not part of the question'}.`,
         elementId: requirement.id,
         elementName: requirement.qualifiedName,
         code: 'verification/unsupported-construct',
         hint: t
           ? `Remove the \`#${t.kind}\` tag if the requirement binds, and its clause is part of the question.`
-          : 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
+          : requirement.noFormula !== undefined
+            ? 'No gate refused it: what it requires is said elsewhere, or not as a formula. The sentence says whether that was part of the question.'
+            : 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
       });
     }
   }
@@ -2631,7 +2647,7 @@ export interface RefinementReport {
  * the three commands cannot disagree about whether a solver exists.
  */
 export async function refinementReport(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await refinementRead(reading, opts));
 }
 
@@ -3328,7 +3344,7 @@ export interface FaultTreeReport {
  * exists.
  */
 export async function faultTreeReport(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await faultTreeRead(reading, opts));
 }
 
@@ -3730,7 +3746,7 @@ export interface ComposeReport {
 }
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await composeRead(reading, opts));
 }
 

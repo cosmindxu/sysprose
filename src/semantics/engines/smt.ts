@@ -61,7 +61,7 @@
 
 import { refSegments, type ElementId, type Model } from '@core/index';
 import { resolveFullName } from '../bind';
-import { hasStatedValue, readsContradictedDefinition, sharedDefinitions, subsettingUnread } from '../defining-equation';
+import { hasStatedValue, isAbout, overEndsOf, readsContradictedDefinition, sharedDefinitions, statementAbout, subsettingUnread, type UnreadStatement } from '../defining-equation';
 import { isFeatureMetaclass } from '../metaclasses';
 import {
   checkConstraints,
@@ -640,12 +640,12 @@ export async function judgeBySmt(
   const axiomsRefused = axioms.filter((e) => e.encoded === undefined);
   // An asserted relation this tool does not read in every instance it holds in, through a usage that subsets a
   // feature an instance reads otherwise, or a subsetting usage that states a value of its own there ({@link
-  // subsettingUnread}): whether the axioms hold together is unknown.
-  const unreadSubsetting = subsettingUnread(model);
-  const unreadRow = axioms.find((e) => e.row.instance === undefined && unreadSubsetting.relations.has(e.row.element.id))?.row;
-  const unreadAxiom =
-    unreadSubsetting.values ??
-    (unreadRow ? { name: unreadRow.element.qualifiedName, sentence: unreadSubsetting.relations.get(unreadRow.element.id)! } : undefined);
+  // subsettingUnread}): whether the axioms hold together is unknown where it reaches.
+  const unreadStatements = subsettingUnread(model).flatMap((s): UnreadStatement[] => {
+    if (s.relation === undefined) return [s];
+    const own = axioms.find((e) => e.row.instance === undefined && e.row.element.id === s.relation);
+    return own === undefined ? [] : [{ ...s, about: statementAbout(model, [own.row.element.id, ...own.row.vars.map((v) => v.featureId)].map((id) => model.get(id))) }];
+  });
 
   // STEP 0, once per run. Every obligation below stands on this answer — its
   // status, reason and core: its model is read and never printed.
@@ -670,7 +670,7 @@ export async function judgeBySmt(
         axiomsRefused,
         premises,
         consistency,
-        ...(unreadAxiom ? { unreadAxiom } : {}),
+        unreadStatements,
         scopes,
         backend,
         free,
@@ -815,8 +815,8 @@ interface JudgeInput {
   axiomsRefused: readonly EncodedRow[];
   premises: readonly EncodedRow[];
   consistency: CheckOutcome;
-  /** An axiom this tool does not read in every instance it holds in ({@link subsettingUnread}), if any. */
-  unreadAxiom?: { name: string; sentence: string };
+  /** What the model says and the axioms leave out ({@link subsettingUnread}). */
+  unreadStatements: readonly UnreadStatement[];
   /** The numeric surface's name → feature map of each context it was asked about, for the run. */
   scopes: Map<ElementId, Map<string, ElementId>>;
   backend: Z3Backend;
@@ -1139,8 +1139,12 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   }
   // An axiom read in some instances only (an asserted relation read through a usage that subsets a feature an
   // instance reads otherwise, in a shape this tool does not read again there): the axiom set the solver found
-  // satisfiable is not the model's, which may contradict itself in that instance. Nothing is claimed over it.
-  if (input.consistency.status === 'sat' && input.unreadAxiom !== undefined) {
+  // satisfiable is not the model's, which may contradict itself in that instance. Nothing is claimed over what it is
+  // about; a question that reads nothing of it stands without it, as beside a relation a gate refused.
+  const leftOut = input.consistency.status === 'sat' ? unreadHere(model, input, row, axioms, reached) : undefined;
+  if (leftOut !== undefined) {
+    // A value the author has yet to write is the first thing to say, and only they can add it.
+    const check = input.checks.get(row.row.element.id);
     return {
       ...base,
       ...point,
@@ -1148,7 +1152,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
       axiomCensus: census(),
       checks: 1,
       detail:
-        `${input.unreadAxiom.sentence}; so whether the model's axioms hold together is unknown, and a proof over an axiom set ` +
+        `${check?.result === 'unknown' ? `${check.message}; besides, ` : ''}${leftOut.sentence}; so whether the model's axioms hold together is unknown, and a proof over an axiom set ` +
         'this tool could not read whole is not a proof. ' +
         '`--allow-inconclusive` does not forgive it',
       ...bound('none', 'no obligation was decided — the axiom set was not read whole'),
@@ -1728,6 +1732,20 @@ function contextReach(
       .map((e) => ({ vars: e.row.vars, symbols: e.vars.map((v) => v.qualifiedName) })),
     { vars: [], symbols: reached },
   ]);
+}
+
+/**
+ * What the axioms leave out ({@link subsettingUnread}) of what this obligation reads, or of the place it is read in. A
+ * relation over the ends of a connection reads the features they are connected to, as the same relation written beside it.
+ */
+function unreadHere(model: Model, input: JudgeInput, row: EncodedRow, axioms: readonly EncodedRow[], reached: ReadonlySet<string>): UnreadStatement | undefined {
+  if (input.unreadStatements.length === 0) return undefined;
+  const places = [row, ...input.premises]
+    .filter(({ row: r }) => r.instance === undefined || !overEndsOf(model, r.instance.contextId, r.expression))
+    .flatMap(({ row: r }) => [r.element.id, r.instance?.contextId])
+    .filter((id): id is ElementId => id !== undefined && model.has(id));
+  const read = new Set([...places, ...contextReach(row, axioms, input.premises, reached).features]);
+  return input.unreadStatements.find((s) => [...read].some((id) => isAbout(model, s, id)));
 }
 
 /** How the numeric surface reads one row at the model's values: a premise or assert, a value, or nothing. */

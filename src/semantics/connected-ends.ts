@@ -14,7 +14,7 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, isEmptyCopy, redefinedClosure } from './inheritance';
 import { featureNamed, land, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
 
@@ -262,6 +262,19 @@ function connectedBy(model: Model, u: ElementRecord, places: readonly Place[]): 
   return { at };
 }
 
+/**
+ * What the connection `usage` itself connects at each of its ends, for a report on what a connection joins: the features that
+ * declare the end, the most specific first, and what is connected there. Or why that is not known: of ends that are written in
+ * another order than its definition has them, say, which is which is not guessed.
+ */
+export function connectedAtPlaces(model: Model, usage: ElementRecord): { places: { end: readonly ElementRecord[]; to: readonly ElementId[] }[] } | { why: string } {
+  if (usage.attrs.unparsedText !== undefined) return { why: 'it is kept as written and not read' };
+  const of = placesOf(model, usage, namedDefinitions(model, usage));
+  if ('why' in of) return of;
+  const by = connectedBy(model, usage, of.places);
+  return 'why' in by ? by : { places: of.places.map((end, i) => ({ end, to: by.at[i]!.map((c) => c.to) })) };
+}
+
 /** `w.n` for the n of the part w beside `u`: a path that ends at a feature of one part of the model is kept as that feature alone. */
 function pathDown(model: Model, u: ElementRecord, to: ElementId): string {
   const around = new Set(model.ancestors(u.id).map((a) => a.id));
@@ -275,10 +288,6 @@ function pathDown(model: Model, u: ElementRecord, to: ElementId): string {
 }
 
 const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`);
-
-/** Is `f` a copy the loader made for a path to end at, with nothing below it but copies? It says nothing of its own. */
-const isEmptyCopy = (model: Model, f: ElementRecord): boolean =>
-  f.attrs.implicit === true && f.attrs.value === undefined && model.children(f.id).every((c) => !isUsage(c.eClass) || isEmptyCopy(model, c));
 
 /** What an end of a usage is connected to, where the walk of a path comes to one. */
 type FollowEnd = (usage: ElementId, end: ElementRecord) => ElementRecord | undefined;

@@ -739,7 +739,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   cacheReadings(memo);
   const contracts = contractsOf(model);
   const byId = new Map<ElementId, Contract>(contracts.map((c) => [c.id, c]));
-  const out: Obligation[] = [];
+  let out: Obligation[] = [];
   /** Requirements that contributed at least one relation, for the `no-formal-clause` sweep. */
   const withClause = new Set<ElementId>();
   /** Every relation read, as it was filed: what {@link wholeRequirementRows} reads again at a satisfier. */
@@ -914,7 +914,9 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     out.push(...bindingInstanceRows(model, el, memo));
   }
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
-  out.push(...instanceRelationRows(model, out, memo, (opts.reads ?? []).flatMap((spelling) => valueNamed(model, spelling) ?? [])));
+  const measured = (opts.reads ?? []).flatMap((spelling) => valueNamed(model, spelling) ?? []);
+  out.push(...instanceRelationRows(model, out, memo, measured));
+  out = withoutUnreadParameters(model, out, measured.map((v) => v.featureId));
 
   for (const contract of contracts) {
     if (withClause.has(contract.id)) continue;
@@ -971,6 +973,38 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     DEFAULT_WORKLISTS.set(out, { model, rev: model.rev });
   }
   return out;
+}
+
+/**
+ * `rows` without the values of the parameters of constraints that no relation reads, nor `asked` names. The body of a constraint
+ * has them in it already ({@link ./constraint-bodies}): beside it `in most = 100.0` bounds nothing. A parameter that is given two
+ * values keeps both rows, which contradict each other.
+ */
+function withoutUnreadParameters(model: Model, rows: Obligation[], asked: readonly ElementId[]): Obligation[] {
+  const ofParameter = new Map<ElementId, Obligation[]>();
+  for (const r of rows) {
+    if (r.role !== 'axiom' || r.source !== 'feature-value') continue;
+    const id = r.instance?.featureId ?? r.element.id;
+    if (/^Constraint/.test(model.get(model.get(id)?.ownerId ?? '')?.eClass ?? '')) ofParameter.set(id, [...(ofParameter.get(id) ?? []), r]);
+  }
+  if (ofParameter.size === 0) return rows;
+  const lineOf = (id: ElementId): ElementId[] => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)];
+  const byLine = new Map<ElementId, ElementId[]>();
+  for (const id of ofParameter.keys()) for (const g of lineOf(id)) byLine.set(g, [...(byLine.get(g) ?? []), id]);
+  const unread = new Set([...ofParameter].flatMap(([id, of]) => (of.length === 1 ? [id] : [])));
+  const rowsOf = new Set([...unread].flatMap((id) => ofParameter.get(id)!));
+  const read = [...asked, ...rows.filter((r) => !rowsOf.has(r)).flatMap((r) => r.vars.map((v) => v.featureId))];
+  const seen = new Set<ElementId>();
+  for (const f of read) {
+    if (seen.has(f)) continue;
+    seen.add(f);
+    for (const id of (model.has(f) ? lineOf(f) : [f]).flatMap((g) => byLine.get(g) ?? [])) {
+      if (!unread.delete(id)) continue;
+      for (const r of ofParameter.get(id)!) read.push(...r.vars.map((v) => v.featureId));
+    }
+  }
+  const left = new Set([...unread].flatMap((id) => ofParameter.get(id)!));
+  return left.size === 0 ? rows : rows.filter((r) => !left.has(r));
 }
 
 /**

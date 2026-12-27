@@ -3,10 +3,13 @@
  * computed and what the system asserts is a premise; what a part asserts of itself, a `default` and a value of another part is none,
  * and leaves the answer open where it alone would give one. And a promise by a name its type has redefined away, which is of nothing.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { requirementSatisfaction } from '../../src/api';
 import { loadModelText } from '../../src/text/load';
+
+// Each test loads several models with the library: seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (body: string) => {
   const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);
@@ -122,7 +125,7 @@ it('and a composition reads the same', async () => {
   expect(byA.result!.rows.find((r) => r.contract.qualifiedName === 'P::Need')).toMatchObject({ outcome: 'undecided', reason: 'model-facts' });
   expect(await row('assert constraint { y >= 2.0 }', '= c.y + d.y', 'satisfy Sub by S::c;')).toMatchObject({ outcome: 'undecided', reason: 'model-facts' });
   expect(await row('assert constraint { y <= 1.0 }', '= c.y + d.y')).toMatchObject({ outcome: 'undecided', reason: 'vacuous' });
-});
+}, 60_000);
 
 describe('a name its type has redefined away is of no part', () => {
   const body = (heir: string, by: string): string => `${C} part def S0 { part c : C; part d : C; attribute t : Real; bind t = c.y; } part def S :> S0 { ${heir} } requirement Top { subject s : S0; require constraint { s.t >= 4.0 } } ${AT_LEAST(5)} satisfy Sub by ${by}; satisfy Top by S0;`;

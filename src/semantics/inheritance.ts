@@ -367,17 +367,22 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
  * ({@link effectiveNameOf}) already appears. Matching by declared name alone
  * left `P::load` in the effective set of `part p : P { attribute :>> load =
  * 50.0; }` under the name `load`, so every scope read the definition's value.
+ *
+ * A copy that would hide one of its name ({@link hidingCopies}) is no feature of the type, whichever general is listed first:
+ * Z's `connect x.n to s` gives Z's x an n of its own, and that hid the n of A2 from `part :>> x : A2` in a Z.
  */
 export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecord[] {
   const result: ElementRecord[] = [];
   const claimedNames = new Set<string>();
   const seenIds = new Set<ElementId>();
-  const candidates = [...ownFeatures(model, typeId)];
+  let candidates = [...ownFeatures(model, typeId)];
   for (const general of generalizationsOf(model, typeId)) {
     // A variation's variants are its variants, not features its specializations inherit (VariantMembership is no
     // FeatureMembership, §8.4.2.3): a variant reads the variation's features, not its sibling variants.
     candidates.push(...ownFeatures(model, general.id).filter((f) => !isVariantOfVariation(model, f, general) && !isOfOtherVariants(model, f, typeId)));
   }
+  const hiding = hidingCopies(model, candidates);
+  if (hiding.size > 0) candidates = candidates.filter((f) => !hiding.has(f.id));
   // Every feature ANY candidate redefines, before any is contributed: a
   // feature a more specific one redefines is not inherited, whichever general
   // the walk meets first — `part def C :> P, A` met P's `load` before A's `:>>
@@ -395,6 +400,32 @@ export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecor
     result.push(feat);
   }
   return result;
+}
+
+/** Is `f` a copy the loader made for a path to end at (`connect x.n to s;` gives x an n of its own), with nothing below it but copies? */
+export function isEmptyCopy(model: Model, f: ElementRecord): boolean {
+  return f.attrs.implicit === true && f.attrs.value === undefined && model.children(f.id).every((c) => !isUsage(c.eClass) || isEmptyCopy(model, c));
+}
+
+const NO_COPY: ReadonlySet<ElementId> = new Set();
+
+/**
+ * The copies among `candidates`, the features of a type and of its generals, that say nothing and would hide one that does: a
+ * feature of the copy's name that the copy does not redefine, and no other candidate but a copy does. What a binding gives at
+ * a copy (`bind x.n.dia = w;`) is not lost with it: a binding is read by the path of its end.
+ */
+function hidingCopies(model: Model, candidates: readonly ElementRecord[]): ReadonlySet<ElementId> {
+  const copies = candidates.filter((f) => f.attrs.implicit === true && isEmptyCopy(model, f));
+  if (copies.length === 0) return NO_COPY;
+  const others = candidates.filter((f) => !copies.includes(f));
+  const gone = new Set(others.flatMap((f) => redefinedClosure(model, f).map((g) => g.id)));
+  const out = new Set<ElementId>();
+  for (const copy of copies) {
+    const name = effectiveNameOf(model, copy);
+    const over = redefinedClosure(model, copy);
+    if (name !== undefined && others.some((f) => !gone.has(f.id) && !over.includes(f) && effectiveNameOf(model, f) === name)) out.add(copy.id);
+  }
+  return out;
 }
 
 /**
@@ -428,12 +459,7 @@ export function inheritedNameClashes(
   typeId: ElementId,
   transparent?: (f: ElementRecord) => boolean,
 ): Map<string, ElementRecord[]> {
-  const own = new Set<string>();
-  for (const f of ownFeatures(model, typeId)) {
-    const n = effectiveNameOf(model, f);
-    if (n !== undefined && transparent?.(f) !== true) own.add(n);
-  }
-  const candidates: ElementRecord[] = [];
+  let candidates: ElementRecord[] = [];
   let contributing = 0;
   for (const general of generalizationsOf(model, typeId)) {
     if (general.attrs.isLibrary === true) continue;
@@ -443,6 +469,14 @@ export function inheritedNameClashes(
   }
   // One general type contributes no two features of one name.
   if (contributing < 2) return new Map();
+  const mine = ownFeatures(model, typeId);
+  const hiding = hidingCopies(model, [...mine, ...candidates]);
+  if (hiding.size > 0) candidates = candidates.filter((f) => !hiding.has(f.id));
+  const own = new Set<string>();
+  for (const f of mine) {
+    const n = effectiveNameOf(model, f);
+    if (n !== undefined && !hiding.has(f.id) && transparent?.(f) !== true) own.add(n);
+  }
   const redefinedIds = new Set<ElementId>();
   for (const f of candidates) for (const g of redefinedClosure(model, f)) redefinedIds.add(g.id);
   const byName = new Map<string, ElementRecord[]>();

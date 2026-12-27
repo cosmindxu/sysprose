@@ -143,7 +143,11 @@ const DESIGNS: { name: string; system: string; component: string; owes: string; 
   { name: 'a bare bound, in the unit the feature declares', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999', truth: 'T' },
   // The component's own 4500 [g] would do; what it promises would not, and that is what is asked.
   { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001', truth: 'F' },
-  { name: 'temperatures', system: 'attribute t : ThermodynamicTemperatureValue = 20 [°C];', component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: 'F' },
+  { name: 'temperatures, over', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: 'F' },
+  { name: 'temperatures, under', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: 'T' },
+  // The two are bound to one another, so the model states two values for one feature: nothing follows from it.
+  { name: 'temperatures that contradict each other', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: '-' },
+  { name: 'masses that contradict each other', system: 'attribute t : MassValue = 5 [kg];', component: 'attribute y : MassValue = 6000 [g];', owes: 's.t <= 7 [kg]', promises: 'c.y <= 6500 [g]', truth: '-' },
 ];
 
 /** The surfaces that answer, and otherwise than the text. */

@@ -56,6 +56,7 @@ import {
   hasLibraryEnds,
   portConjugated,
   portMismatches,
+  type PortMismatch,
   mismatchFeatureText,
   portSide,
 } from '../semantics/port-conformance';
@@ -240,13 +241,15 @@ export const connectionCompatibility: ValidationRule = {
         // n-ary: out/out and in/in are the legal fan-in and fan-out shapes
         const shown = nary ? mismatches.filter((m) => m.reason !== 'direction') : mismatches;
         if (shown.length > 0) {
-          const found = shown[0];
+          // A nested port has no direction (§8.4.8.1), so what goes the same way in two of them is not asked by the letter: what is, is said first.
+          const byLetter = (m: PortMismatch): boolean => m.reason === 'direction' && m.path.length > 0;
+          const found = shown.find((m) => !byLetter(m)) ?? shown[0];
           // The first end was read turned round: its direction is said as the text has it.
-          const turned = mismatches !== facing && found.port === ends[0] && found.feature.direction !== undefined;
+          const turned = mismatches !== facing && found.end === ends[0] && found.feature.direction !== undefined;
           const first = turned ? { ...found, feature: { ...found.feature, direction: conjugateDirection(found.feature.direction!) } } : found;
           const f = `\`${mismatchFeatureText(first, typeSuffix(model, first.feature.el.id))}\``;
-          const where = qualifiedLabel(model, model.get(first.port) ?? first.feature.el);
-          const otherPort = first.port === ends[0] ? b.el : a.el;
+          const where = qualifiedLabel(model, model.get(first.reason === 'contradiction' ? first.port : first.end) ?? first.feature.el);
+          const otherPort = first.end === ends[0] ? b.el : a.el;
           const why =
             first.reason === 'direction' && first.other
               ? delegated
@@ -262,6 +265,11 @@ export const connectionCompatibility: ValidationRule = {
           const more = shown.length > 1 ? ` (${shown.length - 1} more unmatched feature${shown.length > 2 ? 's' : ''})` : '';
           // What no flow could carry is worth a warning; what only stands on one side, where a definition pairs the two, is said.
           const flows = shown.some((m) => m.reason === 'direction' || m.reason === 'definition' || m.reason === 'contradiction');
+          if (byLetter(first) && !delegated) {
+            const others = shown.length > 1 ? ` (${shown.length - 1} more feature${shown.length > 2 ? 's' : ''})` : '';
+            out.push(mk(`Connection "${name}" joins ports with nested ports that are not opposite in direction: ${f} of ${where} meets \`${first.other!.direction} ${[...first.path, first.other!.name].join('.')}\` on ${qualifiedLabel(model, otherPort)}${others}. By the letter of the standard they fit, because a nested port has no direction (SysML v2 §8.4.8.1); usually it is a mistake all the same.`, el.id));
+            continue;
+          }
           out.push({ ...mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id), ...(stated && !flows ? { severity: 'info' as const } : {}) });
         }
         // §7.12.1 matches features by definition and direction; how many each carries is no part of it, and is said.

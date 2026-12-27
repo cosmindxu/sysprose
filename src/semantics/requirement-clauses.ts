@@ -44,6 +44,17 @@ export interface Said {
 const REQUIREMENTS = new Set<string>(REQUIREMENT_KINDS);
 export const isRequirementElement = (el: ElementRecord): boolean => REQUIREMENTS.has(el.eClass);
 
+/**
+ * Is what the attribute `el` is given the value it has, whatever part is made? So is a number a requirement states and a constant of a
+ * package, one inside such an attribute (`attribute lims : Lims { attribute :>> max = 3.0; }`) and a `default` of either: no part has
+ * them, so none can have another value. A feature of a part is not, nor one of an `attribute def`, which is of whatever has one.
+ */
+export function standsOutright(model: Model, el: ElementRecord): boolean {
+  if (el.eClass !== 'AttributeUsage') return false;
+  const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
+  return owner === undefined || owner.eClass.endsWith('Package') || isRequirementElement(owner) || standsOutright(model, owner);
+}
+
 /** Is it an `assume` or a `require`, with a body or without? */
 export function clauseRoleOf(el: ElementRecord): ClauseRole | undefined {
   const role = el.eClass === 'ConstraintUsage' ? el.attrs.requirementRole : undefined;
@@ -233,7 +244,7 @@ class Names {
     if (head === SUBJECT) return this.ofSubject(this.given!, name, rest);
     const written = this.featureOf(from, head);
     if (written === undefined) {
-      const there = nameIn(model, name, from, this.req.id, true);
+      const there = nameIn(model, name, from, this.req.id, this.req.id);
       if (there === undefined) throw new Unsaid(`\`${name}\` does not name the same in ${words(this.req)}`);
       return there;
     }

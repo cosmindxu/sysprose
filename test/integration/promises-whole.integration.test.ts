@@ -2,9 +2,12 @@
  * What a promise says and of which part: a requirement with all that it inherits and all that the requirements in it say (SysML
  * 7.21.2), of a part by whatever name it goes. By `refine` and `fault-tree`; what is not read leaves the answer open, and is named.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
+
+// Each test loads several models with the library: seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (body: string) => {
   const { model, report } = await loadModelText(`package P { private import ScalarValues::*; part def C { attribute y : Real; attribute u : Real; } ${body} }`);

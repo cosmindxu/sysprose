@@ -1,0 +1,14 @@
+/** Designs left open: can the requirements on a part all hold, between which ends does a value lie, and what is proved. */
+import { expect, it } from 'vitest';
+import { holdTo } from '../support/compared/held-to';
+import { compareDesigns } from '../support/compared/linear-answers';
+
+it('sets of requirements, ends of a value and proofs are what elimination says, over sums, definitions, nested requirements and ends', async () => {
+  const { tally } = await holdTo('open designs', 32, compareDesigns, { comparisons: 500, definite: 250 });
+  for (const claim of [
+    'together: consistent', 'together: inconsistent', 'together, at the values: consistent', 'together, at the values: inconsistent',
+    'ends: optimum', 'ends, released: optimum', 'ends, released: unbounded', 'ends, released, with the requirements: optimum', 'a clause: proved',
+    'drawn: a requirement in a requirement', 'drawn: a definition with no subject', 'drawn: a special of a definition', 'drawn: a constraint definition',
+    'drawn: a sum of two parts', 'drawn: a sum of several parts', 'drawn: each of several parts', 'drawn: the ends of an interface',
+  ]) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
+}, 300_000);

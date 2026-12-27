@@ -1349,9 +1349,18 @@ export class Model {
     }
   }
 
-  /** Deep-clone the entire model. */
+  /**
+   * Deep-clone the entire model. The elements are listed in the order they are in here, not in the one {@link toJSON} gives
+   * them: what follows the edges of an element in the order they are listed ({@link typesOf}) reads the clone as it reads this.
+   */
   clone(): Model {
-    return Model.fromJSON(this.toJSON());
+    const m = new Model();
+    for (const el of this.elements.values()) m.insertRaw(structuredCloneSafe(el));
+    m.childrenIndex = new Map([...this.childrenIndex].map(([owner, ids]) => [owner, [...ids]]));
+    m._orderStale = this._orderStale;
+    m._orderMoved = this._orderMoved;
+    m._orderSeats = new Set(this._orderSeats);
+    return m;
   }
 
   /**

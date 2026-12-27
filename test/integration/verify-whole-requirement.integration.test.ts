@@ -3,12 +3,15 @@
  * requirement in it (SysML 7.21.2). `verify` has a row at the part for each clause of it, under all that it assumes, wherever each is
  * written; `check` reads the same clauses there. What is not read is a row that is undecided and says why, and never one left out.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { attachEvidence } from '../../src/api/evidence';
 import { faultTreeReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { checkConstraints } from '../../src/semantics/evaluate-model';
 import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
+
+// Each test loads several models with the library: seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const load = async (body: string) => {
   const { model, report } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);

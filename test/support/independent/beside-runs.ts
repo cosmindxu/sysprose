@@ -37,6 +37,8 @@ export interface Beside {
   by?: 'exhibit' | 'state';
   /** Another part, there from the start, exhibits the definition as well. */
   also?: boolean;
+  /** So many of the other machine's transitions, its last, are written in a kind of the definition that has the rest, and it is of that kind (SysML 7.6.3: it has them all). */
+  added?: number;
   /** What the values start from, where that is not 0. */
   start?: Record<BVar, number>;
 }
@@ -46,11 +48,12 @@ type Named = (v: BVar) => string;
 const rhs = (a: BAct, as: Named): string => (a.k === 'set' ? `${a.d}` : a.k === 'add' ? `(${as(a.v)} + ${a.d}) % ${MOD}` : as(a.w));
 const actText = (a: BAct, as: Named = (v) => v): string => `assign ${as(a.v)} := ${rhs(a, as)}`;
 
+const stepText = (m: BMachine, t: BTransition, as: Named = (v) => v): string =>
+  `transition ${t.name} first ${m.states[t.src]!.name}${t.trig === undefined ? '' : ` accept ${t.trig}`}${t.guard === undefined ? '' : ` if ${as(t.guard.v)} ${t.guard.op} ${t.guard.k}`}${t.effect === undefined ? '' : ` do ${actText(t.effect, as)}`} then ${m.states[t.tgt]!.name};`;
+
 export function machineText(m: BMachine, as: Named = (v) => v, head = `exhibit state ${m.name}`, held: { in?: number; text: string; is?: number } = { text: '' }): string {
   const state = (s: BState, i: number): string => `state ${s.name}${held.is === i ? ' : st' : ''} { ${(['entry', 'do', 'exit'] as const).map((p) => (s[p] === undefined ? '' : `${p} ${actText(s[p], as)}; `)).join('')}${held.in === i ? held.text : ''}}`;
-  const tr = (t: BTransition): string =>
-    `transition ${t.name} first ${m.states[t.src]!.name}${t.trig === undefined ? '' : ` accept ${t.trig}`}${t.guard === undefined ? '' : ` if ${as(t.guard.v)} ${t.guard.op} ${t.guard.k}`}${t.effect === undefined ? '' : ` do ${actText(t.effect, as)}`} then ${m.states[t.tgt]!.name};`;
-  return `${head} { entry; then ${m.states[m.start]!.name}; ${m.states.map(state).join(' ')} ${m.trs.map(tr).join(' ')} }`;
+  return `${head} { entry; then ${m.states[m.start]!.name}; ${m.states.map(state).join(' ')} ${m.trs.map((t) => stepText(m, t, as)).join(' ')} }`;
 }
 export function emitBeside(b: Beside): string {
   const act = b.action;
@@ -59,7 +62,10 @@ export function emitBeside(b: Beside): string {
   if (b.inner === true) return `part h { ${Y} part i { ${G} ${machineText(b.other!)} } ${machineText(b.st, (v) => (v === 'g' ? 'i.g' : v))} }`;
   if (b.by !== undefined) {
     const used = b.by === 'exhibit' ? { in: b.within!, text: 'part p { exhibit state u : st; } ' } : { text: '', is: b.within! };
-    return `part h { ${G} ${Y} ${machineText(b.st, undefined, 'state def st')} ${machineText(b.other!, undefined, undefined, used)} ${b.also === true ? 'part q { exhibit state w : st; }' : ''} }`;
+    const other = b.other!, own = other.trs.length - (b.added ?? 0);
+    const beside = b.added === undefined ? machineText(other, undefined, undefined, used)
+      : `${machineText({ ...other, trs: other.trs.slice(0, own) }, undefined, 'state def K', used)} state def L :> K { ${other.trs.slice(own).map((t) => stepText(other, t)).join(' ')} } exhibit state k : L;`;
+    return `part h { ${G} ${Y} ${machineText(b.st, undefined, 'state def st')} ${beside} ${b.also === true ? 'part q { exhibit state w : st; }' : ''} }`;
   }
   if (b.within !== undefined) return `part h { ${G} ${Y} ${machineText(b.other!, undefined, undefined, { in: b.within, text: `part p { ${machineText(b.st)} } ` })} }`;
   if (b.twice === 'parts') return `part h { ${G} ${Y} part p[2] { ${machineText(b.st)} } }`;
