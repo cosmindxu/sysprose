@@ -166,6 +166,28 @@ const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
  * name; `gone` says that a promise is made of a part by a name its type does not have (KerML 7.3.4.5: a redefined feature is not
  * inherited), so that what it is of cannot be told, and `need` is the text with a consumer beside c, in place of what is owed.
  */
+/**
+ * The number of a requirement as a limit of it, in one of the ways to give one: its own, by default, given by the usage of a definition or
+ * by the definition, worked out from another, or a constant of the package. Each is a value written with `=` (KerML 7.4.11) of what
+ * the requirement or the package has, and so says what the number says: the model is another text and the same question.
+ */
+export function withLimits(text: string, seed: number): string {
+  const d = new Draw(seed * 86028121 + 5);
+  if (!d.chance(0.4)) return text;
+  return text.replace(/requirement (\w+) \{ (subject \w+ : \w+;) ([^}]*?)(\d+\.\d+)( \} [^}]*\}|\s*\}) \}/g, (all, name: string, subject: string, before: string, n: string, after: string) => {
+    const [own, usage] = [(value: string): string => `requirement ${name} { ${subject} ${value} ${before}lim${after} }`, (has: string, gives: string): string => `requirement def ${name}D { ${subject} ${has} ${before}lim${after} } requirement ${name} : ${name}D { ${gives} }`];
+    switch (d.upTo(8)) {
+      case 0: return own(`attribute lim : Real = ${n};`);
+      case 1: return own(`attribute lim : Real default = ${n};`);
+      case 2: return own(`attribute half : Real = ${Number(n) / 2}; attribute lim : Real = 2.0 * half;`);
+      case 3: return usage('attribute lim : Real;', `attribute :>> lim = ${n};`);
+      case 4: return usage(`attribute lim : Real = ${n};`, '');
+      case 5: return usage('attribute lim : Real default = 9.0;', `attribute :>> lim = ${n};`);
+      case 6: return `attribute lim${name} : Real = ${n}; requirement ${name} { ${subject} ${before}lim${name}${after} }`;
+      default: return all;
+    }
+  });
+}
 export function drawStated(seed: number): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
   const d = new Draw(seed * 32452843 + 11);
   const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
@@ -229,7 +251,7 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const names = ['S', 'w', ...(both ? ['S0'] : [])];
   const text = `${component} ${s0} } ${s} } part w : S; requirement Top { subject s : S0; require constraint { ${owed.text(ofS)} } } ${names.map((x) => `satisfy Top by ${x};`).join(' ')} ${subs}`;
   const need = `${component} part def N { attribute p : Real; attribute q : Real; } ${s0} part n : N; bind n.p = t; ${twice ? 'bind n.q = v;' : ''} } ${s} } requirement Need { subject n : N; assume constraint { ${owed.text({ ...ofS, t: 'n.p', v: 'n.q' })} } require constraint { n.p == n.p } } satisfy Need by S::n; ${subs}`;
-  return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
+  return { text: withLimits(text, seed), need: withLimits(need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), seed), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }
 
 /** A point of the grid that keeps what `held` picks and, with `broken`, breaks what is owed. */

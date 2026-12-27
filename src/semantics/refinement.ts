@@ -835,6 +835,10 @@ function equalityRow(
   };
 }
 
+/** Is it the value of a requirement or of a package, which is the same number for all who read it? */
+const isConstantValue = (g: EncodedGamma): boolean => g.fact !== undefined && g.fact.fact.ofContract && !g.fact.fact.soft && g.fact.fact.of !== undefined;
+const constantsIn = (gamma: readonly EncodedGamma[]): ReadonlySet<string> => new Set(gamma.flatMap((g) => (isConstantValue(g) ? [g.fact!.fact.of!] : [])));
+
 /**
  * The γ edges one decomposition can reach, by shared symbols.
  *
@@ -847,12 +851,16 @@ function equalityRow(
  * decomposition that used one of them is a figure about the file rather than
  * about the answer, and this command's whole verdict turns on which equalities
  * were asserted.
+ *
+ * A constant ({@link constantsIn}) comes with who reads it and leads to nothing else that does: `lim == 3` is a number, and two systems
+ * that name it have no more in common than two that write 3.
  */
 function reachableGamma(
   gamma: readonly EncodedGamma[],
   seeds: readonly string[],
 ): EncodedGamma[] {
   const reached = new Set<string>(seeds);
+  const constants = constantsIn(gamma);
   const kept: EncodedGamma[] = [];
   const taken = new Set<EncodedGamma>();
   let grew = true;
@@ -861,7 +869,7 @@ function reachableGamma(
     for (const g of gamma) {
       if (taken.has(g)) continue;
       const reads = g.row.encoded?.reads ?? [];
-      if (!reads.some((r) => reached.has(r))) continue;
+      if (!(isConstantValue(g) ? reached.has(g.fact!.fact.of!) : reads.some((r) => reached.has(r) && !constants.has(r)))) continue;
       taken.add(g);
       kept.push(g);
       for (const r of reads) reached.add(r);
@@ -883,7 +891,9 @@ function apartByPart(
   contracts: readonly EncodedContract[],
   gamma: readonly StatedGamma[],
   /** The names the facts beside them read ({@link readFacts}), each its part's own; `all` to have every one so. */
-  beside: readonly string[] | 'all' = [],
+  beside: readonly string[] | 'all',
+  /** Is it one value for all, whoever reads it ({@link FactIndex.isConstant})? */
+  isConstant: (v: ContractVariable) => boolean,
 ): { contracts: EncodedContract[]; gamma: EncodedGamma[]; shared: Map<string, string> } {
   const definitions = sharedDefinitions(model);
   const names = new Map<string, Set<string>>();
@@ -893,7 +903,7 @@ function apartByPart(
     const from = ORIGIN.get(row);
     const el = from !== undefined ? rowElement(model, from) : model.get(row.baseId);
     const out = new Map<ContractVariable, string>();
-    const vars = row.vars.filter((v) => v.instance === undefined);
+    const vars = row.vars.filter((v) => v.instance === undefined && !isConstant(v));
     if (el === undefined || vars.length === 0) return out;
     const read = definitions.readersOf(el, vars.map((v) => v.path));
     // A row read for an instance is read in it: S's c, where the walk begins at the subject `s` of the contract S is held to.
@@ -918,6 +928,7 @@ function apartByPart(
     const parts = partsRead(row, ...where);
     for (const v of row.vars) {
       const p = parts.get(v);
+      if (isConstant(v)) continue;
       if (p === undefined) ofType.add(v.qualifiedName);
       else names.set(v.qualifiedName, (names.get(v.qualifiedName) ?? new Set()).add(p));
     }
@@ -1014,7 +1025,9 @@ function readGroup(model: Model, prepared: Prepared, d: Decomposition): ReadGrou
  * ONE RULE says what a fact may do ({@link sortFacts}, {@link askWith}):
  *
  *  - SURE, and a premise like γ: how the model computes a value (`attribute t : Real = c.y + d.y;`, at the system or at a part of
- *    it), what the system itself asserts, and the plain values those read beside them (`= k * t` with `k = 2.0`).
+ *    it), what the system itself asserts, and the plain values those read beside them (`= k * t` with `k = 2.0`). And each value of a
+ *    requirement or a package (`attribute :>> lim = 3.0;`): it is part of what is promised or owed, and no design has another. That a
+ *    divisor is other than zero is no premise, though the encoding asserts it: a proof has to hold where it is zero too ({@link askZero}).
  *  - KNOWN, and never a premise: what a part asserts, a `default`, a plain value read from another part, and what is asserted
  *    elsewhere. A part's own assert is no promise of it: taken for one, the promise the model lacks would look unneeded. So where it
  *    alone excludes every counterexample, nothing is said, and it is named.
@@ -1092,7 +1105,7 @@ interface WithFacts {
 
 /** Is all that is stated beside promises and wiring one design point, that gives what the wiring makes one quantity one value? */
 function isOneDesign(prepared: Prepared, facts: readonly Fact[], gamma: readonly EncodedGamma[]): boolean {
-  if (!facts.every((f) => f.of !== undefined && f.refusal === undefined && prepared.facts.isPlain(f))) return false;
+  if (!facts.every((f) => f.of !== undefined && !f.ofContract && f.refusal === undefined && prepared.facts.isPlain(f))) return false;
   const groups = new Map<string, Set<string>>();
   for (const f of facts) groups.set(f.of!, new Set([...(groups.get(f.of!) ?? []), f.row.expression.slice(f.row.expression.indexOf('==') + 2).trim()]));
   for (const g of gamma) {
@@ -1107,20 +1120,21 @@ function isOneDesign(prepared: Prepared, facts: readonly Fact[], gamma: readonly
 function readWithFacts(model: Model, prepared: Prepared, contracts: readonly EncodedContract[], gammaFrom: (names: readonly string[]) => StatedGamma[], keepAll = false): WithFacts {
   let facts: Fact[] = [];
   let names: string[] = [];
+  const isConstant = (v: ContractVariable): boolean => prepared.facts.isConstant({ name: v.qualifiedName, featureId: v.featureId });
   for (;;) {
     const gamma = gammaFrom(names);
     // What the facts name leads on to equalities, and those to facts.
     const seeds = [...contracts.flatMap((c) => c.vars.map((v) => v.qualifiedName)), ...names];
     const reached = keepAll ? undefined : new Set(reachableGamma(gamma.map(({ g }) => g), seeds));
     const kept = gamma.filter(({ g }) => reached === undefined || reached.has(g));
-    const own = apartByPart(model, contracts, kept, 'all');
+    const own = apartByPart(model, contracts, kept, 'all', isConstant);
     const more = prepared.facts.about([...readNames([...clausesOf(own.contracts), ...own.gamma.map((g) => g.row)])]);
     if (more.length === facts.length) {
-      if (isOneDesign(prepared, facts, own.gamma)) return { ...apartByPart(model, contracts, kept, []), facts: [] };
-      return { ...apartByPart(model, contracts, kept, names), facts };
+      if (isOneDesign(prepared, facts, own.gamma)) return { ...apartByPart(model, contracts, kept, [], isConstant), facts: [] };
+      return { ...apartByPart(model, contracts, kept, names, isConstant), facts };
     }
     facts = more;
-    names = [...new Set(facts.flatMap((f) => f.vars.map((v) => v.qualifiedName)))];
+    names = [...new Set(facts.flatMap((f) => (f.vars.length === 0 && f.of !== undefined ? [f.of] : f.vars.map((v) => v.qualifiedName))))];
   }
 }
 
@@ -1131,14 +1145,14 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const spoken = new Set(readNames([...clausesOf(of.promised), ...read.gamma.map((g) => g.row)]).map((n) => n.name));
   // Plain: a value that reads no other, or none but plain ones of its own part.
   const plain = new Set<string>();
-  const isPlain = (f: Fact): boolean => f.kind === 'value' && (prepared.facts.isPlain(f) || f.vars.every((v) => v.qualifiedName === f.of || (plain.has(v.qualifiedName) && v.qualifiedName === `${f.place}::${v.qualifiedName.split('::').pop()!}`)));
+  const isPlain = (f: Fact): boolean => f.kind === 'value' && !prepared.facts.readsUnlisted(f) && (prepared.facts.isPlain(f) || f.vars.every((v) => v.qualifiedName === f.of || (plain.has(v.qualifiedName) && v.qualifiedName === `${f.place}::${v.qualifiedName.split('::').pop()!}`)));
   for (let grew = true; grew; ) {
     grew = false;
     for (const f of read.facts) if (f.of !== undefined && !plain.has(f.of) && !spoken.has(f.of) && isPlain(f)) grew = plain.add(f.of) !== undefined;
   }
   const owed = new Set(readNames(clausesOf(of.asked)).map((n) => n.name));
   const readByFacts = new Set(read.facts.filter((f) => !isPlain(f)).flatMap((f) => f.vars.map((v) => v.qualifiedName)));
-  const isDesign = (f: Fact): boolean => isPlain(f) && f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
+  const isDesign = (f: Fact): boolean => isPlain(f) && !f.ofContract && f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   const every = read.facts
     .map((fact): FactRow => {
       const origin = rowOf(fact.row);
@@ -1149,7 +1163,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const rows = every.filter((r) => !isDesign(r.fact));
   const encoded = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => r.row.encoded !== undefined && !r.fact.soft);
-  const sure = new Set(encoded.filter(({ fact: f, plain }) => !f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place))));
+  const sure = new Set(encoded.filter(({ fact: f, plain }) => !f.soft && (!plain || f.ofContract) && (f.kind === 'value' || of.isSystem(f.place))));
   for (let grew = true; grew; ) {
     grew = false;
     for (const r of encoded) {
@@ -1173,7 +1187,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // What a requirement asserts holds of whatever it is about, and is read nowhere here.
   for (const o of inRequirements) {
     const row = rowOf(o);
-    unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression });
+    unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, ofContract: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression });
   }
   return { sure: [...reachedSure], known, firm: known.filter((r) => !r.plain), fixed: fixed.some((r) => r.plain) ? fixed : [], unread, gamma };
 }
@@ -1211,6 +1225,8 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
 interface Asked {
   outcome: CheckOutcome;
   beside: EncodedRow[];
+  /** Was what is `promised` beside held as well? */
+  withPromised?: boolean;
   open?: string;
 }
 
@@ -1225,6 +1241,26 @@ const rests = (o: CheckOutcome, f: FactRow): boolean => {
   return o.core.some((c) => c === label || (c.startsWith(`${label}#`) && /^\d+$/.test(c.slice(label.length + 1))));
 };
 
+/** Of the facts an `unsat` rests on, one that divides by what may be zero with all else as it is; `undefined` where there is none. */
+async function askZero(run: RunWith, facts: FactReading, outcome: CheckOutcome, assertions: ScriptAssertion[], clauses: readonly EncodedRow[]): Promise<FactRow | undefined> {
+  const divides = (f: FactRow): boolean => (f.row.encoded?.sideConditions.length ?? 0) > 0;
+  let open = facts.sure.filter((f) => divides(f) && rests(outcome, f));
+  const kept = facts.sure.filter((f) => !divides(f));
+  // One found to divide by no zero may keep another from it; until then it is left out, as is what it says of a divisor.
+  for (let grew = true; grew && open.length > 0; ) {
+    grew = false;
+    for (const f of open) {
+      const zero = notTerm(conjunction(f.row.encoded!.sideConditions.map((s) => s.term))!);
+      const at = await run([...assertions, ...factAssertions(kept), { kind: 'axiom', name: `a zero divisor in ${f.label}`, term: zero }], clauses, [...kept, f].map((k) => k.row));
+      if (at.status !== 'unsat') continue;
+      kept.push(f);
+      open = open.filter((o) => o !== f);
+      grew = true;
+    }
+  }
+  return open[0];
+}
+
 type RunWith = (assertions: ScriptAssertion[], clauses: readonly EncodedRow[], beside: readonly EncodedRow[]) => Promise<CheckOutcome>;
 
 /**
@@ -1237,7 +1273,9 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   const outcome = await run([...assertions, ...factAssertions(facts.sure)], clauses, sure);
   if (outcome.status === 'unsat') {
     const absent = [...new Set(facts.sure.filter((f) => rests(outcome, f)).flatMap((f) => f.fact.through.filter((e) => e.eClass !== 'AttributeUsage' && mayBeAbsent(model, e)).map((e) => model.qualifiedName(e.id))))].sort();
-    return { outcome, beside: sure, ...(absent.length === 0 ? {} : { open: `the proof stands on a value of ${absent.map((p) => `\`${p}\``).join(', ')}, which may be absent` }) };
+    if (absent.length > 0) return { outcome, beside: sure, open: `the proof stands on a value of ${absent.map((p) => `\`${p}\``).join(', ')}, which may be absent` };
+    const zero = await askZero(run, facts, outcome, assertions, clauses);
+    return { outcome, beside: sure, ...(zero === undefined ? {} : { open: `the proof stands on ${factNamed(zero)}, which divides by what may be zero: nothing promised or assumed excludes that` }) };
   }
   if (outcome.status !== 'sat') return { outcome, beside: sure };
   const unread = facts.unread.filter((f) => !failed(f.fact.place));
@@ -1245,9 +1283,10 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
     return { outcome, beside: sure, open: `a counterexample was found without ${[...new Set(unread.map((f) => `${f.fact.row.expression === '' ? `the assert \`${f.fact.row.element.qualifiedName}\`` : factNamed(f)} (${f.row.refusal?.detail ?? 'not read'})`))].join('; ')}: not read here, and it may exclude it` };
   }
   let known = facts.known.filter((f) => !failed(f.fact.place));
-  if (known.length === 0) return { outcome, beside: sure };
-  const besideOf = (): EncodedRow[] => [...sure, ...known.map((f) => f.row), ...facts.gamma.map((g) => g.row), ...promised.rows];
-  const again = (of: ScriptAssertion[]): Promise<CheckOutcome> => run([...of, ...promised.premises, ...factAssertions([...facts.sure, ...known]), ...edgeAssertions(facts.gamma)], clauses, besideOf());
+  // The limit of a contract that nothing asked reads is no fact beside it.
+  if (known.every((f) => f.fact.ofContract)) return { outcome, beside: sure };
+  const besideOf = (): EncodedRow[] => [...sure, ...known.map((f) => f.row), ...facts.gamma.map((g) => g.row)];
+  const again = (of: ScriptAssertion[]): Promise<CheckOutcome> => run([...of, ...promised.premises, ...factAssertions([...facts.sure, ...known]), ...edgeAssertions(facts.gamma)], clauses, [...besideOf(), ...promised.rows]);
   let whole = await again(assertions);
   // Plain values to start from that cannot stand even where nothing is denied exclude everything, and so say nothing.
   const start = (f: FactRow): boolean => f.fact.soft && f.plain;
@@ -1255,7 +1294,8 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
     known = known.filter((f) => !start(f));
     whole = await again(assertions);
   }
-  if (whole.status !== 'unsat') return { outcome: whole, beside: besideOf() };
+  if (whole.status !== 'unsat') return { outcome: whole, beside: besideOf(), withPromised: true };
+  known = known.filter((f) => !f.fact.ofContract);
   const by = known.filter((f) => rests(whole, f));
   return { outcome, beside: sure, open: `the promises and the connections alone do not give it, and ${[...new Set((by.length > 0 ? by : known).map(factNamed))].join(', and ')}, excludes every counterexample: that is no promise, and it is not taken for one` };
 }
@@ -4947,6 +4987,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
   // What the text states once is said of each system it is of, and once of each.
   const gammaAll = [...new Map(apart.gamma.map((g) => [[g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n'), g])).values()];
   const stated = [...gammaAll, ...(factsAll?.sure ?? []).map(asGamma)];
+  const constants = constantsIn(stated);
   const openAt = new Map(partEnc.flatMap((c, i) => (asked.has(c) ? [[enc[i]!, asked.get(c)!] as const] : [])));
   const samePart = (a: EncodedContract, b: EncodedContract): boolean => a.at !== undefined && a.at.place === b.at?.place;
   const rows: ComposeRow[] = [...interfaceRows];
@@ -5013,7 +5054,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
           // join two different usages.
           const direct =
             u.interface !== undefined || p.interface !== undefined || chain.some((c) => c.interface !== undefined);
-          const touches = p.guarantees.some((g) => readsOf(g).some((s) => viaClass.has(s) || promised.has(s) || (direct && seeds.has(s))));
+          const touches = p.guarantees.some((g) => readsOf(g).some((s) => !constants.has(s) && (viaClass.has(s) || promised.has(s) || (direct && seeds.has(s)))));
           if (!touches) continue;
           if (p.hasRefusedAssumption) {
             withheld.push(p);
@@ -5209,7 +5250,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
       // dependency, not a broken promise.
       const conditional = chain.some((p) => p.antecedent !== null);
       let second: CheckOutcome = first;
-      let besideIt = asked.beside;
+      let held = asked;
       if (conditional) {
         const again = await askWith(model, run, facts, [
           ...chain.filter((p) => p.antecedent !== null).map((p) => ({ kind: 'premise' as const, name: `${p.contract.qualifiedName}::assume`, term: p.antecedent! })),
@@ -5218,7 +5259,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
           goal,
         ], [], undefined, alsoPromised);
         second = again.outcome;
-        besideIt = again.beside;
+        held = again;
         if (second.status === 'unsat') {
           rows.push({
             ...base,
@@ -5244,8 +5285,9 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
       }
       const confirmation = confirmCounterexample(rereadPoint(second), {
         assumed: chain.flatMap((p) => p.assumptions.filter((r) => r.encoded)),
-        premises: chain,
-        gamma: [...gammaRows.map((g) => g.row), ...besideIt],
+        // Of a contract beside, what it promises where what it assumes holds, and not that it holds.
+        premises: held.withPromised ? [...chain, ...beside] : chain,
+        gamma: [...gammaRows.map((g) => g.row), ...held.beside],
         goalFalse: { antecedentOnly: true, contract: own },
       });
       if (!confirmation.ok) {

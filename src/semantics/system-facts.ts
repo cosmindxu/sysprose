@@ -10,8 +10,11 @@
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
+import { REQUIREMENT_KINDS } from '@core/metamodel';
 import type { ContractVariable } from './contracts';
+import { resolveFullName } from './bind';
 import { isLiteralValueAxiom } from './consistency';
+import { after, isSign, tokensOf, WORDS } from './expression-tokens';
 import { defaultGivesWay, sharedDefinitions } from './defining-equation';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { rowElement, unreadRowRefusal, type Obligation } from './obligations';
@@ -36,6 +39,8 @@ export interface Fact {
   of?: string;
   /** Only a `default`, or the value at the start: another may be given. */
   soft: boolean;
+  /** Is it a value of a requirement, or of a package: part of what the contracts say, which no design may give anew? */
+  ofContract: boolean;
   /** The usages on the way to what it reads: where one may be absent, so may the fact. */
   through: ElementRecord[];
   /** Why the worklist does not carry it. */
@@ -48,6 +53,8 @@ interface Place {
   chain: readonly ElementRecord[];
 }
 
+const REQUIREMENTS = new Set<string>(REQUIREMENT_KINDS);
+
 const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
 
 export class FactIndex {
@@ -56,6 +63,7 @@ export class FactIndex {
   /** What a package asserts, of the parts it names. */
   private readonly loose: Obligation[] = [];
   private readonly roots = new Map<string, ElementRecord>();
+  private readonly constants = new Map<string, boolean>();
 
   constructor(
     private readonly model: Model,
@@ -151,7 +159,7 @@ export class FactIndex {
       return { ...v, qualifiedName: own, instance: { path: own.split('::').slice(0, -1).join('::'), reader: frame?.reader ?? f?.ownerId ?? v.featureId, enclosing: [] } };
     });
     const refusal = unreadRowRefusal(o) ?? (o.encodable === true ? undefined : o.encodable);
-    return { row: o, vars, place: at.name, kind, soft, through: [...through], ...(refusal === undefined ? {} : { refusal }) };
+    return { row: o, vars, place: at.name, kind, soft, ofContract: false, through: [...through], ...(refusal === undefined ? {} : { refusal }) };
   }
 
   /** What the part `at` is given for its feature `f`: the nearest value, and each fixed one that redefines away none of it. */
@@ -159,9 +167,13 @@ export class FactIndex {
     const line = [f, ...redefinedClosure(this.model, f)].filter((g) => g.attrs.value !== undefined && g.attrs.value !== null && g.attrs.isLibrary !== true);
     const over = (g: ElementRecord): boolean => line.some((o) => o.id !== g.id && redefinedClosure(this.model, o).some((x) => x.id === g.id));
     const out: Fact[] = [];
+    // The limit of a requirement, or a constant of a package: who has another gives it anew under a name of its own.
+    const holder = at.chain[at.chain.length - 1];
+    const ofContract = holder === undefined || REQUIREMENTS.has(holder.eClass);
     for (const g of line) {
-      const soft = g.attrs.defaultValue === true || g.attrs.initialValue === true;
-      if (over(g) && soft) continue;
+      const given = g.attrs.defaultValue === true || g.attrs.initialValue === true;
+      if (over(g) && given) continue;
+      const soft = given && !(ofContract && g.attrs.initialValue !== true);
       if (defaultGivesWay(this.model, g)) continue;
       const owner = g.ownerId === null ? undefined : this.model.get(g.ownerId);
       if (owner === undefined) continue;
@@ -173,11 +185,11 @@ export class FactIndex {
         // Refused where it is written, and read where the part has it.
         const there = rows.find((o) => o.instance?.featureId === f.id && o.encodable === true && unreadRowRefusal(o) === undefined);
         if (there !== undefined) {
-          out.push({ ...this.placed(there, this.model.get(f.ownerId!) ?? owner, at, 'value', soft), of: name });
+          out.push({ ...this.placed(there, this.model.get(f.ownerId!) ?? owner, at, 'value', soft), of: name, ofContract });
           continue;
         }
       }
-      out.push({ ...fact, of: name });
+      out.push({ ...fact, of: name, ofContract });
     }
     return out;
   }
@@ -226,12 +238,39 @@ export class FactIndex {
         places.add(at);
         take(this.assertFacts({ name: at, chain: to.chain.slice(0, k) }));
       }
+      if (!to.found) take(this.ofItsSubject(n));
       if (!to.found || end.eClass !== 'AttributeUsage' && STEP_KINDS.has(end.eClass)) continue;
       if (r.steps.length === 0) take(this.valueFacts({ name: '', chain: [] }, end, to.name));
       else take(this.valueFacts({ name: segments.slice(0, -1).join('::'), chain: to.chain.slice(0, -1) }, end, to.name));
     }
     take(this.loose.map((o) => this.placed(o, this.model.get(rowElement(this.model, o)?.ownerId ?? '') ?? rowElement(this.model, o)!, { name: '', chain: [] }, 'assert', false)));
     return out;
+  }
+
+  /**
+   * Is the value `v` names one of a requirement or a package that comes to the same whoever is held to it: given, and worked out from no
+   * other but such ones? One worked out from the subject is another for each part.
+   */
+  isConstant(v: ReadName): boolean {
+    let known = this.constants.get(v.name);
+    if (known === undefined) {
+      const f = this.model.get(v.featureId);
+      const owner = f?.ownerId == null ? undefined : this.model.get(f.ownerId);
+      const facts = f === undefined || !(isPackage(owner) || REQUIREMENTS.has(owner!.eClass)) ? [] : this.about([v]).filter((x) => x.kind === 'value');
+      const given = new Set(facts.map((x) => x.of));
+      known = given.has(v.name) && facts.every((x) => x.ofContract && !x.soft && x.refusal === undefined && x.vars.every((w) => given.has(w.qualifiedName)));
+      this.constants.set(v.name, known);
+    }
+    return known;
+  }
+
+  /** The value of a requirement, asked for as of the part held to it: another for each, and read for none. */
+  private ofItsSubject(n: ReadName): Fact[] {
+    const f = this.model.get(n.featureId);
+    if (f?.ownerId == null || !REQUIREMENTS.has(this.model.get(f.ownerId)?.eClass ?? '')) return [];
+    const row = [f, ...redefinedClosure(this.model, f)].flatMap((g) => this.values.get(g.id) ?? [])[0];
+    if (row === undefined) return [];
+    return [{ row, vars: [], place: '', kind: 'value', of: n.name, soft: false, ofContract: true, through: [], refusal: { reason: 'unread-definition', detail: 'a value of the requirement that is no constant' } }];
   }
 
   /** What the requirement `id`, or one it specialises, asserts of what it is about. */
@@ -241,6 +280,17 @@ export class FactIndex {
 
   /** Is the value `f` gives a plain one, that reads no other? */
   isPlain(f: Fact): boolean {
-    return f.kind === 'value' && (isLiteralValueAxiom(this.model, f.row) || f.vars.every((v) => v.qualifiedName === f.of));
+    return f.kind === 'value' && (isLiteralValueAxiom(this.model, f.row) || f.vars.every((v) => v.qualifiedName === f.of)) && !this.readsUnlisted(f);
+  }
+
+  /** Does its text read what {@link Fact.vars} does not list: the names of one that is not read, or the arguments of a call that is not? */
+  readsUnlisted(f: Fact): boolean {
+    const el = this.model.get(f.row.instance?.baseId ?? f.row.element.id);
+    if (typeof el?.attrs.value !== 'string') return false;
+    const tokens = tokensOf(el.attrs.value);
+    const names = tokens.flatMap((t, i) => (t.is === 'name' && !WORDS.has(t.text) ? [{ text: t.text, called: isSign(tokens[after(tokens, i)], '(') }] : []));
+    if (f.refusal === undefined && !names.some((n) => n.called)) return false;
+    // A function of the library gives of its arguments alone; one of the model may read what is around it.
+    return names.some((n) => !n.called || resolveFullName(this.model, n.text, el.ownerId)?.attrs.isLibrary !== true);
   }
 }

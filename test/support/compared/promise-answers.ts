@@ -7,6 +7,7 @@
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
 import { admissible, bodies, counterexample, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
+import { drawDivided } from '../independent/divided-values';
 import { Tally, loaded, seedOf, type Compared, type Seeds } from './compared';
 
 type Name = 'refine' | 'fault tree' | 'compose';
@@ -114,6 +115,49 @@ export async function compareStated(seeds: Seeds): Promise<Compared> {
       // Of which system the n is: S0's for a promise of S0's n, that of S for the S that has it.
       const holder = of(row.part).split('::')[0]!;
       judge(seed, `of ${holder}: ${c.text}`, c.needOf(holder), c.gone, 'compose', row.outcome);
+    }
+  }
+  return tally.result;
+}
+
+/**
+ * `refine` and `fault-tree` where a value divides by what may be zero, or is given by what this tool does not read ({@link drawDivided}).
+ *
+ * "Refined" is wrong where a system that keeps every promise breaks what is owed, by a quotient by zero too. "Not refined" is held to
+ * the point it shows, worked out from the parts alone. What is withheld is counted as lost where every value is read and nothing breaks it.
+ */
+export async function compareDivided(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('refinement');
+  for await (const { model, drawn } of loaded(seeds, 20, drawDivided, tally)) {
+    const refined = new Map<number, string>();
+    for (const g of (await refinementReport(model)).groups) {
+      const seed = seedOf(g.system.qualifiedName);
+      const c = drawn.get(seed)!;
+      refined.set(seed, g.outcome);
+      if (g.outcome === 'refined') {
+        tally.definite('refine: refined');
+        const broken = c.broken();
+        if (broken) tally.wrong(seed, 'FALSE PROOF', `refine says refined, and ${JSON.stringify(broken)} keeps every promise and breaks what is owed`, c.text);
+      } else if (g.outcome === 'not-refined') {
+        tally.definite('refine: not-refined');
+        const shown = g.obligations.find((o) => o.outcome === 'refuted')!.witness;
+        const of = (part: string): number => shown.find((w) => w.symbol.endsWith(`::${part}::y`))?.value as number | undefined ?? 0;
+        if (!c.breaks(of('c'), of('d'))) tally.wrong(seed, 'FALSE REFUTATION', `refine says not refined, and the point it shows breaks nothing: ${JSON.stringify(shown)}`, c.text);
+      } else {
+        tally.open(`refine: ${g.outcome}`);
+        if (g.outcome !== 'inconclusive') continue;
+        const broken = c.broken();
+        if (broken?.known === false) tally.bump('refine: left open, for a zero divisor');
+        else if (c.unread) tally.bump('refine: left open, for a value not read');
+        else if (broken === undefined) tally.bump(`refine: lost, seed ${seed}`);
+      }
+    }
+    for (const g of (await faultTreeReport(model)).groups) {
+      const seed = seedOf(g.top.qualifiedName);
+      const other = refined.get(seed);
+      if (!TRUE.has(g.outcome) && !FALSE.has(g.outcome)) { tally.open(`fault tree: ${g.outcome}`); continue; }
+      tally.definite(`fault tree: ${g.outcome}`);
+      if (TRUE.has(g.outcome) !== (other === 'refined') || FALSE.has(g.outcome) !== (other === 'not-refined')) tally.wrong(seed, 'TWO ANSWERS', `fault-tree says ${g.outcome}, and refine ${other}`, drawn.get(seed)!.text);
     }
   }
   return tally.result;
