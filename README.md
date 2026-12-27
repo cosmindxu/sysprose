@@ -45,6 +45,7 @@ tool does and does not keep for you.
 - **Graphical + textual** — multiple diagram views (General/BDD, Interconnection/IBD, Action, State, Requirement, Tree) kept in sync with the SysML v2 textual notation.
 - **Validation** — a rule engine flags naming, typing, multiplicity, containment and traceability issues.
 - **Formal verification, from a terminal** — read every requirement as the assume/guarantee pair its own `assume` and `require` clauses state, decide it with an SMT solver or say honestly that nothing decided it, find the subset of a requirement set that conflicts, check whether the parts deliver what the whole promised, walk a state machine exhaustively rather than one run at a time, and write the verdict back into the file, where it goes stale the moment the design changes.
+- **Formulas with a name** — write a formula once as a `calc def` and call it in constraints, requirements, values, guards and steps; a report shows your call and the formula it was read as ([user guide](docs/USER-GUIDE.md#a-formula-with-a-name-calling-a-calculation)).
 - **API-first** — query the model with OMG-shaped constraint trees, compute analytics (metrics, requirement-satisfaction coverage, traceability, where-used), and script automations.
 - **Local-first** — projects persist in the browser (IndexedDB/localStorage); optionally, open and save `.sysml` files in your own Google Drive when a deployment enables it; import/export `.sysml`, model JSON, and OMG element-graph JSON.
 - **A kind for every statement** — one keyword says whether a statement binds (`#'requirement'`), explains (`#prose`) or is guidance for an agent (`#prompt`); coverage counts the first, and the guidance is collectable for whatever it applies to.
@@ -71,6 +72,10 @@ and in [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md).
 | Can the design ever reach a situation I name? | `check-behaviour`, pattern `cover` | the same search, answered `covered` with an example run | available |
 | From anywhere it can get to, can it still get back to a state I name? | `check-behaviour`, pattern `recovery` | reverse reachability over the walk | available |
 | Does something eventually happen (`existence`, `response`)? | `check-behaviour` | lasso search over the product of the graph and a scope monitor, under no fairness and a live environment; a pass names the limits it stands on (cut states saturated, no owed `before`/`between` run), a fail is a run the interpreter replays; fair-SCC stays held | available |
+| Which configurations does a product family admit, and is each one valid? | `variability` | every selection of variants enumerated, its constraints evaluated in each | available |
+| What does each connection carry, and does every flow allocated to it fit its ports? | `icd` | direction, type and conjugation of the two ports, against the flows allocated to the connection | available |
+| Can each link carry the demands allocated to it? | `links --budget` | SMT solver, over the capacity and the demands written in the model | available |
+| What does one run of a state machine do, and what values does it leave? | `simulate` | one run, step by step; an example and no verdict, for which there are `reach` and `check-behaviour` | available |
 | Does a child definition refine its parent's contract? | none (planned as `refine --via specialize`) | none | **not yet** |
 | Does one state machine refine another? | none | none | **not yet** |
 | Which failures injected into a state machine break a requirement? | `fault-tree` | reports what such an analysis would need, and injects nothing | **not yet** |
@@ -179,6 +184,8 @@ with the function that control runs.
 | Does this behaviour pattern hold on every reachable configuration, and can this design reach the situation I name? | **State** or **Action** view → palette *Checks* → **Behaviour properties** → **Run** (`palette-check-run` → `behaviourReport`) | `npm run sysprose -- check-behaviour model.sysml --element FlightModes --pattern 'pattern=absence, scope=globally, p=state failsafe'` | `behaviourReport` — `src/semantics/mc/patterns.ts` |
 | Which configurations does this product family admit, and does each configuration select validly? | — no view yet | `npm run sysprose -- variability model.sysml` | `variabilityReport` — `src/semantics/variability.ts` |
 | For each connection: what do its ports carry each way, which functional exchanges are allocated to it, and which crossing flows are carried by none? | — no view yet | `npm run sysprose -- icd model.sysml` | `icdReport` — `src/semantics/icd.ts` |
+| Does each link's written capacity carry the demands allocated to it? | — no view yet | `npm run sysprose -- links model.sysml --budget` | `linkBudgetReport` — `src/semantics/link-budgets.ts` |
+| What does one run of this state machine do, step by step, and what values does it leave? | bottom panel → **Simulation** → **Start** (`sim-start` → `SimulationSession`) † | `npm run sysprose -- simulate model.sysml` | `simulationReport` — `src/api/analytics.ts` |
 
 **† Where the app runs something else, and why its figure can differ.** **Validate** re-runs the
 rule engine over the model already open in the editor (`safeValidate`, `src/ui/store.ts`); `check`
@@ -196,6 +203,9 @@ evidence a run left behind and shows it as one read-only column
 per revision): `current` / `stale` / `unrecorded`, with the record's claim word beside it and the
 requirement's slice in the tooltip, where `evidence-status` prints every row with its digest, its
 slice and its `verification/*` code. Nothing in the app writes a verdict.
+The **Simulation** panel starts an interactive run (`SimulationSession`) in which you choose the
+events, where `simulate` offers the machine each of its events once, in written order, and then
+lets its longest wait pass.
 The **Contracts** view *projects* the same inventory through
 `buildContractsTable` (`src/diagram/contracts-table.ts`), which asks `contractReport` once per
 revision and keeps the rows and the census it returns, where `contracts` also prints the keyword
@@ -330,6 +340,7 @@ See [`docs/03-architecture-and-plan.md`](docs/03-architecture-and-plan.md). Laye
 - [`docs/TEST-SUMMARY.md`](docs/TEST-SUMMARY.md) — per-file pass/fail/skip counts from a real run (generated by `npm run report`).
 - [`docs/TEST-REPORT.md`](docs/TEST-REPORT.md) — hand-written narrative feature-coverage report; it is dated, and `docs/CONFORMANCE.md` carries the current figures.
 - [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) — what has been measured against the standard, and what has not.
+- [`docs/METRICS.md`](docs/METRICS.md) — the figures of each release: wrong answers, share answered, saves, speed and coverage, with what each does not say.
 - [`docs/FEATURE-PARITY.md`](docs/FEATURE-PARITY.md) — what the tool does and does not have, against the tools it is compared with.
 - [`docs/UI-ROADMAP.md`](docs/UI-ROADMAP.md) — the user-interface work, done and outstanding.
 - [`docs/LICENSES.md`](docs/LICENSES.md) — third-party licences, including the bundled OMG standard library.
@@ -359,6 +370,7 @@ npm run sysprose -- <subcommand> <file.sysml|-> [--json]   # report on a model
                        # bounds · fault-tree · evidence-status
                        # evidence-attach · evidence-detach
                        # reach · check-behaviour · variability · icd
+                       # links · simulate
                        # `npm run sysprose -- --help` lists them
 ```
 

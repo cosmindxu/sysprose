@@ -28,7 +28,7 @@ import { evaluateFeatureValues } from './evaluate-model';
 import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { defaultGivesWay, hasStatedValue, readsContradictedDefinition } from './defining-equation';
-import { redefinedClosure } from './inheritance';
+import { generalizationsOf, redefinedClosure } from './inheritance';
 import { parseExpr, evaluate } from './expr';
 import { boundApart, declaredFacetsOf, type DerivationMemo } from './units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, type Dimension } from './units';
@@ -77,6 +77,28 @@ function endReferences(model: Model, endId: ElementId): ElementRecord[] {
   return refs.length > 0 ? refs : rels;
 }
 
+/** Connections written with their ends, or with those of the connection they redefine or subset. */
+export const ENDS_INHERITED_BY: ReadonlySet<string> = new Set(['ConnectionUsage', 'InterfaceUsage', 'Connector']);
+
+/**
+ * The connection whose ends `c` has, where it writes none: "at least two end features (which may be owned or inherited)"
+ * (SysML v2 §7.13.2). The nearest one it redefines or subsets that writes them; with one end of its own, those count.
+ */
+export function endsInheritedFrom(model: Model, c: ElementRecord): ElementRecord | undefined {
+  const writes = (x: ElementRecord): boolean =>
+    (x.source?.length ?? 0) + (x.target?.length ?? 0) > 0 || x.attrs.sourceRef !== undefined || x.attrs.targetRef !== undefined ||
+    model.children(x.id).some((k) => k.attrs.isEnd === true);
+  if (!ENDS_INHERITED_BY.has(c.eClass) || c.attrs.isLibrary === true || c.attrs.isVariation === true || (c.attrs.endsInherited === undefined && writes(c))) return undefined;
+  return generalizationsOf(model, c.id).find((g) => ENDS_INHERITED_BY.has(g.eClass) && g.attrs.isLibrary !== true && g.attrs.endsInherited === undefined && writes(g));
+}
+
+/** The members that write a connection's ends, its own or those of {@link endsInheritedFrom}. */
+function endFeaturesOf(model: Model, id: ElementId): ElementRecord[] {
+  const c = model.get(id);
+  const from = c === undefined ? undefined : endsInheritedFrom(model, c);
+  return model.children(from?.id ?? id);
+}
+
 /**
  * The connected features of the connector `connectorId`: its `source` then
  * `target` endpoints, in order. When a connector carries no endpoint arrays
@@ -93,7 +115,7 @@ export function connectorEndsOf(model: Model, connectorId: ElementId): ElementId
   if (ends.length > 0) return ends;
 
   // Fall back to end sub-features that reference the connected feature.
-  for (const child of model.children(connectorId)) {
+  for (const child of endFeaturesOf(model, connectorId)) {
     const rf = child.attrs.referencedFeature ?? child.attrs.referent;
     if (typeof rf === 'string' && model.has(rf)) {
       ends.push(rf);
@@ -118,7 +140,7 @@ export function connectorEndChainsOf(model: Model, connectorId: ElementId): (str
   for (const _ of c.source ?? []) out.push((c.source?.length ?? 0) === 1 ? text(c.attrs.sourceChain) : undefined);
   for (const _ of c.target ?? []) out.push((c.target?.length ?? 0) === 1 ? text(c.attrs.targetChain) : undefined);
   if (out.length > 0) return out;
-  for (const child of model.children(connectorId)) {
+  for (const child of endFeaturesOf(model, connectorId)) {
     const rf = child.attrs.referencedFeature ?? child.attrs.referent;
     if (typeof rf === 'string' && model.has(rf)) {
       out.push(undefined);

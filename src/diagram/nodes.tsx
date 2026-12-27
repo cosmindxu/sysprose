@@ -315,7 +315,7 @@ function attrsOf(data: unknown): Record<string, unknown> {
  *  - `shape`: PROXY ports (`attrs.portKind`/`portKind`/metaclass === 'proxy' /
  *    'ProxyPortUsage'…) render as an OPEN square; FULL ports as a FILLED square.
  *    Plain ports default to FULL.
- *  - `conjugated`: true when `attrs.conjugated`/`conjugated` is set or the label
+ *  - `conjugated`: what the diagram's builder says of the port, else true when `attrs.conjugated` is set or the label
  *    starts with the conjugation operator `~`.
  * Pure + unit-tested (no React Flow context needed).
  */
@@ -333,7 +333,7 @@ export function portSymbolFor(data: unknown): PortSymbol {
 
   const label = String(d.name ?? d.label ?? '');
   const conjugated =
-    d.conjugated === true || attrs.conjugated === true || label.trimStart().startsWith('~');
+    typeof d.conjugated === 'boolean' ? d.conjugated : attrs.conjugated === true || label.trimStart().startsWith('~');
 
   return { shape, conjugated };
 }

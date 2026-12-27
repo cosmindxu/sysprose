@@ -1761,7 +1761,8 @@
   color: var(--accent);
   border-color: var(--accent);
 }
-.palette-check-actions button[aria-disabled='true'] {
+.palette-check-actions button[aria-disabled='true'],
+.toolbar button[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
 }

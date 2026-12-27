@@ -567,8 +567,8 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
   });
 
   it('a composite run on its own that steps into itself is worded as one, not as the machine itself', () => {
-    // `executionReport` runs every element that owns a transition, the
-    // composite `C` among them. Inside `M`, `back` (`c2 -re-> C`, written in
+    // `executionReport` runs the machine and never the composite `C` alone
+    // (one-list-of-machines.test.ts); a direct call still can. Inside `M`, `back` (`c2 -re-> C`, written in
     // `C`) exits `C` and enters it again (docs/06 §8.10); run alone, `C` has
     // nothing above it to exit to.
     const m = new Model();
@@ -583,13 +583,15 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
     f.transition(a.id, c.id, { ownerId: sm.id, trigger: 'enter' });
     const runs = executionReport(m).stateMachines;
     expect(runs.find((r) => r.stateMachine.id === sm.id)).not.toHaveProperty('refused');
-    const alone = runs.find((r) => r.stateMachine.id === c.id)!;
+    expect(runs.map((r) => r.stateMachine.id)).toEqual([sm.id]);
+    const alone = runStateMachine(m, c.id, ['go', 're']);
     expect(alone.refused?.transitionId).toBe(back.id);
     expect(alone.finalState).toBe(c2.id);
-    expect(alone.refused?.sentence).toContain('into `M::C`, a composite state of `M` run on its own');
-    expect(alone.refused?.sentence).toContain('In `M` a step to an ancestor exits it and enters it again');
-    expect(alone.refused?.sentence).toContain('the run stops where it stands without taking it');
-    expect(alone.refused?.sentence).not.toContain('the machine itself');
+    const sentence = refusedStepSentence(m, c.id, back.id);
+    expect(sentence).toContain('into `M::C`, a composite state of `M` run on its own');
+    expect(sentence).toContain('In `M` a step to an ancestor exits it and enters it again');
+    expect(sentence).toContain('the run stops where it stands without taking it');
+    expect(sentence).not.toContain('the machine itself');
   });
 
   it('a composite run on its own that steps out of itself, to its holding machine, stops there like the walk’s refusal (docs/06 §8.14)', () => {
@@ -615,7 +617,7 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
     const whole = runStateMachine(m, sm.id, ['enter', 'go', 'leave', 'enter', 'go', 'out']);
     expect(whole.fired.map((q) => q.transitionId)).toContain(leave.id);
     expect(whole.refused?.transitionId).toBe(out.id);
-    const alone = executionReport(m).stateMachines.find((r) => r.stateMachine.id === c.id)!;
+    expect(executionReport(m).stateMachines.map((r) => r.stateMachine.id)).toEqual([sm.id]);
     for (const [trigger, edge, far] of [
       ['leave', leave, ', a state of `M`, a machine of its own'],
       ['out', out, ', a machine of its own'],
@@ -628,19 +630,15 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
       expect(sentence, trigger).toContain(`lies outside this machine’s region${far}.`);
       expect(sentence, trigger).toContain('the run stops where it stands without taking it');
     }
-    // The report and the session read it the same way.
-    expect(alone.refused?.sentence).toContain('lies outside this machine’s region');
+    // The session reads it the same way.
     const s = new SimulationSession(m, c.id);
     s.inject('go');
     expect(s.inject('leave').refused?.sentence).toBe(refusedStepSentence(m, c.id, leave.id));
   });
 
-  it('a composite no machine holds is the machine itself, whatever state or lone definition is written above it', () => {
-    // The whole-branch review's H1 and H2: the state above `C` owns no
-    // transition, so `C` is the machine (`stateMachinesIn`) and no machine
-    // exits and re-enters it. The sentence named `S` (and `D`) as one that
-    // would, where `reach` refuses the same step as one into the machine
-    // itself.
+  it('a composite is one of the machine above it, whether or not that owns a transition itself', () => {
+    // `S` (or `D`) enters `C` (SysML v2 §7.18.2), so it is the machine (`stateMachinesIn`): there a step from `b` to `C` exits `C`
+    // and enters it again. Run on its own, `C` has nothing above it to exit to, and the sentence names the machine that has.
     for (const lone of [false, true]) {
       const m = new Model();
       const f = new ModelFactory(m);
@@ -650,18 +648,17 @@ describe('SimulationSession — a step into the machine itself is not taken (doc
       const b = f.state('b', c.id);
       f.transition(a.id, b.id, { ownerId: c.id, trigger: 'go' });
       const back = f.transition(b.id, c.id, { ownerId: c.id, trigger: 'up' });
-      expect(stateMachinesIn(m).map((x) => x.id)).toEqual([c.id]);
-      const name = lone ? 'D::C' : 'S::C';
+      expect(stateMachinesIn(m).map((x) => x.id)).toEqual([above.id]);
+      const name = lone ? 'D' : 'S';
       const walked = reachReport(m).machines[0];
-      expect(walked.unsupported.map((u) => u.construct)).toEqual(['step-outside-states']);
-      expect(walked.unsupported[0].detail).toContain(`into \`${name}\`, the machine itself`);
-      const run = executionReport(m).stateMachines.find((r) => r.stateMachine.id === c.id)!;
-      expect(run.refused?.transitionId).toBe(back.id);
-      expect(run.refused?.sentence).toContain(`into \`${name}\`, the machine itself`);
-      expect(run.refused?.sentence).not.toContain('a composite state of');
+      expect([walked.unsupported, walked.exhaustive, walked.transitions.dead]).toEqual([[], true, []]);
+      expect(executionReport(m).stateMachines.map((r) => r.stateMachine.id)).toEqual([above.id]);
+      expect(runStateMachine(m, c.id, ['go', 'up']).refused?.transitionId).toBe(back.id);
+      const sentence = refusedStepSentence(m, c.id, back.id);
+      expect(sentence).toContain(`into \`${name}::C\`, a composite state of \`${name}\` run on its own`);
       const s = new SimulationSession(m, c.id);
       s.inject('go');
-      expect(s.inject('up').refused?.sentence).toBe(run.refused?.sentence);
+      expect(s.inject('up').refused?.sentence).toBe(sentence);
     }
   });
 
@@ -753,7 +750,9 @@ describe('a simulation of an `exhibit state`', () => {
     const m = await load(`state def SM ${STEPS.replace(' do assign n := n + 1.0', '')} part h { exhibit state st : SM; } part g { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} } part k { exhibit state two ${STEPS.replace(' do assign n := n + 1.0', '')} }`);
     expect(simulationReport(m, 'nothing')).toEqual({ ran: false, message: 'Nothing in the model is named nothing.' });
     expect(simulationReport(m, 'two')).toEqual({ ran: false, message: '2 state machines are named two: P::g::two, P::k::two.' });
-    expect(simulationReport(m, 'st')).toEqual({ ran: false, message: 'P::h::st has no transition of its own, so there is nothing to simulate; its transitions are those of P::SM, which can be simulated.' });
+    // `exhibit state st : SM;` writes no transition and has SM's (SysML v2 §7.6.3): it is run with them.
+    expect(simulationReport(m, 'st')).toMatchObject({ ran: true, trace: { behaviorName: 'st' } });
+    expect(names(m, 'st')[2]).toEqual(names(m, 'SM')[2]);
     expect(simulationReport(m, 'h').ran).toBe(false);
   });
 

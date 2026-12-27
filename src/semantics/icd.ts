@@ -24,8 +24,9 @@
 
 import { pathValuesNested } from './path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { payloadOf } from './connectors';
-import { declaredDefinitions, directedFeaturesOf, portConjugated } from './port-conformance';
+import { endsInheritedFrom, payloadOf } from './connectors';
+import { redefinedClosure } from './inheritance';
+import { declaredDefinitions, conjugationConflict, directedFeaturesOf, portConjugated } from './port-conformance';
 import {
   ALLOCATION_KINDS,
   buildIndex,
@@ -49,6 +50,8 @@ export interface IcdEnd {
   port?: string;
   portDefinition?: string;
   conjugated: boolean;
+  /** The two types that give a feature of the port opposite directions (`D`, `~D`): it is neither the one nor the other. */
+  contradicts?: [string, string];
 }
 
 export interface IcdItem {
@@ -104,10 +107,12 @@ function endOf(model: Model, endId: ElementId | undefined): IcdEnd {
   const owner = endOwner(model, endId);
   const port = endId ? model.get(endId) : undefined;
   const isPort = port?.eClass === 'PortUsage';
+  const conflict = isPort ? conjugationConflict(model, port.id) : undefined;
   return {
     part: q(model, owner?.id),
     ...(isPort ? { port: q(model, port.id), conjugated: portConjugated(model, port.id) } : { conjugated: false }),
     ...(isPort ? { portDefinition: declaredDefinitions(model, port.id)[0]?.declaredName } : {}),
+    ...(conflict ? { contradicts: conflict.types } : {}),
   } as IcdEnd;
 }
 
@@ -190,6 +195,7 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
     [a, b].forEach((p, i) => {
       if (model.get(p)?.eClass !== 'PortUsage') return;
       for (const f of directedFeaturesOf(model, p)) {
+        if (f.contradicts) continue; // which way it goes is not known
         const dirs: ('A->B' | 'B->A')[] =
           f.direction === 'inout' ? ['A->B', 'B->A'] : (f.direction === 'out') === (i === 0) ? ['A->B'] : ['B->A'];
         for (const direction of dirs) {
@@ -201,9 +207,14 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
         }
       }
     });
-    const flows = flowsOf.get(c.id) ?? [];
-    const car = carries.get(c.id) ?? [];
-    const found = findings.get(c.id) ?? [];
+    // A connection that redefines another with no ends of its own is that one, in its owner: what is allocated to it is on both.
+    // Not one further up, which joined other parts before the one with its ends was written.
+    const endsOf = endsInheritedFrom(model, c);
+    const same = [c.id, ...(endsOf === undefined ? [] : redefinedClosure(model, c).filter((g) => g.id === endsOf.id || endsInheritedFrom(model, g)?.id === endsOf.id).map((g) => g.id))];
+    const onIt = <T>(m: Map<ElementId, T[]>): T[] => same.flatMap((id) => m.get(id) ?? []);
+    const flows = onIt(flowsOf);
+    const car = onIt(carries);
+    const found = onIt(findings);
     const status: IcdStatus =
       found.length > 0
         ? 'UNCARRIED'
@@ -234,13 +245,19 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
   return { ...(owner ? { owner: q(model, owner) } : {}), rows, unallocated, verdict: { uncarried, unallocated: unallocated.length, exitCode } };
 }
 
+/** ` : D`, ` : ~D`, or both types where they contradict. */
+export function icdEndType(x: IcdEnd): string {
+  if (x.contradicts) return ` : ${x.contradicts.join(' and ')}, which contradict`;
+  return x.portDefinition ? ` : ${x.conjugated ? '~' : ''}${x.portDefinition}` : '';
+}
+
 export function icdLines(r: IcdReport, name: string): string[] {
   const n = (s: IcdStatus) => r.rows.filter((x) => x.status === s).length;
   const out = [
     `${name}: ${r.rows.length} connection(s) — ${n('CONSISTENT')} CONSISTENT, ${n('UNCARRIED')} UNCARRIED, ${n('UNUSED')} UNUSED, ${n('UNJUDGED')} UNJUDGED; ${r.unallocated.length} crossing flow(s) allocated to no connection`,
   ];
   for (const w of r.rows) {
-    const e = (x: IcdEnd) => `${x.port ?? x.part}${x.portDefinition ? ` : ${x.conjugated ? '~' : ''}${x.portDefinition}` : ''}`;
+    const e = (x: IcdEnd) => `${x.port ?? x.part}${icdEndType(x)}`;
     out.push(`  ${w.status.padEnd(10)} ${w.connection}  ${e(w.ends[0])}  <->  ${e(w.ends[1])}`);
     for (const i of w.items) out.push(`      item ${i.item} ${i.direction}`);
     for (const f of w.flows) out.push(`      flow ${f.flow}${f.item ? ` (${f.item})` : ''}${f.hop ? ` (hop ${f.hop.index} of ${f.hop.of})` : ''}: ${f.sender ?? '?'} -> ${f.receiver ?? '?'}`);

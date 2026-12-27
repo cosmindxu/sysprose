@@ -833,7 +833,7 @@ describe('the registers are data, and every column is asserted', () => {
     expect(producer.indexOf('if (targets.length === 0)')).toBeLessThan(producer.indexOf('reverseReachable('));
     // And `checkProperty` dispatches to it exactly once, before its search.
     expect(src.match(/return recoveryRow\(/g)).toHaveLength(1);
-    expect(src.indexOf('return recoveryRow(')).toBeLessThan(src.indexOf('const found = search('));
+    expect(src.indexOf('return recoveryRow(')).toBeLessThan(src.indexOf('const found = withinOrders(() => search('));
   });
 
   it('the modality producer reads `walkIsExact`, and nothing from the decreasing family', () => {

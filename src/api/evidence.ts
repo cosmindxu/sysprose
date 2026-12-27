@@ -43,6 +43,7 @@ import { type ExprNode } from '../semantics/expr';
 import { type ContractRef, type ContractVariable } from '../semantics/contracts';
 import { sharedDefinitions } from '../semantics/defining-equation';
 import { generalizationsOf } from '../semantics/inheritance';
+import { releasedRows } from '../semantics/released-values';
 import {
   axiomsOf,
   footprintOf,
@@ -701,12 +702,13 @@ function scopeAxiom(row: Obligation): ScopeAxiom {
  * `rows` is accepted rather than recomputed because a file with twenty records
  * would otherwise rebuild the worklist twenty times; `free` is accepted because
  * `--free` drops feature-value axioms, and a scope that named them would report
- * a footprint the run did not carry.
+ * a footprint the run did not carry. Where it names more than was asked for, each
+ * instance of a value released ({@link releasedRows}), `asked` is what the record keeps.
  */
 export function proofScopeOf(
   model: Model,
   obligation: Obligation,
-  opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; pass?: ProofScopePass } = {},
+  opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; asked?: ReadonlySet<string>; pass?: ProofScopePass } = {},
 ): ProofScope {
   const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
   const free = opts.free ?? new Set<string>();
@@ -739,7 +741,7 @@ export function proofScopeOf(
     axiomSet: set.axiomSet,
     premises: rowSetDigest(premisesOf(obligation, rows).map(digest)),
     goal: scopeRowDigest(obligation),
-    free: [...free].sort(),
+    free: [...(opts.asked ?? free)].sort(),
   };
 }
 
@@ -995,7 +997,9 @@ export function scopedStaleness(
           'matched to, so its scope could not be recomputed and nothing narrower was compared',
     };
   }
-  const now = proofScopeOf(model, obligation, { rows, free });
+  // Over the values it released, as the run that wrote it read them.
+  const run = releasedRows(pathValuesNested(model), rows, free);
+  const now = proofScopeOf(model, run.rows.find((r) => r.element.id === obligation.element.id) ?? obligation, { rows: run.rows, free: run.free, asked: free });
   // THE FOOTPRINT IS COMPARED AS A MULTISET OF (name, digest) PAIRS, not through
   // a map keyed by name. Two axiom rows can share one qualified name — an
   // anonymous `bind` files as `UAVPowerBudget::PowerSystem::«BindingConnectorAsUsage»`
@@ -1434,7 +1438,8 @@ export function instanceReadingOf(
   if (requirement === '' || !row.requirement.qualifiedName.startsWith(prefix)) return undefined;
   const reading = row.requirement.qualifiedName.slice(prefix.length);
   if (reading === '') return undefined;
-  const named = sharedDefinitions(model).satisfaction(row.instance!.contextId)?.requirement;
+  // The context is one of the reading: `satisfy r;` in a part has its satisfier there only.
+  const named = sharedDefinitions(pathValuesNested(model)).satisfaction(row.instance!.contextId)?.requirement;
   if (
     named !== undefined &&
     named.id !== requirementId &&

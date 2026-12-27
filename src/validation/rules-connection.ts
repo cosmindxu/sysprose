@@ -41,10 +41,11 @@ import { refSegments } from '../core/names';
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { resolveName } from '../semantics/resolve-names';
 import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/connectors';
-import { featureIn } from '../semantics/instance-read';
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   conjugateDirection,
+  conjugationConflict,
+  conjugationOf,
   declaredDirection,
   directedFeaturesOf,
   declaredDefinitions,
@@ -138,7 +139,7 @@ export interface PortFacets {
   el: ElementRecord;
   /** Declared on the end or inherited from its prototype; undefined if never declared. */
   direction?: string;
-  /** Net conjugation: conjugating twice cancels. */
+  /** Whether its definition is conjugated ({@link portConjugated}). */
   conjugated: boolean;
   /** Every PortDefinition in the end's generalization closure. */
   defs: ElementRecord[];
@@ -149,13 +150,11 @@ export function portFacets(model: Model, id: ElementId): PortFacets | undefined 
   const el = model.get(id);
   if (!el || el.eClass !== 'PortUsage') return undefined;
   let direction = typeof el.attrs.direction === 'string' ? el.attrs.direction : undefined;
-  let conjugated = el.attrs.conjugated === true;
   const closure = generalizationsOf(model, id);
   for (const g of closure) {
     if (direction === undefined && typeof g.attrs.direction === 'string') direction = g.attrs.direction;
-    if (g.attrs.conjugated === true) conjugated = !conjugated;
   }
-  return { el, direction, conjugated, defs: closure.filter((g) => g.eClass === 'PortDefinition') };
+  return { el, direction, conjugated: portConjugated(model, id), defs: closure.filter((g) => g.eClass === 'PortDefinition') };
 }
 
 export const connectionCompatibility: ValidationRule = {
@@ -253,6 +252,8 @@ export const connectionCompatibility: ValidationRule = {
               ? delegated
                 ? `\`${first.feature.name}\` of ${where} and \`${first.other.name}\` on ${qualifiedLabel(model, otherPort)} go opposite ways, and a port passed on to a part inside keeps the direction of every feature or of none`
                 : `${f} of ${where} meets \`${first.other.direction} ${first.other.name}\` on ${qualifiedLabel(model, otherPort)}, which is not its conjugate (in↔out, inout↔inout)`
+              : first.reason === 'contradiction'
+                ? `${first.typed === undefined ? where : qualifiedLabel(model, model.get(first.typed)!)} is typed by ${(conjugationConflict(model, first.typed ?? first.port)?.types ?? ['a definition', 'its conjugate']).join(' and by ')}, so \`${[...(first.typed === undefined ? [] : first.path), first.feature.name].join('.')}\` is \`in\` by one and \`out\` by the other and no feature can be said to match it`
               : first.reason === 'undirected'
                 ? `${f} of ${where} has no same-named feature of a conforming definition on ${qualifiedLabel(model, otherPort)}`
                 : first.reason === 'nested'
@@ -260,7 +261,7 @@ export const connectionCompatibility: ValidationRule = {
                   : `${f} of ${where} has no feature of a conforming definition on ${qualifiedLabel(model, otherPort)}`;
           const more = shown.length > 1 ? ` (${shown.length - 1} more unmatched feature${shown.length > 2 ? 's' : ''})` : '';
           // What no flow could carry is worth a warning; what only stands on one side, where a definition pairs the two, is said.
-          const flows = shown.some((m) => m.reason === 'direction' || m.reason === 'definition');
+          const flows = shown.some((m) => m.reason === 'direction' || m.reason === 'definition' || m.reason === 'contradiction');
           out.push({ ...mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id), ...(stated && !flows ? { severity: 'info' as const } : {}) });
         }
         // §7.12.1 matches features by definition and direction; how many each carries is no part of it, and is said.
@@ -298,8 +299,8 @@ function typeSuffix(model: Model, id: ElementId): string {
   return defs.length > 0 ? ` : ${defs.map((d) => d.declaredName ?? `«${d.eClass}»`).join(', ')}` : '';
 }
 
-function defNames(defs: ElementRecord[], conjugated = false): string {
-  return defs.map((d) => `${conjugated && d.eClass === 'PortDefinition' ? '~' : ''}${d.declaredName ?? `«${d.eClass}»`}`).join(', ');
+function defNames(defs: ElementRecord[], conjugated: (d: ElementRecord) => boolean = () => false): string {
+  return defs.map((d) => `${conjugated(d) && d.eClass === 'PortDefinition' ? '~' : ''}${d.declaredName ?? `«${d.eClass}»`}`).join(', ');
 }
 
 /**
@@ -326,8 +327,8 @@ export const interfaceEndConformance: ValidationRule = {
       for (const m of endMismatches(model, el.id)) {
         const rel = model.get(m.related);
         if (!rel) continue;
-        const endText = `\`${m.end.declaredName ?? '«end»'} : ${defNames(m.required, portConjugated(model, m.end.id))}\``;
-        const relText = `${qualifiedLabel(model, rel)} : ${defNames(m.actual, rel.eClass === 'PortUsage' && portConjugated(model, rel.id))}`;
+        const endText = `\`${m.end.declaredName ?? '«end»'} : ${defNames(m.required, (d) => conjugationOf(model, m.end.id, d.id) === true)}\``;
+        const relText = `${qualifiedLabel(model, rel)} : ${defNames(m.actual, (d) => rel.eClass === 'PortUsage' && conjugationOf(model, rel.id, d.id) === true)}`;
         const why =
           m.reason === 'conjugation'
             ? directedFeaturesOf(model, m.related).length > 0

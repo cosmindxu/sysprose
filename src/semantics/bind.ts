@@ -52,7 +52,7 @@ import {
 } from '@core/index';
 import { generalizationsWithImplicit, kindBaseOf } from './featuring';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
-import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveName, resolveSegment } from './resolve-names';
+import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveInherited, resolveName, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
 export interface ResolveFullNameOptions {
@@ -267,7 +267,9 @@ export function resolveFullName(
   // (1) Local resolution at each namespace, walking outward.
   for (const scope of scopes) {
     // `call.start`, of `flow call from a.o to b.i;` beside it: a flow with its ends is a relationship here, and has a flow's features.
-    const local = resolveName(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
+    let local = resolveName(model, scope, head, allowNonPublicImports) ?? (rest.length > 0 && scope !== null ? model.children(scope).find((c) => c.eClass === 'Flow' && c.declaredName === head) : undefined);
+    // `perform x :>> V::x { … }`: the name an unnamed redefinition goes by is that of the feature it takes the place of.
+    if (local !== undefined && local.id === exclude && scope !== null && !named(local, head)) local = resolveInherited(model, scope, head);
     const hit = fromAnchor(opts.current === true && scope !== null ? currentFeature(model, scope, local, exclude) : local);
     if (hit) return hit;
   }
@@ -664,6 +666,8 @@ function redefinitionHits(
         if (seen.has(general.id)) continue;
         seen.add(general.id);
         let anchor = resolveName(model, general.id, head);
+        // Which of the line a `:>> c` redefines is the rule's to say, from the feature that declares the name.
+        if (anchor && rest.length === 0 && !named(anchor, head)) anchor = redefinedClosure(model, anchor).find((g) => named(g, head)) ?? anchor;
         if (anchor && explicit && anchor.attrs.implicit === true) anchor = resolveWithoutCopies(model, general.id, head);
         if (!anchor) continue;
         // A qualified or dotted name (`:>> Q::M`) says which feature it means.

@@ -21,7 +21,7 @@ observation on a real model that would make the feature not worth building.
 
 ---
 
-**Scope.** `/home/xcos/downloaded_books/Formal Verification and Model Checking` — eleven PDFs. Tables of contents extracted for all eleven (`mutool show … outline` where a bookmark tree exists; `pdftotext` where it does not), then depth only where a chapter touched something Sysprose could do. Every book citation below carries the **book** page with the **PDF** page beside it, and I opened every page I cite. Claims about Sysprose cite a file I read or a command I ran against `/home/xcos/sysprose`. Nothing in the repository was edited.
+**Scope.** a local folder of eleven PDFs. Tables of contents extracted for all eleven (`mutool show … outline` where a bookmark tree exists; `pdftotext` where it does not), then depth only where a chapter touched something Sysprose could do. Every book citation below carries the **book** page with the **PDF** page beside it, and I opened every page I cite. Claims about Sysprose cite a file I read or a command I ran against `/home/xcos/sysprose`. Nothing in the repository was edited.
 
 ---
 
@@ -290,6 +290,11 @@ A cut set is an `EF` query — the Guarantee class, i.e. candidate 1's engine, r
 
 ### Abstraction, CEGAR, POR, symbolic representation — no, none of them
 
+> **Corrected 2026-12-26.** The paragraph below says there are no interleavings. That was so while a parallel machine was not walked. It
+> is walked now, and where the actions of two regions touch one value their orders give different results: walking one order only
+> called reachable states unreachable. Those orders are explored, or the answer is withheld (`src/semantics/mc/region-orders.ts`).
+> Reduction is still not used: it would save time, and what was missing was orders.
+
 **Partial-order reduction: not applicable, and separately unaffordable.**
 
 Applicability, from the chapter's own preamble (Baier & Katoen ch 8, **book p.597 / PDF 616**): *"As partial order reduction is most effective for concurrent systems that are 'loosely' coupled, it is implicitly assumed that TS models an **asynchronous concurrent system** where processes interact… **In a synchronous setting where concurrent processes evolve in a lockstep fashion, each global transition involves all processes and thus cannot be considered as independent.**"* POR reduces the number of orderings of interleaved independent actions. Sysprose's semantic profile records that the interpreter **concatenates** regions and that the explorer does not walk a parallel machine at all — `attrs.parallel` raises `verification/behaviour-unsupported-construct` and the walk is never exhaustive (`src/semantics/mc/profile.ts`). There are no interleavings, therefore no orderings to reduce.
@@ -312,7 +317,7 @@ And it would not help the properties proposed here anyway: branching-time POR fo
 
 **Nested depth-first search** (Baier & Katoen §4.4.2, **book pp.203-217**). The right answer to liveness *when you cannot store the product*. Sysprose stores four configurations. Rejected as an algorithm choice, not as a topic — the fair-SCC algorithm of §6.5 is cheaper to implement and more informative, since it names the fair cycle.
 
-**Partial-order reduction** (Baier & Katoen ch 8; Handbook ch 6). Rejected on three independent grounds, all above: no interleaving to reduce; sound ample-set computation costs a reachability check over the graph POR exists to avoid; the program-graph-versus-state-space size gap that funds the static workaround does not exist here.
+**Partial-order reduction** (Baier & Katoen ch 8; Handbook ch 6). Rejected on three grounds, all above, the first of them corrected on 2026-12-26: no interleaving to reduce; sound ample-set computation costs a reachability check over the graph POR exists to avoid; the program-graph-versus-state-space size gap that funds the static workaround does not exist here.
 
 **BDDs and symbolic model checking** (Baier & Katoen §6.7; Huth & Ryan ch 6; Handbook chs 7-8). Rejected on measured scale.
 
@@ -366,3 +371,22 @@ Everything asserted above I read on the page. These I did not, and they are excl
 **Two conclusions in this report are inferences, not statements any of the eleven books makes**, and should be labelled as such wherever they are reused: *"liveness is cheap at this scale"* (derived from Theorem 6.42/6.43's linearity plus my measured configuration counts) and *"explicit-state beats symbolic below N states"* (no book in the set states a break-even or a switch-over threshold; every conditional statement about BDDs is conditioned on **BDD size**, never on state count).
 
 **One corpus defect.** The Stanley & Laski PDF in this folder is **missing its entire Introduction chapter** (book pp.1-22) along with the part-divider pages; later cross-references into it are unrecoverable from this copy.
+
+---
+
+## 6. Newer work, read on 2026-12-26
+
+Searched broadly, not exhaustively. The preprints are not peer reviewed, and the longer ones were read in part.
+
+| Work | What it shows | What we take from it |
+|---|---|---|
+| Konnov, *Who Checks the Model Checkers*, [arXiv 2612.06013](https://arxiv.org/abs/2612.06013) | 110 issues in TLA+ tools, 22 of them wrong verdicts, by random models, cross-checks and rewrites. Rewrites alone re-found 10 of 27 known faults | Rewrites, of the structure of a model and not only of its expressions |
+| Philipp, *Zero-Trust Formal Methods*, [arXiv 2611.28704](https://arxiv.org/abs/2611.28704) | Wrong `unsat` in solvers. In z3: finite sets, and integer division under two options | Neither is used here. The optimiser is the part to confirm (`bounds`) |
+| [Semantifyr](https://github.com/ftsrg/semantifyr) | State machines of a small part of SysML v2, executed, with [its decisions](https://semantifyr.org/learn/frontends/sysml-v2/semantic-decisions/) on unclear passages | A reading to compare ours with |
+| Cristoforetti et al., [MODELSWARD 2026](https://www.scitepress.org/publishedPapers/2026/146377/pdf/index.html) (SAWS2) | One SysML v2 model for model checking with nuXmv, planning and monitoring; one simplified rover | Nothing yet |
+| *FCP*, [arXiv 2611.21679](https://arxiv.org/abs/2611.21679) | Mutants of a design that no requirement notices | Tried and not taken up: 5 of 8 lines were wrong |
+| Bosch user study, [arXiv 2304.08950](https://arxiv.org/abs/2304.08950) | Explained counterexamples helped 13 engineers; no control group | It is about failures, not about undecided answers |
+
+**What the trial showed.** Thirty faults of this tool, about 130 rewrites by hand. The usual ones (rename, reorder, wrap, split, a written
+value) showed 9. Writing out what is inherited brought it to 19, and simple relations between runs to 25. The last five were found only by
+a reading written from the standard. A second solver confirmed the wrong proofs: the fault was in what it was asked, not in its answer.

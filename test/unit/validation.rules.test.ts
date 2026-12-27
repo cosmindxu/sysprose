@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Model, ModelFactory, buildSampleModel } from '@core/index';
 import type { ElementRecord, SerializedModel } from '@core/index';
-import { validate, isValid, RULES, RULE_IDS, RULES_BY_ID } from '@validation/index';
+import { validate, validateSteps, isValid, RULES, RULE_IDS, RULES_BY_ID, type Diagnostic } from '@validation/index';
 import { loadStandardLibrary } from '../../src/library/index';
 import { modelVersionOf, obligationDigest, proofScopeOf } from '@api/index';
 import { obligationsOf } from '@semantics/obligations';
@@ -2872,4 +2874,121 @@ describe('findings that were false on models written elsewhere, each beside the 
     expect(await say(`${D} connection c connect al to x;`, 'connector-end-not-feature', 'error')).toEqual([]);
     expect(await say(`${D} connection c connect dd to x;`, 'connector-end-not-feature', 'error')).toHaveLength(1);
   });
+});
+
+/**
+ * A pass over a model in steps, as the page's recompute runs it: how the work is spread over the steps, that they find
+ * what the direct form finds, and what an edit between two of them does.
+ */
+describe('a validation pass in steps', () => {
+  const ROOT = resolve(__dirname, '../..');
+  const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8');
+  const DRONE_SWARM = 'test/fixtures/drone-swarm-v9.sysml.txt';
+
+  async function load(text: string): Promise<Model> {
+    const { model } = await loadModelText(text);
+    if (!model) throw new Error('the text did not load');
+    return model;
+  }
+
+  /** Rename the first part definition of the user's: an edit that empties every table kept per revision. */
+  function edit(m: Model, name: string): void {
+    const def = m.ofKind('PartDefinition').find((e) => e.attrs.isLibrary !== true);
+    if (!def) throw new Error('no part definition of the user’s');
+    m.update(def.id, { declaredName: name });
+  }
+
+  /** Drive a pass to its end, calling `between` after each step. */
+  function inSteps(m: Model, between: (step: number) => void = () => {}): Diagnostic[] {
+    const steps = validateSteps(m);
+    for (let n = 0; ; n++) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      between(n);
+    }
+  }
+
+  /** A target over a measure with no value, read in the two layers that give it one: findings of all three sweep rules' kinds. */
+  const LAYERS = `package Common { attribute m : ScalarValues::Real; requirement def T { require constraint t { Common::m >= 0.9 } } require constraint t { m >= 0.9 } }
+  package LA { attribute m :> Common::m = 0.78; }
+  package PA { attribute m :> Common::m = 0.95; }
+  package W { part def D; attribute x = 5.0; constraint c { x <= 4.0 } constraint u { x <= nowhere } }`;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Work is counted, not timed: the elements read from the model. After an edit
+   * the constraint check read more of the drone-swarm model than all the other
+   * rules together, in one step.
+   */
+  it('does no more than a small share of its work in one step, over the drone-swarm model', async () => {
+    const m = await load(read(DRONE_SWARM));
+    validate(m);
+    edit(m, 'Edited');
+    let units = 0;
+    for (const name of ['get', 'children', 'relationshipsFrom', 'relationshipsTo'] as const) {
+      const real = Model.prototype[name] as (...args: unknown[]) => unknown;
+      vi.spyOn(Model.prototype, name).mockImplementation(function (this: Model, ...args: unknown[]) {
+        units++;
+        return real.apply(this, args) as never;
+      });
+    }
+    const perStep: number[] = [];
+    let before = 0;
+    inSteps(m, () => {
+      perStep.push(units - before);
+      before = units;
+    });
+    const largest = Math.max(...perStep);
+    expect(units, 'the work was counted').toBeGreaterThan(100_000);
+    expect(largest / units, `the largest step’s share of ${units} elements read (step ${perStep.indexOf(largest)})`).toBeLessThan(0.3);
+  }, 240_000);
+
+  it('finds what the direct form finds, in its order, whatever else reads the model between the steps', async () => {
+    const texts = [
+      LAYERS,
+      read(DRONE_SWARM),
+      ...readdirSync(resolve(ROOT, 'examples')).filter((f) => f.endsWith('.sysml')).map((f) => read(`examples/${f}`)),
+    ];
+    for (const text of texts) {
+      const m = await load(text);
+      const direct = validate(m.clone());
+      expect(inSteps(m)).toEqual(direct);
+      // The Check button, a save, an agent's call: a direct pass between two steps takes the sweep the rules share.
+      expect(inSteps(m, (n) => void (n % 97 === 40 && validate(m)))).toEqual(direct);
+    }
+  }, 240_000);
+
+  it('dropped at an edit, leaves nothing the next pass would read of the model as it was', async () => {
+    const m = await load(LAYERS);
+    let steps = 0;
+    inSteps(m, () => steps++);
+    const la = m.ofKind('AttributeUsage').find((e) => e.attrs.value === 0.78)!;
+    const seen = new Set<string>();
+    for (let cut = 1; cut < steps; cut += 29) {
+      const pass = validateSteps(m);
+      for (let n = 0; n < cut; n++) pass.next();
+      m.setAttrs(la.id, { value: cut % 2 === 0 ? 0.78 : 0.91 });
+      const next = inSteps(m);
+      expect(next, `cut after step ${cut}`).toEqual(validate(m.clone()));
+      seen.add(JSON.stringify(next.map((d) => d.message)));
+    }
+    expect(seen.size, 'the edit changes what is found').toBe(2);
+  }, 240_000);
+
+  it('driven on past an edit, does not leave its sweep to a rule that asks at the new revision', async () => {
+    const m = await load(LAYERS);
+    const la = m.ofKind('AttributeUsage').find((e) => e.attrs.value === 0.78)!;
+    const asked = { ruleIds: ['target-by-specialisation'] };
+    // Cut at every step in turn: before the layers are read, and after.
+    for (let cut = 1, ended = false; !ended; cut++) {
+      const pass = validateSteps(m, { ruleIds: ['constraint-violation'] });
+      for (let n = 0; n < cut && !ended; n++) ended = pass.next().done === true;
+      m.setAttrs(la.id, { value: cut % 2 === 0 ? 0.78 : 0.91 });
+      while (!ended && !pass.next().done);
+      expect(validate(m, asked), `cut after step ${cut}`).toEqual(validate(m.clone(), asked));
+    }
+  }, 240_000);
 });

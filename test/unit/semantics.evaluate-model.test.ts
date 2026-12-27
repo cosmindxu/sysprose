@@ -339,7 +339,8 @@ describe('semantics — the one walk, and the bare-name rule', () => {
     for (const row of ['MI1::t50', 'MI1::t60', 'MI1::u50']) {
       const c = checks.find((x) => m!.qualifiedName(x.id) === row)!;
       expect(c.result, row).toBe('unknown');
-      expect(c.message, row).toContain('MI1::q inherits Q2::L = 50.0 and Q3::L = 60.0 under the one name `L`');
+      // The copy redefines the L the types give q, one of two: the same sentence as with `attribute L :>> L`, a name written out.
+      expect(c.message, row).toContain('a binding whose end is a copy standing on one of several features the types give the name');
       expect(numeric.find((r) => m!.qualifiedName(r.id) === row)!.result, row).toBe('unknown');
     }
     // The `#clash` row stays the one finding, at Q23.
@@ -388,10 +389,8 @@ describe('semantics — the one walk, and the bare-name rule', () => {
     // refuted): the copy redefines neither. Read nowhere now, no contradiction filed, in a sentence that says so.
     expect(await read(shape('ME6', '= 50.0', 'part q : Q2, Q3 { bind p.load = L; }'), 'ME6')).toEqual({ rows: unknown, clash: [] });
     const { model: me6 } = await loadModelText(shape('ME6', '= 50.0', 'part q : Q2, Q3 { bind p.load = L; }'));
-    expect(checkConstraints(me6!).find((x) => me6!.qualifiedName(x.id) === 'ME6::t50')!.message).toBe(
-      'Could not evaluate: q.p.load has no value: ME6::q inherits Q2::L = 50.0 and Q3::L = 50.0 under the one name `L`, which agree; ' +
-        'but its own `L` states nothing (an implicit connector-end copy, or a redefinition with no value) and redefines neither, and ' +
-        'this tool does not read the value they agree on through it, so neither is read',
+    expect(checkConstraints(me6!).find((x) => me6!.qualifiedName(x.id) === 'ME6::t50')!.message).toContain(
+      'q.p.load is not read: ME6::q owns, or joins a feature of, a binding whose end is a copy standing on one of several features the types give the name',
     );
     // With no binding, nothing joins P's default to L: q's p's load is P's 1, read as before.
     expect(await read(shape('ME6C', '= 50.0', 'part q : Q2, Q3;'), 'ME6C')).toEqual({
@@ -11615,16 +11614,23 @@ describe('PA3: a satisfy path whose first name two places expose abstains, in bo
     membershipImports: `package R { ${head} ${w(50)} package L1 { ${w(3)} } package F1 { ${w(60)} } package In { import L1::w; import F1::w; satisfy RF by w.p1; } }`,
     membershipImportsRev: `package R { ${head} ${w(50)} package L1 { ${w(3)} } package F1 { ${w(60)} } package In { import F1::w; import L1::w; satisfy RF by w.p1; } }`,
     recursive: `package R { ${head} ${w(50)} package L1 { ${w(3)} package Deep { ${w(60)} } } package In { import L1::**; satisfy RF by w.p1; } }`,
+    ownAndImport: `package R { ${head} package L1 { ${w(3)} } package In { import L1::*; ${w(60)} satisfy RF by w.p1; } }`,
     inDefinition: `package Z { ${head} ${w(50)} part def D { satisfy RF by w.p1; } part d : D; }`,
   };
-  for (const [name, text] of Object.entries(models)) {
+  // One place gives the w that D's satisfy names, the package's part with 50: broken, whatever definition says it. And In's own
+  // w hides the one it imports: it has 60.
+  const broken = new Set(['inDefinition', 'ownAndImport']);
+  for (const [name, unnamed] of Object.entries(models)) {
     it(name, async () => {
-      const { model: m } = await loadModelText(text);
-      expect(m, text).toBeDefined();
-      const violated = checkConstraints(m!).some((x) => x.result === 'violated' || (x.instances ?? []).some((i) => i.result === 'violated'));
-      expect(violated, text).toBe(false);
-      const report = await verifyModel(m!, { engine: 'literal' });
-      expect(report.results.some((r) => r.verdict === 'fail'), text).toBe(false);
+      // The redefinition with no name of its own, and with it written out: found by the same name.
+      for (const text of [unnamed, unnamed.replaceAll('part :>> p1', 'part p1 :>> p1')]) {
+        const { model: m } = await loadModelText(text);
+        expect(m, text).toBeDefined();
+        const violated = checkConstraints(m!).some((x) => x.result === 'violated' || (x.instances ?? []).some((i) => i.result === 'violated'));
+        expect(violated, text).toBe(broken.has(name));
+        const report = await verifyModel(m!, { engine: 'literal' });
+        expect(report.results.some((r) => r.verdict === 'fail'), text).toBe(broken.has(name));
+      }
     }, 60_000);
   }
 });

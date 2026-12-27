@@ -97,7 +97,7 @@
  * FALSE-OPTIONAL (AO15): an optional point that is selected in EVERY valid
  * configuration where it is active, and active in at least one.
  */
-import { pathValuesNested } from './path-values';
+import { familyReading } from './path-values';
 import { withWritten } from './written-text';
 import type { ElementRecord, Model } from '@core/index';
 import { generalizationsOf, redefinedClosure } from './inheritance';
@@ -112,7 +112,7 @@ import { statedRational } from './exact';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit } from './units';
-import { conjugateDirection, declaredDefinitions, declaredDirection, definitionsConform, effectiveDirection, portConjugated, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
+import { conjugateDirection, declaredDefinitions, definitionsConform, directedFeaturesOf, effectiveDirection, portConjugated, mismatchFeatureText, payloadDefinition, portMismatches } from './port-conformance';
 
 /** Diagnostic codes of this module (catalogued by the integrator). */
 export const VARIABILITY_CODES = {
@@ -485,7 +485,7 @@ const MULTIPLICITY_CHAIN_HOPS = 32;
  * The bounds `m` states: `1`, `1..1`, `0..1`, `2..4`, `k..*`, `*`. `undefined` when nothing is written,
  * `'unreadable'` for a non-literal or malformed bound, `'empty'` when the lower bound is above the upper.
  */
-function multiplicityBounds(m: string | null): MultiplicityBounds | 'unreadable' | 'empty' | undefined {
+export function multiplicityBounds(m: string | null): MultiplicityBounds | 'unreadable' | 'empty' | undefined {
   if (m === null) return undefined;
   const bound = (part: string): number | null => (part === '*' ? Infinity : /^\d+$/.test(part) ? Number(part) : null);
   if (m === '*') return { lo: 0, hi: Infinity };
@@ -1052,7 +1052,7 @@ function pairBreak(model: Model, a: string, b: string): string | undefined {
   if (mm !== undefined) {
     if (mm.length === 0) return undefined;
     const m = mm[0];
-    return `${label(m.port)}: \`${mismatchFeatureText(m, '')}\` ${m.reason === 'direction' ? 'meets a feature that is not its conjugate' : m.reason === 'nested' ? 'has no nested port of that name on the other end' : m.reason === 'undirected' ? 'has no same-named feature on the other end' : 'has no feature of a conforming definition on the other end'} (SysML v2 §7.12.1)`;
+    return `${label(m.port)}: \`${mismatchFeatureText(m, '')}\` ${m.reason === 'direction' ? 'meets a feature that is not its conjugate' : m.reason === 'contradiction' ? 'has opposite directions by the port\'s own types' : m.reason === 'nested' ? 'has no nested port of that name on the other end' : m.reason === 'undirected' ? 'has no same-named feature on the other end' : 'has no feature of a conforming definition on the other end'} (SysML v2 §7.12.1)`;
   }
   // The DECLARED definitions (a redefining port typed Sg is an Sg, whatever the port it redefines was typed).
   const da = declaredDefinitions(model, a).filter((d) => d.eClass === 'PortDefinition');
@@ -1189,8 +1189,9 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
         // A variant-owned flow may also name something outside the variant (`ecu.q.f`): not read from the variant.
         if (e.start.kind === 'variant' && featureIn(model, cur, e.names[0]!) === undefined) continue;
         let missing: string | undefined;
+        // The end's direction as its port has it ({@link directedFeaturesOf}), turned by the ports around that one.
         let conj = false;
-        let viaPort = false;
+        let port: ElementRecord | undefined;
         for (const n of e.names) {
           const f = featureIn(model, cur, n);
           if (f === undefined) {
@@ -1198,8 +1199,8 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
             break;
           }
           if (cur.id !== vid && cur.eClass === 'PortUsage') {
-            viaPort = true;
-            if (portConjugated(model, cur.id)) conj = !conj;
+            if (port !== undefined && portConjugated(model, port.id)) conj = !conj;
+            port = cur;
           }
           cur = f;
         }
@@ -1216,10 +1217,12 @@ function flowChecker(model: Model, owner: ElementRecord): FlowChecker {
           out.push({ kind: 'flow', connector: label(c), why: `it carries ${pdef.declaredName ?? 'its payload'} but its ${e.role} ${path} is ${defs.map((d) => d.declaredName ?? `«${d.eClass}»`).join(', ')} in this configuration, and neither specialises the other (SysML v2 §7.16)` });
           continue;
         }
-        // Direction (§7.16, §7.12.3): the end's declared direction, conjugated once per conjugated port walked through.
-        const dd = declaredDirection(model, cur.id);
-        if (viaPort && dd !== undefined) {
-          const d = conj ? conjugateDirection(dd) : dd;
+        // Direction (§7.16, §7.12.3).
+        const inPort = port === undefined ? undefined : directedFeaturesOf(model, port.id).find((x) => x.el.id === cur!.id);
+        if (inPort?.contradicts) {
+          out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path} is \`in\` by one of the types its port has in this configuration and \`out\` by another (SysML v2 §7.12.3)` });
+        } else if (inPort !== undefined) {
+          const d = conj ? conjugateDirection(inPort.direction) : inPort.direction;
           const wasD = guard && model.get(e.end!)?.ownerId !== null && model.get(model.get(e.end!)!.ownerId!)?.eClass === 'PortUsage' ? effectiveDirection(model, e.end!) : undefined;
           if (violates(e.role, d) && !violates(e.role, wasD)) {
             out.push({ kind: 'flow', connector: label(c), why: `its ${e.role} ${path} is an \`${d}\` feature in this configuration; a flow's ${e.role} is ${e.role === 'source' ? 'an output' : 'an input'} (SysML v2 §7.16, §7.12.3)` });
@@ -2260,6 +2263,7 @@ export function solveCutFamily(model: Model, variantIds: string[]): { witness: s
 export function solveCutAny(model: Model, groups: string[][]): { witness: string[]; every: boolean } | 'excluded' | null {
   if (groups.length === 0 || groups.some((g) => g.length === 0)) return null;
   const all = [...new Set(groups.flat())];
+  model = familyReading(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2311,6 +2315,7 @@ export function solveCutAny(model: Model, groups: string[][]): { witness: string
  */
 export function configurationsSelecting(model: Model, variantIds: string[]): { total: number; selecting: string[][] } | null {
   if (variantIds.length === 0) return null;
+  model = familyReading(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2345,6 +2350,7 @@ export function variantGuard(model: Model, el: ElementRecord): ElementRecord[] {
  */
 export function familyConfigurations(model: Model, variantIds: string[]): { kept: Set<string>; label: string[] }[] | null {
   if (variantIds.length === 0) return null;
+  model = familyReading(model); // what the families are kept under
   let hit = familyCache.get(model);
   if (hit === undefined || hit.rev !== model.rev) {
     variabilityReport(model);
@@ -2362,7 +2368,7 @@ export function familyConfigurations(model: Model, variantIds: string[]): { kept
 }
 
 export function variabilityReport(model: Model): VariabilityReport {
-  const reading = pathValuesNested(model);
+  const reading = familyReading(model);
   return withWritten(reading, variabilityRead(reading));
 }
 
@@ -2788,7 +2794,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     const mr = reachReport(mdl, { scopeId: m.id }).machines.find((x) => x.machine.id === m.id);
     if (!mr) return { conclusive: false, why: 'the machine was not read by the walk', unreachable: [], dead: [] };
     if (mr.unsupported.length > 0) return { conclusive: false, why: 'the walk refuses a construct in it', unreachable: [], dead: [] };
-    if (!mr.exhaustive) return { conclusive: false, why: mr.boundHit !== 'none' ? `the walk hit its ${mr.boundHit} bound` : 'the walk could not decide every guard', unreachable: [], dead: [] };
+    if (!mr.exhaustive) return { conclusive: false, why: mr.boundHit === 'orders' ? `not every order of its regions was followed: ${mr.ordersUnread}` : mr.boundHit !== 'none' ? `the walk hit its ${mr.boundHit} bound` : 'the walk could not decide every guard', unreachable: [], dead: [] };
     return { conclusive: true, unreachable: mr.states.unreachable.map((s) => s.name), dead: mr.transitions.dead.map((t) => t.name || t.qualifiedName) };
   };
   const walk = (m: ElementRecord): Walked => walkIn(model, m);

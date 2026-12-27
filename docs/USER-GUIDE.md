@@ -154,7 +154,7 @@ examples/uav-isr.sysml: 113 element(s) — 82 node(s), 31 relationship(s), 1 roo
     ...
 ```
 
-**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:524-660`,
+**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:527-669`,
 `src/core/factory.ts:194` (the boot sample), `scripts/sysprose.ts`.
 
 ---
@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:333-346` (`diagramRootId`, the diagram
-scope), `1584-1758` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `2829-2846` (`pinNodePositions`: the move itself), `2422-2481`
+(the grouping); `src/ui/store.ts:336-349` (`diagramRootId`, the diagram
+scope), `1590-1764` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3076-3093` (`pinNodePositions`: the move itself), `2668-2727`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4579-4621` (`openText`: a file opened as text starts afresh).
+`4740-4782` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -605,7 +605,10 @@ one task was 200 to 400, the text and the last step being the longest
 wait starts again, but the cap above still holds: the recompute due at the end of
 a burst's cap is one task, which an edit cannot end. Until it ends the edit is
 still waiting, as in its quiet period: the prompt on closing the tab asks while
-it runs.
+it runs. **Validate**, **Check** and **Solve** pressed meanwhile, and a palette
+check judged over the model's load, start that work at once instead of waiting
+out the quiet period, and then do their own the same way, in tasks the page draws
+between ([§6](#6-checking-and-analysing)).
 
 Beside the tree, what lists the elements you declare — the diagram, the tables
 and matrices, the palette's checks — takes them in the order the Text tab writes
@@ -721,16 +724,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1813-1949` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2187-2329` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2109-2160` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2338-2523` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1819-1998` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2344-2575` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2266-2317` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2584-2769` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `919-976` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3124-3155`
-(`createElement`: a new element), `3447-3515` (`reparent`, `reparentMany`: a
-move), `5317-5378` (`libraryNote`: the note that says so), `3961-3974`
-(`applyText`), `4429-4483` (`undo`, `redo`), `5406-5464`
+field's change over typed text), `925-982` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3371-3402`
+(`createElement`: a new element), `3694-3762` (`reparent`, `reparentMany`: a
+move), `5521-5582` (`libraryNote`: the note that says so), `4119-4132`
+(`applyText`), `4590-4644` (`undo`, `redo`), `5610-5668`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -751,6 +754,16 @@ guarantee, as a test).
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
 | **Solve** | the numeric solver and the measures of effectiveness | solved values, the features the equations leave free, violations, unknowns, and a feasibility verdict |
+
+On a large model **Validate**, **Check** and **Solve** take a second or so, in
+tasks the page draws between, so it stays usable. The button is dimmed until the
+rows are in Problems, which keeps the ones it had until then; pressing it again
+meanwhile changes nothing, and pressing another of the four takes its place. The
+rows are always of the model as it is when they come: edit it meanwhile and the
+command starts again after the edit. Edits that keep coming, yours or a
+collaborator's, do not hold it off for ever: after the fourth such turn it runs to
+its end in one task, which can hold the page for up to about a second. Open, import, undo or start a new project
+and it ends. **Simulate** is one task.
 
 Two names worth separating:
 
@@ -1004,6 +1017,7 @@ may legitimately differ, and the difference is spelled out under the table.
 | Which contract failures break the top requirement? | Palette → Checks → **Fault tree**: runs in the page on a local server and reads `not here` with this command (`palette-check-copy`) on the hosted site | `npm run sysprose -- fault-tree model.sysml --max-order 2` |
 | Which states can a machine reach, and where did the simulator hide a choice? | Palette → Checks → **Reachability** → **Run** (`palette-check-run`) | `npm run sysprose -- reach model.sysml` |
 | Does this behaviour pattern hold on every reachable configuration? | Palette → Checks → **Behaviour properties** → **Run** (`palette-check-run`) | `npm run sysprose -- check-behaviour model.sysml --element M` |
+| What does one run of a state machine do, step by step? | **Simulation** tab → **Start** † | `npm run sysprose -- simulate model.sysml` |
 
 † **Validate** re-runs the rule engine over the model already in the editor;
 `check` parses the file first and then applies those same rules. The
@@ -1021,7 +1035,9 @@ the record's claim word beside it — where `evidence-status` prints every row
 with its digest, its slice and its `verification/*` code; nothing in the app
 writes a verdict. Properties → *Used by* lists everything referencing the
 selection, library and re-derived copies included, where `where-used` drops the
-library, walks to the `--depth` you ask for and tells you what it left out.
+library, walks to the `--depth` you ask for and tells you what it left out. In the
+**Simulation** tab you choose the events; `simulate` offers each event once, in
+the order written, then lets the longest wait pass.
 
 Three real answers on the shipped example:
 
@@ -1109,7 +1125,10 @@ examples/uav-isr.sysml: 2 contract(s) on 1 subject(s); 2 guarantee(s) in QF_LRA,
 solver whether the guarantees of the contracts satisfied by the parts the model's
 own equalities reach (a `bind`, a directional item flow) entail it, in the
 saturated form `¬A ∨ G` — so a provider whose own assumption nothing discharges
-promises nothing, and a chain a←b←c is closed by c discharging b's assumption. A
+promises nothing, and a chain a←b←c is closed by c discharging b's assumption.
+A promise that says something of what another one reads is among them, though no
+equality reaches it: `y > 3.0` beside `u > y` counts for an assumption over u. A
+part that cannot keep all it promises keeps none, and nothing is claimed of it. A
 row reads **discharged** (proved), **refuted** (the providers keep their promises
 and the clause still fails, with a confirmed witness), **open** (no equality, or
 no guarantee, reaches it: an environment assumption, listed and never a failure)
@@ -2547,7 +2566,21 @@ subject does — an assert or value of p's own, a narrower type, an instance
 enclosing it (`satisfy R by q1.p` is q1's p), a relation of the model that
 reads it. A satisfier that holds exactly what the subject holds reads R as the
 subject does, and adds no row. `refine` reads a component's contract at the
-part that satisfies it.
+part that satisfies it. `satisfy R;` in a part, with no `by`, is by that part,
+and in a definition by each of its usages (SysML v2 §7.21.4).
+
+A requirement stands on the assumptions it inherits as on its own: B's `require`
+under `requirement def B :> A` asks nothing where an `assume` of A is false. Its
+subject redefines A's, under another name too (`subject t : H2;` over A's `s`),
+so A's clauses are asked of H2 as well.
+
+A name through a variation has no one value where the variants give it theirs:
+`s.pt.q` over `variation part pt : Q { variant part va { attribute :>> q = 5.0; }
+… }` is read by no check and no proof, whatever `default` Q gives, and the
+sentence names the variation. A value no variant changes is read as any other,
+`pt::va`'s own is va's, and [`variability`](#variability-which-configurations-a-family-admits)
+reads each configuration. A name through a usage of multiplicity 0 (`part w :
+W[0];`) reads nothing: there is no w.
 
 The status column says what is **stored**, never what is true. `open` means
 nothing has been shown yet; `no formal clause` means the requirement states no
@@ -2765,6 +2798,45 @@ saying so rather than read one way and risk the wrong grouping; parenthesise the
 `test/unit/property.test.ts`, and §3.3 of
 [`04-formal-verification-plan.md`](04-formal-verification-plan.md).
 
+### A formula with a name: calling a calculation
+
+A formula you need in several places can be written once, as a calculation, and called:
+
+```sysml
+package Tank {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  calc def Area { in w : LengthValue; in h : LengthValue; return a : AreaValue = w * h; }
+  part def Panel { attribute w : LengthValue = 2 [m]; attribute h : LengthValue = 3 [m]; attribute a : AreaValue = Area(w, h); }
+  part panel : Panel;
+  constraint big { Area(2 [m], 3 [m]) > 5 [m**2] }
+  constraint named { Area(h = 3 [m], w = 2 [m]) > 7 [m**2] }
+}
+```
+
+A call is read as the calculation's result with your arguments in it. It can stand in a constraint, a requirement, a value, and
+in the guards and steps of actions and state machines. Arguments go by place or by name, a parameter with a `default` may be left
+out, and a calculation may call another. The file keeps the call as you wrote it; a report shows the formula beside it:
+
+```
+Constraint violated: Area(h = 3 [m], w = 2 [m]) > 7 [m**2], read as ((2 [m]) * (3 [m])) > 7 [m**2]
+```
+
+A call that cannot be read safely is left undecided by every check, and the message says why:
+
+| The message says | What to do |
+|---|---|
+| `w` is a LengthValue and `2 [kg]` is a quantity of another kind | Give an argument of the declared type. |
+| it puts a plain number beside a quantity | Write the unit: `x + 1 [kg]`, not `x + 1`. |
+| `h` has no value | Give the argument, or give the parameter a `default`. |
+| its body does not read `z` | Use the parameter in the result, or remove it. |
+| it has steps of its own | Write the result as one expression. |
+| it calls itself | Write the formula without the recursion. |
+
+Functions of the standard library are not read this way.
+
+**Source of truth:** `src/semantics/calculation-calls.ts`, `test/unit/semantics.calc-calls.test.ts`,
+`test/integration/calc-calls.integration.test.ts`.
+
 ### Whether it holds, and the two words that are not the same
 
 `verify` is the one subcommand that reaches a **verdict**, and it is the one
@@ -2941,6 +3013,11 @@ Write the premise both ways round first:
 ```sysml
 assume constraint { uav.cruisePower >= 100.0 [W] and uav.cruisePower <= 600.0 [W] }
 ```
+
+**A value released is each instance's own.** The file states H's x once for every
+H; released, it is as many values as there are Hs. What `part def H2 :> H` or
+`part a : H` asserts of its x then bounds that x and no other, for `--free`,
+`consistency` and `bounds` alike.
 
 **`--timeout MS` is a budget, not a switch.** Every check in this lane is
 bounded (5000 ms by default) and there is no spelling for "no timeout":
@@ -3223,7 +3300,9 @@ satisfiability is not a question your model's own values can answer, so
 **`--subject REF` narrows it**, and a type answers for its subtypes: a
 requirement written about a `Vehicle` is a requirement about every air vehicle,
 so the air-vehicle set holds both — even when no requirement is written about
-the air vehicle itself. The REF may name the part usage your file writes after
+the air vehicle itself. Both are asked of the air vehicle's own values: a `mass`
+it has from `Vehicle` is one value in the set, and one it redefines is read as
+the air vehicle states it. The REF may name the part usage your file writes after
 `subject` (`--subject uav`), which is narrowed through its declared type. A REF
 that resolves but is the subject of nothing, and conforms to nothing that is,
 is refused by name and exits 2 — not reported as a file that states no
@@ -3278,6 +3357,18 @@ containment would drop those leaf contracts from every decomposition — silentl
 with the run still exiting 0 over the level above them.
 `test/fixtures/verification/models/refinement-three-level.sysml` pins both
 levels.
+
+**Two parts of one type are two quantities.** `satisfy Sub by S::d;` promises
+nothing of `S::c`, whatever number their type gives both, for this command
+asserts no value; and a `bind t = c.y;` or a flow in S joins t to c's own y.
+
+**What a type of the system says is said of the system.** Under `part def S :> S0;`
+a bind of S0 joins S's own features, and `satisfy Sub by S::c;`, of a c that S
+has from S0, is a promise of the c in S.
+
+**Every part that satisfies the system contract is judged,** each in a row of its
+own: after `satisfy Top by s1; satisfy Top by s2;` there are two, the exit code is
+that of the worse, and one with no part that promises anything is undecided.
 
 **The two obligations, in normal form.** With `nf(C) = ¬A ∨ G`:
 
@@ -3472,7 +3563,7 @@ says so on the line:
 
 ```console
 $ npm run sysprose -- bounds uav.sysml --measure uav.mtow --free all --with-requirements
-  max `BoundsUav::AirVehicle::mtow` = 25 (coherent SI; the feature declares no unit) exactly (linear optimum, optimality established by z3's νZ) … PLUS the `require` bodies … (`--with-requirements`)
+  max `BoundsUav::AirVehicle::mtow` = 25 (coherent SI; the feature declares no unit) exactly (linear optimum, confirmed by two plain checks beside z3’s νZ) … PLUS the `require` bodies … (`--with-requirements`)
 $ echo $?
 0
 ```
@@ -3496,7 +3587,7 @@ same sentence:
 
 | Answer | What it means |
 |---|---|
-| `optimum` | νZ established its optimality (on an Integer-and-Real script, two plain checks confirmed it beside νZ, or it was established over an integer branch) and a design attains it — the witness is printed |
+| `optimum` | νZ gave it and two plain checks confirmed it (nothing feasible lies beyond it, and a design takes it), or it was established over an integer branch — the witness is printed |
 | `supremum` / `infimum` | exact, and **never attained** (`x < 5` has no maximum) |
 | `unbounded` | z3 proved there is no finite bound in that direction — over a **linear** script, the only shape νZ is complete for |
 | `bound-without-optimality` | a bound z3 reached over a **nonlinear** script, which νZ does not certify — finite or `oo` alike |
@@ -3516,7 +3607,14 @@ would otherwise read *unbounded above*. A refusal in an unrelated corner of the
 file cannot move the answer and is listed rather than acted on — the same reach
 test `verify` applies before it publishes a refutation.
 
-**A script over an Integer and a Real feature is checked before it is believed.**
+**An optimum is checked before it is believed.** z3's optimiser has open faults, on
+scripts of Integers alone too, so no `optimum` stands on its word: two plain checks,
+which are not νZ, have to agree that nothing feasible lies beyond the value and that a
+design takes it. One they do not confirm is withheld, with no number, under
+`verification/optimality-not-established` at exit **2**. A supremum, an infimum and an
+*unbounded* over features of one sort are νZ's own answers still.
+
+**A script over an Integer and a Real feature is checked further.**
 z3's νZ, given a script that declares both an Integer and a Real feature,
 answered `min x` with an *infimum* of 3/4 that was never attained, where `x = 0`
 with `y = 1` is a design (`x` Real in `[0, 1]`, `y` Integer, `y + x > 0.5`), and
@@ -3527,8 +3625,8 @@ value, and the value itself is taken). Any other answer is replaced by one
 **established over an integer branch**: every Integer feature is fixed at the value
 a feasible point gives it, νZ optimises the pure-Real rest (the arithmetic it is
 trusted on in an all-Real model), and one plain check over the whole script shows
-nothing feasible lies beyond the value (strictly beyond an attained one, at or
-beyond one only approached). If that check finds such a point, the next branch
+nothing feasible lies beyond the value (strictly beyond an attained one, which
+a design has to take too, at or beyond one only approached). If that check finds such a point, the next branch
 starts from it. An *unbounded* branch makes the whole model unbounded and needs no
 check. So the example above reads `min x = 0`, attained at `y = 1`, and the row
 says it was established over an integer branch. A row stays `inconclusive` with
@@ -3536,8 +3634,7 @@ says it was established over an integer branch. A row stays `inconclusive` with
 sentence that says the script mixes the two sorts and why no branch established it:
 16 branches tried, a check that did not answer, or a measure that
 is itself an Integer and has no bound (it is constant in a branch, so no
-branch shows it is *unbounded*). A model whose features are all Real or all
-Integer is decided as before.
+branch shows it is *unbounded*).
 
 **A feature typed by the library's `Natural` or `Positive` is read off its type's
 floor.** The lane declares it an Integer and asserts `n >= 0` as a named `type:`
@@ -4109,10 +4206,18 @@ steps), priority (innermost substate first), exits (a step exits to the least
 common ancestor of its source and its target, and every transition is external:
 the next paragraph), history (shallow, by parent map), regions (a parallel state
 nested in an ordinary machine is performed concurrently, in declaration order
-by the interpreter, and the walk explores every order of coupled regions, and so is a parallel machine root — a state
+by the interpreter, and the walk explores every order of coupled regions, those of what they do on being entered and left among
+them, and so is a parallel machine root — a state
 definition or usage, an exhibit state among them, marked `parallel`, SysML v2
 §7.18.2; a parallel machine or state with more than 4 regions coupled through an
-attribute is not explored, and a witness on a parallel machine is published only if the interpreter replays it, so one that needs a non-declaration order of coupled regions is withheld), deferred
+attribute is not explored, and a witness on a parallel machine is published only if the interpreter replays it, so one that needs a non-declaration order of coupled regions is withheld; the walk
+starts from every way the regions may open, and lets a region take a transition that needs no event while another is between two of
+its actions; where it does not follow every order — where an action of several steps meets another region, where a region may go on
+with no event while the state around it is being left, where another region's entry may change what a guard reads before the states
+inside its source are left, or past 1,000 states of one step or 20,000 over the steps of one walk, where the walk ends — it names the two regions and the
+value, and calls nothing unreachable, dead or never; and where a transition leaves a state with states inside, and an exit action of
+one of those changes what its guard reads, the walk says it cannot tell and names the guard and the exit: by the text the guard is
+asked once the states inside are left (KerML 9.2.11.1, 9.2.11.2.2), and the tool asks it before), deferred
 events (none — there is no event pool), and time (discrete `after(n)`; the walk
 offers each `after(n)` label and each `accept after 5` time trigger as an event rather than advancing a clock). A
 verdict about a machine is a verdict under a reading of those eight, and one
@@ -4152,17 +4257,12 @@ on a **Stopped** line (`sim-refused`) — *`` `Demo::Loop::again` leads from
 Simulate button's trace ends its header line with the same sentence after
 `Stopped:`. The line keeps the words it was written with when the model is
 edited afterwards, and **Play** stops there, since no clock advance moves a
-stopped run on. Two runs are worded apart. A composite state that the Simulate
-button runs on its own (select it first) and that steps into itself stops the
-same way: in the machine that holds it, that step exits the composite and
-enters it again, but alone the composite has nothing above it to exit to, and
-the sentence names that machine rather than calling the composite the machine
-itself. That holds only where a machine holds the composite, as `reach` counts
-machines: a state or `state def` above it that owns a transition, with no other
-`state def` between the two. Where no machine holds it, as in
-`state S { state C { … } }` or with a lone `state def` around it, the composite
-is the machine itself, and the sentence is the plain one above, the one `reach`
-prints for the same step. On a parallel machine — a state definition or usage
+stopped run on. A state inside a machine is not run on its own, since alone it
+would start from values no run of the machine gives it: with one selected, the
+Simulate button runs the machine that holds it, the Simulation tab lists the
+machines `reach` lists (and a usage of a `state def` beside it), and
+`simulate --element` refuses it in the words of `reach`: *`` `P::h::st::s1`
+holds no state machine — it is inside `P::h::st`, which is one ``*. On a parallel machine — a state definition or usage
 marked `parallel`, SysML v2 §7.18.2 — the regions are performed together, so the
 step stops every region: the run stops there, the sentence says so, and
 **Play** stops (until 2026-11-20 each region ran on its own over the whole
@@ -4498,10 +4598,22 @@ it is one of the state's own substates; any other edge leaving an entry action
 refuses the machine, and the simulator then does not start it — else its first
 declared state), also when the nested definition is written before it. The
 Simulation tab offers the outer machine's own events only, not the nested
-definition's, and lists a nested definition as a machine where no machine holds
-it: a `state def` whose only content is a nested definition is no machine, so the
-tab runs the nested one; a nested definition inside a machine is not listed
-beside it. A nested `state def` that owns no `TransitionUsage` is walked by
+definition's, and lists the nested definition as a machine beside it, as `reach`
+does; a `state def` whose only content is a nested definition is no machine.
+A machine that a part written in a state exhibits
+(`state a { part p { exhibit state q { … } } }`) is one of its own too. It runs
+beside the machine around it, and only while that state is active, which its row says: a value
+that something outside it can change is not known to it even where it starts.
+
+A walk and a run are of one machine. A value it reads may be changed beside it while it runs: by another machine of the same part,
+an action the part performs, a part around it, in it or elsewhere (`assign h.g := 1`, also through a binding or another name), the same machine
+in another instance (`part h[2]`), or a flow. A guard over such a value is not decided once the other can have moved: `reach` names the value and who changes it, keeps what it
+reached, and calls nothing unreachable or dead; `check-behaviour` keeps a `fail` or `covered` that comes before that and leaves the rest
+inconclusive. A run says that it is of this machine alone. The same holds within a machine for the do action of a state, which an
+event may come before or during (SysML v2 §7.18.2): what rests on a value it changes is not denied until the action is done or the value
+is given anew.
+
+A nested `state def` that owns no `TransitionUsage` is walked by
 nothing, and each of its states then reads `not walked` in the app rather than
 being called unreachable under a machine that does not contain it.
 
@@ -4557,45 +4669,41 @@ the construct `machine-boundary`, naming the transition — no absence list, no
 `exhaustive`, and every property about either machine `inconclusive`. Keep each
 transition inside the machine whose states it joins, or write the nested
 definition as a composite state (`state Inner { … }`) to make its states part of
-the outer machine. A specialisation or a typed usage is read through its general machine
-instead (`state def Derived :> Base { transition … }`, `exhibit state m : Modes {
-transition … }` with a step of its own): the walk and the simulator both read
+the outer machine. A specialisation or a usage is read through its general machine
+instead (`state def Derived :> Base { transition … }`, `exhibit state m : Modes { … }`,
+`exhibit state m :> other;`, `exhibit other;`): the walk and the simulator both read
 the general's states and steps first, in the general's order, then its own, from
 the general's start, so a state with two enabled steps is a
 `nondeterministic-choice` either way and the simulator takes the inherited one.
 The general is walked alone and never takes the added step, and a finding about an
 inherited state names the machine it is a finding in (`W2::Base::c (inherited) in
-W2::Derived`). A typed usage with no step of its own is no machine: it is
-reported through its definition, once. A property the general carries is checked
+W2::Derived`). A usage that adds nothing that could make it do otherwise is
+reported through its definition, once; named itself (`simulate --element m`,
+`reach --element m`), it is run and walked with what it has from there. A property the general carries is checked
 on the general, and the specialisation's report says how many it does not check.
 A bare `state :>> b;` (or `state r :>> b;`) that redefines a direct state of the
 general and adds nothing is read as that state, and a step that names it
-(`state r :>> b; transition t first r …`) resolves to `b`. A named `state r :>> b { … }` with a
-body is `r` in the place of `b`, and the general's steps over `b` read `r`; when `b` holds substates
+(`state r :>> b; transition t first r …`) resolves to `b`. A `state r :>> b { … }` with a
+body, named or not, is in the place of `b`, and the general's steps over `b`, its start included, read it; when `b` holds substates
 and steps between them, `r` inherits them (a redefining usage is a subsetting usage, Part 1 §7.6) and
-they are read first, then `r`'s own body, provided no name is held twice. A transition redefinition (written only through the
+they are read first, then `r`'s own body, provided no name is held twice. An `attribute :>> lim = 1;` gives
+the general's `default` another value. A transition redefinition (written only through the
 API: the grammar has no redefining transition) replaces the inherited step when it states both
 ends and every trigger, guard and effect of the step it replaces. A specialisation of two general
 machines (`:> A, B`) is read when they share no state, step or attribute name: the first general's
 states and steps, then the second's, then its own. Still refused, with
 `machine-boundary` and the reason in its own words: a redefinition over a state that holds
 an entry, do or exit action, an attribute, a start or a redefinition (the merge reads substates and
-steps only), an unnamed redefinition with a body, a nested redefinition, an attribute `:>>`, a step that
-names the state a redefinition replaced, two generals that share a name, a start node of its own
+steps only), a nested redefinition, an attribute whose value is no `default` given another, a step that
+names the state a named redefinition replaced, a `parallel` machine and one that is not, both with states, two generals that share a name, a start node of its own
 beside a general's, and a chain of generals longer than eight or one that
 cycles; the general is refused with it, since the step the specialisation adds is
-then taken by no view. Write the machine you mean out whole in one definition.
+then taken by no view. A run of such a machine does not start, and says the same reason. Write the machine you mean out whole in one definition.
 A step across the boundary is stopped there
 too: a run that comes to one stops where it stands without taking it, takes no
 step after it, and is not complete, and the **Stopped** line (`sim-refused`) says
 the step's far end lies outside the machine's region, as for a step into the
-machine's own root (above). The same holds for a composite the Simulate button
-runs on its own that steps out of itself to a state of the machine that holds it.
-It used to enter the far state and stay there. That stop is the intended
-reading of a composite run on its own, not a gap: the run is the composite's
-own machine, which has nothing above it to exit into, and the holding machine's
-run, which takes the step as an ordinary one, is the one to start by selecting
-the holder.
+machine's own root (above).
 
 `check-behaviour --element Outer` checks `Outer` itself, also when a `state def`
 written inside it makes it hold a second machine: a reference that is a machine
@@ -4616,14 +4724,20 @@ machine whose text holds it. In the app, the pick row such a refusal lists in
 the Checks tab (the machine's qualified name and its property count) selects
 that machine, and the next Run checks it.
 
-A `state def` that owns no transition and is written inside **no** machine is
+A transition written in a composite state is one of the machine around that
+state, whether or not the outer state owns a transition itself: the outer state
+is the machine, for it enters the states inside it. Only a nested `state def` is
+a machine of its own.
+
+A `state def` that owns no transition, neither itself nor in a state inside it,
+and is written inside **no** machine is
 no machine and sits in none, so no machine reports what it carries. When it
 carries a property, name it — `check-behaviour --element P::Lone` — and every
 property about it is `inconclusive`, `… — not checked`,
 `verification/behaviour-unsupported-construct`, exit 2, naming the definition:
 each carrier on it or inside it, and a `--pattern` given against it, which is
-never walked. A machine written inside it (a nested definition or a composite
-state that owns a transition) keeps its own carriers and is checked only by its
+never walked. A machine written inside it (a nested definition that owns a
+transition) keeps its own carriers and is checked only by its
 own name, so this run says nothing of it, a failure there included; each row
 names it, and `--element P::Lone::Deep` checks it. Such a definition counts
 beside the machines a reference holds, as one more thing a property can be
@@ -5220,7 +5334,9 @@ such a machine.
 A change trigger, `accept when hot`, fires when its condition becomes true, and at
 once if it is true already when the state is entered (§7.17.8). The walk offers it
 as an event `when hot` wherever the condition holds, and lets any other event of the
-state come first: `check-behaviour` can name it, as `trigger when hot`. Nothing else
+state come first: `check-behaviour` can name it, as `trigger when hot`. A run takes it as soon as the
+condition holds and no completion transition is due, before the next event it is given; where the
+condition has no value the run says that it could not decide it. Nothing else
 of the machine runs while a simple state waits, so the condition cannot change
 during the wait. Where it can, in a state with states of its own or beside another
 region of a parallel state, the machine is not walked and the reason is given.
@@ -5285,13 +5401,49 @@ step: the clock, the event, the active states and the values. The machine is off
 in the order they are written, then its longest wait passes. Without `--element` the first machine of the
 model is run. It is one run and no verdict: `reach` and `check-behaviour` read every run.
 
+When time passes, the run goes from one wait that is over to the next, in order, and what is entered there begins its own waits then: an
+advance of 7 is an advance of 3 and one of 4. A wait that was over while its guard was false is not taken; where the guard turns true
+later, the text does not say whether it still is, and the run says that.
+
 A run that does not start, stops, or is cut off before it comes to rest says so, beside the values it had there. So does
-one that came to a guard it could not decide, with the transition it did not take.
+one that came to a guard it could not decide, with the transition it did not take. The regions of a parallel state are performed
+in no order (SysML v2 §7.18.1): a run takes them in the order they are written in, and where another order ends, or may end,
+otherwise, it names the two regions and the value they both touch, and is not complete.
 A run is **complete** where the machine has ended: it stands at `done` or a final state of its own, or, for a
 parallel machine, every region does. A machine at rest in another state is not complete, and neither is one in
 which only a composite state came to its end. The Simulate button, the Simulation tab and the reports all mean this.
 A number too large to hold, or none at all, is said in words, in the text and in `--json`, where `notFinite`
 lists the names of those values.
+
+### What a run of an action performs
+
+The Simulate button and the execution report run the steps of an action. An action has the steps it inherits beside its own (SysML v2
+§7.6.3, §7.17.2): `action f : F { … }` performs what `F` does and what its body adds, a step written `action :>> s { … }` or `action :>> s assign x := 1;`
+stands for the inherited `s` (one that redefines another kind of statement, such as a `terminate`, is not run: the text does not
+say how the two are one step), and `action f : F;` does what `F` does. Steps with no succession between them may be performed in any
+order: a run is complete only where every order gives the same values, and otherwise names the two steps that meet and tells no
+value that they change, or that was worked out from one: such a value reads `no value`, and every other is kept. A
+step that comes after all of those and gives such a feature a value worked out from known ones makes it known again. What a flow, a binding or a parameter brings from a
+value that is not told is not told. A step that
+nothing leads to beside a `first start;` is not run, and what it may change is not told. The branches of a fork, the actions of an action, and the steps of an `if`, of a loop and
+of an entry, do, exit or effect action are such steps too: a branch or a loop whose steps meet is not performed (what it would have changed is not told either), and a machine with
+such an action is neither run nor walked. Write `then` between the two. A run that is not complete says what it left out, and
+where it stopped: at a join one of whose ways nothing came along, or at a step with no way on that was taken. So does one of an action that holds a
+statement refused when the text was read.
+
+A step that several successions lead to is performed once, after every step they come from, as a `join` is: the ends of a succession
+are 1..1, and only a `merge` takes one of several (§7.17.3). Where one of them does not come (the two ways of a `decide` that lead to
+one step, or a step that leads back to an earlier one), the step waits and the run says so: write a `merge` before it.
+
+`terminate;` ends the action it is written in and no action around that one (§7.17.10): a branch of an `if`, one pass of a loop, an
+action of the action. What comes after that action goes on. The steps after the `terminate` are not performed, and the run is then
+not complete; of a step beside it that nothing puts before it, the run says that it cannot tell, and
+it tells no value that such a step may have changed or that was worked out from one. A `terminate` that names what it
+ends stops the run.
+
+A run keeps values by the names of the action it is of. A performed step that changes a feature of another part (`perform a.lib.s1;`)
+and an assignment to a path (`assign lib.x := 5;`) are therefore not run: the run is not complete, and it tells no value of what they
+change, under whichever path, alias, redefinition, binding or parameter that is read. An alias of a feature is that feature.
 
 ### Physical capacity: `sysprose links --budget`
 
@@ -5353,6 +5505,37 @@ the row says so (`undecided`, naming both). A redefinition of a feature its owne
 inherit (a feature of the part around a variant, not of its type) is the warning
 `validation/redefinition-not-inherited` and is fenced: the row is `undecided`, never a verdict
 over the declared value. Weighting and probabilities are not read.
+
+An exchange is counted where its allocation puts it. `allocate f to n1.l;` puts `f` on the
+link of `n1` and not of `n2`, and `allocate f to s1.n.l;` on the one in `s1`, whatever else has
+such an `n`: a path is read from where it is written. An allocation written in a usage or a
+specialisation of the link's owner is on the link there; one to the type's own link
+(`allocate f to l;` in the type, `allocate f to Net::l;` outside it) is on it in every instance.
+The row names the instances (`in P::n1`), and those nothing is allocated in, which take nothing
+away from the verdict on the others. A link with nothing allocated in any instance is
+`no-demand`, so not a pass. A path through a usage written with `::` (`n1::l`, `s1::n::l`) is read,
+and saved, as `n1.l` and `s1.n.l`; by its letter it is the `l` of every `Net`, so the row says how
+it was read, beside the info `mapper/usage-path-spelling`.
+
+An exchange has instances too, one in each part that has it. With `flow h` in `Ctl`,
+`allocate c1.h to l;` and `allocate c2.h to l;` put two on the link, each with its demand, and
+`part c [3] { flow h …; allocate h to l; }` puts three. A path through several parts (`c.h` with
+`c [3]`) says that one of them is there and not how many: `undecided` where it would matter. So is
+a demand whose value the part it is in redefines, and a flow beside one that it subsets
+(`flow g :> h`), which may be that same flow.
+
+One instance by two names is one: `ref part r : Net = n1;`, also as a `default` that nothing
+overrides, `bind r = n1;`, `ref part r :> n1;` and `ref part r ::> n1;` (SysML v2 §7.13.3, KerML
+7.3.4.4), a part redefined under another name (7.3.4.5), and what is reached through them. A link
+that subsets another (`connection k :> l;`) is that link where `l` is one, so both hold what is allocated to either. Where nothing says
+which instance a path is (a reference with no value or with an initial one, `:=`, one of the parts of
+`ns : Net [2]`, one of several links), the row is `proved` if everything that may be on the link
+fits together, `refuted` if what is surely on one link is too much by itself, and `undecided`
+otherwise, naming the paths.
+
+Two demands are not added, and a sum within the capacity is then `undecided`: that of
+`flow f [3]`, for the text does not say whether it is of each exchange or of all, and a negative
+one, which would make room for the others. A sum over the capacity is `refuted` all the same.
 
 Each judged link spends exit **0** only when z3 proves the written demands fit
 the written capacity; **1** means a refutation with witness values, and **2**
@@ -5512,7 +5695,10 @@ any of these at the language level:
 - **`connection-compatibility`.** Where either port has directed features, the
   two ports must *conform* (SysML v2 §7.12.1): every directed feature of each
   needs a feature of a conforming definition with the conjugate direction on the
-  other. `MeshPort` to `MeshPort` (`out update` meets `out update`) does not;
+  other. A `~` is of the type it is written before, not of the port (§7.12.3), so
+  `port :>> p : ~D;` over `port p : ~D;` is still `~D`. A port typed both ways
+  (`port :>> p : D;` over `~D`) contradicts itself: `port-direction` says so, and
+  no check reads it as either. `MeshPort` to `MeshPort` (`out update` meets `out update`) does not;
   `MeshPort` to `~MeshPort` does, and so do two different port definitions whose
   features match (`out item m : Msg` against `in item m : Msg`). Where neither
   port has a directed feature, the old question stays: a port definition in
@@ -5612,7 +5798,8 @@ any of these at the language level:
   definition with fewer than two ends, counting inherited ones (§7.13.2: "Unless
   it is abstract, a connection definition or usage must have at least two end
   features"). An `abstract` connection usage is likewise not asked for two
-  endpoints by `connector-endpoints`. A warning.
+  endpoints by `connector-endpoints`, and `connection :>> l { … }` that writes no
+  ends has those of `l`, as its own owner has them. A warning.
 - **`flow-definition-conformance`.** A flow definition with more than two ends,
   or a non-abstract one without exactly two (§7.16.2); a flow usage relating, at
   its source or target, an occurrence that does not specialise the definition
@@ -5900,9 +6087,9 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3640-3826` (`runValidation`,
-`solveParametric`: the four buttons), `2331-2523` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2478-2485` (`feasible`), `src/ui/App.tsx:47-95`
+**Source of truth:** `src/ui/store.ts:3887-3984` (`runValidation`,
+`solveParametric`: the four buttons), `2577-2769` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
@@ -6188,7 +6375,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:733-747`, `1696-1722` (the two rules that ask),
+`src/validation/rules.ts:742-756`, `1705-1735` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6335,17 +6522,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:837-855` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `3978-4075` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4331-4400` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5200-5210` (`mergeLoads`: a merge that loads),
-`5212-5378` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:849-867` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4136-4235` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4492-4561` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5404-5414` (`mergeLoads`: a merge that loads),
+`5416-5582` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5190-5198` (`askBeforeLeaving`),
+`src/ui/store.ts:5394-5402` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6605,11 +6792,11 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:240`
-(`UNDO_LIMIT`: undo is bounded), `1813-1843` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5551-5674` (`mergeLibrary`, `loadStandardLibraryAsync`:
-the library merge), `src/ui/panels/Toolbar.tsx:90-105`, `273-313`,
-`src/api/analytics.ts:2478-2485` (`feasible`), `src/ui/commands.ts:207-319`.
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:243`
+(`UNDO_LIMIT`: undo is bounded), `1819-1849` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5755-5878` (`mergeLibrary`, `loadStandardLibraryAsync`:
+the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
+`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/commands.ts:207-319`.
 
 ---
 

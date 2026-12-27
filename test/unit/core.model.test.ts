@@ -67,18 +67,23 @@ describe('Model core', () => {
     expect(m.remove('H').sort()).toEqual(['H', 'K']);
   });
 
-  // The children of an edge that goes with a removed element (default cascade) used to stay under an owner nobody has,
-  // invisible in the tree and in the saved text; they go to the top level, as a room reads them on every peer.
-  it('moves what a relationship removed with its element owned to the top level', () => {
+  // What a connection holds (`{ attribute cap = 20; }`) is its own: at the top level of the file it would say something
+  // nobody wrote. Without the cascade it goes there, as the children of the removed element do.
+  it('removes what a relationship removed with its element owned, and what names it', () => {
     const m = new Model();
     m.create('Package', { id: 'P' });
     m.create('PartUsage', { id: 'A', ownerId: 'P' });
     m.create('PartUsage', { id: 'B', ownerId: 'P' });
     m.create('ConnectionUsage', { id: 'C', ownerId: 'P', source: ['A'], target: ['B'] });
     m.create('AttributeUsage', { id: 'K', ownerId: 'C' });
-    expect(m.remove('A').sort()).toEqual(['A', 'C']);
-    expect(m.get('K')!.ownerId).toBeNull();
-    expect(m.rootIds().sort()).toEqual(['K', 'P']);
+    m.create('AttributeUsage', { id: 'KK', ownerId: 'K' });
+    m.create('Dependency', { id: 'D', ownerId: 'P', source: ['KK'], target: ['B'] });
+    const kept = Model.fromJSON(m.toJSON());
+    expect(m.remove('A').sort()).toEqual(['A', 'C', 'D', 'K', 'KK']);
+    expect(m.rootIds()).toEqual(['P']);
+    expect(kept.remove('A', { cascade: false }).sort()).toEqual(['A', 'C']);
+    expect(kept.get('K')!.ownerId).toBeNull();
+    expect(kept.rootIds().sort()).toEqual(['K', 'P']);
   });
 
   it('does not hand the kept children back to an owner made again with the same id in one transaction', () => {
@@ -738,6 +743,7 @@ describe('Model core', () => {
           if (gone.has(r.id)) continue;
           if ([...(r.source ?? []), ...(r.target ?? [])].some((ref) => gone.has(ref))) {
             gone.add(r.id);
+            if (cascade) for (const d of m.descendants(r.id)) gone.add(d.id);
             grew = true;
           }
         }

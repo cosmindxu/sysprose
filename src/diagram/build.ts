@@ -32,6 +32,7 @@ import {
   isSpecialization,
   isUsage,
 } from '@core/index';
+import { portConjugated } from '../semantics/port-conformance';
 import { valueCell, valueCellHasOperator } from './grid';
 import type { DiagramEdge, DiagramGraph, DiagramNode, DiagramPartition, DiagramPort, ViewKind } from './types';
 
@@ -196,7 +197,7 @@ function buildGeneral(model: Model, scope: Set<ElementId>, rootId?: ElementId): 
     const ports: Record<string, unknown>[] = [];
     for (const child of model.children(el.id)) {
       if (child.eClass === 'AttributeUsage') attributes.push(compartmentOf(child));
-      else if (child.eClass === 'PortUsage') ports.push(compartmentOf(child));
+      else if (child.eClass === 'PortUsage') ports.push({ ...compartmentOf(child), conjugated: portConjugated(model, child.id) });
     }
     nodes.push({
       id: el.id,

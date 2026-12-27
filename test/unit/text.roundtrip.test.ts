@@ -2722,8 +2722,8 @@ describe('round-trip — a binding to an unnamed redefinition is saved under a n
 
     // The first-of-its-name rule is the chain resolver's, which serves a binding, connection, flow and interface only.
     // An allocation, succession, dependency or transition reopens its end through `resolveFullName` (the NAMED member
-    // first, the definition's own feature when only unnamed redefinitions answer), so two members of the name leave no
-    // name for the unnamed one: the note, as before, never `allocate p.load to y;` that reopens on another feature.
+    // first, wherever it stands, then the first unnamed redefinition), so beside a named member, or after an unnamed one,
+    // no name reaches the unnamed one: the note, never `allocate p.load to y;` that reopens on another feature.
     const NON_CHAIN: Array<[string, string, string]> = [
       ['allocate', 'allocation', 'part y; allocate END to y;'],
       ['allocate, the end last', 'allocation', 'part y; allocate y to END;'],
@@ -2732,7 +2732,7 @@ describe('round-trip — a binding to an unnamed redefinition is saved under a n
     ];
     const TWO: Array<[string, string]> = [
       ['an unnamed redefinition, then a named member', 'attribute :>> load = 50.0; attribute load : ScalarValues::Real;'],
-      ['two unnamed redefinitions', 'attribute :>> load = 50.0; attribute :>> load = 60.0;'],
+      ['the second of two unnamed redefinitions', 'attribute :>> load = 60.0; attribute :>> load = 50.0;'],
     ];
     for (const [shape, members] of TWO) {
       for (const [stmt, word, body] of NON_CHAIN) {
@@ -2752,11 +2752,11 @@ describe('round-trip — a binding to an unnamed redefinition is saved under a n
       }
     }
     it('transition: an unnamed redefinition beside another state of its name is not saved, and says so', () => {
-      for (const states of ['state :>> s1; state s1;', 'state :>> s1; state :>> s1;']) {
+      for (const [states, at] of [['state :>> s1; state s1;', 0], ['state :>> s1; state :>> s1;', 1]] as const) {
         const m = parseModel(`package T { state def S { state s1; state s2; } state m : S { ${states} state z; transition first s2 then z; } }`).model;
         const tr = m.all().find((e) => /Transition/.test(e.eClass))!;
         const mId = m.all().find((e) => e.declaredName === 'm')!.id;
-        m.update(tr.id, { source: [m.children(mId).find((c) => /State/.test(c.eClass) && c.declaredName === undefined)!.id] });
+        m.update(tr.id, { source: [m.children(mId).filter((c) => /State/.test(c.eClass) && c.declaredName === undefined)[at]!.id] });
         const text = serializeModel(m);
         expect(text).not.toContain('«');
         expect(text).not.toMatch(/first T::m\.s1|first m\.s1/);
@@ -2767,8 +2767,7 @@ describe('round-trip — a binding to an unnamed redefinition is saved under a n
     // `fence-text`: the rest of the residuals. (a) A NAMED end behind an earlier member of its name is written by the name
     // too and reopens on the earlier member (a chain reads the first member that goes by the name, an unnamed redefinition
     // of it included; any other statement reads the first one DECLARED by it): the note, never the name. (b) A lone unnamed
-    // `:>> load` is no name's answer for a statement that is not a chain: `resolveFullName` lands `p.load` on the
-    // definition's `P::load` when only unnamed redefinitions answer.
+    // `:>> load` is what `p.load` names, for every statement.
     const NAMED_BEHIND: Array<[string, string, boolean]> = [
       // [shape, members, a chain statement only]
       ['a named member after an unnamed redefinition', 'attribute :>> load = 50.0; attribute load : ScalarValues::Real = 60.0;', true],
@@ -2922,20 +2921,19 @@ describe('round-trip — a binding to an unnamed redefinition is saved under a n
         expect(ends, stmt).toContain(place(m, target.id));
       }
     });
-    // A lone unnamed `:>> load` is no name's answer for a statement that is not a chain, so Save gives it the name it goes by
-    // (`attribute load :>> load`), which does not change its effective name, and the statement reopens on it
+    // A lone unnamed `:>> load` is what `p.load` names in a statement that is not a chain too, and stays as it is written
     // (`text.save-end-names.test.ts` pins every shape; the second of a name keeps the note).
     for (const [stmt, , body] of NON_CHAIN) {
-      it(`${stmt}: a lone unnamed redefinition is saved under the name it goes by (not a chain statement)`, () => {
+      it(`${stmt}: a lone unnamed redefinition is saved by the name it goes by (not a chain statement)`, () => {
         const { m, target } = retargeted('attribute :>> load = 50.0;', body, '50');
         const text = serializeModel(m);
         expect(text).not.toContain('«');
         expect(text).not.toContain('Not saved');
-        expect(text).toContain('attribute load :>> load = 50.0;');
+        expect(text).toContain('attribute :>> load = 50.0;');
         expect(parseModel(text).diagnostics.filter((d) => d.severity === 'error'), text).toEqual([]);
         const after = parseModel(text).model;
         const link = after.all().find((e) => /^(Allocation|Succession|Dependency)/.test(e.eClass) && ((e.source?.length ?? 0) + (e.target?.length ?? 0)) > 0)!;
-        expect([...(link.source ?? []), ...(link.target ?? [])].map((id) => place(after, id).replace(/:load=/, ':=')), stmt).toContain(place(m, target.id));
+        expect([...(link.source ?? []), ...(link.target ?? [])].map((id) => place(after, id)), stmt).toContain(place(m, target.id));
       });
     }
 

@@ -52,6 +52,7 @@ import {
   type ContractSubject,
   type Refusal,
 } from '../semantics/contracts';
+import { releasedRows } from '../semantics/released-values';
 import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
@@ -1507,7 +1508,8 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     );
   }
 
-  const rows = sayingTheTag(model, obligationsOf(model, opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}));
+  const scope = opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {};
+  const stated = sayingTheTag(model, obligationsOf(model, scope));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const strictVacuity = opts.strictVacuity === true;
@@ -1521,7 +1523,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // judged. The flag changes what a verdict means — it turns a violation into
   // a design the model admits — so a misspelt name that quietly freed nothing
   // would print a verdict under a bound the record then claimed was in force.
-  const freed = engine === 'smt' ? resolveFreeFeatures(model, free, rows) : null;
+  const freed = engine === 'smt' ? resolveFreeFeatures(model, free, stated) : null;
   if (freed) {
     // THREE WAYS TO FREE NOTHING, all refused with the same exit 2 and the
     // same reason: the header, the bound and the record all say the feature
@@ -1546,7 +1548,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
       refusals.push(
         `--free \`${u.spelling}\` resolves to ${u.qualifiedName}, which no relation in this model ` +
           'reads: releasing it would change nothing, and the run would report a verdict under a ' +
-          `bound that was never in force. Releasable here: ${freeableSentence(rows)}`,
+          `bound that was never in force. Releasable here: ${freeableSentence(stated)}`,
       );
     }
     if (refusals.length > 0) {
@@ -1557,17 +1559,25 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     }
   }
 
-  const judged: ObligationVerdict[] = await judge({
-    model,
-    rows,
-    engine,
-    load,
-    free: freed?.qualifiedNames ?? new Set<string>(),
-    timeoutMs,
-    strictVacuity,
-    allowInconclusive,
-    requireClauses: opts.requireClauses === true,
-  });
+  // What is asked over the values released, over the names each instance has then ({@link releasedRows}); a clause keeps the
+  // digest it has as the file states it, which is what a record of it is found by.
+  const run = releasedRows(model, stated, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+  const rows = run.rows === stated ? stated : sayingTheTag(model, [...run.rows]);
+  const asStated = new Map(stated.map((r) => [r.element.id, r] as const));
+
+  const judged: ObligationVerdict[] = (
+    await judge({
+      model,
+      rows,
+      engine,
+      load,
+      free: run.free,
+      timeoutMs,
+      strictVacuity,
+      allowInconclusive,
+      requireClauses: opts.requireClauses === true,
+    })
+  ).map((r) => (rows === stated || !asStated.has(r.clause.id) ? r : { ...r, obligationDigest: obligationDigest(asStated.get(r.clause.id)!) }));
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
   // A case's verdict stands on obligations that stand on the model's own
@@ -1667,7 +1677,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
         // case. The row is found by clause id in the worklist this run judged,
         // so the footprint is the one the run carried, `--free` included.
         ...(engine === 'smt' && !toolAbsent
-          ? scopeFor(model, rows, r.clause.id, freed?.qualifiedNames, scopePass)
+          ? scopeFor(model, { rows, free: run.free, asked: freed?.qualifiedNames ?? run.free }, r.clause.id, scopePass)
           : {}),
         obligation: {
           // A reading's name is the carrier's and its reading, as the facet
@@ -1962,15 +1972,14 @@ async function judge(input: {
  */
 function scopeFor(
   model: Model,
-  rows: readonly Obligation[],
+  run: { rows: readonly Obligation[]; free: ReadonlySet<string>; asked: ReadonlySet<string> },
   clauseId: ElementId,
-  free: ReadonlySet<string> | undefined,
   pass: ProofScopePass,
 ): { proofScope?: ProofScope } {
-  const row = rows.find((r) => r.role === 'obligation' && r.element.id === clauseId);
+  const row = run.rows.find((r) => r.role === 'obligation' && r.element.id === clauseId);
   if (row === undefined) return {};
   return {
-    proofScope: proofScopeOf(model, row, { rows, pass, ...(free !== undefined ? { free } : {}) }),
+    proofScope: proofScopeOf(model, row, { ...run, pass }),
   };
 }
 
@@ -2858,7 +2867,7 @@ function refinementFindings(
  *
  * THE EXIT CONTRACT OF THIS REPORT, stated once:
  *
- *  1. **0 only for a bound that was DECIDED.** An optimum whose optimality νZ established, an
+ *  1. **0 only for a bound that was DECIDED.** An optimum νZ gave and two plain checks confirmed, an
  *     exact supremum or infimum it proved is approached and never attained, or
  *     an unboundedness it proved — all three are answers about the model. A
  *     value with no optimality claim is not one of them.

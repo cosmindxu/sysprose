@@ -38,6 +38,7 @@ const ORDER = [
   'DIAGNOSTIC-CODES.md',
   'CONSTRAINT-CLASSES.md',
   'AGENT-AUTHORING-CAMPAIGN.md',
+  'METRICS.md',
   'TEST-REPORT.md',
   'TEST-SUMMARY.md',
   'UI-ROADMAP.md',
@@ -153,7 +154,9 @@ for (const file of files) {
   const title = titleOf(md, file);
   const description = describe(md);
   // Rewrite intra-doc links so they resolve on the published site.
-  const linked = md.replace(/\]\((?:\.\/)?([A-Za-z0-9._-]+)\.md(#[^)]*)?\)/g, '](./$1.html$2)');
+  const linked = md
+    .replace(/\]\(\.\.\/([^)]+)\)/g, '](https://github.com/cosmindxu/sysprose/blob/main/$1)') // outside docs/: not on the site
+    .replace(/\]\((?:\.\/)?([A-Za-z0-9._-]+)\.md(#[^)]*)?\)/g, '](./$1.html$2)');
   let body = marked.parse(linked, { async: false }) as string;
   body = body.replace(/<table>/g, '<div class="tw"><table>').replace(/<\/table>/g, '</table></div>');
   writeFileSync(

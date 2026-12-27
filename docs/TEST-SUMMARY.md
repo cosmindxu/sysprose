@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 215
-- **Tests:** 8068 total — 8068 passed, 0 failed, 0 skipped
+- **Files:** 249
+- **Tests:** 9198 total — 9198 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -13,7 +13,7 @@
 | test/campaign/cli.sysprose.test.ts | 163 | 0 | 0 |
 | test/campaign/cli.test.ts | 14 | 0 | 0 |
 | test/campaign/invariants.test.ts | 32 | 0 | 0 |
-| test/campaign/verification.test.ts | 218 | 0 | 0 |
+| test/campaign/verification.test.ts | 219 | 0 | 0 |
 | test/conformance/api-contract.test.ts | 22 | 0 | 0 |
 | test/conformance/corpus.test.ts | 16 | 0 | 0 |
 | test/conformance/oslc-conformance.test.ts | 8 | 0 | 0 |
@@ -21,16 +21,26 @@
 | test/integration/analysis.integration.test.ts | 5 | 0 | 0 |
 | test/integration/api-library-counts.test.ts | 7 | 0 | 0 |
 | test/integration/calc-calls-reports.integration.test.ts | 28 | 0 | 0 |
-| test/integration/calc-calls.integration.test.ts | 84 | 0 | 0 |
+| test/integration/calc-calls.integration.test.ts | 88 | 0 | 0 |
 | test/integration/complete-semantics.integration.test.ts | 9 | 0 | 0 |
 | test/integration/constraint-class.census.test.ts | 6 | 0 | 0 |
 | test/integration/execution.integration.test.ts | 6 | 0 | 0 |
 | test/integration/full-library.load.test.ts | 8 | 0 | 0 |
 | test/integration/full-library.resolve.test.ts | 16 | 0 | 0 |
 | test/integration/generated-models.integration.test.ts | 181 | 0 | 0 |
+| test/integration/independent-actions.integration.test.ts | 2 | 0 | 0 |
+| test/integration/independent-bounds.integration.test.ts | 2 | 0 | 0 |
+| test/integration/independent-flows.integration.test.ts | 1 | 0 | 0 |
+| test/integration/independent-links.integration.test.ts | 1 | 0 | 0 |
+| test/integration/independent-machines.integration.test.ts | 1 | 0 | 0 |
+| test/integration/independent-proofs.integration.test.ts | 2 | 0 | 0 |
+| test/integration/independent-refinement.integration.test.ts | 2 | 0 | 0 |
+| test/integration/independent-values.integration.test.ts | 1 | 0 | 0 |
+| test/integration/independent-walk.integration.test.ts | 4 | 0 | 0 |
+| test/integration/instance-assertions.integration.test.ts | 24 | 0 | 0 |
 | test/integration/library-resolve.fixpoint.test.ts | 6 | 0 | 0 |
 | test/integration/library-resolve.integration.test.ts | 5 | 0 | 0 |
-| test/integration/one-reading.integration.test.ts | 359 | 0 | 0 |
+| test/integration/one-reading.integration.test.ts | 436 | 0 | 0 |
 | test/integration/persist-api.persistence.test.ts | 21 | 0 | 0 |
 | test/integration/persist-api.rest.test.ts | 12 | 0 | 0 |
 | test/integration/persist-api.sdk.test.ts | 8 | 0 | 0 |
@@ -38,6 +48,12 @@
 | test/integration/pipeline.diagram.test.ts | 11 | 0 | 0 |
 | test/integration/pipeline.roundtrip.test.ts | 10 | 0 | 0 |
 | test/integration/pipeline.validate.test.ts | 6 | 0 | 0 |
+| test/integration/promises-by-holder.integration.test.ts | 64 | 0 | 0 |
+| test/integration/promises-in-the-system.integration.test.ts | 31 | 0 | 0 |
+| test/integration/proof-readings-contracts.integration.test.ts | 109 | 0 | 0 |
+| test/integration/proof-readings-values.integration.test.ts | 56 | 0 | 0 |
+| test/integration/proof-readings-variants.integration.test.ts | 17 | 0 | 0 |
+| test/integration/proof-readings-variations.integration.test.ts | 23 | 0 | 0 |
 | test/integration/semantics-exec.integration.test.ts | 9 | 0 | 0 |
 | test/integration/semantics.pipeline.test.ts | 9 | 0 | 0 |
 | test/integration/smt-z3.integration.test.ts | 50 | 0 | 0 |
@@ -52,7 +68,7 @@
 | test/server/index-browser-guard.test.ts | 3 | 0 | 0 |
 | test/server/oslc-rdf.test.ts | 11 | 0 | 0 |
 | test/server/oslc-shapes.test.ts | 11 | 0 | 0 |
-| test/unit/api.analytics.test.ts | 74 | 0 | 0 |
+| test/unit/api.analytics.test.ts | 78 | 0 | 0 |
 | test/unit/api.evidence.test.ts | 56 | 0 | 0 |
 | test/unit/api.oslc.test.ts | 10 | 0 | 0 |
 | test/unit/api.prompts.test.ts | 14 | 0 | 0 |
@@ -66,8 +82,10 @@
 | test/unit/api.versioning.test.ts | 11 | 0 | 0 |
 | test/unit/branding.test.ts | 13 | 0 | 0 |
 | test/unit/centrality.test.ts | 8 | 0 | 0 |
-| test/unit/checks-registry.test.ts | 140 | 0 | 0 |
+| test/unit/chain-end-multiplicity.test.ts | 17 | 0 | 0 |
+| test/unit/checks-registry.test.ts | 141 | 0 | 0 |
 | test/unit/claims.test.ts | 40 | 0 | 0 |
+| test/unit/cli-list-flags.test.ts | 3 | 0 | 0 |
 | test/unit/cli-reference.test.ts | 31 | 0 | 0 |
 | test/unit/collab.binding.test.ts | 37 | 0 | 0 |
 | test/unit/collab.provider.test.ts | 5 | 0 | 0 |
@@ -101,13 +119,23 @@
 | test/unit/fv-coverage-audit.test.ts | 128 | 0 | 0 |
 | test/unit/graph-algorithms.test.ts | 19 | 0 | 0 |
 | test/unit/graph-analysis.test.ts | 19 | 0 | 0 |
+| test/unit/guard-after-inner-exit.test.ts | 4 | 0 | 0 |
+| test/unit/independent-imports.test.ts | 17 | 0 | 0 |
+| test/unit/inherited-ends-edited.test.ts | 17 | 0 | 0 |
+| test/unit/inherited-ends.test.ts | 28 | 0 | 0 |
 | test/unit/langium.direction.test.ts | 5 | 0 | 0 |
 | test/unit/langium.grammar.test.ts | 87 | 0 | 0 |
 | test/unit/library.load.test.ts | 13 | 0 | 0 |
+| test/unit/link-budget-instances.test.ts | 118 | 0 | 0 |
 | test/unit/linked-model.test.ts | 15 | 0 | 0 |
+| test/unit/metrics.test.ts | 3 | 0 | 0 |
+| test/unit/one-list-of-machines.test.ts | 6 | 0 | 0 |
+| test/unit/one-value-two-names.test.ts | 29 | 0 | 0 |
+| test/unit/orders-of-a-whole-walk.test.ts | 1 | 0 | 0 |
 | test/unit/paste.test.ts | 7 | 0 | 0 |
 | test/unit/persistence.io.test.ts | 32 | 0 | 0 |
 | test/unit/planning.test.ts | 25 | 0 | 0 |
+| test/unit/port-conjugation.test.ts | 40 | 0 | 0 |
 | test/unit/property.test.ts | 30 | 0 | 0 |
 | test/unit/readme.test.ts | 15 | 0 | 0 |
 | test/unit/reconnect.test.ts | 9 | 0 | 0 |
@@ -127,10 +155,10 @@
 | test/unit/semantics.constraints.test.ts | 9 | 0 | 0 |
 | test/unit/semantics.derived-scope.test.ts | 33 | 0 | 0 |
 | test/unit/semantics.entry-ref-effects.test.ts | 12 | 0 | 0 |
-| test/unit/semantics.evaluate-model.test.ts | 382 | 0 | 0 |
+| test/unit/semantics.evaluate-model.test.ts | 383 | 0 | 0 |
 | test/unit/semantics.execute-full.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.execute.test.ts | 36 | 0 | 0 |
-| test/unit/semantics.execution-full.test.ts | 22 | 0 | 0 |
+| test/unit/semantics.execution-full.test.ts | 240 | 0 | 0 |
 | test/unit/semantics.expr.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.featuring.test.ts | 11 | 0 | 0 |
 | test/unit/semantics.icd.test.ts | 43 | 0 | 0 |
@@ -139,7 +167,8 @@
 | test/unit/semantics.mc.after.test.ts | 22 | 0 | 0 |
 | test/unit/semantics.mc.differential.test.ts | 50 | 0 | 0 |
 | test/unit/semantics.mc.modality.test.ts | 22 | 0 | 0 |
-| test/unit/semantics.mc.parallel-orders.test.ts | 8 | 0 | 0 |
+| test/unit/semantics.mc.outer-machine.test.ts | 6 | 0 | 0 |
+| test/unit/semantics.mc.parallel-orders.test.ts | 46 | 0 | 0 |
 | test/unit/semantics.mc.parallel-witness.test.ts | 16 | 0 | 0 |
 | test/unit/semantics.mc.parallel.test.ts | 19 | 0 | 0 |
 | test/unit/semantics.mc.patterns.test.ts | 112 | 0 | 0 |
@@ -168,6 +197,7 @@
 | test/unit/semantics.requirements.test.ts | 36 | 0 | 0 |
 | test/unit/semantics.resolve.test.ts | 23 | 0 | 0 |
 | test/unit/semantics.review-fixes.test.ts | 7 | 0 | 0 |
+| test/unit/semantics.shared-readings.test.ts | 1 | 0 | 0 |
 | test/unit/semantics.smt-encode.test.ts | 127 | 0 | 0 |
 | test/unit/semantics.solver-ineq.test.ts | 25 | 0 | 0 |
 | test/unit/semantics.solver-units.test.ts | 134 | 0 | 0 |
@@ -176,11 +206,12 @@
 | test/unit/semantics.statement-kind.test.ts | 37 | 0 | 0 |
 | test/unit/semantics.units-eval.test.ts | 52 | 0 | 0 |
 | test/unit/semantics.units.test.ts | 81 | 0 | 0 |
-| test/unit/semantics.variability.test.ts | 115 | 0 | 0 |
+| test/unit/semantics.variability.test.ts | 116 | 0 | 0 |
+| test/unit/simulate.region-orders.test.ts | 2 | 0 | 0 |
 | test/unit/simulate.test.ts | 44 | 0 | 0 |
 | test/unit/smt-z3-bridge-death.test.ts | 43 | 0 | 0 |
 | test/unit/store.library-refresh.test.ts | 6 | 0 | 0 |
-| test/unit/store.reducers.test.ts | 358 | 0 | 0 |
+| test/unit/store.reducers.test.ts | 393 | 0 | 0 |
 | test/unit/text.bracket-expr.test.ts | 52 | 0 | 0 |
 | test/unit/text.change-trigger.test.ts | 12 | 0 | 0 |
 | test/unit/text.clause-bodies.test.ts | 31 | 0 | 0 |
@@ -194,8 +225,8 @@
 | test/unit/text.line-comments.test.ts | 6 | 0 | 0 |
 | test/unit/text.literal-form.test.ts | 24 | 0 | 0 |
 | test/unit/text.load.test.ts | 15 | 0 | 0 |
-| test/unit/text.notation-names.test.ts | 35 | 0 | 0 |
-| test/unit/text.notation-read-saves.test.ts | 64 | 0 | 0 |
+| test/unit/text.notation-names.test.ts | 59 | 0 | 0 |
+| test/unit/text.notation-read-saves.test.ts | 65 | 0 | 0 |
 | test/unit/text.notation-read.test.ts | 211 | 0 | 0 |
 | test/unit/text.parser.test.ts | 14 | 0 | 0 |
 | test/unit/text.payload-done.test.ts | 6 | 0 | 0 |
@@ -209,6 +240,7 @@
 | test/unit/text.target-transition.test.ts | 11 | 0 | 0 |
 | test/unit/text.time-trigger.test.ts | 11 | 0 | 0 |
 | test/unit/text.transition-redefinition.test.ts | 5 | 0 | 0 |
+| test/unit/text.unnamed-redefinition-path.test.ts | 46 | 0 | 0 |
 | test/unit/text.variability.test.ts | 13 | 0 | 0 |
 | test/unit/ui.contracts-table.test.ts | 12 | 0 | 0 |
 | test/unit/ui.icd-overlay.test.ts | 6 | 0 | 0 |
@@ -217,10 +249,12 @@
 | test/unit/ui.properties-facets.test.ts | 27 | 0 | 0 |
 | test/unit/ui.requirements-table.test.ts | 29 | 0 | 0 |
 | test/unit/ui.text-editor.test.ts | 9 | 0 | 0 |
+| test/unit/usage-states-value.test.ts | 1 | 0 | 0 |
 | test/unit/user-guide.test.ts | 33 | 0 | 0 |
 | test/unit/validation.concerns.test.ts | 5 | 0 | 0 |
 | test/unit/validation.connection.test.ts | 34 | 0 | 0 |
 | test/unit/validation.exchange-allocation.test.ts | 32 | 0 | 0 |
 | test/unit/validation.interfaces.test.ts | 28 | 0 | 0 |
-| test/unit/validation.rules.test.ts | 199 | 0 | 0 |
+| test/unit/validation.rules.test.ts | 203 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 23 | 0 | 0 |
+| test/unit/value-changed-outside.test.ts | 42 | 0 | 0 |

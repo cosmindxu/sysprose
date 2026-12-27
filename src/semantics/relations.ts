@@ -781,7 +781,8 @@ export function derivedBareLiteral(
     if (!path.includes('.') || chains.has(path)) return false;
     const id = nameToId.get(path);
     const f = id !== undefined ? model.get(id) : undefined;
-    return f !== undefined && !hasStatedValue(model, f);
+    // One released stated a value, and is of the kind it was.
+    return f !== undefined && !hasStatedValue(model, f) && [f, ...redefinedClosure(model, f)].every((g) => g.attrs.released === undefined);
   };
   const dimensionOf = refDimensionIn(scale, nameToId, markers);
   return bareLiteralRefusal(
@@ -981,11 +982,14 @@ export function lowerQualifiedLiterals(model: Model, node: ExprNode, contextId?:
     // The name as written where the relation is written: `Q::x` in package P is P's Q, by KerML's resolution.
     const hit = contextId != null ? resolveFullName(model, refText(ref), contextId) : model.resolveQualifiedName(refText(ref));
     if (!hit || hit.attrs.isLibrary === true || !isUsage(hit.eClass)) return ref;
-    const stated = [hit, ...redefinedClosure(model, hit)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
+    const stated = [hit, ...redefinedClosure(model, hit)].find((g) => (g.attrs.value !== undefined && g.attrs.value !== null) || g.attrs.released !== undefined);
     if (!stated || stated.attrs.defaultValue === true) return ref;
+    // One released is a variable, and no numeral.
+    if (stated.attrs.released !== undefined && read === undefined) return ref;
     // A value that a binding contradicts is not read: the model states two (bare, the name has none either).
     if (statedAgainstBoundSomewhere(model, stated)) return ref;
-    const text = typeof stated.attrs.valueText === 'string' ? stated.attrs.valueText : String(stated.attrs.value);
+    const [value, written] = stated.attrs.released === undefined ? [stated.attrs.value, stated.attrs.valueText] : [stated.attrs.released, stated.attrs.releasedText];
+    const text = typeof written === 'string' ? written : String(value);
     const numerals = /^\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*$/.exec(text);
     if (!numerals) return ref;
     const unit = magnitudeUnitOf(model, stated.id);

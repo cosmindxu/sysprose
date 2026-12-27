@@ -1802,6 +1802,8 @@ describe('`machineRegion` is the lists the readers computed before it', () => {
       for (const e of model.all()) if (e.eClass === 'StateDefinition' || e.eClass === 'StateUsage') regionRoots.set(e.id, true);
       for (const m of stateMachinesIn(model)) regionRoots.set(m.id, true);
       for (const id of regionRoots.keys()) {
+        // A usage with nothing of its own is read through what it is typed by, which the lists before the view left out.
+        if (machineRegion(model, id).bases.length > 0 && !stateMachinesIn(model).some((m) => m.id === id)) continue;
         viewEqualsOld(model, id, `${file} :: ${model.qualifiedName(id)}`);
         roots++;
       }
@@ -1899,7 +1901,7 @@ describe('`machineRegion` read through a general machine (B-inherit)', () => {
     expect(machineRegion(model, d, true)).toBe(r);
   });
 
-  it('chains generals nearest last, and reads a typed usage that owns a step but not one with none', async () => {
+  it('chains generals nearest last, and reads a typed usage whether it owns a step or none', async () => {
     const { model, idOf, nm } = await load(`${BASE}
     state def Mid :> Base { state c; }
     state def Top :> Mid { state d; }
@@ -1920,7 +1922,9 @@ describe('`machineRegion` read through a general machine (B-inherit)', () => {
     expect(nm(m.transitions)).toEqual(['Base::s0a', 'Base::ab', 'H::m::bz']);
     expect(m.inheritedFrom(idOf('Base::b'))).toBe(idOf('Base'));
     const e = machineRegion(model, idOf('H::e'), true);
-    expect(e.bases).toEqual([]);
+    // It has all its steps from `Base` (SysML v2 §7.6.3), and a run of it runs them.
+    expect(e.bases).toEqual([idOf('Base')]);
+    expect(nm(e.transitions)).toEqual(['Base::s0a', 'Base::ab']);
     expect(e.refused).toBeUndefined();
   });
 
@@ -1930,7 +1934,7 @@ describe('`machineRegion` read through a general machine (B-inherit)', () => {
     state def Other { state a; }
     state def Two :> Base, Other { state t; }
     state def Start :> Base { initial s1; state e; transition s1e first s1 then e; }
-    state def Redef :> Base { state :>> b { entry action e0; } }
+    state def Redef :> Base { state :>> b { entry action e0; } state :>> b { exit action e1; } }
     state def PlainRedef :> Base { state :>> b; }
     state def Clash :> Base { state a; }
     state def Cyc1 :> Cyc2 { state y1; }

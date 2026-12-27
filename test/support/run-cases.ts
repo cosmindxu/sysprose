@@ -15,6 +15,10 @@ export interface RunCase {
   root?: string;
   /** The body of the state the machine is asked in. */
   state?: string;
+  /** The machine `st`, written whole: it says itself what sends it to `yes` and what to `no`, and `relation` only names that. */
+  whole?: string;
+  /** What the machine is driven with, instead of `go` and `ask`. */
+  script?: readonly (string | number)[];
   relation: string;
   truth: Truth;
   /** Every surface that runs it must answer with `truth`: one that says it cannot is a fault here, and with `-` every one must say so. */
@@ -48,7 +52,47 @@ function ranges(does: (loop: string) => string): RunCase[] {
   ];
 }
 
+/** A definition that opens at `a` and goes on to `b`, whatever is written beside it. */
+const D = 'state def D { entry; then a; state a; state b; transition t first a accept go then b; }';
+const ASKS = (holds: string): string => `state yes; state no; transition first b accept ask if ${holds} then yes; transition first b accept ask if not (${holds}) then no;`;
+
+/** Machines that have their states and steps, or some, from what they are of, subset or refer to (SysML v2 §7.6.3, §7.18.2). */
+const INHERITED: RunCase[] = [
+  { name: 'steps of its definition, and its own', beside: D, whole: `exhibit state st : D { ${ASKS('true')} }`, relation: 'opens at a', truth: 'T', decided: true },
+  { name: 'a state of its definition stated anew', beside: D, holds: 'attribute x : Integer := 0;', whole: `exhibit state st : D { state :>> a { entry assign x := 7; } ${ASKS('x == 7')} }`, relation: 'x == 7', truth: 'T', decided: true },
+  { name: 'a state of its definition stated anew, by another name', beside: D, holds: 'attribute x : Integer := 0;', whole: `exhibit state st : D { state a2 :>> a { entry assign x := 7; } ${ASKS('x < 7')} }`, relation: 'x < 7', truth: 'F', decided: true },
+  { name: 'steps of the machine it subsets', holds: 'state m0 { entry; then a; state a; state b; transition t first a accept go then b; }', whole: `exhibit state st :> m0 { ${ASKS('true')} }`, relation: 'opens at a', truth: 'T', decided: true },
+  { name: 'an attribute of its definition given another value', beside: 'state def L { attribute lim : Integer default = 5; entry; then a; state a; state c; transition first a accept go if lim > 3 then c; }', whole: 'exhibit state st : L { attribute :>> lim = 1; state yes; state no; transition first a accept ask then yes; transition first c accept ask then no; }', relation: 'lim < 3', truth: 'T', decided: true },
+  { name: 'all of its definition, and nothing of its own', beside: `state def Y { entry; then a; state a; state b; transition first a accept go then b; ${ASKS('true')} }`, whole: 'exhibit state st : Y;', relation: 'opens at a', truth: 'T', decided: true },
+  { name: 'a machine it exhibits by name', holds: `state m0 { entry; then a; state a; state b; transition first a accept go then b; ${ASKS('true')} }`, whole: 'exhibit state st ::> m0;', relation: 'opens at a', truth: 'T', decided: true },
+  { name: 'an attribute of its definition whose value is no default given another', beside: 'state def L { attribute lim : Integer = 5; entry; then a; state a; state c; transition first a accept go if lim > 3 then c; }', whole: 'exhibit state st : L { attribute :>> lim = 1; state yes; state no; transition first a accept ask then yes; transition first c accept ask then no; }', relation: 'contradicts itself', truth: '-', decided: true },
+  // What the step it redefines does is not said again, and its own first state is no start.
+  { name: 'a step of its definition with an effect stated anew', beside: 'state def E { entry; then a; state a; state b; transition t first a accept go do action { } then b; }', whole: 'exhibit state st : E { state yes; state no; transition :>> t first a accept go then no; }', relation: 'not read', truth: '-', decided: true },
+];
+
+/** What a run does of itself, with no event for it: what every surface says of a change, of time and of a parallel state entered late. */
+const UNASKED: RunCase[] = [
+  { name: 'a change that is true on entry', holds: 'attribute g : Integer := 0;', whole: 'exhibit state st { entry; then a; state a { entry assign g := 5; } state yes; state no; transition first a accept when g > 3 then yes; transition first a accept when g < 3 then no; }', relation: 'g > 3', truth: 'T', decided: true },
+  { name: 'a change that comes with a step', holds: 'attribute g : Integer := 0;', whole: 'exhibit state st { entry; then a; state a; state b; state yes; state no; transition first a accept go do assign g := 5 then b; transition first b accept when g < 3 then no; transition first b accept when g > 3 then yes; }', relation: 'g > 3', truth: 'T', decided: true },
+  { name: 'a change of what has no value', holds: 'attribute t : Real;', whole: 'exhibit state st { entry; then a; state a; state yes; state no; transition first a accept when t > 3.0 then yes; }', relation: 't > 3', truth: '-', decided: true },
+  { name: 'an advance over two waits', whole: 'exhibit state st { entry; then a; state a; state b; state yes; transition first a accept after 3 then b; transition first b accept after 2 then yes; }', script: [7], relation: 'both are over', truth: 'T', decided: true },
+  { name: 'a wait of a state over before one inside it', whole: 'exhibit state st { entry; then c; state c { entry; then i; state i; } state yes; state no; transition first c accept after 1 then yes; transition first c.i accept after 2 then no; }', script: [4], relation: 'the first', truth: 'T' },
+  { name: 'a region that goes on once it is entered', whole: 'exhibit state st { entry; then q; state q; state yes; state no; transition first q accept go then p; state p parallel { state r1 { entry; then a; state a; transition first a then done; } state r2 { entry; then c; state c; transition first c then done; } } transition first p then yes; transition first p accept ask then no; }', relation: 'at once', truth: 'T' },
+];
+
+/** The same of what a machine does on entry, while in a state, on exit and on a step. */
+const UNORDERED_EFFECTS: RunCase[] = [
+  { name: 'an effect of two steps in no order on one value', holds: 'attribute x : Integer := 0;', does: 'do action { assign x := x * 10 + 1; assign x := x * 10 + 2; }', relation: 'x == 12', truth: '-', decided: true },
+  { name: 'an effect of two steps in no order, one reading the other', holds: 'attribute x : Integer := 0; attribute g : Integer := 0;', does: 'do action { assign x := 5; assign g := x; }', relation: 'g == 5', truth: '-', decided: true },
+  { name: 'an entry of two steps in no order on two values', holds: 'attribute x : Integer := 0; attribute g : Integer := 0;', state: 'entry action { assign x := 5; assign g := 3; }', relation: 'x == 5 and g == 3', truth: 'T', decided: true },
+  { name: 'an effect with an `else` branch of two steps in order', holds: 'attribute x : Integer := 0;', does: 'do action { if x == 1 { assign x := 9; } else { assign x := x * 10 + 1; then assign x := x * 10 + 2; } }', relation: 'x == 12', truth: 'T', decided: true },
+  { name: 'an entry of two steps in order', holds: 'attribute x : Integer := 0;', state: 'entry action { assign x := x * 10 + 1; then assign x := x * 10 + 2; }', relation: 'x == 12', truth: 'T', decided: true },
+];
+
 export const MACHINES: RunCase[] = [
+  ...UNORDERED_EFFECTS,
+  ...INHERITED,
+  ...UNASKED,
   // The behaviours of the machine itself (StatePerformances: `entry then middle`, `do.startShot then nonDoMiddle.startShot`, `middle then exit`).
   { name: "the machine's entry", holds: 'attribute x : Real := 0.0;', root: 'entry action { assign x := 5.0; } then a;', relation: 'x > 1.0', truth: 'T', decided: true },
   { name: "the machine's entry, false", holds: 'attribute x : Real := 5.0;', root: 'entry action { assign x := 0.0; } then a;', relation: 'x > 1.0', truth: 'F', decided: true },
@@ -140,7 +184,68 @@ export const MACHINES: RunCase[] = [
   { name: 'effect loop that does not end', holds: 'attribute x : Real := 0.0;', does: 'do action { action a1 loop { assign x := x + 1.0; } until x < 0.0; }', relation: 'x > 4.0', truth: '-' },
 ];
 
+const TWO = `action def F { first start; then assign x := x * 10 + 1; then assign x := x * 10 + 2; then done; }`;
+const NAMED = `action def F { first start; then action s1 { assign x := x * 10 + 1; } then done; }`;
+const XG = 'attribute x : Integer := 0; attribute g : Integer := 0;';
+
+/** Actions that have steps from what they are of or subset, and steps of their own: all of them are performed (§7.17.2). */
+const INHERITING: RunCase[] = [
+  { name: 'steps of its type and one beside them on the same value', holds: XG + TWO, does: 'action f : F { assign x := x * 10 + 9; } then', relation: 'x == 9', truth: '-', decided: true },
+  { name: 'steps of its type and one beside them on another value', holds: XG + TWO, does: 'action f : F { assign g := 5; } then', relation: 'x == 12 and g == 5', truth: 'T', decided: true },
+  { name: 'steps of what it subsets and one beside them', holds: XG, inside: 'action base { first start; then assign x := x * 10 + 1; then done; }', does: 'action f :> base { assign x := x * 10 + 9; } then', relation: 'x == 9', truth: '-', decided: true },
+  { name: 'a step of its own after one of its type', holds: XG + NAMED, does: 'action f : F { first s1 then s2; action s2 { assign x := x * 10 + 2; } } then', relation: 'x == 12', truth: 'T', decided: true },
+  { name: 'a step of its type stated anew', holds: XG + NAMED, does: 'action f : F { action :>> s1 { assign g := 5; } } then', relation: 'x == 1 and g == 5', truth: 'T', decided: true },
+  { name: 'steps of two types', holds: `${XG} ${NAMED} action def G { assign g := 5; }`, does: 'action f : F, G; then', relation: 'x == 1 and g == 5', truth: 'T', decided: true },
+  { name: 'steps of a type and of the type it specialises', holds: `${XG} ${NAMED} action def G :> F { assign g := 5; }`, does: 'action f : G; then', relation: 'x == 1 and g == 5', truth: 'T', decided: true },
+  { name: 'a step of its type whose name means another feature here', beside: `package Q { attribute w : Integer = 7; action def F { out o : Integer; assign o := w; } }`, holds: 'attribute w : Integer := 1; attribute g : Integer := 0;', does: 'action f : Q::F { assign g := 5; } then', relation: 'f.o == 1', truth: '-', decided: true },
+];
+
+/** Actions that stop before their end, and joins that wait for every succession into them each time (§7.17.3). */
+const ENDS: RunCase[] = [
+  { name: 'a join that one of two ways comes to', holds: XG, does: 'action s { first start; then decide d; if g == 0 then p; if g != 0 then q; action p { assign x := 1; } action q { assign x := 2; } first p then k; first q then k; join k; then assign x := 3; then done; } then', relation: 'x == 1', truth: '-', decided: true },
+  { name: 'a join in a loop, waiting anew each time', holds: `${XG} attribute n : Integer := 0;`, does: 'action s { first start; then merge m; then fork f; then a; then b; action a { assign x := x + 1; } first a then j; action b { assign g := g + 1; } first b then j; join j; then assign n := n + 1; then decide d; if n < 3 then m; else e; action e; then done; } then', relation: 'x == 3 and g == 3 and n == 3', truth: 'T', decided: true },
+  { name: 'a step whose only way on is not taken', holds: XG, does: 'action s { first start; then action a { assign x := 1; } if x == 2 then b; action b { assign x := 5; } then done; } then', relation: 'x == 1', truth: '-', decided: true },
+  { name: 'a branch that ends while another goes on', holds: XG, does: 'action s { first start; then fork f; then a; then b; action a { assign x := 1; } then done; action b { assign g := 2; } then c; action c { assign g := g + 3; } } then', relation: 'x == 1 and g == 5', truth: 'T', decided: true },
+  { name: 'a step that ends what holds it', holds: XG, does: 'action s { first start; then action t terminate; then assign x := 1; then done; } then', relation: 'x == 1', truth: '-', decided: true },
+];
+
+/**
+ * Steps the text puts in no order (§7.17.2, §7.17.3): they may be performed either way round, or overlap. A relation is told where
+ * no order changes it; where one step changes what another reads or changes, none is.
+ */
+const forms = (body: (steps: [string, string]) => string, holds = XG): RunCase[] => {
+  const set = (a: string, b: string): string => body([a, b]);
+  return [
+    { name: 'changing one value', holds, does: set('assign x := x * 10 + 1;', 'assign x := x * 10 + 2;'), relation: 'x == 12', truth: '-', decided: true },
+    { name: 'one reading what the other changes', holds, does: set('assign x := 5;', 'assign g := x;'), relation: 'g == 5', truth: '-', decided: true },
+    { name: 'one reading a value that rests on what the other changes', holds: `${holds} attribute y : Integer = x * 2;`, does: set('assign x := 5;', 'assign g := y;'), relation: 'g == 10', truth: '-', decided: true },
+    { name: 'one asking about what the other changes', holds, does: set('assign x := 5;', 'if x > 3 { assign g := 1; }'), relation: 'g == 1', truth: '-', decided: true },
+    { name: 'one going round over what the other changes', holds, does: set('assign x := 5;', 'for i in 1..x { assign g := g + 1; }'), relation: 'g == 5', truth: '-', decided: true },
+    { name: 'on two values', holds, does: set('assign x := x + 1;', 'assign g := g + 2;'), relation: 'x == 1 and g == 2', truth: 'T', decided: true },
+    { name: 'reading one value neither changes', holds: `${holds} attribute c : Integer := 4;`, does: set('assign x := c;', 'assign g := c + 1;'), relation: 'x == 4 and g == 5', truth: 'T', decided: true },
+  ];
+};
+const UNORDERED: RunCase[] = [
+  ...forms(([a, b]) => `action s { ${a} ${b} } then`).map((c) => ({ ...c, name: `steps of an action, ${c.name}` })),
+  ...forms(([a, b]) => `action s { action s1 { ${a} } action s2 { ${b} } } then`).map((c) => ({ ...c, name: `actions of an action, ${c.name}` })),
+  ...forms(([a, b]) => `action s { first start; then fork f; then s1; then s2; action s1 { ${a} } action s2 { ${b} } first s1 then j; first s2 then j; join j; then done; } then`).map((c) => ({ ...c, name: `branches of a fork, ${c.name}` })),
+  ...forms(([a, b]) => `if x == 0 { ${a} ${b} } then`).map((c) => ({ ...c, name: `steps of a branch, ${c.name}` })),
+  ...forms(([a, b]) => `for k in 1..1 { ${a} ${b} } then`).map((c) => ({ ...c, name: `steps of a loop, ${c.name}` })),
+  { name: 'steps of a branch in the order `then` gives', holds: XG, does: 'if x == 0 { assign x := x * 10 + 1; then assign x := x * 10 + 2; } then', relation: 'x == 12', truth: 'T', decided: true },
+  { name: 'steps of an `else` branch in the order `then` gives', holds: XG, does: 'if x == 1 { assign g := 1; } else { assign x := x * 10 + 1; then assign x := x * 10 + 2; } then', relation: 'x == 12', truth: 'T', decided: true },
+  { name: 'steps of an `else` branch in no order', holds: XG, does: 'if x == 1 { assign g := 1; } else { assign x := x * 10 + 1; assign x := x * 10 + 2; } then', relation: 'x == 12', truth: '-', decided: true },
+  { name: 'branches of a fork that keep values of one name each', holds: XG, does: 'action s { first start; then fork f; then s1; then s2; action s1 { attribute k : Integer := 0; assign k := 3; then assign x := k; } action s2 { attribute k : Integer := 0; assign k := 4; then assign g := k; } first s1 then j; first s2 then j; join j; then done; } then', relation: 'x == 3 and g == 4', truth: 'T', decided: true },
+  { name: 'a named `if` in its place among the steps', holds: XG, does: 'assign g := 5; then action n1 if g > 4 { assign x := 1; } then assign x := x * 10 + 2; then', relation: 'x == 12', truth: 'T', decided: true },
+  { name: 'a named `if` in its place in a loop', holds: XG, does: 'loop { assign g := g + 1; then action n1 if g > 1 { assign x := x * 10 + g; } then assign x := x + 1; } until g >= 2; then', relation: 'x == 13', truth: 'T', decided: true },
+  { name: 'a step after a fork is joined', holds: XG, does: 'action s { first start; then fork f; then s1; then s2; action s1 { assign x := 3; } action s2 { assign g := 4; } first s1 then j; first s2 then j; join j; then assign x := x + g; then done; } then', relation: 'x == 7', truth: 'T', decided: true },
+  { name: 'two ways of a decision on one value', holds: XG, does: 'action s { first start; then decide d; if x == 0 then s1; if x != 0 then s2; action s1 { assign x := 3; } action s2 { assign x := 4; } first s1 then m; first s2 then m; merge m; then done; } then', relation: 'x == 3', truth: 'T', decided: true },
+  { name: 'a branch that reads what another gives out', holds: XG, does: 'action s { first start; then fork f; then s1; then s2; action s1 { out o : Integer := 0; assign o := 5; } action s2 { assign x := s1.o; } } then', relation: 'x == 5', truth: '-', decided: true },
+];
+
 export const ACTIONS: RunCase[] = [
+  ...UNORDERED,
+  ...ENDS,
+  ...INHERITING,
   { name: 'own literal unit', inside: 'attribute m : MassValue = 5000 [g];', relation: 'm < 10 [kg]', truth: 'T' },
   { name: 'own hides owner', holds: 'attribute x : Real = 9.0;', inside: 'attribute x : Real = 1.0;', relation: 'x > 5.0', truth: 'F' },
   { name: 'own no value hides', holds: 'attribute x : Real = 9.0;', inside: 'attribute x : Real;', relation: 'x > 5.0', truth: '-' },

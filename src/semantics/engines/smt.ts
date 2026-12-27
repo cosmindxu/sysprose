@@ -86,7 +86,7 @@ import {
 } from '../obligations';
 import { type ContractVariable, type Refusal, type VarSort } from '../contracts';
 import { idScopeFor, mergeMaps } from '../relations';
-import { effectiveNameOf, effectiveQualifiedName } from '../inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../inheritance';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
 import {
@@ -436,24 +436,36 @@ export function resolveFreeFeatures(
   const bySymbol = new Map<string, ElementId>();
   for (const r of rows) for (const v of r.vars) if (v.instance) bySymbol.set(v.qualifiedName, v.featureId);
   const definitions = sharedDefinitions(model);
-  const pathSymbol = new Map<string, { symbol: string; same: boolean }>();
+  const pathSymbol = new Map<string, { symbol: string; same: boolean; enclosing: ReadonlyArray<{ instance: string; reader: ElementId }> }>();
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || el.attrs.implicit === true) continue;
     if (!el.eClass.endsWith('Package')) continue;
     for (const [name, d] of definitions.denote(el.id)) {
       if (pathSymbol.has(name)) continue;
-      pathSymbol.set(name, { symbol: definitions.symbolOf(d), same: definitions.valueRef(d)?.at === undefined });
+      pathSymbol.set(name, { symbol: definitions.symbolOf(d), same: definitions.valueRef(d)?.at === undefined, enclosing: d.enclosing });
     }
   }
   // The symbol a dotted path names. A MEASURE read through an instance no
   // relation reads, which changes nothing its value reads, is bounded by the
   // feature's own: the instance holds exactly what every instance holds, and
   // no fact of its own. A release is never widened so: it would free every
-  // instance's value where one was asked for.
+  // instance's value where one was asked for. What a type asserts of a part of
+  // it (`a.x <= 4.0` in S) holds of that part of each S, `s2.a` too.
+  const inType = (at: { symbol: string; enclosing: ReadonlyArray<{ instance: string; reader: ElementId }> }): string | undefined => {
+    for (const e of at.enclosing) {
+      const reader = model.get(e.reader);
+      if (reader === undefined || !at.symbol.startsWith(`${e.instance}::`)) continue;
+      for (const g of generalizationsOf(model, reader.id)) {
+        const symbol = `${effectiveQualifiedName(model, g.id)}${at.symbol.slice(e.instance.length)}`;
+        if (g.attrs.isLibrary !== true && readable.has(symbol)) return symbol;
+      }
+    }
+    return undefined;
+  };
   const symbolAt = (spelling: string, id: ElementId): string => {
     const at = pathSymbol.get(spelling);
     if (!at) return effectiveQualifiedName(model, id);
-    if (opts.measure && at.same && !readable.has(at.symbol)) return effectiveQualifiedName(model, id);
+    if (opts.measure && at.same && !readable.has(at.symbol)) return inType(at) ?? effectiveQualifiedName(model, id);
     return at.symbol;
   };
 
@@ -838,6 +850,52 @@ async function judgeOne(model: Model, input: JudgeInput): Promise<SmtJudgement> 
   return { ...judged, classes: classesOfJudgement(model, input, trace, judged) };
 }
 
+/** Why nothing is proved or refuted here: the model's axioms contradict one another, or its own values; `undefined` where not. */
+function contradictionOf(model: Model, input: JudgeInput): string | undefined {
+  if (input.consistency.status === 'unsat') {
+    return (
+      'the axiom set is unsatisfiable, so nothing can be proved from it: a proof from a ' +
+      'contradiction is void. ' +
+      (input.consistency.core.length > 0
+        ? `core: ${coreSentence(input.consistency.core)}`
+        : 'the solver named no core')
+    );
+  }
+  // AN ASSERTED RELATION A GATE REFUSED THAT THE CHECK READS VIOLATED: the model contradicts itself at its own values,
+  // and step 0, which never saw the relation, cannot say so. `assert constraint c2 { mode == "manual" }` over `mode =
+  // "auto"` reached no goal, and `p.x <= 3.0` was proved, "assumptions satisfiable"; a conjunct of an asserted
+  // conjunction is its clause's row ({@link axiomCheckOf}). Not where it reads a feature released: the model's own
+  // values are then no binding.
+  const contradicted = input.axiomsRefused.find(
+    (e) =>
+      e.row.source === 'assert' &&
+      // The check reads the CLAUSE whole: none of its conjuncts may read a feature released, or another one's
+      // falsehood would be blamed on this one.
+      ![...input.axioms, ...input.axiomsRefused].some(
+        (a) =>
+          clauseRowIdOf(model, a.row.element.id) === clauseRowIdOf(model, e.row.element.id) &&
+          a.row.vars.some((v) => input.free.has(v.qualifiedName)),
+      ) &&
+      input.checks.get(clauseRowIdOf(model, e.row.element.id))?.result === 'violated',
+  );
+  if (contradicted === undefined) return undefined;
+  return (
+    `the axiom set is unsatisfiable at the model's own values: the asserted \`${contradicted.row.expression}\` ` +
+    `(${contradicted.row.element.qualifiedName}) is false there, as the check reads it, and a gate refused it ` +
+    `(${contradicted.refusal?.reason ?? 'refused'}), so step 0 never saw it. A proof from a contradiction is void`
+  );
+}
+
+/** The first assumption of a relation read at the values alone that does not hold there: one that is false, else one not known. */
+function unmetPremise(input: JudgeInput): { reading: PremiseReading; why: string } | undefined {
+  const readings = input.premises.map((p, i) => {
+    const reading = input.readings[i]!;
+    const freed = p.vars.some((v) => v.free);
+    return freed ? { reading: { ...reading, holds: 'unknown' as const }, why: 'it reads a feature that was released' } : { reading, why: reading.detail };
+  });
+  return readings.find((r) => r.reading.holds === 'fails') ?? readings.find((r) => r.reading.holds === 'unknown');
+}
+
 /**
  * One obligation, judged in the order the plan fixes.
  *
@@ -930,6 +988,32 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
           '`--allow-inconclusive` does not forgive it',
         boundKind: 'none',
         boundDetail: 'no relation was encoded, and the point reading is of another feature, so nothing is claimed',
+      };
+    }
+    // Nor where the axioms contradict one another, unless they may not be the file's: then nothing is read from them, this
+    // neither, and the caller says so of whatever is answered here.
+    const theFiles = sharedDefinitions(model).withheldCauses().length === 0;
+    const context = !rowFreed && check?.result === 'violated' && theFiles ? contradictionOf(model, input) : undefined;
+    if (context !== undefined) {
+      return { ...base, ...refusedPoint, outcome: 'axioms-inconsistent', detail: context, boundKind: 'none', boundDetail: 'no obligation was decided — the context contradicts itself' };
+    }
+    // A FALSE GUARANTEE IS A VIOLATION ONLY UNDER ITS ASSUMPTIONS, read where the literal engine reads them: `assume { s.i > 9
+    // } require { s.i % 7 > 2 }` at i = 7 asks nothing of the design, and was refuted here and vacuous there.
+    const unmet = !rowFreed && check?.result === 'violated' ? unmetPremise(input) : undefined;
+    if (unmet !== undefined) {
+      return {
+        ...base,
+        ...refusedPoint,
+        outcome: unmet.reading.holds === 'fails' ? 'vacuous' : 'not-evaluable',
+        detail:
+          (unmet.reading.holds === 'fails'
+            ? `vacuous at the model's values: the assumption \`${unmet.reading.expression}\` is false here, so the requirement is ` +
+              'discharged by an antecedent that does not hold and says nothing about the design'
+            : `\`${row.row.expression}\` is false at the model's values, and whether its assumption \`${unmet.reading.expression}\` holds is ` +
+              `not known (${unmet.why}), so it is no violation: \`--allow-inconclusive\` does not forgive it`) +
+          ` — a gate refuses the relation for the solver lane (${refusal.reason}: ${refusal.detail}), so it is read at the values alone`,
+        boundKind: 'model-values',
+        boundDetail: 'every feature at the value the model binds it to, read on the check — nothing was encoded',
       };
     }
     if (!rowFreed && check?.result === 'violated') {
@@ -1039,51 +1123,16 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   });
 
   // STEP 0's answer, read here so every obligation reports it.
-  if (input.consistency.status === 'unsat') {
+  const contradiction = contradictionOf(model, input);
+  if (contradiction !== undefined) {
     return {
       ...base,
       ...point,
       outcome: 'axioms-inconsistent',
       axiomCensus: census(),
       checks: 1,
-      detail:
-        'the axiom set is unsatisfiable, so nothing can be proved from it: a proof from a ' +
-        'contradiction is void. ' +
-        (input.consistency.core.length > 0
-          ? `core: ${coreSentence(input.consistency.core)}`
-          : 'the solver named no core'),
-      ...bound('none', 'no obligation was decided — the context contradicts itself'),
-    };
-  }
-  // AN ASSERTED RELATION A GATE REFUSED THAT THE CHECK READS VIOLATED: the model contradicts itself at its own values,
-  // and step 0, which never saw the relation, cannot say so. `assert constraint c2 { mode == "manual" }` over `mode =
-  // "auto"` reached no goal, and `p.x <= 3.0` was proved, "assumptions satisfiable"; a conjunct of an asserted
-  // conjunction is its clause's row ({@link axiomCheckOf}). Not where it reads a feature released: the model's own
-  // values are then no binding.
-  const contradicted = input.axiomsRefused.find(
-    (e) =>
-      e.row.source === 'assert' &&
-      // The check reads the CLAUSE whole: none of its conjuncts may read a feature released, or another one's
-      // falsehood would be blamed on this one.
-      ![...input.axioms, ...input.axiomsRefused].some(
-        (a) =>
-          clauseRowIdOf(model, a.row.element.id) === clauseRowIdOf(model, e.row.element.id) &&
-          a.row.vars.some((v) => input.free.has(v.qualifiedName)),
-      ) &&
-      input.checks.get(clauseRowIdOf(model, e.row.element.id))?.result === 'violated',
-  );
-  if (contradicted !== undefined) {
-    return {
-      ...base,
-      ...point,
-      outcome: 'axioms-inconsistent',
-      axiomCensus: census(),
-      checks: 1,
-      detail:
-        `the axiom set is unsatisfiable at the model's own values: the asserted \`${contradicted.row.expression}\` ` +
-        `(${contradicted.row.element.qualifiedName}) is false there, as the check reads it, and a gate refused it ` +
-        `(${contradicted.refusal?.reason ?? 'refused'}), so step 0 never saw it. A proof from a contradiction is void`,
-      ...bound('none', 'no obligation was decided — the context contradicts itself at the model’s values'),
+      detail: contradiction,
+      ...bound('none', `no obligation was decided — the context contradicts itself${input.consistency.status === 'unsat' ? '' : ' at the model’s values'}`),
     };
   }
   // An axiom read in some instances only (an asserted relation read through a usage that subsets a feature an
@@ -1139,8 +1188,9 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   // on the command line that no assertion in this proof mentions cannot put a
   // witness anywhere, and refusing an obligation over it would report a bound
   // that was not in force for it.
+  const near = reachedPastNoFixed(axioms, input.premises, goal);
   for (const v of variables) {
-    if (!v.free) continue;
+    if (!v.free || !near.has(v.qualifiedName)) continue;
     const unbounded = await unboundedSide(input.backend, variables, assumed, context, v, input.timeoutMs);
     checks += unbounded.checks;
     if (unbounded.side) {
@@ -1519,8 +1569,12 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   // which is its own feature ({@link reachOfRow}).
   const reachedSet = contextReach(row, axioms, input.premises, reached);
   const droppedAxioms = input.axiomsRefused.filter((a) => refusalReaches(reachOfEncoded(a), reachedSet));
-  if (droppedAxioms.length > 0 || input.premises.some((p) => p.encoded === undefined)) {
-    const dropped = [...droppedAxioms, ...input.premises.filter((p) => p.encoded === undefined)];
+  // An assumption the solver is not given (`s.n % 2 == 0`) excludes nothing where the check reads it at the model's values and
+  // reads the goal false there: with nothing freed, every one of them holds at that point (asked above).
+  const atThePoint = countFree(variables) === 0 && input.checks.get(row.row.element.id)?.result === 'violated';
+  const refusedPremises = atThePoint ? [] : input.premises.filter((p) => p.encoded === undefined);
+  if (droppedAxioms.length > 0 || refusedPremises.length > 0) {
+    const dropped = [...droppedAxioms, ...refusedPremises];
     return {
       ...base,
       ...point,
@@ -1635,6 +1689,20 @@ function relevantAxioms(
   // needs the whole context" rule is written over, and recomputing it there
   // would be a second reading of one closure.
   return { kept, reached };
+}
+
+/**
+ * What of `axioms` the goal and the premises reach through no value the file fixes. With y fixed at 5, `x <= y` of any H and
+ * `x <= y` of the h asked about are as good as two files: a value of the first released is in no witness against the second.
+ */
+function reachedPastNoFixed(axioms: readonly EncodedRow[], premises: readonly EncodedRow[], goal: EncodedRelation): ReadonlySet<string> {
+  const fixed = new Set(axioms.filter((a) => a.row.source === 'feature-value' && a.encoded?.reads.length === 1).map((a) => a.encoded!.reads[0]!));
+  const near = new Set<string>([...goal.reads, ...premises.flatMap((p) => p.encoded?.reads ?? [])]);
+  for (let size = -1; size !== near.size; ) {
+    size = near.size;
+    for (const a of axioms) if (a.encoded?.reads.some((r) => near.has(r) && !fixed.has(r)) === true) for (const r of a.encoded.reads) near.add(r);
+  }
+  return near;
 }
 
 /** What one refused row would have read ({@link refusalReaches}, {@link reachOfRow}). */
@@ -2178,8 +2246,9 @@ function confirm(
   // The same-point gate (F5): where the check read a name per instance, the
   // witness this independent evaluator answered for it must be the check's own
   // point — the same symbol, and the same value exactly. A witness that is
-  // another point confirms nothing about this relation.
-  const checkReads = input.checks.get(row.row.element.id)?.reads;
+  // another point confirms nothing about this relation. Where a value was
+  // released it is another point by design, and so is all that reads it.
+  const checkReads = anyFreed ? undefined : input.checks.get(row.row.element.id)?.reads;
   if (checkReads && checkReads.length > 0) {
     for (const v of row.row.vars) {
       if (!v.instance) continue;

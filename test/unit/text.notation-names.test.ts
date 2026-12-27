@@ -43,6 +43,88 @@ describe('a named accept that waits for a time or a change (SysML v2 §7.17.8)',
   });
 });
 
+describe('a named `if` (SysML v2 §7.17.11)', () => {
+  it.each(['{ assign n := 1; }', '{ assign n := 1; } else { assign n := 2; }'])('`action w if n > 0 %s` is one step, ordered by its name', async (what) => {
+    const { m, own, codes, saved } = await load(`action def A { attribute n = 1; action x; then private action <q> w if n > 0 ${what} then action z; first x then z; }`);
+    expect(codes).toEqual([]);
+    expect(own.filter((e) => e.eClass === 'ActionUsage').map((e) => e.declaredName)).toEqual(['x', 'z']);
+    const w = named(own, 'w');
+    expect([w.eClass, w.attrs.condition, w.attrs.visibility]).toEqual(['IfActionUsage', 'n > 0', 'private']);
+    expect(own.filter((e) => e.eClass === 'Succession').map((e) => `${m.get(e.source![0]!)?.declaredName} ${m.get(e.target![0]!)?.declaredName}`).sort()).toEqual(['w z', 'x w', 'x z']);
+    expect(saved()).toContain('then private action <q> w if n > 0 {');
+    expect(await saveRoundTripLosses(m)).toEqual([]);
+  });
+});
+
+describe('an `if` with a declaration of its own (SysML v2 §7.17.11: "an if action usage can have a typical action declaration")', () => {
+  it.each([
+    ['a type', 'w : T'], ['what it subsets', 'w :> x'], ['what it redefines', ':>> x2'], ['a type and no name', ': T'], ['a multiplicity', 'w [2]'],
+    ['a type and a multiplicity', 'w : T [0..1]'], ['a short name and a type', '<q> w : T'], ['two of them', 'w : T :> x'],
+  ])('keeps %s: `action %s if n > 0 { … }` is one step', async (_what, decl) => {
+    for (const body of ['{ assign n := 1; }', '{ assign n := 1; } else { assign n := 2; }', '{ assign n := 1; } else if n < 0 { assign n := 2; }', 'action b1 { assign n := 1; } else action b2 { assign n := 2; }']) {
+      const { m, own, codes, saved } = await load(`action def T; action def B { action x2; } action def A :> B { attribute n = 1; action x; then action ${decl} if n > 0 ${body} then action z; }`);
+      expect(codes, body).toEqual([]);
+      const ifs = own.filter((e) => e.eClass === 'IfActionUsage' && e.attrs.condition === 'n > 0');
+      expect(ifs.length, body).toBe(1);
+      expect(own.filter((e) => e.eClass === 'ActionUsage' && e.attrs.asBody !== true).map((e) => e.declaredName), body).toEqual(['x2', 'x', 'z']);
+      expect(own.filter((e) => e.eClass === 'Succession').map((e) => `${m.get(e.source![0]!)?.declaredName ?? ''} ${m.get(e.target![0]!)?.declaredName ?? ''}`).sort(), body).toEqual([`${ifs[0]!.declaredName ?? ''} z`, `x ${ifs[0]!.declaredName ?? ''}`].sort());
+      expect(saved(), body).toContain(`then action ${decl} if n > 0 {`.replace(/ \{$/, body.startsWith('action') ? ' action b1 {' : ' {'));
+      expect(await saveRoundTripLosses(m), body).toEqual([]);
+    }
+  });
+
+  it('keeps what stands before the word `action`', async () => {
+    const { own, codes, saved, m } = await load('action def A { attribute n = 1; metadata def K; #K private abstract action w if n > 0 { assign n := 1; } }');
+    expect(codes).toEqual([]);
+    expect(own.filter((e) => e.eClass === 'ActionUsage')).toEqual([]);
+    expect(saved()).toMatch(/#K private abstract action w if n > 0 \{/);
+    expect(await saveRoundTripLosses(m)).toEqual([]);
+  });
+});
+
+describe('an assignment that redefines a step (SysML v2 §7.17.9: "between the usual action declaration part and the action body")', () => {
+  const OF = 'attribute x := 0; attribute y := 0; action def B { action s1; action s2; first s1 then s2; } action def C { action s1 { assign y := 5; } }';
+  const run = async (steps: string) => {
+    const l = await load(`${OF} ${steps}`);
+    const r = runActionFlow(l.m, named(l.own, 'ac').id);
+    return { ...l, r, at: (n: string) => (r.valueStore.has(n) ? r.valueStore.get(n) : 0) };
+  };
+
+  it.each([
+    ['with no name', 'action :>> s1 assign x := 1;'],
+    ['with a name', 'action t :>> s1 assign x := 1;'],
+    ['with a body', 'action <q> t :>> s1 assign x := 1 { doc /* why */ }'],
+  ])('is performed in its place, %s, and is saved as written', async (_what, step) => {
+    const { m, codes, saved, r, at } = await run(`action ac : B { ${step} action :>> s2 assign y := x + 1; }`);
+    expect(codes).toEqual([]);
+    expect([at('x'), at('y'), r.complete]).toEqual([1, 2, true]);
+    expect(saved()).toContain(step);
+    expect(await saveRoundTripLosses(m)).toEqual([]);
+  });
+
+  it('beside the steps of what it redefines tells no value either changes', async () => {
+    const { codes, r, at } = await run('action ac : C { action :>> s1 assign x := 1; }');
+    expect(codes).toEqual([]);
+    expect([at('x'), at('y'), r.complete]).toEqual([undefined, undefined, false]);
+  });
+
+  it.each([
+    ['in the action', 'action ac { action q : B assign x := 1; }'],
+    ['a multiplicity', 'action ac { action q [1] assign x := 1; }'],
+    ['sent', 'action ac { action q : B send B to h; }'],
+    ['in what it is of', 'action def D { action q : B assign x := 1; } action ac : D { assign y := 1; }'],
+    ['in an action of the action', 'action ac { first start; then action n { action q : B assign x := 1; } then done; }'],
+    ['deeper', 'action ac { first start; then action n { action p { action q : B assign x := 1; } } then done; }'],
+    ['in a branch', 'action ac { first start; then if x == 0 { action q : B assign x := 1; } then done; }'],
+    ['in the other branch', 'action ac { first start; then if x == 1 { assign y := 1; } else { action q : B assign x := 1; } then done; }'],
+    ['in a loop', 'action ac { first start; then for i in 1..2 { action q : B assign x := 1; } then done; }'],
+  ])('that cannot be read makes the run say it is not complete: %s', async (_where, steps) => {
+    const { codes, r } = await run(steps);
+    expect(codes).toContain('mapper/state-form-unread');
+    expect([r.complete, (r.unread ?? []).join('; ')]).toEqual([false, expect.stringContaining('refused when the text was read')]);
+  });
+});
+
 describe('`satisfy requirement r` declares r, `satisfy r` refers to one (SysML v2 §7.21.4)', () => {
   const satisfied = (m: Awaited<ReturnType<typeof load>>['m'], own: ElementRecord[]) => m.get(own.find((e) => e.eClass === 'Satisfy')!.target![0] ?? '');
 

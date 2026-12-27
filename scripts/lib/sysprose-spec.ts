@@ -165,7 +165,7 @@ export const REFINE_EXIT_CODES = `Exit codes: 0 every decomposition or derivatio
  * contract with a 1 in it would document a state the command cannot reach.
  *
  * What it does spend is the difference between a bound that was DECIDED and one
- * that was not: an optimum whose optimality νZ established, an exact supremum or infimum, or a
+ * that was not: an optimum νZ gave and two plain checks confirmed, an exact supremum or infimum, or a
  * proved unboundedness are answers about the model; a value νZ could not
  * certify as the tightest is not, and neither is a timeout, an absent solver,
  * an axiom set that cannot hold together, or a measure no relation reads. There
@@ -173,7 +173,7 @@ export const REFINE_EXIT_CODES = `Exit codes: 0 every decomposition or derivatio
  * codes, and a run whose only answer was "optimality not established" must not read
  * as a run that answered.
  */
-export const BOUNDS_EXIT_CODES = `Exit codes: 0 every bound asked for was DECIDED — an optimum whose optimality z3's νZ established, an exact supremum or infimum it proved is approached and never attained, or an unboundedness it proved under the axioms that were asserted · 2 usage/IO error, a degraded model, or any bound that was not decided — a value νZ does not certify as the tightest (nonlinear), a timeout, an absent solver, an axiom set that cannot hold together, a measure no relation in the model reads, the integer-branch cap reached over mixed Integer and Real, or a feature typed by a domain below the integers this lane does not carry, or a measure a binding, or an asserted equation, this tool does not read may carry or define. There is no exit 1: a bound is what the axioms admit and not a verdict, and there is no --allow-inconclusive here`;
+export const BOUNDS_EXIT_CODES = `Exit codes: 0 every bound asked for was DECIDED — an optimum z3's νZ gave and two plain checks confirmed, an exact supremum or infimum it proved is approached and never attained, or an unboundedness it proved under the axioms that were asserted · 2 usage/IO error, a degraded model, or any bound that was not decided — a value νZ does not certify as the tightest (nonlinear), a timeout, an absent solver, an axiom set that cannot hold together, a measure no relation in the model reads, the integer-branch cap reached over mixed Integer and Real, or a feature typed by a domain below the integers this lane does not carry, or a measure a binding, or an asserted equation, this tool does not read may carry or define. There is no exit 1: a bound is what the axioms admit and not a verdict, and there is no --allow-inconclusive here`;
 
 /**
  * `check-behaviour`'s exit-code contract — a FIFTH one, and it is here for the
@@ -679,6 +679,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       {
         name: 'free',
         kind: 'value',
+        list: true,
         metavar: 'F',
         fallback: 'none — every feature value is a binding the proof carries',
         doc: 'Release a feature value (qualified name) so the engine may vary it; a refutation obtained this way is `design-admitted`, not a violation. An SMT-engine option: the literal engine evaluates AT the values and refuses it',
@@ -832,6 +833,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       {
         name: 'free',
         kind: 'value',
+        list: true,
         metavar: 'F',
         fallback: 'none — every value the file states is an axiom of the bound',
         doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every value the file STATES and keeps every equation that says how a quantity is COMPUTED, which is the same rule `consistency` releases under',

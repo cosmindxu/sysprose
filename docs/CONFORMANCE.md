@@ -25,7 +25,7 @@ W3C **RDF 1.1** (Turtle / XML Syntax) and **JSON-LD 1.1**, **OpenAPI 3.1**.
 | Dimension | Result |
 |---|---|
 | Conformance suite (`test/conformance`) | **71 passed / 0 failed** across **4 files** |
-| Full automated suite | **8068 passed / 0 failed / 0 skipped** across **215 files** + **243 E2E** across **85 spec files** = **8311 green** (measured 2026-12-26) |
+| Full automated suite | **9198 passed / 0 failed / 0 skipped** across **249 files** + **243 E2E** across **85 spec files** = **9441 green** (measured 2026-12-27) |
 | Command-line surface | **24 subcommands** in one spec table, over **6 shipped example models**, each of which is verified on every push — both figures measured off the tree by `test/unit/docs-counts.test.ts`, never quoted |
 | OMG element-graph JSON Schema validity of our `api-json` exports | **PASS** (all standard models, import→export stable) |
 | Reference XMI standard libraries ingested | **38,761 elements** across **98 packages** (from 109,673 source elements) |
@@ -884,16 +884,13 @@ is `verification/refinement-undecided`, which stands the group down. Both facts
 are reported either way. `test/fixtures/verification/models/refinement-refused-clause.sysml`
 pins both directions.
 
-**What the delegation half costs, stated rather than hidden.** A constraint body
-reaches a nested quantity through the *type* of each part, while a connector
-endpoint written as `a.p` resolves to a usage-scoped implicit copy that keeps
-`connect a.p to b.p` from collapsing into a self-edge. The two spellings denote
-different elements, so an equality over the second joins nothing the contracts
-talk about, and a decomposition wired that way reports its assumptions as
-undischarged rather than proving them. `examples/uav-power-budget.sysml` names the
-definitions' features in its bindings for exactly that reason, and says so in its
-own doc comment. Closing the gap would need a delegation term in γ that the plan
-does not specify; until it does, the failure direction is the conservative one.
+**A quantity is a part's, never its type's.** Two parts of one type are two
+quantities, whatever number the type gives both, for this lane asserts no value:
+a promise `satisfy Sub by S::d;` says nothing of `S::c`, and an end `c.y` of a
+`bind` or a flow is c's own y, as a clause read at c names it. A contract stated
+of a type whose parts the wiring names one by one is *not* read of each, and one
+that may be of either of two instances is of neither: the group is reported
+undecided, with the parts named (`verification/refinement-undecided`).
 
 ### 8.3d `fault-tree` — what a cut set is a claim about, and the four it never makes
 
@@ -1136,7 +1133,7 @@ defines, and every verdict it prints carries the eight-field semantic profile th
 says what that interpreter does — run-to-completion bounded at 64 chase steps,
 innermost-substate priority, a step that exits to the least common ancestor of
 its source and its target (every transition external), shallow history by parent
-map, a parallel state's regions, and a parallel machine root's, performed concurrently, the interpreter applying the regions in a fixed declaration order and the walk exploring every order of coupled regions (at most 4; more refused), **no event pool at all**, and a
+map, a parallel state's regions, and a parallel machine root's, performed concurrently, the interpreter applying the regions in a fixed declaration order and the walk exploring every order of coupled regions, or saying which it does not follow and withholding every absence (at most 4; more refused), **no event pool at all**, and a
 discrete `after(n)` clock the walk over-approximates by offering each label as an
 event. `andre-2023` §2.6's point is that every published formalisation of
 state-machine semantics differs on fields like these, so a verdict that did not
@@ -1607,7 +1604,7 @@ Sysprose has never been conformance-tested by the OMG or anyone else.
 ```bash
 cd sysprose
 
-# Full unit + integration + conformance suite (8068 pass / 0 skip, 215 files)
+# Full unit + integration + conformance suite (9198 pass / 0 skip, 249 files)
 npm test                    # === npx vitest run
 
 # Just the conformance scorecard suite (71 pass, 4 files)

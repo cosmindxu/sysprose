@@ -40,6 +40,13 @@ describe('the `until` of a loop that has a name (§7.17.6)', () => {
   });
 });
 
+describe('the multiplicity of a flow (§7.16.2)', () => {
+  it('is kept, beside a type, a payload and a body', async () => {
+    const flows = ['flow f [3] from a.x to b.x;', 'flow g : F [2..*] of T from a.x to b.x;', 'message m [*] of T from a to b;'];
+    await kept(`package P { item def T; abstract flow def F; part def A { item x : T; } part a : A; part b : A; ${flows.join(' ')} }`, ...flows);
+  });
+});
+
 describe('an alias is not saved as a name for itself (KerML §7.2.5.3)', () => {
   it.each([
     ['of the name of what it stands for', 'package L { part def W; } package Q { alias W for L::W; }', ['alias W for L::W;']],
@@ -135,7 +142,8 @@ describe('a name read from the global namespace, `$::A::B` (KerML BNF QualifiedN
     for (const step of ['s', 't']) {
       const plain = await target(`${step}.rate`);
       expect(await target(`${step}.$::P::W::rate`)).toEqual(plain);
-      expect(plain).toMatchObject({ at: 'P::W::rate', chain: `${step}.rate` });
+      // W2 redefines it without a name, and has its own.
+      expect(plain).toMatchObject({ at: step === 's' ? 'P::W::rate' : 'Q::W2::«AttributeUsage»', chain: `${step}.rate` });
       expect(plain.saved).toContain(`:>> ${step}.rate = 0.5;`);
     }
   });

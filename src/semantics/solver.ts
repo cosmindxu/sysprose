@@ -58,7 +58,7 @@
 
 import { pathValuesNested } from './path-values';
 import { unreadCall } from './calculation-calls';
-import { type ElementId, type ElementRecord, type Model, isUsage, refSegments } from '@core/index';
+import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
   addRationals,
   divideRationals,
@@ -78,6 +78,7 @@ import { isBindingEdge, seedValues, unitLostAt, unlikeEnds } from './connectors'
 import {
   anchorFor,
   checkConstraints,
+  checkConstraintsSteps,
   checksByRow,
   evaluateFeatureValue,
   readRefusalOf,
@@ -716,6 +717,11 @@ function valueRefused(model: Model, el: ElementRecord, memo: DerivationMemo): bo
  * `f <= 10.0` violated, the reverse of what the definition says.
  */
 function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
+  return drain(gatherSystemSteps(model, scopeId));
+}
+
+/** {@link gatherSystem} in steps: yields before each element, and between the parts of the system. */
+function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSystem> {
   const inScope = scopeFilter(model, scopeId);
   const eqs: Equation[] = [];
   const unreadable = new Set<ElementId>();
@@ -726,6 +732,7 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true) continue;
     if (!inScope(el)) continue;
+    yield;
 
     // (1) Constraint / calculation relation bodies. A `#prose` / `#prompt`
     // relation is not an equation: the author said it binds nothing, and
@@ -811,6 +818,7 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
     if (el.attrs.isLibrary === true) continue;
     if (!isBindingEdge(el)) continue;
     if (!inScope(el)) continue;
+    yield;
     const s = carriedEnd(model, el.source?.[0]);
     const t = carriedEnd(model, el.target?.[0]);
     if (s === undefined || t === undefined) continue;
@@ -853,7 +861,9 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
   // sweep orients in this order, so a plain check never fixes an instance
   // variable a fact determines (`constraint { p.sub.x == 1.0 }` beside P's
   // `assert constraint { sub.x == 10.0 }` made p.sub.x 1).
+  yield;
   const instances = instanceSystem(model, scopeId);
+  yield;
   for (const id of instances.unreadable) unreadable.add(id);
   for (const [v, by] of instances.held) for (const id of by) holdVar(held, v, id);
   const all = [...instances.eqs, ...eqs];
@@ -922,7 +932,9 @@ function gatherSystem(model: Model, scopeId?: ElementId): GatheredSystem {
       }
     }
   }
+  yield;
   pastCapUnreadable(model, all, unreadable, scopeId);
+  yield;
   const cut = headBindingsCarrying(model, all, relationOf);
   return { eqs: cut.size === 0 ? all : all.filter((eq) => !cut.has(eq)), unreadable, relationOf, held };
 }
@@ -2244,8 +2256,18 @@ const SOLVED = new WeakMap<Model, Map<string, { rev: number; core: SolveCore }>>
  * freedom is a choice, not an answer, and nothing is judged at it.
  */
 export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
+  return drain(solveSteps(model, opts));
+}
+
+/**
+ * {@link solve} in steps, for the page: yields between the elements it seeds and gathers, the passes of the propagation, and
+ * the values it reads again at the end, never while a table kept per revision is half filled. The solve is of the model as it
+ * was at the first step: to be dropped when the model changes.
+ */
+export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveResult> {
   model = pathValuesNested(model);
-  const core = solveCore(model, opts);
+  yield;
+  const core = yield* solveCoreSteps(model, opts);
   const values = determinedValues(core);
   // Nor is the end of a binding whose other end the model gives another value: the solve stopped at one of the two. Nor
   // one read from a feature two asserted equations define, or from one a binding and an equation give two values
@@ -2256,6 +2278,7 @@ export function solve(model: Model, opts: SolveOptions = {}): SolveResult {
     const memo: DerivationMemo = new Map();
     const withheld = new Set<ElementId>();
     for (const id of values.keys()) {
+      yield;
       const f = model.get(id);
       if (f === undefined) continue;
       const apart = !hasStatedValue(model, f) && boundApart(model, id, memo);
@@ -2399,10 +2422,14 @@ function plainPoint(model: Model, opts: SolveOptions): Map<ElementId, number> {
 }
 
 function solveCore(model: Model, opts: SolveOptions = {}): SolveCore {
+  return drain(solveCoreSteps(model, opts));
+}
+
+function* solveCoreSteps(model: Model, opts: SolveOptions = {}): Steps<SolveCore> {
   // Every surface asks the same solve of an unchanged model — the numeric
   // checks, the analysis report, feasibility — so it is solved once. Each
   // caller gets a point of its own; the sets are read, never written.
-  if (opts.fixed !== undefined) return solveUncached(model, opts);
+  if (opts.fixed !== undefined) return yield* solveUncached(model, opts);
   let byKey = SOLVED.get(model);
   if (!byKey) {
     byKey = new Map();
@@ -2411,13 +2438,15 @@ function solveCore(model: Model, opts: SolveOptions = {}): SolveCore {
   const key = `${opts.scopeId ?? ''} ${opts.tol ?? ''} ${opts.maxIter ?? ''}`;
   let hit = byKey.get(key);
   if (!hit || hit.rev !== model.rev) {
-    hit = { rev: model.rev, core: solveUncached(model, opts) };
+    // Of the revision it began at, not the one it ends at: a model that moved meanwhile is not given this solve as its own.
+    const { rev } = model;
+    hit = { rev, core: yield* solveUncached(model, opts) };
     byKey.set(key, hit);
   }
   return { ...hit.core, point: new Map(hit.core.point) };
 }
 
-function solveUncached(model: Model, opts: SolveOptions): SolveCore {
+function* solveUncached(model: Model, opts: SolveOptions): Steps<SolveCore> {
   const tol = opts.tol ?? 1e-9;
   const maxIter = Math.max(1, opts.maxIter ?? 200);
 
@@ -2439,6 +2468,7 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
   const seeds: DerivationMemo = new Map();
   for (const el of model.all()) {
     if (values.has(el.id) || el.attrs.isLibrary === true) continue;
+    yield;
     const v = numericSeedOf(model, el, seeds);
     if (v !== undefined) values.set(el.id, v);
   }
@@ -2449,7 +2479,8 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
   // moves with that value, and taken as known it was published and judged.
   const known = new Set<ElementId>(values.keys());
 
-  const { eqs, unreadable, relationOf, held: readByAsserts } = gatherSystem(model, opts.scopeId);
+  const { eqs, unreadable, relationOf, held: readByAsserts } = yield* gatherSystemSteps(model, opts.scopeId);
+  yield;
   const defined = definedFeatures(eqs, unreadable);
   // A `default` a binding made give way is fixed by that binding alone, or
   // stays free: never solved from an assert or a check ({@link givenWayDefaults}).
@@ -2482,9 +2513,11 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
   const own = held.size === 0 ? eqs : eqs.filter((eq) => !isCheck(eq) || !eq.vars.some((v) => held.has(v)));
   // Numeric binding-propagated values (seed additional equalities) — never a
   // value that contradicts a binding it overrides, which nothing here reads.
+  yield;
   const propagated = numericPropagation(model, new Map([...fixedIds].map((id) => [id, values.get(id)!])));
   const definitions = sharedDefinitions(model);
   for (const id of propagated.keys()) {
+    yield;
     const el = model.get(id);
     if (el && el.attrs.value !== undefined && (definitions.contradiction(el) || statedAgainstBoundSomewhere(model, el))) {
       propagated.delete(id);
@@ -2739,6 +2772,7 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
     // Propagation fixpoint: bindings + single-unknown equation orientation.
     let changed = true;
     while (changed && iterations < maxIter) {
+      yield;
       changed = false;
       iterations++;
 
@@ -2791,12 +2825,15 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
     const unknowns = remainingUnknowns(eqs, values, fixedIds).filter((v) => !unreadable.has(v) && !givenWay.has(v));
     if (unknowns.length === 0) break;
     iterations++;
+    yield;
     const moved = newtonSolve(own, unknowns, values, fixedIds, tol, maxIter, defined, unreadable, used);
     if (moved) progressing = true;
     else break;
   }
 
+  yield;
   const { residual, determined, withinTol, capped } = residualSummary(eqs, values, tol);
+  yield;
   const converged = determined && withinTol;
   // What the definitions alone determine over what the model states is given
   // as well — but it stays a column of the freedom analysis, its definitions
@@ -2840,6 +2877,7 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
       .filter(isCheck)
       .sort((a, b) => a.vars.length - b.vars.length || (a.raw < b.raw ? -1 : a.raw > b.raw ? 1 : 0)),
   ];
+  yield;
   const free =
     unsettled.size === 0
       ? freeFeatures(rows(own), values, stated)
@@ -2852,6 +2890,7 @@ function solveUncached(model: Model, opts: SolveOptions): SolveCore {
   // two that disagree, the one it took is the one written first, so none holds
   // there; of two that agree, the one written first was imposed and the other
   // judged satisfied, and the other way round — both are design equations.
+  yield;
   const { contested, rival, curved, agreeing } = designReadings(
     eqs,
     values,
@@ -5889,9 +5928,15 @@ const MOE_NAME_RE = /moe|measure|objective/i;
  * the model states, and it turned on the order of the text.
  */
 export function evaluateMoEs(model: Model): MeasureResult[] {
+  return drain(evaluateMoEsSteps(model));
+}
+
+/** {@link evaluateMoEs} in steps, for the page: as {@link solveSteps}, and yields before each measure. */
+export function* evaluateMoEsSteps(model: Model): Steps<MeasureResult[]> {
   model = pathValuesNested(model);
-  const solved = solve(model);
-  const unitBlind = unitBlindIds(model);
+  const solved = yield* solveSteps(model);
+  yield;
+  const unitBlind = yield* unitBlindIds(model);
   const out: MeasureResult[] = [];
   const seen = new Set<ElementId>();
   const seeds: DerivationMemo = new Map();
@@ -5899,6 +5944,7 @@ export function evaluateMoEs(model: Model): MeasureResult[] {
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || seen.has(el.id)) continue;
     if (!isMoeFeature(model, el)) continue;
+    yield;
     seen.add(el.id);
 
     // A value two asserted equations give two values, or one tied to it, is read from no equation: not the solve's,
@@ -5960,10 +6006,11 @@ export function evaluateMoEs(model: Model): MeasureResult[] {
  * that half by labelling only values the solver itself produced — the two
  * conditions together, never this one alone.
  */
-function unitBlindIds(model: Model): Set<ElementId> {
+function* unitBlindIds(model: Model): Steps<Set<ElementId>> {
   const memo: DerivationMemo = new Map();
   const out = new Set<ElementId>();
-  for (const eq of gatherConstraints(model)) {
+  for (const eq of (yield* gatherSystemSteps(pathValuesNested(model))).eqs) {
+    yield;
     if (eq.scale) continue;
     const dimensioned = (id: ElementId): boolean => {
       const d = featureDimension(model, baseIdOf(id), memo);
@@ -6924,15 +6971,24 @@ export function checkConstraintsNumeric(
   model: Model,
   opts: SolveOptions = {},
 ): NumericConstraintResult[] {
+  return drain(checkConstraintsNumericSteps(model, opts));
+}
+
+/** {@link checkConstraintsNumeric} in steps, for the page: as {@link solveSteps}, and yields before each relation and each row. */
+export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions = {}): Steps<NumericConstraintResult[]> {
   model = pathValuesNested(model);
+  yield;
   const own = opts.fixed !== undefined ? plainPoint(model, opts) : undefined;
-  const core = solveCore(model, opts);
-  const rows = numericRows(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
-  const said = rows.map((r) => {
+  const core = yield* solveCoreSteps(model, opts);
+  const rows = yield* numericRowsSteps(model, core, Math.max(opts.tol ?? 1e-9, 1e-6), undefined, own, fixedKeysOf(opts, core.point));
+  const out: NumericConstraintResult[] = [];
+  for (const r of rows) {
+    yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
-    return call === undefined ? r : { ...r, reason: call };
-  });
-  return opts.fixed !== undefined ? said : said.map((r) => withoutTwoValues(model, r));
+    const said = call === undefined ? r : { ...r, reason: call };
+    out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
+  }
+  return out;
 }
 
 /**
@@ -6972,6 +7028,18 @@ function numericRows(
   modelPoint?: ReadonlyMap<ElementId, number>,
   fixed: ReadonlySet<ElementId> = new Set(),
 ): NumericConstraintResult[] {
+  return drain(numericRowsSteps(model, core, tol, only, modelPoint, fixed));
+}
+
+/** {@link numericRows} in steps: yields before each relation, and before each row it reads again. */
+function* numericRowsSteps(
+  model: Model,
+  core: SolveCore,
+  tol: number,
+  only?: ReadonlySet<ElementId>,
+  modelPoint?: ReadonlyMap<ElementId, number>,
+  fixed: ReadonlySet<ElementId> = new Set(),
+): Steps<NumericConstraintResult[]> {
   // What the solve DETERMINED: a value along a design freedom is no value to
   // judge at — the unit-aware fallback and the residuals read only these.
   const values = determinedValues(core);
@@ -6992,6 +7060,8 @@ function numericRows(
   // in the same words.
   let swept: ConstraintCheck[] | undefined;
   const sweep = (): ConstraintCheck[] => (swept ??= checkConstraints(model));
+  // Read for the rows of the whole sweep in any case ({@link contextRows}, below), so before the first row asks, in steps.
+  if (!only) swept = yield* checkConstraintsSteps(model);
   let checks: Map<ElementId, string> | undefined;
   const checkSentence = (id: ElementId): string | undefined => {
     checks ??= new Map(sweep().map((c) => [c.id, c.message.replace(/^Could not evaluate: /, '')]));
@@ -7026,6 +7096,7 @@ function numericRows(
     // three surfaces are silent about it, and `analysisReport` lists every
     // `violated` row here as a warning in the same Problems panel.
     if (isNonNormativeStatement(model, original.id)) continue;
+    yield;
     let el = original;
     const written = original.attrs.expression;
     if (typeof written !== 'string' || written.trim() === '') {
@@ -7584,6 +7655,7 @@ function numericRows(
   // says a name it reads has no value in scope: a partner of an unread valued part has none because the
   // binding carries one this tool does not read, which is the cause the other surfaces name.
   for (const r of out) {
+    yield;
     const unresolved =
       r.result === 'unknown' && r.cause === undefined && r.context === undefined && isUnresolvedSentence(r.reason ?? '');
     if (r.conflict !== undefined || (r.result === 'unknown' && !unresolved)) continue;
@@ -7602,6 +7674,7 @@ function numericRows(
   // unknown as it was, but says what the validation surface says — the binding, and that its defaults differ —
   // where "L has no value in scope" named neither.
   for (const r of out) {
+    yield;
     if (
       r.conflict !== undefined || r.result !== 'unknown' || r.cause !== undefined || r.context !== undefined ||
       !isUnresolvedSentence(r.reason ?? '')
@@ -7615,6 +7688,7 @@ function numericRows(
   // already unknown keeps its sentence — except one that says the solve did not converge: the pair is why, and the
   // other surfaces say so.
   for (const r of out) {
+    yield;
     if (r.conflict !== undefined || (r.result === 'unknown' && !(r.reason ?? '').startsWith(UNSETTLED_HEAD))) continue;
     const contradicted = contradictedDefinitionRefusal(model, r.context?.baseId ?? r.id, r.raw, r.context);
     if (contradicted === undefined) continue;
@@ -7631,6 +7705,7 @@ function numericRows(
   // the solve read M from the assert alone.
   // Per instance and on a definition's own row too, at the path the package reads it by (headStandsAgainstAbove).
   for (const r of out) {
+    yield;
     if (r.conflict !== undefined || r.result === 'unknown') continue;
     const contextId = r.context?.contextId ?? model.get(r.id)?.ownerId;
     if (contextId == null) continue;
@@ -7654,6 +7729,7 @@ function numericRows(
   // L` for w's `L = 5.0`, where the solve read M at the 5 alone). Per instance too: the name is read at the
   // instance's path in its context.
   for (const r of out) {
+    yield;
     if (r.conflict !== undefined || r.result === 'unknown') continue;
     const contextId = r.context?.contextId ?? model.get(r.id)?.ownerId;
     if (contextId == null) continue;
@@ -7673,6 +7749,7 @@ function numericRows(
   // (undecidedPartnersRead, U7): neither has a value, so the point the solve
   // chose for it judges nothing, as the validation surface judges nothing.
   for (const r of out) {
+    yield;
     if (r.conflict !== undefined || r.result === 'unknown' || r.imposed === true || r.context !== undefined) continue;
     const el = model.get(r.id);
     if (!el || undecidedPartnersRead(model, el, relationNamesOf(r.raw), memo).length === 0) continue;

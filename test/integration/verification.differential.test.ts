@@ -1515,9 +1515,11 @@ describe('a value read where its inputs are changed is that context’s own, and
       withRequirements: true,
       sourceText: req,
     });
-    // P's own x, bounded by B's assert read in B2: p's e, over B2's x, is
-    // another instance's, and tightens nothing of P's.
-    expect([withReq.bounds.map((b) => [b.outcome, b.value]), withReq.exitCode]).toEqual([[['optimum', 100]], 0]);
+    // What B asserts is of a B: a plain P with x = 1000 keeps every relation of the model, so P's own x has no bound. That of
+    // a B has B's 100, and p's e, over B2's x, tightens neither.
+    expect([withReq.bounds.map((b) => [b.outcome, b.value]), withReq.exitCode]).toEqual([[['unbounded', null]], 0]);
+    const ofB = await boundsReport(m, { measure: 'BD::B::x', sense: 'max', freeAll: true, withRequirements: true, sourceText: req });
+    expect([ofB.bounds.map((b) => [b.outcome, b.value]), ofB.exitCode]).toEqual([[['optimum', 100]], 0]);
     const ax = `package BA { ${P}
     part def Q { part p : P2; assert constraint cap { p.e <= 1.0 } }
     part q : Q; }`;
@@ -2950,11 +2952,11 @@ describe('two instances of a feature with no value are two unknowns, on every co
         [1, ['CellReq on c2']],
       ],
     ]);
-    // A sub-contract read over another instance than the system reads is no
-    // premise about the system's: every Pack's c1 is CellReq's, pack's too,
-    // and a usage's c1 says nothing of every Pack's. Neither is refuted.
-    for (const [name, text] of [
+    // Every Pack's c1 is CellReq's, and pack is a Pack: its c1 is too. And
+    // pack's own cells are those of the system, which pack is.
+    for (const [cause, name, text] of [
       [
+        'CellReq',
         'every Pack’s c1, the system a usage that says something of its own',
         `package RU {
     part def Cell { attribute x : ScalarValues::Real; }
@@ -2966,6 +2968,7 @@ describe('two instances of a feature with no value are two unknowns, on every co
     satisfy CellReq by Pack::c1; }`,
       ],
       [
+        'CellReq on c2',
         'pack’s cells, the system read at every Pack',
         `package RU {
     part def Cell { attribute x : ScalarValues::Real; }
@@ -2980,9 +2983,9 @@ describe('two instances of a feature with no value are two unknowns, on every co
     ] as const) {
       const m = await contextModel(text, 'RU');
       const r = await refinementReport(m, { sourceText: text });
-      expect([r.notRefined, r.groups[0].code, r.exitCode], name).toEqual([0, 'verification/refinement-undecided', 2]);
+      expect([r.refined, r.notRefined, r.groups[0].code, r.exitCode], name).toEqual([1, 0, null, 0]);
       const t = await faultTreeReport(m, { sourceText: text });
-      expect([t.groups[0].outcome, t.groups[0].cutSets.length], name).toEqual(['inconclusive', 0]);
+      expect([t.groups[0].outcome, t.groups[0].cutSets.map((c) => c.shortIds)], name).toEqual(['cut-sets', [[cause]]]);
     }
   });
 
@@ -3005,11 +3008,14 @@ describe('two instances of a feature with no value are two unknowns, on every co
       const r = await refinementReport(await contextModel(text, name), { sourceText: text });
       expect([r.refined, r.notRefined, r.exitCode], name).toEqual([1, 0, 0]);
     }
-    // Sys's `satisfy CompReq by c1`, where sys's c1 is 50, is read for no instance (its rows abstain): the
-    // decomposition is undecided, never `not refined` over C's generic load as it was before.
+    // Sys's `satisfy CompReq by c1` is a promise of the c1 of each Sys, sys's too: refined, as RF1's text says it with
+    // `by sys.c1` over the same 50. A refinement reads promises and no value; that this one is not kept is for `verify`.
     const rf5 = pkg('RF5', 'part def Sys { part c1 : C; satisfy CompReq by c1; } part sys : Sys { part :>> c1 { attribute :>> load = 50.0; } }', '');
     const r5 = await refinementReport(await contextModel(rf5, 'RF5'), { sourceText: rf5 });
-    expect([r5.notRefined, r5.groups[0].code, r5.exitCode]).toEqual([0, 'verification/refinement-undecided', 2]);
+    expect([r5.refined, r5.notRefined, r5.groups[0].code, r5.exitCode]).toEqual([1, 0, null, 0]);
+    const direct = rf5.replace('satisfy CompReq by c1;', '').replace('satisfy SysReq by sys;', 'satisfy SysReq by sys; satisfy CompReq by sys.c1;');
+    const d5 = await refinementReport(await contextModel(direct, 'RF5'), { sourceText: direct });
+    expect([d5.refined, d5.notRefined, d5.groups[0].code, d5.exitCode]).toEqual([1, 0, null, 0]);
   });
 
   withZ3('a subject bound to a chain is that chain’s instance, and no other requirement’s', async () => {
@@ -3200,8 +3206,10 @@ describe('a redefinition is the feature in its context, and a value written with
     part q : Q { attribute :>> L = 2.0; }
     part q9 :> q { attribute :>> L = 50.0; } }`;
     const m = await contextModel(text, 'E1');
-    const c = await consistencyReport(m, { sourceText: text });
+    const c = await consistencyReport(m, { withValues: true, sourceText: text });
     expect([c.refused, c.exitCode]).toEqual([1, 2]);
+    // With the values released there are no two of L to contradict, and the row is read.
+    expect((await consistencyReport(m, { sourceText: text })).refused).toBe(0);
     const b = await boundsReport(m, { measure: 'q.p.load', sense: 'both', sourceText: text });
     expect([b.bounds.map((x) => x.outcome), b.exitCode]).toEqual([['inconclusive', 'inconclusive'], 2]);
   });
@@ -5999,6 +6007,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // whichever came first, and read 50 (or 60 for `:> Q3, Q2`) beside the `#clash` that says neither is read.
     // The copy read P's default 1 until per-instance-rest S3, which holds the `#clash` for the copy too: q's L and
     // q's p's load read neither value on the check, the literal engine and the numeric surface.
+    // `attribute :>> L` is found by the name L, so the copy stands on one of the two, as with `attribute L :>> L`: not read.
     'mapper-mi1': probe(`package MI1 {
         part def P { attribute load default = 1.0; attribute m2 = 10.0 - load; }
         part def Q { attribute L; part p : P; }
@@ -6011,9 +6020,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint u50 { q.L == 50.0 }
       }`, {
       'MI1::Q3::«AttributeUsage» in MI1::Q23#clash': ['F/-/F/-', 'F'],
-      'MI1::t50': ['?/?/?/X', '?'],
-      'MI1::t60': ['?/?/?/X', '?'],
-      'MI1::u50': ['?/?/?/X', '?'],
+      'MI1::t50': ['?/?/?/?', '?'],
+      'MI1::t60': ['?/?/?/?', '?'],
+      'MI1::u50': ['?/?/?/?', '?'],
     }),
     // The same where the usage is itself the diamond (`part q : Q2, Q3`), and where q's own L is an explicit
     // valueless redefinition rather than the copy (`attribute :>> L;`): both read P's default 1 through q's L on
@@ -6031,9 +6040,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint u50 { q.L == 50.0 }
       }`, {
       'MI1D::Q3::«AttributeUsage» in MI1D::q#clash': ['F/-/F/-', 'F'],
-      'MI1D::t1': ['?/?/?/X', '?'],
-      'MI1D::t50': ['?/?/?/X', '?'],
-      'MI1D::u50': ['?/?/?/X', '?'],
+      'MI1D::t1': ['?/?/?/?', '?'],
+      'MI1D::t50': ['?/?/?/?', '?'],
+      'MI1D::u50': ['?/?/?/?', '?'],
     }),
     'mapper-mi3': probe(`package MI3 {
         part def P { attribute load default = 1.0; attribute m2 = 10.0 - load; }
@@ -16187,8 +16196,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part d : D;
       }`, {
       'SC::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
-      'SC::RF::«ConstraintUsage» in SC::D::«Satisfy»': ['?/-/?/-', '?'],
-      'SC::RF::«ConstraintUsage» in SC::W::p1': ['-/?/-/?', '?'],
+      // The package has one w, whose p1 has 50: as in pa3-import, where a package says it (`part :>> p1` is found by its name).
+      'SC::RF::«ConstraintUsage» in SC::D::«Satisfy»': ['F/-/F/-', 'F'],
+      'SC::RF::«ConstraintUsage» in SC::w::p1': ['-/F/-/F', 'F'],
     }),
     'sat-nested-pa3-amb-ab': probe(`package AA {
         part def T0 { attribute load default = 1.0; }
@@ -16200,7 +16210,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'AA::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
       'AA::RF::«ConstraintUsage» in AA::In::«Satisfy»': ['?/-/?/-', '?'],
-      'AA::RF::«ConstraintUsage» in AA::W::p1': ['-/?/-/?', '?'],
+      'AA::RF::«ConstraintUsage» in AA::L1::w::p1': ['-/?/-/?', '?'],
     }),
     'sat-nested-pa3-amb-ba': probe(`package AB {
         part def T0 { attribute load default = 1.0; }
@@ -16212,7 +16222,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'AB::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
       'AB::RF::«ConstraintUsage» in AB::In::«Satisfy»': ['?/-/?/-', '?'],
-      'AB::RF::«ConstraintUsage» in AB::W::p1': ['-/?/-/?', '?'],
+      'AB::RF::«ConstraintUsage» in AB::L2::w::p1': ['-/?/-/?', '?'],
     }),
     'sat-nested-pa3-amb-member': probe(`package AC {
         part def T0 { attribute load default = 1.0; }
@@ -16222,6 +16232,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         package In { import L1::*; part w : W { part :>> p1 { attribute :>> load = 60.0; } } satisfy RF by w.p1; }
       }`, {
       'AC::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
+      // In's own w hides the imported one: its p1 has 60.
+      'AC::RF::«ConstraintUsage» in AC::In::«Satisfy»': ['F/-/F/-', 'F'],
+      'AC::RF::«ConstraintUsage» in AC::In::w::p1': ['-/F/-/F', 'F'],
     }),
     'sat-nested-pa3-amb-deep': probe(`package AD {
         part def T0 { attribute load default = 1.0; }
@@ -16233,7 +16246,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'AD::RF::«ConstraintUsage»': ['T/T/T/T', 'T'],
       'AD::RF::«ConstraintUsage» in AD::In::«Satisfy»': ['?/-/?/-', '?'],
-      'AD::RF::«ConstraintUsage» in AD::W::p1': ['-/?/-/?', '?'],
+      'AD::RF::«ConstraintUsage» in AD::L1::w::p1': ['-/?/-/?', '?'],
     }),
     'pa5-quoted-dot': probe(`package PA5Q {
         part def P { attribute 'a.b' : Real = 3.0; attribute 'x:y' : Real = 5.0; }
@@ -22712,8 +22725,7 @@ describe('one symbol per instance, and every instance holds what its types hold'
     }
     // A dotted path the name walk WITHHOLDS (`u.k`: the walk cannot follow the
     // binding's end, and offers only `u.w`) through the resolver a relation body
-    // goes through: the definition's feature, under the qualified spelling's own
-    // symbol.
+    // goes through: u's own k, which redefines U's with no name of its own.
     const seedRedef = `package RS {
     part def P { attribute a default = 11.0; attribute b default = 12.0; }
     part def P2 :> P { attribute :>> a default = 13.0; }
@@ -22726,12 +22738,12 @@ describe('one symbol per instance, and every instance holds what its types hold'
     constraint c16 { u.k == 16.0 } }`;
     const ms = await contextModel(seedRedef, 'RS');
     const rowsS = obligationsOf(ms);
-    for (const spelling of ['u.k', 'RS::U::k']) {
+    for (const [spelling, named] of [['u.k', 'RS::u::k'], ['RS::U::k', 'RS::U::k']] as const) {
       const freed = resolveFreeFeatures(ms, [spelling], rowsS);
       expect([freed.unresolved, freed.unread, [...freed.qualifiedNames]], spelling).toEqual([
         [],
         [],
-        ['RS::U::k'],
+        [named],
       ]);
     }
   });

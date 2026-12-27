@@ -100,10 +100,13 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isOutsideTheFragment } from './engines/literal';
+import { readOf } from './path-values';
+import { releasedRows } from './released-values';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
 import {
   clauseRowIdOf,
+  isFreedValueAxiom,
   obligationsOf,
   reachOfRow,
   reachedBy,
@@ -762,6 +765,8 @@ function refusalOf(row: EncodedRow, requirement: string | null): RefusedRelation
 interface Prepared {
   /** The feature values released because they are literals, sorted. */
   released: string[];
+  /** Those names, and that of each instance the value was the value of ({@link releasedRows}). */
+  free: ReadonlySet<string>;
   /** The structural axioms, encoded. */
   axiomUnits: Unit[];
   /** Structural axioms nothing could encode. */
@@ -791,19 +796,20 @@ interface Prepared {
  * model.
  */
 function prepare(model: Model, withValues: boolean): Prepared {
-  const rows = obligationsOf(model);
+  const stated = obligationsOf(model);
 
   // THE RELEASE. Everything that carries a literal value goes, unless the
   // caller asked for the other question — see {@link isLiteralValueAxiom}.
-  const literalRows = rows.filter((r) => isLiteralValueAxiom(model, r));
+  const literalRows = stated.filter((r) => isLiteralValueAxiom(model, r));
   const released = withValues
     ? []
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
-  const free = new Set(released);
+  // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
+  const { rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
-  const encoded = new Map<ElementId, EncodedRow>();
-  for (const row of rows) encoded.set(row.element.id, encodeRow(row, free));
+  const encoded = new Map<Obligation, EncodedRow>();
+  for (const row of rows) encoded.set(row, encodeRow(row, free));
 
   // The structural axioms: every axiom row that survived the release.
   const axiomUnits: Unit[] = [];
@@ -811,8 +817,8 @@ function prepare(model: Model, withValues: boolean): Prepared {
   const axiomsRefusedReach: Prepared['axiomsRefusedReach'] = [];
   for (const row of rows) {
     if (row.role !== 'axiom') continue;
-    if (releasedIds.has(row.element.id)) continue;
-    const e = encoded.get(row.element.id);
+    if (releasedIds.has(row.element.id) || (row.source === 'feature-value' && isFreedValueAxiom(row, free))) continue;
+    const e = encoded.get(row);
     if (!e) continue;
     if (!e.encoded) {
       const relation = refusalOf(e, null);
@@ -842,7 +848,7 @@ function prepare(model: Model, withValues: boolean): Prepared {
     // refused it: it is a requirement with prose and no body, counted on its
     // own further down rather than listed as something a gate turned down.
     if (row.source === 'none') continue;
-    const e = encoded.get(row.element.id);
+    const e = encoded.get(row);
     if (!e) continue;
     const list = clausesOf.get(id);
     if (list) list.push(e);
@@ -856,7 +862,8 @@ function prepare(model: Model, withValues: boolean): Prepared {
     axiomsRefusedReach,
     clausesOf,
     contracts: contractsOf(model),
-    rows,
+    rows: [...rows],
+    free,
   };
 }
 
@@ -980,8 +987,8 @@ export function consistencyCensus(
   const prepared = prepare(model, withValues);
   const groups = groupBySubject(model, prepared.contracts, opts.subjectId);
   const out: ConsistencyGroup[] = [];
-  for (const group of groups) {
-    const census = censusOf(group.contracts, prepared.clausesOf);
+  for (const { group, asked, own } of askedOf(model, groups, prepared, withValues)) {
+    const census = censusOf(group.contracts, clausesIn(asked, group, own.clausesOf));
     out.push({
       subject: group.subject,
       requirements: census.requirements,
@@ -1055,10 +1062,8 @@ export async function checkConsistency(
   const minimize = opts.minimize === true;
   const maxCore = opts.maxCore ?? DEFAULT_MAX_CORE;
   const timeoutMs = opts.timeoutMs;
-  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach, clausesOf, contracts, rows } = prepare(
-    model,
-    withValues,
-  );
+  const prepared = prepare(model, withValues);
+  const { released, axiomUnits, axiomsRefused, axiomsRefusedReach, contracts } = prepared;
   const groups = groupBySubject(model, contracts, opts.subjectId);
 
   // STEP 0, once per run: is the model's own axiom set satisfiable at all? A
@@ -1087,39 +1092,43 @@ export async function checkConsistency(
   // The numeric surface's reading of every relation at the model's values,
   // once per run and only when a set asks for it: its own refused clause, or a
   // conflict found at those values (`--with-values`).
-  let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
-  const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksByRow(checkConstraints(model)));
-  let violated: ReadonlySet<ElementId> | undefined;
-  const violatedAtValues = (): ReadonlySet<ElementId> => {
-    if (violated === undefined) {
-      const guarantees = new Set(rows.filter((r) => r.role === 'obligation').map((r) => r.element.id));
-      violated = new Set(
-        [...checksAtValues().values()]
-          .filter((c) => c.result === 'violated' && guarantees.has(c.id))
-          .map((c) => c.id),
-      );
-    }
-    return violated;
+  const readAtValues = (of: Model, rows: readonly Obligation[]): Pick<JudgeInput, 'checksAtValues' | 'violatedAtValues'> => {
+    let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
+    const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksByRow(checkConstraints(of)));
+    let violated: ReadonlySet<ElementId> | undefined;
+    const violatedAtValues = (): ReadonlySet<ElementId> => {
+      if (violated === undefined) {
+        const guarantees = new Set(rows.filter((r) => r.role === 'obligation').map((r) => r.element.id));
+        violated = new Set(
+          [...checksAtValues().values()]
+            .filter((c) => c.result === 'violated' && guarantees.has(c.id))
+            .map((c) => c.id),
+        );
+      }
+      return violated;
+    };
+    return { checksAtValues, violatedAtValues };
   };
+  const atValues = new Map<Model, ReturnType<typeof readAtValues>>();
 
   const out: ConsistencyGroup[] = [];
-  for (const group of groups) {
+  for (const { group, asked, own } of askedOf(model, groups, prepared, withValues)) {
+    if (!atValues.has(asked)) atValues.set(asked, readAtValues(asked, own.rows));
     const judged = await judgeGroup({
       subject: group.subject,
       contracts: group.contracts,
-      clausesOf,
-      axiomUnits,
-      axiomsRefused,
-      axiomsRefusedReach,
+      clausesOf: clausesIn(asked, group, own.clausesOf),
+      axiomUnits: own.axiomUnits,
+      axiomsRefused: own.axiomsRefused,
+      axiomsRefusedReach: own.axiomsRefusedReach,
       axiomOutcome,
       axiomCore,
-      model,
+      model: asked,
       backend: opts.backend,
       timeoutMs,
       withValues,
-      violatedAtValues,
-      checksAtValues,
-      released: new Set(released),
+      ...atValues.get(asked)!,
+      released: own.free,
       minimize,
       maxCore,
       rollup: run,
@@ -1240,6 +1249,39 @@ function groupBySubject(
     out.push({ subject: null, contracts: untyped });
   }
   return out;
+}
+
+/**
+ * `model` as the set of `group` reads it: every requirement of it of the group's own subject. A W has one y, the one it has from
+ * V, and what V's requirement asks of `s.y` is asked of that one, at the value a W has it at. Read each of its own type, `V::y`
+ * and `W::y` were two unknowns, and `y >= 9.5` of every V beside `y <= 2.5` of a W was "consistent".
+ */
+function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepared, withValues: boolean): { group: SubjectGroup; asked: Model; own: Prepared }[] {
+  const readings = readOf(model, groups.map((g) => ({ requirements: g.contracts.map((c) => c.id), of: g.subject?.typeId })));
+  const made = new Map<Model, Prepared>([[model, prepared]]);
+  return groups.map((group, i) => {
+    const asked = readings[i]!;
+    if (!made.has(asked)) made.set(asked, prepare(asked, withValues));
+    return { group, asked, own: made.get(asked)! };
+  });
+}
+
+/**
+ * The clauses the set of `group` answers for. One read for the subject of a requirement that specialises its own (`A in B`, of
+ * an H2 where A is of any H) is asked where that requirement is: no H that is no H2 has to meet it.
+ */
+function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<ElementId, EncodedRow[]>): ReadonlyMap<ElementId, EncodedRow[]> {
+  const members = new Set(group.contracts.map((c) => c.id));
+  const heirOf = (row: Obligation): ElementId | undefined => {
+    const at = row.instance === undefined ? undefined : model.get(row.instance.contextId);
+    const heir = at?.attrs.requirementRole === 'subject' && at.ownerId != null ? at.ownerId : at?.id;
+    return heir !== undefined && /^Requirement(Definition|Usage)$/.test(model.get(heir)?.eClass ?? '') ? heir : undefined;
+  };
+  const asked = (id: ElementId, row: Obligation): boolean => {
+    const heir = heirOf(row);
+    return heir === undefined || heir === id || members.has(heir);
+  };
+  return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row))]));
 }
 
 /**

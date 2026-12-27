@@ -106,14 +106,21 @@ describe('a parallel state inside a parallel state: the explorer and the interpr
       const id = find(model, 'P::M').id;
       expect(parallelRefusal(model, id)).toBeUndefined();
       expect(exploreMachine(model, id).unsupported).toEqual([]);
+      let readings = 0;
       for (const seq of sequences(4)) {
         const run = runStateMachine(model, id, seq);
         if (run.unopened !== undefined || run.refused !== undefined) continue; // a stop the explorer refuses statically
+        // A guard that the exits of the nested regions change: the walk does not decide it, and the run says it is one reading.
+        if (JSON.stringify(run.undecided ?? '').includes('is asked once the states inside are left')) {
+          readings++;
+          continue;
+        }
         const want = run.activeStates.map((s: string) => model.qualifiedName(s)).sort();
         const got = drive(model, id, seq);
         expect([...got.leaves].sort(), `${name} after ${seq.join(',')}`).toEqual(want);
         expect(got.store, `${name} store after ${seq.join(',')}`).toEqual(Object.fromEntries(run.valueStore));
       }
+      expect(readings > 0, name).toBe(name === 'a completion that waits for the last nested region');
     });
   }
 

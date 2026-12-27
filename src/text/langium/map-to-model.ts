@@ -46,6 +46,7 @@ import {
   type ElementId,
   type ElementRecord,
   type AttrValue,
+  type ChangeEvent,
 } from '@core/index';
 import {
   childNamed,
@@ -76,6 +77,8 @@ import { resolveName } from '@semantics/resolve-names';
 import { RM_METADATA_NAME, VERIFICATION_METHOD_VALUES, negatedClauseExpression } from '@semantics/requirements';
 import { VERIFICATION_METHOD_DEF } from '@semantics/verify';
 import type { AstNode, CstNode } from 'langium';
+import { GrammarUtils } from 'langium';
+import { ENDS_INHERITED_BY, endsInheritedFrom } from '@semantics/connectors';
 import type { ParseResult, ParseDiagnostic } from '../types';
 import type { TextRange } from '@validation/types';
 import { parseDocument } from './module';
@@ -711,8 +714,99 @@ export function resolveConnectorFeatureChains(model: Model): number {
       if (el.attrs.isLibrary === true) continue;
       resolved += resolveChainEndpointsOf(model, el);
     }
+    inheritConnectionEnds(model);
   });
   return resolved;
+}
+
+/** The names of a path and what stands between them, quoted names whole. */
+const PATH_PARTS = /'(?:\\.|[^'\\])*'|::|\.|[^.:'\s]+/g;
+
+/** What a connection has of the one whose ends it inherits, beside the ends. */
+const INHERITED_END_ATTRS = ['sourceEndName', 'targetEndName', 'sourceCrossMult', 'targetCrossMult'] as const;
+
+/**
+ * Give a connection that writes no ends (`connection :>> l { attribute cap = 5; }`) those of the one it redefines or subsets
+ * ({@link endsInheritedFrom}), as its owner has them: the path the other was written by, read in this one's owner, so a part
+ * the owner redefines is the part it joins there. `attrs.endsInherited` keeps which, and Save leaves them out while they are.
+ * Read again after an edit ({@link settleInheritedEnds}), they follow the other's; one a person moved is the connection's own.
+ *
+ * @returns the ends that connections had and have no more.
+ */
+function inheritConnectionEnds(model: Model): ElementId[] {
+  const left: ElementId[] = [];
+  // Down from the model's own packages: the library is ten times what most models are, and this is done after every edit.
+  const able: ElementRecord[] = [];
+  const todo = [...model.roots()].reverse();
+  while (todo.length > 0) {
+    const el = todo.pop()!;
+    if (el.attrs.isLibrary === true) continue;
+    if (ENDS_INHERITED_BY.has(el.eClass)) able.push(el);
+    todo.push(...[...model.children(el.id)].reverse());
+  }
+  // First which ends are a connection's own now, then those that follow them, whichever is written first.
+  const own = new Set<ElementId>();
+  for (const el of able) {
+    const had = el.attrs.endsInherited;
+    if (had === undefined || had === `${el.source?.[0]} ${el.target?.[0]}`) continue;
+    own.add(el.id);
+    left.push(...String(had).split(' ').filter((id) => model.has(id)));
+    model.setAttrs(el.id, { endsInherited: undefined });
+  }
+  for (const el of able) {
+    if (own.has(el.id)) continue;
+    const had = el.attrs.endsInherited;
+    const from = endsInheritedFrom(model, el);
+    const ends = [from?.source, from?.target].map((side) => (side?.length === 1 ? model.get(side[0]!) : undefined));
+    if (from === undefined || ends[0] === undefined || ends[1] === undefined) {
+      if (had === undefined) continue;
+      left.push(...(el.source ?? []), ...(el.target ?? []));
+      model.update(el.id, { source: [], target: [] });
+      model.setAttrs(el.id, Object.fromEntries(['endsInherited', 'sourceChain', 'targetChain', ...INHERITED_END_ATTRS].map((k) => [k, undefined])));
+      continue;
+    }
+    const [source, target] = (['source', 'target'] as const).map((side, i) => {
+      const chain = from.attrs[`${side}Chain`];
+      const path = typeof chain === 'string' ? chain : pathBelow(model, ends[i]!, from.ownerId);
+      const here = path === undefined || el.ownerId === from.ownerId ? undefined : resolveChainEnd(model, path, el.ownerId);
+      return { id: (here ?? ends[i]!).id, chain: path !== undefined && here !== undefined && chainBeyondOwnership(model, here, path, el.ownerId) ? path : undefined };
+    });
+    const now = `${source!.id} ${target!.id}`;
+    const attrs: Record<string, AttrValue | undefined> = { endsInherited: now, sourceChain: source!.chain, targetChain: target!.chain };
+    for (const k of INHERITED_END_ATTRS) attrs[k] = from.attrs[k];
+    if (had !== now) {
+      if (had !== undefined) left.push(...el.source!, ...el.target!);
+      model.update(el.id, { source: [source!.id], target: [target!.id] });
+    }
+    if (Object.entries(attrs).some(([k, v]) => el.attrs[k] !== v)) model.setAttrs(el.id, attrs);
+  }
+  return left;
+}
+
+/**
+ * Read the inherited ends of connections again after `events`, the changes of one edit: the end of the connection they
+ * redefine was moved, a part on the way was redefined, renamed or removed. An edit of values alone changes none.
+ *
+ * @returns the owners of the ends they had and have no more, whose copies nothing may refer to now.
+ */
+export function settleInheritedEnds(model: Model, events: readonly ChangeEvent[]): ElementId[] {
+  const moves = (ev: ChangeEvent): boolean =>
+    ev.type !== 'update' || (ev.element !== undefined && ENDS_INHERITED_BY.has(ev.element.eClass)) || (ev.fields ?? []).some((f) => f !== 'attrs');
+  if (!events.some(moves)) return [];
+  const left = model.transaction(() => inheritConnectionEnds(model));
+  return [...new Set(left.flatMap((id) => (model.has(id) ? model.ancestors(id).map((a) => a.id) : [])))];
+}
+
+/** The path of `el` from `scope`, by the names of its owners; undefined where it is not below it, or one has no name. */
+function pathBelow(model: Model, el: ElementRecord, scope: ElementId | null): string | undefined {
+  const steps: string[] = [];
+  for (let cur: ElementRecord | undefined = el; cur !== undefined && cur.id !== scope; cur = cur.ownerId === null ? undefined : model.get(cur.ownerId)) {
+    const name = effectiveNameOf(model, cur);
+    if (name === undefined) return undefined;
+    steps.unshift(/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/[\\']/g, '\\$&')}'`);
+    if (cur.ownerId === scope) return steps.join('.');
+  }
+  return undefined;
 }
 
 /**
@@ -1200,6 +1294,8 @@ class Mapper {
    * the mapper walked the AST is what made declaration order decide the answer.
    */
   private readonly deferredSpecs: DeferredSpec[] = [];
+  /** The `~` of each element's first type, and whether another of its types is written the other way. */
+  private readonly typingTildes = new Map<ElementId, { first: boolean; mixed: boolean }>();
   /** `perform x;` usages (§7.17.6) by the written name, kept as the usage's name when `x` resolves to nothing. */
   private readonly performByName = new Map<ElementId, string>();
 
@@ -2128,9 +2224,10 @@ class Mapper {
           const landed = req.op === ':>>' && req.ref.includes('.') ? this.model.get(targetId) : undefined;
           const through = landed !== undefined && chainBeyondOwnership(this.model, landed, plainChain(req.ref.trim()), el.ownerId);
           const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : undefined;
+          const own = req.conjugated !== undefined && this.typingTildes.get(el.id)?.mixed ? { conjugated: req.conjugated } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
-            { ownerId: el.id, source: [el.id], target: [targetId], ...(chain || req.op === '=>' ? { attrs: { ...chain, ...cross } } : {}) },
+            { ownerId: el.id, source: [el.id], target: [targetId], ...(chain || own || req.op === '=>' ? { attrs: { ...chain, ...own, ...cross } } : {}) },
             req.node,
           );
           req.relId = rel.id;
@@ -2450,6 +2547,8 @@ class Mapper {
           // the feature is the type's, which every usage shares, and the save wrote that.
           const sourceChain = this.chainKept(r, sref, scope, el.eClass === 'Satisfy');
           this.model.setAttrs(el.id, { sourceRef: undefined, ...(sourceChain ? { sourceChain } : {}) });
+          // `satisfy R by a::c` names S0's c by its letter, and a's as `a.c` does: which, the feature alone no longer says.
+          if (el.eClass === 'Satisfy' && this.isThroughUsage(sref, el)) this.model.setAttrs(el.id, { sourceSpelled: sref.trim() });
           sourceResolved = true;
           // A `:>`-family relationship built while its source name was still
           // unbound defaulted to Subsetting (mapRelationshipStmt). Now that the
@@ -2503,6 +2602,7 @@ class Mapper {
         }
       }
     }
+    inheritConnectionEnds(this.model);
   }
 
   /**
@@ -3181,6 +3281,7 @@ class Mapper {
 
   /** `if c { … } (else { … })?` → an IfActionUsage with a guard condition. */
   private mapIfStmt(node: IfStmt, ownerId: ElementId | null): void {
+    if (this.namedStatements.has(node)) return;
     if (node.thenTarget !== undefined) {
       // `entry; if c then off;` (SysML v2 §7.18.2): a GUARDED succession from the entry action. It is kept with its
       // guard, which the start reading and the walk both refuse (a conditional start is not a start they take).
@@ -3214,12 +3315,22 @@ class Mapper {
       }
       return;
     }
-    const attrs: Record<string, AttrValue> = { condition: exprText(node.cond) };
-    if (node.target) attrs.thenTarget = node.target;
-    if (node.elseTarget) attrs.elseTarget = node.elseTarget;
-    if (node.elseBody || node.elseNamed || node.elseIf) attrs.hasElse = true;
-    if (node.succession) attrs.succession = node.succession;
-    const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs });
+    const el = this.create('IfActionUsage', { ownerId: ownerId ?? undefined, attrs: { ...this.ifAttrs(node), ...(node.succession ? { succession: node.succession } : {}) } });
+    this.mapIfBodies(node, el);
+  }
+
+  /** What an `if` action keeps of its condition and of a way on that is a name. */
+  private ifAttrs(node: IfStmt): Record<string, AttrValue> {
+    return {
+      condition: exprText(node.cond),
+      ...(node.target ? { thenTarget: node.target } : {}),
+      ...(node.elseTarget ? { elseTarget: node.elseTarget } : {}),
+      ...(node.elseBody || node.elseNamed || node.elseIf ? { hasElse: true } : {}),
+    };
+  }
+
+  /** The members of the branches of the `if` action `el`. */
+  private mapIfBodies(node: IfStmt, el: ElementRecord): void {
     if (node.thenNamed) this.mapNamedBody(node.thenNamed, el.id);
     if (node.body) for (const m of node.body.members) this.mapMember(m, el.id);
     // The else-branch members are tagged, so that the then/else split survives: Save writes them back in their
@@ -3246,13 +3357,17 @@ class Mapper {
    * `action acc accept k : Go via p;`, `action s1 assign n := 1;`, `action snd send Sig to c;` (SysML v2 §7.17.8,
    * §7.17.9: "an assignment part between the usual action declaration part and the action body"): ONE action usage with
    * the declared name. The grammar reads the declaration and the statement as two members; a declaration that ends in
-   * neither `;` nor a body, followed by such a statement, is the first half of it.
+   * neither `;` nor a body, followed by such a statement, is the first half of it. So is `action n : T if c { … } else { … }`
+   * (§7.17.11: "a typical action declaration, but without the usual action body"), with all a declaration may have.
    */
-  private namedStatement(node: Definition): BehaviorStmt | undefined {
+  private namedStatement(node: Definition): BehaviorStmt | IfStmt | undefined {
     if (node.keyword !== 'action' || node.isDef || node.body !== undefined) return undefined;
     if ((node.$cstNode?.text ?? ';').trimEnd().endsWith(';')) return undefined;
     const members = ((node.$container as { members?: AstNode[] } | undefined)?.members ?? []) as AstNode[];
-    const next = members[members.indexOf(node) + 1] as BehaviorStmt | undefined;
+    const next = members[members.indexOf(node) + 1] as BehaviorStmt | IfStmt | undefined;
+    if (next?.$type === 'IfStmt') {
+      return node.ctrl === undefined && next.succession === undefined && next.thenTarget === undefined && next.target === undefined ? next : undefined;
+    }
     if (next === undefined || next.$type !== 'BehaviorStmt' || next.succession !== undefined || next.visibility !== undefined) return undefined;
     return next.kind === 'accept' || next.kind === 'assign' || next.kind === 'send' ? next : undefined;
   }
@@ -3407,7 +3522,7 @@ class Mapper {
       this.deferredSpecs.push({ elementId: el.id, op: '::>', ref: performedRef, node });
       this.performByName.set(el.id, unquoteName(node.name) ?? node.name!);
     }
-    for (const spec of node.specializations) this.applySpecialization(el, spec);
+    for (const spec of [...(declared?.specializations ?? []), ...node.specializations]) this.applySpecialization(el, spec);
     const mults = readableMultiplicities(node.multiplicity);
     if (mults.length) this.model.setAttrs(el.id, { multiplicity: mults[mults.length - 1] });
     if (node.valueOp && node.value) {
@@ -3456,25 +3571,70 @@ class Mapper {
   }
 
   /** The ends written with `::`, looked at once every name is bound ({@link sayUsagePaths}). */
-  private readonly qualifiedEnds: { elementId: ElementId; ref: string; node: AstNode }[] = [];
+  private readonly qualifiedEnds: { elementId: ElementId; ref: string; side: 'source' | 'target'; node: AstNode }[] = [];
 
   /**
    * `allocate fn::supply to s::t;`: `::` names a feature AS A MEMBER of `fn`, `fn.supply` names it as fn's own value
    * (§7.6.6). The two bind the same feature here; a connector relates values, so SysML writes the chain.
    */
   private sayUsagePaths(): void {
-    for (const { elementId, ref, node } of this.qualifiedEnds) {
+    for (const { elementId, ref, side, node } of this.qualifiedEnds) {
       const el = this.model.get(elementId);
       if (!el || !['Allocation', 'ConnectionUsage', 'InterfaceUsage', 'BindingConnectorAsUsage', 'Flow'].includes(el.eClass)) continue;
-      const cut = ref.lastIndexOf('::');
-      const owner = this.resolveRef(ref.slice(0, cut), el.ownerId, el.id);
+      // Up to the last `::`, one in a quoted name (`s::'a::b'`) not counted.
+      const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+      const cut = parts.slice(0, Math.max(parts.lastIndexOf('::'), 0)).join('');
+      const owner = cut === '' ? undefined : this.resolveRef(cut, el.ownerId, el.id);
       if (!owner || !isUsage(owner.eClass)) continue;
       let inside = false;
       for (let cur: ElementId | null = el.ownerId; cur !== null; cur = this.model.get(cur)?.ownerId ?? null) if (cur === owner.id) inside = true;
       if (inside) continue;
+      // The path says which usage's feature it is, as `n1.l` does, and Save writes it: `Net::l` is every Net's.
+      const dotted = this.valuePath(ref, el);
+      const end = el[side]?.[0] === undefined ? undefined : this.model.get(el[side]![0]!);
+      // A path the owners spell is written from them, and names one feature either way.
+      if (el.eClass === 'Allocation' && end !== undefined && chainBeyondOwnership(this.model, end, dotted, el.ownerId) && resolveFullName(this.model, dotted, el.ownerId, { exclude: el.id })?.id === end.id) {
+        this.model.setAttrs(el.id, { [`${side}Chain`]: dotted, ...(dotted === ref.trim() ? {} : { [`${side}Spelled`]: ref }) });
+      }
+      if (dotted === ref.trim()) continue;
       this.sayNotation(node, 'mapper/usage-path-spelling', '::',
-        `\`${ref}\` names a feature through the usage \`${ref.slice(0, cut)}\` with \`::\`; it is read as \`${ref.slice(0, cut)}.${ref.slice(cut + 2)}\`, the feature chain SysML v2 §7.6.6 writes there, and another tool may refuse it.`);
+        `\`${ref}\` names a feature through the usage \`${cut}\` with \`::\`; it is read as \`${dotted}\`, the feature chain SysML v2 §7.6.6 writes there, and another tool may refuse it.`);
     }
+  }
+
+  /**
+   * `ref` with a `.` before each feature of the usage before it: `P::s1::n::l` is `P::s1.n.l`. A definition, a package, an
+   * alias or an imported name in a usage is no value of it and keeps `::` (`sys::Inner::c.l`).
+   */
+  private valuePath(ref: string, el: ElementRecord): string {
+    const parts = ref.trim().match(PATH_PARTS) ?? [];
+    let out = '';
+    let before: ElementRecord | undefined;
+    for (let i = 0; i < parts.length; i += 2) {
+      const [sep, name] = [parts[i - 1] ?? '', parts[i]!];
+      const here = this.resolveRef(`${out}${sep}${name}`, el.ownerId, el.id);
+      const dot = sep === '::' && before !== undefined && isUsage(before.eClass) && here !== undefined && this.isFeatureNamed(before, here, refSegments(name)[0] ?? name);
+      out += `${dot ? '.' : sep}${name}`;
+      before = here;
+    }
+    return out;
+  }
+
+  /** Does `ref` go on with `::` after a usage (`a::c`, `W::n::c`)? */
+  private isThroughUsage(ref: string, el: ElementRecord): boolean {
+    const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+    for (let i = 1, before = ''; i < parts.length; i += 2) {
+      before += `${parts[i - 2] ?? ''}${parts[i - 1]!}`;
+      if (parts[i] === '::' && isUsage(this.resolveRef(before, el.ownerId, el.id)?.eClass ?? '')) return true;
+    }
+    return false;
+  }
+
+  /** Has the usage `of` the feature `f`, its own or inherited, under this name and not by an alias or an import? */
+  private isFeatureNamed(of: ElementRecord, f: ElementRecord, name: string): boolean {
+    if (!isUsage(f.eClass) && !CHAIN_CONNECTOR_CLASSES.has(f.eClass)) return false;
+    const holders = new Set([of, ...redefinedClosure(this.model, of), ...generalizationsOf(this.model, of.id)].map((g) => g.id));
+    return holders.has(f.ownerId ?? '') && (effectiveNameOf(this.model, f) === name || f.declaredShortName === name);
   }
 
   /**
@@ -3490,7 +3650,7 @@ class Mapper {
     message: (ref: string) => string,
     srcMessage?: (ref: string) => string,
   ): void {
-    for (const ref of [srcRef, tgtRef]) if (ref?.includes('::')) this.qualifiedEnds.push({ elementId, ref, node });
+    for (const [side, ref] of [['source', srcRef], ['target', tgtRef]] as const) if (ref?.includes('::')) this.qualifiedEnds.push({ elementId, ref, side, node });
     if (srcRef) this.defer(elementId, 'sourceRef', srcRef, (srcMessage ?? message)(srcRef), code, node);
     if (tgtRef) this.defer(elementId, 'targetRef', tgtRef, message(tgtRef), code, node);
   }
@@ -4287,12 +4447,17 @@ class Mapper {
       (node as { keyword: string }).keyword = 'flow';
     }
     const statement = this.namedStatement(node);
-    if (statement !== undefined) {
-      this.namedStatements.add(statement);
-      const extra = node.specializations.length > 0 || node.multiplicity.length > 0 || node.valueOp !== undefined || node.via !== undefined ||
+    if (statement !== undefined) this.namedStatements.add(statement);
+    const branches = statement?.$type === 'IfStmt' ? statement : undefined;
+    if (statement !== undefined && statement.$type !== 'IfStmt') {
+      // `action :>> s1 assign x := 1;`: an assignment has no typing of its own, so what stands before the word is the step's.
+      const redefines = statement.kind === 'assign' && node.specializations.every((s) => s.op === ':>>' || s.op === 'redefines');
+      const extra = (node.specializations.length > 0 && !redefines) || node.multiplicity.length > 0 || node.valueOp !== undefined || node.via !== undefined ||
         (node.prefixes ?? []).length > 0 || (node.prefixMeta ?? []).length > 0 || (node.modifiers ?? []).length > 0;
       if (extra) {
         this.refuseStateForm(node, `\`${cstText(node)} ${statement.kind} …\`, a typing, multiplicity or modifier on a named ${statement.kind} action`);
+        // In a state it is performed by nothing, so the machine is the one written.
+        if (!this.isStateOwner(ownerId)) this.markRefusedStep(ownerId, 'mapper/state-form-unread', node);
         return;
       }
       this.mapBehaviorStmt(statement, ownerId, node);
@@ -4484,6 +4649,9 @@ class Mapper {
       }
       const count = readableMultiplicities(node.ofMult);
       if (count.length > 0) flowAttrs.payloadMult = count[count.length - 1]!;
+      // `flow f [3] from … to …`: how many flows, which a budget asks before it adds the demand of one.
+      const flows = readableMultiplicities(node.multiplicity);
+      if (flows.length > 0) flowAttrs.multiplicity = flows[flows.length - 1]!;
       const flow = this.create('Flow', {
         ownerId: ownerId ?? undefined,
         declaredName: unquoteName(node.name),
@@ -4558,6 +4726,10 @@ class Mapper {
       if (node.ctrlColl) attrs.collection = exprText(node.ctrlColl);
       if (node.ctrlVar) attrs.loopVar = unquoteName(node.ctrlVar) ?? node.ctrlVar;
       if (node.ctrlType) attrs.loopVarType = node.ctrlType;
+    }
+    if (branches !== undefined && eClass === 'ActionUsage') {
+      eClass = 'IfActionUsage';
+      Object.assign(attrs, this.ifAttrs(branches), node.name === undefined && node.shortName === undefined ? { ifDeclared: true } : {});
     }
 
     const declaredShortName = unquoteName(node.shortName);
@@ -4680,6 +4852,7 @@ class Mapper {
     }
 
     if (node.ctrlNamed) this.mapNamedBody(node.ctrlNamed, el.id);
+    if (branches !== undefined) this.mapIfBodies(branches, el);
     // Body members (walked in document order → single-pass resolution).
     if (node.body) {
       for (const m of node.body.members) this.mapMember(m, el.id);
@@ -4843,16 +5016,31 @@ class Mapper {
         'mapper/cross-subsetting-non-end',
       );
     }
-    if (spec.conjugated === true) this.model.setAttrs(el.id, { conjugated: true });
+    const turned = conjugatedTypes(spec, this.source);
+    // The element's own `~` is of all its types; where they differ (`port p : D, ~E;`), each typing keeps its own beside it.
+    const typed = this.typingTildes.get(el.id);
+    if (op === ':') this.typingTildes.set(el.id, { first: typed?.first ?? turned[0] === true, mixed: typed?.mixed === true || turned.some((t) => t !== (typed?.first ?? turned[0])) });
+    if ((op !== ':' || typed === undefined) && turned[0] === true) this.model.setAttrs(el.id, { conjugated: true });
     // RECORD, do not resolve. What a name denotes depends on the finished
     // namespace — inherited members included — which does not exist until the
     // whole file has been mapped. `resolveDeferredRefs` decides, in declaration
     // order, once. (The scope is read there too, because error recovery may
     // still move this declaration.)
-    for (const ref of spec.types) {
-      this.deferredSpecs.push({ elementId: el.id, op, ref, node: spec });
-    }
+    spec.types.forEach((ref, i) => {
+      this.deferredSpecs.push({ elementId: el.id, op, ref, node: spec, ...(op === ':' ? { conjugated: turned[i] === true } : {}) });
+    });
   }
+}
+
+/** Which of a clause's names have a `~` before them; the grammar keeps the first one's. */
+function conjugatedTypes(spec: Specialization, source: string): boolean[] {
+  if (spec.types.length < 2) return spec.types.map(() => spec.conjugated === true);
+  const names = spec.$cstNode ? GrammarUtils.findNodesForProperty(spec.$cstNode, 'types') : [];
+  return spec.types.map((_, i) => {
+    if (i === 0 || names.length !== spec.types.length) return spec.conjugated === true;
+    const between = source.slice(names[i - 1]!.end, names[i]!.offset);
+    return between.replace(/\/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').includes('~');
+  });
 }
 
 /** One token's span as Chevrotain reports it (`endOffset` is INCLUSIVE). */
@@ -4880,6 +5068,8 @@ interface DeferredSpec {
   op: string;
   /** The name as written. */
   ref: string;
+  /** A typing's own `~`. */
+  conjugated?: boolean;
   /** The declaration it was written in — for the diagnostic position. */
   node: AstNode;
   /** The relationship created for it, once bound (retargeted on re-decision). */

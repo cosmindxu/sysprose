@@ -36,7 +36,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { COMMANDS, type CommandSpec } from '../../scripts/lib/sysprose-spec';
+import { ALL_COMMANDS, type CommandSpec } from '../../scripts/lib/sysprose-spec';
 import { renderedTestIds } from '../support/ui-testids';
 
 const root = (p: string) => resolve(process.cwd(), p);
@@ -220,6 +220,10 @@ const APP_DOORS: ReadonlyArray<{
   { command: 'variability', controls: [] },
   // The ICD shipped to the terminal first (the Interconnection overlay is a TODO).
   { command: 'icd', controls: [] },
+  // `links` and `simulate` are counted apart from COMMANDS, and were missing here for that reason.
+  { command: 'links', controls: [] },
+  // The panel runs an interactive session, the command one fixed run: daggered.
+  { command: 'simulate', controls: [{ id: 'sim-start', fn: 'SimulationSession', file: 'src/ui/store.ts' }] },
 ];
 
 interface Row {
@@ -319,7 +323,7 @@ describe('the README capability table', () => {
 
   it('has one row per subcommand plus the checker, in the pinned order', () => {
     expect(rows.length, 'the capability table lost or gained rows').toBe(APP_DOORS.length);
-    expect(APP_DOORS.length, 'APP_DOORS is missing a subcommand').toBe(COMMANDS.length + 1);
+    expect(APP_DOORS.length, 'APP_DOORS is missing a subcommand').toBe(ALL_COMMANDS.length + 1);
     const shown = rows.map((r) => {
       const m = /(?:sysprose -- ([a-z][a-z-]*)|npm run (check) --)/.exec(r.terminal);
       expect(m, `capability row "${r.capability}" shows no command:\n${r.terminal}`).not.toBeNull();
@@ -413,7 +417,7 @@ describe('the README capability table', () => {
       rows.flatMap((r) => [...r.terminal.matchAll(/sysprose -- ([a-z][a-z-]*)/g)].map((m) => m[1])),
     );
     expect([...shown].sort(), 'the terminal column and the command table disagree').toEqual(
-      COMMANDS.map((c) => c.name).sort(),
+      ALL_COMMANDS.map((c) => c.name).sort(),
     );
   });
 
@@ -446,7 +450,7 @@ describe('the README capability table', () => {
     // shell over one import" claim quietly stops being true. Every function
     // named must agree — one right name beside a real-but-wrong one used to
     // pass — and the file it is credited to must agree too.
-    for (const cmd of COMMANDS) {
+    for (const cmd of ALL_COMMANDS) {
       const row = rows.find((r) => r.terminal.includes(`sysprose -- ${cmd.name} `));
       expect(row, `no capability row shows \`sysprose -- ${cmd.name}\``).toBeTruthy();
       const { fns, paths } = backing(cmd);
@@ -544,7 +548,7 @@ describe('the README documentation index', () => {
       .map((n) => n.trim())
       .filter((n) => n !== '');
     expect([...listed].sort(), 'the Develop block and the command table disagree').toEqual(
-      COMMANDS.map((c) => c.name).sort(),
+      ALL_COMMANDS.map((c) => c.name).sort(),
     );
   });
 

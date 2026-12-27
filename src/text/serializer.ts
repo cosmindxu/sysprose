@@ -31,11 +31,11 @@ import {
 } from '@core/index';
 import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
-import { effectiveNameOf, effectiveQualifiedName, redefinedClosure } from '@semantics/inheritance';
+import { effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { isKindOf } from '@semantics/metaclasses';
-import { astToModel as parseModel } from './langium/map-to-model';
+import { settleInheritedEnds } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
-import { resolveInherited } from '@semantics/resolve-names';
+import { resolveInherited, resolveName } from '@semantics/resolve-names';
 import { UnwritableNoteBodyError, isWritableNoteBody } from '@semantics/notes';
 import { NOT_SAVED_MARK, type LineComments } from './langium/line-comments';
 import { negatedClauseBody } from '@semantics/requirements';
@@ -90,99 +90,17 @@ export class UnwritableRequirementRefError extends Error {
 
 /** Serialize an entire model to text (roots in declaration order). */
 export function serializeModel(model: Model): string {
-  const plain = (m: Model): string =>
-    m
-      .roots()
-      .map((r) => serializeElement(m, r.id, 0))
-      .join('\n\n');
-  const names = unnamedEndsToName(model);
-  if (names.size === 0) return plain(model);
-  // The statement's end is a lone unnamed redefinition (`state :>> s1;`): no name the next load reads as it, as it goes by
-  // none of its own. The text gives it the name it already goes by (`state s1 :>> s1;`), which does not change its
-  // effective name, so every path that reads it by that name reads it still. The text is written from a copy that holds
-  // the names, the page's model is not touched, and the file is kept only if it reopens as the same model; otherwise the
-  // statement is left out, with the note, as before.
-  const named = model.clone();
-  for (const [id, name] of names) named.update(id, { declaredName: name });
-  const text = plain(named);
-  const again = parseModel(text);
-  if (again.diagnostics.some((d) => d.severity === 'error')) return plain(model);
-  return reopenSignature(again.model) === reopenSignature(model) ? text : plain(model);
-}
-
-/** The statements whose ends the next load reads by a name (`resolveFullName`), not as a feature chain: only the unnamed redefinition they end at can be given a declared name. */
-const NAMEABLE_END_STATEMENTS: ReadonlySet<string> = new Set([
-  'Allocation',
-  'Succession',
-  'SuccessionFlow',
-  'TransitionUsage',
-  'TransitionFeature',
-  'Dependency',
-  'Disjoining',
-  'Membership',
-]);
-
-/**
- * The unnamed redefinitions that an end of a name-read statement ({@link NAMEABLE_END_STATEMENTS}) goes through, and
- * the name Save gives each: the one it already goes by ({@link effectiveNameOf}). Only one that is the sole member of its
- * owner going by that name qualifies: with another member of the name beside it, the name reads that one first (the
- * statement keeps the `// Not saved:` note).
- */
-function unnamedEndsToName(model: Model): Map<ElementId, string> {
-  const out = new Map<ElementId, string>();
-  const consider = (id: ElementId): void => {
-    for (let cur = model.get(id); cur && cur.ownerId !== null && !out.has(cur.id); cur = model.get(cur.ownerId)) {
-      if (cur.declaredName !== undefined || cur.declaredShortName !== undefined) continue;
-      if (!cur.eClass.endsWith('Usage') || cur.attrs.implicit === true) continue;
-      const name = effectiveNameOf(model, cur);
-      if (name === undefined || name === '' || name.startsWith('«')) continue;
-      const alone = !model.children(cur.ownerId).some(
-        (c) =>
-          c.id !== cur!.id &&
-          !isSpecialization(c.eClass) &&
-          c.attrs.implicit !== true &&
-          (c.declaredName === name || c.declaredShortName === name || (c.declaredName === undefined && c.declaredShortName === undefined && effectiveNameOf(model, c) === name)),
-      );
-      if (alone && cur.attrs.isLibrary !== true) out.set(cur.id, name);
-    }
-  };
-  for (const el of model.all()) {
-    if (!NAMEABLE_END_STATEMENTS.has(el.eClass) || el.attrs.implicit === true) continue;
-    for (const id of [...(el.source ?? []), ...(el.target ?? [])]) consider(id);
-  }
-  return out;
-}
-
-/**
- * What the text of a model says, by effective names and places: its members (metaclass, effective path, place among the
- * owner's members) and its statements (metaclass and the members at their ends). Library elements and the
- * specializations a binder adds are not in it; two models with the same signature are the same model as the file reads it.
- */
-function reopenSignature(model: Model): string {
-  const keep = (e: ElementRecord): boolean => e.attrs.isLibrary !== true && e.attrs.implicit !== true;
-  const place = (e: ElementRecord): string => {
-    const at = e.ownerId === null ? 0 : model.children(e.ownerId).filter((c) => !isRelationship(c.eClass) && keep(c)).findIndex((c) => c.id === e.id);
-    return `${effectiveQualifiedName(model, e.id)}#${at}`;
-  };
-  const rows: string[] = [];
-  for (const e of model.all()) {
-    if (!keep(e) || isSpecialization(e.eClass)) continue;
-    const ends = [...(e.source ?? []), ...(e.target ?? [])].map((id) => model.get(id));
-    if (ends.some((x) => x === undefined || !keep(x))) continue;
-    if (isRelationship(e.eClass) || ends.length > 0) {
-      rows.push(`${e.eClass}:${(e.source ?? []).map((id) => place(model.require(id))).join('|')}=>${(e.target ?? []).map((id) => place(model.require(id))).join('|')}`);
-    } else {
-      rows.push(`${e.eClass}:${place(e)}`);
-    }
-  }
-  return rows.sort().join('\n');
+  return model
+    .roots()
+    .map((r) => serializeElement(model, r.id, 0))
+    .join('\n\n');
 }
 
 /**
  * Thrown inside {@link serializeElement} when an end of a statement is reached by no name: the path to it goes
  * through an unnamed redefinition that {@link effectiveSegment} cannot spell (for a binding, connection, flow or
- * interface a member of its owner before it goes by its effective name; for another statement an unnamed redefinition
- * at all; an unnamed head of the path; a redefined feature with no name), or a NAMED segment behind an earlier member of
+ * interface a member of its owner before it goes by its effective name, or it is the head of the path; for another
+ * statement one declared by the name, or an earlier unnamed one; a redefined feature with no name), or a NAMED segment behind an earlier member of
  * its name ({@link EarlierMemberOfName}). The placeholder `«AttributeUsage»` the path would carry is no text a terminal
  * reads (`unexpected character`), and the end is lost on the next load whatever is written there.
  */
@@ -433,9 +351,12 @@ const LOOPS = new Set(['WhileLoopActionUsage', 'ForLoopActionUsage']);
 /** Is the loop written with the declaration of an action before it (`action a : T loop { … }`)? */
 const isDeclaredLoop = (el: ElementRecord): boolean => LOOPS.has(el.eClass) && (el.declaredName !== undefined || el.declaredShortName !== undefined || el.attrs.loopDeclared === true);
 
+/** Is the `if` written with the declaration of an action before it (`action a : T if c { … }`)? */
+const isDeclaredIf = (el: ElementRecord): boolean => el.eClass === 'IfActionUsage' && (el.declaredName !== undefined || el.declaredShortName !== undefined || el.attrs.ifDeclared === true);
+
 function keywordOf(el: ElementRecord): string {
-  // `action a loop { … }`: a loop with a declaration of its own is written as the action it is.
-  if (LOOPS.has(el.eClass)) return 'action';
+  // `action a loop { … }`: a loop, or an `if`, with a declaration of its own is written as the action it is.
+  if (LOOPS.has(el.eClass) || el.eClass === 'IfActionUsage') return 'action';
   return TEXTUAL_KEYWORD[el.eClass] ?? el.eClass;
 }
 
@@ -840,7 +761,8 @@ function specializationFragments(model: Model, el: ElementRecord): string[] {
     // Never emit an anonymous or dangling target — see `unprintableRef`.
     if (unprintableRef(ref)) continue;
     // The `~` is of the port's type (BNF ConjugatedPortTyping); what the port subsets, redefines or refers to has none.
-    out.push(`${op} ${op === ':' ? conj : ''}${ref}`);
+    // `port p : D, ~E;`: each typing has its own.
+    out.push(`${op} ${op !== ':' ? '' : typeof rel.attrs.conjugated === 'boolean' ? (rel.attrs.conjugated ? '~' : '') : conj}${ref}`);
   }
   // A definition has one list of what it specialises (BNF SubclassificationPart): `:> A, B`, where a usage may repeat the sign.
   const supers = isDefinition(el.eClass) ? out.filter((f) => f.startsWith(':> ')) : [];
@@ -1123,11 +1045,13 @@ function behaviorLine(model: Model, el: ElementRecord, indent: number): string {
   if (el.attrs.statementNamed === true) {
     const own = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
     const subject = statementSubject({ ...el, declaredName: undefined });
-    parts.splice(parts.length - 1, 0, 'action', ...own);
+    // An assignment has no typing of its own: what the step redefines stands before the word (`action :>> s1 assign x := 1;`).
+    const before = el.attrs.actionKind === 'assign';
+    parts.splice(parts.length - 1, 0, 'action', ...own, ...(before ? specializationFragments(model, el) : []));
     if (typeof el.attrs.visibility === 'string') parts.unshift(el.attrs.visibility);
     if (subject !== undefined || typeof el.attrs.payloadText === 'string') parts.push(sentText(el, subject ?? ''));
     if (typeof el.attrs.waitsFor === 'string') parts.push(...(typeof el.attrs.payloadName === 'string' ? [quoteName(el.attrs.payloadName)] : []), el.attrs.waitsFor);
-    parts.push(...specializationFragments(model, el), ...multFragment(el));
+    parts.push(...(before ? [] : specializationFragments(model, el)), ...multFragment(el));
     if (typeof el.attrs.via === 'string') parts.push('via', el.attrs.via);
     if (typeof el.attrs.actionTarget === 'string') parts.push('to', el.attrs.actionTarget);
     parts.push(...valueClause(el));
@@ -1184,7 +1108,8 @@ function loopLine(model: Model, el: ElementRecord, indent: number): string {
 function ifLine(model: Model, el: ElementRecord, indent: number): string {
   const pad = INDENT.repeat(indent);
   const cond = typeof el.attrs.condition === 'string' ? el.attrs.condition : '';
-  const head = [...successionPrefix(model, el), 'if', cond].join(' ');
+  // `action n : T if c { … }` (SysML v2 §7.17.11): the declaration of the action before its condition.
+  const head = [...(isDeclaredIf(el) ? [header(model, el)] : successionPrefix(model, el)), 'if', cond].join(' ');
 
   const thenTarget = el.attrs.thenTarget;
   const elseTarget = el.attrs.elseTarget;
@@ -1464,6 +1389,8 @@ function endpoint(model: Model, el: ElementRecord, which: 'source' | 'target', s
 function hasEndpoints(el: ElementRecord, model?: Model): boolean {
   // Ends its own body spells (`{ end :>> a ::> x; … }`) are written there, not in a `connect` clause.
   if (el.attrs.bodyEnds === true) return false;
+  // So are those of the connection it redefines, until one of them is moved.
+  if (el.attrs.endsInherited !== undefined && el.attrs.endsInherited === `${el.source?.[0]} ${el.target?.[0]}`) return false;
   return (
     (model !== undefined && naryListEnds(model, el) !== undefined) ||
     (el.source?.length ?? 0) > 0 ||
@@ -1770,10 +1697,11 @@ function flowLine(model: Model, el: ElementRecord, indent: number): string {
   const carried = typeof el.attrs.payloadName === 'string' ? `${quoteName(el.attrs.payloadName)} : ` : '';
   const payload = typeof el.attrs.payload === 'string' ? ` of ${carried}${el.attrs.payload}${typeof el.attrs.payloadMult === 'string' ? `[${el.attrs.payloadMult}]` : ''}${typeof el.attrs.payloadValue === 'string' ? ` ${typeof el.attrs.payloadValueOp === 'string' ? el.attrs.payloadValueOp : '='} ${el.attrs.payloadValue}` : ''}` : '';
   const definedBy = typeof el.attrs.definedBy === 'string' ? ` : ${el.attrs.definedBy}` : '';
+  const count = typeof el.attrs.multiplicity === 'string' && el.attrs.multiplicity !== '' ? ` [${el.attrs.multiplicity}]` : '';
   const word = el.attrs.isMessage === true ? 'message' : el.attrs.successionFlow === true ? 'succession flow' : 'flow';
   const also = Array.isArray(el.attrs.alsoOf) ? ` ${el.attrs.alsoOf.map(String).join(' ')}` : '';
   const lead = [...visibilityPrefix(el), ...successionPrefix(model, el)].map((w) => `${w} `).join('');
-  return renderWithBody(model, el, indent, `${lead}${word}${named}${definedBy}${also}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
+  return renderWithBody(model, el, indent, `${lead}${word}${named}${definedBy}${also}${count}${payload} from ${endpoint(model, el, 'source')} to ${endpoint(model, el, 'target')}`);
 }
 
 function bindLine(model: Model, el: ElementRecord, indent: number): string {
@@ -2023,8 +1951,10 @@ function refTo(
   // An unnamed redefinition on the path (`p.load` for `attribute :>> load = 30.0;` in `p`) is spelled
   // by its effective name — the name a `bind`/`connect` end reads it by — never as `«AttributeUsage»`.
   // Only a path that would carry a placeholder takes this spelling; a fully named one is unchanged.
-  const how = reads === 'chain' ? 'first' : 'unique';
-  return relativePath(model, targetId, scopeOwnerId, how, reads) ?? relativePath(model, targetId, null, how, reads) ?? qn;
+  if (reads === 'chain') return relativePath(model, targetId, scopeOwnerId, 'first', reads) ?? relativePath(model, targetId, null, 'first', reads) ?? qn;
+  // A path that the next load would not take back to it is not written: the caller says so instead.
+  const readBack = (path: string | undefined): string | undefined => (path !== undefined && answer(path, scopeOwnerId)?.id === targetId ? path : undefined);
+  return effectiveRef(model, targetId, scopeOwnerId, answer) ?? readBack(relativePath(model, targetId, scopeOwnerId, 'unique', reads)) ?? readBack(relativePath(model, targetId, null, 'unique', reads)) ?? qn;
 }
 
 /** How the next load reads the ends of a statement: as a feature chain (a binding, connection, flow, interface), or by `resolveFullName`. */
@@ -2064,17 +1994,14 @@ function assertFirstOfName(model: Model, targetId: ElementId, ref: string, reads
  * first member of its owner that goes by the name ({@link childNamed}, the rule `resolveChainEnd` of the text mapper
  * walks): the first of two unnamed `:>> M` (`duplicate` makes the second) is `M`; the second one, or an unnamed
  * redefinition after a named `M`, is reached by no name. Every other statement reads its ends through
- * `resolveFullName`, which takes the NAMED member first and the definition's own feature when only unnamed
- * redefinitions answer, so no name reaches an unnamed redefinition there. An unnamed head (`load` alone, in its owner's
- * scope) is not read that way in either.
+ * `resolveFullName`, which takes a member DECLARED by the name first, wherever it stands, and then the first unnamed
+ * redefinition that goes by it (`resolveRestated`), an unnamed head too (`load` alone, in its owner's scope).
  */
 function effectiveSegment(model: Model, el: ElementRecord, chain: boolean): string | undefined {
   const name = effectiveNameOf(model, el);
   if (name === undefined || el.ownerId === null) return undefined;
   if (chain) return childNamed(model, el.ownerId, name)?.id === el.id ? quoteName(name) : undefined;
-  // Any other statement reads `p.load` through `resolveFullName`, which finds the NAMED member, else the definition's own
-  // feature when only unnamed redefinitions answer: a lone unnamed `:>> load` is never what the name lands on.
-  return undefined;
+  return resolveName(model, el.ownerId, name)?.id === el.id ? quoteName(name) : undefined;
 }
 
 /**
@@ -2712,7 +2639,8 @@ export function settleRedefinitionsAfter(model: Model, events: readonly ChangeEv
     let moved = 0;
     if (dirtied.types.size > 0) moved += settleRedefinitions(model, dirtied.types, dirtied.touched);
     if (dirtied.named.size > 0) moved += settleRedefinitions(model, dirtied.named, dirtied.touched, dirtied.names);
-    moved += dropOrphanCopies(model, events);
+    const freed = settleInheritedEnds(model, events);
+    moved += dropOrphanCopies(model, events, freed);
     return moved;
   } catch (err) {
     console.error('settleRedefinitions failed', err);
@@ -2723,13 +2651,18 @@ export function settleRedefinitionsAfter(model: Model, events: readonly ChangeEv
 /**
  * An implicit end copy that nothing outside its own subtree refers to any more (the binding that made it went) is not in the
  * saved file: it goes too, or it would keep resolving, and hiding an override, on a page whose file has no such member.
- * Only the owners of what `events` removed are asked, then the owners of the copies that redefined a copy dropped.
+ * Only the owners of what `events` removed and of the ends it had are asked, and `freed`, then the owners of the copies that redefined a copy dropped.
  *
  * @returns how many copies were dropped.
  */
-function dropOrphanCopies(model: Model, events: readonly ChangeEvent[]): number {
-  const queue: ElementId[] = [];
-  for (const ev of events) if (ev.type === 'remove' && ev.element && ev.element.ownerId !== null) queue.push(ev.element.ownerId);
+function dropOrphanCopies(model: Model, events: readonly ChangeEvent[], freed: readonly ElementId[] = []): number {
+  const queue: ElementId[] = [...freed];
+  for (const ev of events) {
+    if (ev.type !== 'remove' || !ev.element) continue;
+    if (ev.element.ownerId !== null) queue.push(ev.element.ownerId);
+    // The copies made for its ends are where the ends are: in a part of its owner that is written, or that is a copy too.
+    for (const end of [...(ev.element.source ?? []), ...(ev.element.target ?? [])]) if (model.has(end)) queue.push(...model.ancestors(end).map((a) => a.id));
+  }
   let dropped = 0;
   for (let i = 0; i < queue.length; i++) {
     const owner = queue[i]!;
@@ -2859,7 +2792,7 @@ function relativePath(
   while (cur && !guard.has(cur.id)) {
     guard.add(cur.id);
     const head = cur.ownerId === scope;
-    const nm = writtenName(model, cur) || (effective && !head ? effectiveSegment(model, cur, effective === 'first') : undefined);
+    const nm = writtenName(model, cur) || (effective && (!head || effective === 'unique') ? effectiveSegment(model, cur, effective === 'first') : undefined);
     if (!nm) return undefined; // anonymous ancestor — cannot path through it
     // A named segment is read by name: one behind an earlier member of its name is not it. The head is read lexically
     // (`resolveFullName`: the first member DECLARED by the name), whatever the statement.

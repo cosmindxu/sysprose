@@ -28,6 +28,7 @@ W = [('w0', 'Before the review', 0, 11), ('w1', 'Review and wave 1 (Oct 14-20)',
 wins = []
 for wid, name, lo, hi in W:
     sl = T[lo:hi + 1]
+    if not sl: continue
     start = T[lo - 1]['open'] if lo else 0
     found = sum(r['new'] for r in sl); closed = sum(r['closed'] for r in sl)
     ff = sum(r['new_by']['FALSE'] for r in sl); cf = sum(r['closed_by']['FALSE'] for r in sl)

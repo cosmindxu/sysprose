@@ -13,7 +13,7 @@
 
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
-import { isStatementLabel } from '@core/index';
+import { drain, isStatementLabel, type Steps } from '@core/index';
 import {
   type AttrValue,
   type ElementId,
@@ -27,7 +27,8 @@ import {
 import { findLibraryType, resolveDeclaredTypeName } from '../library/resolve';
 import { renderHint } from '../text/langium/diagnostic-codes';
 import {
-  checkConstraints,
+  checkConstraintsSteps,
+  type ConstraintCheck,
   conforms,
   effectiveFeatures,
   effectiveNameOf,
@@ -66,9 +67,10 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
+import { conjugationConflict, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
 import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
+import { endsInheritedFrom } from '../semantics/connectors';
 import { referencedFeatures } from '../semantics/resolve-names';
 import {
   bindingConformance,
@@ -536,7 +538,7 @@ function withheldLibraryName(model: Model, el: ElementRecord, ref: string): Diag
 /** (5) PortUsage with a missing or invalid direction. */
 const portDirection: ValidationRule = {
   id: 'port-direction',
-  description: 'PortUsage direction missing or not one of in/out/inout.',
+  description: 'PortUsage direction missing, not one of in/out/inout, or contradicted by its types.',
   severity: 'error',
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
@@ -548,6 +550,12 @@ const portDirection: ValidationRule = {
       // direction is optional. Only a port that says nothing about direction at
       // all — neither on itself nor on any feature, conjugation applied — is
       // reported.
+      // Typed by a port definition and by its conjugate, or redefining a port of the one by the other, it has the features
+      // both ways (§7.12.3). Said where it comes about, not at each port that inherits it.
+      const conflict = el.attrs.implicit === true ? undefined : conjugationConflict(model, el.id);
+      if (conflict !== undefined && !generalizationsOf(model, el.id).some((g) => g.eClass === 'PortUsage' && conjugationConflict(model, g.id) !== undefined)) {
+        out.push(mk(`Port "${label(model, el)}" is typed by ${conflict.types.join(' and by ')}, so \`${conflict.feature}\` is \`in\` by one and \`out\` by the other (SysML v2 §7.12.3): no check can say which way it goes. A port that redefines another has the types of both; write the same \`~\` on the two.`, el.id, 'warning'));
+      }
       // A port whose direction is on the features of the ports nested in it says something too.
       if (dir === undefined && hasDirectedFeatureDeep(model, el.id)) continue;
       if (dir === undefined) {
@@ -697,7 +705,8 @@ const connectorEndpoints: ValidationRule = {
       if (el.attrs.isAbstract === true) continue;
       // `connection c : L { end part hub references h; end part dev references d; }` (§8.2.2.13): the ends are
       // owned end features, each related to its part by the reference subsetting it writes, not `connect` ends.
-      const count = Math.max(endpointCount(el) + textualEnds(model, el), relatedOwnedEnds(model, el.id));
+      // With none of its own, it has those of the connection it redefines or subsets ("which may be owned or inherited").
+      const count = Math.max(endpointCount(el) + textualEnds(model, el), relatedOwnedEnds(model, endsInheritedFrom(model, el)?.id ?? el.id));
       if (count < 2) {
         // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
         // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
@@ -1698,11 +1707,15 @@ const constraintViolation: ValidationRule = {
   description: 'Constraint/requirement expression is violated (warning) or unevaluable (info).',
   severity: 'warning',
   run(asWritten) {
+    return drain(this.steps!(asWritten));
+  },
+  *steps(asWritten) {
     const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
-    for (const check of sweepConstraints(model)) {
+    yield;
+    for (const check of yield* sweepConstraints(model)) {
       // A clash, a binding's conflict read in a context, or asserted equations that give one feature two values:
       // anchored at that context (for the equations, the element they meet in).
       const inContext =
@@ -1746,11 +1759,15 @@ const targetBySpecialisation: ValidationRule = {
   description: 'A target over a valueless measure, read once per context through the feature that specialises it.',
   severity: 'warning',
   run(asWritten) {
+    return drain(this.steps!(asWritten));
+  },
+  *steps(asWritten) {
     const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
-    for (const check of takeSweep(model)) {
+    yield;
+    for (const check of yield* takeSweep(model)) {
       if (!check.instances) continue;
       // A selection constraint `sysprose variability` decides: constraint-violation names its verdict per configuration.
       if (decided.has(check.id)) continue;
@@ -1776,7 +1793,7 @@ const targetBySpecialisation: ValidationRule = {
 };
 
 /** One `target-by-specialisation` finding per verdict and cause, counting the rest (C.2). */
-function foldTargetRows(model: Model, check: ReturnType<typeof checkConstraints>[number], rows: readonly SpecialisationInstance[]): Diagnostic[] {
+function foldTargetRows(model: Model, check: ConstraintCheck, rows: readonly SpecialisationInstance[]): Diagnostic[] {
   const mk = diagBuilder('target-by-specialisation', 'warning');
   const order = sourceOrder(model);
   const out: Diagnostic[] = [];
@@ -1820,10 +1837,13 @@ const constraintByInstance: ValidationRule = {
   description: 'A relation a binding reads differently per instance, read once per instance.',
   severity: 'warning',
   run(asWritten) {
+    return drain(this.steps!(asWritten));
+  },
+  *steps(asWritten) {
     const model = pathValuesNested(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
-    for (const check of takeSweep(model)) {
+    for (const check of yield* takeSweep(model)) {
       const el = model.get(check.id);
       if (!el || isLibraryElement(el)) continue;
       if (isNonNormativeStatement(model, el.id)) continue;
@@ -1850,25 +1870,27 @@ const constraintByInstance: ValidationRule = {
  * has moved on. `left` counts the two takers; the entry is dropped when the
  * second one has taken it.
  */
-type Sweep = ReturnType<typeof checkConstraints>;
+type Sweep = ConstraintCheck[];
 /** Findings of a reading of the model ({@link pathValuesNested}), each at an element the model has. */
 function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
   return writtenModel(reading) === reading ? found : found.map((d) => (d.elementId === undefined ? d : { ...d, elementId: writtenElement(reading, d.elementId) }));
 }
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
-function sweepConstraints(model: Model): Sweep {
-  const checks = withWritten(model, checkConstraints(model));
-  lastSweep.set(model, { rev: model.rev, checks, left: 2 });
+function* sweepConstraints(model: Model): Steps<Sweep> {
+  const { rev } = model;
+  const checks = withWritten(model, yield* checkConstraintsSteps(model));
+  // Of the revision it began at, not the one it ends at: a model that moved meanwhile is not given this sweep as its own.
+  lastSweep.set(model, { rev, checks, left: 2 });
   return checks;
 }
-function takeSweep(model: Model): Sweep {
+function* takeSweep(model: Model): Steps<Sweep> {
   const hit = lastSweep.get(model);
   if (hit && hit.rev === model.rev) {
     hit.left -= 1;
     if (hit.left <= 0) lastSweep.delete(model);
     return hit.checks;
   }
-  return withWritten(model, checkConstraints(model));
+  return withWritten(model, yield* checkConstraintsSteps(model));
 }
 
 /**

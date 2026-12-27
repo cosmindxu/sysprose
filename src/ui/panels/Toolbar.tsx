@@ -85,6 +85,8 @@ interface MenuItem {
   onClick: () => void;
   title?: string;
   disabled?: boolean;
+  /** Its work is under way: as the palette's Run, aria-disabled and not disabled, so it keeps the focus of the click. */
+  running?: boolean;
 }
 
 /**
@@ -328,6 +330,7 @@ export function Toolbar(): JSX.Element {
   const runConstraintCheck = useAppStore((s) => s.runConstraintCheck);
   const simulate = useAppStore((s) => s.simulate);
   const solveParametric = useAppStore((s) => s.solveParametric);
+  const analysisRunning = useAppStore((s) => s.analysisRunning);
   const setActiveView = useAppStore((s) => s.setActiveView);
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
@@ -508,14 +511,14 @@ export function Toolbar(): JSX.Element {
     'tb-import': { label: 'Import', testid: 'tb-import', onClick: () => void onImport(), title: 'Import .sysml / .json' },
     'tb-import-fmi': { label: 'Import FMI', testid: 'tb-import-fmi', onClick: () => void onImportFmi(), title: 'Import an FMI 3.0 modelDescription.xml as a SysML block' },
     'tb-simulate': { label: 'Simulate', testid: 'tb-simulate', onClick: () => simulate(), title: 'Simulate the active action flow / state machine' },
-    'tb-solve': { label: 'Solve', testid: 'tb-solve', onClick: () => solveParametric(), title: 'Solve parametric constraints & evaluate measures of effectiveness' },
+    'tb-solve': { label: 'Solve', testid: 'tb-solve', onClick: () => solveParametric(), running: analysisRunning === 'solve', title: analysisRunning === 'solve' ? 'Solve is running' : 'Solve parametric constraints & evaluate measures of effectiveness' },
     'tb-layout': { label: 'Auto-layout', testid: 'tb-layout', onClick: () => void useAppStore.getState().autoLayout(), disabled: !isGraphView, title: graphOnlyTitle('Lay the diagram out afresh, forgetting boxes moved by hand') },
   };
   const command = (id: (typeof COLLAPSE_ORDER)[number]): JSX.Element | null => {
     if (collapsed.has(id)) return null;
     const c = collapsible[id];
     return (
-      <button data-testid={c.testid} onClick={c.onClick} disabled={c.disabled} title={c.title}>
+      <button data-testid={c.testid} onClick={c.onClick} disabled={c.disabled} aria-disabled={c.running || undefined} title={c.title}>
         {c.label}
       </button>
     );
@@ -589,13 +592,19 @@ export function Toolbar(): JSX.Element {
         <span className="toolbar-sep" />
 
         {/* Model */}
-        <button data-testid="tb-validate" onClick={() => runValidation()} title="Validate model">
+        <button
+          data-testid="tb-validate"
+          onClick={() => runValidation()}
+          aria-disabled={analysisRunning === 'validate' || undefined}
+          title={analysisRunning === 'validate' ? 'Validate is running' : 'Validate model'}
+        >
           Validate
         </button>
         <button
           data-testid="tb-check"
           onClick={() => runConstraintCheck()}
-          title="Check constraints & requirements"
+          aria-disabled={analysisRunning === 'check' || undefined}
+          title={analysisRunning === 'check' ? 'Check is running' : 'Check constraints & requirements'}
         >
           Check
         </button>

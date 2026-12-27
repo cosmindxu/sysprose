@@ -21,6 +21,8 @@ test('a duplicate-name finding clears once the user renames the offender', async
   // ── Baseline: validate the pristine sample ──
   await page.getByTestId('tb-validate').click();
   await openTab(page, 'tab-problems');
+  // Validate may take several tasks of the page: its rows are in once its button is no longer dimmed.
+  await expect.poll(() => page.getByTestId('tb-validate').getAttribute('aria-disabled')).toBeNull();
   const dupBaseline = await dupRows.count();
 
   // ── Break it: a second sibling PartDefinition also called "Vehicle" ──

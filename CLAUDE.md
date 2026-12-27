@@ -131,8 +131,8 @@ npm run census:classes -- --check --strict
 ```
 
 `docs/TEST-SUMMARY.md` is generated, and CI holds it to CI's own run: `.github/workflows/ci.yml`
-runs the suite once, in three shards side by side, each writing the JSON reporter's output beside
-the default one, and its `summary` job regenerates the summary from the three and fails on
+runs the suite once, in five shards side by side, each writing the JSON reporter's output beside
+the default one, and its `summary` job regenerates the summary from the five and fails on
 `git diff --exit-code docs/TEST-SUMMARY.md`. A push that adds or removes
 a test, or adds, removes or renames a test file, must therefore carry the refreshed summary
 (in the same commit, or in a chore commit pushed with it), and with it every figure

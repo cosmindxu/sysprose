@@ -216,14 +216,14 @@ describe('the dispatch: a branching-time question never reaches the bad-prefix s
     expect(arm).toContain('switch (gate.failedClause)');
   });
 
-  it("the arm sits after the unsupported refusal and before `const found = search(` in `checkProperty`'s source", () => {
+  it("the arm sits after the unsupported refusal and before `const found = withinOrders(() => search(` in `checkProperty`'s source", () => {
     const body = /\nfunction checkPropertyRow\([\s\S]*?\n}\n/.exec(src);
     expect(body, 'patterns.ts no longer declares checkPropertyRow (the body of checkProperty)').not.toBeNull();
     const fn = body![0];
     const walk = fn.indexOf('const walk = exploreMachine(');
     const unsupported = fn.indexOf('if (walk.unsupported.length > 0) {');
     const arm = fn.indexOf("if (property.pattern.kind === 'branching') return recoveryRow(");
-    const search = fn.indexOf('const found = search(');
+    const search = fn.indexOf('const found = withinOrders(() => search(');
     expect(walk).toBeGreaterThan(-1);
     expect(unsupported).toBeGreaterThan(walk);
     expect(arm, 'checkProperty no longer dispatches the branching class').toBeGreaterThan(unsupported);

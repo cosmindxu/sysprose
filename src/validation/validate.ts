@@ -3,7 +3,7 @@
  * return diagnostics sorted by severity, then element, then rule.
  */
 
-import type { Model } from '@core/index';
+import { drain, type Model, type Steps } from '@core/index';
 import type { Diagnostic } from './types';
 import { SEVERITY_ORDER } from './types';
 import { RULES } from './rules';
@@ -23,20 +23,19 @@ export interface ValidateOptions {
  * then diagnostic `id` — fully deterministic for snapshot-friendly output.
  */
 export function validate(model: Model, opts: ValidateOptions = {}): Diagnostic[] {
-  const steps = validateSteps(model, opts);
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
+  return drain(validateSteps(model, opts));
 }
 
 /**
- * {@link validate} in steps: yields after each rule has run, and returns the
+ * {@link validate} in steps: yields after each rule has run, and inside a rule
+ * that has steps of its own ({@link ValidationRule.steps}), and returns the
  * list. The page's recompute drives it between frames on a large model, so that
  * no one task holds the page for the whole model's validation; `validate` drives
- * it to the end, so the two always return the same list.
+ * it to the end, so the two always return the same list. The list is of the
+ * model as it was at the first step: a caller that lets the model change between
+ * two steps drops the pass and begins another.
  */
-export function* validateSteps(model: Model, opts: ValidateOptions = {}): Generator<void, Diagnostic[]> {
+export function* validateSteps(model: Model, opts: ValidateOptions = {}): Steps<Diagnostic[]> {
   const include = opts.ruleIds ? new Set(opts.ruleIds) : undefined;
   const exclude = opts.excludeRuleIds ? new Set(opts.excludeRuleIds) : undefined;
 
@@ -51,7 +50,7 @@ export function* validateSteps(model: Model, opts: ValidateOptions = {}): Genera
   // absent from the Text view. Drop diagnostics anchored on an implicit element.
   const found: Diagnostic[] = [];
   for (const r of rules) {
-    for (const d of r.run(model)) found.push(d); // not push(...): a rule may return very many
+    for (const d of r.steps ? yield* r.steps(model) : r.run(model)) found.push(d); // not push(...): a rule may return very many
     yield;
   }
   const diagnostics = found.filter((d) => {

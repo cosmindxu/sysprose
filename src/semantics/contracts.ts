@@ -509,7 +509,8 @@ function admitsMany(multiplicity: unknown): boolean {
 function sortOf(model: Model, id: ElementId): VarSort {
   const el = model.get(id);
   if (!el) return 'Real';
-  if (typeof el.attrs.value === 'boolean') return 'Bool';
+  // One whose value is released stays what the value said it is.
+  if (typeof el.attrs.value === 'boolean' || typeof el.attrs.released === 'boolean') return 'Bool';
   const names = typeNamesOf(model, id);
   if (names.has('Boolean')) return 'Bool';
   if (names.has('Integer') || names.has('Natural') || names.has('UnlimitedNatural')) return 'Int';

@@ -4,11 +4,10 @@ import { measureTextHealth, parseModel, serializeModel } from '@text/index';
 import { effectiveQualifiedName } from '@semantics/index';
 
 /**
- * Save of a statement whose end is a lone UNNAMED redefinition (`:>> M` with no declared name of its own). The statement
- * reads its end by a name (an allocation, succession, transition, dependency, alias: `resolveFullName`), and no name
- * reaches an unnamed feature, so it was left out with a `// Not saved:` note. Save now writes the feature under the
- * name it already goes by (`state s1 :>> s1;`): the effective name does not change, the file reopens as the same model
- * (members in the same order, the statement on the same feature), and the page's own model is not touched.
+ * Save of a statement whose end is an UNNAMED redefinition (`:>> M` with no declared name of its own). It goes by the name of
+ * what it redefines (KerML 7.3.4.5), and the statement (an allocation, succession, transition, dependency, alias) is written
+ * with that name: the redefinition stays as the author wrote it, and the file reopens as the same model (members in the same
+ * order, the statement on the same feature).
  *
  * Where another member of the owner goes by the name, no text reaches the end (the name reads the first member; moving
  * members would change the order the walk and the interpreter read a state machine by), and the note stays.
@@ -60,7 +59,7 @@ function expectNoted(m: Model, word: string, re: RegExp): string {
   return text;
 }
 
-describe('a lone unnamed redefinition at the end of a statement is saved under the name it goes by', () => {
+describe('a lone unnamed redefinition at the end of a statement is saved by the name it goes by', () => {
   const STATES = (members: string) => `package T { state def S { state s1; state s2; } state m : S { ${members} state z; transition first s2 then z; } }`;
   const retargetTransition = (m: Model, key: 'source' | 'target', pick: (kids: ElementRecord[]) => ElementRecord) => {
     const tr = m.all().find((e) => e.eClass === 'TransitionUsage' && e.attrs.implicit !== true)!;
@@ -69,16 +68,15 @@ describe('a lone unnamed redefinition at the end of a statement is saved under t
   };
 
   for (const key of ['source', 'target'] as const) {
-    it(`transition ${key}: \`state :>> s1;\` is written \`state s1 :>> s1;\` and reopens on the same state`, () => {
+    it(`transition ${key}: \`state :>> s1;\` stays as written and reopens on the same state`, () => {
       const m = parseModel(STATES('state :>> s1;')).model;
       retargetTransition(m, key, (k) => k.find((c) => c.declaredName === undefined)!);
       const text = expectSaved(m);
-      expect(text).toContain('state s1 :>> s1;');
+      expect(text).toContain('state :>> s1;');
+      expect(text).toMatch(key === 'source' ? /first (m\.)?s1 / : /then (m\.)?s1;/);
       // The state machine's members keep their order, which the first-enabled tie-break reads.
       const after = parseModel(text).model;
-      expect(after.children(byName(after, 'm').id).filter((c) => /State/.test(c.eClass)).map((c) => c.declaredName)).toEqual(['s1', 'z']);
-      // The page's model is not touched: the redefinition is still unnamed there.
-      expect(m.children(byName(m, 'm').id).some((c) => /State/.test(c.eClass) && c.declaredName === undefined)).toBe(true);
+      expect(after.children(byName(after, 'm').id).filter((c) => /State/.test(c.eClass)).map((c) => c.declaredName)).toEqual([undefined, 'z']);
     });
   }
 
@@ -88,7 +86,7 @@ describe('a lone unnamed redefinition at the end of a statement is saved under t
       const s = m.all().find((e) => e.eClass === 'Succession' && e.attrs.implicit !== true)!;
       const unnamed = m.children(byName(m, 'm').id).find((c) => /Action/.test(c.eClass) && c.declaredName === undefined)!;
       m.update(s.id, { [key]: [unnamed.id] });
-      expect(expectSaved(m)).toContain('action a1 :>> a1;');
+      expect(expectSaved(m)).toContain('action :>> a1;');
     }
   });
 

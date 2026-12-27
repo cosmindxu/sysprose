@@ -213,7 +213,7 @@ describe('redefinitions and two general machines equal their flattened twin (T-1
     }
   }, 600_000);
 
-  it('stays refused, with the reason stated: a name both generals hold, a cycle, two starts, a redefinition over a state holding an entry action (substates and steps merge: redefinition-merge test), a nested redefinition, an attribute redefinition, a transition redefinition with no ends', async () => {
+  it('stays refused, with the reason stated: a name both generals hold, a cycle, two starts, a redefinition over a state holding an entry action (substates and steps merge: redefinition-merge test), a nested redefinition, an attribute redefined over a bound value, a transition redefinition with no ends', async () => {
     const both = await refusedAs(
       `package G { state def A { state s0; state s1; transition t0 first s0 accept a then s1; } state def B { state s0; transition t1 first s0 accept b then s0; }
         state def D :> A, B { state z; transition tz first s0 accept a then z; } }`,

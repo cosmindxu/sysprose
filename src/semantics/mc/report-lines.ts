@@ -218,7 +218,7 @@ export function reachMachineLines(m: MachineReach, block: number): ReportLine[] 
   // not be evaluated and not which name was missing has to guess.
   for (const g of m.undeterminedGuards) {
     const names =
-      g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : 'not readable as a value';
+      g.why !== undefined ? g.why : g.unresolved.length > 0 ? `no value for ${g.unresolved.join(', ')}` : 'not readable as a value';
     out.push(
       line(
         'undecided',

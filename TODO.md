@@ -2499,15 +2499,81 @@ that load lose something on a save, all through a file of theirs with a syntax e
 Two searches compared the tool with interpreters written from the standard alone: 17 definite answers were wrong, most of them alike in
 every reader, which is why comparing the readers never showed them.
 
-- [ ] **Behaviour**: a machine that inherits its states and adds one opens in the wrong one; an action usage with a step of its own drops
+- [x] **Behaviour**: a machine that inherits its states and adds one opens in the wrong one; an action usage with a step of its own drops
       the inherited ones; a completion transition in a region entered in the middle of a run waits for the next event; an action stuck at
       a join is complete; the walk calls a transition dead that another region's exit allows; a time advance is one instant; a change
-      trigger true on entry waits for the script; `st : D {}` runs nothing and is complete; steps without an order run as written.
-- [ ] **Proofs and checks**: a variation is read at its type's default; `satisfy r;` in a part reads the subject's defaults; a refinement
+      trigger true on entry waits for the script; `st : D {}` runs nothing and is complete; steps without an order run as written. DONE 2026-12-27.
+- [x] **Proofs and checks**: a variation is read at its type's default; `satisfy r;` in a part reads the subject's defaults; a refinement
       through another part of the same type; an inherited assumption dropped; a requirement refuted whose assumption is not encoded;
-      bounds across a binding; a part of multiplicity 0.
-- [ ] **Keep both comparisons as tests.**
+      bounds across a binding; a part of multiplicity 0. DONE 2026-12-27.
+- [x] **Released values** (found by the review of the fixes): with `--free`, and in `consistency`, one symbol stands for a value in a
+      type, its specialisations and its parts. So a special type's assertion proves a requirement on the general one, two parts are in
+      conflict, and a value a subtype inherits is taken for two (a false "consistent"). DONE 2026-12-27.
+- [x] **Variants declared elsewhere** (`variation part pt { variant xa; }`), under another name or nested, are read at the default. DONE 2026-12-27.
+- [x] **Refinement**: not refined through an inherited binding. DONE 2026-12-27.
+- [x] **Actions**: steps after `terminate` in a branch run; a `perform` not found in a branch is passed over; a step after two others runs
+      twice. DONE 2026-12-27.
+- [x] **Parallel regions** whose actions touch one value are entered and left in one order only, so a state can wrongly be unreachable;
+      and one region's guard is read after another's effect has run, so of two transitions one event enables together the walk takes one:
+      `accept e1 if g == 0 do assign g := 1` beside `accept e1 if g == 0 do assign g := 2`. DONE 2026-12-27.
+- [x] **A promise left out of a composition**: `contracts --compose` reads only the promises that name a feature the assumption is bound to.
+      With `y > 3` and `u > y` promised and `u > 2.5` assumed it says "refuted", at `y = -1`. DONE 2026-12-27.
+- [ ] **Links and interfaces** (a third search, 2026-12-26). Fixed: ports conjugated again, links of two instances, redefined
+      connections, one instance by two names, one flow of several parts. Left: `variability` says nothing of a flow at a port nested in
+      one typed both `PD` and `~PD`, which `check` and `icd` report; a demand above the capacity by less than a double can hold is `proved` where the
+      capacity is read through a feature (`capacity = bw`, `bw = 0.3`, demand 0.3000000000000000001). Not searched yet: fault trees,
+      requirement coverage, nested ports.
+- [ ] **"Unreachable" in the row of a definition's machine, beside a usage that gives the value anew.** With `attribute g : Integer
+      default := 0;` in `H`, a guard `g == 1` and `part h2 : H { attribute :>> g := 1; }`, the row of `H::st` calls `b` unreachable and
+      the row in `h2` reaches it. The first should say that it holds for the default only.
+- [ ] **"Reachable" for a state definition used only by a part inside a state.** `state def QD` asks `h.g == 0`, and only a part inside
+      a state of `h` exhibits it (`exhibit state q1 : QD;`), entered after `g := 2`. The row of QD says its state d is reachable; no run
+      reaches it. The same for a state definition walked alone (`state s9 : SD`). Older than the release of 2026-12-27.
+- [ ] **Wrong answers, open: a run of an action that shows a value from before.** (1) says it is complete. (1) An `out` of a redefined step, read by its
+      path: z is 5, 0 is shown (by a flow it is right): `part h { attribute z : Integer := 0; action def D0 { action s1 { out o :
+      Integer := 0; } then action s2 assign z := s1.o; } action ac : D0 { action :>> s1 { assign o := 5; } } }`. (2) A step with steps
+      that redefines an `if`: the run is not complete, and z is still shown as 0 though the `if` may have changed x: `part h {
+      attribute x : Integer := 0; attribute y : Integer := 0; attribute z : Integer := 0; attribute g : Integer := 0; action def D0 {
+      action s0 assign g := 1; then action s1 if g == 1 { assign x := 3; } then action s2 assign z := x; } action ac : D0 { action
+      :>> s1 { assign y := 1; } } }`.
+- [ ] **A path to a feature a type has redefined away is read as the general's.** With `part def S :> S0 { part c2 :>> c; }`, S has
+      no `c` (KerML 7.3.4.5: a redefined feature is not inherited), but `satisfy Sub by S::c;` is a promise of S0's c, so of every S0,
+      and `refine` says "refined" of `satisfy Top by S0;`. The same with `private part :>> c;`, and with `part :>> c :>> d;` and `S::d`.
+      `resolveInherited` in `src/semantics/resolve-names.ts` asks the generals for a name without asking whether the type redefines
+      it. To answer nothing there changes what files load with a warning, and what Save writes.
+- [ ] **`refine`, `fault-tree` and `compose` read promises, bindings and flows, and no assert of a type and no derived value.** With
+      `attribute t : Real = c.y + d.y;`, `s.t >= 4.0` is "not refined" by two promises of `y >= 2.0`; with `bind t = …` it is refined.
+- [x] **Keep the comparisons as tests.** `test/integration/independent-*` hold the tool to readers written from the standard alone, over
+      random models; what they find and is not fixed yet is in `test/support/compared/known-faults.ts`.
+
+Every open item of this section is a wrong answer: the dashboard and `npm run metrics` count them as such
+(`scripts/todo-dashboard/severity.py`). An item may name several.
+
+## Speed (2026-12-26)
+
 - [ ] **Two values joined by long chains of bindings** are looked for from each end: half a second for 240 of them.
+
+## Finding wrong answers before a user does (2026-12-26)
+
+Seven ideas from recent papers were tried on 30 of the faults we had ([`docs/05`](docs/05-model-checking-literature.md) §6). In this order:
+
+- [x] **1. The third release** (2026-12-27), with one more check in `bounds`: an optimum z3 gives is confirmed by a plain check that nothing better
+      exists, on every script and not only where Integer and Real are mixed. z3 5.3.3 has open faults in its optimiser (Integer with `if`
+      and `or`); 432 optima of 216 small random models were right.
+- [ ] **2. The forms the tool does not read yet**: about 40 of 117 undecided rows in a sample of 42 OMG files; about 65 state nothing to
+      decide, and 11 lack a value the message names.
+      Of the 67 formulas in the OMG files, 1 is answered and 7 could be (docs/METRICS.md). Moved up from step 4 on 2026-12-27.
+- [ ] **3. Rewrites that keep the meaning**, added to `scripts/lib/equivalent-forms.ts`: what is inherited written out (state, step,
+      assumption, binding, variant, port, link), a part named after `by` or not, a time advance in two parts, a one-variant family
+      written plainly, an `if` that is always true as its body. By hand they showed 25 of the 30; rename and wrap showed none. They were
+      made knowing the faults, so expect less of them on others.
+- [ ] **4. The independent readings extended**: every construct written directly, inherited, by its type and by reference, since 15 of the
+      30 were right in the first way only. Then the areas not searched: fault trees, requirement coverage, nested ports.
+- [ ] **5. Our reading of state machines against Semantifyr's** published decisions on the unclear passages of the standard. Open among them: whether the guard of a state with states inside is asked before or after those are left (the letter of KerML 9.2.11.1 against the habit of UML); until then nothing is claimed where the two differ.
+
+Small, beside these: z3 against cvc5 in the CI (a disagreement is "cannot tell", cvc5 has had wrong answers too), and
+`scripts/referee-opensysml.ts` at each release. Not taken up: a certificate for the walk (its checker would share the step function, where
+the faults were), a proof checker of our own, and a list of changes no requirement notices (5 of 8 lines on the trial were wrong).
 
 ## Agents and other people's models (2026-12-26)
 
@@ -2579,9 +2645,34 @@ Small additions that rest on what exists:
       inconsistent". The reports of runs and the witness of `verify` say it in words (`src/semantics/run-value.ts`).
 - [ ] **There is no REST route for a simulation.** `GET /analytics/execution` runs every behaviour once; `simulationReport` is
       reached from the API in process and from `sysprose simulate` only.
-- [ ] **The `do` of a composite state is performed at once on entry**, though its substates may overlap it (StatePerformances:
+- [x] **The `do` of a composite state is performed at once on entry**, though its substates may overlap it (StatePerformances:
       `do.startShot then nonDoMiddle.startShot`). For the machine itself a `do` that changes a value is refused
       (`docs/06` §8.19); inside a machine it is not, so a guard of a substate that reads the value is decided on one order.
+      DONE 2026-12-27, for every state: what rests on a value a do action changes is withheld until that action is done
+      (`src/semantics/mc/outside.ts`).
+- [ ] **A joint walk of the machines of one part** (idea). A value another machine changes is not known to the walk of one, and what
+      rests on it is withheld. Walked together, `b` is reached here, and `g == 1` with `k` still in `k1` is not:
+      `part def H { attribute g : Integer := 0; exhibit state k { entry; then k1; state k1; state k2; transition first k1 accept e : E
+      do assign g := 1 then k2; } exhibit state st { entry; then a; state a; state b; transition t first a accept e : E if g == 1 then
+      b; } }`. To settle first: which events both take, and what an action or a flow of the part does between two of them.
+- [ ] **A lost answer: a guard that reads what the exit of the state it leaves changes** is always withheld where the source is a
+      parallel state, also where it says the same before and after.
+- [ ] **A lost answer: a value a do action changes** is withheld also where the guard says the same before and after it.
+- [ ] **A lost answer: a writer that can never run**, such as an effect behind a guard that never holds, still leaves the value unknown to
+      the machines beside it.
+- [ ] **A lost answer: the variants of one variation** are read as running beside each other, though a configuration has only one.
+- [ ] **A lost answer: the value of an inner part of the same kind** (`part h : H { part c : H; }`, read as `c.x`) is withheld where another
+      machine changes only the `x` of `h`. The same where `h1.g` is read and only a machine of `h2` changes the `g` of `h2`.
+- [ ] **`sys::Inner::l` is saved as `sys.Inner::l`** where Inner is a definition inside the usage sys. It loads to the same model.
+      Nested connections are saved as `P::Net::a1::p1` where a dot belongs. Older than the release of 2026-12-27.
 - [ ] **A machine's `do` that changes only what nothing reads refuses `reach` too.** Its states and transitions do not depend on
       it. To let it through, everything that shows or reads the value (a run's values, a constraint, a property) has to say that it
       cannot tell.
+- [ ] **A lost answer: a step that changes a feature of another part** (`perform a.lib.s1;`, `assign lib.x := 5;`) is not run, and what it
+      changes is not told. To run it, values have to be kept by the feature and the part it is of.
+- [ ] **`bounds` is undecided where a general binds an expression** (`attribute x : Real = y + 1.0;`) and the special redefines x. A lost
+      answer, older than the release of 2026-12-27.
+- [ ] **A hint names `A.p.c`, which is no path**, for a promise written through a part of a type: `A` is a type. Say `A::p` and its `c`.
+- [ ] **`bounds` gives a bound beside a contradiction elsewhere in the file.** By design a fact that shares no feature with the
+      measure is left out (`reachable` in `src/semantics/bounds.ts`), so the bound stands though no design meets the whole file. To
+      decide: say on the row that the facts of the file cannot hold together, or answer as `verify` does.

@@ -90,6 +90,7 @@ import {
 } from './defining-equation';
 import { isBindingEdge } from './connectors';
 import { redefinedClosure } from './inheritance';
+import { unreleasedOf } from './path-values';
 import { connective, DOUBLE_DIGITS, keySegment, readQuotedName, refText, remainderOf, significantDigitsOf, type ExprNode, type Tri } from './expr';
 import {
   addRationals,
@@ -1754,6 +1755,8 @@ export type DerivationMemo = Map<ElementId, FeatureDerivation> & {
   dimensions?: true;
   /** The dimension memo of this pass, made on first use. */
   dimensionsMemo?: DerivationMemo;
+  /** The memo over the model whose values were released, made on first use ({@link kindBeforeRelease}). */
+  unreleasedMemo?: DerivationMemo;
   /**
    * The instance symbols this memo's derivations read where each is stated,
    * though a binding joins it to another value the two may not share (A.5,
@@ -2702,9 +2705,21 @@ function backTo(model: Model, id: ElementId, inFlight: InFlight): FeatureDerivat
   return { ...claimOnly('unknown', 'cycle', loop[0], message), contact, cause: contact };
 }
 
+/**
+ * What `read` finds of a kind of quantity in the model whose values the reading `model` released ({@link ./released-values}).
+ * A release takes the number a value states, and what is worked out from it has none in the reading; the kind it is of is the
+ * same whatever the number. Read without one, `e = capacity / power` of a released power was a plain number to the gates:
+ * `e <= 2.0` was PROVED of 3544 s, in hours, and `e <= 4000.0 [s]` was not read.
+ */
+function kindBeforeRelease<T>(model: Model, memo: DerivationMemo, read: (from: Model, memo: DerivationMemo) => T): T | undefined {
+  const from = unreleasedOf(model);
+  return from === undefined ? undefined : read(from, (memo.unreleasedMemo ??= new Map()));
+}
+
 /** The {@link DimensionClaim} of a feature's value. */
 export function dimensionClaim(model: Model, featureId: ElementId, memo: DerivationMemo = new Map()): DimensionClaim {
-  return deriveFeature(model, featureId, new Map(), dimensionsMemo(model, memo)).claim;
+  const own = deriveFeature(model, featureId, new Map(), dimensionsMemo(model, memo)).claim;
+  return own !== 'unknown' ? own : (kindBeforeRelease(model, memo, (from, m) => dimensionClaim(from, featureId, m)) ?? own);
 }
 
 /**
@@ -2790,6 +2805,19 @@ export function derivationOf(
   featureId: ElementId,
   given: DerivationMemo = new Map(),
 ): FeatureDerivation | undefined {
+  const own = derivationHere(model, featureId, given);
+  if (own !== undefined) return own;
+  const before = kindBeforeRelease(model, given, (from, m) => derivationOf(from, featureId, m));
+  return before === undefined ? undefined : withNoNumber(before);
+}
+
+/** `d` as what kind of quantity it is, with no magnitude: the number is that of the values released. */
+function withNoNumber(d: FeatureDerivation): FeatureDerivation {
+  const { q, b: _b, ...kind } = d;
+  return q === undefined ? kind : { ...kind, q: exactQ({ ...q, magnitude: Number.NaN }, undefined) };
+}
+
+function derivationHere(model: Model, featureId: ElementId, given: DerivationMemo): FeatureDerivation | undefined {
   const memo = dimensionsMemo(model, given);
   const own = deriveFeature(model, featureId, new Map(), memo);
   if (own.derived) return own;
@@ -2819,6 +2847,15 @@ export function operandDerivation(
   featureId: ElementId,
   given: DerivationMemo = new Map(),
 ): { derivation: FeatureDerivation; byDefinition: boolean } | undefined {
+  const own = operandHere(model, featureId, given);
+  if (own !== undefined && (own.derivation.reason !== 'unresolved' || own.derivation.q !== undefined || own.derivation.b !== undefined)) return own;
+  const before = kindBeforeRelease(model, given, (from, m) => operandDerivation(from, featureId, m));
+  // That two values contradict is said of the numbers, which are released.
+  if (before === undefined || before.derivation.reason === 'contradiction') return own;
+  return { ...before, derivation: withNoNumber(before.derivation) };
+}
+
+function operandHere(model: Model, featureId: ElementId, given: DerivationMemo): { derivation: FeatureDerivation; byDefinition: boolean } | undefined {
   const feat = model.get(featureId);
   if (!feat) return undefined;
   const memo = dimensionsMemo(model, given);

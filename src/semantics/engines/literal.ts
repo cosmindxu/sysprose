@@ -75,6 +75,7 @@ import {
   type VariableRole,
 } from '../contracts';
 import { withinTolerance } from '../exact';
+import { refText } from '../expr';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
 
@@ -695,11 +696,12 @@ function instanceReach(
     if (known) return known;
     let el = rowElement(model, row);
     let paths: (string | undefined)[] = row.vars.map((v) => v.path);
-    // A binding's own row reads its two ends (`__l`, `__r`) where the binding holds them.
+    // A binding's own row reads its two ends where the binding holds them, whatever the row calls each.
     if (el && row.source === 'bind' && row.instance === undefined) {
       const read = bindingHolder(model, el);
       el = read ? { ...el, ownerId: read.holder.id } : undefined;
-      paths = row.vars.map((v) => (v.path === '__l' ? read?.left : v.path === '__r' ? read?.right : undefined));
+      const [left, right] = row.node?.kind === 'binary' ? [row.node.left, row.node.right].map((n) => (n.kind === 'ref' ? refText(n) : undefined)) : [];
+      paths = row.vars.map((v) => (v.path === left ? read?.left : v.path === right ? read?.right : undefined));
     }
     const at = el ? places.read(el, paths, row.instance?.path) : [undefined];
     placed.set(row, at);

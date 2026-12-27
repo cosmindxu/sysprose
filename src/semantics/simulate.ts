@@ -25,7 +25,7 @@
 
 import { pathValuesNested } from './path-values';
 import { writtenBeside } from './written-text';
-import { type ElementId, type Model } from '@core/index';
+import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
   cutOffSentence,
   runComplete,
@@ -42,7 +42,9 @@ import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
 import { reportedValues } from './run-value';
-import { afterDuration, evalStr, machineRegion, regionScope } from './mc/config';
+import { afterDuration, evalStr, isThing, machineRegion, regionScope } from './mc/config';
+import { ownsMachine } from './mc/explore';
+import { effectiveNameOf } from './inheritance';
 
 /** A primitive simulation value (what a value snapshot / plot can carry). */
 export type SimValue = number | boolean | string;
@@ -323,7 +325,7 @@ export class SimulationSession {
       clock: sumAdvances(this.script),
       event,
       activeStates: res.activeStates.slice(),
-      activeStateNames: res.activeStates.map((id) => this.model.get(id)?.declaredName ?? ''),
+      activeStateNames: res.activeStates.map((id) => stateName(this.model, id)),
       ...snapshotValues(res.valueStore),
       fired,
       complete: runComplete(res),
@@ -445,16 +447,27 @@ const STATES = new Set(['StateDefinition', 'StateUsage', 'ExhibitStateUsage']);
  *
  * THE REGION, NOT EVERY DESCENDANT, the containment the interpreter runs over
  * (`runRegion`, `machineRegion`): a `state def` written inside is a machine
- * of its own. Read over every descendant, a `state def Wrapper` holding only a
+ * of its own. And the OUTERMOST state, as every walk has it (`stateMachinesIn`, `./mc/explore`): one inside it is performed as its
+ * machine comes to it, and run by itself it would start from values no run gives it. Read over every descendant, a `state def Wrapper` holding only a
  * nested `state def Inner` was the Simulation tab's machine, `Inner` — the one
  * with the transitions — was never offered, and the run of `Wrapper` had no
  * state at all, since its region holds none of `Inner`'s.
  */
 export function isSimulatable(model: Model, id: ElementId): boolean {
   const el = model.get(id);
-  if (!el || !STATES.has(el.eClass)) return false;
-  return machineRegion(model, id).descendants.some((e) => e.eClass === 'TransitionUsage');
+  if (!el || !STATES.has(el.eClass) || !hasSteps(model, el)) return false;
+  if (el.eClass === 'StateDefinition') return true;
+  for (let p = el.ownerId === null ? undefined : model.get(el.ownerId); p !== undefined && !(isThing(p) && !ownsMachine(model, p)); p = p.ownerId === null ? undefined : model.get(p.ownerId)) {
+    if (ownsMachine(model, p) || (STATES.has(p.eClass) && hasSteps(model, p))) return false;
+  }
+  return true;
 }
+
+/** A variation is a choice of its variants, each a machine of its own, and no state around them. */
+const hasSteps = (model: Model, el: ElementRecord): boolean => (el.attrs.isVariation !== true || ownsMachine(model, el)) && machineRegion(model, el.id).descendants.some((e) => e.eClass === 'TransitionUsage');
+
+/** The machines of the model a run can be made of, in the order they are written: what the Simulation tab offers and `simulate` takes. */
+export const machinesToRun = (model: Model): ElementRecord[] => model.all().filter((el) => el.attrs.isLibrary !== true && isSimulatable(model, el.id));
 
 /** Does the machine wait for a time anywhere (`accept after 5`, `after(n)`), in a step it has from its general too? */
 export function hasWait(model: Model, id: ElementId): boolean {
@@ -483,6 +496,12 @@ export function discoverTriggers(model: Model, behaviorId: ElementId): string[] 
 }
 
 /* ─────────────────────────────── helpers ─────────────────────────────── */
+
+/** The name of a state, the one it redefines giving it where it states none. */
+const stateName = (model: Model, id: ElementId): string => {
+  const s = model.get(id);
+  return s === undefined ? '' : (effectiveNameOf(model, s) ?? '');
+};
 
 /** Sum the discrete time advances of a driving script. */
 function sumAdvances(script: StateStep[]): number {

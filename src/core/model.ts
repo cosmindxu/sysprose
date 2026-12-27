@@ -798,18 +798,28 @@ export class Model {
     // the SDK, from a peer or in a REST commit, and the same delete in the text agree. It lands no implicit end copy: that
     // is the store's settle (a command, an SDK call, a raw call on the model on screen outside a room, a REST commit),
     // so only a model nobody watches (the command line) keeps the copy where this walk puts it.
+    //
+    // A connection that INHERITS its ends (`connection k :>> l { … }`, `attrs.endsInherited`) names them by what it
+    // redefines, not in its text: it stays, with the end that stays, and is read again as the text is after the edit.
     const moved = new Map<ElementId, ElementId[]>();
+    const endless = new Set<ElementId>();
     // An edge the map lists BEFORE an edge that goes with the removal and names it is passed by the walk (a scan
     // passes it too), so the walk is repeated while one was passed over: it would keep an endpoint naming a removed
     // element, and the saved text would break. The first pass is the scan's; a later one only adds edges.
     do {
       this._passedOver = false;
-      for (const r of this.danglingEdges(toRemove)) {
+      for (const r of this.danglingEdges(toRemove, cascade)) {
+        if (r.attrs.endsInherited !== undefined && r.attrs.endsInherited === `${r.source?.[0]} ${r.target?.[0]}`) {
+          endless.add(r.id);
+          continue;
+        }
         const targets = r.eClass === 'Redefinition' ? this.survivingTargets(r, toRemove) : undefined;
         if (targets !== undefined) moved.set(r.id, targets);
         else {
           moved.delete(r.id);
           toRemove.add(r.id);
+          // What is written in it goes with it.
+          if (cascade) for (const d of this.descendants(r.id)) toRemove.add(d.id);
         }
       }
     } while (this._passedOver);
@@ -820,13 +830,20 @@ export class Model {
         if (after) afterwards.push(after);
       }
     }
-    // The children that stay (`cascade: false`; or an edge's, owned by a removed element) go to the top level.
+    // The children that stay (`cascade: false`) go to the top level.
     const homeless: ElementId[] = [];
     for (const rid of toRemove) {
       for (const cid of this.childrenIndex.get(rid) ?? []) if (!toRemove.has(cid)) homeless.push(cid);
     }
     return this.transaction(() => {
-      for (const [rid, target] of moved) this.update(rid, { target });
+      for (const [rid, target] of moved) if (!toRemove.has(rid)) this.update(rid, { target });
+      for (const rid of endless) {
+        const r = toRemove.has(rid) ? undefined : this.elements.get(rid);
+        if (r === undefined) continue;
+        const [source, target] = [r.source, r.target].map((side) => (side ?? []).filter((x) => !toRemove.has(x)));
+        this.update(rid, { source, target });
+        this.setAttrs(rid, { endsInherited: `${source![0]} ${target![0]}` });
+      }
       for (const cid of homeless) this.reparent(cid, null);
       const removed: ElementId[] = [];
       for (const rid of toRemove) {
@@ -853,7 +870,7 @@ export class Model {
    * the edges that name it come up if they lie further on (those the map lists earlier were passed, as in a scan of
    * every element). The referrer index finds them without scanning the model ({@link _referrers}).
    */
-  private *danglingEdges(gone: ReadonlySet<ElementId>): Generator<ElementRecord> {
+  private *danglingEdges(gone: ReadonlySet<ElementId>, cascade: boolean): Generator<ElementRecord> {
     const referrers = (this._referrers ??= this.buildReferrers());
     const place = this._place!;
     const queue: Array<{ id: ElementId; at: number }> = [];
@@ -885,8 +902,10 @@ export class Model {
       const r = this.elements.get(id);
       if (!r || gone.has(id)) continue;
       yield r;
-      // The caller added it to `gone` if it goes: the edges that name it, further on, come up.
-      if (gone.has(id)) enqueue(id, at);
+      // The caller added it to `gone` if it goes, with what it owns (`cascade`): the edges that name one of them, further on, come up.
+      if (!gone.has(id)) continue;
+      enqueue(id, at);
+      if (cascade) for (const d of this.descendants(id)) enqueue(d.id, at);
     }
   }
 
@@ -1339,9 +1358,10 @@ export class Model {
    * This model with other attributes on the elements `changes` names. Every other element is the SAME record, so a model
    * with the whole standard library costs one map copy and not a clone of it: who owns what and which edges end where are
    * this model's own lists. So the result is a reading, of the revision it was made at: whoever changes it gets an error,
-   * {@link clone} gives a model of its own, and after an edit of this model a new one has to be made.
+   * {@link clone} gives a model of its own, and after an edit of this model a new one has to be made. `targets` gives the
+   * edges it names another end.
    */
-  readingWith(changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>): Model {
+  readingWith(changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>, targets: ReadonlyMap<ElementId, readonly ElementId[]> = new Map()): Model {
     const m = new Model();
     m.elements = new Map(this.elements);
     for (const [id, attrs] of changes) {
@@ -1355,8 +1375,24 @@ export class Model {
     m._targetIndex = this._targetIndex;
     m._sawLibrary = this._sawLibrary;
     m._rev = 1;
+    if (targets.size > 0) m.endElsewhere(targets);
     m._isReading = true;
     return m;
+  }
+
+  /** Give the edges `targets` names those ends, on lists of this reading's own. */
+  private endElsewhere(targets: ReadonlyMap<ElementId, readonly ElementId[]>): void {
+    this._sourceIndex = new Map(this._sourceIndex);
+    this._targetIndex = new Map(this._targetIndex);
+    const place = (e: ElementRecord): number => this._edgePlace!.get(e.id)!;
+    for (const [id, target] of targets) {
+      const el = this.require(id);
+      const next: ElementRecord = { ...el, target: [...target] };
+      this.elements.set(id, next);
+      for (const end of new Set(el.source)) this._sourceIndex.set(end, this._sourceIndex.get(end)!.map((e) => (e.id === id ? next : e)));
+      for (const end of new Set(el.target)) this._targetIndex.set(end, this._targetIndex.get(end)!.filter((e) => e.id !== id));
+      for (const end of new Set(target)) this._targetIndex.set(end, [...(this._targetIndex.get(end) ?? []), next].sort((a, b) => place(a) - place(b)));
+    }
   }
 
   private assertWritable(): void {
