@@ -8,7 +8,7 @@ import { requirementSatisfaction, traceabilityMatrix } from '../../src/api/analy
 import { buildTraceabilityMatrix } from '../../src/diagram/matrix';
 import { buildRequirementsTable } from '../../src/diagram/requirements-table';
 import { contractsOf } from '../../src/semantics/contracts';
-import { requirementLinks } from '../../src/semantics/requirement-links';
+import { derivationsUnread, requirementLinks } from '../../src/semantics/requirement-links';
 import { loadModelText } from '../../src/text/load';
 
 const load = async (body: string): Promise<Model> => (await loadModelText(`package M { ${body} }`)).model!;
@@ -79,6 +79,19 @@ describe('a derivation connection (SysML §9.6)', () => {
     expect(links(await load(`${reqs} connection { end ::> a; end ::> b; }`), 'Derive')).toEqual([]);
     expect(links(await load(`${reqs} #derivation connection { end ::> a; end #derive ::> b; }`), 'Derive')).toEqual([]);
     expect(links(await load(`${reqs} metadata def <mine> Mine; #mine connection { end #original ::> a; end #derive ::> b; }`), 'Derive')).toEqual([]);
+  });
+  it('has its ends by their names, where it names them in another order: no link then, and why', async () => {
+    const def = `${reqs} #derivation connection def D { end #original requirement o; end #derive requirement d; }`;
+    const why = async (text: string) => { const m = await load(`${def} ${text}`); return [links(m, 'Derive'), derivationsUnread(m).map((u) => u.why)]; };
+    for (const text of ['connection k : D connect o ::> a to d ::> b;', 'connection k : D connect a to b;', 'connection k : D { end o ::> a; end d ::> b; }']) expect(await why(text), text).toEqual([['a b'], []]);
+    for (const text of ['connection k : D connect d ::> b to o ::> a;', 'connection k : D { end d ::> b; end o ::> a; }']) {
+      const [found, unread] = await why(text);
+      expect(found, text).toEqual([]);
+      expect(unread![0], text).toContain('another order');
+    }
+    // The other way round in the definition is not the other order.
+    const m = await load(`${reqs} #derivation connection def D { end #derive requirement d; end #original requirement o; } connection k : D connect d ::> b to o ::> a;`);
+    expect(links(m, 'Derive')).toEqual(['a b']);
   });
   it('is read beside `derive requirement b from a;`', async () => {
     expect(links(await load(`${reqs} derive requirement b from a;`), 'Derive')).toEqual(['a b']);
