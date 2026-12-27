@@ -394,6 +394,17 @@ describe('Model core', () => {
       expect(names(restored, work.id)).toBe('Prep,Run,Spare');
     });
 
+    // What reads an element's edges in the order they are listed reads a clone as it reads the model: a reading of the checks is one.
+    it('a clone lists its elements in the order they have here, and is written as the model is', () => {
+      const { m, M, A } = machine();
+      m.reparent(A.id, M.ownerId);
+      m.reparent(A.id, M.id);
+      const copy = m.clone();
+      expect(copy.all()).toEqual(m.all());
+      expect(copy.all()[0]).not.toBe(m.all()[0]);
+      expect(copy.toJSON()).toEqual(m.toJSON());
+    });
+
     it('lists a model nothing was reparented in exactly as before: in the order its elements were added', () => {
       const { m, M, work } = machine();
       // Edits that are not a reparent keep each owner's children in the order they were added.

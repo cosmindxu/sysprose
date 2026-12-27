@@ -14,7 +14,7 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, generalizationsOf, isEmptyCopy, redefinedClosure } from './inheritance';
 import { featureNamed, land, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
 
@@ -275,10 +275,6 @@ function pathDown(model: Model, u: ElementRecord, to: ElementId): string {
 }
 
 const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`);
-
-/** Is `f` a copy the loader made for a path to end at, with nothing below it but copies? It says nothing of its own. */
-const isEmptyCopy = (model: Model, f: ElementRecord): boolean =>
-  f.attrs.implicit === true && f.attrs.value === undefined && model.children(f.id).every((c) => !isUsage(c.eClass) || isEmptyCopy(model, c));
 
 /** What an end of a usage is connected to, where the walk of a path comes to one. */
 type FollowEnd = (usage: ElementId, end: ElementRecord) => ElementRecord | undefined;
