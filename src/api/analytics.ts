@@ -65,6 +65,7 @@ import { DIMENSIONLESS, dimEqual, dimToString, resolveUnit, siSymbolOf } from '@
 import { evaluateFeatureValue } from '@semantics/evaluate-model';
 import { propagatedValue, propagateValues } from '@semantics/connectors';
 import { pathValuesNested } from '@semantics/path-values';
+import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { withWritten } from '@semantics/written-text';
 import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
 import { stateMachinesIn } from '@semantics/mc/explore';
@@ -300,9 +301,8 @@ export interface SatisfactionReport {
 }
 
 /**
- * For each requirement, the elements that satisfy it (via `Satisfy` edges whose
- * `target` is the requirement and whose `source` is the satisfier), and whether
- * it is covered. Overall `coverage` = satisfied / total.
+ * For each requirement, the elements a `satisfy` says satisfy it, with a `by` or
+ * without one (`src/semantics/requirement-links.ts`), and whether it is covered. Overall `coverage` = satisfied / total.
  *
  * Only the USER's NORMATIVE requirements are counted. Counting the bundled
  * library's made the shipped UAV example — every one of its requirements
@@ -321,10 +321,7 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
   // statement kinds counts exactly what it counted before.
   const reqs = own.filter((r) => statementKindOf(model, r.id) === 'requirement');
   const requirements: RequirementStatus[] = reqs.map((r) => {
-    const satisfierIds = model
-      .edgesTo(r.id)
-      .filter((e) => SATISFY_KINDS.has(e.eClass))
-      .flatMap((e) => e.source ?? []);
+    const satisfierIds = linksToRequirement(model, r.id, SATISFY_KINDS).map((l) => l.by);
     const seen = new Set<string>();
     const satisfiers: ElementRef[] = [];
     for (const sid of satisfierIds) {
@@ -383,7 +380,8 @@ export interface TraceabilityMatrix {
 /**
  * Build a from×to traceability matrix: rows are elements of `fromKind`, columns
  * are elements of `toKind`, and a cell is set when a `relKind` edge runs from the
- * row element (source) to the column element (target).
+ * row element (source) to the column element (target), or a statement of that kind
+ * says so without an edge (`src/semantics/requirement-links.ts`).
  *
  * Rows and columns are the USER's elements. Unfiltered, the shipped UAV example
  * built an 18-row PartUsage axis for the 7 parts it declares, the other 11
@@ -412,23 +410,18 @@ export function traceabilityMatrix(
   // the separator is visible to the next reader — and so the file stays text to
   // the tools that grep it.
   const PAIR = '\u0000';
-  const byPair = new Map<string, ElementRecord>();
-  for (const e of model.all()) {
-    if (e.eClass !== relKind) continue;
-    for (const from of e.source ?? []) {
-      for (const to of e.target ?? []) {
-        const key = `${from}${PAIR}${to}`;
-        if (!byPair.has(key)) byPair.set(key, e);
-      }
-    }
+  const byPair = new Map<string, ElementId>();
+  for (const l of requirementLinks(model, relKind)) {
+    const key = `${l.by}${PAIR}${l.requirement}`;
+    if (!byPair.has(key)) byPair.set(key, l.statement);
   }
 
   const links: TraceabilityMatrix['links'] = [];
   const cells = rows.map((r) =>
     columns.map((c) => {
-      const edge = byPair.get(`${r.id}${PAIR}${c.id}`);
-      if (edge) {
-        links.push({ from: r.id, to: c.id, relationshipId: edge.id });
+      const statement = byPair.get(`${r.id}${PAIR}${c.id}`);
+      if (statement !== undefined) {
+        links.push({ from: r.id, to: c.id, relationshipId: statement });
         return true;
       }
       return false;
