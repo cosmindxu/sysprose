@@ -13,6 +13,7 @@ const more = requirement('b', 'C', need('x.y >= 5.0'));
 const less = requirement('b', 'C', need('x.y <= 1.0'));
 const ONE = 'part def S { part cs : C[2]; part c1 : C :> cs; }';
 const TWO = 'part def S { part cs : C[2]; part c1 : C :> cs; part c2 : C :> cs; attribute t : Real = c1.y + c2.y; }';
+const number = (of: number, ...names: string[]): string => `part def S { part cs : C[${of}]; ${names.map((n) => `part ${n} : C[1] :> cs;`).join(' ')} }`;
 const BY_ALL = 'satisfy a by S::cs;';
 const BY_ONE = 'satisfy a by S::c1;';
 const OPEN = 'not-refined | top-event-open';
@@ -28,7 +29,7 @@ describe('what is promised of several', () => {
     ['no more of it than of each', ONE, 'x.c1.y >= 4.0', `${a} ${BY_ALL}`, OPEN],
     ['of every one that has a name', TWO, 'x.t >= 6.0', `${a} ${BY_ALL}`, 'refined | {a on c1} {a on c2}'],
     ['so that one of two is enough where either is', TWO, 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1, a on c2}'],
-    ['beside what is promised of that one', TWO, 'x.t >= 8.0', `${a} ${more} ${BY_ALL} satisfy b by S::c1;`, 'refined | {a on c2} {b}'],
+    ['beside what is promised of that one', TWO.replace(/ : C :>/g, ' : C[1] :>'), 'x.t >= 8.0', `${a} ${more} ${BY_ALL} satisfy b by S::c1;`, 'refined | {a on c2} {b}'],
     ['and where that is against it there is no such system', ONE, 'x.c1.y >= 2.0', `${a} ${less} ${BY_ALL} satisfy b by S::c1;`, NONE],
     ['of a part of each', 'part def M { part k : C; } part def S { part ms : M[2]; part m1 :> ms; }', 'x.m1.k.y >= 2.0', `${a} satisfy a by S::ms.k;`, 'refined | {a on S::m1::k}'],
     ['beside what is promised of a part of the one', 'part def M { part k : C; } part def S { part ms : M[2]; part m1 : M :> ms; }', 'x.m1.k.y >= 2.0', `${a} ${requirement('mr', 'M', need('x.k.u >= 0.0'))} satisfy mr by S::ms; satisfy a by S::m1.k;`, 'refined | {a}'],
@@ -74,14 +75,14 @@ describe('what is promised of several', () => {
 });
 
 describe('what is promised of one of several', () => {
-  const number = (of: number, ...names: string[]): string => `part def S { part cs : C[${of}]; ${names.map((n) => `part ${n} : C[1] :> cs;`).join(' ')} }`;
   const forms: [string, string, string, string, string][] = [
-    ['is not promised of another', TWO, 'x.c2.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
+    ['is not promised of another', number(2, 'c1', 'c2'), 'x.c2.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
+    ['nor said to be, where that one states no number and may be all', TWO, 'x.c2.y >= 2.0', `${a} ${BY_ONE}`, UNDECIDED],
     ['nor of all', number(2, 'c1'), 'x.cs.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
     ['nor of all where a second has a name and no promise', number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${BY_ONE}`, OPEN],
     ['nor of all where there is a third', number(3, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${BY_ONE} satisfy a by S::c2;`, OPEN],
     ['nor of a third part', `part def S { part cs : C[2]; part c1 : C[1] :> cs; part c2 : C[1] :> cs; part d : C; }`, 'x.d.y >= 2.0', `${a} ${BY_ONE} satisfy a by S::c2;`, OPEN],
-    ['nor of any by a reference to one of them', 'part def S { part cs : C[2]; part c1 : C :> cs; part c2 : C :> cs; ref part r : C :> cs; }', 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} satisfy a by S::r;`, OPEN],
+    ['nor of any by a reference to one of them', 'part def S { part cs : C[3]; part c1 : C[1] :> cs; part c2 : C[1] :> cs; ref part r : C[1] :> cs; }', 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} satisfy a by S::r;`, OPEN],
   ];
   it.each(forms)('%s', async (_, parts, owed, promises, expected) => {
     expect(await answer(parts, owed, promises)).toBe(expected);
@@ -95,6 +96,37 @@ describe('what is promised of one of several', () => {
     const said = (await asked(`${C} ${parts} ${requirement('Top', 'S', need('x.cs.y >= 2.0'))} ${promises} satisfy Top by S;`))['Top on S']!;
     expect(said.line).toBe(UNDECIDED);
     for (const text of [said.detail, said.treeDetail]) expect(text).toMatch(/it gives a value to one of `P::S::cs`, and `c1`(?:, `c2`)? may be all of them/);
+  });
+});
+
+describe('what is said of several beside promises of them', () => {
+  const S = (more = ''): string => `part def M { part ks : C[2]; part k1 : C[1] :> ks; } part def S { part m : M; ${more} }`;
+  const mr = requirement('mr', 'M', need('x.ks.y >= 2.0'));
+  it('is said of each, in the clause of another promise', async () => {
+    expect(await answer(S(), 'x.m.k1.y >= 1.0', `${mr} satisfy mr by S::m;`)).toBe('refined | {mr}');
+    expect(await answer(S(), 'x.m.k1.y >= 3.0', `${mr} satisfy mr by S::m;`)).toBe(OPEN);
+    expect(await answer(S(), 'x.m.k1.y >= 1.0', `${mr} ${less} satisfy mr by S::m; satisfy b by M::k1;`)).toBe(NONE);
+  });
+  it('is said of each, where the system asserts it or assumes it', async () => {
+    const d = 'part cs : C[2]; part c1 : C[1] :> cs; part d : C;';
+    const by = `${requirement('b', 'C', need('x.y >= 0.0'))} satisfy b by S::d;`;
+    expect(await answer(`part def S { ${d} assert constraint { cs.y >= 2.0 } }`, 'x.c1.y >= 1.0', by)).toBe('refined | no-cut-set');
+    expect((await lines(`${C} part def S { ${d} } ${requirement('Top', 'S', assume('x.cs.y >= 2.0'), need('x.c1.y >= 1.0'))} ${by} satisfy Top by S;`))['Top on S']).toBe('refined | no-cut-set');
+  });
+  it('is no cut set where the one that fails keeps another promise that is enough', async () => {
+    const enough = requirement('b', 'C', need('x.y >= 2.0'));
+    expect(await answer(number(2, 'c1'), 'x.cs.y >= 2.0', `${a} ${enough} ${BY_ALL} satisfy b by S::c1;`)).toBe('refined | {a on c1, b} {a on cs}');
+    expect(await answer(number(2, 'c1'), 'x.cs.y >= 2.0', `${a} ${requirement('b', 'C', need('x.u >= 2.0'))} ${BY_ALL} satisfy b by S::c1;`)).toBe('refined | {a on c1} {a on cs}');
+  });
+  it('stands where a system can be that breaks it', async () => {
+    const low = requirement('b', 'C', need('x.y >= 1.0'));
+    expect(await answer(number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${low} satisfy b by S::c1; satisfy a by S::c2;`)).toBe(OPEN);
+    expect(await answer(ONE, 'x.cs.y >= 2.0', `${low} satisfy b by S::c1;`)).toBe(OPEN);
+  });
+  it('is left open where one condition reads two variants', async () => {
+    const said = (await asked(`${C} part def S { variation part k : C { variant part k1 : C; variant part k2 : C; } part d : C; } ${a} ${requirement('Top', 'S', need('x.k.k1.y + x.k.k2.y >= 2.0'))} satisfy a by S::d; satisfy Top by S;`))['Top on S']!;
+    expect(said.line).toBe(UNDECIDED);
+    expect(said.detail).toContain('no system has both');
   });
 });
 

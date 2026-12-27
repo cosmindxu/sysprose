@@ -10,12 +10,12 @@
  *  - what hangs on a part that may be absent, or on one variant of several: the whole can be built without it. But one variant there
  *    has to be: it is asked with each in turn, until it can be built with one.
  *
- * And a counterexample is one of a system that can be: {@link namelyThose}.
+ * And a counterexample is one of a system that can be: {@link doubted}.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
-import { variantsOf, type HeldPromise, type Placement } from './promises';
+import { promisesIn, variantsOf, type HeldPromise } from './promises';
 
 /**
  * Of what is promised in a whole, what is promised of its other parts and of those below, where the system asked is the part at `names`.
@@ -75,49 +75,118 @@ export function variationsIn(model: Model, root: ElementRecord, at: string, plac
   return [...out].map(([place, variants]) => ({ place, variants }));
 }
 
-/** A part whose every value may be that of one with a name of its own, of each of which something is told. */
-export interface Namely {
+/** A part that stands for several, or for one of its variants, and those of them with a name of their own. */
+export interface Several {
   place: string;
   ones: readonly string[];
   variants: boolean;
 }
 
-/**
- * The part the name of a value goes through that is one of its variants, or several of which as many have a name of their own, where
- * something is `told` of each of these: at such a value a counterexample may be one of no system. A part that states no number of
- * its own may be as many as those it is one of (SysML 7.6.3).
- */
-export function namelyThose(model: Model, root: ElementRecord, at: string, onesOf: (place: readonly string[]) => readonly Placement[], told: (place: string, value: string) => boolean): (name: string) => Namely | undefined {
-  return (name) => {
-    const steps = name.startsWith(`${at}::`) ? name.slice(at.length + 2).split('::') : [];
-    let part: ElementRecord | undefined = root;
-    let most = 1;
-    for (let i = 1; i < steps.length; i += 1) {
-      part = featureNamed(model, part.id, steps[i - 1]!);
-      if (part === undefined || !STEP_KINDS.has(part.eClass)) return undefined;
-      const variants = variantsOf(model, part);
-      most *= numberOf(model, part).most;
-      if (variants.some((v) => v.declaredName === steps[i])) continue;
-      const ones = onesOf(steps.slice(0, i)).filter((o) => variants.length === 0 || variants.some((v) => v.id === o.part.id));
-      const spoken = ones.filter((o) => told([at, ...o.place].join('::'), steps.slice(i).join('::')));
-      const least = spoken.reduce((n, o) => n + leastOf(model, root, o.place), 0);
-      if (variants.length > 0 ? spoken.length < variants.length : spoken.length === 0 || least < most) continue;
-      return { place: [at, ...steps.slice(0, i)].join('::'), ones: spoken.map((o) => o.place.join('::')), variants: variants.length > 0 };
+const isWithin = (name: string, place: string): boolean => name === place || name.startsWith(`${place}::`);
+/** Is `name` a value of the part `of`, and of none of its variants? */
+export const isOf = (name: string, of: Several): boolean => name.startsWith(`${of.place}::`) && !(of.variants && of.ones.some((o) => isWithin(name, o)));
+/** The value of `one` that `name` is of each of `of`. */
+export const asOne = (name: string, of: Several, one: string): string => (isOf(name, of) ? `${one}${name.slice(of.place.length)}` : name);
+
+/** What of `root`, named `at`, the values `names` are read of that stands for several, or is one of some that do. */
+export function severalAmong(model: Model, root: ElementRecord, at: string, names: Iterable<string>): Several[] {
+  const promises = promisesIn(model);
+  const queue = new Set<string>();
+  const out: Several[] = [];
+  for (const n of names) if (n.startsWith(`${at}::`)) queue.add(n.slice(at.length + 2).split('::').slice(0, -1).join('::'));
+  const seen = new Set<string>();
+  for (const path of queue) {
+    const steps = path.split('::');
+    for (const { of } of path === '' ? [] : promises.severalOf(root, steps)) if (of.length > 0) queue.add(of.join('::'));
+    for (let i = 1; path !== '' && i <= steps.length; i += 1) {
+      const place = steps.slice(0, i);
+      const name = [at, ...place].join('::');
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const ones = promises.onesOf(root, place).map((o) => [at, ...o.place].join('::'));
+      const variants = ones.filter((o) => o.startsWith(`${name}::`));
+      const others = ones.filter((o) => !o.startsWith(`${name}::`));
+      if (variants.length > 0) out.push({ place: name, ones: variants, variants: true });
+      if (others.length > 0) out.push({ place: name, ones: others, variants: false });
     }
-    return undefined;
-  };
+  }
+  return out;
 }
 
-/** How many there are at least of the part `place` leads to from `root`. */
-function leastOf(model: Model, root: ElementRecord, place: readonly string[]): number {
-  let part: ElementRecord | undefined = root;
-  let least = 1;
-  for (const step of place) {
-    part = featureNamed(model, part.id, step);
-    if (part === undefined) return 0;
-    least *= numberOf(model, part).least;
+/** Why a counterexample may be one of no system, and in which systems it is one: with the parts of a set alike, in one of these sets. */
+export interface Doubted {
+  why: string;
+  alike: readonly (readonly string[])[];
+}
+
+/**
+ * A value of several is that of one with a name of its own, or of another: where as many have names as there are, or it is one of its
+ * variants, it is that of one of these. And two with a name are two only where there are as many. What is `told` of the one is then said
+ * of the other too, and a counterexample that has not regard to it may be one of no system. A part that states no number of its own may
+ * be as many as those it is one of (SysML 7.6.3).
+ */
+export function doubted(model: Model, root: ElementRecord, at: string, of: readonly Several[], names: Iterable<string>, told: (place: string, value: string) => boolean): Doubted[] {
+  const out = new Map<string, Doubted>();
+  const read = [...names];
+  const unnumbered = (places: readonly string[]): string => {
+    const without = places.filter((o) => (featureAt(model, root, stepsOf(o))?.attrs.multiplicity ?? '') === '');
+    return without.length === 0 ? '' : ` (${quoted(without)} ${without.length === 1 ? 'states no number: write `[1]` if it is' : 'state no number: write `[1]` if each is'} one)`;
+  };
+  const quoted = (places: readonly string[]): string => places.map((o) => `\`${o.slice(at.length + 2)}\``).join(', ');
+  const stepsOf = (place: string): string[] => place.slice(at.length + 2).split('::');
+  for (const several of of) {
+    const most = numberAt(model, root, stepsOf(several.place)).most;
+    const least = (places: readonly string[]): number => places.reduce((n, o) => n + numberAt(model, root, stepsOf(o)).least, 0);
+    for (const name of read) {
+      const own = isOf(name, several);
+      const one = own ? undefined : several.ones.find((o) => isWithin(name, o));
+      if (!own && (one === undefined || several.variants)) continue;
+      const value = name.slice((one ?? several.place).length + 2);
+      const others = several.ones.filter((o) => o !== one && told(o, value));
+      if (own) {
+        if (several.variants ? others.length < several.ones.length : others.length === 0 || least(others) < most) continue;
+        out.set(several.place, {
+          why: several.variants
+            ? `it gives a value to \`${several.place}\`, which is one of its variants ${quoted(others)}: something is said of each of these, and it is not read as said of \`${several.place}\` here`
+            : `it gives a value to one of \`${several.place}\`, and ${quoted(others)} may be all of them: what is said of ${others.length === 1 ? 'that one' : 'these'} is not read as said of each of \`${several.place}\` here${several.variants ? '' : unnumbered(others)}`,
+          alike: [[several.place, ...others], ...others.map((o) => [several.place, o])],
+        });
+      } else if (others.length > 0 && least([one!, ...others]) > most) {
+        out.set(one!, {
+          why: `it gives a value to \`${one}\`, and ${quoted(others)} may be the same one of \`${several.place}\`, or all of them: what is said of ${others.length === 1 ? 'that one' : 'these'} is not read as said of \`${one}\` here${unnumbered([one!, ...others])}`,
+          alike: [[several.place, one!, ...others]],
+        });
+      }
+    }
   }
-  return least;
+  return [...out.values()];
+}
+
+/** The variation two variants of which one condition reads: a system has one of them. */
+export const twoVariants = (of: readonly Several[], names: readonly string[]): Several | undefined =>
+  of.find((s) => s.variants && s.ones.filter((o) => names.some((n) => isWithin(n, o))).length > 1);
+
+/** The feature `name` of `part`, or the variant of that name where it varies by its type. */
+const stepTo = (model: Model, part: ElementRecord, name: string): ElementRecord | undefined => featureNamed(model, part.id, name) ?? variantsOf(model, part).find((v) => v.declaredName === name);
+/** The feature `place` leads to from `root`. */
+export function featureAt(model: Model, root: ElementRecord, place: readonly string[]): ElementRecord | undefined {
+  let at: ElementRecord | undefined = root;
+  for (const step of place) at = at && stepTo(model, at, step);
+  return at;
+}
+
+/** How many there may be of the part `place` leads to from `root`, by the numbers on the way. */
+function numberAt(model: Model, root: ElementRecord, place: readonly string[]): { least: number; most: number } {
+  let part: ElementRecord | undefined = root;
+  let [least, most] = [1, 1];
+  for (const step of place) {
+    part = stepTo(model, part, step);
+    if (part === undefined) return { least: 0, most: Infinity };
+    const n = numberOf(model, part);
+    least *= n.least;
+    most *= n.most;
+  }
+  return { least, most };
 }
 
 /** Does the multiplicity a part has, its own or the nearest it inherits, admit none of it? One not a literal may. */

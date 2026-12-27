@@ -79,6 +79,8 @@ export interface Promises {
   of(root: ElementRecord): Holding;
   /** The parts of `root` with a name of their own that are each one of those at `place`. */
   onesOf(root: ElementRecord, place: readonly string[]): readonly Placement[];
+  /** The places of which the part at `place`, or one it is in, is one: how far `place` leads to that one, and those. */
+  severalOf(root: ElementRecord, place: readonly string[]): readonly { upTo: number; of: readonly string[] }[];
 }
 
 /** A definition that is no package, which {@link isDefinition} counts as one. */
@@ -371,7 +373,21 @@ function read(model: Model): Promises {
     const ones = waysToOnes(root, way).filter((to) => to.at(-1)!.id !== way.at(-1)?.id && to.every((f) => effectiveNameOf(model, f) !== undefined));
     return ones.map((to) => ({ part: to.at(-1)!, place: to.map((f) => effectiveNameOf(model, f)!) }));
   };
-  return { written, of, onesOf };
+  const severalOf = (root: ElementRecord, place: readonly string[]): { upTo: number; of: string[] }[] => {
+    const out: { upTo: number; of: string[] }[] = [];
+    let at: ElementRecord | undefined = root;
+    for (const [i, name] of place.entries()) {
+      const next: ElementRecord | undefined = featureNamed(model, at.id, name);
+      if (next === undefined) break;
+      for (const { one, of } of onesIn(at)) {
+        const names = of.map((f) => effectiveNameOf(model, f));
+        if (one.id === next.id && !names.includes(undefined)) out.push({ upTo: i + 1, of: [...place.slice(0, i), ...(names as string[])] });
+      }
+      at = next;
+    }
+    return out;
+  };
+  return { written, of, onesOf, severalOf };
 }
 
 /** The name of the place `names` lead to from `root`. */

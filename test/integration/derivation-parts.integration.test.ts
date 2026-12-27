@@ -48,3 +48,26 @@ describe('two parts of one type in a derived requirement', () => {
     expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${parent} ${child} derive requirement Low from Top;`)).toBe('not-refined');
   });
 });
+
+describe('one of several parts in a derived requirement', () => {
+  const W = wheel('');
+  const cars = 'part def Car { part ws : W[2]; part w1 : W[1] :> ws; part w2 : W :> ws; }';
+  const from = (parts: string, top: string, low: string, assumed = ''): Promise<string> =>
+    outcome(`${W} ${parts} ${of('Top', 'Car', ...(assumed === '' ? [] : [`assume constraint { ${assumed} }`]), need(top))} ${of('Low', 'Car', need(low))} derive requirement Low from Top;`);
+  it('is what is said of each', async () => {
+    expect(await from(cars, 'c.w1.m <= 3.0', 'c.ws.m <= 2.0')).toBe('refined');
+    expect(await from(cars, 'c.w1.m <= 1.0', 'c.ws.m <= 2.0')).toBe('not-refined');
+    expect(await from(cars, 'c.w1.m <= 3.0', 'c.w2.m >= 0.0', 'c.ws.m <= 2.0')).toBe('refined');
+  });
+  it('says nothing of the others, unless it may be all', async () => {
+    expect(await from(cars, 'c.w2.m <= 3.0', 'c.w1.m <= 2.0')).toBe('inconclusive');
+    expect(await from(cars, 'c.w1.m <= 3.0', 'c.w2.m <= 2.0')).toBe('inconclusive');
+    expect(await from(cars.replace('w2 : W ', 'w2 : W[1] '), 'c.w1.m <= 3.0', 'c.w2.m <= 2.0')).toBe('not-refined');
+  });
+  it('is one variant, of each of which something is said', async () => {
+    const vary = 'part def Car { variation part w : W { variant part a : W; variant part b : W; } }';
+    expect(await from(vary, 'c.w.m <= 3.0', 'c.w.a.m <= 2.0 and c.w.b.m <= 2.0')).toBe('inconclusive');
+    expect(await from(vary, 'c.w.a.m <= 3.0', 'c.w.m <= 2.0')).toBe('refined');
+    expect(await from(vary, 'c.w.m <= 3.0', 'c.w.a.m <= 2.0')).toBe('not-refined');
+  });
+});
