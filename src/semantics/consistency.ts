@@ -102,6 +102,8 @@ import {
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
+import { standsOutright } from './requirement-clauses';
+import { requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
 import {
@@ -690,11 +692,7 @@ function sentOver(
  * the gathered read set of the row's own body, so the question is asked of the
  * relation this lane actually asserts rather than of the bytes it came from.
  *
- * EXPORTED because `bounds --free all` releases exactly this set: "release
- * every value the file STATES, and keep every equation that says how the model
- * COMPUTES a quantity" is one rule, and two implementations of it would let one
- * command bound a measure over a design space the other one called
- * inconsistent.
+ * What a run releases of these is what the design states ({@link isDesignValueAxiom}).
  */
 export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (row.role !== 'axiom' || row.source !== 'feature-value') return false;
@@ -704,6 +702,17 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
   return row.vars.every((v) => v.qualifiedName === row.element.qualifiedName);
+}
+
+/**
+ * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states and a constant of a
+ * package are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
+ * released was "consistent" whatever it demands. `consistency` and `bounds --free all` release by this one rule.
+ */
+export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
+  if (!isLiteralValueAxiom(model, row)) return false;
+  const el = model.get(row.instance?.baseId ?? row.element.id);
+  return el === undefined || !standsOutright(model, el);
 }
 
 /**
@@ -800,13 +809,13 @@ function prepare(model: Model, withValues: boolean): Prepared {
   const stated = obligationsOf(model);
 
   // THE RELEASE. Everything that carries a literal value goes, unless the
-  // caller asked for the other question — see {@link isLiteralValueAxiom}.
-  const literalRows = stated.filter((r) => isLiteralValueAxiom(model, r));
+  // caller asked for the other question — see {@link isDesignValueAxiom}.
+  const literalRows = stated.filter((r) => isDesignValueAxiom(model, r));
   const released = withValues
     ? []
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
-  const { rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const { model: reading, rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
   const encoded = new Map<Obligation, EncodedRow>();
@@ -839,22 +848,12 @@ function prepare(model: Model, withValues: boolean): Prepared {
   // whose role is `axiom` is context even when it sits inside a requirement
   // body (`assert constraint`), so it is not here: the tracking literals are
   // for what the requirement ASKS, not for what it takes as given.
-  const clausesOf = new Map<ElementId, EncodedRow[]>();
-  for (const row of rows) {
-    // A requirement's clause read in a context that binds its subject (`satisfy
-    // R by p`) is R's too: a set over R's subject answers for p as well.
-    const id = row.instance?.requirementId ?? row.requirement?.id;
-    if (id === undefined || row.role === 'axiom') continue;
-    // The synthetic `no-formal-clause` row is not a relation and no gate
-    // refused it: it is a requirement with prose and no body, counted on its
-    // own further down rather than listed as something a gate turned down.
-    if (row.source === 'none') continue;
-    const e = encoded.get(row);
-    if (!e) continue;
-    const list = clausesOf.get(id);
-    if (list) list.push(e);
-    else clausesOf.set(id, [e]);
-  }
+  // A clause read in a context that binds its subject (`satisfy R by p`) is R's
+  // too: a set over R's subject answers for p as well. The synthetic
+  // `no-formal-clause` row is not a relation and no gate refused it: it is a
+  // requirement with prose and no body, counted on its own further down.
+  const { members, rowsOf } = requirementReadings(reading, contractsOf(model), rows);
+  const clausesOf = new Map([...rowsOf].map(([id, its]) => [id, its.map((row) => encoded.get(row) ?? encodeRow(row, free))]));
 
   return {
     released,
@@ -862,7 +861,7 @@ function prepare(model: Model, withValues: boolean): Prepared {
     axiomsRefused,
     axiomsRefusedReach,
     clausesOf,
-    contracts: contractsOf(model),
+    contracts: members,
     rows: [...rows],
     free,
   };
@@ -1273,13 +1272,8 @@ function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepar
  */
 function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<ElementId, EncodedRow[]>): ReadonlyMap<ElementId, EncodedRow[]> {
   const members = new Set(group.contracts.map((c) => c.id));
-  const heirOf = (row: Obligation): ElementId | undefined => {
-    const at = row.instance === undefined ? undefined : model.get(row.instance.contextId);
-    const heir = at?.attrs.requirementRole === 'subject' && at.ownerId != null ? at.ownerId : at?.id;
-    return heir !== undefined && /^Requirement(Definition|Usage)$/.test(model.get(heir)?.eClass ?? '') ? heir : undefined;
-  };
   const asked = (id: ElementId, row: Obligation): boolean => {
-    const heir = heirOf(row);
+    const heir = model.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy' ? undefined : requirementReadIn(model, row)?.id;
     return heir === undefined || heir === id || members.has(heir);
   };
   return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row))]));
@@ -1392,7 +1386,7 @@ function mode(withValues: boolean): string {
   return (
     (withValues
       ? 'at the model’s own values (`--with-values`)'
-      : 'with every literal feature value released') + `, ${READING}`
+      : 'with every number the design states released, and the limits of the requirements as written') + `, ${READING}`
   );
 }
 

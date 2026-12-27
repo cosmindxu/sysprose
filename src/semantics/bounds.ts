@@ -90,7 +90,8 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
-import { isLiteralValueAxiom } from './consistency';
+import { isDesignValueAxiom, isLiteralValueAxiom } from './consistency';
+import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { resolveFreeFeatures } from './engines/smt';
@@ -488,10 +489,8 @@ function requirementAssertion(
   clauses: readonly EncodedRow[],
 ): Assertion | undefined {
   if (clauses.length === 0 || clauses.some((c) => !c.encoded)) return undefined;
-  const assumptionIds = new Set(contract.assumptions.map((a) => a.id));
-  const clauseId = (c: EncodedRow): ElementId => c.row.instance?.baseId ?? c.row.element.id;
-  const premises = clauses.filter((c) => assumptionIds.has(clauseId(c)));
-  const goals = clauses.filter((c) => !assumptionIds.has(clauseId(c)));
+  const premises = clauses.filter((c) => c.row.role === 'premise');
+  const goals = clauses.filter((c) => c.row.role !== 'premise');
   const consequent = conjunction(goals.flatMap(termsOf));
   if (consequent === null) return undefined;
   const antecedent = conjunction(premises.flatMap(termsOf));
@@ -634,10 +633,10 @@ export function prepareBounds(
     // `all` is every value the file STATES — a closed expression — and not
     // every feature-value row: `mtow = emptyMass + payload` says how the model
     // COMPUTES a quantity, and releasing it would answer over a design that has
-    // no equations in it. The rule is `consistency`'s, imported rather than
-    // rewritten.
+    // no equations in it. Nor is it a limit a requirement states or a constant
+    // of a package. The rule is `consistency`'s, imported rather than rewritten.
     for (const r of stated) {
-      if (!isLiteralValueAxiom(model, r)) continue;
+      if (!isDesignValueAxiom(model, r)) continue;
       names.add(r.element.qualifiedName);
       literals.add(r.instance?.baseId ?? r.element.id);
     }
@@ -717,32 +716,18 @@ export function prepareBounds(
 
   const requirements: string[] = [];
   if (opts.withRequirements === true) {
-    const byRequirement = new Map<ElementId, EncodedRow[]>();
-    for (const row of encoded) {
-      const id = row.row.requirement?.id;
-      // A row whose role is `axiom` is context even inside a requirement body,
-      // and the synthetic `no-formal-clause` row is not a relation at all.
-      if (id === undefined || row.row.role === 'axiom' || row.row.source === 'none') continue;
-      const list = byRequirement.get(id);
-      if (list) list.push(row);
-      else byRequirement.set(id, [row]);
-    }
+    const encodedOf = new Map(encoded.map((e) => [e.row, e]));
+    const { members, rowsOf } = requirementReadings(run.model, contractsOf(model), rows);
     // Each requirement's own reading, and its reading in every context that
     // binds its subject and reads it differently (`satisfy R by p`): one
     // implication each, every goal under the assumptions of its own reading.
-    const readingsOf = new Map<ElementId, ElementId[]>();
-    for (const row of encoded) {
-      const base = row.row.instance?.requirementId;
-      const id = row.row.requirement?.id;
-      if (base === undefined || id === undefined) continue;
-      const list = readingsOf.get(base) ?? [];
-      if (!list.includes(id)) list.push(id);
-      readingsOf.set(base, list);
-    }
-    for (const contract of contractsOf(model)) {
-      for (const key of [contract.id, ...(readingsOf.get(contract.id) ?? [])]) {
-        const clauses = byRequirement.get(key);
-        if (!clauses) continue;
+    for (const contract of members) {
+      const readings = new Map<ElementId, EncodedRow[]>();
+      for (const row of rowsOf.get(contract.id) ?? []) {
+        const key = row.requirement!.id;
+        readings.set(key, [...(readings.get(key) ?? []), encodedOf.get(row) ?? encodeRow(row, free)]);
+      }
+      for (const clauses of readings.values()) {
         const built = requirementAssertion(contract, clauses);
         if (!built) {
           // The WHOLE implication was withheld, so what it would have read is

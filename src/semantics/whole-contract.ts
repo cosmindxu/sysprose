@@ -6,19 +6,22 @@
 import type { Model } from '@core/index';
 import { readRelation, type Contract, type ContractClause } from './contracts';
 import type { Obligation } from './obligations';
-import { clausesSaidBy, isRequirementElement, type ClauseRole } from './requirement-clauses';
+import { clausesSaidBy, isRequirementElement, type ClauseRole, type Said } from './requirement-clauses';
 import type { DerivationMemo } from './units-eval';
 
 const WHOLE = new WeakSet<Obligation>();
 /** Is the row one of {@link wholeContract}'s, read in a requirement and of no one instance? */
 export const isWholeRow = (o: Obligation): boolean => WHOLE.has(o);
 
-/** `contract` with all that it says, and the rows of what it does not write itself; `undefined` where it writes all of it. */
-export function wholeContract(model: Model, contract: Contract, memo: DerivationMemo): { contract: Contract; rows: Obligation[] } | undefined {
+/**
+ * `contract` with all that it says, and the rows of what it does not write itself; `undefined` where it writes all of it. With
+ * `said`, those clauses alone are read.
+ */
+export function wholeContract(model: Model, contract: Contract, memo: DerivationMemo, said?: readonly Said[]): { contract: Contract; rows: Obligation[] } | undefined {
   const req = model.get(contract.id);
   if (req === undefined || !isRequirementElement(req)) return undefined;
   const own = new Set([...contract.assumptions, ...contract.guarantees].map((c) => c.id));
-  const more = clausesSaidBy(model, req).filter((s) => !own.has(s.clause.id));
+  const more = (said ?? clausesSaidBy(model, req)).filter((s) => !own.has(s.clause.id));
   if (more.length === 0) return undefined;
   const seen = new Map<string, number>();
   const read = more.map((s): { clause: ContractClause; row: Obligation } => {
