@@ -89,6 +89,7 @@ import {
   twoValuesIn,
 } from './evaluate-model';
 import {
+  carriedEnd,
   assertConjuncts,
   baseIdOf,
   conjunctOf,
@@ -136,6 +137,7 @@ import {
   usageOwnedRefusal,
   type InstanceAbstention,
   type InstanceReading,
+  pathBelow,
 } from './defining-equation';
 import { resolveFullName } from './bind';
 import { headOf, namesOf, partsOf } from './expression-tokens';
@@ -841,8 +843,8 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
     if (!isBindingEdge(el)) continue;
     if (!inScope(el)) continue;
     yield;
-    const s = carriedEnd(model, el.source?.[0]);
-    const t = carriedEnd(model, el.target?.[0]);
+    const s = carriedEnd(model, el.source?.[0], el.ownerId);
+    const t = carriedEnd(model, el.target?.[0], el.ownerId);
     if (s === undefined || t === undefined) continue;
     // An end below a scope the page leaves unread (`order`, `twins`, `redefinition`) joins nothing the check follows: the
     // binding is read by no surface, and an end that states no value is read by none either. Nor is one that would carry a
@@ -2018,7 +2020,7 @@ function instanceBindingEquation(
       const spelled = spelledIn(definitions, at.id, path);
       return [spelled, scope.get(spelled)];
     }
-    return [`__${k === 0 ? 'l' : 'r'}`, carriedEnd(model, (k === 0 ? edge.source : edge.target)?.[0])];
+    return [`__${k === 0 ? 'l' : 'r'}`, carriedEnd(model, (k === 0 ? edge.source : edge.target)?.[0], null)];
   };
   const [left, a] = end(0);
   const [right, b] = end(1);
@@ -2051,37 +2053,6 @@ function instanceBindingEquation(
   if (ends !== undefined) eq.head = true;
   system.eqs.push(eq);
   return eq;
-}
-
-/**
- * The feature a binding end is read as: the end itself, or — for a
- * redefinition that states nothing, the implicit copy `bind w = p.load`
- * creates of P's `load` — the feature whose value it reads
- * (`DefiningEquations.carrier`), as every other surface reads it. Bound to
- * the copy, the binding met a variable nothing solved: 1, at the solve's
- * starting point, and `w >= 2.0` was violated here while the SMT engine
- * proved it; given the copy's value instead, the copy had no unit, and P's
- * `len default = 2.0 [km]` bound `wr` to 2 m.
- */
-function carriedEnd(model: Model, id: ElementId | undefined): ElementId | undefined {
-  const end = id !== undefined ? model.get(id) : undefined;
-  if (!end || end.ownerId == null) return id;
-  return sharedDefinitions(model).carrier(end.ownerId, end).id;
-}
-
-/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
-function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
-  const segments: string[] = [];
-  const seen = new Set<ElementId>();
-  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
-    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
-    if (seen.has(cur.id)) return undefined;
-    seen.add(cur.id);
-    const name = effectiveNameOf(model, cur);
-    if (name === undefined) return undefined;
-    segments.unshift(name);
-  }
-  return undefined;
 }
 
 /**

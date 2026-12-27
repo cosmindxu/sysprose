@@ -18105,3 +18105,48 @@ export function headBindingSentence(model: Model, c: HeadBindingConflict): strin
     'in every instance, as a value written with `=` does, so the model states both values'
   );
 }
+
+/**
+ * The feature a binding end is read as: the end itself, or — for a redefinition that states nothing, the implicit copy a
+ * `bind cap = cell.x` creates of Cell's `x` — the feature whose value it reads ({@link DefiningEquations.carrier}), the one
+ * symbol every relation over `cell.x` already reads. Bound to the copy, the equality met no relation: `refine` read CellReq's
+ * `c.x <= 1.0` on `Cell::x` and γ on `Pack::cell::x`, and called a decomposition that holds "not refined"; and the numeric
+ * reader solved for a variable nothing fixes, and read P's `len default = 2.0 [km]` as 2 m.
+ *
+ * Below a reference that is given another feature (`bind g = r.m` over `ref port r : P = p`, in the element `holder`), it is
+ * the feature `r.m` names there, p's m: the copy in r redefines P's m, whose default g was given.
+ */
+export function carriedEnd(model: Model, id: ElementId | undefined, holder: ElementId | null): ElementId | undefined {
+  const end = id !== undefined ? model.get(id) : undefined;
+  if (!end || end.ownerId == null) return id;
+  if (holder !== null && end.ownerId !== holder && givenAbove(model, end, holder)) {
+    const path = pathBelow(model, end.id, holder);
+    const named = path === undefined ? undefined : sharedDefinitions(model).scope(holder, 'all').get(path);
+    if (named !== undefined && named !== end.id) return named;
+  }
+  return sharedDefinitions(model).carrier(end.ownerId, end).id;
+}
+
+/** Does a feature between `f` and `holder` have its value from another one, itself or by what it redefines? */
+function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
+  for (const a of model.ancestors(f.id)) {
+    if (a.id === holder) return false;
+    if ([a, ...redefinedClosure(model, a)].some((g) => typeof g.attrs.value === 'string')) return true;
+  }
+  return false;
+}
+
+/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
+export function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
+  const segments: string[] = [];
+  const seen = new Set<ElementId>();
+  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
+    if (seen.has(cur.id)) return undefined;
+    seen.add(cur.id);
+    const name = effectiveNameOf(model, cur);
+    if (name === undefined) return undefined;
+    segments.unshift(name);
+  }
+  return undefined;
+}

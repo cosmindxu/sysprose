@@ -14,6 +14,7 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
+import { isKindOf } from './metaclasses';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
 import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
@@ -130,6 +131,10 @@ export const isValueForEnds = (f: ElementRecord): boolean => isAddedForEnds(f) |
 
 /** What the reading leaves the value of `f` unread for, where a connection says another or a further one of it ({@link saidThroughEnds}). */
 export const heldBack = (f: ElementRecord): string | undefined => (typeof f.attrs.heldBack === 'string' ? f.attrs.heldBack : undefined);
+
+/** Is `f` an end that is connected to an attribute, so that it has a value itself? */
+export const isEndOfAttribute = (model: Model, f: ElementRecord): boolean =>
+  isConnectedEnd(f) && endUnread(f) === undefined && isKindOf(model.get(f.attrs.connectedEnd as ElementId)?.eClass ?? '', 'AttributeUsage');
 
 const BINDING = 'BindingConnectorAsUsage';
 
@@ -514,19 +519,24 @@ function notRead(model: Model, usage: ElementRecord, port: Below, what: SaidOfEn
   for (const holder of holders) {
     const from = has(holder, port.from);
     const first = featureAt(model, { from, path: [...port.path, ...what.path] });
-    for (const q of first === undefined ? [] : what.value === undefined ? valuedBelow(model, first) : [[]]) {
-      const mine = statedBy(model, featureAt(model, { from: first!.id, path: q })!);
-      if (mine === undefined) continue;
-      const theirs = what.value === undefined ? others.map((o) => (o === undefined ? undefined : featureAt(model, { from: has(holder, o.from), path: [...o.path, ...q] }))).map((f) => f && statedBy(model, f)) : [what.value];
-      const stays = mine.attrs.defaultValue !== true && theirs.every((v) => v === undefined || v.attrs.defaultValue === true || sameNumber(v, mine));
+    if (first === undefined) continue;
+    const beside = others.map((o) => (o === undefined ? undefined : featureAt(model, { from: has(holder, o.from), path: o.path })));
+    // One that has no value has one by what is said of the end, and is not free to be solved for.
+    const paths = what.value === undefined ? new Map([first, ...beside].flatMap((f) => (f === undefined ? [] : valuedBelow(model, f))).map((q) => [q.join('.'), q] as const)).values() : [[]];
+    for (const q of paths) {
+      const its = featureAt(model, { from: first.id, path: q });
+      if (its === undefined) continue;
+      const mine = statedBy(model, its);
+      const theirs = what.value === undefined ? beside.map((f) => f && featureAt(model, { from: f.id, path: q })).map((f) => f && statedBy(model, f)) : [what.value];
+      const stays = mine !== undefined && mine.attrs.defaultValue !== true && theirs.every((v) => v === undefined || v.attrs.defaultValue === true || sameNumber(v, mine));
       if (stays) continue;
       const path = [...what.path, ...q];
-      const its = path.length === 0 ? 'it' : `its \`${spelled(path)}\``;
-      const instead = mine.attrs.defaultValue === true ? 'in place of the default it has' : 'beside the one it states';
+      const toIt = path.length === 0 ? 'it' : `its \`${spelled(path)}\``;
+      const instead = mine === undefined ? '' : mine.attrs.defaultValue === true ? ' in place of the default it has' : ' beside the one it states';
       const because =
         what.by.eClass === BINDING
-          ? `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\`, and a binding${by} gives ${its} a value ${instead}, which this tool does not carry to \`${name}\``
-          : `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\` to the end \`${effectiveNameOf(model, what.by) ?? ''}\`${by}, which gives ${its} a value of its own ${instead}, and this tool does not read which one holds`;
+          ? `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\`, and a binding${by} gives ${toIt} a value${instead}, which this tool does not carry to \`${name}\``
+          : `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\` to the end \`${effectiveNameOf(model, what.by) ?? ''}\`${by}, which gives ${toIt} a value of its own${instead}, and this tool does not read which one holds`;
       out.push({ usage, from, path: [...port.path, ...path], because });
     }
   }

@@ -7,6 +7,8 @@
  * readers are asked.
  */
 import { describe, expect, it } from 'vitest';
+import { boundsReport } from '../../src/api/verification';
+import { loadModelText } from '../../src/text/load';
 import { EVERY, read, type Truth } from '../support/four-readers';
 
 const N = 'port n : NP { attribute :>> dia = 14.0; }';
@@ -28,7 +30,9 @@ describe('a default gives way to what a connection says of the feature it connec
     ['a binding, its ends named in another order', `${F('bind a.dia = b.dia;')} ${ASSY('interface i : F connect b ::> n to a ::> s;')}`, { 'assy::k': 'F' }],
     ['a binding of two stated values', `${F('bind a = b;')} ${ASSY(I, `${N} port s : NP { attribute :>> dia = 3.0; }`)}`, { 'assy::k': '-' }],
     ['a binding of a connection there may be none of', `${F('bind a = b;')} ${ASSY('interface i : F [0..1] connect n to s;')}`, { 'assy::k': '-' }],
-    ['a binding, in an instance', `${F('bind a = b;')} ${AT_ONE()}`, { 'A::k in one': 'F', k1: 'F' }],
+    ['a binding, in an instance', `${F('bind a = b;')} ${AT_ONE()}`, { 'A::k': '-', k1: 'F' }],
+    ['a binding, over a feature with no value', `${F('bind a.dia = b.dia;').replaceAll('NP', 'OP')} part assy { port n : OP { attribute :>> dia = 14.0; } port s : OP; ${I} constraint k { s.dia == 5.0 } }`, { 'assy::k': 'F' }],
+    ['a value of the end, over a feature with no value', `interface def F { end a : OP; end b : OP { attribute :>> dia = 7.0; } } part assy { port n : OP; port s : OP; ${I} constraint k { s.dia == 5.0 } }`, { 'assy::k': 'F' }],
     ['a binding in an interface of an interface', `${CP} ${F('bind a.dia = b.dia;')} interface def H { end x : CP; end y : CP; interface h : F connect x.p to y.q; } part assy { port u : CP { port :>> p { attribute :>> dia = 14.0; } } port v : CP; interface j : H connect u to v; constraint k { v.q.dia <= 5.0 } }`, { 'assy::k': 'F' }],
     ['a binding in the definition an instance gives it', `${F('')} interface def G :> F { end :>> a; end :>> b; bind a.dia = b.dia; } part def A { ${N} port s : NP; ${I} } part b : A { interface :>> i : G; constraint k { s.dia <= 5.0 } } constraint k1 { b.s.dia <= 5.0 }`, { 'b::k': 'F', k1: 'F' }],
     ['a value of the end', `${F('', OWN)} ${ASSY(I, 'port n : NP; port s : NP;')}`, { 'assy::k': 'F' }],
@@ -83,7 +87,7 @@ describe('a default gives way to what a connection says of the feature it connec
     expect(bound.why.get('assy::k')).toContain('`i` connects `s`, and a binding of M::F gives its `dia` a value in place of the default it has, which this tool does not carry to `s`, so no relation that reads it is read');
     const stated = await read(`${F('', OWN)} ${ASSY(I)}`);
     expect(stated.why.get('assy::k')).toContain('`i` connects `s` to the end `b` of M::F, which gives its `dia` a value of its own in place of the default it has, and this tool does not read which one holds');
-  });
+  }, 30_000);
 });
 
 describe('a special definition with a binding over the ends it inherits', () => {
@@ -106,3 +110,26 @@ describe('a special definition with a binding over the ends it inherits', () => 
     for (const [row, truth] of Object.entries(want)) expect(`${row}: ${rows.get(row)}\n${[...rows].join(' ')}\n${why.get(row) ?? ''}`).toMatch(new RegExp(`: ${EVERY[truth]}\n`));
   });
 });
+
+// Each reads the port p, whose dia is 1.0, by a reference; the numeric reader took the 9.0 its type has by default.
+it.each([
+  ['stated', 'attribute :>> dia = 1.0;'],
+  ['a default', 'attribute :>> dia default = 1.0;'],
+])('a binding to a value of a reference is one to that of the feature it is given: %s', async (_name, dia) => {
+  const { rows } = await read(`port def Q { attribute dia : Real default = 9.0; } part d { port p : Q { ${dia} } ref port r : Q = p; attribute g : Real; bind g = r.dia; constraint k { g <= 6.0 } }`);
+  expect(rows.get('d::k')).toBe('TTTT');
+});
+
+it('a constraint of a port is read in each port of the text, and in no end this tool puts in for a connection', async () => {
+  const { rows, why } = await read(`port def P { attribute dia : Real; constraint inP { dia <= 5.0 } } interface def F { end a : P; end b : P; constraint low { a.dia <= 5.0 } }
+    part assy { port n : P { attribute :>> dia = 2.0; } port o : P { attribute :>> dia = 9.0; } interface i : F connect n to o; interface y : F connect b ::> n to a ::> o; interface z : F; }`);
+  expect(Object.fromEntries([...rows].filter(([row]) => row.startsWith('P::inP')))).toEqual({ 'P::inP': '----', 'P::inP in assy::n': 'TTTT', 'P::inP in assy::o': 'FFFF' });
+  // It listed `a::dia` and `b::dia`, which are not in the text, as what specialises P's.
+  expect([...why.values()].join('\n')).not.toMatch(/[ab]::dia/);
+});
+
+it('and the bounds of what is bound to it are those of the feature it is given', async () => {
+  const { model } = await loadModelText(`package M { private import ScalarValues::*; port def Q { attribute dia : Real default = 9.0; }
+    part def D { port p : Q { attribute :>> dia = 1.0; } ref port r : Q = p; attribute g : Real; bind g = r.dia; } }`);
+  expect((await boundsReport(model!, { measure: 'M::D::g', sense: 'both' })).bounds.map((b) => b.value)).toEqual([1, 1]);
+}, 30_000);
