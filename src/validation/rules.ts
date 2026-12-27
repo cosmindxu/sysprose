@@ -67,7 +67,7 @@ import {
   type DerivationMemo,
 } from '../semantics/units-eval';
 import type { Diagnostic, Severity, ValidationRule } from './types';
-import { conjugationConflict, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
+import { conjugationConflict, definitionEndsFor, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
 import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
 import { endsInheritedFrom } from '../semantics/connectors';
@@ -711,7 +711,7 @@ const connectorEndpoints: ValidationRule = {
         // "at least two end features (which may be owned or inherited)" (§7.13.2): `connection c : L;` has L's. A flow or a
         // message has the two of `Flows::Message`, and may name neither (§7.16.3). Legal, and it links nothing here.
         // The library's too (`connection causes : Causation [*];`).
-        const inherited = Math.max(effectiveFeatures(model, el.id).filter((f) => f.attrs.isEnd === true).length, hasLibraryEnds(model, el.id) ? 2 : 0);
+        const inherited = Math.max(definitionEndsFor(model, el.id).length, hasLibraryEnds(model, el.id) ? 2 : 0);
         const flow = count === 0 && ['Flow', 'FlowUsage', 'MessageUsage'].includes(el.eClass);
         if (inherited >= 2 || flow) {
           out.push({
