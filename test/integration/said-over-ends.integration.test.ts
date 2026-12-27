@@ -44,9 +44,12 @@ describe('what a definition says over an end is as open as the end', () => {
   it.each([
     ['by one of its interfaces', 'requirement def R { subject y : F; require constraint { y.g <= 5.0 } } requirement r : R; satisfy r by one.i;'],
     ['by the instance', 'requirement def R { subject x : A; require constraint { x.i.g <= 5.0 } } requirement r : R; satisfy r by one;'],
-  ])('a requirement over it, satisfied %s, is not proved', async (_name, body) => {
+  ])('a requirement over it, satisfied %s, is not proved of it', async (_name, body) => {
     const { rows } = await read(`${F('attribute g : Real = a.dia;')} ${A()} ${body}`);
-    for (const [row, said] of rows) if (row !== 'F::fc') expect(`${row}: ${said}`).not.toMatch(/: .*T/);
+    // F and R by themselves are read with what the ends have by their type, 1.0.
+    const itself = ['F::fc', ...(body.includes('subject y : F') ? ['R::«ConstraintUsage»'] : [])];
+    expect([...rows.keys()].filter((row) => !itself.includes(row)).length).toBeGreaterThan(0);
+    for (const [row, said] of rows) if (!itself.includes(row)) expect(`${row}: ${said}`).not.toMatch(/: .*T/);
   });
 
   it('no bound is claimed of it, and one is of the interface that has its own', async () => {

@@ -572,7 +572,7 @@ class Forms {
     // what is asserted is true in every part, for g has its value from it
     if (how === 'asserted') {
       const constraint = `${inKind ? `I${n}` : `D${n}`}::e${n}`;
-      const parts = [`D${n}`, `s${n}`, `t${n}`, `E${n}`, `A${n}::x`, `b${n}::x`];
+      const parts = [`D${n}`, `s${n}`, `t${n}`, `E${n}`, `A${n}::x`, `b${n}::x`, `b${n}::«PartUsage»`];
       for (const at of [[], [...parts, ...parts.map((x) => `${x}::i`)]]) this.wants.push({ constraint, at, truth: 'true', form, mayBeOpen: 'all' });
     }
 
@@ -597,7 +597,7 @@ class Forms {
       this.out.push(`part def A${n} { part x : D${n}; ${asked(`k${n}`, `x.${read}`)} }`, `part b${n} : A${n} { part :>> x${retyped ? ` : E${n};` : ` { ${again} }`} }`);
       this.wants.push({ constraint: `A${n}::k${n}`, at: [], truth: truth(plain), form }, { constraint: `A${n}::k${n}`, at: [`b${n}`], truth: truth(w), form });
       parts.push([`b${n}.x`, w]);
-      where.push(...(retyped ? [`E${n}`] : []), `b${n}::x`);
+      where.push(...(retyped ? [`E${n}`] : []), `b${n}::x`, `b${n}::«PartUsage»`);
     }
     this.wants.push({ constraint: `D${n}::c${n}`, at: where, truth: truth(w), form }, { constraint: `D${n}::c${n}`, at: [`s${n}`, `A${n}::x`], truth: truth(plain), form, same: true });
     parts.forEach(([part, m], i) => {
