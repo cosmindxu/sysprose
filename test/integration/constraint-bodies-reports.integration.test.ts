@@ -6,11 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { simulationReport } from '../../src/api/analytics';
 import { propertyCheck } from '../../src/api/property';
 import { boundsReport, composeReport, consistencyReport, faultTreeReport, refinementReport } from '../../src/api/verification';
-import { icdLines, icdReport } from '../../src/semantics/icd';
 import { reachReport } from '../../src/semantics/mc/explore';
 import { modelOf, named } from '../support/calc-calls';
 import { LISTS } from '../support/forms';
-import { askApplied, askFamily, askGoals, askInstances } from '../support/one-reading';
+import { askApplied, askBudget, askFamily, askGoals, askInstances } from '../support/one-reading';
 
 const DEFS = `${LISTS} constraint def Most { in m : MassValue; in most : MassValue default = 5 [kg]; m <= most } constraint def Total { in ms : MassValue[0..*]; in most : MassValue; sum(ms) <= most }
   constraint def Same { in a : MassValue; in b : MassValue; a == b } constraint named { in m : MassValue; in most : MassValue; m <= most }`;
@@ -44,9 +43,8 @@ describe('the same model with its constraints written by hand', () => {
     expect(got).toEqual(holds ? ['refined', 'cut-sets', 'discharged'] : ['not-refined', 'top-event-open', 'refuted']);
   }, 60_000);
 
-  it.each([['4 [kg]', 'inconsistent'], ['6 [kg]', 'consistent']])('finds the sets that cannot hold together: at most %s', async (most, outcome) => {
-    const got = await same(ways('require', 'x', most), async (clause) => (await consistencyReport(await modelOf(`${DEFS} requirement r { attribute x : MassValue; require constraint { x >= 5 [kg] } ${clause} }`))).groups.map((g) => g.outcome));
-    expect(got).toEqual([outcome]);
+  it('finds the sets that cannot hold together', async () => {
+    for (const [most, outcome] of [['4 [kg]', 'inconsistent'], ['6 [kg]', 'consistent']] as const) expect(await same(ways('require', 'x', most), async (clause) => (await consistencyReport(await modelOf(`${DEFS} requirement r { attribute x : MassValue; require constraint { x >= 5 [kg] } ${clause} }`))).groups.map((g) => g.outcome)), most).toEqual([outcome]);
   }, 60_000);
 
   it('bounds a measure by what is asserted', async () => {
@@ -93,10 +91,10 @@ describe('the same model with its constraints written by hand', () => {
     expect(got.run.flat()).toContain('satisfied');
   }, 60_000);
 
-  it('lists the same interfaces', async () => {
-    const forms = [['typed', 'constraint k : Most { in m = a::w; in most = 1 [kg]; }'], ['by hand', 'constraint k { w <= (1 [kg]) }']] as const;
-    await same(forms, async (clause) => icdLines(icdReport(await modelOf(`${DEFS} item def I; port def PP { out item i : I; } part a { attribute w : MassValue = 2 [kg]; port p1 : PP; ${clause} } part b { port p2 : ~PP; } connection l connect a.p1 to b.p2; flow f of I from a.p1.i to b.p2.i; allocate f to l;`)), 'm'));
-  });
+  it('gives a link the amount an assertion defines', async () => {
+    const forms = [['typed', 'assert constraint : Same { in a = x; in b = 4000 [g]; }'], ['by hand', 'assert constraint { x == 4000 [g] }']] as const;
+    expect(await same(forms, (clause) => askBudget(DEFS, `attribute x : MassValue; ${clause}`, ['3000', '5000']))).toEqual({ cap3000: 'T', dem3000: 'T', cap5000: 'F', dem5000: 'F' });
+  }, 60_000);
 
   it('judges a new clause beside those the requirement has', async () => {
     const ask = async (clause: string, asked: string): Promise<unknown> => {
