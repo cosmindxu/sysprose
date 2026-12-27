@@ -22,11 +22,15 @@
 # reconstruct.
 name: verify examples
 
+# On every branch that is pushed, as CI is (`ci.yml` says why, and which are left out). `examples-gate` stands for all jobs.
 on:
   push:
-    branches: [main, master]
+    branches: ['**', '!claude/review-**']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: verify-examples-${{ github.ref }}
@@ -36,10 +40,12 @@ jobs:
   smt:
     name: '--engine smt (solver installed) → exit 0'
     runs-on: ubuntu-latest
+    # A hung solver would hold a runner, which every branch now shares, for GitHub's six hours; the longest job here takes three minutes.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -75,12 +81,13 @@ jobs:
   tool-absent:
     name: '--engine auto (SYSPROSE_NO_Z3=1) → exit 2'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       SYSPROSE_NO_Z3: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -117,12 +124,13 @@ jobs:
   literal:
     name: '--engine literal (SYSPROSE_NO_Z3=1) → exit 0'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       SYSPROSE_NO_Z3: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -159,14 +167,15 @@ jobs:
   one-reading:
     name: 'every reader of a value agrees (OMG examples ${{ matrix.part }}/4)'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         part: [0, 1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -193,3 +202,18 @@ jobs:
           PART: ${{ matrix.part }}
           OF: '4'
         run: npx tsx scripts/one-reading.ts "$HOME/omg-examples.txt"
+
+  # One name for the jobs above, as `gate` is for CI's.
+  examples-gate:
+    name: examples-gate
+    needs: [smt, tool-absent, literal, one-reading]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "smt, tool-absent, literal, one-reading: $RESULTS"
+          for r in ${RESULTS:-none}; do [ "$r" = success ] || exit 1; done

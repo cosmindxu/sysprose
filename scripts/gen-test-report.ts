@@ -14,7 +14,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { isMainModule } from './lib/is-main';
@@ -66,7 +66,7 @@ function fromFile(file: string): VitestJson {
 /**
  * The run that several shards of it make up (`vitest run --shard=i/n`, one JSON each). A shard is part of a run, so a
  * test file two of them ran means they are not shards of one run: refused, since its tests would count twice. A shard
- * left out shows as the files missing from the summary.
+ * left out shows as files of the tree that did not run ({@link notOfTheTree}).
  */
 export function mergeShards(shards: readonly VitestJson[]): VitestJson {
   const testResults = shards.flatMap((s) => s.testResults);
@@ -84,54 +84,62 @@ export function mergeShards(shards: readonly VitestJson[]): VitestJson {
   };
 }
 
-/** The one check that compares this summary to the run it was written from. */
-export const SELF_CHECK = 'the generated TEST-SUMMARY is the run the hand-written documents quote';
+/** The test files of this tree, as `vitest.config.ts` collects them (`*.soak.ts` runs only when asked for). */
+export function testFiles(dirs: readonly string[] = ['test', 'src']): string[] {
+  return dirs.flatMap((dir) =>
+    readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) => {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) return p === 'test/e2e' || e.name === 'node_modules' ? [] : testFiles([p]);
+      return /\.(test|spec)\.tsx?$/.test(e.name) ? [p] : [];
+    }),
+  );
+}
 
 /**
- * `--self-check`: the run the summary is written from may have exactly one assertion not passed, the one named by
- * {@link SELF_CHECK}. That check reads the very file this run is about to replace, so when the suite's size changes
- * it is red against the OLD summary and no green run exists to write the new one from — the fixed point the next
- * docstring describes, entered from the other side. The run is then taken as green only if that is the ONLY assertion
- * that did not pass; it is counted as passed, and the merge round re-runs the suite's docs checks against the written
- * file, where that check passes or the round fails. Any other red or skipped assertion still refuses.
+ * Why a run is not a run of the tree that has these test files, or undefined when it is one. A file that no shard ran
+ * would otherwise leave the summary without a sound: CI compares the summary with its own run, and both would lack it.
  */
-export function withoutSelfCheck(r: VitestJson): VitestJson {
-  const notPassed = r.testResults.flatMap((f) =>
-    f.assertionResults.filter((a) => a.status !== 'passed'),
-  );
-  if (notPassed.length === 0) return r;
-  if (!notPassed.every((a) => a.fullName?.includes(SELF_CHECK))) return r; // another assertion is red: stays refused
-  const n = notPassed.length;
-  return {
-    ...r,
-    numPassedTests: r.numPassedTests + n,
-    numFailedTests: r.numFailedTests - notPassed.filter((a) => a.status === 'failed').length,
-    numPendingTests: r.numPendingTests - notPassed.filter((a) => a.status !== 'failed').length,
-    testResults: r.testResults.map((f) => ({
-      ...f,
-      assertionResults: f.assertionResults.map((a) => (a.fullName?.includes(SELF_CHECK) ? { ...a, status: 'passed' } : a)),
-    })),
-  };
+export function notOfTheTree(r: VitestJson, files: readonly string[]): string | undefined {
+  const ran = r.testResults.map((f) => path.relative(root, f.name));
+  const left = files.filter((f) => !ran.includes(f));
+  const other = ran.filter((f) => !files.includes(f));
+  if (left.length === 0 && other.length === 0) return undefined;
+  return `not written: this is not a run of this tree. ${[
+    ...(left.length > 0 ? [`Not run: ${left.join(', ')}.`] : []),
+    ...(other.length > 0 ? [`Run, and not in the tree: ${other.join(', ')}.`] : []),
+  ].join(' ')}`;
+}
+
+/** The test files the summary `after` no longer has, or has with fewer tests than `before`. A renamed file is gone under its old name. */
+export function lostTests(before: string, after: string): string[] {
+  const rows = (s: string) =>
+    new Map([...s.matchAll(/^\| (\S+) \| (\d+) \| (\d+) \| (\d+) \|$/gm)].map((m) => [m[1], Number(m[2]) + Number(m[3]) + Number(m[4])]));
+  const now = rows(after);
+  return [...rows(before)].flatMap(([file, n]) => {
+    const m = now.get(file);
+    return m === undefined ? [`${file}: gone, with its ${n} tests`] : m < n ? [`${file}: ${m} tests, ${n} before`] : [];
+  });
 }
 
 /**
  * The summary's text, or a throw — never a summary of a red run.
  *
  * `docs/TEST-SUMMARY.md` is read by the suite that produces it
- * (`test/unit/docs-counts.test.ts` holds its totals to the scorecard's and
- * its pass/fail split to zero), so a summary recording a failure would make
- * the next run red on that line alone, and that run's summary would record
- * the same failure — a fixed point no run can leave. The published file is
- * therefore a green run's by construction: a red or skipped run gets no text,
- * the file stays as it was, and the gate is where the red is reported.
+ * (`test/unit/docs-counts.test.ts` holds its pass/fail split to zero), so a
+ * summary recording a failure would make the next run red on that line alone,
+ * and that run's summary would record the same failure — a fixed point no run
+ * can leave. The published file is therefore a green run's by construction: a
+ * red or skipped run gets no text, the file stays as it was, and the gate is
+ * where the red is reported. Its totals are compared with nothing in the
+ * suite, for the same reason: a stale total must not turn a shard red, since
+ * the summary that would mend it is written from green shards only.
  *
  * Exported — and pure — so the suite can assert the refusal by CALLING it on
  * a red run, rather than by reading this comment out of the source: the
  * closing commit's review defanged `process.exit(1)` with the guarding `if`
  * and its message intact and nothing reddened.
  */
-export function summarize(r: VitestJson, opts: { selfCheck?: boolean } = {}): string {
-  if (opts.selfCheck) r = withoutSelfCheck(r);
+export function summarize(r: VitestJson): string {
   if (r.numFailedTests > 0 || r.numPendingTests > 0) {
     throw new Error(
       `not written: ${r.numFailedTests} failed, ${r.numPendingTests} skipped — docs/TEST-SUMMARY.md records green runs only`,
@@ -178,12 +186,16 @@ function main(): void {
   let text: string;
   try {
     r = from.length > 0 ? mergeShards(from.map(fromFile)) : run();
-    text = summarize(r, { selfCheck: process.argv.includes('--self-check') });
+    const other = notOfTheTree(r, testFiles());
+    if (other !== undefined) throw new Error(other);
+    text = summarize(r);
   } catch (e) {
     console.error((e as Error).message);
     process.exit(1);
   }
+  const lost = lostTests(readFileSync(out, 'utf8'), text);
   writeFileSync(out, text);
+  if (lost.length > 0) console.log(`Fewer tests than in the summary this replaces:\n  ${lost.join('\n  ')}`);
   console.log(`Wrote ${path.relative(root, out)} — ${r.numTotalTests} tests, ${r.numFailedTests} failed.`);
 }
 

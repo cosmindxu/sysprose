@@ -25,7 +25,7 @@ W3C **RDF 1.1** (Turtle / XML Syntax) and **JSON-LD 1.1**, **OpenAPI 3.1**.
 | Dimension | Result |
 |---|---|
 | Conformance suite (`test/conformance`) | **71 passed / 0 failed** across **4 files** |
-| Full automated suite | **9198 passed / 0 failed / 0 skipped** across **249 files** + **243 E2E** across **85 spec files** = **9441 green** (measured 2026-12-27) |
+| Full automated suite | every test green, none skipped: the counts are in [`TEST-SUMMARY.md`](TEST-SUMMARY.md), one row per file, which CI holds to its own run; + **243 E2E** across **85 spec files** (measured 2026-12-27) |
 | Command-line surface | **24 subcommands** in one spec table, over **6 shipped example models**, each of which is verified on every push — both figures measured off the tree by `test/unit/docs-counts.test.ts`, never quoted |
 | OMG element-graph JSON Schema validity of our `api-json` exports | **PASS** (all standard models, import→export stable) |
 | Reference XMI standard libraries ingested | **38,761 elements** across **98 packages** (from 109,673 source elements) |
@@ -1604,7 +1604,7 @@ Sysprose has never been conformance-tested by the OMG or anyone else.
 ```bash
 cd sysprose
 
-# Full unit + integration + conformance suite (9198 pass / 0 skip, 249 files)
+# Full unit + integration + conformance suite (the counts: docs/TEST-SUMMARY.md)
 npm test                    # === npx vitest run
 
 # Just the conformance scorecard suite (71 pass, 4 files)

@@ -1,17 +1,24 @@
 name: CI
 
+# Every branch that is pushed gets the whole gate, so the session that pushed it goes on with other work meanwhile. Do
+# not start it by hand as well: a second run on a branch cancels the first. A commit that has nothing to test yet says
+# `[skip ci]`. The branches a reviewer hands models over on are left out: they hold what the tool still answers wrongly.
+# A pull request from a branch of this repository runs twice, on the branch and on what merging it would give.
 on:
   push:
-    branches: [main, master]
+    branches: ['**', '!claude/review-**']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Four jobs side by side. In one job, one after another, they took 85 minutes (run 51426118553): 58 of unit tests, 17 of
-# browser tests, 7 of the recount. The unit suite is run once, in five shards.
+# The jobs run side by side. In one job, one after another, they took 85 minutes (run 51426118553): 58 of unit tests, 17
+# of browser tests, 7 of the recount. The unit suite is run once, in five shards. `gate`, the last job, stands for all.
 jobs:
   unit:
     name: unit/integration (${{ matrix.shard }} of 5)
@@ -25,9 +32,9 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -59,7 +66,7 @@ jobs:
         run: npm test -- --shard=${{ matrix.shard }}/5 --reporter=json --outputFile.json=test-results/unit-results-${{ matrix.shard }}.json
 
       - name: Keep the shard's results for the summary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-results-${{ matrix.shard }}
           path: test-results/unit-results-${{ matrix.shard }}.json
@@ -67,13 +74,13 @@ jobs:
           retention-days: 7
 
   checks:
-    name: typecheck · build · constraint classes
+    name: typecheck · lint · build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -84,8 +91,26 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint
+        run: npm run lint
+
       - name: Production build
         run: npm run build
+
+  recount:
+    name: constraint classes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
 
       # The constraint-class maturity levels are computed from committed facts
       # (src/semantics/smt/class-facts.ts). This recounts them from the repository,
@@ -96,13 +121,17 @@ jobs:
         run: npm run census:classes -- --check --strict
 
   e2e:
-    name: e2e
+    name: e2e (${{ matrix.part }} of 2)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -110,34 +139,38 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Production build
-        run: npm run build
-
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
+      # Playwright builds the app it serves (`webServer` in playwright.config.ts). The number of parts is the matrix's
+      # own, so none can be left out.
       - name: End-to-end (Playwright)
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.part }}/${{ strategy.job-total }}
 
       - name: Upload E2E report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             playwright-report/
             test-results/
           retention-days: 7
 
   # `docs/TEST-SUMMARY.md` is regenerated from the five shards' JSON and must
-  # come out byte-identical to the committed file, so a push that adds or
-  # removes a test, or adds, removes or renames a test file, without refreshing
-  # the summary fails here, with the rows that moved in the diff. It runs
-  # whenever every shard was green, whatever the build and E2E did. A run with a
-  # skip is refused rather than summarised (the generator exits 1 and writes
-  # nothing): the summary records green runs only, and a skip here means a case
-  # the committed summary counts as passed did not run. So is a run with a
-  # shard's file missing, or a test file in two of them.
+  # come out byte-identical to the committed file on `main`, on `next` and in a
+  # pull request, so what is published counts the tests it has. On any other
+  # branch a difference is a warning, or every branch that adds a test would be
+  # red, and any two of them would conflict in the totals. What fails there too
+  # is a test file that is gone, or has fewer tests, without the committed
+  # summary saying so (`scripts/lost-tests.ts`). Either way the run hands over
+  # the file to commit, as its artifact `test-summary`.
+  # The job runs whenever every shard was green, whatever the build and E2E did.
+  # A run with a skip is refused rather than summarised (the generator exits 1
+  # and writes nothing): the summary records green runs only, and a skip here
+  # means a case the committed summary counts as passed did not run. So is a run
+  # with a shard's file missing, a test file in two of them, or one of the
+  # tree's test files in none.
   summary:
     name: docs/TEST-SUMMARY.md is this run's
     needs: unit
@@ -145,9 +178,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -156,17 +189,50 @@ jobs:
         run: npm ci
 
       - name: Read the shards' results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: unit-results-*
           path: test-results
           merge-multiple: true
 
       - name: docs/TEST-SUMMARY.md is this run's
+        id: summary
+        env:
+          WORK_BRANCH: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next' }}
         run: |
           set -euo pipefail
           npx tsx scripts/gen-test-report.ts --from test-results/unit-results-1.json --from test-results/unit-results-2.json --from test-results/unit-results-3.json --from test-results/unit-results-4.json --from test-results/unit-results-5.json
           if ! git diff --exit-code docs/TEST-SUMMARY.md; then
-            echo "::error file=docs/TEST-SUMMARY.md::not this run's summary (diff above): refresh it from a green gate run, as CLAUDE.md's Validation gate says"
+            echo "stale=true" >> "${GITHUB_OUTPUT:-/dev/null}"
+            if npx tsx scripts/lost-tests.ts && [ "$WORK_BRANCH" = true ]; then
+              echo "::warning file=docs/TEST-SUMMARY.md::out of date (diff above), which does not matter on this branch: it is refreshed on next"
+              exit 0
+            fi
+            echo "::error file=docs/TEST-SUMMARY.md::not this run's summary (diff above): commit the one in this run's artifact test-summary, as CLAUDE.md's Validation gate says"
             exit 1
           fi
+
+      - name: Hand over this run's docs/TEST-SUMMARY.md
+        if: ${{ !cancelled() && steps.summary.outputs.stale == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-summary
+          path: docs/TEST-SUMMARY.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # One name for all the jobs above, however many there are: what a ruleset, `scripts/land.sh` and a session ask for. It
+  # runs whatever became of them, and is green only when every one succeeded: not failed, not cancelled, not skipped.
+  gate:
+    name: gate
+    needs: [unit, checks, recount, e2e, summary]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "unit, checks, recount, e2e, summary: $RESULTS"
+          for r in ${RESULTS:-none}; do [ "$r" = success ] || exit 1; done

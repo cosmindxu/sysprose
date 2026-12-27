@@ -3,9 +3,14 @@ name: Deploy app to GitHub Pages
 # The modeler is a pure static SPA (the API server is optional), so GitHub Pages
 # hosts a fully working tool. `vite.config.ts` uses base: './' so it works on the
 # Pages subpath with no extra config.
+#
+# It is published when CI has passed on it, not beside CI: a commit that was red went live twice while its CI was still
+# running (ac88dbd on 2026-12-24, 2c1dcf5 on 2026-12-25). To publish without waiting, start this workflow by hand.
 on:
-  push:
-    branches: [main, master]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,16 +18,25 @@ permissions:
   pages: write
   id-token: write
 
+# A later run waits for the one under way: it may be one that publishes nothing.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
+    # `github.sha` is the tip of `main` here, so an older run of CI that is started again does not publish an old commit;
+    # and only a push counts, since the branch a fork's pull request comes from may be called `main` too.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_sha == github.sha) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -30,7 +44,7 @@ jobs:
       - run: npm run build
       # The README's demo video, played from the site: GitHub's own file page does not play one this size.
       - run: mkdir -p dist/media && cp docs/media/*.mp4 dist/media/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -42,4 +56,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

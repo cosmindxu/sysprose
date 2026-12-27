@@ -40,16 +40,9 @@ The figures of each release, wrong answers and share answered among them, are in
 | **Unit/integration runner** | Vitest + jsdom + Testing Library |
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
-| **Date** | 2026-12-27 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **9198 passed / 0 failed / 0 skipped** across **249 files** |
-| &nbsp;&nbsp;— unit | 6935 passed across 190 files |
-| &nbsp;&nbsp;— integration | 1555 passed across 42 files |
-| &nbsp;&nbsp;— conformance | 71 passed across 4 files |
-| &nbsp;&nbsp;— server (HTTP/OSLC) | 55 passed across 7 files |
-| &nbsp;&nbsp;— interop | 10 passed across 1 file |
-| &nbsp;&nbsp;— campaign (L6–L8) | 572 passed across 5 files |
+| **Date** | 2026-12-27 (the E2E figures here, in §5 and in §7 are one run: `test/unit/docs-counts.test.ts` holds them to each other and to `docs/CONFORMANCE.md`) |
+| **Vitest checks** (unit, integration, conformance, server, interop, campaign) | all green, none skipped: the counts are in [`TEST-SUMMARY.md`](TEST-SUMMARY.md), one row per file, which CI holds to its own run |
 | **E2E scenarios** | **243 passed / 0 failed / 0 flaky / 0 skipped** across **85 spec files** |
-| **Grand total** | **9441 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -536,8 +529,7 @@ claimed — a long wait for a non-answer. `TODO.md` holds the follow-up.
 All counts from `test-results/unit-results.json` (Vitest). Unit files live in
 `test/unit/` (57 files, 787 tests). *[2026-09-16: this section is the 2026-07-03
 run's per-area breakdown, kept as history, and the note under its table predates
-even that run; the current run's per-directory totals are §1's and its per-file
-rows are `docs/TEST-SUMMARY.md`'s.]*
+even that run; the current run's counts are `docs/TEST-SUMMARY.md`'s.]*
 
 | Area | Unit file(s) (tests) | Tests | Pass | Fail |
 |---|---|---:|---:|---:|
@@ -576,8 +568,7 @@ rows are `docs/TEST-SUMMARY.md`'s.]*
 
 Cross-module and end-to-end-of-engine suites. *[2026-09-16: the tables and
 subtotals below, and the grand total under them, are the 2026-07-03 run's, kept
-as history; the current run's per-directory totals are §1's and its per-file rows
-are `docs/TEST-SUMMARY.md`'s.]*
+as history; the current run's counts are `docs/TEST-SUMMARY.md`'s.]*
 
 | Suite (file) | Tests | Pass | Fail | What it proves |
 |---|---:|---:|---:|---|
@@ -612,7 +603,7 @@ are `docs/TEST-SUMMARY.md`'s.]*
 | **Interop subtotal** | **7** | **7** | **0** | 1 file |
 
 **Vitest grand total: 1242 / 1242 passed across 97 files (0 skipped).** *[2026-09-16:
-the 2026-07-03 run's total; the current run's is §1's and §7's.]*
+the 2026-07-03 run's total; the current run's is `docs/TEST-SUMMARY.md`'s.]*
 
 ### 4.1 The constraint-class facts
 
@@ -1014,9 +1005,10 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **9441 green automated
-checks** (**9198** unit/integration/conformance/server/interop/campaign across **249 files**,
-**0 skips**, + **243 E2E** across **85 spec files**) and no failures. The report now
+SysML v2 standard family — all six read **Covered** — with every automated check
+green and none skipped: the unit, integration, conformance, server, interop and
+campaign suites ([`TEST-SUMMARY.md`](TEST-SUMMARY.md) has the counts) and
+**243 E2E** across **85 spec files**. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
 interaction surface, every Properties field with unit conversion, palette
@@ -1034,12 +1026,12 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (9198 passed /
-0 skipped across 249 files) and Playwright (243/243 across 85 spec files), plus
+*End of report. Counts and verdicts derived from a live `vitest run` (its counts are
+`docs/TEST-SUMMARY.md`'s) and Playwright (243/243 across 85 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
 verdict-bearing write probe — see `docs/CONFORMANCE.md` §6.1) and
-`src/library/std/manifest.json` (38,761 elements / 98 packages) — the Vitest and
+`src/library/std/manifest.json` (38,761 elements / 98 packages) — the
 Playwright figures re-measured on 2026-10-08, the rest on 2026-09-16; the prose sections below it date from the 2026-07-03 run they
 describe. See `docs/CONFORMANCE.md` for the full scorecard and
 `docs/FEATURE-PARITY.md` for the parity matrix vs. mainstream MBSE tools.*

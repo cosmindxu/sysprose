@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { isDefinition, type Model } from '@core/index';
@@ -46,7 +46,7 @@ import { COMMANDS } from '../../scripts/lib/sysprose-spec';
 // The summary generator's pure half, so its refusal to summarise a red run is
 // asserted by CALLING it (the script guards its `main()` with `isMainModule`,
 // as `gen-cli-reference.ts` does for its own drift test).
-import { mergeShards, summarize, SELF_CHECK, type VitestJson } from '../../scripts/gen-test-report';
+import { lostTests, mergeShards, notOfTheTree, summarize, testFiles, type VitestJson } from '../../scripts/gen-test-report';
 
 const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), 'utf8');
@@ -163,17 +163,7 @@ function specFiles(dir: string, skip: string[] = []): string[] {
   return out;
 }
 
-/**
- * The two file counts docs/CONFORMANCE.md quotes as measured.
- *
- * The scorecard says its numbers are "captured from a live test run", but
- * nothing checked them, so adding one test file left three sentences stale with
- * a green gate — the exact drift the previous commit fixed by hand. Test COUNTS
- * cannot be derived without running the suite, but FILE counts can: they are
- * the same globs vitest.config.ts and playwright.config.ts collect, so a commit
- * that adds a test file fails here until the scorecard is re-measured.
- */
-const vitestFileCount = specFiles('test', ['test/e2e']).length + specFiles('src').length;
+/** The browser spec files, whose number and scenarios the scorecard and the report quote; no CI job writes those down. */
 const e2eSpecCount = specFiles('test/e2e').length;
 
 /**
@@ -254,9 +244,8 @@ const CLAIMS: Array<{ file: string; what: string; pattern: RegExp; actual: () =>
   })),
   // ── the closing commit's re-measurement ───────────────────────────────────
   // Every figure below was hand-pasted once and guarded by nothing: the
-  // conformance-suite file count, TEST-REPORT §1's per-directory file counts
-  // (which contradicted its own §7 for one commit), the E2E spec-file count in
-  // §5, the third mention of the view count, the Levels table's per-level
+  // conformance-suite file count, the E2E spec-file count in §5, the third
+  // mention of the view count, the Levels table's per-level
   // fixture counts, and the semantic profile's arity in prose. Each is
   // derivable off the tree, so each is derived.
   {
@@ -271,12 +260,6 @@ const CLAIMS: Array<{ file: string; what: string; pattern: RegExp; actual: () =>
     pattern: /Just the conformance scorecard suite \(\d+ pass, (\d+) files\)/,
     actual: () => specFiles('test/conformance').length,
   },
-  ...(['unit', 'integration', 'conformance', 'server', 'interop', 'campaign'] as const).map((dir) => ({
-    file: 'docs/TEST-REPORT.md',
-    what: `the ${dir} file count in §1`,
-    pattern: new RegExp(String.raw`— ${dir}(?: \([^)]*\))? \| \d+ passed across (\d+) files? \|`),
-    actual: () => specFiles(`test/${dir}`).length,
-  })),
   {
     file: 'docs/TEST-REPORT.md',
     what: 'the E2E spec-file count in §5',
@@ -288,12 +271,6 @@ const CLAIMS: Array<{ file: string; what: string; pattern: RegExp; actual: () =>
     what: 'the E2E spec-file count in §1',
     pattern: /\*\*E2E scenarios\*\*\s*\|\s*\*\*\d+\s+passed[^|]*across\s+\*\*(\d+)\s+spec\s+files\*\*/,
     actual: () => e2eSpecCount,
-  },
-  {
-    file: 'docs/TEST-REPORT.md',
-    what: 'the suite file count in §1',
-    pattern: /\*\*Vitest checks\*\*\s*\|\s*\*\*\d+\s+passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*(\d+)\s+files\*\*/,
-    actual: () => vitestFileCount,
   },
   {
     file: 'docs/TEST-REPORT.md',
@@ -428,18 +405,6 @@ const CLAIMS: Array<{ file: string; what: string; pattern: RegExp; actual: () =>
   },
   {
     file: 'docs/CONFORMANCE.md',
-    what: 'suite file count in the scorecard row',
-    pattern: /passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*(\d+)\s+files\*\*/,
-    actual: () => vitestFileCount,
-  },
-  {
-    file: 'docs/CONFORMANCE.md',
-    what: 'suite file count in the reproduce command',
-    pattern: /0\s+skip,\s+(\d+)\s+files\)/,
-    actual: () => vitestFileCount,
-  },
-  {
-    file: 'docs/CONFORMANCE.md',
     what: 'E2E spec-file count in the scorecard row',
     pattern: /E2E\*\*\s+across\s+\*\*(\d+)\s+spec\s+files\*\*/,
     actual: () => e2eSpecCount,
@@ -568,49 +533,6 @@ const CLAIMS: Array<{ file: string; what: string; pattern: RegExp; actual: () =>
   },
 ];
 
-/**
- * The scorecard's own arithmetic, which nothing else can check.
- *
- * Test COUNTS need a run to derive, so the suite total and the E2E total are
- * transcribed by hand and this file cannot tell a stale one from a fresh one.
- * What it CAN tell is whether the three numbers in that sentence still add up:
- * a commit that updates the suite figure and forgets the "= N green" sum
- * leaves a total that was never true of any run. Two of the three moving
- * together is the ordinary edit; one moving alone is the mistake.
- */
-describe('the conformance scorecard adds up', () => {
-  it('suite total + E2E total = the green total it claims', () => {
-    const m =
-      /\*\*(\d[\d,]*)\s+passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*\d+\s+files\*\*\s+\+\s+\*\*(\d[\d,]*)\s+E2E\*\*[\s\S]*?=\s+\*\*(\d[\d,]*)\s+green\*\*/.exec(
-        read('docs/CONFORMANCE.md'),
-      );
-    expect(m, 'docs/CONFORMANCE.md no longer states "N passed … + M E2E … = T green"').not.toBeNull();
-    const [suite, e2e, total] = m!.slice(1, 4).map((n) => Number(n.replace(/,/g, '')));
-    expect(suite + e2e, `${suite} + ${e2e} is ${suite + e2e}, but the scorecard claims ${total}`).toBe(
-      total,
-    );
-  });
-
-  it('the TEST-REPORT bottom line adds up the same way, and to the same figures', () => {
-    // The same three numbers, in the other order (green total first, then
-    // the suite and E2E figures in a parenthesis, with a line break inside
-    // the phrase). One commit moved the two inner figures and left the
-    // headline where it was, so the sentence claimed a total no run produced.
-    const m =
-      /\*\*(\d[\d,]*)\s+green\s+automated\s+checks\*\*\s+\(\*\*(\d[\d,]*)\*\*[\s\S]*?across\s+\*\*(\d+)\s+files\*\*[\s\S]*?\+\s+\*\*(\d[\d,]*)\s+E2E\*\*/.exec(
-        read('docs/TEST-REPORT.md'),
-      );
-    expect(m, 'docs/TEST-REPORT.md no longer states "**T green automated checks** (**N** … across **F files** … + **M E2E**"').not.toBeNull();
-    const [total, suite, files, e2e] = m!.slice(1, 5).map((n) => Number(n.replace(/,/g, '')));
-    expect(suite + e2e, `${suite} + ${e2e} is ${suite + e2e}, but the bottom line claims ${total}`).toBe(total);
-    const c =
-      /\*\*(\d[\d,]*)\s+passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*(\d+)\s+files\*\*\s+\+\s+\*\*(\d[\d,]*)\s+E2E\*\*/.exec(
-        read('docs/CONFORMANCE.md'),
-      )!;
-    expect([suite, files, e2e], 'TEST-REPORT and CONFORMANCE state different suite figures').toEqual(c.slice(1, 4).map((n) => Number(n.replace(/,/g, ''))));
-  });
-});
-
 describe('counts quoted in prose', () => {
   for (const claim of CLAIMS) {
     it(`${claim.file} — ${claim.what}`, () => {
@@ -626,51 +548,35 @@ describe('counts quoted in prose', () => {
 });
 
 /**
- * The suite totals, quoted in four documents, are one number.
+ * The suite's totals are written in one file, and the E2E totals agree wherever they are.
  *
- * Test COUNTS come from a run and cannot be derived here; what can be checked
- * is that the four places quoting them quote the SAME run. `docs/TEST-REPORT.md`
- * §1 carried a table dated three weeks before its own §7 — 1242 tests against
- * 3276 — and `docs/TEST-SUMMARY.md`, which `npm run build` publishes, said 1061
- * over 374 files; nothing reddened. So: CONFORMANCE's scorecard, TEST-REPORT §1
- * and §7, and the generated TEST-SUMMARY are read for the suite total, the file
- * count and the E2E total, and held equal — and §1's sub-rows are held to sum
- * to its own headline, because a table whose rows do not add up to its total
- * was never true of any run.
+ * Until 2026-12-27 `docs/CONFORMANCE.md` and `docs/TEST-REPORT.md` repeated the Vitest totals by hand, and this file
+ * held the copies to each other. Every commit that added a test made them stale: six of the seven failures of CI run
+ * 52148725185 were such figures, and the seventh, a definite answer where a test wants none, stood among them unread.
+ * The totals are `docs/TEST-SUMMARY.md`'s now, which CI writes from its own run and compares. The E2E figures no job
+ * writes down, so they are still quoted by hand and held equal here.
  */
-describe('the suite totals agree across the documents that quote them', () => {
+describe('the suite totals are stated once, and the E2E totals agree', () => {
   const num = (s: string) => Number(s.replace(/,/g, ''));
-  const conformance = () => {
-    const m =
-      /\*\*(\d[\d,]*)\s+passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*(\d+)\s+files\*\*\s+\+\s+\*\*(\d[\d,]*)\s+E2E\*\*\s+across\s+\*\*(\d+)\s+spec\s+files\*\*/.exec(
-        read('docs/CONFORMANCE.md'),
-      );
-    expect(m, 'docs/CONFORMANCE.md no longer states the scorecard row').not.toBeNull();
-    const [tests, files, e2e, specs] = m!.slice(1, 5).map(num);
-    return { tests, files, e2e, specs };
-  };
-  const report1 = () => {
-    const r = read('docs/TEST-REPORT.md');
-    const v = /\*\*Vitest checks\*\*\s*\|\s*\*\*(\d[\d,]*)\s+passed\s+\/\s+0\s+failed\s+\/\s+0\s+skipped\*\*\s+across\s+\*\*(\d+)\s+files\*\*/.exec(r);
-    const e = /\*\*E2E scenarios\*\*\s*\|\s*\*\*(\d[\d,]*)\s+passed[^|]*across\s+\*\*(\d+)\s+spec\s+files\*\*/.exec(r);
-    const g = /\*\*Grand total\*\*\s*\|\s*\*\*(\d[\d,]*)\s+automated\s+checks\s+passed/.exec(r);
-    expect(v, 'TEST-REPORT §1 no longer states the Vitest row').not.toBeNull();
-    expect(e, 'TEST-REPORT §1 no longer states the E2E row').not.toBeNull();
-    expect(g, 'TEST-REPORT §1 no longer states the grand total').not.toBeNull();
-    const rows = [...r.matchAll(/— (unit|integration|conformance|server|interop|campaign)(?: \([^)]*\))? \| (\d+) passed across (\d+) files? \|/g)].map((m) => ({
-      dir: m[1],
-      tests: num(m[2]),
-      files: num(m[3]),
-    }));
-    return { tests: num(v![1]), files: num(v![2]), e2e: num(e![1]), specs: num(e![2]), total: num(g![1]), rows };
-  };
-  /** The E2E totals quoted outside the headline rows, which went stale unnoticed (213 and 231 beside a 239). */
-  it('every other place that quotes the E2E total agrees with the scorecard', () => {
-    const closing = /Playwright \((\d+)\/(\d+) across \d+ spec files\)/.exec(read('docs/TEST-REPORT.md'));
-    const command = /# End-to-end \((\d+) tests across \d+ spec files\)/.exec(read('docs/CONFORMANCE.md'));
-    expect(closing, 'TEST-REPORT no longer closes on a Playwright figure').not.toBeNull();
-    expect(command, 'CONFORMANCE no longer states the E2E reproduce command').not.toBeNull();
-    expect([closing![1], closing![2], command![1]].map(num)).toEqual(Array(3).fill(conformance().e2e));
+  /** The one place each: the scorecard's row, the report's §1, its §5, its bottom line, and the reproduce command. */
+  it('every place that quotes the E2E totals quotes the scorecard’s', () => {
+    const [report, scorecard] = [read('docs/TEST-REPORT.md'), read('docs/CONFORMANCE.md')];
+    const quoted = (text: string, what: string, pattern: RegExp) => {
+      const m = pattern.exec(text);
+      expect(m, `${what} no longer states the E2E run`).not.toBeNull();
+      return { e2e: num(m![1]), specs: num(m![2]) };
+    };
+    const c = quoted(scorecard, 'the CONFORMANCE scorecard row', /\*\*(\d[\d,]*)\s+E2E\*\*\s+across\s+\*\*(\d+)\s+spec\s+files\*\*/);
+    const others = {
+      'the CONFORMANCE reproduce command': quoted(scorecard, 'the CONFORMANCE reproduce command', /# End-to-end \((\d+) tests across (\d+) spec files\)/),
+      'TEST-REPORT §1': quoted(report, 'TEST-REPORT §1', /\*\*E2E scenarios\*\*\s*\|\s*\*\*(\d[\d,]*)\s+passed[^|]*across\s+\*\*(\d+)\s+spec\s+files\*\*/),
+      'TEST-REPORT §5': quoted(report, 'TEST-REPORT §5', /All\s+\*\*(\d+)\*\*\s+scenarios\s+across\s+\*\*(\d+)\*\*\s+spec\s+files/),
+      'the TEST-REPORT bottom line': quoted(report, 'the TEST-REPORT bottom line', /\*\*(\d[\d,]*)\s+E2E\*\*\s+across\s+\*\*(\d+)\s+spec\s+files\*\*/),
+      'the TEST-REPORT closing': quoted(report, 'the TEST-REPORT closing', /Playwright \(\d+\/(\d+) across (\d+) spec files\)/),
+    };
+    expect(others).toEqual(Object.fromEntries(Object.keys(others).map((k) => [k, c])));
+    const closing = /Playwright \((\d+)\/(\d+) across/.exec(report)!;
+    expect(closing[1], 'the TEST-REPORT closing states a scenario that did not pass').toBe(closing[2]);
   });
   const summary = () => {
     const s = read('docs/TEST-SUMMARY.md');
@@ -681,34 +587,10 @@ describe('the suite totals agree across the documents that quote them', () => {
     return { files: num(f![1]), tests: num(t![1]), passed: num(t![2]), failed: num(t![3]), skipped: num(t![4]) };
   };
 
-  it('TEST-REPORT §1 quotes the run CONFORMANCE quotes, and its sub-rows add up to it', () => {
-    const c = conformance();
-    const r = report1();
-    expect({ tests: r.tests, files: r.files, e2e: r.e2e, specs: r.specs }, 'TEST-REPORT §1 and the CONFORMANCE scorecard quote different runs').toEqual(c);
-    expect(r.total, 'the grand total is not the sum of the two rows above it').toBe(r.tests + r.e2e);
-    expect(r.rows.map((x) => x.dir), 'a test directory is missing from the §1 sub-rows').toEqual([
-      'unit',
-      'integration',
-      'conformance',
-      'server',
-      'interop',
-      'campaign',
-    ]);
-    expect(r.rows.reduce((n, x) => n + x.tests, 0), 'the §1 sub-rows do not sum to the Vitest total').toBe(r.tests);
-    expect(r.rows.reduce((n, x) => n + x.files, 0), 'the §1 sub-rows do not sum to the file count').toBe(r.files);
-    // And the file count is the tree's, which also says `src/` holds no test
-    // file today — a `*.test.ts` added under `src/` lands in the total and in
-    // no sub-row, which is exactly what the previous assertion catches.
-    expect(r.files).toBe(vitestFileCount);
-  });
-
-  it('the generated TEST-SUMMARY is the run the hand-written documents quote, and records a green one', () => {
-    const c = conformance();
+  it('the generated TEST-SUMMARY records a green run', () => {
+    // Its totals and rows are compared with nothing here: CI's `summary` job compares the file with its own run, and a
+    // stale total that turned a shard red would leave no green run to write the fresh one from.
     const s = summary();
-    expect({ files: s.files, tests: s.tests }, 'docs/TEST-SUMMARY.md was generated from a different run — `npm run report -- --from <the gate’s vitest.json>`').toEqual({
-      files: c.files,
-      tests: c.tests,
-    });
     expect(s.passed + s.failed + s.skipped, 'the Tests line does not add up').toBe(s.tests);
     // The published summary is a GREEN run's. The generator refuses to write
     // one of a red or skipped run (asserted below by calling it), so the only
@@ -742,22 +624,6 @@ describe('the suite totals agree across the documents that quote them', () => {
     };
     expect(() => summarize({ ...green, numPassedTests: 2, numFailedTests: 1 })).toThrow(/records green runs only/);
     expect(() => summarize({ ...green, numPassedTests: 2, numPendingTests: 1 })).toThrow(/records green runs only/);
-    // `selfCheck` forgives ONLY the check that compares the summary to its own run, and counts it as passed.
-    const named = { status: 'failed', fullName: `x > ${SELF_CHECK}` };
-    const redSelf: VitestJson = {
-      ...green,
-      numPassedTests: 2,
-      numFailedTests: 1,
-      testResults: [{ name: resolve(process.cwd(), 'test/unit/a.test.ts'), assertionResults: [{ status: 'passed' }, { status: 'passed' }, named] }],
-    };
-    expect(() => summarize(redSelf)).toThrow(/records green runs only/);
-    expect(summarize(redSelf, { selfCheck: true })).toContain('0 failed, 0 skipped');
-    const redOther: VitestJson = {
-      ...redSelf,
-      testResults: [{ name: resolve(process.cwd(), 'test/unit/a.test.ts'), assertionResults: [named, { status: 'failed', fullName: 'x > another' }] }],
-      numFailedTests: 2,
-    };
-    expect(() => summarize(redOther, { selfCheck: true })).toThrow(/records green runs only/);
     const text = summarize(green);
     // Files are counted, not describe blocks (`numTotalTestSuites` is 7 here
     // and must not appear), the totals line is the run's, and the rows are
@@ -773,37 +639,48 @@ describe('the suite totals agree across the documents that quote them', () => {
     expect(summarize(mergeShards([shard(0, 1), shard(1, 2)]))).toBe(text);
     expect(() => mergeShards([shard(0, 1), shard(0, 1)])).toThrow(/b\.test\.ts is in two of the runs given/);
     expect(() => summarize(mergeShards([shard(0, 1), { ...shard(1, 2), numPassedTests: 1, numFailedTests: 1 }]))).toThrow(/records green runs only/);
+    // A run is summarised only when it ran the tree's test files: CI compares the summary with its own run, so a file
+    // that no shard ran would be missing from both.
+    const [a, b] = ['test/unit/a.test.ts', 'test/unit/b.test.ts'];
+    expect(notOfTheTree(green, [a, b])).toBeUndefined();
+    expect(notOfTheTree(shard(0, 1), [a, b])).toContain(`Not run: ${a}.`);
+    expect(notOfTheTree(green, [a])).toContain(`Run, and not in the tree: ${b}.`);
+    // And a test that is no longer there is named, whether its file went or only the test.
+    expect(lostTests(text, text)).toEqual([]);
+    expect(lostTests(text, summarize(shard(1, 2)))).toEqual([`${b}: gone, with its 1 tests`]);
+    expect(lostTests(text, summarize({ ...green, testResults: [green.testResults[0], file(a, ['passed'])] }))).toEqual([`${a}: 1 tests, 2 before`]);
+    expect(lostTests(summarize(shard(1, 2)), text), 'an added file is not a lost one').toEqual([]);
   });
 
-  it('every other suite figure in TEST-REPORT is §1’s, or sits in a section whose opening paragraph brackets it as history', () => {
-    // §3 and §4 are the 2026-07-03 run's per-area tables, kept as history and
-    // bracketed as such at their head — a reader meets the bracket before the
-    // figure. This holds the rule the other way round: a figure of the shape
-    // §1 uses that is NOT §1's must sit under such a bracket, so a stale
-    // total cannot stand unlabelled anywhere in the report — the footer's
-    // re-measured figure included, which is held to §1 by the same rule.
-    const r = report1();
-    const text = read('docs/TEST-REPORT.md');
-    const byDir = new Map(r.rows.map((x) => [x.dir, x]));
-    for (const sec of text.split(/^## /m).slice(1)) {
-      const title = sec.slice(0, sec.indexOf('\n'));
-      const head = sec.slice(0, sec.indexOf('\n|') > 0 ? sec.indexOf('\n|') : sec.length);
-      const historical = /\[\d{4}-\d{2}-\d{2}:/.test(head);
-      const figures: Array<{ tests: number; files: number; dir?: string }> = [
-        ...[...sec.matchAll(/(\d[\d,]*) \/ \d[\d,]* passed across (\d+) files/g)].map((m) => ({ tests: num(m[1]), files: num(m[2]) })),
-        ...[...sec.matchAll(/(\d[\d,]*) passed \/\s+0 skipped across (\d+) files/g)].map((m) => ({ tests: num(m[1]), files: num(m[2]) })),
-        ...[...sec.matchAll(/\((\d+) files, (\d+) tests\)/g)].map((m) => ({ tests: num(m[2]), files: num(m[1]), dir: 'unit' })),
-        ...[...sec.matchAll(/\*\*(\w+) subtotal\*\* \| \*\*(\d+)\*\*[^\n]*\| (\d+) files?/g)].map((m) => ({ dir: m[1].toLowerCase(), tests: num(m[2]), files: num(m[3]) })),
-      ];
-      for (const f of figures) {
-        const current = f.dir === undefined ? { tests: r.tests, files: r.files } : byDir.get(f.dir);
-        const isCurrent = current !== undefined && current.tests === f.tests && current.files === f.files;
-        // (A historical figure that happens to equal today's — the conformance
-        // directory has not moved since that run — is not held either way.)
-        expect(
-          isCurrent || historical,
-          `§"${title}" states ${f.tests} tests across ${f.files} files${f.dir ? ` (${f.dir})` : ''}, which is not §1's, and its opening paragraph carries no dated bracket`,
-        ).toBe(true);
+  it('the generator knows the tree’s test files: those Vitest collects', () => {
+    // `vitest.config.ts` has the globs; what they say is read here so that a new one is not missed there.
+    const config = read('vitest.config.ts');
+    expect(config).toContain("'test/**/*.{test,spec}.{ts,tsx}',\n      'src/**/*.{test,spec}.{ts,tsx}',");
+    expect(config).toContain("exclude: ['test/e2e/**', 'node_modules/**'],");
+    expect(testFiles().sort()).toEqual([...specFiles('test', ['test/e2e']), ...specFiles('src')].sort());
+    expect(testFiles()).toContain('test/unit/docs-counts.test.ts');
+  });
+
+  it('no suite total stands in the hand-written documents, but in a section whose opening paragraph brackets it as history', () => {
+    // §3 and §4 of the report are the 2026-07-03 run's per-area tables, kept as
+    // history and bracketed as such at their head — a reader meets the bracket
+    // before the figure. Any other total of the suite, or of a directory of it,
+    // is `docs/TEST-SUMMARY.md`'s to state: a copy is stale with the next test.
+    for (const doc of ['docs/TEST-REPORT.md', 'docs/CONFORMANCE.md']) {
+      for (const sec of read(doc).split(/^## /m).slice(1)) {
+        const title = sec.slice(0, sec.indexOf('\n'));
+        const head = sec.slice(0, sec.indexOf('\n|') > 0 ? sec.indexOf('\n|') : sec.length);
+        const historical = /\[\d{4}-\d{2}-\d{2}:/.test(head);
+        const figures = [
+          /\d[\d,]* \/ \d[\d,]* passed across \d+ files/g,
+          /\d[\d,]* passed\s+\/\s+(?:0 failed\s+\/\s+)?0 skipped\W+across\W+\d+ files/g,
+          /\d[\d,]* pass \/ 0 skip, \d+ files/g,
+          /— (?:unit|integration|server|interop|campaign)[^|\n]*\| \d+ passed across \d+ files?/g,
+          /\(\d+ files, \d+ tests\)/g,
+          /\*\*\w+ subtotal\*\* \| \*\*\d+\*\*[^\n]*\| \d+ files?/g,
+          /\d[\d,]* (?:green\s+)?automated\s+checks/g,
+        ].flatMap((shape) => [...sec.matchAll(shape)].map((m) => m[0]));
+        expect(historical ? [] : figures, `${doc} §"${title}" states a suite total: write "see docs/TEST-SUMMARY.md"`).toEqual([]);
       }
     }
   });
@@ -834,20 +711,22 @@ describe('the suite totals agree across the documents that quote them', () => {
 /**
  * CI holds the summary to CI's own run.
  *
- * The block above holds the documents to EACH OTHER; the total itself it cannot
- * hold, because a test cannot run the suite it is part of — the summary was only
- * as current as its last hand regeneration. `.github/workflows/ci.yml` can: its
- * `unit` job runs the suite in shards, each writing the JSON reporter's output
- * beside the default one, and its `summary` job regenerates the summary from
- * all of them and fails on `git diff --exit-code`.
+ * A test cannot run the suite it is part of, so no test can hold the summary's
+ * totals: it was only as current as its last hand regeneration.
+ * `.github/workflows/ci.yml` can: its `unit` job runs the suite in shards, each
+ * writing the JSON reporter's output beside the default one, and its `summary`
+ * job regenerates the summary from all of them and compares it by
+ * `git diff --exit-code`: on `main`, on `next` and in a pull request a
+ * difference fails the job; on another branch it is a warning, unless a test
+ * is gone, and the regenerated file is handed over to be committed.
  *
  * These two read the workflow and RUN that last step's script: under `bash -e`,
  * the runner's shell for a step that names none, with npm, npx and git standing
  * in for themselves and nothing else on its PATH. What they hold: Vitest starts
  * once in the workflow (an npm script counts as what it runs), as shard i of n
  * for each i of the matrix; every shard's JSON is uploaded, and the check
- * regenerates from all n, each once, after they are downloaded; its script exits non-zero on a diff and on a
- * run the generator refuses, and zero when the summary is the run's; its `if:`
+ * regenerates from all n, each once, after they are downloaded; its script exits non-zero on a diff, on a
+ * test that is gone and on a run the generator refuses, and zero when the summary is the run's; its `if:`
  * runs it exactly when every shard was green; no step and no job carries
  * `continue-on-error`; and the OMG library is fetched before the run — without
  * it `test/conformance/corpus.test.ts` runs one placeholder case instead of
@@ -919,16 +798,19 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
    * returns the status given — and nothing else on its PATH; in a directory of
    * its own, so nothing it writes lands in the tree.
    */
-  const runScript = (script: string, status: { npm: number; git: number }) => {
+  const runScript = (script: string, status: { npm: number; git: number; lost?: number }, workBranch = false) => {
     const cwd = mkdtempSync(resolve(tmpdir(), 'ci-step-'));
     try {
-      const stub = (name: string, rc: number) => `${name}() { printf '@call ${name} %s\\n' "$*"; return ${rc}; }`;
+      const stub = (name: string, rc: number) =>
+        `${name}() { printf '@call ${name} %s\\n' "$*"; case "$*" in *scripts/lost-tests.ts*) return ${status.lost ?? 0};; esac; return ${rc}; }`;
       const prelude = ['PATH=/nonexistent', stub('npm', status.npm), stub('npx', status.npm), stub('git', status.git)];
-      const r = spawnSync('bash', ['-e', '-c', [...prelude, script].join('\n')], { cwd, encoding: 'utf8', timeout: 10_000 });
+      const env = { ...process.env, WORK_BRANCH: String(workBranch), GITHUB_OUTPUT: resolve(cwd, 'output') };
+      const r = spawnSync('bash', ['-e', '-c', [...prelude, script].join('\n')], { cwd, env, encoding: 'utf8', timeout: 10_000 });
       return {
         status: r.status,
         calls: r.stdout.split('\n').filter((l) => l.startsWith('@call ')).map((l) => l.slice('@call '.length)),
         output: `${r.stdout}${r.stderr}`,
+        stale: existsSync(env.GITHUB_OUTPUT) && readFileSync(env.GITHUB_OUTPUT, 'utf8') === 'stale=true\n',
       };
     } finally {
       rmSync(cwd, { recursive: true, force: true });
@@ -986,8 +868,28 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
     expect(same.calls.flatMap((c) => expand(c)).filter(startsVitest), 'the check starts a Vitest run of its own').toEqual([]);
     const stale = runScript(check.script, { npm: 0, git: 1 });
     expect(stale.status, `a diff no longer fails the check:\n${stale.output}`).not.toBe(0);
-    const refused = runScript(check.script, { npm: 1, git: 0 });
-    expect(refused.status, `a run the generator refuses no longer fails the check:\n${refused.output}`).not.toBe(0);
+    for (const workBranch of [false, true]) {
+      const refused = runScript(check.script, { npm: 1, git: 0 }, workBranch);
+      expect(refused.status, `a run the generator refuses no longer fails the check:\n${refused.output}`).not.toBe(0);
+      expect(refused.stale, 'a file the generator did not write would be handed over').toBe(false);
+    }
+
+    // On a branch nothing is published from, a summary that is only out of date is a warning; one with a test gone fails.
+    expect(ci(), 'the branches a diff fails on are no longer `main`, `next` and a pull request’s').toContain(
+      `          WORK_BRANCH: \${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next' }}\n`,
+    );
+    const warned = runScript(check.script, { npm: 0, git: 1 }, true);
+    expect(warned.status, `a summary out of date turns a work branch red:\n${warned.output}`).toBe(0);
+    expect(warned.output, 'and says nothing').toContain('::warning file=docs/TEST-SUMMARY.md::');
+    const lost = runScript(check.script, { npm: 0, git: 1, lost: 1 }, true);
+    expect(lost.status, `a test that is gone no longer fails the check on a work branch:\n${lost.output}`).not.toBe(0);
+
+    // In each of these the run's own summary is handed over, and only then.
+    expect([same, stale, warned, lost].map((r) => r.stale)).toEqual([false, true, true, true]);
+    const upload = job(where[0]).split(/^ {6}- /m).slice(1)[at + 1] ?? '';
+    expect(s[at + 1]?.keys.get('uses')).toMatch(/^actions\/upload-artifact@/);
+    expect(s[at + 1]?.keys.get('if')).toBe(`\${{ !cancelled() && steps.${check.keys.get('id')}.outputs.stale == 'true' }}`);
+    expect(upload).toContain('          path: docs/TEST-SUMMARY.md\n');
   });
 
   it('CI fetches the OMG library at the commit src/library/std was converted from, before the Vitest step', () => {
