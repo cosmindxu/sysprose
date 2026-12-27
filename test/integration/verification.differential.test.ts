@@ -17032,6 +17032,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'PS::k1': ['?/?/?/?', 'F'],
       'PS::k3': ['?/?/?/?', 'F'],
     }),
+    // An end is read as the feature it is connected to, which may state what the end's type does not: w's p1, at 50. The
+    // ends are connected in the order the definition declares them, so exchanged there, `a` is t, at 1.
     'conn-end-redefined': probe(`package CE {
   part def T0 { attribute load default = 1.0; }
   part def W { part p1 : T0[1]; }
@@ -17042,7 +17044,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   constraint kc { cn.a.load <= 5.0 }
   constraint kw { w.p1.load <= 5.0 }
 }`, {
-      'CE::kc': ['?/?/?/?', 'F'],
+      'CE::kc': ['F/F/F/F', 'F'],
       'CE::kw': ['F/F/F/F', 'F'],
     }),
     'conn-end-redefined-rev': probe(`package CE {
@@ -17050,13 +17052,26 @@ describe('per-instance readings: four surfaces, one verdict', () => {
   constraint kc { cn.a.load <= 5.0 }
   connection cn : C connect w.p1 to t;
   part t : T0;
-  connection def C { end b : T0; end a : T0; }
+  connection def C { end a : T0; end b : T0; }
   part w : W { part :>> p1 { attribute :>> load = 50.0; } }
   part def W { part p1 : T0[1]; }
   part def T0 { attribute load default = 1.0; }
 }`, {
-      'CE::kc': ['?/?/?/?', 'F'],
+      'CE::kc': ['F/F/F/F', 'F'],
       'CE::kw': ['F/F/F/F', 'F'],
+    }),
+    'conn-end-exchanged': probe(`package CX {
+  part def T0 { attribute load default = 1.0; }
+  part def W { part p1 : T0[1]; }
+  part w : W { part :>> p1 { attribute :>> load = 50.0; } }
+  connection def C { end b : T0; end a : T0; }
+  part t : T0;
+  connection cn : C connect w.p1 to t;
+  constraint kc { cn.a.load <= 5.0 }
+  constraint kb { cn.b.load <= 5.0 }
+}`, {
+      'CX::kc': ['T/T/T/T', 'T'],
+      'CX::kb': ['F/F/F/F', 'F'],
     }),
     'line-twice-valueless-first': probe(`package TV {
   part def A { attribute x default = 1.0; }
@@ -21530,7 +21545,6 @@ assert constraint t0 { x - x == 0.0 }
     ['sub-rv3-chain-target', 'CT::k1', /`p1` in CT::S is one usage with `q`, which says something of its own and is declared outside the instances and definitions that have `p1` as a feature \(in a package, or naming it through a path\)/],
     ['sub-rv3-bridge-definition', 'BD::k1', /`u1` in BD::W is one usage with `u3`, which says something of its own \(`u4` subsets more than one usage, which joins them\): this tool reads `u1` at BD::W's own values, never as the `u3` it is/],
     ['sub-rv3-bridge-definition', 'BD::k3', /`u3` in BD::W says something of its own, and `u4` subsets more than one usage, which joins it with the others/],
-    ['conn-end-redefined', 'CE::kc', /`cn` connects features to the end `a` of CE::C: the end is the feature it is connected to, which may state what the end's type does not/],
     ['line-twice-hiding', 'TH::c5', /TH::a states `x` twice \(declared beside a redefinition of it\), with 5\.0 and 6\.0, so the model states both/],
     ['line-twice-units', 'TU::c5', /TU::a redefines `x` twice, with 5\.0 \[kg\] and 5000\.0 \[g\], so the model states both/],
     ['line-sentence-twice-renamed', 'ST::c5y', /ST::a redefines `x` twice, with 6\.0 and 5\.0, so the model states both for the one feature and neither is read/],
