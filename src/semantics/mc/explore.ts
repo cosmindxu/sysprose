@@ -115,6 +115,7 @@ import {
   machineGenerals,
   isLoneMachineUsage,
   isMachineRoot,
+  evalStr,
   regionScope,
   outsideStatesSentence,
   resumesHistory,
@@ -143,6 +144,7 @@ import {
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { onlyWhile, outsideOf, redefinersOf } from './outside';
+import { assertsOf, valuedSubsets } from '../run-scope';
 import { ordersSpent, withinOrders } from './region-orders';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
@@ -4212,17 +4214,52 @@ function readBy(model: Model, machine: ElementRecord, asked: readonly string[]):
     const f = scope.denoted(n) ?? scope.feature(n) ?? scope.around(n);
     if (f !== undefined && isUsage(f.eClass)) for (const id of scope.rests(f).on) behind.add(id);
   }
-  // A start value (`:=`) is worked out once, from what is another value where that is given anew.
-  for (const id of behind) {
-    const f = model.get(id);
-    if (f?.ownerId == null || f.attrs.initialValue !== true || typeof f.attrs.value !== 'string') continue;
-    const there = regionScope(model, f.ownerId);
-    for (const n of quantityRefsIn(f.attrs.value) ?? []) {
-      const g = there.denoted(n) ?? there.around(n);
-      if (g !== undefined && isUsage(g.eClass)) for (const x of there.rests(g).on) behind.add(x);
-    }
-  }
+  for (const id of behind) for (const x of startsFrom(model, id)) behind.add(x);
   return { names, behind };
+}
+
+/** What a start value (`:=`) is worked out from: once, and it is another value where one of these is given anew. */
+function startsFrom(model: Model, id: ElementId): ElementId[] {
+  const f = model.get(id);
+  if (f?.ownerId == null || f.attrs.initialValue !== true || typeof f.attrs.value !== 'string') return [];
+  const there = regionScope(model, f.ownerId);
+  return (quantityRefsIn(f.attrs.value) ?? []).flatMap((n) => {
+    const g = there.denoted(n) ?? there.around(n);
+    return g !== undefined && isUsage(g.eClass) ? [...there.rests(g).on] : [];
+  });
+}
+
+/** A feature that has the place of `of` in something, `was` the one of those the machine reads that it all began with. */
+interface Stand {
+  readonly of: ElementRecord;
+  readonly was: ElementRecord;
+  /** The part that has it, where that is not the one it is written in. */
+  readonly at?: ElementId;
+}
+
+/**
+ * What says what a value `behind` a machine is in other things that have it: every feature that has the place of one of them there. One
+ * states it anew; a binding ends at one (`bind h2.g = k;` at the g of h2); one has a value of its own and subsets it, which has one. What
+ * they are worked out from is given anew by the next: `part def K :> H { bind g = k; }` with `part h2 : K { :>> k = 1; }`. `all` has the
+ * features they rest on too, `own` the machine, what it is written in, and what those are of.
+ */
+function standingFor(model: Model, machine: ElementRecord, behind: ReadonlySet<ElementId>): { stands: ReadonlyMap<ElementId, Stand>; all: ReadonlySet<ElementId>; own: ReadonlySet<ElementId> } {
+  const own = new Set([machine.id, ...model.ancestors(machine.id).map((a) => a.id)].flatMap((id) => [id, ...generalizationsOf(model, id).map((g) => g.id)]));
+  const stands = new Map<ElementId, Stand>();
+  const all = new Set(behind);
+  for (const id of all) {
+    const of = model.require(id);
+    const was = stands.get(id)?.was ?? of;
+    const next = (f: ElementRecord, at?: ElementId): void => {
+      stands.set(f.id, { of, was, ...(at === undefined || at === f.ownerId ? {} : { at }) });
+      all.add(f.id);
+    };
+    for (const f of redefinersOf(model).get(id) ?? []) if (!all.has(f.id)) next(f);
+    // What a value rests on has those of every part among it.
+    for (const s of valuedSubsets(model, id)) if (!own.has(s.of) && !stands.has(s.by.id)) next(s.by, s.of);
+    if (stands.has(id)) for (const x of [...regionScope(model, of.ownerId ?? id).rests(of).on, ...startsFrom(model, id)]) all.add(x);
+  }
+  return { stands, all, own };
 }
 
 /**
@@ -4232,17 +4269,22 @@ function readBy(model: Model, machine: ElementRecord, asked: readonly string[]):
  */
 export function givenAnew(model: Model, machine: ElementRecord, seen: ReadonlySet<ElementId>, asked: readonly string[] = []): string {
   const { behind } = readBy(model, machine, asked);
+  const { stands, all, own } = standingFor(model, machine, behind);
   const said = new Set<string>();
-  for (const id of behind) {
-    const was = model.require(id).attrs;
-    const met = new Set<ElementId>([id]);
-    for (const at of met) for (const f of redefinersOf(model).get(at) ?? []) met.add(f.id);
-    for (const at of met) {
-      const f = model.require(at);
-      if (behind.has(at) || f.ownerId === null || seen.has(f.ownerId) || (f.attrs.value === undefined && bindingClassOf(model, at) === undefined)) continue;
-      if (typeof f.attrs.value === 'number' && f.attrs.value === was.value && f.attrs.unit === was.unit) continue;
-      said.add(`\`${effectiveQualifiedName(model, f.ownerId)}\` gives \`${effectiveNameOf(model, f) ?? at}\` anew`);
-    }
+  for (const [id, { of, was, at }] of stands) {
+    const f = model.require(id);
+    const holder = at ?? f.ownerId;
+    if (holder === null || seen.has(holder) || (f.attrs.value === undefined && bindingClassOf(model, id) === undefined)) continue;
+    if (f.attrs.value !== undefined && typeof f.attrs.value !== 'string' && f.attrs.value === was.attrs.value && f.attrs.unit === was.attrs.unit) continue;
+    said.add(`\`${effectiveQualifiedName(model, holder)}\` gives \`${effectiveNameOf(model, of) ?? of.id}\` anew`);
+  }
+  // What is asserted of it elsewhere, where the values read there do not agree: the default stands, and the text may mean another.
+  for (const c of new Set([...all].flatMap((id) => assertsOf(model, id)))) {
+    if (c.ownerId === null || typeof c.attrs.expression !== 'string') continue;
+    const there = regionScope(model, c.ownerId);
+    // One of the machine's own part is of every part that has it.
+    if (own.has(c.ownerId) && (quantityRefsIn(c.attrs.expression) ?? []).every((n) => { const head = there.around(n.split('.')[0]!); return head === undefined || !generalizationsOf(model, head.id).some((g) => own.has(g.id)); })) continue;
+    if (evalStr(c.attrs.expression, new Map(), there) !== true) said.add(`\`${effectiveQualifiedName(model, c.ownerId)}\` asserts \`${c.attrs.expression.trim()}\``);
   }
   if (said.size === 0) return '';
   const some = [...said].sort();
@@ -4250,28 +4292,30 @@ export function givenAnew(model: Model, machine: ElementRecord, seen: ReadonlySe
 }
 
 /**
- * The contexts a machine written in a definition is read in besides its own: every type or usage below the definition
- * (not library content) that itself owns a redefinition of a name the machine's guards or effects read, or `asked` do. `refusal` is
- * set where such a redefinition contradicts a value bound with `=` above it.
+ * The contexts a machine written in a definition is read in besides its own: every type or usage below the definition (not library
+ * content) that itself owns a redefinition of a name the machine's guards or effects read, or `asked` do, or a feature that has the
+ * place of what one rests on ({@link standingFor}). `refusal` is set where that contradicts a value bound with `=` above it.
  */
 export function instanceContextsOf(model: Model, machine: ElementRecord, asked: readonly string[] = []): { owner: ElementId; holder: ElementRecord; refusal?: string }[] {
   const owner = machine.ownerId == null ? undefined : model.get(machine.ownerId);
   if (owner === undefined || owner.attrs.isLibrary === true || !owner.eClass.endsWith('Definition') || owner.eClass === 'StateDefinition') return [];
   const { names: read, behind } = readBy(model, machine, asked);
   if (read.size === 0) return [];
+  const { stands } = standingFor(model, machine, behind);
   const out: { owner: ElementId; holder: ElementRecord; refusal?: string }[] = [];
   for (const x of model.all()) {
     if (x.id === owner.id || x.attrs.isLibrary === true) continue;
     if (!isUsage(x.eClass) && !x.eClass.endsWith('Definition')) continue;
     const redefs = model
       .children(x.id)
-      .filter((f) => isUsage(f.eClass) && redefinedBy(model, f).length > 0 && (read.has(effectiveNameOf(model, f) ?? '') || redefinedBy(model, f).some((g) => behind.has(g.id))));
+      .filter((f) => isUsage(f.eClass) && (stands.has(f.id) || (redefinedBy(model, f).length > 0 && read.has(effectiveNameOf(model, f) ?? ''))));
     if (redefs.length === 0) continue;
     if (!generalizationsOf(model, x.id).some((g) => g.id === owner.id)) continue;
     let refusal: string | undefined;
     for (const f of redefs) {
       const r = valueOf(model, f, x, '', new Set());
-      if (r !== undefined && 'refusal' in r) {
+      // What that reading does not follow, the walk reads as the checks do, or leaves undecided.
+      if (r !== undefined && 'refusal' in r && r.contradicts === true) {
         refusal = r.refusal;
         break;
       }

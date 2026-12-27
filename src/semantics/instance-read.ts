@@ -75,7 +75,7 @@ export function asSelected(model: Model, u: ElementRecord, kept: ReadonlySet<str
  * So is a number stated without a unit on a feature of a quantity kind (`mass : MassValue = 5` is 5 kg).
  * `written` is a stated number as its author wrote it, which a bare number beside it is read with; a quantity without one is derived.
  */
-export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string; text?: string } } | { refusal: string } | undefined;
+export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string; text?: string } } | { refusal: string; /** The model contradicts itself there, so no instance has a value. */ contradicts?: true } | undefined;
 
 /** The dimension of an expression whose names have the dimensions `dims`, or `null` where two that must agree do not. */
 export function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
@@ -151,7 +151,7 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   for (const g of redefinedClosure(model, f)) {
     const bound = g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.initialValue !== true;
     if (bound && f.attrs.value !== undefined && (g.attrs.value !== f.attrs.value || cellText(g.attrs.unit) !== cellText(f.attrs.unit))) {
-      return { refusal: `${q(model, g.id)} is bound with \`=\` in every instance, and ${q(model, f.id)} gives it another value: the model contradicts itself — no verdict (a \`default\` is the value a redefinition may replace)` };
+      return { refusal: `${q(model, g.id)} is bound with \`=\` in every instance, and ${q(model, f.id)} gives it another value: the model contradicts itself — no verdict (a \`default\` is the value a redefinition may replace)`, contradicts: true };
     }
   }
   if (f.attrs.value === undefined) holder = redefinedClosure(model, f).find((g) => g.attrs.value !== undefined);
@@ -159,7 +159,7 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   const raw = holder.attrs.value;
   // The number written is not the value where a binding or an asserted equation gives another.
   if (sharedDefinitions(model).contradiction(holder) !== undefined || statedAgainstBoundSomewhere(model, holder)) {
-    return { refusal: `${q(model, holder.id)} is given another value by a binding: the model contradicts itself — no verdict` };
+    return { refusal: `${q(model, holder.id)} is given another value by a binding: the model contradicts itself — no verdict`, contradicts: true };
   }
   // Or it does in this instance alone: `bind q = k;` in a variant is no fact of the others.
   if (defaultGivesWay(model, holder) || defaultGivesWayIn(model, holder, sharedDefinitions(model).instanceNameOf(inst.id))) {

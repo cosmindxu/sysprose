@@ -80,6 +80,56 @@ describe('the row of a machine of a definition', () => {
     }
   });
 
+  it('nor is it silent where a binding, a value one step further on, or a subset with a value gives it', async () => {
+    const G = `item def E; part def H { attribute g : Integer default = 0; attribute n : Integer = 1; ${st('g == 1')} }`;
+    const walked: Record<string, string> = {
+      'part h2 : H { bind g = n; }': 'P::h2',
+      'part h2 : H { bind n = g; }': 'P::h2',
+      'part h2 : H { attribute k : Integer = 1; bind g = k; }': 'P::h2',
+      'part h2 : H; attribute k : Integer = 1; bind h2.g = k;': 'P::h2',
+      'part o { part h2 : H; attribute k : Integer = 1; bind k = h2.g; }': 'P::o::h2',
+      'part o { part i { part h2 : H; } attribute k : Integer = 1; bind i.h2.g = k; }': 'P::o::i::h2',
+      'part def K :> H { bind g = n; } part h2 : K;': 'P::K',
+      'part def K :> H { attribute k : Integer default = 0; bind g = k; } part h2 : K { attribute :>> k = 1; }': 'P::h2',
+      'part def K :> H { attribute k : Integer default = 0; attribute :>> g = k; } part h2 : K { attribute :>> k = 1; }': 'P::h2',
+    };
+    for (const [part, at] of Object.entries(walked)) {
+      const r = await rows(`${G} ${part}`);
+      expect(r['P::H::st']!.unreachable, part).toEqual(['b']);
+      expect(r['P::H::st']!.says, part).toContain(`${ONLY}, and may be otherwise where another is given: \`${at}\` gives \``);
+      expect(r[`P::H::st in ${at}`], part).toMatchObject({ reached: ['a', 'b'], unreachable: [] });
+    }
+    // A default binds nothing (KerML §8.4.4.11): what subsets a feature of one value and has a value itself gives that one, and it is not read here.
+    for (const [part, at] of Object.entries({ 'part h2 : H { attribute k :> g = 1; }': 'P::h2', 'part h2 : H; attribute k :> h2.g = 1;': 'P::h2' })) {
+      const r = await rows(`${G} ${part}`);
+      expect(r['P::H::st']!.says, part).toContain(`\`${at}\` gives \`g\` anew`);
+      expect(r[`P::H::st in ${at}`]?.unreachable ?? [], part).toEqual([]);
+    }
+    // One that comes to the same, or is of another feature, gives none.
+    for (const part of ['part h2 : H { attribute k : Integer = 0; bind g = k; }', 'part h2 : H { attribute l : Integer; bind l = n; }', 'part h2 : H { attribute l : Integer; bind l = g; }', 'part h2 : H { attribute k :> g = 0; }']) {
+      const r = await rows(`${G} ${part}`);
+      expect([r['P::H::st']!.unreachable, Object.keys(r).length], part).toEqual([['b'], 1]);
+      expect(r['P::H::st']!.says, part).not.toContain(ONLY);
+    }
+  });
+
+  it('and names what another part asserts of a value where the value read there does not agree', async () => {
+    const G = `item def E; part def H { attribute g : Integer default = 0; ${st('g == 1')} }`;
+    for (const [part, said] of Object.entries({
+      'part h2 : H { assert constraint { g == 1 } }': '`P::h2` asserts `g == 1`',
+      'part h2 : H; assert constraint { h2.g == 1 }': '`P` asserts `h2.g == 1`',
+      'constraint def Eq { in a : Integer; in b : Integer; a == b } part h2 : H { assert constraint c : Eq { in a = g; in b = 1; } }': '`P::h2` asserts `g == 1`',
+    })) expect((await rows(`${G} ${part}`))['P::H::st']!.says, part).toContain(`${ONLY}, and may be otherwise where another is given: ${said}`);
+    for (const part of ['part h2 : H { assert constraint { g <= 1 } }', 'part h2 : H { assert constraint { h == 1 } attribute h : Integer = 2; }', 'part h2 : H { constraint { g == 1 } }']) expect((await rows(`${G} ${part}`))['P::H::st']!.says, part).not.toContain(ONLY);
+  });
+
+  it('leaves an instance out only where the model contradicts itself there', async () => {
+    const m = await load(`item def E; part def H { attribute g : Integer = 0; ${st('g == 1')} } part h2 : H { attribute :>> g = 1; } part h3 : H { attribute k : Integer = 1; bind g = k; }`);
+    const r = reachReport(m);
+    expect(r.machines.map((w) => w.instance?.qualifiedName ?? w.machine.qualifiedName)).toEqual(['P::H::st']);
+    expect(r.diagnostics.filter((d) => /is not explored in/.test(d.message)).map((d) => /in `(P::h\d)`.*(contradicts itself)/.exec(d.message)?.slice(1))).toEqual([['P::h2', 'contradicts itself'], ['P::h3', 'contradicts itself']]);
+  });
+
   it('nor is it silent where the tool walks no such part: a part inside, a part that is another one', async () => {
     const inside = await rows(`item def E; part def H { attribute g : Integer default := 0; part p { ${st('g == 1')} } } part h2 : H { attribute :>> g := 1; }`);
     expect(inside['P::H::p::st']!.says).toContain('`P::h2` gives `g` anew');
