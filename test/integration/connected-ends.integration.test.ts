@@ -37,7 +37,7 @@ async function read(body: string): Promise<Read> {
     for (const r of (await verifyModel(model, { engine })).results) put(r.clause.qualifiedName, reader, r.claim, r.detail);
   }
   for (const c of new ModelApi(model).checkConstraints()) {
-    put(model.qualifiedName(c.id), 0, c.result, c.reason);
+    put(model.qualifiedName(c.id), 0, c.result, c.message);
     for (const i of c.instances ?? []) put(`${model.qualifiedName(c.id)} in ${model.qualifiedName(i.contextId)}`, 0, i.result);
   }
   for (const c of checkConstraintsNumeric(model)) {
@@ -61,7 +61,7 @@ describe('an end no reader follows is no value', () => {
     ['an allocation', `${DEF('allocation')} part assy { ${PORTS} allocation x : F allocate n to s; }`],
     ['an allocation with its ends in its body', `${DEF('allocation')} part assy { ${PORTS} allocation x : F { end a ::> n; end b ::> s; } }`],
     ['a flow', `${DEF('flow')} part assy { ${PORTS} flow x : F from n to s; }`],
-    ['a binding', `${DEF('connection')} part assy { ${PORTS} binding x : F bind n = s; }`],
+    ['a binding', `${DEF('connection')} part assy { ${PORTS} port n2 : NP { attribute :>> dia = 14.0; } binding x : F bind n = n2; }`],
     ['a succession', `${DEF('connection')} part assy { ${PORTS} succession x : F first n then s; }`],
     ['an end subsetted in the body', `${DEF('connection')} part assy { ${PORTS} connection x : F { end a subsets n; end b references s; } }`],
     ['an end of what the usage redefines', `${DEF('interface')} part def A { ${PORTS} interface i : F connect n to s; } part b : A { interface :>> i; }`],
@@ -71,11 +71,95 @@ describe('an end no reader follows is no value', () => {
     const { rows } = await read(body);
     expect(rows.has('F::low')).toBe(true);
     // Read in the usage it is false or undecided; nowhere is it true but where the definition is read by itself.
-    for (const [row, said] of rows) if (row !== 'F::low') expect(`${row}: ${said}`).not.toMatch(/T/);
-    if (![...rows].some(([row, said]) => row !== 'F::low' && /^F+$/.test(said))) expect(rows.get('F::low')).toBe('----');
+    const inUse = [...rows].filter(([row]) => row !== 'F::low');
+    for (const [row, said] of inUse) expect(`${row}: ${said}`).not.toMatch(/T/);
+    // The definition's own row says so where no row of the usage does.
+    if (inUse.length === 0) expect(rows.get('F::low')).toBe('----');
   });
 
   it('a definition nothing uses is read with what its ends have by their types', async () => {
     expect((await read(DEF('interface'))).rows.get('F::low')).toBe('TTTT');
+  });
+});
+
+const N = (n: string, v: string): string => `port ${n} : NP { attribute :>> dia = ${v}; }`;
+const F = DEF('interface');
+
+/** What a row says: a truth every reader gives, or that none gives one. */
+const EVERY = { T: 'TTTT', F: 'FFFF', '-': '----' } as const;
+
+describe('an end is the feature it is connected to', () => {
+  // a.dia <= 5.0 where nothing else is said: n is 14.0, s is 12.0, t has the 1.0 of its type.
+  const MODELS: [string, string, Record<string, Truth>][] = [
+    ['in the order written', `${F} part assy { ${PORTS} interface i : F connect n to s; interface j : F connect t to n; }`, { 'F::low': 'T', 'F::low in assy::i': 'F', 'F::low in assy::j': 'T' }],
+    ['by name', `${F} part assy { ${PORTS} interface i : F connect a ::> n to b ::> s; }`, { 'F::low in assy::i': 'F' }],
+    ['written in the body', `${F} part assy { ${PORTS} interface i : F { end a ::> n; end b ::> s; } }`, { 'F::low in assy::i': 'F' }],
+    ['three of them', `${DEF('connection', 'end c : NP; ')} part assy { ${PORTS} connection x : F connect (n, s, t); connection y : F connect (t, n, s); }`, { 'F::low in assy::x': 'F', 'F::low in assy::y': 'T' }],
+    ['three of them by name', `${DEF('connection', 'end c : NP; ')} part assy { ${PORTS} connection x : F connect (a ::> n, b ::> s, c ::> t); }`, { 'F::low in assy::x': 'F' }],
+    ['of an allocation', `${DEF('allocation')} part assy { ${PORTS} allocation x : F allocate n to s; }`, { 'F::low in assy::x': 'F' }],
+    ['of a flow', `${DEF('flow')} part assy { ${PORTS} flow x : F from n to s; }`, { 'F::low in assy::x': 'F' }],
+    ['of a succession', `${DEF('connection')} part assy { ${PORTS} succession x : F first n then s; }`, { 'F::low in assy::x': 'F' }],
+    ['redefined by a special definition', `${F} interface def G :> F { end :>> a; end :>> b; constraint big { a.dia >= 5.0 } } part assy { ${PORTS} interface i : G connect n to s; }`, { 'F::low in assy::i': 'F', 'G::big': 'F', 'G::big in assy::i': 'T' }],
+    ['renamed by a special definition', `${F} interface def G :> F { end p :>> a; end q :>> b; constraint big { p.dia >= 5.0 } } part assy { ${PORTS} interface i : G connect n to s; }`, { 'F::low in assy::i': 'F', 'G::big in assy::i': 'T' }],
+    ['that a special definition only counts out', `${F} interface def G :> F { end p : NP; end q : NP; constraint big { q.dia >= 13.0 } } part assy { ${PORTS} interface i : G connect n to s; }`, { 'F::low in assy::i': 'F', 'G::big in assy::i': 'F' }],
+    ['at the end of a path', `${F} part def W { port w : NP; } part assy { ${N('s', '12.0')} part p : W { port :>> w { attribute :>> dia = 14.0; } } part q : W; interface i : F connect p.w to s; interface j : F connect q.w to s; }`, { 'F::low in assy::i': 'F', 'F::low in assy::j': 'T' }],
+    ['as the instance has it', `${F} part def A { port n : NP; port s : NP; interface i : F connect n to s; } part one : A { port :>> n { attribute :>> dia = 14.0; } } part two : A;`, { 'F::low in A::i': '-' }],
+    ['with a value of the port itself', `interface def F { end a : NP; end b : NP; constraint low { a.dia <= b.dia } } part assy { ${PORTS} interface i : F connect n to s; interface j : F connect s to n; }`, { 'F::low': 'T', 'F::low in assy::i': 'F', 'F::low in assy::j': 'T' }],
+    ['of the name of what it is connected to', `${F} part assy { ${N('b', '14.0')} ${N('a', '2.0')} interface i : F connect b to a; }`, { 'F::low in assy::i': 'F' }],
+    ['connected from outside', `${F} part def W { port w : NP { attribute :>> dia = 14.0; } } part x : W; part y : W; interface i : F connect x.w to y.w;`, { 'F::low in i': 'F' }],
+    ['of a definition nothing states a value for', `interface def F { end a : OP; end b : OP; constraint low { a.dia <= 5.0 } } part assy { port n : OP { attribute :>> dia = 14.0; } port s : OP; interface i : F connect n to s; interface j : F connect s to n; }`, { 'F::low': '-', 'F::low in assy::i': 'F', 'F::low in assy::j': '-' }],
+    ['connected to an attribute', `connection def F { end a : Real; end b : Real; constraint low { a <= 5.0 } } part assy { attribute n : Real = 14.0; attribute s : Real = 1.0; connection x : F connect n to s; connection y : F connect s to n; }`, { 'F::low in assy::x': 'F', 'F::low in assy::y': 'T' }],
+  ];
+  it.each(MODELS)('%s', async (_name, body, want) => {
+    const { rows, why } = await read(body);
+    for (const [row, truth] of Object.entries(want)) expect(`${row}: ${rows.get(row)}\n${why.get(row) ?? ''}`).toMatch(new RegExp(`: ${EVERY[truth]}\n`));
+  });
+});
+
+describe('a value read through an end', () => {
+  const MODELS: [string, string, Record<string, Truth>][] = [
+    ['by an attribute of the definition', `interface def F { end a : NP; end b : NP; attribute gap : Real = a.dia - b.dia; constraint tight { gap <= 1.0 } } part assy { ${PORTS} interface i : F connect n to s; interface j : F connect s to n; }`, { 'F::tight': 'T', 'F::tight in assy::i': 'F', 'F::tight in assy::j': 'T' }],
+    ['by that attribute from outside', `interface def F { end a : NP; end b : NP; attribute gap : Real = a.dia - b.dia; } part assy { ${PORTS} interface i : F connect n to s; constraint c { i.gap <= 1.0 } }`, { 'assy::c': 'F' }],
+    ['from outside', `interface def F { end a : NP; end b : NP; } part assy { ${PORTS} interface i : F connect n to s; constraint c { i.a.dia <= 5.0 } constraint d { i.b.dia == 12.0 } }`, { 'assy::c': 'F', 'assy::d': 'T' }],
+    ['connected to a port of another interface\'s end', `port def CP { port p : NP; port q : NP; } ${F} interface def H { end x : CP; end y : CP; interface h : F connect x.p to y.q; } part assy { port u : CP { port :>> p { attribute :>> dia = 14.0; } } port v : CP; interface k : H connect u to v; interface l : H connect v to u; }`, { 'F::low in H::h': '-' }],
+    ['connected to a port of the end of the interface around it', `port def CP { port p : NP; port q : NP; } ${F} interface def H { end x : CP; end y : CP; constraint big { x.p.dia >= 5.0 } } part assy { port u : CP { port :>> p { attribute :>> dia = 14.0; } } port v : CP; interface k : H connect u to v { interface h : F connect x.p to y.p; interface g : F connect y.q to x.q; } constraint c { k.h.a.dia <= 5.0 } }`, { 'F::low in assy::k::h': 'F', 'F::low in assy::k::g': 'T', 'H::big': 'F', 'H::big in assy::k': 'T', 'assy::c': 'F' }],
+    ['connected by the usage it is one of', `${F} part def A { ${PORTS} interface i : F connect n to s; interface j :> i; }`, { 'F::low in A::i': 'F' }],
+    ['connected by what it redefines', `${F} part def A { ${PORTS} interface i : F connect n to s; } part b : A { interface :>> i; }`, { 'F::low in A::i': 'F' }],
+  ];
+  it.each(MODELS)('%s', async (_name, body, want) => {
+    const { rows, why } = await read(body);
+    for (const [row, truth] of Object.entries(want)) expect(`${row}: ${rows.get(row)}\n${[...rows].join(' ')}${why.get(row) ?? ''}`).toMatch(new RegExp(`: ${EVERY[truth]}\n`));
+  });
+});
+
+describe('a binding between the ends of a definition', () => {
+  const DEF2 = 'interface def F { end a : NP; end b : NP; bind a.dia = b.dia; }';
+  const SAID = 'constraint c { s.dia <= 5.0 } constraint d { i.b.dia <= 5.0 }';
+
+  // s.dia is n.dia, 14.0, and not the default 1.0: c was satisfied, and proved.
+  it('gives a connected port a value in place of its default, and the default is not read for it', async () => {
+    const { rows, why } = await read(`${DEF2} part assy { ${N('n', '14.0')} port s : NP; interface i : F connect n to s; ${SAID} }`);
+    expect([rows.get('assy::c'), rows.get('assy::d')]).toEqual(['----', '----']);
+    expect(why.get('assy::c')).toContain('`i` connects `s`, and a binding of M::F gives its `dia` a value in place of the default it has');
+  });
+
+  it('changes nothing of a value that is stated', async () => {
+    const { rows } = await read(`${DEF2} part assy { ${N('n', '14.0')} ${N('s', '14.0')} interface i : F connect n to s; ${SAID} }`);
+    expect([rows.get('assy::c'), rows.get('assy::d')]).toEqual(['FFFF', 'FFFF']);
+  });
+});
+
+describe('an end whose feature is not known is not read, and the reason is said', () => {
+  const MODELS: [string, string, string, RegExp][] = [
+    ['connected to nothing', `${F} part assy { ${PORTS} interface i : F; }`, 'F::low in assy::i', /nothing is connected/],
+    ['connected twice', `${F} part assy { ${PORTS} interface i : F connect n to s; interface j :> i connect t to s; }`, 'F::low in assy::j', /connected to `t`, and i connects it to `n`/],
+    ['of a connection there may be none of', `${F} part assy { ${PORTS} interface i : F [0..1] connect n to s; }`, 'F::low in assy::i', /multiplicity/],
+    ['named out of order', `${F} part assy { ${PORTS} interface i : F connect b ::> n to a ::> s; }`, 'F::low in assy::i', /order/],
+    ['given a value as well', `${F} part assy { ${PORTS} interface i : F connect n to s { attribute :>> a.dia = 20.0; } }`, 'F::low in assy::i', /redefines `a` twice/],
+  ];
+  it.each(MODELS)('%s', async (_name, body, row, reason) => {
+    const { rows, why } = await read(body);
+    expect(`${rows.get(row)} ${[...rows].join(' ')}`).toMatch(/^----/);
+    expect(why.get(row)).toMatch(reason);
   });
 });

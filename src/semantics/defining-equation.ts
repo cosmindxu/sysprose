@@ -45,7 +45,7 @@ import {
   redefinedClosure,
 } from './inheritance';
 import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
-import { endUnreadBecause, usagesWithEnds } from './connected-ends';
+import { boundThroughEnds, endIsRead, endUnread, isConnectedEnd, endUnreadBecause, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { isKindOf } from './metaclasses';
@@ -347,7 +347,7 @@ export interface ReadOtherwise {
    * as one of what that instance's feature is ({@link
    * DefiningEquations.subsettingOtherwise}).
    */
-  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end';
+  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end' | 'bound-end';
   /** The `satisfy` relationship, the requirement usage, the reference, the valueless redefinition, or the subsetting usage. */
   written: ElementRecord;
   /**
@@ -2439,7 +2439,7 @@ export class DefiningEquations {
     // It says something of its own by what it declares below it, by a value it states (`attribute y :> x = 50.0;`), or
     // through its type (`part q : Q50 :> p1;` over a Q50 that redefines a feature).
     const inScope = scope !== undefined && !isPackage(scope) && this.features(scope.id).some((x) => x.id === g.id);
-    if (inScope && this.saysOwnOver(f, g)) {
+    if (inScope && this.saysOwnOver(f, g) && !this.saysItsEndsOnly(f)) {
       return { kind: 'subsetting', written: g, scope: scope!, path: path ?? '', instance: isUsage(scope!.eClass) ? scope : undefined, subsetter: f };
     }
     // A subsetter a package declares (`part u3 :> u1 { … }` beside the package's `part u1`) says it of the one usage u1 is.
@@ -2474,7 +2474,7 @@ export class DefiningEquations {
     // What a usage declares below it that is a value, at any depth (a bare redefinition, `attribute :>> M;`, is none).
     const valued = (x: ElementRecord, depth: number): boolean =>
       this.model.children(x.id).some(
-        (c) => c.attrs.isLibrary !== true && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
+        (c) => c.attrs.isLibrary !== true && !isConnectedEnd(c) && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
       );
     if (strict ? hasStatedValue(this.model, f) || valued(f, 0) : this.saysOwn(f) || hasStatedValue(this.model, f)) return true;
     const typed = (x: ElementRecord): Map<ElementId, ElementRecord> => {
@@ -2530,6 +2530,15 @@ export class DefiningEquations {
     }
     const above = nested ? this.boundAbove(scope.id, names) : undefined;
     return above === undefined ? undefined : { instance: 'pastCap' in above ? undefined : above };
+  }
+
+  /**
+   * Does a connection say what its ends are and nothing else? The reading gives an end the feature it is connected to only
+   * where that is what the connection it is one of connects to it, or one of those ({@link ./connected-ends}).
+   */
+  private saysItsEndsOnly(f: ElementRecord): boolean {
+    const said = this.model.children(f.id).filter((c) => isUsage(c.eClass) || isBindingConnector(c));
+    return said.length > 0 && said.every(isConnectedEnd);
   }
 
   /**
@@ -7210,7 +7219,7 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   // :>> top = t50` makes it 50, on all four surfaces since before the branch.
   for (const s of model.ofKind('Redefinition')) {
     const source = s.source?.[0] !== undefined ? model.get(s.source[0]) : undefined;
-    if (!source || taint.has(source.id) || source.attrs.isLibrary === true) continue;
+    if (!source || taint.has(source.id) || source.attrs.isLibrary === true || endUnread(source) !== undefined) continue;
     const copy = source.attrs.implicit === true;
     if ((!copy && source.attrs.isRef !== true) || source.ownerId == null || source.attrs.value !== undefined) continue;
     const valued = redefinedClosure(model, source).find((g) => typeof g.attrs.value === 'string');
@@ -7227,13 +7236,26 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   // redefines `load = 50.0`); the walk reads the end as its own type has it (`cn.a.load` read T0's default where w's p1
   // is 50). So no relation reads an end a usage of the connection has, whatever kind of connection it is, however its ends
   // are written, and through whichever definition it has them: weaker than reading the connected feature, never false.
+  // One the reading says what it is ({@link ./connected-ends}) is a reference like any other.
   for (const u of usagesWithEnds(model)) {
     for (const end of u.ends) {
-      if (taint.has(end.id)) continue;
+      if (taint.has(end.id) || endIsRead(model, u, end)) continue;
       taint.set(end.id, { source: end });
       const scope = model.get(end.ownerId ?? '') ?? end;
       if (!why.has(end.id)) why.set(end.id, { kind: 'end', written: u.usage, scope, path: effectiveNameOf(model, end) ?? '', instance: undefined, redefined: end });
     }
+  }
+  for (const f of model.all()) {
+    const reason = endUnread(f);
+    const usage = f.ownerId === null || reason === undefined ? undefined : model.get(f.ownerId);
+    if (usage === undefined || taint.has(f.id)) continue;
+    taint.set(f.id, { source: f });
+    why.set(f.id, { kind: 'end', written: usage, scope: usage, path: effectiveNameOf(model, f) ?? '', instance: undefined, redefined: f });
+  }
+  for (const { port, name, usage, binding } of boundThroughEnds(model)) {
+    if (taint.has(port.id)) continue;
+    taint.set(port.id, { source: port });
+    why.set(port.id, { kind: 'bound-end', written: usage, scope: model.get(binding.ownerId ?? '') ?? usage, path: name, instance: undefined, redefined: port });
   }
   // What subsets one by reference (`ref part r2 ::> r;`) too, as {@link subsettingTaint} follows.
   if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')]);
@@ -7305,7 +7327,7 @@ function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrow
       const target = r.target?.[0] !== undefined ? model.get(r.target[0]) : undefined;
       const source = r.source?.[0] !== undefined ? model.get(r.source[0]) : undefined;
       const hit = target ? taint.get(target.id)?.source : undefined;
-      if (hit && source) join(source, hit);
+      if (hit && source && !(r.eClass === 'Redefinition' && isConnectedEnd(source))) join(source, hit);
     }
   }
 }
@@ -7513,7 +7535,22 @@ function satisfierRefusal(
   const { failed } = satisfierTaint(model);
   if (failed !== undefined) return relationNamesOf(expression).length > 0 ? `${failed}, so no relation that may read one is read` : undefined;
   const answer = satisfierAnswer(model, relationId, expression, at, exempt);
-  return answer ? satisfierSentence(model, answer) : undefined;
+  if (answer === undefined) return undefined;
+  // A value the author has yet to write is the first thing to say, and only they can add it.
+  const missing = at === undefined ? [] : valuelessThroughEnds(model, at.contextId, expression);
+  const first = missing.length === 0 ? '' : `${missing.map((n) => `\`${n}\``).join(' and ')} ${missing.length === 1 ? 'has' : 'have'} no value here; besides, `;
+  return `${first}${satisfierSentence(model, answer)}`;
+}
+
+/** The names of `expression`, read in the usage `contextId`, that go through one of its ends to a feature nothing gives a value. */
+function valuelessThroughEnds(model: Model, contextId: ElementId, expression: string): string[] {
+  const defs = sharedDefinitions(model);
+  const denoted = defs.denote(contextId);
+  return relationNamesOf(expression).filter((n) => {
+    const end = n.includes('.') ? denoted.get(n.split('.')[0]!)?.feature : undefined;
+    const d = denoted.get(n);
+    return end !== undefined && isConnectedEnd(end) && d !== undefined && defs.valueRef(d) === undefined && model.children(d.feature.id).every((c) => !isUsage(c.eClass));
+  });
 }
 
 /**
@@ -7535,9 +7572,12 @@ function satisfierAnswer(
   const inGroup =
     at !== undefined &&
     (at.path !== undefined || instanceGroups(model).some((g) => g.expanded && g.relationId === relationId && g.usageId === at.contextId));
-  const taint = inGroup ? without(groupedEvery, exempt) : all;
-  if (taint.size === 0) return undefined;
   const rel = model.get(relationId);
+  // What the ends of a connection are is said by that connection, whatever another one it is one of, or is one with, says
+  // of its own beside them: a relation over its ends alone reads the features they are connected to, wherever it stands.
+  const byEnds = at !== undefined && overEndsOf(model, at.contextId, expression);
+  const taint = without(inGroup ? without(groupedEvery, exempt) : all, byEnds ? new Set([at.contextId]) : undefined);
+  if (taint.size === 0) return undefined;
   const context = at ? model.get(at.contextId) : rel;
   const roots = [at ? at.contextId : rel?.ownerId, relationId].filter((x): x is ElementId => x != null);
   const b =
@@ -7547,6 +7587,19 @@ function satisfierAnswer(
     taintedAt(model, taint, context, at) ??
     subsettingAround(model, at ? context : rel?.ownerId != null ? model.get(rel.ownerId) : undefined, at);
   return b ? why.get(b.id) : undefined;
+}
+
+/** Does `expression`, read in the usage `contextId`, read nothing but features below ends that usage itself connects ({@link ./connected-ends})? */
+function overEndsOf(model: Model, contextId: ElementId, expression: string): boolean {
+  const names = relationNamesOf(expression);
+  const denoted = sharedDefinitions(model).denote(contextId);
+  return (
+    names.length > 0 &&
+    names.every((n) => {
+      const end = n.includes('.') ? denoted.get(n.split('.')[0]!)?.feature : undefined;
+      return end !== undefined && isConnectedEnd(end) && end.ownerId === contextId;
+    })
+  );
 }
 
 /**
@@ -8162,6 +8215,8 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
     return `${what}: this tool reads it as a fresh instance of its type, never as what \`${s.path}\` names${so('no relation that reads through it')}`;
   }
   if (s.kind === 'end') {
+    const reason = s.redefined === undefined ? undefined : endUnread(s.redefined);
+    if (reason !== undefined) return `the end \`${s.path}\` of ${where} is not read: ${reason}${so(`no relation that reads through \`${s.path}\``)}`;
     const u = usagesWithEnds(model).find((x) => x.usage.id === s.written.id);
     return `${u === undefined ? '' : endUnreadBecause(model, u, s.path, where)}${so(`no relation that reads through \`${s.path}\``)}`;
   }
@@ -8175,6 +8230,10 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
     return s.written.id === sayer.id
       ? `\`${name}\` in ${where} says something of its own, and ${nm(via)} subsets more than one usage, which joins it with the others: ${reads}, never as one of them${rows}`
       : `\`${name}\` in ${where} is one usage with ${nm(sayer)}, which says something of its own (${nm(via)} subsets more than one usage, which joins them): ${reads}, never as the ${nm(sayer)} it is${rows}`;
+  }
+  if (s.kind === 'bound-end' && s.redefined) {
+    const port = effectiveNameOf(model, s.redefined) ?? '';
+    return `\`${effectiveNameOf(model, s.written) ?? `«${s.written.eClass}»`}\` connects \`${port}\`, and a binding of ${where} gives its \`${s.path}\` a value in place of the default it has, which this tool does not carry to \`${port}\`${so(`no relation that reads through \`${port}\``)}`;
   }
   if (s.kind === 'subsetting' && s.chain && s.subsetter) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;

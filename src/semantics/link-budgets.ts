@@ -15,7 +15,7 @@
  * refutes, `unsat` proves, and `unknown`, a timeout or a missing solver abstain.
  */
 
-import { familyReading, pathValuesNested } from './path-values';
+import { familyReading, pathValuesNested, relationReading } from './path-values';
 import { withWritten } from './written-text';
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import {
@@ -1734,12 +1734,12 @@ export async function linkBudgetReport(model: Model, opts: LinkBudgetOptions = {
 async function budgetsRead(model: Model, opts: LinkBudgetOptions = {}): Promise<LinkBudgetReport> {
   validateLinkBudgetOptions(opts);
   const family = familyReading(model);
-  const report = await reportOf(family, opts);
+  const report = await reportOf(relationReading(family), opts);
   const read = pathValuesNested(family);
   if (read === family) return report;
   const byConfiguration = (r: LinkBudgetRow): boolean => (r.configurations ?? []).some((c) => c.label.length > 0);
   if (report.rows.every(byConfiguration)) return report;
-  const apart = (await reportOf(read, opts)).rows;
+  const apart = (await reportOf(relationReading(read), opts)).rows;
   const rows = report.rows.map((r, i) => (byConfiguration(r) ? r : (apart.length === report.rows.length ? apart[i] : apart.find((x) => x.link === r.link)) ?? r));
   return { ...report, rows, verdict: verdictOf(rows, opts.allowInconclusive === true) };
 }

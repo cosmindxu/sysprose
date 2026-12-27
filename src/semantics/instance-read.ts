@@ -8,6 +8,7 @@
  */
 
 import { isUsage, type ElementRecord, type Model } from '@core/index';
+import { endUnread } from './connected-ends';
 import { defaultGivesWay, defaultGivesWayIn, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import { evaluate, parseExpr, type ExprNode } from './expr';
@@ -129,6 +130,14 @@ export function readPath(model: Model, inst: ElementRecord, segs: readonly strin
     const g = asSelected(model, f, kept);
     if (g === undefined) return undefined;
     if (i === segs.length - 1) return valueOf(model, g, cur, unit, kept, depth);
+    // What a feature has that is said to be another one is what that one has, which is not looked for here.
+    const said = [g, ...redefinedClosure(model, g)].find((x) => x.attrs.value !== undefined || endUnread(x) !== undefined);
+    if (said !== undefined) {
+      const path = segs.slice(0, i + 1).join('.');
+      const why = endUnread(said);
+      return { refusal: why === undefined ? `\`${path}\` is \`${cellText(said.attrs.value) ?? ''}\`, and this reading does not look there for what it has` : `the end \`${path}\` is not read: ${why}` };
+    }
+    if (g.attrs.isEnd === true) return { refusal: `the end \`${segs.slice(0, i + 1).join('.')}\` is the feature that is connected to it, and this reading does not look there for what it has` };
     cur = g;
   }
   return undefined;

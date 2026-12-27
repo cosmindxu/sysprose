@@ -22,8 +22,10 @@ export interface Wanted {
   at: readonly string[];
   truth: Truth;
   form: 'sum' | 'parameters' | 'each' | 'ends';
+  /** What it reads here is what it reads where it is declared, so a reader need not say it again. */
+  same?: true;
 }
-export interface DrawnForms { text: string; wants: Wanted[] }
+export interface DrawnForms { text: string; wants: Wanted[]; /** Loaded only with others of the same group. */ group?: string }
 
 type Op = '<=' | '<' | '>=' | '>' | '==';
 const OPS: readonly Op[] = ['<=', '<', '>=', '>', '=='];
@@ -173,6 +175,7 @@ class Forms {
   /** An interface definition with a constraint over its ends, and interfaces that connect ports with amounts of their own. */
   ends(n: number): void {
     const { d } = this;
+    if (d.chance(0.65)) { this.connected(n); return; }
     const mass = d.chance(0.6);
     const type = mass ? 'MassValue' : 'Real';
     const op = d.of(OPS);
@@ -218,6 +221,160 @@ class Forms {
     this.out.push(`part s${n} { ${lines.join(' ')} ${links.join(' ')} }`);
     this.wants.push({ constraint: `I${n}::${name}`, at: [], truth: 'open', form: 'ends' });
   }
+
+  /**
+   * A definition of an interface, a connection, an allocation or a flow over ports whose type may state a value of its own,
+   * with a special definition that says its ends again, and usages of both written in each way there is. What a constraint
+   * reads through an end is what the feature connected to it has; read where the definition is, what the end has by its type.
+   * An end that nothing, or more than one thing, is connected to is `open`, and so is one of a connection there may be none of.
+   */
+  private connected(n: number): void {
+    const { d } = this;
+    const kind = d.of(['interface', 'interface', 'connection', 'connection', 'allocation', 'flow'] as const);
+    const three = kind === 'connection' && d.chance(0.5);
+    const ends = three ? ['one', 'two', 'three'] : ['one', 'two'];
+    const mass = d.chance(0.5);
+    const type = mass ? 'MassValue' : 'Real';
+    const [P, I, J, S] = [`P${n}`, `I${n}`, `J${n}`, `s${n}`];
+    const usual = d.chance(0.6) ? this.amount() : undefined;
+    this.out.push(`port def ${P} { attribute m : ${type}${usual === undefined ? '' : ` default = ${this.written(usual, mass)}`}; }`);
+
+    // what is asked of the ends, by the value of each
+    type Read = (at: readonly (number | undefined)[]) => Truth;
+    /** `ends`: the places it reads. */
+    interface Asked { constraint: string; ends: number[]; read: Read }
+    const ask = (names: readonly string[], gap?: string): { text: string; ends: number[]; read: Read } => {
+      const op = d.of(OPS);
+      const [a, b] = d.chance(0.5) ? [0, 1] as const : [names.length - 1, 0] as const;
+      const limit = this.amount();
+      switch (gap === undefined ? d.upTo(3) : 3) {
+        case 0: return { text: `${names[a]}.m ${op} ${names[b]}.m`, ends: [a, b], read: (at) => this.judge(at[a], op, at[b]) };
+        case 1: return { text: `${names[a]}.m ${op} ${this.written(limit, mass)}`, ends: [a], read: (at) => this.judge(at[a], op, limit) };
+        case 2: return { text: `${names[a]}.m + ${names[b]}.m ${op} ${this.written(limit, mass)}`, ends: [a, b], read: (at) => this.judge(this.add([at[a], at[b]]), op, limit) };
+        default: return { text: `${gap} ${op} ${this.written(limit, mass)}`, ends: [0, 1], read: (at) => this.judge(this.add([at[0], at[1]]), op, limit) };
+      }
+    };
+    const through = d.chance(0.35);
+    const first = ask(ends, through ? 'both' : undefined);
+    const asked: Asked[] = [{ constraint: `${I}::c${n}`, ends: first.ends, read: first.read }];
+    this.out.push(`${kind} def ${I} { ${ends.map((e) => `end ${e} : ${P};`).join(' ')} ${through ? `attribute both : ${type} = one.m + two.m; ` : ''}constraint c${n} { ${first.text} } }`);
+    this.wants.push({ constraint: asked[0]!.constraint, at: [], truth: first.read(ends.map(() => usual)), form: 'ends' });
+
+    // a special definition: with nothing, or its ends said again, by the same names, by other names, or only counted out
+    const again = d.upTo(5);
+    const renamed = again === 2 || again === 3 ? ends.map((e) => `${e}x`) : ends;
+    if (again > 0) {
+      const said = ends.map((e, i) => (again === 1 ? `end :>> ${e};` : again === 2 ? `end ${renamed[i]} :>> ${e};` : again === 3 ? `end ${renamed[i]} : ${P};` : '')).join(' ');
+      const more = ask(renamed);
+      this.out.push(`${kind} def ${J} :> ${I} { ${said} constraint e${n} { ${more.text} } }`);
+      asked.push({ constraint: `${J}::e${n}`, ends: more.ends, read: more.read });
+      this.wants.push({ constraint: `${J}::e${n}`, at: [], truth: more.read(ends.map(() => usual)), form: 'ends' });
+    }
+
+    // the ports: in the holder itself or in a part of it, and some with a value given again further down
+    const lines: string[] = [];
+    const ports = Array.from({ length: 4 }, (_, i) => {
+      const how = d.upTo(5);
+      const v = how <= 1 ? usual : this.amount();
+      const value = how <= 1 ? '' : how === 2 ? ` { attribute :>> m default = ${this.written(v!, mass)}; }` : ` { attribute :>> m = ${this.written(v!, mass)}; }`;
+      const port = `port p${i} : ${P}${value};`.replace('};', '}');
+      const inPart = d.chance(0.35);
+      lines.push(inPart ? `part u${i} { ${port} }` : port);
+      return { path: inPart ? `u${i}.p${i}` : `p${i}`, v, plain: how <= 1 };
+    });
+
+    const given = new Map<string, Wanted>();
+    /** What each constraint `of` a usage at `where` says with `at` connected; two that connect the same are one answer. */
+    const wants = (of: 1 | 2, where: string, at: readonly { path: string; v: number | undefined; plain: boolean }[] | 'open'): void => {
+      asked.slice(0, of).forEach((c) => {
+        const key = `${c.constraint} ${at === 'open' ? where : c.ends.map((e) => at[e]!.path).join(' ')}`;
+        const had = given.get(key);
+        if (had !== undefined) { (had.at as string[]).push(where); return; }
+        const want: Wanted = { constraint: c.constraint, at: [where], truth: at === 'open' ? 'open' : c.read(at.map((p) => p.v)), form: 'ends', ...(at !== 'open' && c.ends.every((e) => at[e]!.plain) ? { same: true } : {}) };
+        given.set(key, want);
+        this.wants.push(want);
+      });
+    };
+    const wire = (names: readonly string[], paths: readonly string[]): string => {
+      const pair = (i: number): string => `${names[i]} ::> ${paths[i]}`;
+      const all = paths.map((_, i) => i);
+      const way = d.upTo(3);
+      if (way === 0) return ` { ${all.map((i) => `end ${pair(i)};`).join(' ')} }`;
+      if (kind === 'allocation') return ` allocate ${paths[0]} to ${paths[1]};`;
+      if (kind === 'flow') return ` from ${paths[0]} to ${paths[1]};`;
+      if (three) return way === 1 ? ` connect (${paths.join(', ')});` : ` connect (${all.map(pair).join(', ')});`;
+      return way === 1 ? ` connect ${paths[0]} to ${paths[1]};` : ` connect ${pair(0)} to ${pair(1)};`;
+    };
+    const outside: string[] = [];
+    const count = 1 + d.upTo(3);
+    for (let i = 1; i <= count; i++) {
+      const special = again > 0 && d.chance(0.6);
+      const of = special ? 2 : 1;
+      const [def, names] = special ? [J, renamed] : [I, ends];
+      // two different ports: `m <= m` holds of one that is given no value
+      const left = [...ports];
+      const to = ends.map(() => left.splice(d.upTo(left.length), 1)[0]!);
+      const at = `${S}::i${i}`;
+      const odd = d.chance(0.25) ? d.upTo(3) : undefined;
+      if (odd === 0 && kind !== 'allocation' && kind !== 'flow') {
+        lines.push(`${kind} i${i} : ${def};`);
+        wants(of, at, 'open');
+      } else if (odd === 1 && kind !== 'allocation' && kind !== 'flow') {
+        lines.push(`${kind} i${i} : ${def}[0..1]${wire(names, to.map((p) => p.path))}`);
+        wants(of, at, 'open');
+      } else {
+        lines.push(`${kind} i${i} : ${def}${wire(names, to.map((p) => p.path))}`);
+        wants(of, at, to);
+        if (kind === 'allocation' || kind === 'flow') continue;
+        // read from beside the connection
+        if (d.chance(0.4)) {
+          const op = d.of(OPS), limit = this.amount(), name = `o${n}x${i}`, e = d.upTo(ends.length);
+          const both = through && d.chance(0.5);
+          outside.push(`constraint ${name} { i${i}.${both ? 'both' : `${names[e]}.m`} ${op} ${this.written(limit, mass)} }`);
+          this.wants.push({ constraint: `${S}::${name}`, at: [], truth: this.judge(both ? this.add([to[0]!.v, to[1]!.v]) : to[e]!.v, op, limit), form: 'ends' });
+        }
+      }
+    }
+
+    // a connection inside another one, from a port of a port one end of it is connected to
+    if (kind === 'interface' && d.chance(0.4)) {
+      this.out.push(`port def C${n} { port a : ${P}; port b : ${P}; }`, `interface def H${n} { end x : C${n}; end y : C${n}; }`);
+      const inner = ['v', 'w'].map((k) => {
+        const [a, b] = [d.chance(0.7) ? this.amount() : undefined, d.chance(0.7) ? this.amount() : undefined];
+        const says = (q: string, v: number | undefined): string => (v === undefined ? '' : ` port :>> ${q} { attribute :>> m = ${this.written(v, mass)}; }`);
+        lines.push(`port ${k} : C${n} {${says('a', a)}${says('b', b)} }`);
+        return { a: { v: a ?? usual, plain: a === undefined }, b: { v: b ?? usual, plain: b === undefined } };
+      });
+      const swap = d.chance(0.5);
+      const [x, y] = swap ? [1, 0] : [0, 1];
+      const [q, r] = [d.of(['a', 'b'] as const), d.of(['a', 'b'] as const)];
+      lines.push(`interface k : H${n} connect ${swap ? 'w to v' : 'v to w'} { interface h : ${I}${wire(ends, [`x.${q}`, `y.${r}`])} }`);
+      wants(1, `${S}::k::h`, [{ path: `${x}.${q}`, ...inner[x]![q] }, { path: `${y}.${r}`, ...inner[y]![r] }]);
+    }
+    const all = `${lines.join(' ')} ${outside.join(' ')}`;
+    if (outside.length > 0 || d.chance(0.6)) this.out.push(`part ${S} { ${all} }`);
+    else {
+      // in a definition, whose parts have the same connections; one of them may have another amount at a port
+      const p = d.of(ports);
+      const other = d.chance(0.5);
+      this.out.push(`part def D${n} { ${all.replace(/ {2,}/g, ' ')} }`, `part ${S} : D${n};`);
+      if (other && !p.path.includes('.')) {
+        this.out.push(`part t${n} : D${n} { port :>> ${p.path} { attribute :>> m = ${this.written(this.amount(), mass)}; } }`);
+      }
+      for (const w of this.wants) if (w.at.some((a) => a.startsWith(`${S}::`))) {
+        const at = w.at.map((a) => a.replace(`${S}::`, `D${n}::`));
+        this.wants[this.wants.indexOf(w)] = { ...w, at };
+      }
+    }
+  }
+}
+
+/** The model of `seed` with ends of connections alone: what `drawForms` draws of them, and nothing else beside it. */
+export function drawEnds(seed: number): DrawnForms {
+  const f = new Forms(seed);
+  const n = 1 + new Draw(seed).upTo(3);
+  for (let i = 1; i <= n; i++) f.ends(i);
+  return { text: f.text(), wants: f.wants };
 }
 
 /** The model of `seed`: two to four of the forms, each with features of its own. */
