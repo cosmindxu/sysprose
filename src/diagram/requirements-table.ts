@@ -22,8 +22,8 @@
  * DIRECTION CONVENTION (uniform across all reference kinds, matching
  * `factory.satisfy` + `analytics.requirementSatisfaction`): a relationship has
  * `source = [the related element]` and `target = [the requirement]`. So a
- * requirement R's references for a kind K are
- * `model.relationshipsTo(R).filter(eClass ∈ K).flatMap(source)`.
+ * requirement R's references for a kind K are the links of K to R, those written without an edge too
+ * (`src/semantics/requirement-links.ts`).
  *
  * This is a PURE function (no model mutation, no React) so it is unit-testable;
  * the `RequirementsTable` panel calls it on every `rev` to render live.
@@ -37,6 +37,7 @@ import {
   getRequirementAttrs,
   requirementShortId,
 } from '@semantics/requirements';
+import { linksToRequirement } from '@semantics/requirement-links';
 import { evidenceHolders, evidenceStatus, type EvidenceStatusRow } from '@api/evidence';
 import type {
   RequirementsTableModel,
@@ -169,26 +170,17 @@ function isUserRequirement(el: ElementRecord): boolean {
 
 /**
  * Related elements for requirement `reqId` under the given relationship kinds.
- * Uses `edgesTo` (all endpoint-bearing elements incident on the target), not
- * `relationshipsTo` — the latter filters to `isRelationship`, which would drop
- * the usage-layer `SatisfyRequirementUsage` and disagree with
- * `analytics.requirementSatisfaction`. The explicit `kinds` set already
- * constrains the eClass, so `edgesTo` is safe here.
+ * The links are those {@link linksToRequirement} reads, as `analytics.requirementSatisfaction` counts them.
  */
 function referencesFor(model: Model, reqId: ElementId, kinds: string[]): ReqReference[] {
-  const kindSet = new Set(kinds);
   const out: ReqReference[] = [];
   const seen = new Set<string>();
-  for (const rel of model.edgesTo(reqId)) {
-    if (!kindSet.has(rel.eClass)) continue;
-    for (const sid of rel.source ?? []) {
-      const el = model.get(sid);
-      if (!el) continue;
-      const dedup = `${rel.id}:${sid}`;
-      if (seen.has(dedup)) continue;
-      seen.add(dedup);
-      out.push({ targetId: sid, label: labelOf(el), eClass: el.eClass, relId: rel.id });
-    }
+  for (const { by, statement } of linksToRequirement(model, reqId, kinds)) {
+    const el = model.get(by);
+    const dedup = `${statement}:${by}`;
+    if (!el || seen.has(dedup)) continue;
+    seen.add(dedup);
+    out.push({ targetId: by, label: labelOf(el), eClass: el.eClass, relId: statement });
   }
   return out;
 }

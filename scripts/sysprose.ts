@@ -210,6 +210,7 @@ import {
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
+import { requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
 import type { Diagnostic, TextRange } from '../src/validation/types';
@@ -808,6 +809,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         // own column is the same edge set from the same walk, so it answers
         // here and all five columns come from one source.
         satisfiedBy: st ? st.satisfiers.map(label) : r.refs.satisfiedBy.map((x) => x.label),
+        ...(st?.namesNothing ? { namesNothing: st.namesNothing } : {}),
         verifiedBy: r.refs.verifiedBy.map((x) => x.label),
         refinedBy: r.refs.refinedBy.map((x) => x.label),
         tracedTo: r.refs.tracedTo.map((x) => x.label),
@@ -884,7 +886,8 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         return `  [-] ${number}${r.name}${id} — ${NON_NORMATIVE_NOTE[r.kind]}`;
       }
       const by = r.satisfied ? `satisfy link from ${r.satisfiedBy.join(', ')}` : 'no satisfy link';
-      return `  ${r.satisfied ? '[x]' : '[ ]'} ${number}${r.name}${id} — ${by}`;
+      const nothing = 'namesNothing' in r ? `; ${r.namesNothing!.map((n) => `\`${n}\``).join(', ')} names no part: its type has redefined it` : '';
+      return `  ${r.satisfied ? '[x]' : '[ ]'} ${number}${r.name}${id} — ${by}${nothing}`;
     }),
     `  ${sat.libraryExcluded} bundled library requirement(s) and ${sat.implicitExcluded} re-derived copy/copies are not counted`,
     // Only when there IS one. The exclusion line above is on every report
@@ -926,18 +929,9 @@ function traceAxes(
   model: Model,
   relKinds: readonly string[],
 ): { fromKinds: string[]; toKinds: string[] } {
-  const edges = model.all().filter((el) => relKinds.includes(el.eClass) && isUserElement(model, el));
-  const kindsOn = (end: 'source' | 'target'): string[] => {
-    const seen: string[] = [];
-    for (const e of edges) {
-      for (const id of e[end] ?? []) {
-        const k = model.get(id)?.eClass;
-        if (k && !seen.includes(k)) seen.push(k);
-      }
-    }
-    return seen;
-  };
-  return { fromKinds: kindsOn('source'), toKinds: kindsOn('target') };
+  const links = relKinds.flatMap((kind) => requirementLinks(model, kind)).filter((l) => isUserElement(model, model.require(l.statement)));
+  const kindsOn = (end: 'by' | 'requirement'): string[] => [...new Set(links.flatMap((l) => model.get(l[end])?.eClass ?? []))];
+  return { fromKinds: kindsOn('by'), toKinds: kindsOn('requirement') };
 }
 
 /**
@@ -2711,9 +2705,10 @@ function refinementLines(group: RefinementGroup): string[] {
     // Each obligation on its own line, named by which one it is and by the
     // contract it is about: a group whose rows were folded into one sentence is
     // a group a reader cannot act on.
-    ...group.obligations.map(
-      (o) => `      ${kindOf(o)}  ${o.outcome}${o.code !== null ? ` [${o.code}]` : ''}`,
-    ),
+    ...group.obligations.flatMap((o) => [
+      `      ${kindOf(o)}  ${o.outcome}${o.code !== null ? ` [${o.code}]` : ''}`,
+      ...(o.outcome === 'undecided' ? [`        ${o.detail}`] : []),
+    ]),
     ...group.obligations
       .filter((o) => o.witness.length > 0)
       .map(
@@ -2728,6 +2723,9 @@ function refinementLines(group: RefinementGroup): string[] {
           ...group.gamma.map((g) => `      ${g.kind}  ${said(g)}`),
         ]
       : ['    γ asserted no equality at all']),
+    ...(group.facts !== undefined
+      ? [`    ${group.facts.length} fact(s) the model states, read as given:`, ...group.facts.map((f) => `      ${f.expression}  (${f.kind === 'assert' ? 'asserted by' : 'a value of'} ${f.place === '' ? 'the package' : f.place})`)]
+      : []),
     ...(group.notEncoded.length > 0
       ? [
           `    ${group.notEncoded.length} connection(s) not encoded as equalities:`,

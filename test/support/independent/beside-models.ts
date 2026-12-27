@@ -1,7 +1,7 @@
 /**
  * Machines drawn from a seed that read values something beside them changes: a second machine of the same part, or an action performed
  * by the part or by the one around it, a machine of a part inside it whose value they read by a path, themselves in another
- * instance, or the machine one of whose states holds their part; in some nothing does, and only their own do actions leave a value
+ * instance, or the machine one of whose states holds their part or is of them; in some nothing does, and only their own do actions leave a value
  * open. What they do is worked out by ./beside-runs.
  *
  * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
@@ -36,6 +36,19 @@ export function drawBeside(seed: number): Beside {
     return { name, states, start: 0, trs };
   };
   const st = machine('st', 's', 3 + d.upTo(3), 0.15, BESIDE_EVENTS);
+  // (From fifty thousand on, the machine is a definition that a part in a state exhibits, or that a state is of.)
+  if (seed >= 50_000) {
+    const by = d.of(['exhibit', 'state'] as const);
+    const other = machine('k', 'k', 2 + d.upTo(2), 0.12, BESIDE_EVENTS);
+    const within = d.chance(0.25) ? 0 : 1 + d.upTo(other.states.length - 1);
+    // When a state with states inside has completed is left open by the text: none is left for that.
+    if (by === 'state') for (const t of other.trs) if (t.src === within) t.trig ??= d.of(BESIDE_EVENTS);
+    const v = d.of(vars);
+    other.trs.push({ name: `kt${other.trs.length}`, src: 0, tgt: within === 0 ? 1 : within, trig: d.of(BESIDE_EVENTS), effect: { v, k: 'set', d: 1 + d.upTo(3) } });
+    if (d.chance(0.7)) other.trs.push({ name: `kt${other.trs.length}`, src: within === 0 ? 1 : within, tgt: 0, trig: d.of(BESIDE_EVENTS) });
+    st.trs.push({ name: `st${st.trs.length}`, src: 0, tgt: 1 + d.upTo(st.states.length - 1), trig: d.of(BESIDE_EVENTS), guard: { v, op: d.of(['==', '!='] as const), k: d.upTo(2) } });
+    return { st, other, within, by, ...(d.chance(0.25) ? { also: true } : {}) };
+  }
   // (From a thousand on, a seed is of one of the three kinds that came later: those below keep the models they had.)
   if (seed >= 1000) {
     const kind = d.of(['twice', 'within', 'inner'] as const);

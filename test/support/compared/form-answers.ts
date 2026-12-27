@@ -54,7 +54,7 @@ function judge(seed: number, drawn: DrawnForms, said: readonly Said[], tally: Ta
     else answered.add(key(want, s.reader));
   }
   for (const w of drawn.wants) {
-    if (w.truth === 'open') continue;
+    if (w.truth === 'open' || w.same) continue;
     // One answer given under two names is one answer, and what the text leaves open needs none.
     if (w.truth === 'none' || (w.mayBeOpen === 'all' && w.constraint.includes('«'))) continue;
     for (const r of READERS) {
@@ -66,10 +66,10 @@ function judge(seed: number, drawn: DrawnForms, said: readonly Said[], tally: Ta
   }
 }
 
-export async function compareForms(seeds: Seeds): Promise<Compared> {
+export async function compareForms(seeds: Seeds, form: (seed: number) => DrawnForms = drawForms): Promise<Compared> {
   const tally = new Tally('forms');
   const draw = (seed: number): DrawnForms => {
-    const drawn = drawForms(seed);
+    const drawn = form(seed);
     return { ...drawn, text: `private import NumericalFunctions::sum; private import ControlFunctions::forAll;\n${drawn.text}` };
   };
   for await (const { model, drawn } of loaded(seeds, 40, draw, tally)) {

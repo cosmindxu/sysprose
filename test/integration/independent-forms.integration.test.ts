@@ -2,10 +2,24 @@
 import { expect, it } from 'vitest';
 import { compareForms } from '../support/compared/form-answers';
 import { holdTo } from '../support/compared/held-to';
+import { drawEnds } from '../support/independent/form-models';
+
+const READERS = ['check', 'numeric', 'smt', 'literal'];
+/** The part of the answers the text gives that `reader` does not, over the forms `of`. */
+function lostOf(tally: Record<string, number>, reader: string, of: (form: string) => boolean): number {
+  const count = (end: string): number => Object.entries(tally).filter(([k]) => of(k) && k.endsWith(`${reader}: ${end}`)).reduce((n, [, v]) => n + v, 0);
+  return count('lost') / (count('lost') + count('answered'));
+}
+const isEnds = (form: string): boolean => form.startsWith('ends,');
 
 it('every definite answer is the one the text gives, and few that it gives are lost', async () => {
   const { tally } = await holdTo('forms', 60, compareForms, { comparisons: 600, definite: 400 });
-  const lost = (reader: string): number => Object.entries(tally).filter(([k]) => k.endsWith(`${reader}: lost`)).reduce((n, [, v]) => n + v, 0);
-  const answered = (reader: string): number => Object.entries(tally).filter(([k]) => k.endsWith(`${reader}: answered`)).reduce((n, [, v]) => n + v, 0);
-  for (const reader of ['check', 'numeric', 'smt', 'literal']) expect(lost(reader) / (lost(reader) + answered(reader)), `${reader}: part lost`).toBeLessThan(0.05);
+  for (const reader of READERS) expect(lostOf(tally, reader, (form) => !isEnds(form)), `${reader}: part lost`).toBeLessThan(0.05);
+}, 180_000);
+
+// Lost: what an allocation kept as written connects, an attribute over ends a special definition names otherwise, and a
+// connection of a definition whose parts do not all have the same port. Each says so.
+it('every definite answer read through the ends of a connection is the one the text gives', async () => {
+  const { tally } = await holdTo('forms', 60, (seeds) => compareForms(seeds, drawEnds), { comparisons: 1200, definite: 700 });
+  for (const reader of READERS) expect(lostOf(tally, reader, isEnds), `${reader}: part lost`).toBeLessThan(0.25);
 }, 180_000);

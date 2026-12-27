@@ -127,6 +127,7 @@ import {
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { unreadHere } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
@@ -675,9 +676,7 @@ export function taggedStatements(model: Model, scopeId?: ElementId): TaggedState
     const clauses = clausesUnder.get(el.id) ?? [];
     if (!isRequirement(el.eClass) && clauses.length === 0) continue;
     const satisfiers = new Set<ElementId>();
-    for (const link of model.edgesTo(el.id)) {
-      if (SATISFY_LINKS.has(link.eClass)) for (const id of link.source ?? []) satisfiers.add(id);
-    }
+    for (const link of linksToRequirement(model, el.id, SATISFY_LINKS)) satisfiers.add(link.by);
     out.push({
       statement: ref(model, el),
       kind,

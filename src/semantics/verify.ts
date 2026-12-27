@@ -39,15 +39,11 @@
  * relationship with the case as its SOURCE and the requirement as its target.
  * `objective { verify R; }` builds a `Verify` whose source is EMPTY — the case
  * is its owner, not its endpoint (`map-to-model.ts`, `isBareVerifyReference`).
- * So a traceability matrix, which walks source→target pairs, sees the first form
- * and cannot see the second: measured on `examples/uav-isr-verification.sysml`,
- * `traceabilityMatrix(model, 'VerificationCaseUsage', 'RequirementDefinition',
- * 'Verify')` reports ONE link where the file states three. That is not a defect
- * in the matrix — a matrix reports edges and the objective form declares none —
- * it is the reason this module walks containment as well, and the reason the
- * suite cross-checks the two rather than trusting either alone.
+ * Which case the second form speaks for is worked out for every report of links by
+ * `./requirement-links`; this module needs the statement and how it was written
+ * besides, and walks containment for it.
  *
- * A third shape is invisible to BOTH walks over `Verify` and is read off
+ * A third shape is no `Verify` at all and is read off
  * containment: `objective { verify X; }` is turned into a `Verify` only while
  * `X` resolves to a requirement (`map-to-model.ts`, `isBareVerifyReference`),
  * and otherwise stays a `ConstraintUsage` with `requirementRole = 'verify'`.

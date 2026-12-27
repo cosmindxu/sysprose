@@ -31,6 +31,7 @@ import { isDefinition, isUsage, Model } from '@core/index';
 import { callsNotedAs, callsPutIn } from './calculation-calls';
 import { bodiesPutIn } from './constraint-bodies';
 import { conforms } from './conformance';
+import { connectedEndsPutIn, relationsPutBack, stoodInFor } from './connected-ends';
 import { isBindingEdge } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure } from './inheritance';
 import { listsPutIn } from './written-lists';
@@ -54,12 +55,13 @@ export function writtenModel(m: Model): Model {
 export function writtenElement(reading: Model, id: ElementId): ElementId {
   const m = writtenModel(reading);
   let at: ElementRecord | undefined = reading.get(id);
-  while (at !== undefined && !m.has(at.id) && at.ownerId !== null) at = reading.get(at.ownerId);
-  return at?.id ?? id;
+  while (at !== undefined && !m.has(stoodInFor(at.id)) && at.ownerId !== null) at = reading.get(at.ownerId);
+  return at === undefined ? id : stoodInFor(at.id);
 }
 
 /**
- * `model` as every check reads it: each value given by a path in its nested form, every call of its calculations put in
+ * `model` as every check reads it: each value given by a path in its nested form, each end of a connection as the feature it
+ * is connected to ({@link ./connected-ends}), every call of its calculations put in
  * ({@link ./calculation-calls}), and no value at a variation that its variants give otherwise; `model` itself where there is
  * none of these. The calls come before the variations, so a call that reads what a variant gives is unread with it.
  */
@@ -82,11 +84,26 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  const reading = bodiesPutIn(callsPutIn(listsPutIn(read(model))));
+  // The ends first: a list, a call or a body may read through one.
+  const reading = bodiesPutIn(callsPutIn(listsPutIn(connectedEndsPutIn(read(model)))));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);
   return reading;
 }
+
+/** The reading `model` for a report on what its flows and allocations join ({@link relationsPutBack}). */
+export function relationReading(model: Model): Model {
+  const hit = relationReadings.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.reading;
+  const reading = relationsPutBack(model);
+  relationReadings.set(model, { rev: model.rev, reading });
+  if (reading !== model) {
+    written.set(reading, writtenModel(model));
+    callsNotedAs(model, reading);
+  }
+  return reading;
+}
+const relationReadings = new WeakMap<Model, { rev: number; reading: Model }>();
 
 /** The reading `model` in which each feature of `bound` has the value of the general it goes with, in place of its own. */
 export function boundReading(model: Model, bound: ReadonlyMap<ElementId, ElementRecord>): Model {
@@ -332,7 +349,7 @@ function movable(model: Model, leaf: ElementRecord, rel: ElementRecord): boolean
 }
 
 /** `engine.'my mass'` as its names; `undefined` where the text is no plain path. */
-function segmentsOf(chain: string): string[] | undefined {
+export function segmentsOf(chain: string): string[] | undefined {
   const text = chain.trim();
   if (!/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)(?:\s*\.\s*(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*))+$/.test(text)) return undefined;
   return (text.match(/'(?:\\.|[^'\\])*'|[A-Za-z_]\w*/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
@@ -429,7 +446,7 @@ function nest(m: Model, p: PathValue): ElementId | null | undefined {
  * would have it: `part e : V` with `bind x = e.f.w` has a copy of f's w that redefined D's, and past the `:>> f.w = 2` of V
  * it read what D says of w.
  */
-function land(m: Model, id: ElementId, was: ElementId, scope: ElementId): void {
+export function land(m: Model, id: ElementId, was: ElementId, scope: ElementId): void {
   for (const r of m.ofKind('Redefinition')) {
     const f = r.target?.includes(was) === true ? m.get(r.source?.[0] ?? '') : undefined;
     if (f === undefined || f.id === id || f.ownerId === null || f.ownerId === scope) continue;
@@ -509,19 +526,25 @@ export const isAbsentValue = (value: unknown): boolean => typeof value === 'stri
  */
 function withholdAbsent(m: Model, e: ElementRecord): void {
   const name = effectiveNameOf(m, e) ?? '';
+  const paths = valuesBelow(m, e, (f) => statedAt(m, f).attrs.value !== undefined);
+  withholdBelow(m, e.id, paths, (path) => quoted(`${path.length === 0 ? '' : `the value of ${path.join('.')} in `}${name}, ${ABSENT}`));
+  // `ref redefines bar[0];` over a bar with a value: a second one would only contradict it.
+  if (redefinedClosure(m, e).every((g) => g.attrs.value === undefined)) setNoOne(m, e.id, quoted(`${name}, ${ABSENT}`));
+}
+
+/** The paths below `e` to each feature `has` names, through its parts, ports and items. */
+export function valuesBelow(m: Model, e: ElementRecord, has: (f: ElementRecord) => boolean): string[][] {
   const paths: string[][] = [];
   const gather = (of: ElementRecord, path: string[], on: readonly ElementId[]): void => {
     for (const f of effectiveFeatures(m, of.id)) {
       const n = effectiveNameOf(m, f);
       if (n === undefined || f.attrs.isLibrary === true || path.length > 12) continue;
-      if (statedAt(m, f).attrs.value !== undefined) paths.push([...path, n]);
+      if (has(f)) paths.push([...path, n]);
       if (STEP_KINDS.has(f.eClass) && !on.includes(f.id)) gather(f, [...path, n], [...on, f.id]);
     }
   };
   gather(e, [], []);
-  withholdBelow(m, e.id, paths, (path) => quoted(`${path.length === 0 ? '' : `the value of ${path.join('.')} in `}${name}, ${ABSENT}`));
-  // `ref redefines bar[0];` over a bar with a value: a second one would only contradict it.
-  if (redefinedClosure(m, e).every((g) => g.attrs.value === undefined)) setNoOne(m, e.id, quoted(`${name}, ${ABSENT}`));
+  return paths;
 }
 
 /** Text as a name nothing has. */
@@ -545,7 +568,7 @@ function withholdVariations(model: Model): Model {
 const usagesOf = (m: Model, id: ElementId): ElementRecord[] => [...m.all()].filter((u) => u.id !== id && isUsage(u.eClass) && u.attrs.isLibrary !== true && isOpen(m, u, id));
 
 /** Leave each of `paths` below `id` unread, there and where a usage of it states one. */
-function withholdBelow(m: Model, id: ElementId, paths: readonly string[][], text: (path: readonly string[]) => string): void {
+export function withholdBelow(m: Model, id: ElementId, paths: readonly string[][], text: (path: readonly string[]) => string): void {
   if (paths.length === 0) return;
   for (const u of usagesOf(m, id)) {
     for (const path of paths) {

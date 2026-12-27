@@ -67,6 +67,7 @@ import {
 import { constructText, evaluate, literalExponent, refText, type ExprNode } from './expr';
 import { resolveFullName } from './bind';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { linksToRequirement } from './requirement-links';
 import {
   parseRelationBody,
   relationRefused,
@@ -1623,6 +1624,9 @@ function clauseRole(el: ElementRecord): 'assume' | 'require' | undefined {
   return undefined;
 }
 
+/** {@link clauseRole}, for a reader of what a requirement inherits. */
+export const clauseRoleOf = clauseRole;
+
 /** The `objective` clause of a case, if it has one of its own. */
 function objectiveOf(model: Model, el: ElementRecord): ElementRecord | undefined {
   return model
@@ -1696,15 +1700,12 @@ export function satisfiersOf(model: Model, id: ElementId): ContractRef[] {
   return incoming(model, id, SATISFY_KINDS);
 }
 
-/** The sources of every relationship of `kinds` whose TARGET is `id`. */
+/** What the statements of `kinds` link to the requirement `id` ({@link linksToRequirement}). */
 function incoming(model: Model, id: ElementId, kinds: ReadonlySet<string>): ContractRef[] {
   const out: ContractRef[] = [];
-  for (const rel of model.relationshipsTo(id)) {
-    if (!kinds.has(rel.eClass)) continue;
-    for (const src of rel.source ?? []) {
-      const el = model.get(src);
-      if (el) out.push(ref(model, el));
-    }
+  for (const link of linksToRequirement(model, id, kinds)) {
+    const el = model.get(link.by);
+    if (el) out.push(ref(model, el));
   }
   return out;
 }

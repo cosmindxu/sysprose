@@ -229,7 +229,10 @@ function featureIn(model: Model, holder: ElementId, name: string): ElementId | u
   // `alias xa for x;` is another name of x.
   const alias = [at, ...generalizationsOf(model, at).map((g) => g.id)].flatMap((o) => model.children(o)).find((c) => c.eClass === 'Membership' && c.declaredName === last && c.attrs.targetChain === undefined);
   const of = model.get(alias?.target?.[0] ?? '');
-  return of !== undefined && isUsage(of.eClass) ? of.id : undefined;
+  if (of !== undefined && isUsage(of.eClass)) return of.id;
+  // The name of a step that another stands in the place of here, under a name of its own: the text it inherits calls it by the first.
+  const stand = effectiveFeatures(model, at).filter((f) => f.eClass.endsWith('ActionUsage') && f.eClass !== 'AssignmentActionUsage' && redefinedClosure(model, f).some((g) => g.declaredName === last));
+  return stand.length === 1 ? stand[0]!.id : undefined;
 }
 
 /**
