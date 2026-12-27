@@ -7,6 +7,9 @@
  * `ControlFunctions::forAll` asks its test of each (KerML 9.4); an end of a connection is the feature it is connected to
  * (KerML 7.4.6, SysML 7.13). Amounts are kept as whole thousandths, so no answer rests on rounding: 1 kg = 1000 g.
  *
+ * A `default` holds where nothing in the text gives another value (KerML 8.3.4.10), a clause that names a constraint asks it
+ * with the values it gives itself (SysML 7.20.3, 7.21.2), and a list has each of its items, two that are equal as well.
+ *
  * Every constraint has a name of its own, and its answer is given for each place it is read in: where it is declared, and in
  * each part or interface that has it with other values. `open` where a value it reads is given nowhere.
  *
@@ -14,14 +17,19 @@
  */
 import { Draw } from './draw';
 
-export type Truth = 'true' | 'false' | 'open';
+/** `none`: the relation compares what has no comparison, so any answer is wrong. */
+export type Truth = 'true' | 'false' | 'open' | 'none';
 export interface Wanted {
   /** The constraint, by its path in the package of the seed: `H1::c1`. */
   constraint: string;
   /** The parts, special definitions or interfaces it is read in with this answer; none for the place it is declared in. */
   at: readonly string[];
   truth: Truth;
-  form: 'sum' | 'parameters' | 'each' | 'ends';
+  form: 'sum' | 'parameters' | 'each' | 'ends' | 'bodies';
+  /** Every value the constraint reads is the same as where it is declared, so the row there may stand for this place. */
+  asDeclared?: boolean;
+  /** The readers that may leave it open: a value a special replaces is not read at all, the numeric check reads no `A::b` and the others one that is a mass only in some units, and what is asserted is proved by none. */
+  mayBeOpen?: 'all' | 'numeric' | 'proofs';
 }
 export interface DrawnForms { text: string; wants: Wanted[] }
 
@@ -79,8 +87,10 @@ class Forms {
     else this.out.push(`part ${part} : ${def} { ${redefs.join(' ')} }`);
     return { own, given, def, parts: special ? [part, `${def}s`] : [part] };
   }
-  private want(form: Wanted['form'], def: string, name: string, parts: readonly string[], own: Truth, given: Truth): void {
-    this.wants.push({ constraint: `${def}::${name}`, at: [], truth: own, form }, { constraint: `${def}::${name}`, at: parts, truth: given, form });
+  private want(form: Wanted['form'], h: { def: string; parts: readonly string[]; own: Amounts; given: Amounts }, name: string, truth: (v: Amounts) => Truth, reads: readonly string[], mayBeOpen?: Wanted['mayBeOpen']): void {
+    const more = mayBeOpen === undefined ? {} : { mayBeOpen };
+    const constraint = `${h.def}::${name}`;
+    this.wants.push({ constraint, at: [], truth: truth(h.own), form, ...more }, { constraint, at: h.parts, truth: truth(h.given), form, asDeclared: reads.every((k) => h.own[k] === h.given[k]), ...more });
   }
 
   /** `sum((a, b, c)) <= limit`, plainly, times a number, beside another term, or through a feature worked out from it. */
@@ -102,7 +112,7 @@ class Forms {
     const h = this.holder(n, [...names, 'most'], mass, shape === 3
       ? `attribute total : ${mass ? 'MassValue' : 'Real'} = ${left}; constraint ${name} { total ${op} most }`
       : `constraint ${name} { ${left} ${op} most }`);
-    this.want('sum', h.def, name, h.parts, this.judge(total(h.own), op, h.own.most), this.judge(total(h.given), op, h.given.most));
+    this.want('sum', h, name, (v) => this.judge(total(v), op, v.most), [...names, 'most']);
   }
 
   /** A constraint definition with parameters, and a usage that gives them values, by either way of writing them. */
@@ -125,12 +135,13 @@ class Forms {
     const own = listed ? [p, r] : [p, q, r];
     const named = (f: string): string => ((own as string[]).includes(f) || d.chance(0.1) ? `H${n}::${f}` : f);
     const last = literal === undefined ? named('most') : this.written(literal, mass);
-    let def: string, use: string, value: (v: Amounts) => number | undefined;
+    let def: string, use: string, reads: readonly string[] = pick, value: (v: Amounts) => number | undefined;
     if (listed) {
       const chosen = d.chance(0.5) ? features : [...pick];
       def = `constraint def K${n} { ${word} ${p} : ${type}[0..*]; ${word} ${r} : ${type}; sum(${p}) ${op} ${r} }`;
       use = `${give(p, `(${chosen.map(named).join(', ')})`)} ${give(r, last)}`;
       value = (v) => this.add(chosen.map((k) => v[k]));
+      reads = chosen;
     } else {
       const minus = d.chance(0.4);
       def = `constraint def K${n} { ${word} ${p} : ${type}; ${word} ${q} : ${type}; ${word} ${r} : ${type}; ${p} ${minus ? '-' : '+'} 2 * ${q} ${op} ${r} }`;
@@ -140,7 +151,7 @@ class Forms {
     this.out.push(def);
     const h = this.holder(n, [...features, 'most'], mass, `constraint ${name} : K${n} { ${use} }`);
     const most = (v: Amounts): number | undefined => literal ?? v.most;
-    this.want('parameters', h.def, name, h.parts, this.judge(value(h.own), op, most(h.own)), this.judge(value(h.given), op, most(h.given)));
+    this.want('parameters', h, name, (v) => this.judge(value(v), op, most(v)), literal === undefined ? [...reads, 'most'] : reads);
   }
 
   /** `forAll` over several parts nothing tells apart, over parts written out, and through a parameter. */
@@ -168,6 +179,146 @@ class Forms {
     const second = several ? first : missing ? 'open' : this.judge(v, op, limit);
     const truth: Truth = first === 'false' || second === 'false' ? 'false' : first === 'open' || second === 'open' ? 'open' : 'true';
     this.wants.push({ constraint: `h${n}::${name}`, at: [], truth, form: 'each' });
+  }
+
+  /** A body that stands elsewhere: at a usage, under a default, behind a clause; and what is given in one place only. */
+  bodies(n: number): void { this[this.d.of(['defaults', 'clause', 'required', 'twice', 'elsewhere', 'plain', 'relisted'] as const)](n); }
+
+  /** A default at the definition or at the usage, which a part may replace: by a redefinition, by a path or by a binding. */
+  private defaults(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [atDef, atUse] = this.amounts(2);
+    const where = d.upTo(3);
+    const name = `c${n}`;
+    this.out.push(`constraint def K${n} { in p : ${type}; in q : ${type}${where === 0 || d.chance(0.3) ? ` default = ${this.written(atDef!, mass)}` : ''}; p ${op} q }`);
+    const q = where === 0 ? atDef! : atUse!;
+    const use = where === 0 ? '' : ` in q ${where === 1 ? 'default =' : '='} ${this.written(q, mass)};`;
+    const h = this.holder(n, ['a', 'most'], mass, `constraint ${name} : K${n} { in p = a;${use} }`);
+    // a value written with `=` is given once
+    const how = where === 2 ? 0 : d.upTo(5);
+    if (how < 2) return this.want('bodies', h, name, (v) => this.judge(v.a, op, q), ['a']);
+    this.want('bodies', h, name, (v) => this.judge(v.a, op, q), ['a'], 'all');
+    const other = this.amount();
+    const [x, value] = [`x${n}`, this.written(other, mass)];
+    this.out.push(
+      how === 2 ? `part ${x} : ${h.def} { constraint :>> ${name} { in :>> p; in :>> q = ${value}; } }`
+      : how === 3 ? `part ${x} : ${h.def} { attribute :>> ${name}.q = ${value}; }`
+      : `part ${x} : ${h.def} { attribute other : ${type} = ${value}; bind ${name}.q = other; }`,
+    );
+    const truth = this.judge(h.own.a, op, other);
+    this.wants.push({ constraint: `${h.def}::${name}`, at: [x], truth, form: 'bodies', mayBeOpen: 'all' });
+    for (const own of [name, '«ConstraintUsage»']) this.wants.push({ constraint: `${x}::${own}`, at: [], truth, form: 'bodies', mayBeOpen: 'all' });
+  }
+
+  /** `assert lim { … }`, or a special of it: the body and maybe a default are those of a constraint, not of a definition. */
+  private clause(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const typed = d.chance(0.4);
+    const most = this.amount();
+    const given = d.chance(0.7);
+    const body = `p ${op} q`;
+    if (typed) this.out.push(`constraint def K${n} { in p : ${type}; in q : ${type}; ${body} }`);
+    this.out.push(`constraint lim${n}${typed ? ` : K${n}` : ''} { in p : ${type}; in q : ${type}${given ? '' : ` default = ${this.written(most, mass)}`};${typed ? '' : ` ${body}`} }`);
+    this.wants.push({ constraint: `lim${n}`, at: [], truth: 'open', form: 'bodies' });
+    // an assertion that is false leaves nothing to prove in the whole text, so only one that holds everywhere is written as one
+    const [u, v] = [this.amount(), this.amount()];
+    const all = this.judge(u, op, most) === 'true' && this.judge(v, op, most) === 'true';
+    const name = all ? `lim${n}` : `c${n}`;
+    const use = `${all ? `assert lim${n}` : `constraint c${n} :> lim${n}`} { in p = a;${given ? ` in q = ${this.written(most, mass)};` : ''} }`;
+    this.out.push(`part def H${n} { attribute a : ${type} default = ${this.written(u, mass)}; ${use} }`, `part h${n} : H${n} { attribute :>> a = ${this.written(v, mass)}; }`);
+    this.want('bodies', { def: `H${n}`, parts: [`h${n}`], own: { a: u }, given: { a: v } }, name, (x) => this.judge(x.a, op, most), ['a'], all ? 'proofs' : undefined);
+  }
+
+  /** A requirement that requires, or assumes, a constraint of a definition. */
+  private required(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [u, v] = [this.amount(), this.amount()];
+    const word = d.chance(0.75) ? 'require' : 'assume';
+    this.out.push(
+      `constraint def K${n} { in p : ${type}; in q : ${type}; p ${op} q }`,
+      `requirement r${n} { attribute a : ${type} = ${this.written(u, mass)}; attribute most : ${type} = ${this.written(v, mass)}; ${word} constraint c${n} : K${n} { in p = a; in q = most; } }`,
+    );
+    this.wants.push({ constraint: `r${n}::c${n}`, at: [], truth: this.judge(u, op, v), form: 'bodies', ...(word === 'assume' ? { mayBeOpen: 'all' as const } : {}) });
+  }
+
+  /** Two equal amounts in a list, and one feature that is in it twice. */
+  private twice(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [u, v] = [this.amount(), this.amount()];
+    const list = d.of([['a', 'b'], ['a', 'a'], ['a', 'b', 'a'], ['b', 'b', 'c']] as const);
+    const amounts: Amounts = { a: u, b: u, c: v };
+    const total = this.add(list.map((k) => amounts[k]))!;
+    const most = d.chance(0.6) ? total : this.near(total - u);
+    const through = d.chance(0.5);
+    if (through) this.out.push(`constraint def K${n} { in xs : ${type}[0..*]; in most : ${type}; sum(xs) ${op} most }`);
+    const call = through ? `constraint c${n} : K${n} { in xs = (${list.join(', ')}); in most = h${n}.most; }` : `constraint c${n} { sum((${list.join(', ')})) ${op} most }`;
+    this.out.push(`part h${n} { ${(['a', 'b', 'c'] as const).map((k) => `attribute ${k} : ${type} = ${this.written(amounts[k]!, mass)};`).join(' ')} attribute most : ${type} = ${this.written(most, mass)}; ${call} }`);
+    this.wants.push({ constraint: `h${n}::c${n}`, at: [], truth: this.judge(total, op, most), form: 'bodies' });
+  }
+
+  /** A body that reads a value of a package, by a name whose last part is a parameter as well. */
+  private elsewhere(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const there = this.amount();
+    const beside = d.chance(0.5);
+    this.out.push(`package Cfg${n} { attribute q : ${type} = ${this.written(there, mass)}; }`, `constraint def K${n} { in p : ${type}; in q : ${type}; ${beside ? `p + Cfg${n}::q ${op} q` : `p ${op} Cfg${n}::q and q ${op} q + Cfg${n}::q`} }`);
+    const h = this.holder(n, ['a', 'most'], mass, `constraint c${n} : K${n} { in p = a; in q = most; }`);
+    this.want('bodies', h, `c${n}`, (v) => {
+      if (beside) return this.judge(this.add([v.a, there]), op, v.most);
+      const [x, y] = [this.judge(v.a, op, there), this.judge(v.most, op, this.add([v.most, there]))];
+      return x === 'false' || y === 'false' ? 'false' : x === 'open' || y === 'open' ? 'open' : 'true';
+    }, ['a', 'most'], mass ? 'all' : 'numeric');
+  }
+
+  /** A plain number beside a mass, in the body or as the value of a parameter: which unit it is in is said nowhere. */
+  private plain(n: number): void {
+    const { d } = this;
+    const op = d.of(OPS);
+    const [u, v] = [this.amount(), this.amount()];
+    const inBody = d.chance(0.5);
+    this.out.push(
+      `constraint def K${n} { in p : MassValue;${inBody ? '' : ' in q : MassValue;'} p ${op} ${inBody ? (v / 1000).toFixed(1) : 'q'} }`,
+      `part h${n} { attribute a : MassValue = ${this.written(u, true)}; constraint c${n} : K${n} { in p = a;${inBody ? '' : ` in q = ${(v / 1000).toFixed(1)};`} } }`,
+    );
+    this.wants.push({ constraint: `h${n}::c${n}`, at: [], truth: 'none', form: 'bodies' });
+  }
+
+  /** A list a part gives anew, longer or shorter. */
+  private relisted(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const names = ['a', 'b', 'c'];
+    const [one, two] = [['a', 'b'], d.of([['a', 'b', 'c'], ['c'], ['b', 'c']])];
+    const values: Amounts = Object.fromEntries(this.amounts(3).map((v, i) => [names[i]!, v]));
+    const again = d.chance(0.7);
+    const total = (list: readonly string[]): number => this.add(list.map((k) => values[k]))!;
+    const most = d.of([total(one), total(two), this.amount()]);
+    this.out.push(
+      `part def H${n} { ${names.map((k) => `attribute ${k} : ${type} = ${this.written(values[k]!, mass)};`).join(' ')} attribute xs : ${type}[0..*] ${again ? 'default ' : ''}= (${one.join(', ')}); constraint c${n} { sum(xs) ${op} ${this.written(most, mass)} } }`,
+      `part h${n} : H${n} {${again ? ` attribute :>> xs = (${two.join(', ')});` : ''} }`,
+    );
+    const more = again ? { mayBeOpen: 'all' as const } : {};
+    this.wants.push(
+      { constraint: `H${n}::c${n}`, at: [], truth: this.judge(total(one), op, most), form: 'bodies', ...more },
+      { constraint: `H${n}::c${n}`, at: [`h${n}`], truth: this.judge(total(again ? two : one), op, most), form: 'bodies', asDeclared: !again, ...more },
+    );
   }
 
   /** An interface definition with a constraint over its ends, and interfaces that connect ports with amounts of their own. */
@@ -225,6 +376,6 @@ export function drawForms(seed: number): DrawnForms {
   const f = new Forms(seed);
   const d = new Draw(seed);
   const n = 2 + d.upTo(3);
-  for (let i = 1; i <= n; i++) f[d.of(['sum', 'parameters', 'each', 'ends'] as const)](i);
+  for (let i = 1; i <= n; i++) f[d.of(['sum', 'parameters', 'each', 'bodies', 'bodies', 'ends'] as const)](i);
   return { text: f.text(), wants: f.wants };
 }
