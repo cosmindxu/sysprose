@@ -10,6 +10,7 @@ import {
   obligationsOf,
   solveFeasible,
 } from '../../src/semantics/index';
+import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '@text/load';
 import { parseModel } from '@text/index';
 import { boundSourceIn, defaultStandsIn, headFixersDifferAt, headStandsAgainstAt, headTwoValuesAt, instanceIndexSeam, unfixedDefaultsDifferAt } from '../../src/semantics/defining-equation';
@@ -521,7 +522,7 @@ describe('checkConstraintsNumeric — a feature an assert typed by an inequality
     for (const inP of [true, false]) {
       const row = await rowOf('', inP);
       expect([row.result, row.imposed ?? false]).toEqual(['unknown', false]);
-      expect(row.reason).toContain('a typed assert');
+      expect(row.reason).toContain('an assert constrains it');
     }
   });
 
@@ -537,7 +538,7 @@ describe('checkConstraintsNumeric — a feature an assert typed by an inequality
     ]) {
       const row = await check(`package TJ { ${cd} part def P { attribute L : ScalarValues::Real; ${body} } part p : P; constraint t1 { p.L == 200.0 } }`, 'TJ::t1');
       expect([row.result, row.imposed ?? false]).toEqual(['unknown', false]);
-      expect(row.reason).toContain('a typed assert');
+      expect(row.reason).toContain('an assert constrains it');
     }
     const row = await check(
       `package TJ { attribute limit : ScalarValues::Real; constraint def Cd { in x : ScalarValues::Real; x <= limit }
@@ -585,7 +586,8 @@ describe('checkConstraintsNumeric — a plain constraint typed by a constraint d
   it('files none where there is no constraint definition to read: a subsetting of a usage with a body, a body of its own', async () => {
     const byName = await rows('constraint own : Newton { force > 0.0 } constraint c1 { force > 0.0 } constraint c2 :> c1;');
     expect(byName.has('TQ::car::c2')).toBe(false);
-    expect(byName.get('TQ::car::own')!.result).toBe('satisfied');
+    // Its own body and Newton's both hold: read by one of them it would be half read.
+    expect(byName.get('TQ::car::own')!.result).toBe('unknown');
   });
 });
 
@@ -2287,5 +2289,18 @@ describe('W5 — a group of more than 120 linked equations names the cap', () =>
     expect(rows.get('c0')!.reason).toBe(
       'the solve did not converge: y and x are where it stopped, at a point that misses an equation of the model it solved, so that point is no solution and this relation is not judged at it',
     );
+  });
+});
+
+describe('what an assert reads outside its owner is no design freedom', () => {
+  it.each([
+    ['written out', 'assert constraint ea { X::p.load <= 100.0 }'],
+    ['typed', 'assert constraint ea : Low { in x = X::p.load; }'],
+  ])('%s', async (_, asserted) => {
+    const { model: m } = await loadModelText(`package X { private import ScalarValues::*; constraint def Low { in x : Real; x <= 100.0 }
+      part def P { attribute load : Real; } part def Q { part p : P; } part p : P;
+      part q : Q { ${asserted} } constraint t { p.load == 200.0 } }`);
+    const row = checkConstraintsNumeric(pathValuesNested(m!)).find((r) => m!.qualifiedName(r.id) === 'X::t')!;
+    expect([row.result, row.reason]).toEqual(['unknown', expect.stringContaining('an assert constrains it')]);
   });
 });

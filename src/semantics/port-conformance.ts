@@ -308,6 +308,44 @@ export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFea
   return out;
 }
 
+/** A directed feature of a port or of a port in it, by its path from the port: `i.x`. */
+export interface PortItem {
+  el: ElementRecord;
+  name: string;
+  /** Absent where it is not known which way it goes, for the reason `open`. */
+  direction?: Direction;
+  /**
+   * `contradicts`: the types of a port on the way give it both ways ({@link conjugationConflict}). `readings`: the `~` of a port
+   * around the one that has it turns it by one reading of §7.12.1 and not by the other ({@link effectiveDirection}, {@link portMismatches}).
+   */
+  open?: 'contradicts' | 'readings';
+}
+
+/**
+ * All a port carries: its own directed features and those of the ports in it, which are features of it (§7.12.1), each with the
+ * direction it has seen from outside the port. The two readings of a `~` around a port in a port are both worked out, and a
+ * direction is given where they agree.
+ */
+export function portItemsOf(model: Model, portId: ElementId): PortItem[] {
+  const out: PortItem[] = [];
+  const walk = (id: ElementId, path: string, turned: boolean, bothWays: boolean, above: ReadonlySet<ElementId>, depth: number): void => {
+    const own = featuresByKind(model, id, false);
+    for (const f of own.directed) {
+      const name = `${path}${f.name}`;
+      if (f.contradicts || (bothWays && f.direction !== 'inout')) out.push({ el: f.el, name, open: 'contradicts' });
+      else if (turned && f.direction !== 'inout') out.push({ el: f.el, name, open: 'readings' });
+      else out.push({ el: f.el, name, direction: f.direction });
+    }
+    if (depth >= MAX_NEST) return;
+    // A port in one of its own definition would go on for ever.
+    const types = declaredDefinitions(model, id).map((t) => t.id);
+    if (types.some((t) => above.has(t))) return;
+    for (const n of own.nested) walk(n.el.id, `${path}${n.name}.`, turned !== portConjugated(model, id), bothWays || turnedBothWays(model, id, n.el), new Set([...above, ...types]), depth + 1);
+  };
+  walk(portId, '', false, false, new Set(), 0);
+  return out;
+}
+
 export interface PortMismatch {
   /** The port whose feature found no match. */
   port: ElementId;

@@ -17,6 +17,7 @@
 
 import type { ElementId, ElementRecord } from '@core/index';
 import { Model } from '@core/index';
+import { requirementLinks } from '@semantics/requirement-links';
 import type { AllocationMatrix } from './types';
 
 /* ─────────────────────────────── helpers ───────────────────────────────── */
@@ -65,8 +66,8 @@ function scopeIds(model: Model, excludeLibrary: boolean): Set<ElementId> {
  * Build a traceability matrix: rows are in-scope elements whose metaclass is in
  * `fromKind`, columns are in-scope elements whose metaclass is in `toKind`, and
  * a cell `(row, col)` is populated for every relationship whose metaclass is in
- * `relKind` and whose first source endpoint is `row` and first target endpoint
- * is `col`. Library elements (and relationships/cells touching them) are
+ * `relKind` that links `row` to `col`, by an edge or by a statement that writes
+ * none (`src/semantics/requirement-links.ts`). Library elements (and relationships/cells touching them) are
  * excluded by default. Row and column order follows model declaration order.
  */
 export function buildTraceabilityMatrix(
@@ -93,15 +94,9 @@ export function buildTraceabilityMatrix(
   const colIds = new Set(colEls.map((e) => e.id));
 
   const cells: AllocationMatrix['cells'] = [];
-  for (const r of model.all()) {
-    if (!relSet.has(r.eClass)) continue;
-    if (excludeLibrary && r.attrs.isLibrary === true) continue;
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt) continue;
-    if (rowIds.has(src) && colIds.has(tgt)) {
-      cells.push({ rowId: src, colId: tgt, relId: r.id, kind: cellKind(r.eClass) });
-    }
+  for (const kind of relSet) for (const { by, requirement, statement } of requirementLinks(model, kind)) {
+    if (excludeLibrary && model.get(statement)?.attrs.isLibrary === true) continue;
+    if (rowIds.has(by) && colIds.has(requirement)) cells.push({ rowId: by, colId: requirement, relId: statement, kind: cellKind(kind) });
   }
 
   return {
@@ -115,7 +110,7 @@ export function buildTraceabilityMatrix(
 /* ──────────────────────── allocation convenience ───────────────────────── */
 
 /**
- * Build a matrix from the *actual* endpoints of every `relEClass` relationship
+ * Build a matrix from what every `relEClass` relationship links
  * in scope: rows are the distinct source elements (first-seen order), columns
  * the distinct target elements. Only endpoints that resolve to non-library
  * elements participate.
@@ -131,12 +126,8 @@ function matrixFromEndpoints(
   const colSeen = new Set<ElementId>();
   const cells: AllocationMatrix['cells'] = [];
 
-  for (const r of model.all()) {
-    if (r.eClass !== relEClass) continue;
-    if (r.attrs.isLibrary === true) continue;
-    const src = r.source?.[0];
-    const tgt = r.target?.[0];
-    if (!src || !tgt || !scope.has(src) || !scope.has(tgt)) continue;
+  for (const { by: src, requirement: tgt, statement } of requirementLinks(model, relEClass)) {
+    if (model.get(statement)?.attrs.isLibrary === true || !scope.has(src) || !scope.has(tgt)) continue;
     const srcEl = model.get(src);
     const tgtEl = model.get(tgt);
     if (!srcEl || !tgtEl) continue;
@@ -148,7 +139,7 @@ function matrixFromEndpoints(
       colSeen.add(tgt);
       colEls.push(tgtEl);
     }
-    cells.push({ rowId: src, colId: tgt, relId: r.id, kind: cellKind(relEClass) });
+    cells.push({ rowId: src, colId: tgt, relId: statement, kind: cellKind(relEClass) });
   }
 
   return {

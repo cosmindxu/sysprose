@@ -54,15 +54,22 @@ function judge(seed: number, drawn: DrawnForms, said: readonly Said[], tally: Ta
     else answered.add(key(want, s.reader));
   }
   for (const w of drawn.wants) {
-    if (w.truth === 'open') continue;
-    for (const r of READERS) tally.bump(`${w.form}, ${w.at.length === 0 ? 'declared' : 'in a part'}, ${r}: ${answered.has(key(w, r)) ? 'answered' : 'lost'}`);
+    if (w.truth === 'open' || w.same) continue;
+    // One answer given under two names is one answer, and what the text leaves open needs none.
+    if (w.truth === 'none' || (w.mayBeOpen === 'all' && w.constraint.includes('«'))) continue;
+    for (const r of READERS) {
+      const declared = drawn.wants.find((o) => o.constraint === w.constraint && o.at.length === 0);
+      const has = answered.has(key(w, r)) || (w.asDeclared === true && declared !== undefined && answered.has(key(declared, r)));
+      const word = has ? 'answered' : w.mayBeOpen === 'all' || w.mayBeOpen === r || (w.mayBeOpen === 'proofs' && (r === 'smt' || r === 'literal')) ? 'open by a rule' : 'lost';
+      tally.bump(`${w.form}, ${w.at.length === 0 ? 'declared' : 'in a part'}, ${r}: ${word}`);
+    }
   }
 }
 
-export async function compareForms(seeds: Seeds): Promise<Compared> {
+export async function compareForms(seeds: Seeds, form: (seed: number) => DrawnForms = drawForms): Promise<Compared> {
   const tally = new Tally('forms');
   const draw = (seed: number): DrawnForms => {
-    const drawn = drawForms(seed);
+    const drawn = form(seed);
     return { ...drawn, text: `private import NumericalFunctions::sum; private import ControlFunctions::forAll;\n${drawn.text}` };
   };
   for await (const { model, drawn } of loaded(seeds, 40, draw, tally)) {

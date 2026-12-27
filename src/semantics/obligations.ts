@@ -127,6 +127,7 @@ import {
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { unreadHere } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
@@ -675,9 +676,7 @@ export function taggedStatements(model: Model, scopeId?: ElementId): TaggedState
     const clauses = clausesUnder.get(el.id) ?? [];
     if (!isRequirement(el.eClass) && clauses.length === 0) continue;
     const satisfiers = new Set<ElementId>();
-    for (const link of model.edgesTo(el.id)) {
-      if (SATISFY_LINKS.has(link.eClass)) for (const id of link.source ?? []) satisfiers.add(id);
-    }
+    for (const link of linksToRequirement(model, el.id, SATISFY_LINKS)) satisfiers.add(link.by);
     out.push({
       statement: ref(model, el),
       kind,
@@ -755,9 +754,8 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     if (isNonNormativeStatement(model, el.id) || underNonNormativeStatement(model, el)) continue;
     const raw = el.attrs.expression;
     if (typeof raw !== 'string' || raw.trim() === '') {
-      // An assert typed by a constraint definition and no body of its own: an axiom this lane does not read (A4). A
-      // plain one is read as a check by the check and the numeric surface (a5 S4/TY1A); on this lane it is an
-      // obligation, not an axiom, so it holds nothing back.
+      // Its body is written elsewhere, and this model is no reading that has it put in: an assert is then an axiom this
+      // lane does not read (A4), and a plain one an obligation, which holds nothing back.
       const typed = typedAssertRefusal(model, el);
       if (typed === undefined) continue;
       const contract = owningContract(model, el, byId);

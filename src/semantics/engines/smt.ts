@@ -72,6 +72,7 @@ import {
   type ConstraintCheck,
 } from '../evaluate-model';
 import { unreadCall } from '../calculation-calls';
+import { scopesOf } from '../constraint-generals';
 import { affineRational, rereadRelation, tieSentence, type PointValues } from '../exact';
 import {
   axiomCheckOf,
@@ -2305,7 +2306,7 @@ function readElsewhere(
     }
     return ids;
   };
-  const names = mergeMaps(el.ownerId != null ? scope(el.ownerId) : new Map(), scope(el.id));
+  const names = scopesOf(el).map(scope).reduce((outer, inner) => mergeMaps(outer, inner), new Map<string, ElementId>());
   for (const v of row.vars) {
     if (v.symbol !== undefined) continue;
     const id = names.get(v.path);

@@ -64,7 +64,7 @@ import {
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
 import { CONTROL_NODE_KINDS } from '@core/metamodel';
-import { effectiveNameOf, generalizationsOf, redefinedClosure } from '@semantics/inheritance';
+import { effectiveNameOf, generalizationsOf, goneAround, isRedefinedAway, redefinedClosure } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
   EVIDENCE_QUALIFIED_NAME,
@@ -2548,7 +2548,8 @@ class Mapper {
           const sourceChain = this.chainKept(r, sref, scope, el.eClass === 'Satisfy');
           this.model.setAttrs(el.id, { sourceRef: undefined, ...(sourceChain ? { sourceChain } : {}) });
           // `satisfy R by a::c` names S0's c by its letter, and a's as `a.c` does: which, the feature alone no longer says.
-          if (el.eClass === 'Satisfy' && this.isThroughUsage(sref, el)) this.model.setAttrs(el.id, { sourceSpelled: sref.trim() });
+          // Nor does it say that `S::c` was written of an S that has redefined c away, and names no part of it.
+          if (el.eClass === 'Satisfy' && this.needsSpelling(sref, el, r)) this.model.setAttrs(el.id, { sourceSpelled: sref.trim() });
           sourceResolved = true;
           // A `:>`-family relationship built while its source name was still
           // unbound defaulted to Subsetting (mapRelationshipStmt). Now that the
@@ -2975,7 +2976,7 @@ class Mapper {
     this.sayKept(node, form, why);
   }
 
-  private sayKept(node: AstNode, form: string, why: string): void {
+  private sayKept(node: AstNode, form: string, why: string, hint?: string): void {
     const code = 'mapper/kept-as-written';
     const text = (node.$cstNode?.text ?? form).replace(/\s+/g, ' ').slice(0, 80);
     this.diagnostics.push({
@@ -2985,7 +2986,7 @@ class Mapper {
       source: 'mapper',
       code,
       found: form,
-      hint: renderHint(code, { found: form }),
+      hint: hint ?? renderHint(code, { found: form }),
       ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
     });
   }
@@ -3620,12 +3621,18 @@ class Mapper {
     return out;
   }
 
-  /** Does `ref` go on with `::` after a usage (`a::c`, `W::n::c`)? */
-  private isThroughUsage(ref: string, el: ElementRecord): boolean {
+  /** Does `ref` go on with `::` after a usage (`a::c`, `W::n::c`), or name what the type it is read in has redefined away? */
+  private needsSpelling(ref: string, el: ElementRecord, found?: ElementRecord): boolean {
     const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+    const first = parts.length === 1 ? found : this.resolveRef(parts[0] ?? '', el.ownerId, el.id);
+    if (first !== undefined && goneAround(this.model, el.ownerId, first) !== undefined) return true;
     for (let i = 1, before = ''; i < parts.length; i += 2) {
       before += `${parts[i - 2] ?? ''}${parts[i - 1]!}`;
-      if (parts[i] === '::' && isUsage(this.resolveRef(before, el.ownerId, el.id)?.eClass ?? '')) return true;
+      if (parts[i] !== '::') continue;
+      const at = this.resolveRef(before, el.ownerId, el.id);
+      if (isUsage(at?.eClass ?? '')) return true;
+      const next = i + 1 === parts.length - 1 ? found : this.resolveRef(`${before}::${parts[i + 1]!}`, el.ownerId, el.id);
+      if (at !== undefined && next !== undefined && isRedefinedAway(this.model, at, next)) return true;
     }
     return false;
   }
@@ -4783,7 +4790,8 @@ class Mapper {
     // Specializations (resolved against the model built so far).
     for (const spec of node.specializations) this.applySpecialization(el, spec);
 
-    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and no check reads its definition');
+    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and a constraint in its definition is read in each allocation of this kind',
+      'Nothing has to change. A constraint written in it is checked for each allocation typed by it.');
     // Multiplicity — a real `[m..n]` count range, declared BEFORE the value.
     // A unit on the value (`= 1500 [kg]`) is a bracket expression and lands in
     // `attrs.unit` through `splitValueUnit`, never in attrs.multiplicity (the

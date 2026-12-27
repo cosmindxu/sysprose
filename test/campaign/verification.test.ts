@@ -2253,7 +2253,7 @@ describe('L8 — the verification-case method gate', () => {
     expect(forgiven.exitCode, '`verification/no-property` is not').toBe(2);
   });
 
-  it('finds both spellings, and says which one a traceability matrix could have seen', async () => {
+  it('finds both spellings, and the traceability matrix has the same links', async () => {
     const model = await modelFor(EXAMPLE);
     const r = await casesOf(EXAMPLE);
     const found = r.cases.cases.flatMap((c) =>
@@ -2264,29 +2264,16 @@ describe('L8 — the verification-case method gate', () => {
       'UAVSurveillanceVerification::linkQualification -objective-> UAVSurveillanceVerification::RangeRequirement',
       'UAVSurveillanceVerification::massBench -relationship-> UAVSurveillanceVerification::MassRequirement',
     ]);
-    // THE CROSS-CHECK, and the reason it is not an equality. `trace --relation
-    // verify` walks source→target pairs; `objective { verify R; }` builds a
-    // `Verify` whose source is EMPTY, because the case OWNS it rather than
-    // being one of its endpoints. So the matrix sees exactly the
-    // `verify R by V;` rows and no others — one link where the file states
-    // three — and that is a property of the matrix, not a defect in it.
+    // THE CROSS-CHECK: `trace --relation verify` reads both spellings too, so
+    // it has the same three links.
     const matrix = traceabilityMatrix(
       model,
       'VerificationCaseUsage',
       'RequirementDefinition',
       'Verify',
     );
-    expect(matrix.links.length).toBe(1);
-    const relationshipRows = found.filter((f) => f.includes('-relationship->'));
-    expect(
-      relationshipRows.length,
-      'every row the matrix can see must be a row this report found',
-    ).toBe(matrix.links.length);
-    const linked = matrix.links.map(
-      (l) =>
-        `${model.qualifiedName(l.from)} -relationship-> ${model.qualifiedName(l.to)}`,
-    );
-    expect(relationshipRows.sort()).toEqual(linked.sort());
+    const linked = matrix.links.map((l) => `${model.qualifiedName(l.from)} -> ${model.qualifiedName(l.to)}`);
+    expect(linked.sort()).toEqual(found.map((f) => f.replace(/-(objective|relationship)->/, '->')).sort());
   });
 
   it('refuses to write a verdict for a case the method gate did not judge', async () => {
