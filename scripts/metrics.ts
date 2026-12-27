@@ -27,6 +27,7 @@ import { compareActions, compareMachines, compareRunValues, compareWalk } from '
 import { AREAS, type Area, type Compared, type Seeds } from '../test/support/compared/compared';
 import { compareBounds, compareProofs } from '../test/support/compared/design-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
+import { compareForms } from '../test/support/compared/form-answers';
 import { compareRefinement } from '../test/support/compared/promise-answers';
 import { compareValues } from '../test/support/compared/requirement-answers';
 import { ANSWERABLE } from './lib/omg-answerable';
@@ -37,7 +38,7 @@ const DASHBOARD = join(ROOT, 'scripts', 'todo-dashboard');
 
 const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
-  actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks,
+  actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────
