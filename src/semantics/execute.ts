@@ -285,6 +285,9 @@ export function runActionFlow(
   }
   const res = walkActionFlow(ctx, from ?? actionId, 0);
   for (const n of [...valueStore.keys()]) if (anyOf(n) === n || n === anyOf()) valueStore.delete(n);
+  // One value is shown once, under the name its step has here.
+  const shown = combinedScope(model, action);
+  for (const n of [...valueStore.keys()]) if (n.includes('.') && shown.known(n) !== n && valueStore.has(shown.known(n)) && Object.is(valueStore.get(n), valueStore.get(shown.known(n)))) valueStore.delete(n);
   return {
     steps: res.steps,
     edgesFired: res.edgesFired,
@@ -355,7 +358,7 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   //    inside a COMPOSITE sub-action (those execute internally on recursion).
   //    The steps it inherits stand before its own: all of them are its steps.
   const body = stepsOf(model, action);
-  if (body.why !== undefined) ctx.unread.push(`${action.declaredName ?? 'a step'}: ${body.why}`);
+  const mixedSaid = body.why === undefined ? undefined : ctx.unread.push(`${effectiveNameOf(model, action) ?? 'a step'}: ${body.why}`) - 1;
   const providers = new Set<ElementId>([actionId, ...providersOf(model, action).map((g) => g.id)]);
   const allFlow = body.elements.filter(isFlowNode);
   const loopNodes = allFlow.filter(isLoopNode);
@@ -629,7 +632,10 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
 
     // Node effect against the value store (assignment / accept / send / loop).
     // What a loop or an `if` with a name leaves in its features is read by their path (`a.k`), as any step's.
-    const leaveLoop = runsItsBody(el) && (el.declaredName !== undefined || !isLoopNode(el)) && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
+    // So is what one that does nothing gives, where it stands in the place of another: `s1.o` is the 5 of `action :>> s1 { out :>> o := 5; }`.
+    const subId = subBehaviorOf(model, el);
+    const holds = runsItsBody(el) ? el.declaredName !== undefined || !isLoopNode(el) : subId === undefined && el.eClass === 'ActionUsage' && redefinedClosure(model, el).length > 0;
+    const leaveLoop = holds && valuesOf(model, el).size > 0 ? enterBehavior(ctx, scope, el, el) : undefined;
     const eff = performNode(ctx, el, scope);
     leaveLoop?.();
     if (eff.note !== undefined) step.note = eff.note;
@@ -637,7 +643,6 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
 
     // COMPOSITE / CALL action: recurse into the sub-behavior (depth-bounded,
     // cycle-safe), wrapping its steps in enter/exit markers.
-    const subId = subBehaviorOf(model, el);
     if (subId !== undefined && depth < ctx.maxDepth && !ctx.visited.has(subId)) {
       const subEl = model.get(subId)!;
       const enter: ExecutionStep = {
@@ -753,6 +758,12 @@ function walkActionFlow(ctx: WalkContext, actionId: ElementId, depth: number): W
   const apartSaid = changed.length === 0 ? '' : `, and what ${named(changed)} is not told: the text puts ${apart.length === 1 ? 'it' : 'them'} in no order with the others (SysML v2 §7.17.2)`;
   if (apart.length > 0) ctx.unread.push(`${apart.map((n) => n.declaredName ?? `the unnamed ${n.eClass}`).slice(0, 3).join(', ')}${apart.length > 3 ? ` and ${apart.length - 3} more` : ''}: nothing in the text leads to ${apart.length === 1 ? 'it' : 'them'} from the start, so ${apart.length === 1 ? 'it was' : 'they were'} not run${apartSaid}`);
 
+  // An `if` or a loop it has beside them may have been performed at any time, or not at all: what it changes is not told, nor what went by it.
+  if (mixedSaid !== undefined) {
+    const names = record.maybe(body.left.map((g) => g.id), 0n);
+    if (names.length > 0) ctx.unread[mixedSaid] += `, so what ${named(names)} is not told`;
+  }
+
   if (ctx.halted === true) return { steps, edgesFired, complete: false };
   const complete = active.length === 0;
   // The steps ran out before the end of the action: what is left is not performed, and the action is not done.
@@ -831,6 +842,11 @@ function performNode(ctx: WalkContext, el: ElementRecord, scope: Scope): NodeEff
     if (!runsItsBody(el) && (statementPerformed(ctx.model, el) ?? el).eClass === 'AssignmentActionUsage') for (const id of touchOf(ctx.model, el, scope).writeIds) ctx.valueById.set(id, undefined);
     // A branch or a loop that was not run, or not to its end: what it would have changed has not the value it had before.
     const names = runsItsBody(el) && passes.halted !== true && isRunScope(scope) ? withhold(ctx.model, scope, ctx.valueStore, touchOf(ctx.model, el, scope), ctx.valueById, ctx.lost) : [];
+    // What it has of its own has the name of its own while it is performed ({@link enterBehavior}).
+    if (runsItsBody(el) && passes.halted !== true) {
+      const { writeIds } = touchOf(ctx.model, el, scope);
+      for (const [n, f] of valuesOf(ctx.model, el)) if ([f, ...redefinedClosure(ctx.model, f)].some((g) => writeIds.has(g.id))) lose(ctx.valueStore, n, ctx.lost);
+    }
     const said = names.length === 0 ? eff.unread : `${eff.unread}, and what ${named(names)} from there on is not told`;
     // A step performed again and again says it once.
     if (!ctx.unread.includes(said)) ctx.unread.push(said);
@@ -884,8 +900,8 @@ function namesChanged(model: Model, scope: Scope, store: ReadonlyMap<string, unk
     if (n === undefined) continue;
     const here = meant(n);
     if (here?.id === id || (here === undefined && store.has(n))) out.add(n);
-    const path = `${model.get(f!.ownerId ?? '')?.declaredName}.${n}`;
-    if (store.has(path)) out.add(path);
+    const owner = model.get(f!.ownerId ?? '');
+    for (const c of owner === undefined ? [] : namesOfStep(model, owner)) if (store.has(`${c}.${n}`)) out.add(`${c}.${n}`);
   }
   return [...out];
 }
@@ -899,7 +915,12 @@ function lose(store: Map<string, unknown>, name: string, lost?: Set<string>): vo
 /** Take back the values of what `touch` changes: which of several they are is not told. The names are given back. */
 function withhold(model: Model, scope: Scope, store: Map<string, unknown>, touch: Pick<Touch, 'writes' | 'writeIds'>, valueById?: Map<ElementId, unknown>, lost?: Set<string>): string[] {
   const names = namesChanged(model, scope, store, touch);
-  for (const n of names) lose(store, nameKept(store, scope, n), lost);
+  for (const n of names) {
+    const here = store.has(n) && n.includes('.');
+    lose(store, nameKept(store, scope, n), lost);
+    // A step that stands in the place of another is called by the name of either ({@link namesOfStep}).
+    if (here) lose(store, n, lost);
+  }
   // Under its feature, a value that is not told is there and has none: a flow from it brings that ({@link propagateFlows}).
   for (const id of touch.writeIds) valueById?.set(id, undefined);
   return names.filter((n) => !n.startsWith('*')).sort();
@@ -1203,6 +1224,9 @@ function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, 
   };
   const own = valuesOf(model, sub);
   const pins = step.id === sub.id ? own : valuesOf(model, step);
+  // `action :>> s1 { … }` has the name of what it stands in the place of, and what `s1.o` names there is its own (KerML §7.3.4.5).
+  const called = namesOfStep(model, step);
+  const replaced = new Set(redefinedClosure(model, step).map((g) => g.id));
   const same = (a: ElementRecord, b: ElementRecord): boolean => inner.isA(a, b.id) || inner.isA(b, a.id) || restatesParameter(model, a, b);
   const meantIn = (name: string): ElementRecord | undefined => inner.feature(name) ?? (name.includes('.') ? undefined : inner.around(name));
   /** Does the name mean one thing around the step and another in it? */
@@ -1245,7 +1269,7 @@ function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, 
     else if (pin !== undefined && step.id !== sub.id && pin.ownerId === step.id && (pin.attrs.value !== undefined || (f.attrs.direction !== 'out' && bindingEquivalenceClasses(model).some((c) => c.includes(pin.id))))) {
       const into = ' given';
       const text = pin.attrs.value;
-      const path = step.declaredName === undefined ? undefined : `'${step.declaredName}'.'${name}'`;
+      const path = called.length === 0 ? undefined : `'${called[0]}'.'${name}'`;
       const scope = withNames(around, new Map([[into, f]]));
       if (path !== undefined) values.set(name, evalStr(path, known, scope, into));
       else if (typeof text === 'number' || typeof text === 'string') values.set(name, evalStr(typeof pin.attrs.unit === 'string' ? `(${text}) [${pin.attrs.unit}]` : String(text), known, scope, into));
@@ -1281,11 +1305,15 @@ function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, 
     for (const [name, f] of own) {
       const v = store.has(name) ? store.get(name) : inner(name);
       const pin = pins.get(name) ?? f;
-      for (const x of new Set([f, pin])) {
+      const stands = [f, pin].flatMap((x) => redefinedClosure(model, x)).filter((g) => g.ownerId !== null && replaced.has(g.ownerId));
+      for (const x of new Set([f, pin, ...stands])) {
         valueById.set(x.id, v === undefined ? undefined : convertInto(model, f.id, x.id, v));
       }
-      const path = `${step.declaredName}.${name}`;
-      if (step.declaredName !== undefined && around.feature(path) !== undefined && (taken.has(name) || store.has(path) || valueById.get(pin.id) !== around(path))) left.set(path, valueById.get(pin.id));
+      // Under each name it has: a step written in the definition calls it by the one it has there, whatever stands in its place here.
+      for (const c of called) {
+        const path = `${c}.${name}`;
+        if (around.feature(path) !== undefined && (called.length > 1 || replaced.size > 0 || taken.has(name) || store.has(path) || valueById.get(pin.id) !== around(path))) left.set(path, valueById.get(pin.id));
+      }
     }
     for (const name of [...store.keys()]) {
       // What `sub` holds under a name that is none around it stays to be read.
@@ -1304,6 +1332,9 @@ function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, 
     if (others.size > 0) withhold(model, around, store, touchOf(model, step, around), valueById, ctx.lost);
   };
 }
+
+/** The names a step is called by: its own, and those of the steps it stands in the place of. */
+const namesOfStep = (model: Model, step: ElementRecord): string[] => [...new Set([step, ...redefinedClosure(model, step)].flatMap((g) => g.declaredName ?? []))];
 
 /** Seed the FEATURE-ID value store from the literal pin/feature values in `behavior`. */
 function seedStoreById(
@@ -1383,21 +1414,25 @@ function providersOf(model: Model, node: ElementRecord, into = new Map<ElementId
 
 /**
  * What the action `action` is made of: what it has from {@link stepSources}, then what it holds itself. A step of its own that
- * redefines an inherited one stands in its place. `why` says what of it cannot be put together.
+ * redefines an inherited one stands in its place. `why` says what of it cannot be put together, and `left` holds the loops and the `if`s
+ * that are its steps as well and are in none of its elements.
  */
-function stepsOf(model: Model, action: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): { elements: ElementRecord[]; why?: string } {
+function stepsOf(model: Model, action: ElementRecord, seen: ReadonlySet<ElementId> = new Set()): { elements: ElementRecord[]; why?: string; left: ElementRecord[] } {
   const own = model.descendants(action.id);
   const sources = seen.has(action.id) ? [] : stepSources(model, action);
-  if (sources.length === 0) return { elements: own };
+  if (sources.length === 0) return { elements: own, left: [] };
   const out = new Map<ElementId, ElementRecord>();
+  const left = new Set<ElementRecord>();
   let why: string | undefined;
   for (const g of sources) {
     if (runsItsBody(g)) {
+      left.add(g);
       why ??= `it has the steps of \`${model.qualifiedName(g.id) || g.id}\`, which is a loop or an \`if\`, beside others, and nothing says when they are performed`;
       continue;
     }
     const from = stepsOf(model, g, new Set([...seen, action.id]));
     why ??= from.why;
+    for (const g of from.left) left.add(g);
     for (const e of from.elements) if (!out.has(e.id)) out.set(e.id, e);
   }
   const stands = new Map<ElementId, ElementId>();
@@ -1414,6 +1449,7 @@ function stepsOf(model: Model, action: ElementRecord, seen: ReadonlySet<ElementI
   return {
     elements: stands.size === 0 ? all : all.map((e) => ([...(e.source ?? []), ...(e.target ?? [])].some((x) => stands.has(x)) ? { ...e, source: e.source?.map(at), target: e.target?.map(at) } : e)),
     ...(why === undefined ? {} : { why }),
+    left: [...left],
   };
 }
 
@@ -1446,16 +1482,20 @@ function foreignName(model: Model, action: ElementRecord, nodes: readonly Elemen
 /**
  * The behavior a node executes as a sub-behavior, or `undefined` when it is a
  * plain leaf action. A COMPOSITE action returns its own id (its nested sub-flow
- * runs, with the steps it inherits: {@link stepsOf}); a CALL action, which has
- * all its steps from one other (`perform a;`, `action f : F;`), returns the id
+ * runs, with the steps it inherits: {@link stepsOf}), and so does one that
+ * states an inherited step anew; a CALL action, which has all its steps from one other (`perform a;`, `action f : F;`), returns the id
  * of that one.
  */
 function subBehaviorOf(model: Model, node: ElementRecord): ElementId | undefined {
   if (!isActionNode(node) || runsItsBody(node)) return undefined;
   const from = stepSources(model, node);
-  if (holdsSteps(model, node) || from.length > 1) return node.id;
+  if (holdsSteps(model, node) || from.length > 1 || (from.length > 0 && restatesStep(model, node))) return node.id;
   return from[0]?.id;
 }
+
+/** Does `node` hold a step that redefines one it inherits: with other values, though it may do nothing itself (`action :>> s1 { out :>> o := 5; }`)? */
+const restatesStep = (model: Model, node: ElementRecord): boolean =>
+  model.children(node.id).some((c) => isFlowNode(c) && model.relationshipsFrom(c.id).some((r) => r.eClass === 'Redefinition'));
 
 /** Resolve the action a CALL node references (typing / subsetting / attr id). */
 function callTargetOf(model: Model, node: ElementRecord): ElementRecord | undefined {
@@ -1564,12 +1604,22 @@ function propagateFlows(ctx: WalkContext, flows: FlowEdge[], scope: RunScope): v
     const f = name === undefined ? undefined : scope.feature(name);
     return f === undefined || f.id === pin ? name : undefined;
   };
+  // What an `accept` waits for is in the store under its name, and so is what the caller of the run gave. Under the name of a pin
+  // of any other step the store may hold what another step left (`out o` of two of them).
+  const ownName = (pin: ElementId): string | undefined => {
+    const name = byName(pin);
+    if (name === undefined || ctx.given.has(name) || scope.feature(name)?.id === pin) return name;
+    const of = model.get(model.get(pin)?.ownerId ?? '');
+    if (model.get(pin)?.eClass === 'AcceptActionUsage' || of?.eClass === 'AcceptActionUsage') return name;
+    // And so is the one an assignment has itself and gives.
+    return of?.eClass === 'AssignmentActionUsage' && of.attrs.target === name ? name : undefined;
+  };
   let changed = true;
   let guard = flows.length + 4;
   while (changed && guard-- > 0) {
     changed = false;
     for (const flow of flows) {
-      const from = byName(flow.source);
+      const from = ownName(flow.source);
       // A feature of the action the flow is in has the value its steps gave the name.
       const own = from !== undefined && store.has(from) && scope.feature(from)?.id === flow.source;
       if (!own && !valueById.has(flow.source) && (from === undefined || !store.has(from))) continue;

@@ -142,7 +142,7 @@ import {
 } from './config';
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
-import { onlyWhile, outsideOf } from './outside';
+import { onlyWhile, outsideOf, redefinersOf } from './outside';
 import { ordersSpent, withinOrders } from './region-orders';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
@@ -174,6 +174,7 @@ import { payloadOf } from '../connectors';
 // A step written in a specialisation or a typed usage over the states it
 // inherits is a crossing like any other; the refusal names the inheritance,
 // because its remedy is not the one for a nested definition.
+import { bindingClassOf } from '../connectors';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedBy } from '../inheritance';
 import { quantityRefsIn } from '../units-eval';
 import { valueOf } from '../instance-read';
@@ -4161,31 +4162,72 @@ function reachRows(m: MachineReach): string {
 }
 
 /**
- * The contexts a machine written in a definition is read in besides its own: every type or usage below the definition
- * (not library content) that itself owns a redefinition of a name the machine's guards or effects read. `refusal` is
- * set where such a redefinition contradicts a value bound with `=` above it.
+ * What the machine reads, `asked` with it: the first names in its guards and effects, in the actions of its states and in the values it
+ * states itself, and the features those values rest on (`attribute x = y * 2;` is another x where an instance has another y).
  */
-export function instanceContextsOf(model: Model, machine: ElementRecord): { owner: ElementId; holder: ElementRecord; refusal?: string }[] {
-  const owner = machine.ownerId == null ? undefined : model.get(machine.ownerId);
-  if (owner === undefined || owner.attrs.isLibrary === true || !owner.eClass.endsWith('Definition') || owner.eClass === 'StateDefinition') return [];
-  const read = new Set<string>();
-  const texts: string[] = [];
+function readBy(model: Model, machine: ElementRecord, asked: readonly string[]): { names: ReadonlySet<string>; behind: ReadonlySet<ElementId> } {
+  const names = new Set<string>();
+  const texts: string[] = [...asked];
   const region = machineRegion(model, machine.id);
-  // What the machine reads: in its guards and effects, in the actions of its states, and in the values it states itself.
   for (const d of new Map([...region.descendants, ...region.descendants.flatMap((x) => model.descendants(x.id))].map((x) => [x.id, x])).values()) {
     if (d.eClass === 'ConstraintUsage') continue;
     for (const k of ['guard', 'trigger', 'timeTrigger', 'value', 'expression', 'condition', 'until', 'collection'] as const) if (typeof d.attrs[k] === 'string') texts.push(d.attrs[k]);
     const e = d.attrs.effect;
     if (typeof e === 'string' && e.includes('=')) texts.push(e.slice(e.indexOf('=') + 1).replace(/^=/, ''));
   }
-  // And what those values rest on: `attribute x = y * 2;` is another x where an instance has another y.
   const scope = regionScope(model, machine.id);
   const behind = new Set<ElementId>();
   for (const n of texts.flatMap((t) => quantityRefsIn(t) ?? [])) {
-    read.add(n.split('.')[0]!);
-    const f = scope.feature(n);
-    if (f !== undefined) for (const id of scope.rests(f).on) behind.add(id);
+    names.add(n.split('.')[0]!);
+    const f = scope.denoted(n) ?? scope.feature(n) ?? scope.around(n);
+    if (f !== undefined && isUsage(f.eClass)) for (const id of scope.rests(f).on) behind.add(id);
   }
+  // A start value (`:=`) is worked out once, from what is another value where that is given anew.
+  for (const id of behind) {
+    const f = model.get(id);
+    if (f?.ownerId == null || f.attrs.initialValue !== true || typeof f.attrs.value !== 'string') continue;
+    const there = regionScope(model, f.ownerId);
+    for (const n of quantityRefsIn(f.attrs.value) ?? []) {
+      const g = there.denoted(n) ?? there.around(n);
+      if (g !== undefined && isUsage(g.eClass)) for (const x of there.rests(g).on) behind.add(x);
+    }
+  }
+  return { names, behind };
+}
+
+/**
+ * What a row of a machine says beside its bounds where something that has the machine too gives a value it reads anew: the row is of the
+ * values the machine has where it is written, and `attribute :>> g := 1;` in `part h2 : H` may open what the 0 of `H` keeps shut. Of
+ * `seen` it is known already: a walk there says the same, or the values contradict each other. Empty where there is none.
+ */
+export function givenAnew(model: Model, machine: ElementRecord, seen: ReadonlySet<ElementId>, asked: readonly string[] = []): string {
+  const { behind } = readBy(model, machine, asked);
+  const said = new Set<string>();
+  for (const id of behind) {
+    const was = model.require(id).attrs;
+    const met = new Set<ElementId>([id]);
+    for (const at of met) for (const f of redefinersOf(model).get(at) ?? []) met.add(f.id);
+    for (const at of met) {
+      const f = model.require(at);
+      if (behind.has(at) || f.ownerId === null || seen.has(f.ownerId) || (f.attrs.value === undefined && bindingClassOf(model, at) === undefined)) continue;
+      if (typeof f.attrs.value === 'number' && f.attrs.value === was.value && f.attrs.unit === was.unit) continue;
+      said.add(`\`${effectiveQualifiedName(model, f.ownerId)}\` gives \`${effectiveNameOf(model, f) ?? at}\` anew`);
+    }
+  }
+  if (said.size === 0) return '';
+  const some = [...said].sort();
+  return `; this is for the values read where the machine is written, and may be otherwise where another is given: ${some.slice(0, 3).join(', ')}${some.length > 3 ? ` and ${some.length - 3} more` : ''}`;
+}
+
+/**
+ * The contexts a machine written in a definition is read in besides its own: every type or usage below the definition
+ * (not library content) that itself owns a redefinition of a name the machine's guards or effects read, or `asked` do. `refusal` is
+ * set where such a redefinition contradicts a value bound with `=` above it.
+ */
+export function instanceContextsOf(model: Model, machine: ElementRecord, asked: readonly string[] = []): { owner: ElementId; holder: ElementRecord; refusal?: string }[] {
+  const owner = machine.ownerId == null ? undefined : model.get(machine.ownerId);
+  if (owner === undefined || owner.attrs.isLibrary === true || !owner.eClass.endsWith('Definition') || owner.eClass === 'StateDefinition') return [];
+  const { names: read, behind } = readBy(model, machine, asked);
   if (read.size === 0) return [];
   const out: { owner: ElementId; holder: ElementRecord; refusal?: string }[] = [];
   for (const x of model.all()) {
@@ -4209,6 +4251,9 @@ export function instanceContextsOf(model: Model, machine: ElementRecord): { owne
   return out;
 }
 
+/** The findings that rest on the values a machine starts from and do not print the bounds, which say so ({@link givenAnew}). */
+const OF_ITS_VALUES: ReadonlySet<string> = new Set([DEADLOCK_CODE, UNRECOVERABLE_MODE_CODE, COMPLETION_LIVELOCK_CODE, NONDETERMINISTIC_CHOICE_CODE]);
+
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
   model = pathValuesNested(model);
   const { scopeId, ...explore } = opts;
@@ -4221,7 +4266,9 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
   // is published where its rows differ from the definition's; a redefinition the model contradicts (a value bound with
   // `=` given another) is not walked, and says so.
   const instances: MachineReach[] = [];
+  const notes = new Map<MachineReach, string>();
   roots.forEach((root, i) => {
+    const seen = new Set<ElementId>();
     for (const c of instanceContextsOf(model, root)) {
       const at: StateRef = { id: c.holder.id, name: c.holder.declaredName ?? c.holder.id, qualifiedName: model.qualifiedName(c.holder.id) };
       if (c.refusal !== undefined) {
@@ -4233,12 +4280,20 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
           code: BEHAVIOUR_UNSUPPORTED_CODE,
           hint: 'Nothing is claimed of this machine in that instance: its values contradict each other, so no walk over them is a reading of the model.',
         });
+        seen.add(c.holder.id);
         continue;
       }
       const walked = inInstance({ owner: c.owner, instance: c.holder.id }, () => reachOne(model, root, explore));
-      if (reachRows(walked) === reachRows(own[i]!)) continue;
+      if (reachRows(walked) === reachRows(own[i]!)) {
+        seen.add(c.holder.id);
+        continue;
+      }
       instances.push({ ...walked, instance: at });
     }
+    const note = own[i]!.unsupported.length > 0 ? '' : givenAnew(model, root, seen);
+    if (note === '') return;
+    own[i] = { ...own[i]!, qualification: `${own[i]!.qualification}${note}` };
+    notes.set(own[i]!, note);
   });
   const machines = [...own, ...instances];
 
@@ -4395,6 +4450,11 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
         hint: 'Declaration order is not a semantics: give the transitions guards that cannot both hold, or different triggers. Until then one of them is unreachable in simulation while the model admits both.',
       });
     }
+    // And one of the values the machine has where it is written says that, where others are given elsewhere.
+    const note = notes.get(m);
+    if (note !== undefined)
+      for (let k = firstRow; k < findings.length; k++)
+        if (OF_ITS_VALUES.has(findings[k]!.code ?? '')) findings[k] = { ...findings[k]!, message: `${findings[k]!.message.replace(/\.$/, '')}${note}.` };
     // A row of a walk read in an instance says which instance it is about.
     if (m.instance !== undefined)
       for (let k = firstRow; k < findings.length; k++)

@@ -1,0 +1,124 @@
+/**
+ * What is said of one thing and holds for another: the value a step had before another stood in its place, the state a definition
+ * reaches from values that no use of it starts from, and the one a default keeps shut where a part gives another value.
+ */
+import { describe, expect, it } from 'vitest';
+import { loadModelText } from '@text/load';
+import { runActionFlow } from '../../src/semantics/execute';
+import { reachReport } from '../../src/semantics/mc/explore';
+import { behaviourReport } from '../../src/semantics/mc/patterns';
+
+const load = async (body: string): Promise<any> => (await loadModelText(`package P { private import ScalarValues::*; ${body} }`, { fileName: 'm.sysml' })).model;
+const id = (m: any, n: string): string => m.all().find((x: any) => x.declaredName === n && x.attrs.isLibrary !== true).id;
+
+describe('the run of an action that states an inherited step anew', () => {
+  const run = async (body: string): Promise<{ complete: boolean; at: (n: string) => unknown; has: (n: string) => boolean; unread: string }> => {
+    const m = await load(`part h { ${['x', 'y', 'z', 'g'].map((v) => `attribute ${v} : Integer := 0;`).join(' ')} ${body} }`);
+    const r = runActionFlow(m, id(m, 'ac'));
+    return { complete: r.complete, at: (n) => r.valueStore.get(n), has: (n) => r.valueStore.has(n), unread: (r.unread ?? []).join('; ') };
+  };
+  const D0 = (out = ':= 0', then = 'action s2 assign z := s1.o;'): string => `action def D0 { action s1 { out o : Integer ${out}; } then ${then} }`;
+
+  it('reads what the step in its place gives, by the path of the first', async () => {
+    const r = await run(`${D0()} action ac : D0 { action :>> s1 { assign o := 5; } }`);
+    expect([r.complete, r.at('z'), r.at('s1.o')]).toEqual([true, 5, 5]);
+  });
+
+  it('and by either name, in a step with steps of its own as well', async () => {
+    const r = await run(`${D0(':= 0', 'action s2 { assign z := s1.o; }')} action ac : D0 { action r :>> s1 { assign o := 5; } action t assign y := r.o; first s2 then t; }`);
+    expect([r.complete, r.at('z'), r.at('y')]).toEqual([true, 5, 5]);
+    expect([r.at('r.o'), r.has('s1.o')], 'one value is shown once').toEqual([5, false]);
+  });
+
+  it('and where that step does nothing and only gives another value', async () => {
+    const r = await run(`${D0('default := 0')} action ac : D0 { action :>> s1 { out :>> o := 5; } }`);
+    expect([r.complete, r.at('z')]).toEqual([true, 5]);
+  });
+
+  it('a flow brings no value another step left under the same name', async () => {
+    const r = await run('action ac { action s1 { out o : Integer; assign o := 1; } then action s2 { out o : Integer; } then action s3 { in i : Integer; assign z := i; } flow s2.o to s3.i; }');
+    expect([r.complete, r.at('z')]).toEqual([false, undefined]);
+  });
+
+  it('shows nothing that an `if` may have changed which the step has beside others', async () => {
+    const r = await run('action def D0 { action s0 assign g := 1; then action s1 if g == 1 { assign x := 3; } then action s2 assign z := x; } action ac : D0 { action :>> s1 { assign y := 1; } }');
+    expect(r.complete).toBe(false);
+    expect([r.at('x'), r.at('z')]).toEqual([undefined, undefined]);
+    expect([r.at('g'), r.at('y')], 'what it does not touch is told').toEqual([1, 1]);
+    expect(r.unread).toContain('nothing says when they are performed, so what `x` is is not told');
+  });
+});
+
+/** What each row of the walk says: `P::H::st`, or `P::H::st in P::h2`. */
+const rows = async (body: string): Promise<Record<string, { reached: string[]; unreachable: string[]; says: string; findings: string[] }>> => {
+  const r = reachReport(await load(body));
+  return Object.fromEntries(r.machines.map((w) => [`${w.machine.qualifiedName}${w.instance === undefined ? '' : ` in ${w.instance.qualifiedName}`}`, {
+    reached: w.states.reachable.map((s) => s.name), unreachable: w.states.unreachable.map((s) => s.name), says: w.qualification,
+    findings: r.diagnostics.filter((d) => d.message.startsWith('in `') === (w.instance !== undefined)).map((d) => d.message),
+  }]));
+};
+
+describe('the row of a machine of a definition', () => {
+  const st = (guard: string): string => `exhibit state st { entry; then a; state a; accept E if ${guard} then b; state b; }`;
+  const H = `item def E; part def H { attribute g : Integer default := 0; ${st('g == 1')} }`;
+  const ONLY = 'for the values read where the machine is written';
+
+  it('says that it is of the values written there where a part gives another', async () => {
+    const r = await rows(`${H} part h2 : H { attribute :>> g := 1; }`);
+    expect(r['P::H::st']!.unreachable).toEqual(['b']);
+    expect(r['P::H::st']!.says).toContain(`${ONLY}, and may be otherwise where another is given: \`P::h2\` gives \`g\` anew`);
+    expect(r['P::H::st in P::h2']).toMatchObject({ reached: ['a', 'b'], unreachable: [] });
+    expect(r['P::H::st in P::h2']!.says).not.toContain(ONLY);
+    for (const f of r['P::H::st']!.findings) expect(f).toContain(ONLY);
+  });
+
+  it('says nothing of the kind where no part does, or where it comes to the same there', async () => {
+    for (const part of ['part h1 : H;', 'part h1 : H { attribute :>> g := 2; }', 'part h1 : H { attribute k : Integer := 1; }']) {
+      const r = await rows(`${H} ${part}`);
+      expect(r['P::H::st']!.unreachable, part).toEqual(['b']);
+      expect(r['P::H::st']!.says, part).not.toContain(ONLY);
+    }
+  });
+
+  it('nor is it silent where the tool walks no such part: a part inside, a part that is another one', async () => {
+    const inside = await rows(`item def E; part def H { attribute g : Integer default := 0; part p { ${st('g == 1')} } } part h2 : H { attribute :>> g := 1; }`);
+    expect(inside['P::H::p::st']!.says).toContain('`P::h2` gives `g` anew');
+    const of = await rows(`item def E; part h { attribute g : Integer default := 0; ${st('g == 1')} } part h2 :> h { attribute :>> g := 1; }`);
+    expect(of['P::h::st']!.says).toContain('`P::h2` gives `g` anew');
+  });
+
+  it('and so does a property that only the values it asks for decide', async () => {
+    const m = await load(`item def E; part def H { attribute g : Integer default := 0; ${st('true')} } part h2 : H { attribute :>> g := 1; }`);
+    const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 1' }).properties;
+    expect(r.map((p) => [p.machine.qualifiedName, p.claim])).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h2', 'fail']]);
+    expect(r[0]!.detail).toContain(ONLY);
+  });
+});
+
+describe('a state definition whose every use begins later', () => {
+  const Q = 'state def Q { entry; then c; state c; accept E if g == 0 then d; state d; }';
+  const part = (held: string, more = ''): string => `item def E; item def F; part h { attribute g : Integer := 0; ${Q} ${more} exhibit state st { entry; then a; state a; accept F do assign g := 2 then b; ${held} } }`;
+
+  it('is not said to reach what only the values at the start open', async () => {
+    for (const held of ['state b { part p { exhibit state q : Q; } }', 'state b : Q;']) {
+      const r = (await rows(part(held)))['P::h::Q']!;
+      expect(r.reached, held).toEqual(['c']);
+      expect(r.unreachable, held).toEqual([]);
+      expect(r.says, held).toContain('every use of it is in a state or an action');
+    }
+  });
+
+  it('is where one use is there from the start', async () => {
+    for (const more of ['part q { exhibit state w : Q; }', 'exhibit state w : Q;']) expect((await rows(part('state b : Q;', more)))['P::h::Q']!.reached, more).toEqual(['c', 'd']);
+    // the state the machine opens in is there from the start too
+    const first = `item def E; item def F; part h { attribute g : Integer := 0; ${Q} exhibit state st { entry; then b; state b { part p { exhibit state q : Q; } } accept F do assign g := 2 then a; state a; } }`;
+    expect((await rows(first))['P::h::Q']!.reached).toEqual(['c', 'd']);
+  });
+
+  it('does not lose what a second time in the state opens', async () => {
+    const again = `item def E; item def F; part h { attribute g : Integer := 0; state def Q { entry; then c; state c; state d; state e; transition t first c accept E if g == 1 then d; transition u first c accept F do assign g := 1 then e; }
+      exhibit state st { entry; then a; state a; state b : Q; transition v first a accept E then b; transition w first b accept E then a; } }`;
+    const r = (await rows(again))['P::h::Q']!;
+    expect(r.unreachable).toEqual([]);
+  });
+});

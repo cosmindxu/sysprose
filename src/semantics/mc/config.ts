@@ -1210,7 +1210,7 @@ export function seedStore(
     // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
     if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
     // One the behaviour redefines has the name of the one it redefines.
-    const name = f.declaredName ?? (f.ownerId === behavior.id && f.eClass === 'AttributeUsage' ? effectiveNameOf(model, f) : undefined);
+    const name = f.declaredName ?? (f.ownerId === behavior.id && !isActionStep(f) && !isKindOf(f.eClass, 'StateUsage') ? effectiveNameOf(model, f) : undefined);
     if (!name) continue;
     const v = literalValueOf(f);
     if (v !== undefined && replaced.has(f.id) && around.known(name) !== name) continue;
@@ -2841,7 +2841,8 @@ function plainTouch(model: Model, x: ElementRecord): PlainTouch {
       out.writes.add('*');
     }
   }
-  if (out.own.size > 0 && x.declaredName !== undefined) out.writes.add(x.declaredName);
+  // Its own features are read by its name, or by that of the step it stands in the place of.
+  if (out.own.size > 0) for (const g of [x, ...redefinedClosure(model, x)]) if (g.declaredName !== undefined) out.writes.add(g.declaredName);
   touches.set(x.id, out);
   return out;
 }
@@ -3134,8 +3135,7 @@ function rootRefusal(model: Model, machineId: ElementId): string | undefined {
 
 /* ──────────────────────────── the configuration ─────────────────────────── */
 
-/** The default completion-chase budget, and the profile's `maxCompletion`. */
-export const MAX_COMPLETION = 64;
+export { MAX_COMPLETION } from './budget';
 
 /**
  * One configuration of a single region: everything the next step depends on.
