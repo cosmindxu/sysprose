@@ -347,7 +347,7 @@ See [`docs/03-architecture-and-plan.md`](docs/03-architecture-and-plan.md). Laye
 
 ## Develop
 
-> Node 22. The optional corpus-conformance tests read a local checkout of the OMG `sysml.library` from `~/.stdlib-src` (override with `SYSML_CORPUS_ROOT`) and run one placeholder case when it is absent. CI fetches it, and fails when `docs/TEST-SUMMARY.md` is not the summary of its own run: refresh the summary from a run with the checkout present, as the Validation gate in [`CLAUDE.md`](CLAUDE.md) says.
+> Node 22. The optional corpus-conformance tests read a local checkout of the OMG `sysml.library` from `~/.stdlib-src` (override with `SYSML_CORPUS_ROOT`) and run one placeholder case when it is absent. CI fetches it. `docs/TEST-SUMMARY.md` is written by CI, and on `main` a run fails when the committed file is not its own: `bash scripts/take-summary.sh` fetches the one to commit.
 >
 > Maintainer note: if your checkout sits on a VirtualBox shared folder, keep `node_modules` on the guest filesystem and use `vite build` + `vite preview` — vboxsf breaks the dev server's file-watching.
 
@@ -357,7 +357,8 @@ npm run typecheck      # tsc --noEmit
 npm test               # vitest unit/integration
 npm run build && npm run preview   # serve the app at :4173
 npm run test:e2e       # Playwright E2E (after preview is up)
-npm run report -- --from <json>   # regenerate docs/TEST-SUMMARY.md from a run's JSON (CLAUDE.md: Validation gate)
+npm run report -- --from <json>   # regenerate docs/TEST-SUMMARY.md from a run's JSON
+npx tsx scripts/ask-models.ts test/models   # put the kept models to the tool, each with its answer worked out by hand
 npm run campaign       # the agent authoring testing campaign
 npm run codes          # regenerate docs/DIAGNOSTIC-CODES.md from the catalogue
 npm run commands       # regenerate docs/CLI-REFERENCE.md from the command table

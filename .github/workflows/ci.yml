@@ -158,13 +158,13 @@ jobs:
           retention-days: 7
 
   # `docs/TEST-SUMMARY.md` is regenerated from the five shards' JSON and must
-  # come out byte-identical to the committed file on `main`, on `next` and in a
-  # pull request, so what is published counts the tests it has. On any other
-  # branch a difference is a warning, or every branch that adds a test would be
-  # red, and any two of them would conflict in the totals. What fails there too
-  # is a test file that is gone, or has fewer tests, without the committed
-  # summary saying so (`scripts/lost-tests.ts`). Either way the run hands over
-  # the file to commit, as its artifact `test-summary`.
+  # come out byte-identical to the committed file on `main` and in a pull request
+  # into it, so what is published counts the tests it has. On any other branch a
+  # difference is a warning, or every branch that adds a test would be red, and
+  # any two of them would conflict in the totals. What fails there too is a test
+  # file that is gone, or has fewer tests, without the committed summary saying
+  # so (`scripts/lost-tests.ts`). Either way the run hands over the file to
+  # commit, as its artifact `test-summary`; `scripts/take-summary.sh` fetches it.
   # The job runs whenever every shard was green, whatever the build and E2E did.
   # A run with a skip is refused rather than summarised (the generator exits 1
   # and writes nothing): the summary records green runs only, and a skip here
@@ -198,17 +198,17 @@ jobs:
       - name: docs/TEST-SUMMARY.md is this run's
         id: summary
         env:
-          WORK_BRANCH: ${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next' }}
+          WORK_BRANCH: ${{ github.ref != 'refs/heads/main' && github.base_ref != 'main' }}
         run: |
           set -euo pipefail
           npx tsx scripts/gen-test-report.ts --from test-results/unit-results-1.json --from test-results/unit-results-2.json --from test-results/unit-results-3.json --from test-results/unit-results-4.json --from test-results/unit-results-5.json
           if ! git diff --exit-code docs/TEST-SUMMARY.md; then
             echo "stale=true" >> "${GITHUB_OUTPUT:-/dev/null}"
             if npx tsx scripts/lost-tests.ts && [ "$WORK_BRANCH" = true ]; then
-              echo "::warning file=docs/TEST-SUMMARY.md::out of date (diff above), which does not matter on this branch: it is refreshed on next"
+              echo "::warning file=docs/TEST-SUMMARY.md::out of date (diff above), which matters only on the way to main: bash scripts/take-summary.sh"
               exit 0
             fi
-            echo "::error file=docs/TEST-SUMMARY.md::not this run's summary (diff above): commit the one in this run's artifact test-summary, as CLAUDE.md's Validation gate says"
+            echo "::error file=docs/TEST-SUMMARY.md::not this run's summary (diff above): bash scripts/take-summary.sh fetches this run's, to be committed"
             exit 1
           fi
 

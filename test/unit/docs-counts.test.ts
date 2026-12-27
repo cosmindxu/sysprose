@@ -716,9 +716,9 @@ describe('the suite totals are stated once, and the E2E totals agree', () => {
  * `.github/workflows/ci.yml` can: its `unit` job runs the suite in shards, each
  * writing the JSON reporter's output beside the default one, and its `summary`
  * job regenerates the summary from all of them and compares it by
- * `git diff --exit-code`: on `main`, on `next` and in a pull request a
- * difference fails the job; on another branch it is a warning, unless a test
- * is gone, and the regenerated file is handed over to be committed.
+ * `git diff --exit-code`: on `main` and in a pull request into it a difference
+ * fails the job; on another branch it is a warning, unless a test is gone. The
+ * regenerated file is handed over to be committed.
  *
  * These two read the workflow and RUN that last step's script: under `bash -e`,
  * the runner's shell for a step that names none, with npm, npx and git standing
@@ -875,8 +875,8 @@ describe('CI regenerates docs/TEST-SUMMARY.md from its own run and fails on a di
     }
 
     // On a branch nothing is published from, a summary that is only out of date is a warning; one with a test gone fails.
-    expect(ci(), 'the branches a diff fails on are no longer `main`, `next` and a pull request’s').toContain(
-      `          WORK_BRANCH: \${{ github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/next' }}\n`,
+    expect(ci(), 'a diff no longer fails the check on `main` and in a pull request into it').toContain(
+      `          WORK_BRANCH: \${{ github.ref != 'refs/heads/main' && github.base_ref != 'main' }}\n`,
     );
     const warned = runScript(check.script, { npm: 0, git: 1 }, true);
     expect(warned.status, `a summary out of date turns a work branch red:\n${warned.output}`).toBe(0);

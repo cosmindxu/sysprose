@@ -4,8 +4,8 @@
 > `vitest run`. This is the machine-checkable companion to the hand-authored
 > `docs/TEST-REPORT.md`; if the numbers disagree, this file is ground truth.
 
-- **Files:** 249
-- **Tests:** 9198 total — 9198 passed, 0 failed, 0 skipped
+- **Files:** 251
+- **Tests:** 9202 total — 9202 passed, 0 failed, 0 skipped
 
 | File | Passed | Failed | Skipped |
 |------|-------:|-------:|--------:|
@@ -20,6 +20,7 @@
 | test/conformance/roundtrip.test.ts | 25 | 0 | 0 |
 | test/integration/analysis.integration.test.ts | 5 | 0 | 0 |
 | test/integration/api-library-counts.test.ts | 7 | 0 | 0 |
+| test/integration/asked-models.integration.test.ts | 9 | 0 | 0 |
 | test/integration/calc-calls-reports.integration.test.ts | 28 | 0 | 0 |
 | test/integration/calc-calls.integration.test.ts | 88 | 0 | 0 |
 | test/integration/complete-semantics.integration.test.ts | 9 | 0 | 0 |
@@ -109,7 +110,7 @@
 | test/unit/diagram.svg-export.test.ts | 22 | 0 | 0 |
 | test/unit/diagram.symbols.test.ts | 12 | 0 | 0 |
 | test/unit/diagram.symbols2.test.ts | 14 | 0 | 0 |
-| test/unit/docs-counts.test.ts | 121 | 0 | 0 |
+| test/unit/docs-counts.test.ts | 110 | 0 | 0 |
 | test/unit/drive.test.ts | 179 | 0 | 0 |
 | test/unit/duplicate.test.ts | 6 | 0 | 0 |
 | test/unit/equivalent-forms.test.ts | 4 | 0 | 0 |
@@ -258,3 +259,4 @@
 | test/unit/validation.rules.test.ts | 203 | 0 | 0 |
 | test/unit/validation.variability.test.ts | 23 | 0 | 0 |
 | test/unit/value-changed-outside.test.ts | 42 | 0 | 0 |
+| test/unit/workflows.test.ts | 6 | 0 | 0 |
