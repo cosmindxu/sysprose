@@ -2172,8 +2172,7 @@ interface DerivationInput {
 async function judgeDerivationInner(input: DerivationInput): Promise<RefinementGroup> {
   const { derivation, prepared, connectionsAsEqualities } = input;
   const stated = [derivation.parent, ...derivation.children].map((c) => encodeContract(c, null, prepared.rows));
-  const withFacts = readWithFacts(input.model, prepared, stated, () => prepared.gamma.encoded.map((g) => ({ g, rebase: (name) => name })));
-  const read = withFacts.facts.length === 0 ? { ...withFacts, contracts: stated, gamma: prepared.gamma.encoded, shared: new Map<string, string>() } : withFacts;
+  const read = readWithFacts(input.model, prepared, stated, () => prepared.gamma.encoded.map((g) => ({ g, rebase: (name) => name })));
   const [parent, ...children] = read.contracts as [EncodedContract, ...EncodedContract[]];
   // Of any one that is of the subject's type.
   const subjects = new Set(stated.flatMap((c) => (c.contract.subject?.typeId == null ? [] : [effectiveQualifiedName(input.model, c.contract.subject.typeId)])));
