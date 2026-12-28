@@ -2744,6 +2744,12 @@ Seven ideas from recent papers were tried on 30 of the faults we had ([`docs/05`
 Small, beside these: z3 against cvc5 in the CI (a disagreement is "cannot tell", cvc5 has had wrong answers too), and
 `scripts/referee-opensysml.ts` at each release. Not taken up: a certificate for the walk (its checker would share the step function, where
 the faults were), a proof checker of our own, and a list of changes no requirement notices (5 of 8 lines on the trial were wrong).
+- [ ] **One place that decides which statements a question asks** (2026-12-28, agreed for the next release; a design first). Of the wrong
+      answers found in the reviews the commonest cause was a statement of the model left out of the question with no word of it. Each
+      command decides today for itself what it reads. Wanted: one owner of that decision, so that each statement that bears on a
+      question is asked, or named as not read. The design starts from what a search finds that takes out one statement at a time
+      and looks whether any answer or message changes; it gives at least two ways, one of them to leave it as it is, and is tried
+      on real faults before anything is built.
 
 ## Agents and other people's models (2026-12-26)
 
