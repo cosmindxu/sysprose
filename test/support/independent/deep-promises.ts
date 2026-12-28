@@ -212,7 +212,8 @@ export function drawDeep(seed: number): DeepModel {
   const xOfType = alias === undefined && inside_.chance(0.5) ? inside_.of(['', ' = 1.0', ' default = 1.0', ' = z + 1.0', ' = z + 1.0']) : undefined;
   if (xOfType !== undefined) {
     for (const [of, parts] of [['M', ofM], ['S', ofS]] as const) for (const p of parts) {
-      if (p.type !== 'C' || p.is === undefined || !('var' in p.is) || p.path.includes('.') || !inside_.chance(0.75)) continue;
+      // A variation holds nothing but its variants.
+      if (p.type !== 'C' || p.is === undefined || !('var' in p.is) || p.path.includes('.') || p.path === 'v' || !inside_.chance(0.75)) continue;
       inBody.set(`${of} ${p.path}`, inside_.of(['bind x = y;', 'bind y = x;', 'flow from y to x;', 'flow from x to y;']));
       ways.push(`${inBody.get(`${of} ${p.path}`)} in ${of}::${p.path}, of x${xOfType}`);
     }
