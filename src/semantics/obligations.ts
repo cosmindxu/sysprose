@@ -103,6 +103,7 @@ import {
   enclosedBindingFrame,
   enclosedBindingsOf,
   equatedPartsRefusal,
+  subsetRefusal,
   failedReadingSentence,
   readingContextsOf,
   subsettingRereadsOf,
@@ -995,6 +996,13 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = { reason: 'unread-binding', detail: equated };
     o.status = statusOf(o.encodable);
   }
+  // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
+  for (const o of out) {
+    const beside = o.role === 'axiom' && o.encodable === true ? besideRefusal(model, o) : undefined;
+    if (beside === undefined) continue;
+    o.encodable = { reason: 'unread-binding', detail: beside };
+    o.status = statusOf(o.encodable);
+  }
   // Two parts said to be equal and constraints asserted by their names are read as symbols nothing else reads: asserted so, they
   // would limit nothing in the parts, nor what the constraints say.
   for (const o of out) {
@@ -1015,6 +1023,28 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   return out;
 }
+
+/**
+ * Why `o`, asserted in a usage by its type, is no fact of what is beside that usage ({@link equatedPartsRefusal}): over the names of
+ * the outermost one that has the usage, it reads a part that another part is, with a value of its own (`part b1 :> ba { … }`).
+ */
+function besideRefusal(model: Model, o: Obligation): string | undefined {
+  if (o.source !== 'assert' || o.instance === undefined || o.instance.text !== undefined) return undefined;
+  const { baseId, contextId, path } = o.instance;
+  const here = equatedPartsRefusal(model, baseId, o.expression, o.instance);
+  const constraint = here === undefined ? undefined : model.get(baseId.split('#')[0]!);
+  const way = constraint === undefined ? [] : wayDown(model, path ?? sharedDefinitions(model).instanceNameOf(contextId), contextId);
+  if (constraint === undefined || way.length < 2) return undefined;
+  const as = overNamesOf(model, way, constraint);
+  return 'text' in as ? subsetRefusal(model, constraint.id, as.text, { contextId: way[0]!.at.id, path: way[0]!.instance }) : here;
+}
+
+/** The instance `path` of `reader`, and what has it, the outermost first and without the packages: each with its name in the one before. */
+function wayDown(model: Model, path: string, reader: ElementId): { at: ElementRecord; name: string | undefined; instance: string }[] {
+  const frames = framesOf(model, path);
+  return [...frames, { instance: path, reader }].map((f, k) => ({ at: model.require(f.reader), name: k === 0 ? undefined : f.instance.slice(frames[k - 1]!.instance.length + 2), instance: f.instance }));
+}
+const framesOf = (model: Model, instance: string): InstanceFrame[] => (sharedDefinitions(model).framesAbove(instance) ?? []).filter((f) => !model.require(f.reader).eClass.endsWith('Package'));
 
 /** The feature whose value the row states, where it states one. */
 export const featureOfValue = (r: Pick<Obligation, 'source' | 'element' | 'instance'>): ElementId | undefined => (r.source === 'feature-value' ? (r.instance?.featureId ?? r.element.id) : undefined);
@@ -3278,15 +3308,14 @@ function besideValueRow(model: Model, source: ElementRecord, text: string, targe
   if (name === undefined || names.length === 0) return undefined;
   // E's l, and what E has around it: read in an l of F, or in `interface :>> l;`, the names of a value lead there.
   const theirs = [context, ...redefinedClosure(model, context)].map((g) => definitions.instanceNameOf(g.id));
-  const framesOf = (instance: string): InstanceFrame[] => (definitions.framesAbove(instance) ?? []).filter((f) => !model.require(f.reader).eClass.endsWith('Package'));
-  const around = theirs.flatMap(framesOf);
+  const around = theirs.flatMap((own) => framesOf(model, own));
   if (around.length === 0) return undefined;
   const isIn = (instance: string, of: string): boolean => instance === of || instance.startsWith(`${of}::`);
   const known = definitions.denote(context.id);
   const instances = names.flatMap((n) => known.get(n)?.instance ?? []);
-  const frames = framesOf(path);
+  const way = wayDown(model, path, context.id);
+  const frames = way.slice(0, -1);
   if (!instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)))) return undefined;
-  const way = [...frames, { instance: path, reader: context.id }].map(({ instance, reader }, k) => ({ at: model.require(reader), name: k === 0 ? undefined : instance.slice(frames[k - 1]!.instance.length + 2) }));
   const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${operand(unit === undefined ? text : resultText({ attrs: { value: text, unit } }))}` } };
   const [first] = frames;
   const row = inheritedAssertRow(model, says, way[0]!.at, first?.instance ?? path, path, first ? overNamesOf(model, way, says) : { why: 'what it is a part of is not told' }, memo);
@@ -3341,8 +3370,9 @@ function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRec
   const element = instanceElement(model, el, at);
   const instance = { baseId: el.id, contextId: context.id, path, text };
   if ('text' in as) {
-    // What it says through a reference that is read as another than this instance has is no fact of the instance.
-    const other = as.byReference && row.encodable === true ? equatedPartsRefusal(model, el.id, text, { contextId: context.id, path }) : undefined;
+    // What it says through a reference, or of a part, that is read as another than this instance has is no fact of the instance.
+    const refusal = as.byReference ? equatedPartsRefusal : subsetRefusal;
+    const other = row.encodable === true ? refusal(model, el.id, text, { contextId: context.id, path }) : undefined;
     const encodable: Encodable = other === undefined ? row.encodable : { reason: 'unread-binding', detail: other };
     return { ...row, element, instance, encodable, status: statusOf(encodable) };
   }

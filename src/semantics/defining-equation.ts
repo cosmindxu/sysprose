@@ -8064,6 +8064,12 @@ function satisfierRefusal(
   return `${first}${satisfierSentence(model, answer)}`;
 }
 
+/** {@link equatedPartsRefusal} of a row that reads a part another part is, with a value of its own: `part b1 :> ba { … }`. */
+export function subsetRefusal(model: Model, relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
+  const { failed } = satisfierTaint(model);
+  return failed !== undefined || satisfierAnswer(model, relationId, expression, at)?.kind === 'subsetting' ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
+}
+
 /**
  * {@link equatedPartsRefusal} of a row that has no value for something it reads, where a connection is why: an end that is not
  * read, or a value a connection says another of. `undefined` where neither is.

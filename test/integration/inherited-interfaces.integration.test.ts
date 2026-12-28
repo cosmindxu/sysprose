@@ -103,6 +103,34 @@ describe('what it works out is worked out of the ports of the one that has it', 
   }, 30_000);
 });
 
+/** `part a1 :> a { … }` is one of the `a`: with an o.v of 10.0 there and 12.0 in every other A, L gives b an i.v of 11.0 or 13.0. This tool reads no path as both. */
+describe('of a part that another part is, with a value of its own, nothing is said', () => {
+  const ONE = 'part a1 :> a { port :>> o { attribute :>> v = 10.0; } }';
+  const A = 'part def A { port o : O { attribute :>> v default = 12.0; } } part def B { port i : I; }';
+  const J = (a = 'a : A', l = 'interface l : L connect a.o to b.i;', more = ''): string => `${A} part def E { part ${a}; part b : B; ${l} ${more} }`;
+  const least = async (body: string, measure: string) => (await boundsReport(await load(body), { measure, sense: 'min' })).bounds[0]!;
+
+  it.each<[string, string, string?, string?]>([
+    ['in a special', `${J()} part def F :> E { ${ONE} }`],
+    ['in a special, of a list', `${J('a : A[2]')} part def F :> E { ${ONE} }`],
+    ['in the definition that has the interface', J('a : A', undefined, ONE), 'E'],
+    ['there, of a list', J('a : A[2]', undefined, ONE), 'E'],
+    ['there, asked of a special', `${J('a : A[2]', undefined, ONE)} part def F :> E;`],
+    ['there, of a part inside', `${J('a : A[2]', undefined, ONE)} part def F { part p : E; }`, 'F', 'p.b.i.v'],
+    ['by a part that refers to the ports', J('a : A[2]', 'part u : Pair { ref port :>> x = a.o; ref port :>> y = b.i; }', ONE), 'E'],
+    ['by an attribute of the interface', J('a : A[2]', 'interface l : Gap connect a.o to b.i;', ONE), 'E'],
+  ])('%s', async (_name, body, kind = 'F', i = 'b.i.v') => {
+    expect(await least(body, `${kind}.${i}`)).toMatchObject({ outcome: 'inconclusive', value: null });
+    const { groups } = await consistencyReport(await load(`${body} requirement r1 { subject e : ${kind}; require constraint { e.${i} <= 11.5 } }`), { withValues: true });
+    expect(groups.map((g) => g.outcome)).toEqual(['inconclusive']);
+  }, 30_000);
+
+  it('and where that says nothing of its own, or is another part, all is', async () => {
+    expect(await least(J('a : A[2]', undefined, 'part a1 :> a;'), 'E.b.i.v')).toMatchObject({ outcome: 'optimum', value: 13 });
+    expect(await least(J('a : A', undefined, 'part c : A[2]; part a1 :> c { port :>> o { attribute :>> v = 10.0; } }'), 'E.b.i.v')).toMatchObject({ outcome: 'optimum', value: 13 });
+  }, 30_000);
+});
+
 describe('and in every command', () => {
   const BODY = `${E()} part def F :> E { ${SAYS} constraint k { i.v > 1.0 } constraint n { i.v >= 1.5 } } part p : F; constraint kp { p.i.v > 1.0 }`;
 
