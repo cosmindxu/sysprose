@@ -407,6 +407,9 @@ export function isEmptyCopy(model: Model, f: ElementRecord): boolean {
   return f.attrs.implicit === true && f.attrs.value === undefined && model.children(f.id).every((c) => !isUsage(c.eClass) || isEmptyCopy(model, c));
 }
 
+/** Does `f`, or a feature of it, have a reason why its value is not read (the reading of ./connected-ends puts it there)? */
+const holdsBack = (model: Model, f: ElementRecord): boolean => f.attrs.heldBack !== undefined || model.children(f.id).some((c) => isUsage(c.eClass) && holdsBack(model, c));
+
 const NO_COPY: ReadonlySet<ElementId> = new Set();
 
 /**
@@ -415,7 +418,7 @@ const NO_COPY: ReadonlySet<ElementId> = new Set();
  * a copy (`bind x.n.dia = w;`) is not lost with it: a binding is read by the path of its end.
  */
 function hidingCopies(model: Model, candidates: readonly ElementRecord[]): ReadonlySet<ElementId> {
-  const copies = candidates.filter((f) => f.attrs.implicit === true && isEmptyCopy(model, f));
+  const copies = candidates.filter((f) => f.attrs.implicit === true && isEmptyCopy(model, f) && !holdsBack(model, f));
   if (copies.length === 0) return NO_COPY;
   const others = candidates.filter((f) => !copies.includes(f));
   const gone = new Set(others.flatMap((f) => redefinedClosure(model, f).map((g) => g.id)));
