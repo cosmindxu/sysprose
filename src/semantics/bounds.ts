@@ -105,6 +105,8 @@ import {
   reachesAnything,
   reachOfRow,
   reachedBy,
+  reachWhereAsked,
+  whatIsRead,
   refusalReaches,
   unreadRowRefusal,
   valueNamed,
@@ -544,7 +546,12 @@ interface Prepared {
    * What is asserted besides of the thing the measure is of, and shares no variable with it. It moves no end, and where it cannot hold
    * there is no such thing: of an E whose requirements contradict each other `E::b` has no least value.
    */
-  beside: { assertions: Assertion[]; variables: EncodeVariable[] };
+  beside: {
+    assertions: Assertion[];
+    variables: EncodeVariable[];
+    /** What was not read and concerns the same requirements: whether they can be met is then not known. */
+    refusals: RefusedAxiom[];
+  };
 }
 
 /** `P::E::` for `P::E::o::v`: the name everything begins with that is said of the thing the measure is of. */
@@ -778,12 +785,16 @@ export function prepareBounds(
   ]);
   const features = new Set(reachedSet.features);
   features.add(measureId);
-  const relevant = refusedReach.filter((r) => refusalReaches(r.reach, { features, symbols: reachedSet.symbols }));
+  // A value that only a requirement reads, and none is asked, is no limit here.
+  const readHere = [whatIsRead(model, assertions.flatMap((a) => a.rows.map((r) => r.row)), refusedReach.map((r) => r.row.row))];
+  const relevant = refusedReach.filter((r) => refusalReaches(reachWhereAsked(model, r.row.row, r.reach, readHere), { features, symbols: reachedSet.symbols }));
   const relevantRefusals = once(relevant.map((r) => r.axiom));
   const variables = variablesOf(kept);
   const thing = thingOf(run.model, measureName);
   const others = assertions.filter((a) => !kept.includes(a));
   const beside = reachable(others, others.flatMap(readsOf).filter((name) => name.startsWith(thing))).kept;
+  const besideReach = reachedBy(beside.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((v) => v.qualifiedName) }))));
+  const besideRefused = !beside.some((a) => a.assertion.kind === 'premise') ? [] : refusedReach.filter((r) => !relevant.includes(r) && refusalReaches(r.reach, besideReach));
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
   const read = free.has(measureName) ? undefined : operandDerivation(model, measureId);
   const equated =
@@ -806,7 +817,7 @@ export function prepareBounds(
     variables,
     nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
     syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
-    beside: { assertions: beside, variables: variablesOf(beside) },
+    beside: { assertions: beside, variables: variablesOf(beside), refusals: once(besideRefused.map((r) => r.axiom)) },
   };
 }
 
@@ -1123,6 +1134,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     if (
       (mixed || (optimum && !prepared.syntacticNonlinear)) &&
       prepared.relevantRefusals.length === 0 &&
+      prepared.beside.refusals.length === 0 &&
       outcome.status === 'sat' &&
       outcome.bound !== null
     ) {
@@ -1440,6 +1452,21 @@ function boundRow(
           .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
           .join('; ')}), and the very relation that was dropped may be the one that bounds it. A bound ` +
         `over a widened space is looser than the model’s, so none is claimed. ${census}`,
+    };
+  }
+
+  // And a requirement that a relation not read may make impossible leaves no such design, so no end either: `consistency` is undecided there.
+  const unsure = prepared.beside.refusals;
+  if (unsure.length > 0) {
+    return {
+      ...empty,
+      outcome: 'inconclusive',
+      code: 'verification/not-evaluable',
+      detail:
+        `whether a design meets the requirements at all is not known, and without one \`${name}\` has no ${word}: ` +
+        `${unsure.length} relation(s) about them could not be read (${unsure
+          .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
+          .join('; ')}). ${census}`,
     };
   }
 

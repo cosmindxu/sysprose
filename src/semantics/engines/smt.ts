@@ -80,6 +80,9 @@ import {
   axiomsOf,
   clauseRowIdOf,
   reachOfRow,
+  reachWhereAsked,
+  whatIsRead,
+  type Reads,
   rowElement,
   reachedBy,
   refusalReaches,
@@ -1574,7 +1577,7 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
   // reading of unknown is that it might matter — save a feature value's,
   // which is its own feature ({@link reachOfRow}).
   const reachedSet = contextReach(row, axioms, input.premises, reached);
-  const droppedAxioms = input.axiomsRefused.filter((a) => refusalReaches(reachOfEncoded(a), reachedSet));
+  const droppedAxioms = input.axiomsRefused.filter((a) => refusalReaches(reachOfEncoded(model, input, row, a), reachedSet));
   // An assumption the solver is not given (`s.n % 2 == 0`) excludes nothing where the check reads it at the model's values and
   // reads the goal false there: with nothing freed, every one of them holds at that point (asked above).
   const atThePoint = countFree(variables) === 0 && input.checks.get(row.row.element.id)?.result === 'violated';
@@ -1711,9 +1714,17 @@ function reachedPastNoFixed(axioms: readonly EncodedRow[], premises: readonly En
   return near;
 }
 
-/** What one refused row would have read ({@link refusalReaches}, {@link reachOfRow}). */
-function reachOfEncoded(e: EncodedRow): RefusalReach {
-  return reachOfRow(e.row, e.vars.map((v) => v.qualifiedName));
+/** What the axioms of a run read: one list for each of its obligations. */
+const axiomReads = new WeakMap<readonly EncodedRow[], Reads>();
+
+/** What one refused row would have read of what the obligation `row` stands on ({@link refusalReaches}, {@link reachWhereAsked}). */
+function reachOfEncoded(model: Model, input: JudgeInput, row: EncodedRow, e: EncodedRow): RefusalReach {
+  const { axioms, premises } = input;
+  const rowsOf = (all: readonly EncodedRow[], encoded: boolean): Obligation[] => all.filter((a) => (a.encoded !== undefined) === encoded).map((a) => a.row);
+  let run = axiomReads.get(axioms);
+  if (run === undefined) axiomReads.set(axioms, (run = whatIsRead(model, rowsOf(axioms, true), rowsOf(axioms, false))));
+  const own = [row, ...premises];
+  return reachWhereAsked(model, e.row, reachOfRow(e.row, e.vars.map((v) => v.qualifiedName)), [run, whatIsRead(model, rowsOf(own, true), rowsOf(own, false))]);
 }
 
 /** The feature a row of a written value gives it to. */
@@ -1795,7 +1806,7 @@ function partialAntecedent(
   const dropped = [
     ...input.premises.filter((p) => p.encoded === undefined),
     ...axioms.filter(
-      (a) => a.encoded === undefined && (refusalReaches(reachOfEncoded(a), reachedSet) || (a.row.source === 'feature-value' && joined.has(valueFeature(a)))),
+      (a) => a.encoded === undefined && (refusalReaches(reachOfEncoded(model, input, row, a), reachedSet) || (a.row.source === 'feature-value' && joined.has(valueFeature(a)))),
     ),
   ];
   if (dropped.length === 0) return undefined;
@@ -2026,7 +2037,7 @@ function classesOfJudgement(
     const { kept, reached } = relevant;
     const refusedKept = kept.filter((a) => a.encoded === undefined);
     const reachedSet = refusedKept.length > 0 ? contextReach(input.row, kept, input.premises, reached) : undefined;
-    const droppedAxioms = refusedKept.filter((a) => refusalReaches(reachOfEncoded(a), reachedSet!));
+    const droppedAxioms = refusedKept.filter((a) => refusalReaches(reachOfEncoded(model, input, input.row, a), reachedSet!));
     const dropped = [...input.premises.filter((p) => p.encoded === undefined), ...droppedAxioms];
     const context = [...kept.filter((a) => a.encoded !== undefined), ...input.premises, ...droppedAxioms].map((e) => classOf(model, e));
     const script = trace.script ? scriptClassOf(trace.script.shape, trace.script.logic, sortsOf([...kept, ...input.premises, input.row])) : undefined;
