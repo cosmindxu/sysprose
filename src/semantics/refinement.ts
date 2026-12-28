@@ -1451,6 +1451,8 @@ interface WithFacts {
   facts: Fact[];
   /** What is stated of the same systems and about other values. */
   rest: { facts: Fact[]; gamma: EncodedGamma[] };
+  /** All that is stated of those systems, what no question reads too. */
+  stated: readonly Fact[];
 }
 
 const edgeKey = (g: EncodedGamma): string => [g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n');
@@ -1572,6 +1574,7 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
       ...apartByPart(model, contracts, kept, read, settled),
       facts: used,
       rest,
+      stated: facts,
     };
   }
 }
@@ -1593,9 +1596,10 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // Of what a promise or the wiring speaks of, or what is owed and nothing else the model states reads: no parameter of a formula.
   const isChosen = (f: Fact): boolean => f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   // A number a part states for a feature of its own is this design's, where a refinement is about every part that keeps its promises.
-  // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that.
+  // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that, whether or not anything reads
+  // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
-  const isParameter = (f: Fact): boolean => read.facts.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && g.vars.some((v) => v.qualifiedName === f.of));
+  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
   const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && prepared.facts.isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
@@ -2079,6 +2083,17 @@ async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decom
   return (await askAlike(model, run, prepared, d, whole ?? group, assume)) ?? answer;
 }
 
+/** `of` without the values worked out that no other of them, and none of `joins`, reads or gives. */
+function thatIsRead(of: readonly FactRow[], joins: readonly EncodedGamma[]): FactRow[] {
+  const joined = new Set(joins.flatMap((g) => readsOf(g.row)));
+  let left = [...of];
+  for (let was = -1; was !== left.length; ) {
+    was = left.length;
+    left = left.filter((f, i) => f.fact.kind !== 'value' || f.plain || f.gives.length === 0 || f.gives.some((x) => joined.has(x) || left.some((g, j) => j !== i && (readsOf(g.row).includes(x) || g.gives.includes(x)))));
+  }
+  return left;
+}
+
 /**
  * The answer where all the file fixes, with the equalities `gamma` and no promise, is not found to hold together; or what it states of
  * the system beside, about no value in question.
@@ -2096,9 +2111,13 @@ async function askFixed(model: Model, run: RunWith, facts: FactReading | undefin
   const once = (of: readonly FactRow[]): boolean => joins.length === 0 && of.every((f) => f.gives.length === 1) && new Set(of.flatMap((f) => f.gives)).size === of.length;
   for (const of of firm.length === fixed.length && firm.every((f) => fixed.includes(f)) ? [firm] : [firm, fixed]) {
     if (once(of)) continue;
-    const out = await askHeld(model, run, { assumed: [], premises: [], gamma: [] }, of, joins);
-    // Where a part of it may be absent, or has no value, the system can be.
+    const beside: Question = { assumed: [], premises: [], gamma: [] };
+    let out = await askHeld(model, run, beside, of, joins);
+    // A value that divides by 0 and that nothing reads may have none.
+    if (out.open !== undefined && of.some(divides)) out = await askHeld(model, run, beside, thatIsRead(of, joins), joins);
     if (out.outcome.status !== 'sat') return { outcome: out.outcome };
+    // Where a part of it may be absent the system can be.
+    if (out.open !== undefined && out.unless === undefined) return out;
   }
   return undefined;
 }

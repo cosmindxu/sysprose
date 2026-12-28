@@ -56,6 +56,8 @@ export interface Fact {
   refusal?: { reason: string; detail: string };
   /** Of one that is not read: what it is about, each with all that is below it; absent where that is not told, and it may be anything. */
   about?: readonly string[];
+  /** What its text names: `max(y, 1.0)` is worked out to be a number where y has one, and is a formula of y all the same. */
+  names?: readonly string[];
   /** Of one that is not read and joins two values: with nothing else said of the one, it says nothing of the other. */
   joins?: true;
   /** The words for one that is no value and no assert. */
@@ -360,8 +362,9 @@ export class FactIndex {
       if (isType(e)) break;
     }
     // What the nearest of them that has a feature of that name has of a general of it, is its own: `d.v.m` in s1 is of s1's d, whoever says what d is.
+    const having = (head: string | undefined): (typeof around)[number] | undefined => around.find((a) => effectiveFeatures(this.model, a.decl.id).some((f) => f.attrs.isLibrary !== true && effectiveNameOf(this.model, f) === head));
     const inherited = (name: string, head: string | undefined): (typeof around)[number] | undefined => {
-      const by = around.find((a) => effectiveFeatures(this.model, a.decl.id).some((f) => f.attrs.isLibrary !== true && effectiveNameOf(this.model, f) === head));
+      const by = having(head);
       const general = by && this.kindsOf(by.decl).find((g) => name.startsWith(`${effectiveQualifiedName(this.model, g.id)}::`));
       return general && { prefix: `${effectiveQualifiedName(this.model, general.id)}::`, decl: general, at: by.at };
     };
@@ -372,6 +375,8 @@ export class FactIndex {
       const name = frame === undefined || f === undefined ? v.qualifiedName : `${frame.instance}::${effectiveNameOf(this.model, f) ?? v.path.split('.').pop()!}`;
       const [head, ...below] = refSegments(v.path);
       const from = around.find((a) => name.startsWith(a.prefix)) ?? inherited(name, head);
+      // `c.y` has the name `C::y` where the type gives y a number, and is that of the c around it all the same.
+      const by = from === undefined && below.length > 0 ? having(head) : undefined;
       let own = name;
       if (about !== undefined && head === effectiveNameOf(this.model, about)) {
         const to = this.walk(levelsOf(subject!), about, below, below.length === 0 ? undefined : v.featureId);
@@ -379,6 +384,10 @@ export class FactIndex {
         for (const e of [...to.chain.slice(1, below.length === 0 ? undefined : -1)]) through.add(e);
       } else if (from !== undefined) {
         const to = this.walk(from.at, from.decl, name.slice(from.prefix.length).split('::'), v.featureId);
+        own = to.name;
+        for (const e of to.chain.slice(1, -1)) through.add(e);
+      } else if (by !== undefined) {
+        const to = this.walk(by.at, by.decl, [head!, ...below], v.featureId);
         own = to.name;
         for (const e of to.chain.slice(1, -1)) through.add(e);
       } else own = this.settled({ name, featureId: v.featureId });
@@ -390,11 +399,11 @@ export class FactIndex {
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
     const holder = at.find((p) => !['AttributeUsage', 'PortUsage'].includes(p.chain.at(-1)?.eClass ?? ''))?.name;
     const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
-    if (refusal === undefined) return fact;
     // Not all it names is among what it reads.
     const written = el === undefined ? undefined : writtenModel(this.model).get(o.instance?.baseId ?? o.element.id);
     const text = kind === 'value' ? written?.attrs.value : (written?.attrs.expression ?? o.expression);
     const names = el === undefined || typeof text !== 'string' ? undefined : this.namedIn(at, kind === 'value' ? el : { ...el, ownerId: owner.id }, text);
+    if (refusal === undefined) return names === undefined || names.length === 0 ? fact : { ...fact, names };
     return { ...fact, refusal, ...(names === undefined ? {} : { about: [...new Set([...vars.map((v) => v.qualifiedName), ...names])] }) };
   }
 
