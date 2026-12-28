@@ -54,10 +54,50 @@ describe('a binding over a reference is said of what the reference names', () =>
   ];
   it.each(KEPT)('and, as before, %s', async (_name, body, want) => asSaid(body, want), 30_000);
 
+  const T = 'part def S { part w : W; ref part r : W = w; attribute g : Real = 5.0; }';
+  const ALONE: [string, string, Record<string, Truth>][] = [
+    ['another part of the type', `${W} ${T} part s : S { bind r.dia = g; } part s2 : S; constraint k { s.w.dia == 1.0 } constraint k2 { s2.w.dia == 1.0 } constraint k3 { s2.r.dia == 1.0 }`, { k: '-', k2: 'T', k3: 'T' }],
+    ['another part, of a binding by a path', `${W} ${T} part v { part s : S; part q : S; bind s.r.dia = s.g; } constraint k { v.s.w.dia == 1.0 } constraint k2 { v.q.w.dia == 1.0 }`, { k: '-', k2: 'T' }],
+    ['the same part of another whole', `${W} ${T} part def H { part s : S; } part t : H { part :>> s { bind r.dia = g; } } part u : H; constraint k { t.s.w.dia == 1.0 } constraint k2 { u.s.w.dia == 1.0 }`, { k: '-', k2: 'T' }],
+    ['another part, whose number is the same', `${W} ${S.replace('ref part r : W;', 'part w : W; ref part r : W = w;').replace('5.0', '1.0')} part s : S { attribute :>> g = 5.0; } part s2 : S; constraint k { s.w.dia == 1.0 } constraint k2 { s2.w.dia == 1.0 }`, { k: '-', k2: 'T' }],
+  ];
+  it.each(ALONE)('and nothing is said of %s', async (_name, body, want) => asSaid(body, want), 30_000);
+
+  it('a part that is one of the bound one has the binding too', async () => {
+    await asSaid(`${W} part s { attribute g : Real = 5.0; part w : W; ref part r : W = w; bind r.dia = g; } part s2 :> s; constraint k { s2.w.dia == 1.0 } constraint k2 { s2.r.dia == 1.0 }`, { k: '-', k2: '-' });
+  }, 30_000);
+
   it('and the reason names the reference, the binding and the part', async () => {
     const { why } = await read(HERE(`${R} bind r.dia = g;`));
     expect(why.get('s::k2')).toContain('`r` is `w`, and a binding of M::s gives its `dia` a value in place of the default it has, which this tool does not carry to `w`');
   }, 30_000);
+});
+
+describe('a value that a reference states itself is said of what it names', () => {
+  const Q = 'constraint k { r.dia == 1.0 } constraint k2 { w.dia == 1.0 }';
+  const FIVE = '{ attribute :>> dia = 5.0; }';
+  const OUT = 'constraint k { s.r.dia == 1.0 } constraint k2 { w.dia == 1.0 }';
+  const OPEN: Record<string, Truth> = { k: '-', k2: '-' };
+  const MODELS: [string, string, Record<string, Truth>][] = [
+    ['in its body', `${W} part s { part w : W; ref part r : W = w ${FIVE} ${Q} }`, OPEN_HERE],
+    ['by its type', `${W} part def W5 :> W ${FIVE} part s { part w : W; ref part r : W5 = w; ${Q} }`, OPEN_HERE],
+    ['of a port', `port def P { attribute dia : Real default = 1.0; } part s { port w : P; ref port r : P = w ${FIVE} ${Q} }`, OPEN_HERE],
+    ['of an item', `item def P { attribute dia : Real default = 1.0; } part s { item w : P; ref item r : P = w ${FIVE} ${Q} }`, OPEN_HERE],
+    ['of a part of it', `${W} part def H { part i : W; } part s { part w : H; ref part r : H = w { part :>> i ${FIVE} } constraint k { r.i.dia == 1.0 } constraint k2 { w.i.dia == 1.0 } }`, OPEN_HERE],
+    ['beside a value that is stated', `${W} part s { part w : W { attribute :>> dia = 1.0; } ref part r : W = w ${FIVE} ${Q} }`, OPEN_HERE],
+    ['where a part says what it is', `${W} part def S { ref part r : W; } part w : W; part s : S { ref part :>> r = w ${FIVE} } ${OUT}`, OPEN],
+    ['in the type, where a part says what it is', `${W} part def S { ref part r : W ${FIVE} } part w : W; part s : S { ref part :>> r = w; } ${OUT}`, OPEN],
+    ['as another default', `${W} part def S { ref part r : W { attribute :>> dia default = 5.0; } } part w : W; part s : S { ref part :>> r = w; } ${OUT}`, OPEN],
+    ['in one part, and not in another', `${W} part def S { part w : W; ref part r : W = w; } part s : S { ref part :>> r ${FIVE} } part s2 : S; constraint k { s.w.dia == 1.0 } constraint k2 { s2.w.dia == 1.0 } constraint k3 { s2.r.dia == 1.0 }`, { k: '-', k2: 'T', k3: 'T' }],
+  ];
+  it.each(MODELS)('%s', async (_name, body, want) => asSaid(body, want), 30_000);
+
+  const KEPT: [string, string, Record<string, Truth>][] = [
+    ['the same number', `${W} part s { part w : W; ref part r : W = w { attribute :>> dia = 1.0; } ${Q} }`, { 's::k': 'T', 's::k2': 'T' }],
+    ['a default, of a part that states its value', `${W} part s { part w : W { attribute :>> dia = 1.0; } ref part r : W = w { attribute :>> dia default = 5.0; } ${Q} }`, { 's::k': 'T', 's::k2': 'T' }],
+    ['no value, of a part of a special type', `${W} part def W5 :> W ${FIVE} part s { part w : W5; ref part r : W = w; ${Q} }`, { 's::k': 'F', 's::k2': 'F' }],
+  ];
+  it.each(KEPT)('and, as before, %s', async (_name, body, want) => asSaid(body, want), 30_000);
 });
 
 describe('a part of two types that each say something of one feature', () => {
@@ -74,6 +114,8 @@ describe('a part of two types that each say something of one feature', () => {
     ['by the types of the feature', `${PO} port def Pa :> Po { attribute :>> dia = 1.0; } port def Pb :> Po { attribute :>> dia = 2.0; } part def A1 :> A { port :>> p : Pa; } part def A2 :> A { port :>> p : Pb; } part y : A1, A2; constraint c { y.p.dia == 1.0 }`, { c: '-' }],
     ['further down', `${PO} ${ONE} ${TWO} part def B { part a : A; } part def B1 :> B { part :>> a : A1; } part def B2 :> B { part :>> a : A2; } part y : B1, B2; constraint c { y.a.p.dia == 1.0 }`, { c: '-' }],
     ['a value that only the second states', `${PO} ${ONE} ${A(2, 'attribute :>> e = 2.0;')} part y : A1, A2; constraint c { y.p.e == 2.0 } constraint c1 { y.p.dia == 1.0 }`, { c: '-', c1: 'T' }],
+    ['of an attribute with a structure', `attribute def V { attribute x : Real default = 0.0; } part def A { attribute v : V; } part def A1 :> A { attribute :>> v { attribute :>> x = 1.0; } } part def A2 :> A { attribute :>> v { attribute :>> x = 2.0; } } part y : A1, A2; part z : A2, A1; constraint c { y.v.x == 1.0 } constraint c1 { z.v.x == 2.0 }`, { c: '-', c1: '-' }],
+    ['of one that a constraint of the type reads', `attribute def V { attribute hi : Real; } part def A { attribute l : V; attribute m : Real; constraint ok { m <= l.hi } } part def A1 :> A { attribute :>> l { attribute :>> hi = 9.0; } } part def A2 :> A { attribute :>> l { attribute :>> hi = 4.0; } } part y : A1, A2 { attribute :>> m = 7.0; constraint c { m <= l.hi } }`, { 'A::ok in y': '-', 'y::c': '-' }],
     ['read by an attribute', `${PO} ${ONE} ${TWO} part s { part y : A1, A2; attribute t : Real = y.p.dia; constraint c { t == 1.0 } }`, { 's::c': '-' }],
   ];
   it.each(MODELS)('%s', async (_name, body, want) => asSaid(body, want), 30_000);

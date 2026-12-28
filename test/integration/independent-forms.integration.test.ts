@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { compareForms } from '../support/compared/form-answers';
 import { holdTo } from '../support/compared/held-to';
+import { compareOneFeature } from '../support/compared/one-feature-answers';
 import { compareOpenParts } from '../support/compared/open-part-answers';
 import { drawEnds, drawGenerals } from '../support/independent/form-models';
 
@@ -35,4 +36,10 @@ it('every definite answer of a constraint with more than one general is the one 
 // Lost: what is asked of several parts under one name, and of an amount whose limit is on the sum, where the value the kind states is left open.
 it('every definite answer on parts whose stated value is left open is the one the text gives', async () => {
   await holdTo('forms', 40, compareOpenParts, { comparisons: 300, definite: 150 });
+}, 180_000);
+
+// Lost, and each says so: a value that another place takes the place of, and, in proofs, what stands in one text with it.
+it('every definite answer is the one the text gives where two places say something of one feature', async () => {
+  const { tally } = await holdTo('forms', 60, compareOneFeature, { comparisons: 500, definite: 300 });
+  for (const kind of ['a binding in one part', 'a value in the reference', 'two types, an attribute']) for (const reader of READERS) expect(tally[`${kind}, ${reader}: answered`] ?? 0, `${kind}, ${reader}`).toBeGreaterThan(0);
 }, 180_000);
