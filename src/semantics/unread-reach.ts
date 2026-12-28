@@ -75,6 +75,8 @@ class Walk {
   /** What is read, in turn: it grows with what the texts name. */
   private readonly said = new Set<ElementRecord>();
   private texts = 0;
+  /** What usages give the parameters named, that are not known to be among what is said. */
+  private readonly given = new Set<ElementRecord>();
 
   constructor(
     private readonly model: Model,
@@ -82,7 +84,13 @@ class Walk {
     private readonly part: string | undefined,
   ) {
     this.said.add(el);
-    for (const at of this.said) this.read(at);
+    const read = new Set<ElementRecord>();
+    for (let grew = true; grew; ) {
+      for (const at of this.said) if (!read.has(at)) read.add(at) && this.read(at);
+      const now = [...this.given].filter((g) => this.isGivenHere(g));
+      grew = now.length > 0;
+      for (const g of now) { this.given.delete(g); this.add(g); }
+    }
   }
 
   about(): About | undefined {
@@ -192,11 +200,25 @@ class Walk {
     this.said.add(f);
     const { model } = this;
     const more = [...redefinedClosure(model, f), ...generalizationsOf(model, f.id), ...someOf(model, f.id), ...boundTo(model, f.id).flatMap((b) => model.get(b.other) ?? [])];
-    // A parameter of a definition has in each usage the value that usage gives it: of these the text is about its own.
-    const ofDefinition = f.attrs.direction !== undefined && model.get(f.ownerId ?? '')?.eClass.endsWith('Definition') === true;
-    for (const g of [...more, ...(ofDefinition ? [] : standInsFor(model, [f]).map((s) => s.f))]) this.add(g);
+    for (const g of more) this.add(g);
+    for (const { f: g } of standInsFor(model, [f])) if (!isParameterOfRelation(model, f) || this.isGivenHere(g)) this.add(g); else this.given.add(g);
+  }
+
+  /** Is the parameter `g` of what is said here, or of one that is another reading of it? */
+  private isGivenHere(g: ElementRecord): boolean {
+    const owner = this.model.get(g.ownerId ?? '');
+    if (owner === undefined || this.said.has(owner)) return true;
+    return [...redefinedClosure(this.model, owner), ...generalizationsOf(this.model, owner.id)].some((o) => isUsage(o.eClass) && this.said.has(o));
   }
 }
+
+/**
+ * Is `f` a parameter of a constraint or a calculation definition? Each usage of one is a relation of its own, over what it gives the
+ * parameter: `limit : Limit { in m = a; }` says nothing of the b another usage gives it. A port or a part has its directed features as
+ * it has any other, whoever names them.
+ */
+const isParameterOfRelation = (model: Model, f: ElementRecord): boolean =>
+  f.attrs.direction !== undefined && ['ConstraintDefinition', 'CalculationDefinition'].includes(model.get(f.ownerId ?? '')?.eClass ?? '');
 
 const isCalculation = (el: ElementRecord): boolean => el.eClass === 'CalculationDefinition' || el.eClass === 'CalculationUsage';
 

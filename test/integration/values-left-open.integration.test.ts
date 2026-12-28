@@ -147,7 +147,29 @@ describe('a statement that is not read leaves open what it is about, and nothing
     const m = await modelOf(`part def E { attribute a : Real; } part def F :> E { } requirement def Cap { attribute x : Real; attribute top : Real; require constraint { x < top } }
       requirement r { subject e : F; requirement q : Cap { attribute :>> x = e.a; attribute :>> top = 2.5; } }`);
     expect(await bounds(m, 'P::E::a')).toEqual([['unbounded', null], ['unbounded', null]]);
-    const asked = await boundsReport(m, { measure: 'P::E::a', sense: 'max', withRequirements: true });
-    expect(asked.bounds[0]!.outcome).not.toBe('unbounded');
+    // Asked, the requirement is on an F: it ends the a of one, and no other.
+    const most = async (measure: string): Promise<unknown[]> => (await boundsReport(m, { measure, sense: 'max', withRequirements: true })).bounds.map((b) => [b.outcome, b.value]);
+    expect(await most('P::F::a')).toEqual([['supremum', 2.5]]);
+    expect(await most('P::E::a')).toEqual([['unbounded', null]]);
+  }, 60_000);
+
+  // `max` is not read, and rules out each level above 4: 100 is no end.
+  const TANK = 'part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } }';
+  const LIMIT = `constraint def Limit { in m : Real; NumericalFunctions::max(m, 1.0) <= 4.0 }`;
+  it.each([
+    ['a directed feature of a port', 'port def Power { out attribute volts : Real; } part def B { port o : Power; assert constraint { o.volts >= 0.0 and o.volts <= 100.0 } assert constraint { NumericalFunctions::max(o.volts, 1.0) <= 4.0 } } part b : B { port :>> o { out attribute :>> volts = 2.0; } }', 'P::b::o::volts', 'P::b::o::volts'],
+    ['one of the ports an interface connects', 'port def Pipe { out attribute p : Real; } interface def J { end a : Pipe; end b : ~Pipe; assert constraint { NumericalFunctions::max(a.p, 1.0) <= 4.0 } } part pump { port o : Pipe { out attribute :>> p; } assert constraint { o.p >= 0.0 and o.p <= 100.0 } } part tank { port i : ~Pipe; } interface j : J connect pump.o to tank.i;', 'P::pump::o::p', ''],
+    ['a parameter given by a binding', `${LIMIT} ${TANK} part tank : Tank { attribute :>> level; } assert constraint limit : Limit; bind limit.m = tank.level;`, 'P::tank::level', ''],
+    ['a parameter of a requirement', `${TANK} part tank : Tank { attribute :>> level; } requirement def Low { in attribute v : Real; require constraint { NumericalFunctions::max(v, 1.0) <= 4.0 } } requirement low : Low { in attribute :>> v = tank.level; }`, 'P::tank::level', ''],
+    ['a parameter given in a special of the constraint', `${LIMIT} part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } constraint def L2 :> Limit { in :>> m = level; } assert constraint limit : L2; }`, 'P::Tank::level', ''],
+  ])('and it is about %s', async (_, text, measure, free) => {
+    const { bounds: [most] } = await boundsReport(await modelOf(text), { measure, sense: 'max', withRequirements: true, ...(free === '' ? { freeAll: true } : { free: [free] }) });
+    expect(most!.outcome).toBe('inconclusive');
+  }, 60_000);
+  it('and not about what another usage of the constraint is given', async () => {
+    const two = `${LIMIT} part def Tank { attribute level : Real; attribute other : Real; assert constraint { level <= 100.0 } assert constraint { other <= 100.0 } assert constraint a : Limit { in m = other; } constraint b : Limit { in m = level; } }`;
+    const most = async (measure: string): Promise<unknown[]> => (await boundsReport(await modelOf(two), { measure, sense: 'max' })).bounds.map((b) => b.outcome);
+    expect(await most('P::Tank::level')).toEqual(['optimum']);
+    expect(await most('P::Tank::other')).toEqual(['inconclusive']);
   }, 60_000);
 });
