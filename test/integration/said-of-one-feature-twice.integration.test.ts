@@ -7,6 +7,8 @@
  * has no one value. None of the four readers may answer from the one half it has. What nothing contradicts keeps its answer.
  */
 import { describe, expect, it } from 'vitest';
+import { checkConstraintsNumeric } from '../../src/semantics/solver';
+import { loadModelText } from '../../src/text/load';
 import { EVERY, read, type Truth } from '../support/four-readers';
 
 const W = 'part def W { attribute dia : Real default = 1.0; }';
@@ -127,4 +129,24 @@ describe('a part of two types that each say something of one feature', () => {
     ['another value of the feature', `${PO} ${ONE} ${TWO} part y : A1, A2; constraint c { y.p.e == 0.0 }`, { c: 'T' }],
   ];
   it.each(KEPT)('and, as before, %s', async (_name, body, want) => asSaid(body, want), 30_000);
+
+  // Q's `bind p.load = L` has P's `c` read in each part one by one: the p of Q3 is one of them, and its own `part :>> p` is that p.
+  const Q3 = (own: string): string =>
+    'part def P { attribute load : Real default = 1.0; attribute e : Real default = 0.0; attribute f : Real default = 0.0; constraint c { load + e + f <= 10.0 } } ' +
+    'part def P2 :> P { attribute :>> e = 0.5; } part def P4 :> P { attribute :>> f = 20.0; } ' +
+    'part def Q { attribute L : Real default = 1.0; part p : P; bind p.load = L; } part def Q2 :> Q { part :>> p : P2; } part def Q4 :> Q { part :>> p : P4; } ' +
+    `part def Q3 :> Q2, Q4 { part :>> p${own} } part q1 : Q { attribute :>> L = 2.0; } part q3 : Q3;`;
+
+  it('has one row for it, not a second one under another name', async () => {
+    const { model } = await loadModelText(`package M { private import ScalarValues::*; ${Q3(';')} }`);
+    const own = model!.all().find((e) => e.eClass === 'PartUsage' && model!.qualifiedName(e.ownerId!) === 'M::Q3')!;
+    const rows = checkConstraintsNumeric(model!).filter((r) => r.context?.contextId === own.id || r.context?.path === 'M::Q3::p');
+    expect(rows.map((r) => [r.context?.path, r.result])).toEqual([['M::Q3::p', 'unknown']]);
+  });
+
+  it('and keeps the answer of one that states both itself', async () => {
+    // The two checks call it by the usage's own name, the two provers by its path.
+    const { rows } = await read(Q3(' { attribute :>> e = 0.0; attribute :>> f = 0.0; }'));
+    expect([rows.get('P::c in Q3::«PartUsage»'), rows.get('P::c in Q3::p')]).toEqual(['TT--', '--TT']);
+  });
 });
