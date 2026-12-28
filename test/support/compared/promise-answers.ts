@@ -23,7 +23,7 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
     const against = counterexample(c, false, assumed);
     if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
       tally.open(`${name}: ${outcome}`);
-      if (outcome !== 'vacuous' && outcome !== 'open' && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
+      if (outcome !== 'vacuous' && outcome !== 'open' && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && admissible({ ...c, promises: [] }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
       return;
     }
     tally.definite(`${name}: ${outcome}`);
