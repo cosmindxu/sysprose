@@ -198,3 +198,20 @@ describe('a set with a requirement about one named thing', () => {
     expect((await onE(`${HI} ${g}`)).outcome).toBe('inconclusive');
   });
 });
+
+describe('a relation that is not read, by what it is about', () => {
+  const HI = 'requirement hi { subject e : T; require constraint { e.level >= 60.0 } }';
+  const outcome = async (body: string): Promise<string> => {
+    const g = (await consistencyReport(await load(`${body} ${HI}`))).groups.find((x) => x.subject?.typeQualifiedName === 'P::T')!;
+    return g.outcome;
+  };
+  it.each([
+    ['a constraint of the part that it calls', 'part def T { attribute level : Real; attribute lim : Real; constraint def Fits { in q : Real; q + level <= 4.0 and q >= 0.0 } assert constraint { Fits(lim) } }'],
+    ['a parameter given by its place in a special', 'constraint def Limit { in m : Real; m <= 4.0 } part def T { attribute level : Real; constraint def LL :> Limit { in k = level; } assert constraint c : LL; }'],
+  ])('leaves the set undecided: %s', async (_, body) => {
+    expect(await outcome(body)).not.toBe('consistent');
+  });
+  it('and one about another part leaves it told', async () => {
+    expect(await outcome('constraint def Fits { in q : Real; q <= 4.0 and q >= 0.0 } part def T { attribute level : Real; } part def O { attribute o : Real; assert constraint { Fits(o) } }')).toBe('consistent');
+  });
+});

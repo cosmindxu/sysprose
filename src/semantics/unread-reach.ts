@@ -115,7 +115,7 @@ class Walk {
       this.texts++;
       this.walk(at, tokensOf(text), new Map());
     }
-    const above = isConstraint(at) ? constraintsAbove(this.model, at) : isCalculation(at) ? generalizationsOf(this.model, at.id) : undefined;
+    const above = isConstraint(at) ? constraintsAbove(this.model, at) : isCalculation(at) || isRelation(at) ? generalizationsOf(this.model, at.id) : undefined;
     if (above === undefined) return;
     for (const g of above) if (g.attrs.isLibrary !== true) this.said.add(g);
     for (const c of this.model.children(at.id)) if (isUsage(c.eClass)) this.said.add(c);
@@ -137,10 +137,11 @@ class Walk {
       }
       if (t.is !== 'name') continue;
       if (UNNAMED.has(t.text)) throw new CannotFollow();
-      // `f(x = 1)` names a parameter of f, and `xs->size()` a function of the library.
+      // `f(x = 1)` names a parameter of f, and `xs->f()` what is asked of the list.
       const next = tokens[after(tokens, i)];
-      if (WORDS.has(t.text) || isSign(next, '=') || isSign(tokens[before(tokens, i)], '->')) continue;
-      this.follow(at, t.text, items, isSign(next, '('), !lists.has(i));
+      if (WORDS.has(t.text) || isSign(next, '=')) continue;
+      const applied = isSign(tokens[before(tokens, i)], '->');
+      this.follow(at, t.text, items, applied || isSign(next, '('), !applied && !lists.has(i));
     }
   }
 
@@ -155,7 +156,12 @@ class Walk {
   private follow(at: ElementRecord, name: string, items: Items, called: boolean, asWhole: boolean): void {
     if (called) {
       // A function that is not of the model reads what it is given, which is named beside it.
-      for (const f of this.meant(at, name)) if (isCalculation(f) && f.attrs.isLibrary !== true) this.said.add(f);
+      for (const f of this.meant(at, name)) {
+        if (f.attrs.isLibrary === true || (!isCalculation(f) && !isRelation(f))) continue;
+        this.said.add(f);
+        // What is in the part around it is read by its body, and not named here.
+        if (isRelation(f)) this.beyond = true;
+      }
       return;
     }
     for (const f of this.ends(at, name, items)) this.end(at, f, asWhole);
@@ -262,6 +268,8 @@ function listsOf(tokens: readonly Token[]): Set<number> {
   return lists;
 }
 
+/** A constraint, or the definition of one: its body, and what it gives the parameters of those above it. */
+const isRelation = (el: ElementRecord): boolean => isConstraint(el) || el.eClass === 'ConstraintDefinition';
 const isCalculation = (el: ElementRecord): boolean => el.eClass === 'CalculationDefinition' || el.eClass === 'CalculationUsage';
 
 /** The expressions `at` holds: as the author wrote them, and as the reading has them, where a name of a connection's end is what it is connected to. */
