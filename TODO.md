@@ -2600,8 +2600,7 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
 - [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
-      first 1,000 are not examined. `bounds --measure P::w::dia` says "names nothing in this model" where `bind w.dia = g` exists;
-      `w.dia` works (`resolveFreeFeatures`, src/semantics/engines/smt.ts).
+      first 1,000 are not examined.
 - [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.
@@ -2614,10 +2613,18 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
 - [ ] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
 - [ ] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
-- [ ] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too):
+- [x] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too;
+      DONE the same day: undecided, and the row names the reference, `referencesTo` in src/semantics/asked-names.ts):
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
+- [ ] **`consistency` finds a design where there is none, in two forms** (2026-12-28, published version too). (1) A value bound by the
+      name of a type: `part def Supply { attribute level : Real; assert constraint { level <= 9.0 } }`, `part def Sink { attribute level
+      : Real; bind level = Supply::level; }`, one part of each, and a requirement `k.level >= 10.0` on the sink: "consistent" at 10, and
+      there is no such design. The binding is counted as refused, and is not seen to concern the sink. `bounds` reads it
+      (`readByType`, src/semantics/asked-thing.ts). (2) A value typed by an enumeration of numbers: `enum def Size :> Real { enum small
+      = 1.0; enum big = 2.0; }`, `attribute s : Size`, required `k.s >= 5.0`: "consistent" at 5. The literals are not read as the values
+      there are; `bounds` is undecided there and says so.
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
