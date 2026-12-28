@@ -7,7 +7,8 @@
  *  - THE THING is the usage written in a package that the name begins with, with all that is in it: for `P::s::e::b` the part s. For the
  *    name of a type it is one more of that type, put beside the model's own for the question ({@link askedReading}): nothing else is
  *    said of it, and whatever is found of it holds of every one of which no more is said. `P::f::r::v` and `f.r.v` are two spellings
- *    of one name, and where `part f = g;` they are those of `g.r.v`. A value whose place is not read has no end.
+ *    of one name, and where `part f = g;` they are those of `g.r.v`, as they are by `bind f = g;` where f says nothing of its own.
+ *    A value whose place is not read has no end.
  *  - WHAT HOLDS OF IT is read for it, in its own context and with its own values where they override the type's: what its types and it
  *    itself assert and bind, the same of each part in it, and, where requirements are asked, each requirement on any H asked of it and
  *    of each part in it that is an H. What a requirement asserts of its subject is a fact of each it is asked of, requirements asked or
@@ -25,7 +26,8 @@
  *  - WHAT NAMES A TYPE'S VALUE from outside, `bind Bus::v = Pack::v;`, holds of the one thing of that type; of several it does not say
  *    of which, and is not read ({@link readByType}).
  *  - WHAT IS NOT READ is about this thing where it is said in it, in its types or in a requirement asked of it, or where it names it
- *    ({@link Facts.concerns}). Then no end is given, unless it can be met whatever the rest says.
+ *    ({@link Facts.concerns}). Then no end is given, unless one value of this thing that nothing else reads can meet it whatever the
+ *    others are. A constant or a value of another thing is not for this one to choose.
  *  - A CONSTANT of a package ties nobody to another who reads it. What is said of constants alone, read or not, is said of all who
  *    read one of them.
  *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each. A part that cannot be made takes no answer
