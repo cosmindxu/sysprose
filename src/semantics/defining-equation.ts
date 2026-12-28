@@ -8134,8 +8134,10 @@ function satisfierRefusal(
  * ba { … }`), or an end of a connection that this tool does not say the feature of.
  */
 export function refusalOfKind(model: Model, kind: 'subsetting' | 'end', relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
-  const { failed } = satisfierTaint(model);
-  return failed !== undefined || satisfierAnswer(model, relationId, expression, at)?.kind === kind ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
+  if (satisfierTaint(model).failed !== undefined) return equatedPartsRefusal(model, relationId, expression, at);
+  // Each name by itself as well: what is found first of the whole may be read otherwise for another reason.
+  const of = [expression, ...relationNamesOf(expression)].find((x) => satisfierAnswer(model, relationId, x, at)?.kind === kind);
+  return of === undefined ? undefined : equatedPartsRefusal(model, relationId, of, at);
 }
 
 /**
