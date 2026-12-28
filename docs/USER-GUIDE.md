@@ -3620,7 +3620,10 @@ against everything the file states.
 
 All the promises below the system are checked together first. Where they
 contradict each other, also further down, the row reads `vacuous` and names
-them. A named part of several (`part c1 :> cs;`) keeps what is promised of each
+them. A part of a system is asked about as it stands in that system: where
+the system cannot be built with all that is promised, joined and asserted in it,
+the row of each of its parts reads `vacuous` too. The exception is a number the
+system states for itself, as said above. A named part of several (`part c1 :> cs;`) keeps what is promised of each
 of them, and without a number it may be all of them: write `[1]` where it is
 one, or the answer can stay open. `trace --relation derive` names the
 connections it did not read.
