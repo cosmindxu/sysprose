@@ -7,6 +7,8 @@
  * parts it has nothing to do with. So the names are taken from the words, whatever stands between them:
  *  - each feature a name goes through. The item of a `forAll` is one of the type it declares, or else one of its list, and never
  *    what has the same name around it;
+ *  - where a name ends at a whole, `engine istype Diesel`, `plant.pump === cooling.pump`, `norm(v)`, all that is in it and what is
+ *    asserted there. Of `wheels->forAll { … }` only what the block says of a wheel, and of `wheels->size()` only how many there are;
  *  - of a constraint with its body elsewhere, what each of its levels says and the values given to it ({@link ./constraint-generals});
  *  - of a calculation of the model that is called, what it says;
  *  - of each of these features, what it redefines and is one of, what stands in for it or is one of it ({@link ./other-values}),
@@ -21,7 +23,7 @@ import { headText } from './calculation-kinds';
 import { isBindingEdge } from './connectors';
 import { constraintsAbove, isConstraint } from './constraint-generals';
 import { after, before, isSign, refOf, tokensOf, WORDS, type Token } from './expression-tokens';
-import { generalizationsOf, redefinedClosure } from './inheritance';
+import { effectiveFeatures, generalizationsOf, redefinedClosure } from './inheritance';
 import { boundTo, someOf, standInsFor } from './other-values';
 import { writtenModel } from './path-values';
 import { blockEnd, startOfList, testOf } from './written-lists';
@@ -33,6 +35,8 @@ export interface About {
   features: ReadonlySet<ElementId>;
   /** One of its names names nothing in the model. */
   nothing: boolean;
+  /** One of its names ends at a whole, a constraint or a result of a calculation: no list of its names says what that rests on. */
+  beyond: boolean;
 }
 
 /** What may stand between names without being about a feature of its own. */
@@ -72,6 +76,8 @@ class Walk {
   private readonly named = new Set<ElementId>();
   private readonly features = new Set<ElementId>();
   private nothing = false;
+  private beyond = false;
+  private readonly wholes = new Set<ElementId>();
   /** What is read, in turn: it grows with what the texts name. */
   private readonly said = new Set<ElementRecord>();
   private texts = 0;
@@ -94,13 +100,13 @@ class Walk {
   }
 
   about(): About | undefined {
-    return this.texts === 0 ? undefined : { named: this.named, features: this.features, nothing: this.nothing };
+    return this.texts === 0 ? undefined : { named: this.named, features: this.features, nothing: this.nothing, beyond: this.beyond };
   }
 
   private read(at: ElementRecord): void {
     if (isBindingEdge(at)) {
       this.texts++;
-      for (const id of [...(at.source ?? []), ...(at.target ?? [])]) this.end(at, this.model.get(id));
+      for (const id of [...(at.source ?? []), ...(at.target ?? [])]) this.end(at, this.model.get(id), true);
     }
     const texts = textsOf(this.model, at);
     // Where the reading has other words than the author, which part they are of is not told.
@@ -116,6 +122,7 @@ class Walk {
   }
 
   private walk(at: ElementRecord, tokens: readonly Token[], items: Items): void {
+    const lists = listsOf(tokens);
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i]!;
       if (t.is === 'sign' && !BETWEEN.test(t.text)) throw new CannotFollow();
@@ -133,7 +140,7 @@ class Walk {
       // `f(x = 1)` names a parameter of f, and `xs->size()` a function of the library.
       const next = tokens[after(tokens, i)];
       if (WORDS.has(t.text) || isSign(next, '=') || isSign(tokens[before(tokens, i)], '->')) continue;
-      this.follow(at, t.text, items, isSign(next, '('));
+      this.follow(at, t.text, items, isSign(next, '('), !lists.has(i));
     }
   }
 
@@ -145,18 +152,36 @@ class Walk {
     return tokens.slice(from, arrow).flatMap((t) => (t.is === 'name' && !WORDS.has(t.text) ? this.ends(at, t.text, items) : []));
   }
 
-  private follow(at: ElementRecord, name: string, items: Items, called: boolean): void {
+  private follow(at: ElementRecord, name: string, items: Items, called: boolean, asWhole: boolean): void {
     if (called) {
       // A function that is not of the model reads what it is given, which is named beside it.
       for (const f of this.meant(at, name)) if (isCalculation(f) && f.attrs.isLibrary !== true) this.said.add(f);
       return;
     }
-    for (const f of this.ends(at, name, items)) this.end(at, f);
+    for (const f of this.ends(at, name, items)) this.end(at, f, asWhole);
+    // The item itself, `w istype Big`. A type is no feature, and what is said to be one of it has what it has.
+    const itself = [...(items.get(name) ?? []), ...(items.has(name) ? [] : this.meant(at, name).filter((x) => x.eClass.endsWith('Definition')))];
+    if (asWhole) for (const f of itself) this.addWhole(f);
   }
 
-  private end(at: ElementRecord, f: ElementRecord | undefined): void {
+  /** What is in `f`, or in what is a `f`, with what is asserted there. */
+  private addWhole(f: ElementRecord): void {
+    if (f.attrs.isLibrary === true || f.eClass === 'EnumerationDefinition' || isCalculation(f) || this.wholes.has(f.id)) return;
+    this.wholes.add(f.id);
+    if (isConstraint(f)) this.beyond = true;
+    else for (const c of effectiveFeatures(this.model, f.id)) {
+      if (c.attrs.isLibrary === true || c.eClass === 'EnumerationUsage' || !isUsage(c.eClass)) continue;
+      this.beyond = true;
+      this.add(c);
+      this.addWhole(c);
+    }
+  }
+
+  private end(at: ElementRecord, f: ElementRecord | undefined, asWhole: boolean): void {
     if (f === undefined) return;
     this.add(f);
+    if (asWhole) this.addWhole(f);
+    if (isCalculation(this.model.get(f.ownerId ?? '') ?? f)) this.beyond = true;
     if (at.id === this.el.id && this.features.has(f.id)) this.named.add(f.id);
   }
 
@@ -219,6 +244,23 @@ class Walk {
  */
 const isParameterOfRelation = (model: Model, f: ElementRecord): boolean =>
   f.attrs.direction !== undefined && ['ConstraintDefinition', 'CalculationDefinition'].includes(model.get(f.ownerId ?? '')?.eClass ?? '');
+
+/** What gives back what its block says of each item, and no item. */
+const BY_ITEM = /(?:^|::)(?:forAll|exists|collect|minimize|maximize)$/;
+const COUNTED = /(?:^|::)(?:size|isEmpty|notEmpty)$/;
+
+/** Where the lists stand in `tokens` of which a block says something item by item, or that are only counted. */
+function listsOf(tokens: readonly Token[]): Set<number> {
+  const lists = new Set<number>();
+  tokens.forEach((t, i) => {
+    if (!isSign(t, '->')) return;
+    const f = after(tokens, i);
+    const by = tokens[f]?.text ?? '';
+    if (!COUNTED.test(by) && !(BY_ITEM.test(by) && isSign(tokens[after(tokens, f)], '{'))) return;
+    for (let k = startOfList(tokens.slice(0, i)) ?? i; k < i; k++) lists.add(k);
+  });
+  return lists;
+}
 
 const isCalculation = (el: ElementRecord): boolean => el.eClass === 'CalculationDefinition' || el.eClass === 'CalculationUsage';
 

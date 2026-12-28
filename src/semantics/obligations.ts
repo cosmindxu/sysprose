@@ -126,10 +126,12 @@ import {
   type InstanceGroup,
   type ReadClause,
   pathBelow,
+  isStructuredByType,
 } from './defining-equation';
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { isConstraint } from './constraint-generals';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
@@ -261,6 +263,8 @@ export interface Obligation {
    * text no engine reads whole is about ({@link tellWhatIsUnread}).
    */
   unreadDeps?: ElementId[];
+  /** A value that is not read and that something beside the relations limits, its type or a second value ({@link tellWhatIsUnread}). */
+  valueIsLimited?: boolean;
   /** Set where such a text may be about any feature: it goes on from something that is no name. */
   readsAnything?: true;
   /**
@@ -976,6 +980,16 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = { reason: 'unread-binding', detail: equated };
     o.status = statusOf(o.encodable);
   }
+  // Two parts said to be equal and constraints asserted by their names are read as symbols nothing else reads: asserted so, they
+  // would limit nothing in the parts, nor what the constraints say.
+  for (const o of out) {
+    if (o.role === 'obligation' || o.encodable !== true || o.source === 'feature-value' || o.source === 'bind') continue;
+    const v = o.vars.find((x) => isReadByNameOnly(model, x.featureId));
+    if (v === undefined) continue;
+    const constraint = isConstraint(model.require(v.featureId));
+    o.encodable = { reason: 'unread-definition', detail: constraint ? `\`${v.path}\` is a constraint, and what it says is not read through its name` : `\`${v.path}\` has features of its own, and what is said of it as a whole is not read` };
+    o.status = statusOf(o.encodable);
+  }
   tellWhatIsUnread(model, out, opts.scopeId === undefined);
   // The meeting facts come from the whole model: a scoped worklist sees only its own axiom rows, and would carry a
   // bound the whole-model verify refuses as meeting a partner outside the scope.
@@ -993,12 +1007,27 @@ export const featureOfValue = (r: Pick<Obligation, 'source' | 'element' | 'insta
 /** `id` and all it redefines: a relation on one of them is on the others. */
 export const redefinedLine = (model: Model, id: ElementId): ElementId[] => [id, ...(model.has(id) ? redefinedClosure(model, model.require(id)).map((g) => g.id) : [])];
 
+/** Is `id` a constraint, or a whole with features of its own, which a relation of values reads no more of than its name? */
+function isReadByNameOnly(model: Model, id: ElementId): boolean {
+  const f = model.get(id);
+  if (f === undefined || f.attrs.isLibrary === true) return false;
+  if (f.eClass === 'AttributeUsage') return isStructuredByType(model, f);
+  return isConstraint(f) || (isStructuralUsage(f) && effectiveFeatures(model, id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass)));
+}
+const isStructuralUsage = (f: ElementRecord): boolean => /^(?:Item|Part|Port|Occurrence)Usage$/.test(f.eClass);
+
+/** The library's number types that not every number is one of. */
+const WHOLE_NUMBERS = new Set(['ScalarValues::Integer', 'ScalarValues::Natural', 'ScalarValues::Positive']);
+/** Does the type of `f` leave values out? */
+const isOfWholeNumbers = (model: Model, id: ElementId): boolean => model.has(id) && generalizationsOf(model, id).some((g) => g.attrs.isLibrary === true && WHOLE_NUMBERS.has(model.qualifiedName(g.id)));
+
 /**
  * Says of each relation that no engine can assert what it is about beside what it lists: of a text no reader takes whole it lists
  * few of its names, or none ({@link ./unread-reach}).
  *
  * A refused value `f == E` leaves f free to be what E is, whatever that reads: it rules nothing out while no other relation reads f.
- * Where one does, that is one on what E reads as well: `f <= 4.0` beside `f = max(a, 1.0)` leaves no a of 5. In a worklist that is
+ * Where one does, that is one on what E reads as well: `f <= 4.0` beside `f = max(a, 1.0)` leaves no a of 5. So does a type that
+ * leaves values out, and a second value for the same f, `:>> f = 4.0` in a special. In a worklist that is
  * not the `whole` one the other may be missing, and is taken to be there.
  */
 function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: boolean): void {
@@ -1012,14 +1041,18 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
     if (r.source === 'bind' && r.vars.length === 2) continue;
     const about = aboutOf(model, r.instance?.baseId ?? r.element.id, r.expression);
     const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
-    if (about === undefined || about.nothing || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
+    if (about === undefined || about.nothing || about.beyond || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
   }
   if (short.size === 0) return;
   const read = new Set<ElementId>();
   for (const r of rows) for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? []), ...(short.get(r)?.features ?? [])]) if (id !== own(r)) for (const g of lineOf(id)) read.add(g);
+  const values = new Map<string, number>();
+  const placeOf = (r: Obligation): string => `${own(r)} ${r.instance?.symbol ?? ''}`;
+  for (const r of rows) if (own(r) !== undefined) values.set(placeOf(r), (values.get(placeOf(r)) ?? 0) + 1);
   for (const [r, about] of short) {
     const f = own(r);
-    if (f !== undefined && whole && !lineOf(f).some((id) => read.has(id))) continue;
+    if (f !== undefined && (isOfWholeNumbers(model, f) || values.get(placeOf(r))! > 1)) r.valueIsLimited = true;
+    else if (f !== undefined && whole && !lineOf(f).some((id) => read.has(id))) continue;
     if (about === undefined) {
       if (f !== undefined || r.vars.length > 0) r.readsAnything = true;
       continue;
@@ -3741,7 +3774,7 @@ export function whatIsRead(model: Model, asserted: Iterable<Obligation>, refused
  */
 export function reachWhereAsked(model: Model, row: Obligation, reach: RefusalReach, reads: readonly Reads[]): RefusalReach {
   const x = featureOfValue(row);
-  if (x === undefined || (reach.anything !== true && (reach.extraDeps ?? []).length === 0)) return reach;
+  if (x === undefined || row.valueIsLimited === true || (reach.anything !== true && (reach.extraDeps ?? []).length === 0)) return reach;
   const symbol = row.instance?.path !== undefined ? row.instance.symbol : undefined;
   const line = redefinedLine(model, x);
   const isRead = reads.some((r) => (symbol !== undefined && r.symbols.has(symbol)) || line.some((id) => (symbol === undefined ? r.features : r.symbols).has(id)));

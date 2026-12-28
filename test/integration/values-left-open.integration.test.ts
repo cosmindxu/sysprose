@@ -155,6 +155,7 @@ describe('a statement that is not read leaves open what it is about, and nothing
 
   // `max` is not read, and rules out each level above 4: 100 is no end.
   const TANK = 'part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } }';
+  const TWO = `part def Pump { attribute flow : Real; } part plant { part pump : Pump { attribute :>> flow; } assert constraint { pump.flow >= 0.0 and pump.flow <= 100.0 } } part cooling { part pump : Pump { attribute :>> flow; } assert constraint { pump.flow <= 4.0 } }`;
   const LIMIT = `constraint def Limit { in m : Real; NumericalFunctions::max(m, 1.0) <= 4.0 }`;
   it.each([
     ['a directed feature of a port', 'port def Power { out attribute volts : Real; } part def B { port o : Power; assert constraint { o.volts >= 0.0 and o.volts <= 100.0 } assert constraint { NumericalFunctions::max(o.volts, 1.0) <= 4.0 } } part b : B { port :>> o { out attribute :>> volts = 2.0; } }', 'P::b::o::volts', 'P::b::o::volts'],
@@ -162,9 +163,22 @@ describe('a statement that is not read leaves open what it is about, and nothing
     ['a parameter given by a binding', `${LIMIT} ${TANK} part tank : Tank { attribute :>> level; } assert constraint limit : Limit; bind limit.m = tank.level;`, 'P::tank::level', ''],
     ['a parameter of a requirement', `${TANK} part tank : Tank { attribute :>> level; } requirement def Low { in attribute v : Real; require constraint { NumericalFunctions::max(v, 1.0) <= 4.0 } } requirement low : Low { in attribute :>> v = tank.level; }`, 'P::tank::level', ''],
     ['a parameter given in a special of the constraint', `${LIMIT} part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } constraint def L2 :> Limit { in :>> m = level; } assert constraint limit : L2; }`, 'P::Tank::level', ''],
+    ['the parts of a part whose type is asked', `part def Engine { attribute power : Real; assert constraint { power >= 0.0 and power <= 100.0 } } part def Diesel :> Engine { assert constraint { power <= 50.0 } } part car { part engine : Engine { attribute :>> power; } assert constraint { engine istype Diesel } constraint claim { engine.power <= 80.0 } }`, 'P::car::engine::power', ''],
+    ['the parts of a part said to be another', `${TWO} assert constraint { plant.pump === cooling.pump }`, 'P::plant::pump::flow', ''],
+    ['the parts of a part said to equal another', `${TWO} assert constraint { plant.pump == cooling.pump }`, 'P::plant::pump::flow', ''],
+    ['the parts of what a function without a body is given', `attribute def V { attribute x : Real; } calc def Length { in v : V; return : Real; } part ship { attribute v : V; assert constraint { v.x >= 0.0 and v.x <= 100.0 } assert constraint { Length(v) <= 4.0 } }`, 'P::ship::v::x', ''],
+    ['what a constraint asserted through its name says', `part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } constraint ok { level <= 4.0 } constraint fine { level <= 50.0 } assert constraint { ok and fine } }`, 'P::Tank::level', ''],
+    ['a value of whole numbers', `part def E { attribute k : Integer; assert constraint { k >= 0.0 and k <= 100.0 } attribute m : Natural = NumericalFunctions::max(k - 5, k - 5); }`, 'P::E::k', ''],
+    ['a parameter of a calculation given by a binding', `part def Tank { attribute level : Real; assert constraint { level >= 0.0 and level <= 100.0 } calc def T { in m : Real; return r : Real = NumericalFunctions::max(m, 1.0); } calc t : T; bind t.m = level; assert constraint { t.r <= 4.0 } }`, 'P::Tank::level', ''],
   ])('and it is about %s', async (_, text, measure, free) => {
     const { bounds: [most] } = await boundsReport(await modelOf(text), { measure, sense: 'max', withRequirements: true, ...(free === '' ? { freeAll: true } : { free: [free] }) });
     expect(most!.outcome).toBe('inconclusive');
+  }, 60_000);
+  it('and a value that is not read is about what it reads where the same has a second value', async () => {
+    const model = await modelOf(`part def E { attribute a : Real; assert constraint { a >= 0.0 and a <= 100.0 } attribute f : Real = NumericalFunctions::max(a, 1.0); } part def F :> E { attribute :>> f = 4.0; }`);
+    const most = async (freeAll: boolean): Promise<string> => (await boundsReport(model, { measure: 'P::F::a', sense: 'max', freeAll })).bounds[0]!.outcome;
+    // f is 4.0, so a is; a design with another f may have an a of 100.
+    expect([await most(false), await most(true)]).toEqual(['inconclusive', 'optimum']);
   }, 60_000);
   it('and not about what another usage of the constraint is given', async () => {
     const two = `${LIMIT} part def Tank { attribute level : Real; attribute other : Real; assert constraint { level <= 100.0 } assert constraint { other <= 100.0 } assert constraint a : Limit { in m = other; } constraint b : Limit { in m = level; } }`;
