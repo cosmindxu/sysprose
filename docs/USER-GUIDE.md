@@ -3346,6 +3346,11 @@ A requirement inside another that speaks of a different subject is not read into
 the outer one: it is asked about its own subject, and the outer set is
 `inconclusive`, with the reason.
 
+**A requirement definition that is used is asked through its requirements.** It
+is not counted beside them, because a requirement of it may replace a limit it
+states only as a default. An abstract one is not asked for itself either. One
+that nobody uses, or that a `satisfy` names, is asked as it is written.
+
 The price of that reading is paid rather than hidden. A set of implications is
 satisfiable by falsifying every antecedent, so each requirement that carries
 assumptions is asked a second question — can it be **engaged** at a point the
@@ -3715,6 +3720,10 @@ where the contradiction is about another value. A contradiction on a different
 part leaves the answer alone. Where one of those requirements, or a relation that concerns them,
 could not be read, it is not known whether such a part can be built, and the answer is undecided and names it.
 
+Two of these relations are not read and are named so: two whole parts said to be equal or to be one
+(`plant.pump == cooling.pump`), and a constraint asserted through its name inside another (`{ levelOk and heatOk }`). As
+the name of a whole part stands for all that is in it, no end is given for a value in either part.
+
 The parenthesis is not noise. **The bound is reported in the magnitude the model
 STORES, with the unit the feature declares beside it** — `payload` is `6 [kg]
 (6 in coherent SI)` — and `mtow` declares no unit literal at all (its value is
@@ -3726,8 +3735,8 @@ you want named on the row is one the file should declare a unit for.
 states is an axiom, so the bound *is* the value in the file. Release a feature
 and the bound ranges over it; `--free all` releases every number the design
 **states** and keeps every equation that says how a quantity is **computed**,
-every limit a requirement states and every constant of a package (name one in
-`--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
+every limit a requirement states (also one that stands in an `attribute def` its limits are typed by) and every
+constant of a package (name one in `--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
 over different design spaces.
 
 **Exact, or honest about not being exact.** Four answers, and they are not the

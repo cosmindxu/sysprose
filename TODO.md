@@ -2602,6 +2602,9 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
       first 1,000 are not examined. `bounds --measure P::w::dia` says "names nothing in this model" where `bind w.dia = g` exists;
       `w.dia` works (`resolveFreeFeatures`, src/semantics/engines/smt.ts).
+- [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
+      undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
+      definition with no body asserted over a part still leaves an end in `bounds`.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

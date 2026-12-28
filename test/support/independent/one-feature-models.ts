@@ -7,7 +7,7 @@
  * a stated value and a default the stated one is the value; of two that differ and are of one kind neither is, and no answer is right.
  * What is said in one part of a type is said of that part alone.
  *
- * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
+ * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
 import { Draw } from './draw';
 
