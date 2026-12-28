@@ -18,7 +18,7 @@ interface Said { reader: Reader; constraint: string; at: string | null; truth: '
 
 const word = (raw: string): Said['truth'] => (/^(satisfied|holds|proved|holds-at-values)$/.test(raw) ? 'true' : /^(violated|refuted)$/.test(raw) ? 'false' : 'open');
 
-async function ask(model: Model): Promise<Said[]> {
+export async function ask(model: Model): Promise<Said[]> {
   const said: Said[] = [];
   for (const engine of ['smt', 'literal'] as const) {
     for (const r of (await verifyModel(model, { engine })).results) {
