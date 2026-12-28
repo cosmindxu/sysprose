@@ -200,15 +200,22 @@ export function drawDeep(seed: number): DeepModel {
   const inside_ = new Draw(seed * 86028121 + 17);
   const alias = inside_.chance(0.3) ? inside_.of(['bind x = y;', 'bind y = x;', 'flow from y to x;', 'assert constraint { x == y }']) : undefined;
   if (alias !== undefined) ways.push(`${alias} in C`);
+  // The type may give y a number or a default: that is one design's, and a refinement is about every one. And a flow says of two values
+  // what a binding does.
+  const given = inside_.chance(0.35) ? inside_.of([' = 1.0', ' default = 1.0']) : '';
+  if (given !== '') ways.push(`y${given} in C`);
+  const flowing = inside_.chance(0.4);
+  if (flowing) ways.push('each binding as a flow');
   const text = [
-    `part def C { attribute y : Real; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}}`,
+    `part def C { attribute y : Real${given}; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}}`,
     `part def M { ${body(ofM)} ${inM.map((e) => e.text).join(' ')} }`,
     `part def S { ${body(ofS)} ${inS.map((e) => e.text).join(' ')} }`,
     ...(special ? [`part def H :> S { ${inH.map((e) => e.text).join(' ')} }`] : []),
     ...(usage ? ['part w : S;'] : []),
     ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume) : ''} ${clause('require', c.need)} }`),
     ...satisfy,
-  ].join('\n').replace(/\.y\b/g, (y) => (alias !== undefined && inside_.chance(0.5) ? '.x' : y));
+  ].join('\n').replace(/\.y\b/g, (y) => (alias !== undefined && inside_.chance(0.5) ? '.x' : y))
+    .replace(/bind (\w[\w.]*\.[xy]) = (\w[\w.]*\.[xy]);/g, (as, a: string, b: string) => (flowing ? `flow from ${b} to ${a};` : as));
   ways.push(...[...inM, ...inS, ...inH].map((e) => `${e.text} in ${e.at}`));
 
   /* The search. */
