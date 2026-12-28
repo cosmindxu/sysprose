@@ -42,7 +42,7 @@ export function aboutOneNamed(model: Model, id: ElementId): boolean {
 }
 
 /** The requirements that are asked by those that specialise them, or by none. */
-function askedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
+export function askedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
   const out = new Set<ElementId>();
   const satisfied = new Set([...model.all()].flatMap((e) => (e.eClass === 'Satisfy' ? (e.target ?? []) : [])));
   const subjects = new Map(contracts.map((c) => [c.id, c.subject?.typeId]));

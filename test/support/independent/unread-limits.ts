@@ -2,7 +2,8 @@
  * A level with a range, a limit on it by a function a checker may not read, `max(level, 1.0) <= 4.0`, and the way from the one to
  * the other: by its name, as a directed feature of a port or a part, through an end of an interface, or as what a parameter is given.
  * The limit may also be said of a whole, `core istype Low`, `core === other`, `core == other` or a function of the part whose body is
- * not in the text, and by a constraint that is asserted through its name. Beside them another level, which nothing of this concerns.
+ * not in the text, and by a constraint that is asserted through its name. Beside them another level of the
+ * same tank, which has its ends only if some tank meets the limit, and one of another part, which nothing of this concerns.
  *
  * Written from the standard alone. `max(x, 1.0) <= c` holds of x <= c where c is at least 1, so the level goes from `low` to the
  * lesser of `high` and c. An `out attribute` has a direction for what is connected to it, and is a feature like any other (SysML
@@ -69,9 +70,9 @@ export function drawUnreadLimit(seed: number): UnreadLimit {
   // Of a function nobody has written down nothing follows, and what is a natural number is a whole one: the ends are left untold.
   const untold = route === UNTOLD || route === 'the type of a value';
   return {
-    text: `${body}\nrequirement high { subject t : Tank; require constraint { t.${at.replaceAll('::', '.')} >= ${real(floor)} } }`,
+    text: `${body}\npart def Apart { attribute alone : Real; ${range('alone', low2, high2)} }\nrequirement high { subject t : Tank; require constraint { t.${at.replaceAll('::', '.')} >= ${real(floor)} } }`,
     route, required,
-    ends: [untold ? { of: `Tank::${at}`, min: NaN, max: NaN } : { of: `Tank::${at}`, min: low, max: required ? high : most }, { of: 'Tank::spare', min: low2, max: high2 }],
+    ends: [untold ? { of: `Tank::${at}`, min: NaN, max: NaN } : { of: `Tank::${at}`, min: low, max: required ? high : most }, { of: 'Tank::spare', min: low2, max: high2 }, { of: 'Apart::alone', min: low2, max: high2 }],
     together: untold && floor <= high ? undefined : floor <= most,
   };
 }

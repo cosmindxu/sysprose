@@ -508,7 +508,7 @@ function admitsMany(multiplicity: unknown): boolean {
  * model a relation over the integers admits and more, so a proof obtained there
  * still covers the integer readings, while the reverse would not.
  */
-function sortOf(model: Model, id: ElementId): VarSort {
+export function sortOf(model: Model, id: ElementId): VarSort {
   const el = model.get(id);
   if (!el) return 'Real';
   // One whose value is released stays what the value said it is.

@@ -140,7 +140,9 @@ describe('a statement that is not read leaves open what it is about, and nothing
 
   it('also what each of the parts has', async () => {
     const m = await modelOf(`${LISTS} part def W { attribute m : Real; assert constraint { m >= 0.0 } } part def E { part w : W[2]; attribute t : Real = sum(w.m); assert constraint { t <= 4.0 } }`);
-    expect((await bounds(m, 'P::W::m'))[1]).not.toEqual(['unbounded', null]);
+    expect((await bounds(m, 'P::E::w::m'))[1]).not.toEqual(['unbounded', null]);
+    // One in no E has no such limit.
+    expect(await bounds(m, 'P::W::m')).toEqual([['optimum', 0], ['unbounded', null]]);
   }, 60_000);
 
   it('a value that only a requirement limits limits nothing where no requirement is asked', async () => {
@@ -198,9 +200,10 @@ describe('a statement that is not read leaves open what it is about, and nothing
   });
   it('and not about what another usage of the constraint is given', async () => {
     const two = `${LIMIT} part def Tank { attribute level : Real; attribute other : Real; assert constraint { level <= 100.0 } assert constraint { other <= 100.0 } assert constraint a : Limit { in m = other; } constraint b : Limit { in m = level; } }`;
-    const most = async (measure: string): Promise<unknown[]> => (await boundsReport(await modelOf(two), { measure, sense: 'max' })).bounds.map((b) => b.outcome);
-    expect(await most('P::Tank::level')).toEqual(['optimum']);
-    expect(await most('P::Tank::other')).toEqual(['inconclusive']);
+    // It moves no end of level. Whether some other meets it, and there is such a Tank, is not known.
+    const most = async (measure: string): Promise<string> => (await boundsReport(await modelOf(two), { measure, sense: 'max' })).bounds[0]!.detail;
+    expect(await most('P::Tank::level')).toContain('whether there can be such a thing at all is not known');
+    expect(await most('P::Tank::other')).toContain('was computed over a PARTIAL axiom set');
   }, 60_000);
 });
 
