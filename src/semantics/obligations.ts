@@ -1006,21 +1006,31 @@ export const featureOfValue = (r: Pick<Obligation, 'source' | 'element' | 'insta
 /** `id` and all it redefines: a relation on one of them is on the others. */
 export const redefinedLine = (model: Model, id: ElementId): ElementId[] => [id, ...(model.has(id) ? redefinedClosure(model, model.require(id)).map((g) => g.id) : [])];
 
-/** Why `row`, taken for a fact, is not read where it names a constraint or a whole. */
-export function refusedByName(model: Model, { vars }: Pick<Obligation, 'vars'>): Refusal | undefined {
+/**
+ * Why `row`, taken for a fact, is not read where it names a constraint, a whole, or one of an enumeration. That two of an enumeration
+ * are equal can always be met, by one literal for both, and is read; how many can differ is told by the literals, which are not.
+ */
+export function refusedByName(model: Model, { vars, node }: Pick<Obligation, 'vars' | 'node'>): Refusal | undefined {
   const v = vars.find((x) => isReadByNameOnly(model, x.featureId));
   if (v === undefined) return undefined;
+  if (vars.some((x) => isOneOfEnumeration(model, x.featureId))) {
+    if (node?.kind === 'binary' && node.op === '==' && node.left.kind === 'ref' && node.right.kind === 'ref' && vars.every((x) => isOneOfEnumeration(model, x.featureId))) return undefined;
+    return { reason: 'unread-definition', detail: `\`${vars.find((x) => isOneOfEnumeration(model, x.featureId))!.path}\` is one of an enumeration, and which ones there are is not read` };
+  }
   const constraint = isConstraint(model.require(v.featureId));
   return { reason: 'unread-definition', detail: constraint ? `\`${v.path}\` is a constraint, and what it says is not read through its name` : `\`${v.path}\` has features of its own, and what is said of it as a whole is not read` };
+}
+
+/** Is `id` typed by an enumeration whose literals are names alone, with no features of their own? */
+function isOneOfEnumeration(model: Model, id: ElementId): boolean {
+  return model.has(id) && model.typesOf(id).some((t) => t.eClass === 'EnumerationDefinition' && !effectiveFeatures(model, t.id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass) && x.eClass !== 'EnumerationUsage'));
 }
 
 /** Is `id` a constraint, or a whole with features of its own, which a relation of values reads no more of than its name? */
 export function isReadByNameOnly(model: Model, id: ElementId): boolean {
   const f = model.get(id);
   if (f === undefined || f.attrs.isLibrary === true) return false;
-  // One of an enumeration is one of its values, by name.
-  const isOneOf = (t: ElementRecord): boolean => t.eClass === 'EnumerationDefinition' && !effectiveFeatures(model, t.id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass) && x.eClass !== 'EnumerationUsage');
-  if (f.eClass === 'AttributeUsage') return isStructuredByType(model, f) && !model.typesOf(id).some(isOneOf);
+  if (f.eClass === 'AttributeUsage') return isStructuredByType(model, f);
   return isConstraint(f) || (isStructuralUsage(f) && effectiveFeatures(model, id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass)));
 }
 const isStructuralUsage = (f: ElementRecord): boolean => /^(?:Item|Part|Port|Occurrence)Usage$/.test(f.eClass);

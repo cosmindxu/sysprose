@@ -28,7 +28,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
-import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
+import { clashSentence, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
 import { exprRef, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
@@ -394,6 +394,13 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
 
 const symbolsIn = (rows: readonly Obligation[]): string[] => rows.flatMap((r) => r.vars.map((v) => v.qualifiedName));
 
+/** Is it typed by an enumeration that is read as the kind of number it is of? */
+const isOfListedNumbers = (model: Model, id: ElementId): boolean =>
+  model.has(id) && isReadAsNumber(model, id) && redefinedLine(model, id).some((g) => model.typesOf(g).some((t) => t.eClass === 'EnumerationDefinition'));
+const isReadAsNumber = (model: Model, id: ElementId): boolean => model.require(id).eClass === 'AttributeUsage' && !isStructuredByType(model, model.require(id));
+/** Does one of `rows` give the value of that name by what reads no other? */
+const isGivenNumber = (rows: readonly Obligation[], symbol: string): boolean => rows.some((r) => featureOfValue(r) !== undefined && r.vars.length === 1 && r.vars[0]!.qualifiedName === symbol);
+
 /**
  * Of `statements`, all of them read, those that hold of the thing `r` was made for, starting from the value `measure`; `unread` are
  * those that are not, with what each would reach.
@@ -574,6 +581,10 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     return [{ symbol, feature: d.feature, name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, why: clashSentence(model, d.reader, clash) }];
   });
   for (const [name, feature] of unfollowed) silent.push({ symbol: name, feature, name, why: `this tool does not read which thing \`${String(feature.attrs.value)}\` is, and what holds of that one holds here` });
+  // One of an enumeration of numbers is one of those, and which ones there are is not read: the number that is given is, where one is.
+  const rows = [...held].flatMap((st) => st.rows);
+  const listed = new Map(rows.flatMap((row) => row.vars).filter((v) => !isGivenNumber(rows, v.qualifiedName) && isOfListedNumbers(model, v.featureId)).map((v) => [v.qualifiedName, v] as const));
+  for (const [symbol, v] of listed) silent.push({ symbol, feature: model.require(v.featureId), name: symbol, why: `\`${v.path}\` is one of an enumeration, and which ones there are is not read` });
   const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
   return { held, more, concerns, conditional, silent };

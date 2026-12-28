@@ -163,6 +163,19 @@ describe('what is not read leaves open whether there is such a thing', () => {
     await holds(`${pumps} } requirement r { subject p : plant; require constraint { p.a == p.b } }`, ['plant.a.flow', ['open', 'open'], REQ], ['plant.a.flow', ['none', 100]]);
     await holds('attribute def Size { attribute x : Real; } part p { attribute s : Size; assert constraint { s.x <= 100.0 } } part q { attribute s : Size; assert constraint { s.x <= 4.0 } } assert constraint { p.s == q.s }', ['p.s.x', ['open', 'open']]);
   }, 60_000);
+  it('how many of an enumeration can differ, while two of them can always be one', async () => {
+    const of = (literals: string, says: string): string => `enum def Colour { ${literals} } part p { attribute c : Colour; attribute d : Colour; attribute e : Colour; attribute x : Real; assert constraint { x <= 4.0 } ${says} }`;
+    await holds(of('red; blue;', 'assert constraint { c != d } assert constraint { d != e } assert constraint { c != e }'), ['p.x', ['open', 'open']]);
+    await holds(of('red;', 'assert constraint { c != d }'), ['p.x', ['open', 'open']]);
+    await holds(of('red; blue;', 'assert constraint { c == d }'), ['p.x', ['none', 4]]);
+  }, 60_000);
+  it('which numbers an enumeration has, unless the one is given', async () => {
+    const of = (text: string): string => `enum def Size :> Real { = 1.0; = 2.0; } part def Box { attribute s : Size; attribute x : Real; } part p : Box { ${text} }`;
+    await holds(of('assert constraint { s >= 0.0 } assert constraint { x <= s }'), ['p.s, p.x', ['open', 'open']]);
+    await holds(of('assert constraint { s >= 5.0 } assert constraint { x <= 3.0 }'), ['p.x', ['open', 'open']]);
+    await holds(of('attribute :>> s = 2.0; assert constraint { x <= s }'), ['p.x', ['none', 2]], ['p.x', ['open', 'open'], { all: true }]);
+    await holds(of('assert constraint { x <= 4.0 }'), ['p.x', ['none', 4]]);
+  }, 60_000);
   it('one the solver does not decide', async () => {
     const hard = (n: number): string => Array.from({ length: n }, (_, i) => `attribute v${i} : Real;`).join(' ');
     const model = await load(`part def E { attribute b : Real; assert constraint { b <= 10.0 } ${hard(3)} assert constraint { v0 ^ 3.0 + v1 ^ 3.0 + v2 ^ 3.0 == 42.0 and v0 * v1 * v2 == 7.0 and v0 ^ 5.0 == v1 ^ 4.0 + v2 ^ 2.0 + 1.0 and v0 > 0.0 } }`);
