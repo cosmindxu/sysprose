@@ -2921,7 +2921,8 @@ boat::toPump::supply.voltage = 12, boat::toPump::load.voltage = 24 misses Plug::
 boat::toLamp::supply.voltage = 12, boat::toLamp::load.voltage = 12 meets Plug::enough (supply.voltage >= load.voltage)
 ```
 
-The definition itself connects nothing, so its own row stays undecided.
+The definition itself connects nothing. Its own row is read with the values the
+types of its ends state, and stays undecided where they state none, as here.
 
 ### Whether it holds, and the two words that are not the same
 
@@ -5392,8 +5393,11 @@ unconstrained. An end the check cannot locate through a feature of the flow's ow
 scope is reported by `validation/flow-definition-unread` (info) and is not judged.
 
 **Allocation forms.** An `allocation def` and a typed `allocation a : D allocate
-x to y;` (§7.15.2) are read and saved, with the ends of the definition they name;
-no check reads the definition itself, and an info says so. The trace report
+x to y;` (§7.15.2) are read and saved, with the ends of the definition they name.
+A constraint written in the definition is checked for each such allocation, with
+the values of what it allocates. An allocation that names its ends in its body,
+or has more than two, is saved as written, and an info says so: the allocation
+checks do not follow it, and such a constraint stays undecided. The trace report
 reads every allocation between two elements, `allocate x to y` included. It also
 lists arbitrary allocation pairs, but only its flow-to-link/interface,
 link-to-link, and function-parameter-to-port checks judge pair kinds. SysML v2

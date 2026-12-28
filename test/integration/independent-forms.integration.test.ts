@@ -12,10 +12,11 @@ function lostOf(tally: Record<string, number>, reader: string, of: (form: string
   return count('lost') / (count('lost') + count('answered'));
 }
 const isEnds = (form: string): boolean => form.startsWith('ends,');
+const isSaid = (form: string): boolean => form.startsWith('said in a definition,');
 
 it('every definite answer is the one the text gives, and few that it gives are lost', async () => {
   const { tally } = await holdTo('forms', 60, compareForms, { comparisons: 600, definite: 400 });
-  for (const reader of READERS) expect(lostOf(tally, reader, (form) => !isEnds(form)), `${reader}: part lost`).toBeLessThan(0.05);
+  for (const reader of READERS) expect(lostOf(tally, reader, (form) => !isEnds(form) && !isSaid(form)), `${reader}: part lost`).toBeLessThan(0.05);
 }, 180_000);
 
 // Lost: what an allocation kept as written connects, an attribute over ends a special definition names otherwise, and a
@@ -23,6 +24,8 @@ it('every definite answer is the one the text gives, and few that it gives are l
 it('every definite answer read through the ends of a connection is the one the text gives', async () => {
   const { tally } = await holdTo('forms', 60, (seeds) => compareForms(seeds, drawEnds), { comparisons: 1200, definite: 700 });
   for (const reader of READERS) expect(lostOf(tally, reader, isEnds), `${reader}: part lost`).toBeLessThan(0.25);
+  // What a definition says over an end is left open in all its parts where one of them gives the feature another value.
+  for (const reader of READERS) expect(lostOf(tally, reader, isSaid), `${reader}: part lost of what a definition says`).toBeLessThan(0.85);
 }, 180_000);
 
 it('every definite answer of a constraint with more than one general is the one the text gives', async () => {

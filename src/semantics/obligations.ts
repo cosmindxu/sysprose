@@ -88,6 +88,7 @@ import {
   type VarSort,
 } from './contracts';
 import {
+  carriedEnd,
   assertConjuncts,
   conjunctRecord,
   mixesUnitRegimes,
@@ -124,13 +125,15 @@ import {
   usageOwnedRefusal,
   type InstanceGroup,
   type ReadClause,
+  pathBelow,
 } from './defining-equation';
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
-import { unreadHere } from './path-values';
+import { isEndOfAttribute, isValueForEnds } from './connected-ends';
+import { unreadHere, writtenModel } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
@@ -1260,6 +1263,9 @@ function featureValueAxiom(
   // `assign got := 1;` says what got becomes when the step runs: beside `got := 0` it is no contradiction, and no fact.
   if (el.eClass === 'AssignmentActionUsage') return undefined;
   if (underMetadata(model, el)) return undefined;
+  // Which feature an end of a connection is, the reading says and not the text; a relation through one that is not read says why.
+  // Where that is an attribute, the end has its value, and what reads the end is about that value.
+  if (isValueForEnds(el) && !isEndOfAttribute(model, el)) return undefined;
   // Nor is one the reading leaves unread for its variants to give, which is a fact of each of them all the same: what reads
   // through it is bounded by none of what this lane is given.
   const unread = unreadHere(el);
@@ -1280,7 +1286,10 @@ function featureValueAxiom(
   // `(k * 2.0) [GiB]` is `k * 2.0` in GiB: the unit beside the expression is
   // part of the value, as the evaluator and the solver lane read it.
   const reading = readRelation(model, el, text, memo, name, el);
-  const encodable: Encodable = unread !== undefined ? { reason: 'unread-definition', detail: unread } : unreadAxiom('axiom', reading.encodable, reading.unread);
+  const encodable: Encodable = unread !== undefined ? { reason: 'unread-definition', detail: el.attrs.noOne === true ? unread : `${unread} is not read there` } : unreadAxiom('axiom', reading.encodable, reading.unread);
+  // The words of the reading stand in place of the value, and the row says what the text has there: its value, or none.
+  const written = unread === undefined ? undefined : writtenModel(model).get(el.id)?.attrs;
+  const stated = written?.value === undefined ? '' : ` == ${String(written.valueText ?? written.value)}${typeof written.unit === 'string' && written.unit !== '' ? ` [${written.unit}]` : ''}`;
   return {
     requirement: null,
     shortId: '',
@@ -1288,7 +1297,7 @@ function featureValueAxiom(
     role: 'axiom',
     source: 'feature-value',
     element: ref(model, el),
-    expression: reading.expression,
+    expression: unread === undefined ? reading.expression : `${name}${stated}`,
     node: reading.node,
     vars: reading.variables,
     sortPerVar: reading.sortPerVar,
@@ -2498,21 +2507,6 @@ function longLexemeOf(value: number | boolean, lexeme: unknown): string | undefi
 }
 
 /**
- * The feature a binding end is read as: the end itself, or — for a
- * redefinition that states nothing, the implicit copy a `bind cap = cell.x`
- * creates of Cell's `x` — the feature whose value it reads
- * ({@link DefiningEquations.carrier}), the one symbol every relation over
- * `cell.x` already reads. Bound to the copy, the equality met no relation:
- * `refine` read CellReq's `c.x <= 1.0` on `Cell::x` and γ on `Pack::cell::x`,
- * and called a decomposition that holds "not refined".
- */
-export function carriedEnd(model: Model, id: ElementId | undefined): ElementId | undefined {
-  const end = id !== undefined ? model.get(id) : undefined;
-  if (!end || end.ownerId == null) return id;
-  return sharedDefinitions(model).carrier(end.ownerId, end).id;
-}
-
-/**
  * The equality of the features `el` joins, `a` and `b` those its ends `from` and `to` are read as ({@link carriedEnd}).
  *
  * An end in a part below the owner (`bind t = c.y` in S) is that part's own y, as a relation over `c.y` there reads it: by
@@ -2557,8 +2551,8 @@ function bindAxiom(
   memo: DerivationMemo,
 ): Obligation | undefined {
   const [from, to] = [el.source?.[0], el.target?.[0]];
-  const a = carriedEnd(model, from);
-  const b = carriedEnd(model, to);
+  const a = carriedEnd(model, from, el.ownerId);
+  const b = carriedEnd(model, to, el.ownerId);
   if (a === undefined || b === undefined || !model.has(a) || !model.has(b)) return undefined;
   const { reading, expression } = joinedEquality(model, el, [from, a], [to, b], memo);
   return {
@@ -3187,7 +3181,7 @@ function instanceBindRow(
     reading = readRelation(model, { ...el, ownerId: context.id }, text, memo, undefined, undefined, path);
   } else {
     const own = left ?? right;
-    const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0]);
+    const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
     if (ends === undefined || own === undefined || one === undefined) return undefined;
     const spelled = spelledIn(definitions, context.id, own);
     const id = definitions.scope(context.id, 'all').get(spelled);
@@ -3251,21 +3245,6 @@ function hiddenEndSentence(
     `there \`${hit.name}\` names ${effectiveQualifiedName(model, hit.own)}, declared anew without \`:>>\` beside the ` +
     `${effectiveQualifiedName(model, hit.meant)} it inherits, which KerML does not allow, so this tool does not read which feature the binding joins`
   );
-}
-
-/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
-function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
-  const segments: string[] = [];
-  const seen = new Set<ElementId>();
-  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
-    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
-    if (seen.has(cur.id)) return undefined;
-    seen.add(cur.id);
-    const name = effectiveNameOf(model, cur);
-    if (name === undefined) return undefined;
-    segments.unshift(name);
-  }
-  return undefined;
 }
 
 /**

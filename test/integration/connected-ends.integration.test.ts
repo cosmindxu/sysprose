@@ -44,6 +44,19 @@ describe('an end no reader follows is no value', () => {
   it('a definition nothing uses is read with what its ends have by their types', async () => {
     expect((await read(DEF('interface'))).rows.get('F::low')).toBe('TTTT');
   });
+
+  it('a subject, or another parameter, stands for what is given for it, and is read as its definition is', async () => {
+    const { rows } = await read(`${DEF('interface')}
+      requirement def R { subject x : F; require constraint c { x.a.dia <= 5.0 } }
+      constraint def C { in x : F; x.a.dia <= 5.0 }
+      part assy { ${N('n', '2.0')} ${N('o', '9.0')} port s : NP; interface i : F connect n to s; interface j : F connect o to s; }
+      requirement r : R; satisfy r by assy.i; requirement q : R; satisfy q by assy.j;`);
+    // 1.0 in F, R and C, which their ends have by their type; 2.0 in i and 9.0 in j. The check names the `satisfy`, the provers what it names.
+    expect(Object.fromEntries(rows)).toEqual({
+      'F::low': 'TTTT', 'F::low in assy::i': 'TTTT', 'F::low in assy::j': 'FFFF',
+      'R::c': 'TTTT', 'R::c in assy::i': '--TT', 'R::c in assy::j': '--FF', 'R::c in «Satisfy»': 'FF--',
+    });
+  });
 });
 
 const N = (n: string, v: string): string => `port ${n} : NP { attribute :>> dia = ${v}; }`;
