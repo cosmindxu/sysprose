@@ -204,6 +204,9 @@ class Names {
     if (mine === undefined) return undefined;
     const why = 'is of another subject, and is not read here';
     const theirs = this.subject === undefined ? undefined : effectiveNameOf(model, this.subject);
+    // One it does not declare itself is bound to the one around it; one it declares is what it is given, and of no value nothing (SysML 7.21.2).
+    if (mine.ownerId === this.q.id && mine.attrs.implicit !== true && line(model, mine).every((g) => g.attrs.value === undefined || g.attrs.value === null))
+      return `declares a subject of its own and does not say what it is: with \`subject ${effectiveNameOf(model, mine) ?? '…'} = ${theirs ?? '…'};\`, or none, it is of the one around it`;
     for (const g of line(model, mine)) {
       if (model.children(g.id).some((c) => isUsage(c.eClass) && c.attrs.implicit !== true)) return 'says more of its subject, and is not read here';
       if (g.attrs.value === undefined || g.attrs.value === null) continue;

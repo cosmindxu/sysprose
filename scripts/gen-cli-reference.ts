@@ -186,7 +186,7 @@ ${EXIT_CODES.replace('Exit codes: ', '')}. ${listOf(judging.map((c) => `\`${c.na
 ${judging.length === 1 ? '*judges*' : '*judge*'}, and ${judging.length === 1 ? 'its' : 'their'} 1 means a **decided negative** — an
 obligation refuted with every feature at its model value, or one requirement set
 nothing can satisfy. ${listOf(refining.map((c) => `\`${c.name}\``))} ${refining.length === 1 ? 'judges an *architecture*' : 'judge an *architecture*'} and ${refining.length === 1 ? 'carries' : 'carry'} a contract of
-${refining.length === 1 ? 'its' : 'their'} own, because a refinement obligation reads no feature value and there is
+${refining.length === 1 ? 'its' : 'their'} own, because a refinement obligation is not judged at the values of the parts and there is
 no \`--free\` for it: ${REFINE_EXIT_CODES.replace('Exit codes: ', '')}.
 ${listOf(bounding.map((c) => `\`${c.name}\``))} ${bounding.length === 1 ? 'DECIDES' : 'DECIDE'} without judging — ${bounding.length === 1 ? 'it reports' : 'they report'} the tightest value
 the model's axioms admit, and a number is not a violation — so ${bounding.length === 1 ? 'its contract has' : 'their contract has'} no exit 1
