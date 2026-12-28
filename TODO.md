@@ -2660,6 +2660,15 @@ every reader, which is why comparing the readers never showed them.
       from rows that do not read it.
 - [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
       wrong answer was found.
+- [ ] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
+      what it adds, and `part p : Pump;` nothing. Ports become one local number each. `interfaceFeatures` in
+      src/interop/fmi/model-description.ts reads own children only. A value worked out from an input is exported as a parameter of its
+      own. A text start value is written as an attribute, where FMI 3.0 has a child `<Start>` (from memory, not held to the schema).
+- [ ] **`optimize` of the SDK** (2026-12-28) stops short of the best point of a plain trade-off and does not say that its point is local;
+      at a limit it returns a point just outside and calls it not feasible; with no bounds it searches 0 to 1 without saying so.
+- [ ] **Small faults of the reports** (2026-12-28): `links --budget` adds a NO-BUDGET row beside the right one for `connection :>> l { … }`;
+      `requirements` rounds 199 of 200 to 100 %; `links --element` of a part says 0 links where an instance under it has one;
+      `flow f connect a to b;` is accepted and saved as another kind; an evidence row does not say that another build made it.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
