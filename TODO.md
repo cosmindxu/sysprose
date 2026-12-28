@@ -2645,6 +2645,10 @@ every reader, which is why comparing the readers never showed them.
       "HOLDS" where the requirement is broken. Written in the configuration it is judged.
 - [ ] **`variability`: two constraints on values in one family** each count the other as not read, so a violated configuration is a warning
       and exit 2. **Two families whose points have one name** spoil each other's answer the same way.
+- [ ] **A state reached after more than 64 steps without an event is called unreachable** (2026-12-28; first of the next release), and
+      `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
+- [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
+      composite inside it is (src/semantics/mc/config.ts).
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

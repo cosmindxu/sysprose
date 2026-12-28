@@ -409,3 +409,27 @@ describe('a guard over a text', () => {
     expect(JSON.stringify(walks[0])).toContain('gives `nm` anew');
   });
 });
+
+describe('how often a step happens', () => {
+  const claim = async (body: string, p: string, n: number): Promise<string> => {
+    const m = await load(`item def e; item def f; part h { ${body} }`);
+    return behaviourReport(m, { machineId: id(m, 'st'), pattern: `pattern=bounded-existence, scope=globally, p=${p}, n=${n}` }).properties[0]!.claim;
+  };
+  const ROW = 'exhibit state st { entry; then a; state a; state b; state c; transition t1 first a accept e then b; transition t2 first b accept e then c; }';
+  const LOOP = 'attribute k : Integer := 0; exhibit state st { entry; then a; state a; transition t first a accept e if k < 3 do assign k := k + 1 then a; }';
+  const CHAIN = 'exhibit state st { entry; then a; state a; state b; state c; state d; transition t1 first a accept e then b; transition t2 first b then c; transition t3 first c then d; }';
+  it.each([
+    ['one event twice in a row', ROW, 'trigger e', 1],
+    ['a transition three times in a row', LOOP, 'fires t', 2],
+  ])('counts %s as often as it is', async (_, body, p, n) => {
+    expect(await claim(body, p, n)).toBe('fail');
+    expect(await claim(body, p, n + 1)).toBe('pass');
+  });
+  it('and one event once, whatever follows of itself', async () => {
+    expect(await claim(CHAIN, 'trigger e', 1)).toBe('pass');
+    expect(await claim(CHAIN, 'fires t2', 1)).toBe('pass');
+  });
+  it('and a state that lasts once', async () => {
+    expect(await claim('exhibit state st { entry; then a; state a { entry; then x; state x; state y; transition first x accept e then y; } state b; transition first a accept f then b; }', 'state a', 1)).toBe('pass');
+  });
+});

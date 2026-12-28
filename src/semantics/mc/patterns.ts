@@ -1238,7 +1238,8 @@ function monitorStep(p: ResolvedProperty, m: Monitor, v: Valuation): Monitor {
       // A RISING EDGE, not an observation. `p.count` bounds the number of times
       // P OCCURS, and a P that persists across a run of configurations occurred
       // once — see {@link Monitor.pHeld}.
-      if (v.p === true && !pHeld) count = Math.min(count + 1, p.count + 1);
+      // An event taken and a transition fired last no longer than the step: two in a row are two.
+      if (v.p === true && (!pHeld || p.atoms.p?.kind === 'trigger' || p.atoms.p?.kind === 'fires')) count = Math.min(count + 1, p.count + 1);
       breach = count > p.count;
       break;
     case 'precedence':
