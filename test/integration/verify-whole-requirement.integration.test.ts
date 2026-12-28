@@ -156,6 +156,11 @@ describe('a requirement in the requirement is asked of the part too', () => {
     expect(await claims(model('requirement b { assume constraint { c.n >= 6.0 } require constraint { c.m <= 5.0 } }'))).toEqual(['proved', 'proved']);
     expect(await claims(model('requirement b { subject k : C = c; attribute lim : Real = 2.0 * k.n; require constraint { k.m <= lim } }'))).toEqual(['proved', 'proved']);
   });
+  it('and a name in it is that of the package, though the part has one of that name', async () => {
+    const asked = (clause: string): Promise<string[]> => claims(model(`requirement b { require constraint { ${clause} } }`, 'attribute t : Real = 20.0; attribute u : Real = 1.0;').replace('c.m <= 50.0', 'c.m <= 50.0 * u'));
+    expect(await asked('c.m <= t * u')).toEqual(['proved', 'proved']);
+    expect(await asked('c.t == t * u')).toEqual(['proved', 'refuted']);
+  });
   it('each time it is asked', async () => {
     const rows = await at(model('requirement b1 : D { attribute :>> lim = 10.0; } requirement b2 : D;'));
     expect(rows.map((r) => [r.of, r.claim])).toEqual(expect.arrayContaining([['P::R::b1 in P::c1', 'proved'], ['P::R::b2 in P::c1', 'refuted']]));
