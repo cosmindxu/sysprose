@@ -1433,7 +1433,8 @@ export class DefiningEquations {
         const t = this.lexicalTarget(x.id, n);
         if (!t || (target !== undefined && (t.feature !== target.feature || t.owner !== target.owner))) return false;
         target = t;
-        return resolveFullName(this.model, n, x.id)?.id === t.feature.id;
+        // A body that was put in is written in the names of the owner, and what the constraint gives a parameter of that name is none of them.
+        return resolveFullName(this.model, n, x.attrs.bodyPutIn === true ? x.ownerId : x.id)?.id === t.feature.id;
       });
       if (!agree || !target || target.feature.eClass !== 'AttributeUsage') continue;
       const { owner: o, feature: f } = target;

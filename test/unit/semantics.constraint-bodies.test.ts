@@ -90,6 +90,20 @@ describe('answers that were wrong', () => {
   });
 });
 
+describe('a value from around, given to the parameter of its name', () => {
+  const CAP = 'constraint def Under { in m : Real; in cap : Real; m <= cap }';
+  const beside = (from: string): string => `part v { attribute mass : Real = 50.0; constraint a : Under { in m = mass; in cap = ${from}; } constraint b { mass < cap } constraint c { mass > cap } }`;
+  it.each([
+    ['of the package', `${CAP} attribute cap : Real = 100.0; ${beside('P::cap')}`, 'v'],
+    ['of the package, by a binding', `${CAP} attribute cap : Real = 100.0; ${beside('P::cap').replace('cap = P::cap;', 'cap; bind cap = P::cap;')}`, 'v'],
+    ['of the package, worked out of another', `${CAP} attribute half : Real = 50.0; attribute cap : Real = half * 2.0; ${beside('P::cap')}`, 'v'],
+    ['of the part around it', `${CAP} part def Outer { attribute cap : Real = 100.0; ${beside('Outer::cap')} }`, 'Outer::v'],
+  ])('%s, is read there and by the constraints beside it', async (_, text, at) => {
+    const got = await answers(text);
+    expect(['a', 'b', 'c'].map((n) => got[`${at}::${n}`])).toEqual(['TTTT', 'TTTT', 'FFFF']);
+  });
+});
+
 describe('a constraint of another part', () => {
   const V = 'part def V { attribute mass : Real; constraint c { mass <= 5.0 } }';
   it.each([
