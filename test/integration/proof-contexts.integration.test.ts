@@ -27,7 +27,8 @@ describe('a relation is asked of each part that gives otherwise what its proof m
     ['by an interface, in a part', `${wire('y.v == x.v')} ${ports()} ${SLOW} part fine : Boat { port :>> o { attribute :>> v = 13.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive', 'Boat::lit in fine': 'proved' }],
     ['by an interface, in a special', `${wire('y.v == x.v')} ${ports()} part def Slow :> Boat { port :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in Slow': 'inconclusive' }],
     ['by an interface that says at least', `${wire('y.v >= x.v')} ${ports()} ${SLOW}`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
-    ['by an interface between others', `${wire('y.v == x.v')} ${ports('port k : S;')} part slow : Boat { interface :>> w : W connect o to k; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
+    // Two ports are at one end of the interface of slow. What it says of them is not read, and nothing is proved over them, of a Boat neither.
+    ['by an interface between others', `${wire('y.v == x.v')} ${ports('port k : S;')} part slow : Boat { interface :>> w : W connect o to k; }`, { 'Boat::lit': 'inconclusive', 'Boat::lit in slow': 'inconclusive' }],
     ['by the definition itself', `${numbers('b >= a')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
     ['by two assertions', `${numbers('c >= a', 'attribute c : Real; assert constraint { b >= c }')} part slow : Boat { attribute :>> a = 10.0; }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
     ['between its parts', `part def E { attribute v : Real; } part def Boat { part o : E { attribute :>> v default 12.0; } part i : E; assert constraint { i.v >= o.v } constraint lit { i.v >= 12.0 } } part slow : Boat { part :>> o { attribute :>> v = 10.0; } }`, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }],
@@ -143,5 +144,25 @@ describe('what an inherited part asserts of its references is said of the parts 
     ['each the other', 'ref part :>> x = y; ref part :>> y = x;'],
   ])('and is no proof where it is not told which part it is: %s', async (_name, w) => {
     expect((await claims(`${boat(w)} part slow : Boat { ${TEN} ${ASKS} }`))['slow::lit']).toBe('inconclusive');
+  }, 30_000);
+});
+
+/** a is 13.0 in fine and 10.0 in slow: lit holds in fine and not in slow, however b has its value from a. */
+describe('each part is asked once, by the value it has itself', () => {
+  it.each([
+    ['by an equation', 'assert constraint { b == a } constraint lit { b >= 12.0 and a >= 1.0 }'],
+    ['by an equation that calls a calculation', 'calc def F { in x : Real; return : Real = x; } assert constraint { b == F(a) } constraint lit { b >= 12.0 }'],
+    ['by an equation the other way round', 'assert constraint { a == b - 1.0 } constraint lit { b >= 13.0 }'],
+    ['by one equation after another', 'attribute c : Real; assert constraint { b == a } assert constraint { c == b + 1.0 } constraint lit { c >= 13.0 }'],
+    ['by a value worked out of what an equation gives', 'attribute c : Real = b * 2.0; assert constraint { b == a } constraint lit { c >= 24.0 }'],
+    ['by an inequality', 'assert constraint { b >= a } constraint lit { b >= 12.0 }'],
+    ['by a condition', 'assert constraint { if a > 11.0 ? b == 20.0 else b == 1.0 } constraint lit { b >= 12.0 }'],
+  ])('%s', async (_name, says) => {
+    const model = await modelOf(`part def Boat { attribute a : Real default 12.0; attribute b : Real; ${says} } part fine : Boat { attribute :>> a = 13.0; } part slow : Boat { attribute :>> a = 10.0; }`);
+    const { results } = await verifyModel(model, { engine: 'smt' });
+    expect(results.map((r) => r.clause.qualifiedName).sort()).toEqual(['P::Boat::lit', 'P::Boat::lit in P::fine', 'P::Boat::lit in P::slow']);
+    const of = Object.fromEntries(results.map((r) => [r.clause.qualifiedName, r.claim]));
+    expect(of['P::Boat::lit in P::fine']).toBe('proved');
+    expect(['refuted', 'inconclusive']).toContain(of['P::Boat::lit in P::slow']);
   }, 30_000);
 });

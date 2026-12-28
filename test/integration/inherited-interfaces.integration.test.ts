@@ -131,6 +131,97 @@ describe('of a part that another part is, with a value of its own, nothing is sa
   }, 30_000);
 });
 
+/** Which feature an end is, the text may leave open, or say of one E and not of another: what the interface asserts is then not lost without a word. */
+describe('where it is not told which port an end is, no value is called free', () => {
+  const A = 'part def A { port o : O { attribute :>> v default = 12.0; } } part def B { port i : I; }';
+  const J = `${A} part def E { part a : A; part b : B; part c : B; interface l : L connect a.o to b.i; }`;
+
+  it.each<[string, string, string?]>([
+    ['a special that connects another', `${J} part def F :> E { interface :>> l connect a.o to c.i; }`],
+    ['the other of the two', `${J} part def F :> E { interface :>> l connect a.o to c.i; }`, 'F.c.i.v'],
+    ['a special that connects them the other way round', `${A} interface def L2 { end port x; end port y; assert constraint { y.v == x.v + 1.0 } } part def E { part a : A; part b : B; interface l : L2 connect a.o to b.i; } part def F :> E { interface :>> l connect b.i to a.o; }`],
+    ['a part that is chosen', `${A} part def F { variation part a : A { variant part a1 : A; variant part a2 : A { port :>> o { attribute :>> v = 10.0; } } } part b : B; interface l : L connect a.o to b.i; }`],
+  ])('%s', async (_name, body, measure = 'F.b.i.v') => {
+    const { bounds } = await boundsReport(await load(body), { measure, sense: 'min' });
+    expect(bounds.map((b) => b.outcome)).toEqual(['inconclusive']);
+  }, 30_000);
+
+  it('and one that connects the same again is read', async () => {
+    const { bounds } = await boundsReport(await load(`${J} part def F :> E { part :>> a { port :>> o { attribute :>> v = 4.0; } } interface :>> l connect a.o to b.i; }`), { measure: 'F.b.i.v', sense: 'min' });
+    expect(bounds.map((b) => [b.outcome, b.value])).toEqual([['optimum', 5]]);
+  }, 30_000);
+
+  it('and where nothing is connected, it is free', async () => {
+    const { bounds } = await boundsReport(await load(`${A} part def E { part a : A; part b : B; interface l : L; }`), { measure: 'E.b.i.v', sense: 'min' });
+    expect(bounds.map((b) => b.outcome)).toEqual(['unbounded']);
+  }, 30_000);
+});
+
+/**
+ * `connect a.o to b.i` with `part b : B[2]` joins one of the two and leaves open which (KerML 7.4.6: each link joins one value of each
+ * end). That one has the 13.0 of the interface, and the other may have any i.v.
+ */
+describe('what is said of one of several is not said of each', () => {
+  const A = 'part def A { port o : O { attribute :>> v default = 12.0; } } part def B { port i : I; }';
+  const joins = (parts = 'part a : A; part b : B;', l = 'L'): string => `part def E { ${parts} interface l : ${l} connect a.o to b.i; constraint k { b.i.v >= 13.0 } }`;
+  const says = async (body: string, kind: string) => {
+    const model = await load(body);
+    const { bounds } = await boundsReport(model, { measure: `${kind}.b.i.v`, sense: 'min' });
+    const { results } = await verifyModel(model, { engine: 'smt' });
+    return [bounds.map((b) => b.value ?? b.outcome), results.filter((r) => r.claim === 'proved').map((r) => r.clause.qualifiedName)];
+  };
+
+  it.each([
+    ['of two parts', `${A} ${joins('part a : A; part b : B[2];')}`],
+    ['of any number of parts', `${A} ${joins('part a : A; part b : B[1..*];')}`],
+    ['of two ports', `${A.replace('port i : I;', 'port i : I[2];')} ${joins()}`],
+    ['of two parts at both ends', `${A} ${joins('part a : A[2]; part b : B[2];')}`],
+    ['of two parts of a general', `${A} part def B2 :> B; part def G { part b : B[2]; } ${joins('part :>> b : B2; part a : A;').replace('part def E', 'part def E :> G')}`],
+    ['by what the interface works out', `${A} ${joins('part a : A; part b : B[2];', 'Gap')}`],
+    ['of a special', `${A} ${joins('part a : A; part b : B[2];')} part def F :> E { part :>> a { port :>> o { attribute :>> v = 14.0; } } }`, 'F'],
+  ])('%s', async (_name, body, kind = 'E') => {
+    expect(await says(body, kind)).toEqual([['inconclusive'], []]);
+  }, 30_000);
+
+  it('but a number stated for all of them is read, and so is one that may be there', async () => {
+    expect(await says(`${A} ${joins('part a : A[2]; part b : B;')}`, 'E')).toEqual([[13], ['P::E::k']]);
+    expect(await says(`${A} ${joins('part a : A; part b : B[0..1];')}`, 'E')).toEqual([[13], ['P::E::k']]);
+  }, 30_000);
+});
+
+/** `loss` is 1.0 in the package. With an o.v of 12.0 in E and of 10.0 in F, the i.v of E is 11.0 and that of F is 9.0. */
+describe('a number of a package that it reads is the same for all', () => {
+  const less = (says: string): string => `interface def Less { end port x : O; end port y : I; ${says} }`;
+  const parts = (l = 'Less', own = ''): string => `part def A { port o : O { attribute :>> v default = 12.0; } } part def B { port i : I; }
+    part def E { ${own} part a : A; part b : B; interface l : ${l} connect a.o to b.i; constraint k { b.i.v >= 11.0 } } part def F :> E { part :>> a { port :>> o { attribute :>> v = 10.0; } } }`;
+  const LOSS = 'attribute loss : Real = 1.0;';
+  const valueIn = async (body: string, kind: string) => {
+    const { bounds } = await boundsReport(await load(body), { measure: `${kind}.b.i.v`, sense: 'min' });
+    return bounds.map((b) => b.value);
+  };
+
+  it.each([
+    ['by its name', `${LOSS} ${less('assert constraint { y.v == x.v - loss }')} ${parts()}`],
+    ['by its full name', `${LOSS} ${less('assert constraint { y.v == x.v - P::loss }')} ${parts()}`],
+    ['by a name in quotes', `attribute 'the loss' : Real = 1.0; ${less("assert constraint { y.v == x.v - 'the loss' }")} ${parts()}`],
+    ['of the package that the interface is in', `attribute loss : Real = 5.0; package Q { private import P::*; ${LOSS} ${less('assert constraint { y.v == x.v - loss }')} } ${parts('Q::Less')}`],
+    ['by a constraint definition', `${LOSS} constraint def Lost { in p : Real; in q : Real; q == p - loss } ${less('assert constraint : Lost { in p = x.v; in q = y.v; }')} ${parts()}`],
+    ['where the part has a value of that name', `${LOSS} ${less('assert constraint { y.v == x.v - loss }')} ${parts('Less', 'attribute loss : Real = 5.0;')}`],
+  ])('%s', async (_name, body) => {
+    expect([await valueIn(body, 'E'), await valueIn(body, 'F')]).toEqual([[11], [9]]);
+    const { results } = await verifyModel(await load(body), { engine: 'smt' });
+    expect(results.filter((r) => r.claim === 'proved').map((r) => r.clause.qualifiedName)).toEqual(['P::E::k']);
+  }, 30_000);
+
+  it('and a parameter of that name is another, that says its own number', async () => {
+    const own = `${LOSS} ${less('assert constraint { in loss : Real = 3.0; y.v == x.v - loss }')} ${parts()}`;
+    expect([await valueIn(own, 'E'), await valueIn(own, 'F')]).toEqual([[9], [7]]);
+    const both = `${LOSS} constraint def Lost { in p : Real; in q : Real; in much : Real; in loss : Real; q == p - much - loss }
+      ${less('assert constraint : Lost { in p = x.v; in q = y.v; in much = P::loss; in loss = 3.0; }')} ${parts()}`;
+    expect([await valueIn(both, 'E'), await valueIn(both, 'F')]).toEqual([[8], [6]]);
+  }, 30_000);
+});
+
 describe('and in every command', () => {
   const BODY = `${E()} part def F :> E { ${SAYS} constraint k { i.v > 1.0 } constraint n { i.v >= 1.5 } } part p : F; constraint kp { p.i.v > 1.0 }`;
 

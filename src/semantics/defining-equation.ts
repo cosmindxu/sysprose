@@ -8064,10 +8064,13 @@ function satisfierRefusal(
   return `${first}${satisfierSentence(model, answer)}`;
 }
 
-/** {@link equatedPartsRefusal} of a row that reads a part another part is, with a value of its own: `part b1 :> ba { … }`. */
-export function subsetRefusal(model: Model, relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
+/**
+ * {@link equatedPartsRefusal} of a row where `kind` is why: it reads a part that another part is, with a value of its own (`part b1 :>
+ * ba { … }`), or an end of a connection that this tool does not say the feature of.
+ */
+export function refusalOfKind(model: Model, kind: 'subsetting' | 'end', relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
   const { failed } = satisfierTaint(model);
-  return failed !== undefined || satisfierAnswer(model, relationId, expression, at)?.kind === 'subsetting' ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
+  return failed !== undefined || satisfierAnswer(model, relationId, expression, at)?.kind === kind ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
 }
 
 /**

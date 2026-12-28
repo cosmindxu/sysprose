@@ -103,7 +103,7 @@ import {
   enclosedBindingFrame,
   enclosedBindingsOf,
   equatedPartsRefusal,
-  subsetRefusal,
+  refusalOfKind,
   failedReadingSentence,
   readingContextsOf,
   subsettingRereadsOf,
@@ -139,7 +139,7 @@ import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import type { ConstraintCheck } from './evaluate-model';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
-import { overNamesOf } from './family-assertions';
+import { connectedTo, ofOneOfSeveral, overNamesOf } from './family-assertions';
 import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
 import { unreadHere, writtenModel } from './path-values';
 import { askedElsewhere } from './proof-contexts';
@@ -998,9 +998,12 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
   for (const o of out) {
-    const beside = o.role === 'axiom' && o.encodable === true ? besideRefusal(model, o) : undefined;
-    if (beside === undefined) continue;
-    o.encodable = { reason: 'unread-binding', detail: beside };
+    if (o.role !== 'axiom' || o.encodable !== true || o.instance === undefined || o.instance.text !== undefined) continue;
+    const beside = besideRefusal(model, o);
+    const usage = beside === undefined ? model.get(o.instance.contextId) : undefined;
+    const ofOne = usage === undefined ? undefined : ofOneOfSeveral(model, usage, o.expression);
+    if (beside === undefined && ofOne === undefined) continue;
+    o.encodable = beside !== undefined ? { reason: 'unread-binding', detail: beside } : { reason: 'unread-definition', detail: ofOne! };
     o.status = statusOf(o.encodable);
   }
   // Two parts said to be equal and constraints asserted by their names are read as symbols nothing else reads: asserted so, they
@@ -1029,14 +1032,30 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
  * the outermost one that has the usage, it reads a part that another part is, with a value of its own (`part b1 :> ba { … }`).
  */
 function besideRefusal(model: Model, o: Obligation): string | undefined {
-  if (o.source !== 'assert' || o.instance === undefined || o.instance.text !== undefined) return undefined;
+  if (o.source !== 'assert' || o.instance === undefined) return undefined;
   const { baseId, contextId, path } = o.instance;
-  const here = equatedPartsRefusal(model, baseId, o.expression, o.instance);
-  const constraint = here === undefined ? undefined : model.get(baseId.split('#')[0]!);
+  const constraint = equatedPartsRefusal(model, baseId, o.expression, o.instance) === undefined ? undefined : model.get(baseId.split('#')[0]!);
   const way = constraint === undefined ? [] : wayDown(model, path ?? sharedDefinitions(model).instanceNameOf(contextId), contextId);
   if (constraint === undefined || way.length < 2) return undefined;
   const as = overNamesOf(model, way, constraint);
-  return 'text' in as ? subsetRefusal(model, constraint.id, as.text, { contextId: way[0]!.at.id, path: way[0]!.instance }) : here;
+  if (!('text' in as)) return refusalOfKind(model, 'subsetting', baseId, o.expression, o.instance);
+  return refusalOfKind(model, 'subsetting', constraint.id, as.text, { contextId: way[0]!.at.id, path: way[0]!.instance });
+}
+
+/**
+ * What `el` asserts in the usage `context`, the instance `path`, where it reads an end that is connected and that the reading does
+ * not say the feature of: over the names of the outermost one that has the usage. Its own names would be about nothing: where the
+ * others cannot be told, it is about what is connected, or about anything. `undefined` where it reads no such end.
+ */
+function overEndsRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, memo: DerivationMemo): Obligation | undefined {
+  const unread = refusalOfKind(model, 'end', el.id, (el.attrs.expression as string).trim(), { contextId: context.id, path });
+  const joined = unread === undefined ? [] : connectedTo(model, context);
+  if (unread === undefined || joined?.length === 0) return undefined;
+  const way = wayDown(model, path, context.id);
+  const as = way.length < 2 ? { why: unread } : overNamesOf(model, way, el);
+  const row = inheritedAssertRow(model, el, way[0]!.at, way[0]!.instance, path, as, memo);
+  if ('text' in as) return row;
+  return joined === undefined ? { ...row, readsAnything: true } : { ...row, unreadDeps: [...new Set(joined.flatMap((f) => [...insideOf(model, f.id)]))] };
 }
 
 /** The instance `path` of `reader`, and what has it, the outermost first and without the packages: each with its name in the one before. */
@@ -1585,6 +1604,11 @@ function instanceRows(
     // (E7) — refused in the check's sentence over a member stated twice there —
     // and an assert adds no axiom there.
     const reread = rereads.get(context.id);
+    const overEnds = filed.source === 'assert' ? overEndsRow(model, el, context, definitions.instanceNameOf(context.id), memo) : undefined;
+    if (overEnds !== undefined) {
+      out.push(overEnds);
+      continue;
+    }
     // A general's body as the context spells it: Q's `p.x` is q's `pp.x` over `part pp :>> p` ({@link respelledIn}).
     const text =
       reread?.expression ??
@@ -2975,7 +2999,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
   for (const r of rows) {
     if (r.instance && r.instance.path === undefined && r.instance.featureId === undefined) {
       done.add(`${r.instance.baseId} ${definitions.instanceNameOf(r.instance.contextId)}`);
-    }
+    } else if (r.instance?.text !== undefined) done.add(`${r.instance.baseId} ${r.element.id.slice(r.instance.baseId.length + 1)}`);
   }
   const pending: ReadValue[] = [];
   // A usage's own feature a row reads by its own symbol, by the usage's id: its
@@ -3047,9 +3071,10 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
         if (done.has(key)) continue;
         if (!bindings && isAsserted(c) && typeof c.attrs.expression === 'string' && c.attrs.expression.trim() !== '') {
           done.add(key);
-          const row = instanceAssertRow(model, c, context, path, memo);
+          const overEnds = overEndsRow(model, c, context, path, memo);
+          const row = overEnds ?? instanceAssertRow(model, c, context, path, memo);
           // Refused whole, a conjunction is filed as its conjuncts, as the model-level row is ({@link conjunctAxioms}).
-          const split = row.encodable !== true ? instanceConjunctRows(model, c, context, path, memo) : undefined;
+          const split = row.encodable !== true && overEnds === undefined ? instanceConjunctRows(model, c, context, path, memo) : undefined;
           for (const r of split ?? [row]) file(r);
         } else if (isBindingEdge(c)) {
           done.add(key);
@@ -3315,7 +3340,8 @@ function besideValueRow(model: Model, source: ElementRecord, text: string, targe
   const instances = names.flatMap((n) => known.get(n)?.instance ?? []);
   const way = wayDown(model, path, context.id);
   const frames = way.slice(0, -1);
-  if (!instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)))) return undefined;
+  const beside = instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)));
+  if (!beside && (refusalOfKind(model, 'end', source.id, text, { contextId: context.id, path }) === undefined || connectedTo(model, context)?.length === 0)) return undefined;
   const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${operand(unit === undefined ? text : resultText({ attrs: { value: text, unit } }))}` } };
   const [first] = frames;
   const row = inheritedAssertRow(model, says, way[0]!.at, first?.instance ?? path, path, first ? overNamesOf(model, way, says) : { why: 'what it is a part of is not told' }, memo);
@@ -3371,8 +3397,8 @@ function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRec
   const instance = { baseId: el.id, contextId: context.id, path, text };
   if ('text' in as) {
     // What it says through a reference, or of a part, that is read as another than this instance has is no fact of the instance.
-    const refusal = as.byReference ? equatedPartsRefusal : subsetRefusal;
-    const other = row.encodable === true ? refusal(model, el.id, text, { contextId: context.id, path }) : undefined;
+    const here = { contextId: context.id, path };
+    const other = row.encodable !== true ? undefined : as.byReference ? equatedPartsRefusal(model, el.id, text, here) : refusalOfKind(model, 'subsetting', el.id, text, here);
     const encodable: Encodable = other === undefined ? row.encodable : { reason: 'unread-binding', detail: other };
     return { ...row, element, instance, encodable, status: statusOf(encodable) };
   }
