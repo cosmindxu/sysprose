@@ -2929,10 +2929,17 @@ types of its ends state, and stays undecided where they state none, as here.
 
 This is read of interfaces, connections, flows, allocations, and of bindings and successions with a definition; ends may be given by
 place or by name (`connect supply ::> battery.out1 to load ::> pump.in1`), or in the body (`end :>> supply ::> battery.out1;`). What
-an inherited interface asserts holds of the special's own ports too: with `part def Fast :> Boat`, a relation of an interface in `Boat`
-joins the ports of a `Fast`, in `check`, `verify`, `bounds` and `consistency`.
+an inherited interface asserts holds of the special's own ports too: with `part def Fast :> Boat`, `verify`, `bounds` and `consistency`
+read what an interface in `Boat` asserts over the ports that a `Fast` has.
 
-Where the text leaves open what an end is, no relation that reads it is decided, and the message says so, mostly as "the end `a` of … is not read":
+`check` reads an end once, where the interface is written, and so does everything that shows or uses a value. So where a usage or a
+special changes what an end is connected to, that end has no value and a relation over it is undecided, in the definition and in all that
+has it. With `part def Boat { … interface w : Plug connect battery.out1 to lamp.in1; }` and a `part hot : Boat` whose lamp has 24 V, that
+is so of `w.load.voltage` in every `Boat`. The port itself has its value (`hot.lamp.in1.voltage`), and so has the end in `hot` once `hot`
+writes the interface again: `interface :>> w : Plug connect battery.out1 to lamp.in1;`.
+
+Where an end is not the same in all that has it, or the text leaves open what it is, no relation that reads it is decided, and the
+message says so, mostly as "the end `a` of … is not read":
 
 | The message says | What to write |
 |---|---|
@@ -2940,7 +2947,8 @@ Where the text leaves open what an end is, no relation that reads it is decided,
 | its multiplicity leaves open whether there is such a connection | a count that is not `[0..1]` or `[*]` |
 | the ends are written in another order than its definition has them | the definition's order |
 | the end states values of its own beside those of what it is connected to | the value at the port that is connected |
-| a variation decides what it is connected to | ask `variability`, or a chosen variant |
+| own values only, never in each instance of it | the interface again in the usage or special the message names, or the port itself in place of the end (as for a flow or an allocation) |
+| a variation decides what it is connected to | the relation over the port itself (`lamp.in1.voltage <= 20 [V]`), in the definition that has the variation: [`variability`](#variability-which-configurations-a-family-admits) decides it for each variant. It reads nothing through an end |
 | ends are written both beside it and in its body | one of the two |
 
 A default of a port that is connected gives way: where a definition binds or asserts something over a port that has only a default,
