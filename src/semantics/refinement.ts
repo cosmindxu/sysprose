@@ -1629,7 +1629,8 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const seeds = readNames(clausesOf(of.asked)).map((n) => n.name);
   const reachedSure = new Set(reachableGamma([...read.gamma, ...[...sure].map(asGamma)], seeds).flatMap((g) => g.fact ?? []));
   const known = encoded.filter((r) => !reachedSure.has(r));
-  const firm = known.filter((r) => !r.plain);
+  // The number of a package is that in every system, by whatever the question comes to it.
+  const firm = known.filter((r) => !r.plain || r.fact.place === '');
   const base = new Set(reachableGamma([...read.gamma, ...[...reachedSure].map(asGamma)], seeds));
   const all = new Set([...seeds, ...every.flatMap((r) => readsOf(r.row))]);
   const gamma = reachableGamma(read.gamma, [...all]).filter((g) => !base.has(g));

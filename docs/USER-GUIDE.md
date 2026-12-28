@@ -3598,19 +3598,32 @@ line says so. The tool never says "the architecture satisfies its requirements",
 never says `refined` while an obligation is undecided, and never says `refined`
 when the antecedent of (3) or (4) is unsatisfiable.
 
-**A part's own number neither proves nor refutes a refinement.** It is a claim
-about *every* implementation the contracts admit, so `examples/uav-power-budget.sysml`
-refines whether its design point draws 607 W or 6 W. That is the difference
-between `refine` and `verify`, and it is why `--free` has no meaning here.
+**A refinement is asked of every part that keeps its promises, not of the one
+design in the file.** So a number a part gives a feature of its own is not used
+to prove what is owed, and a counterexample may give that feature another value:
+`examples/uav-power-budget.sysml` refines whether its design point draws 607 W or
+6 W. That is the difference between `refine` and `verify`, and it is why `--free`
+has no meaning here. One exception: a number that a formula or an assertion of
+the same part reads belongs to that formula. It is used, and the row lists it, as
+in `k == 2`. A number the system states for itself can still contradict a promise
+without a word in the row; `check` warns of it.
 
 What is read is how a value is worked out from others, what the system asserts,
-and the numbers of the requirements and of the packages. A number the system
-states for itself, or what a part asserts, can leave the answer undecided; the
-message names it.
+and the numbers of the requirements and of the packages, wherever they are read:
+in a requirement, a formula, an assertion, a binding or a flow. A number the
+system states for itself, or what a part asserts, can leave the answer undecided;
+the message names it. What a `satisfy` says in its own body is not read by
+`refine`, `contracts --compose` and `fault-tree`: the row stays undecided and
+says so. Give the number in the requirement usage instead. A counterexample is
+checked again against the clauses, equalities and facts the row lists, not
+against everything the file states.
 
 All the promises below the system are checked together first. Where they
 contradict each other, also further down, the row reads `vacuous` and names
-them. A named part of several (`part c1 :> cs;`) keeps what is promised of each
+them. A part of a system is asked about as it stands in that system: where
+the system cannot be built with all that is promised, joined and asserted in it,
+the row of each of its parts reads `vacuous` too. The exception is a number the
+system states for itself, as said above. A named part of several (`part c1 :> cs;`) keeps what is promised of each
 of them, and without a number it may be all of them: write `[1]` where it is
 one, or the answer can stay open. `trace --relation derive` names the
 connections it did not read.
@@ -3739,6 +3752,17 @@ every limit a requirement states (also one that stands in an `attribute def` its
 constant of a package (name one in `--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
 over different design spaces.
 
+**The question is about one thing.** Name the part whose value you ask for:
+`plane.wing.mass`, or `Plane.wing.mass` for any one plane of that type of which
+nothing else is said. `::` and `.` mean the same here. What counts is what its
+types, the thing itself and its parts say, the requirements asked of it, and what is said of its
+value elsewhere, by a connection for example. A requirement whose subject is a
+type is asked of every part of that type, also where a `satisfy` names only one
+of them. A limit that another part states for itself does not count. There is no end, and the row says so, where the thing, a part in it or
+something it refers to cannot exist as described. A part that may be absent
+counts only when it is asked for itself. The range of a type counts too: a
+`Natural` is not negative.
+
 **Exact, or honest about not being exact.** Four answers, and they are not the
 same sentence:
 
@@ -3757,12 +3781,11 @@ bound as the optimum is the one sentence this command may never write.
 **A refused axiom is a missing axiom, and the row says so instead of a number.**
 A relation a gate could not encode was not asserted, and dropping one **widens**
 the design space — so the bound over what is left is looser than the model's,
-never tighter. When such a refusal shares a symbol with what the objective can
-reach, the row is `verification/not-evaluable` at exit **2** rather than a
-bound: a file whose only ceiling on a quantity is a relation the encoder refused
-would otherwise read *unbounded above*. A refusal in an unrelated corner of the
-file cannot move the answer and is listed rather than acted on — the same reach
-test `verify` applies before it publishes a refutation.
+never tighter. When such a refusal may concern the thing asked, the row is
+`verification/not-evaluable` at exit **2** rather than a bound, and so it is
+where the solver does not answer one of the checks: a file whose only ceiling on a quantity is a relation the encoder refused
+would otherwise read *unbounded above*. A refusal in a part the thing has nothing to
+do with cannot move the answer and is listed rather than acted on.
 
 **An optimum is checked before it is believed.** z3's optimiser has open faults, on
 scripts of Integers alone too, so no `optimum` stands on its word: two plain checks,

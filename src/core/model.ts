@@ -1368,9 +1368,9 @@ export class Model {
    * with the whole standard library costs one map copy and not a clone of it: who owns what and which edges end where are
    * this model's own lists. So the result is a reading, of the revision it was made at: whoever changes it gets an error,
    * {@link clone} gives a model of its own, and after an edit of this model a new one has to be made. `targets` gives the
-   * edges it names another end.
+   * edges it names another end, and `more` are elements it has beside those of this model.
    */
-  readingWith(changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>, targets: ReadonlyMap<ElementId, readonly ElementId[]> = new Map()): Model {
+  readingWith(changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>, targets: ReadonlyMap<ElementId, readonly ElementId[]> = new Map(), more: readonly ElementRecord[] = []): Model {
     const m = new Model();
     m.elements = new Map(this.elements);
     for (const [id, attrs] of changes) {
@@ -1385,8 +1385,26 @@ export class Model {
     m._sawLibrary = this._sawLibrary;
     m._rev = 1;
     if (targets.size > 0) m.endElsewhere(targets);
+    if (more.length > 0) m.addBeside(more);
     m._isReading = true;
     return m;
+  }
+
+  /** Add `more` to this reading, on lists of its own: each after what its owner has. */
+  private addBeside(more: readonly ElementRecord[]): void {
+    this.childrenIndex = new Map(this.childrenIndex);
+    this._edgePlace = new Map(this._edgePlace);
+    this._nextEdgePlace = this._edgePlace.size;
+    this._sourceIndex = new Map(this._sourceIndex);
+    this._targetIndex = new Map(this._targetIndex);
+    for (const el of more) {
+      if (this.elements.has(el.id)) throw new Error(`Element id already exists: ${el.id}`);
+      this.elements.set(el.id, el);
+      this.childrenIndex.set(el.ownerId, [...(this.childrenIndex.get(el.ownerId) ?? []), el.id]);
+      for (const end of new Set(el.source)) this._sourceIndex.set(end, [...(this._sourceIndex.get(end) ?? [])]);
+      for (const end of new Set(el.target)) this._targetIndex.set(end, [...(this._targetIndex.get(end) ?? [])]);
+      this.indexEdge(el);
+    }
   }
 
   /** Give the edges `targets` names those ends, on lists of this reading's own. */

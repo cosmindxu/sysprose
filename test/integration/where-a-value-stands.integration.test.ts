@@ -287,3 +287,25 @@ it('two systems joined to one number of a package have nothing of each other', a
     expect(await answers(asked('5.0')), g).toEqual(['not-refined', 'top-event-open']);
   }
 });
+
+describe('a part of a system is asked about as it stands in that system', () => {
+  // m alone is as it should be. Of c, beside it, `y >= 3.0` is promised, and y is x: with x at most 2.0 there is no such S, and so no such m.
+  const asked = (beside: string, of = 'part def C { attribute y : Real; attribute x : Real; assert constraint { x == y } }'): string => `attribute g : Real = 2.0; ${of} part def M { part k : C; } part def S { part c : C; part m : M; ${beside} }
+    ${requirement('r', 'C', need('x.y >= 3.0'))} satisfy r by S::c; ${requirement('p', 'C', need('x.y >= 1.5'))} satisfy p by M::k; ${requirement('mr', 'M', need('x.k.y >= 1.0'))} satisfy mr by S::m;`;
+  it.each([
+    ['an assertion', 'assert constraint { c.x <= 2.0 }'],
+    ['an assertion that reads the package', 'assert constraint { c.x == g }'],
+    ['a binding to a number of the package', 'bind c.x = g;'],
+    ['a flow from one', 'flow from g to c.x;'],
+  ])('and where that cannot be built nothing is claimed of the part, with %s', async (_name, beside) => {
+    expect(await answers(asked(beside))).toEqual(['vacuous', 'vacuous']);
+    expect(await answers(asked(beside).replace('x.y >= 3.0', 'x.y >= 2.0'))).toEqual(['refined', 'cut-sets {p}']);
+  });
+  it('nor where what is beside it is joined to it', async () => {
+    // k.y is c.x, which is c.y, which is g.
+    const m = (g: string): string => `attribute g : Real = ${g}; part def C { attribute y : Real default = 1.0; attribute x : Real; } part def M { part k : C; } part def S { part c : C { flow from y to x; } part m : M; assert constraint { c.x == m.k.y } bind g = c.y; }
+      ${requirement('p', 'C', need('x.y >= 2.0'))} satisfy p by M::k; ${requirement('mr', 'M', need('x.k.y >= 1.5'))} satisfy mr by S::m;`;
+    expect(await answers(m('1.0'))).toEqual(['vacuous', 'vacuous']);
+    expect((await answers(m('2.0')))[0]).not.toBe('vacuous');
+  });
+});

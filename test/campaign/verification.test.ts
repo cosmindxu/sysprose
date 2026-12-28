@@ -3758,7 +3758,8 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
       const r = await bounds({ measure: 'uav.mtow', sense: 'both' });
       expect(r.toolAbsent).toBe(true);
       expect(r.exitCode).toBe(2);
-      expect(r.measure?.qualifiedName).toBe('BoundsUav::AirVehicle::mtow');
+      // Asked of the part `uav`, not of any one of its type.
+      expect(r.measure?.qualifiedName).toBe('BoundsUav::uav::mtow');
       expect(r.bounds.map((b) => b.code)).toEqual([
         'verification/tool-absent',
         'verification/tool-absent',
@@ -3828,7 +3829,8 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
         return {
           ...outcome,
           witness: outcome.witness.map((w) =>
-            w.symbol === 'BoundsUav::AirVehicle::payload'
+            // The payload of the one more AirVehicle that is put there for the question.
+            w.symbol.endsWith('::payload')
               ? { ...w, term: '9.0', value: 9 }
               : w,
           ),

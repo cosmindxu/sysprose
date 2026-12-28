@@ -2607,8 +2607,7 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
 - [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
-      first 1,000 are not examined. `bounds --measure P::w::dia` says "names nothing in this model" where `bind w.dia = g` exists;
-      `w.dia` works (`resolveFreeFeatures`, src/semantics/engines/smt.ts).
+      first 1,000 are not examined.
 - [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.
@@ -2621,10 +2620,29 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
 - [ ] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
 - [ ] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
-- [ ] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too):
+- [x] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too;
+      DONE the same day: undecided, and the row names the reference, `referencesTo` in src/semantics/asked-names.ts):
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
+- [ ] **`consistency` finds a design where there is none, in three forms** (2026-12-28, published version too). (1) A value bound by the
+      name of a type: `part def Supply { attribute level : Real; assert constraint { level <= 9.0 } }`, `part def Sink { attribute level
+      : Real; bind level = Supply::level; }`, one part of each, and a requirement `k.level >= 10.0` on the sink: "consistent" at 10, and
+      there is no such design. The binding is counted as refused, and is not seen to concern the sink. `bounds` reads it
+      (`readByType`, src/semantics/asked-thing.ts). (2) A value typed by an enumeration of numbers: `enum def Size :> Real { enum small
+      = 1.0; enum big = 2.0; }`, `attribute s : Size`, required `k.s >= 5.0`: "consistent" at 5. The literals are not read as the values
+      there are; `bounds` is undecided there and says so. (3) With `--with-values`, a binding that a special replaces by a value, one
+      part down: `part def G { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def E :> G { attribute :>> x = 3.0; }`,
+      `part def S { part e : E; }`, and a requirement `u.e.y >= 3.0` on an S: "consistent" at y = 3, and y is 2 (asked of an E it is
+      "inconsistent", which is right). `bindingRows` files the general's binding for E and nobody for the e of S; `verify` is undecided
+      there, also where the promise holds. `bounds` files it (`instanceRelationRows` in src/semantics/obligations.ts, the `whole` loop).
+- [ ] **`bounds` misses a value that is stated twice, in two forms** (2026-12-28, published version too). (1) One value that redefines two:
+      `part def A { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def B { attribute x2 : Real = z + 2.0; attribute z :
+      Real; }`, `part def E :> A, B { attribute w : Real :>> x, x2 = 3.0; }`, `part p : E;`: y is 2, and z is 1, of which `bounds`
+      says that it has no end. `contradictedBindingOf` (src/semantics/defining-equation.ts) gives the first binding the value stands
+      beside, and the second is filed by nobody. (2) Two texts: `attribute s : String = "a";` in a general and `:>> s = "b"` in a
+      special, both with `=`: there is no such special, and `bounds` gives its other values the ends they would have. Of two numbers or
+      two Booleans it says `vacuous`. `bindingRows` files no row for a text.
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
@@ -2758,6 +2776,18 @@ the faults were), a proof checker of our own, and a list of changes no requireme
       and looks whether any answer or message changes; it gives at least two ways, one of them to leave it as it is, and is tried
       on real faults before anything is built.
 
+## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
+
+- [ ] **1. A numbered release and one command to start**: a version with a tag, a package, and `sysprose serve FOLDER`, which opens the
+      app on this computer with the solver and keeps models as plain files in the folder. Before it: safe defaults of the servers, the
+      known faults of the libraries they use, and a page that stays up when one part of it fails.
+- [ ] **2. A download for each system, in a project of its own**: unpack, double-click, the browser opens; no rights of an administrator
+      needed. It only packs what 1 gives. **Together with 3.**
+- [ ] **3. The website does more**: the solver in the page, behind a switch, and a folder of the computer opened in browsers that can.
+- [ ] **4. Models shared in a local network**, when somebody asks for it: one person changes a file at a time, with a history. No live
+      shared editing there before its open faults are mended.
+- [ ] **5. A signed installer**, when enough people download it.
+
 ## Agents and other people's models (2026-12-26)
 
 - [ ] **Guidance of an imported file says where it is from.** A `#prompt` in a file someone else wrote reaches an agent as guidance, for that
@@ -2853,9 +2883,9 @@ Small additions that rest on what exists:
       cannot tell.
 - [ ] **A lost answer: a step that changes a feature of another part** (`perform a.lib.s1;`, `assign lib.x := 5;`) is not run, and what it
       changes is not told. To run it, values have to be kept by the feature and the part it is of.
-- [ ] **`bounds` is undecided where a general binds an expression** (`attribute x : Real = y + 1.0;`) and the special redefines x. A lost
-      answer, older than the release of 2026-12-27.
+- [ ] **`bounds` is undecided where a general binds an expression** (`attribute x : Real = y + 1.0;`) and the special gives x another
+      value: x has no end, nor what is limited by it; y has. A lost answer, older than the release of 2026-12-27.
 - [ ] **A hint names `A.p.c`, which is no path**, for a promise written through a part of a type: `A` is a type. Say `A::p` and its `c`.
-- [ ] **`bounds` gives a bound beside a contradiction elsewhere in the file.** By design a fact that shares no feature with the
-      measure is left out (`reachable` in `src/semantics/bounds.ts`), so the bound stands though no design meets the whole file. To
-      decide: say on the row that the facts of the file cannot hold together, or answer as `verify` does.
+- [x] **`bounds` gives a bound beside a contradiction elsewhere in the file.** DONE 2026-12-28, by the rule at the top of
+      src/semantics/asked-thing.ts: what contradicts itself in the thing asked, or in what it has to do with, leaves no end (`vacuous`),
+      though it shares no feature with the measure. In a part it has nothing to do with it takes no answer away, by design.

@@ -3024,9 +3024,8 @@ async function reportBounds(
       : []),
     ...(r.refused > 0
       ? [
-          `  ${r.refused} relation(s) refused by a gate and not asserted — an axiom that was not ` +
-            'asserted widens the space this bound was computed over, so the bound is looser than the ' +
-            'model’s and never tighter',
+          `  ${r.refused} relation(s) refused by a gate and not asserted, listed below — where one of them may ` +
+            'concern what is asked no end is given and the row names it, and an end that is given does not rest on them',
         ]
       : []),
     ...r.bounds.flatMap(boundLines),

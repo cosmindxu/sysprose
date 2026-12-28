@@ -134,6 +134,7 @@ import {
 import { FAULT_HYPOTHESIS_QUALIFIED_NAME } from '../semantics/verification-vocabulary';
 import {
   checkBounds,
+  namedByType,
   prepareBounds,
   AXIOMS_ONLY_NOTE,
   BOUNDS_CODES,
@@ -144,6 +145,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
+import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
   VERDICT_CHANGED_CODE,
@@ -2990,7 +2992,10 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
   // for, and one that named two things would bound whichever the model walk
   // reached first.
   const measure = resolveFreeFeatures(model, [opts.measure], rows, { measure: true });
-  if (measure.unresolved.length > 0 || measure.ambiguous.length > 0) {
+  // `P::w::dia`, a value w has by its type, and `P::r::dia`, one of what the reference r is given, are the values `w.dia` and `r.dia` name.
+  const placed = measure.features.size === 0 ? (placeNamed(model, opts.measure)?.feature ?? valueNamed(model, opts.measure)) : undefined;
+  const isPlaced = placed?.eClass === 'AttributeUsage' || placed?.eClass === 'ReferenceUsage';
+  if ((measure.unresolved.length > 0 && !isPlaced) || measure.ambiguous.length > 0) {
     throw new VerifyOptionError(
       measure.ambiguous.length > 0
         ? `--measure \`${opts.measure}\` names ${measure.ambiguous[0].candidates.length} elements of ` +
@@ -3009,7 +3014,8 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     measure.features.values().next().value ??
     measure.unread
       .map((u) => model.all().find((el) => model.qualifiedName(el.id) === u.qualifiedName)?.id)
-      .find((id): id is ElementId => id !== undefined);
+      .find((id): id is ElementId => id !== undefined) ??
+    placed?.id;
   if (measureId === undefined) {
     throw new VerifyOptionError(
       `--measure names nothing in this model: \`${opts.measure}\`. Readable here: ${freeableSentence(rows)}`,
@@ -3057,7 +3063,7 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     // the axioms admit, and the value in the file is one of them rather than
     // the tightest. The CENSUS is still taken, so an absent solver cannot read
     // as a model with nothing to bound.
-    const prepared = prepareBounds(model, {
+    const read = prepareBounds(model, {
       measureId,
       ...(measureSymbol !== undefined ? { measureSymbol } : {}),
       measureSpelling: opts.measure,
@@ -3067,6 +3073,8 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
       rows,
       rowsRev,
     });
+    const { measure: asked, requirements } = read.named === undefined ? read : namedByType({ measure: read.measure, requirements: read.requirements }, read.named);
+    const prepared = { ...read, measure: asked, requirements };
     const detail =
       `no solver ran, so nothing was bounded: solver absent — ${load.reason}. ` +
       `The question would have been asked over ${prepared.assertions.length} assertion(s) — ` +

@@ -45,8 +45,10 @@ it('every definite answer is the one the text gives where two places say somethi
   for (const kind of ['a binding in one part', 'a value in the reference', 'two types, an attribute']) for (const reader of READERS) expect(tally[`${kind}, ${reader}: answered`] ?? 0, `${kind}, ${reader}`).toBeGreaterThan(0);
 }, 180_000);
 
-// The limit itself is not read, so only what it does not concern has to have an answer.
+// The limit itself is not read, so only what it does not concern has to have an answer. Another level of the same tank it may
+// concern: a tank that cannot meet the limit is none, and has no levels.
 it('no end and no design is given past a limit that is not read, whichever way it takes to the value', async () => {
-  const { tally } = await holdTo('forms', 40, compareUnreadLimits, { comparisons: 150, definite: 80 });
-  expect(tally['an end of another level: open'] ?? 0).toBe(0);
+  const { tally } = await holdTo('forms', 40, compareUnreadLimits, { comparisons: 230, definite: 80 });
+  expect(tally['an end of another thing'] ?? 0).toBeGreaterThan(0);
+  expect(tally['an end of another thing: open'] ?? 0).toBe(0);
 }, 180_000);
