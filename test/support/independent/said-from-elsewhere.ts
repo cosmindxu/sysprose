@@ -1,13 +1,14 @@
 /**
- * Models in which something is said of the value of a part from elsewhere: by the name of its type, `E::x <= 4.0`, by a binding of
- * two such names, through a value a requirement works out from it, by what a requirement asserts of its subject, or of a constant it
- * is limited by. ./linear decides the ends of a value exactly.
+ * Models in which something is said of the value of a part from elsewhere: by a reference that is given it, by the name of its type,
+ * `E::x <= 4.0`, by a binding of two such names, through a value a requirement works out from it, by what a requirement asserts of
+ * its subject, or of a constant it is limited by. ./linear decides the ends of a value exactly.
  *
  * Written from the standard alone. A definition's assertions hold of each of its instances and of those of its specials (SysML 7.6.3);
  * a requirement definition says what it does of each subject it is asked of, and of the bound one where its subject is given (7.21.2);
  * an asserted constraint holds whoever writes it (7.20.2). Where a relation names a value by its type from outside, the standard has no
  * instance for it to be read in: with one thing of that type in the model it can be said of no other; with several it is NOT TOLD of
- * which, and no definite answer is right ({@link AskedEnd.is} is empty then). Of any one of the type it is said as of each.
+ * which, and an end is right only where it is the same whichever it is ({@link AskedEnd.is} is empty otherwise). Asked of any one of the
+ * type, it is said of that one.
  *
  * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
  */
@@ -84,7 +85,7 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
     // max(v + more, 1.0) op k, said of v.
     const through: Statement = { text: '', thing: one.name, required: true, unread: true, said: { of: [[1, v]], op, k } };
     const by = (text: string, plusMore: number): Statement => ({ ...through, text, said: { of: [[1, v]], op, k: k - plusMore, ...(unread ? { unread: true as const } : {}) } });
-    switch (d.upTo(8)) {
+    switch (d.upTo(9)) {
       case 0: statements.push({ text: `assert constraint { ${textOf(s, `${type}::`)} }`, type, said: s, unread: true }); break;
       case 1: statements.push({ text: `part watcher${n} { assert constraint { ${textOf(s, `${type}::`)} } }`, type, said: s, unread: true }); break;
       case 2: statements.push({ text: `requirement n${n} { require constraint { ${textOf(s, `${type}::`)} } }`, type, said: s, unread: true, required: true }); break;
@@ -97,6 +98,7 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
       case 4: statements.push(unread ? by(`requirement o${n} { attribute a : Real = ${one.name}.${v}; ${clause} }`, 0) : by(`requirement o${n} { attribute a : Real = ${one.name}.${v} + ${real(more)}; ${clause} }`, more)); break;
       case 5: statements.push(by(`requirement def Lim${n} { in attribute a : Real; ${clause} } requirement low${n} : Lim${n} { in attribute :>> a = ${one.name}.${v}; }`, 0)); break;
       case 6: { const c: Said = { of: [[1, 'top']], op: d.of(OPS), k: half(), ...(d.chance(0.6) ? { unread: true as const } : {}) }; statements.push({ text: `assert constraint { ${textOf(c)} }`, said: c, ...(c.unread ? { unread: true as const } : {}) }); break; }
+      case 7: { const c = said(types[one.type]!.values, 0.25); statements.push({ text: `ref part by${n} : ${one.type} = ${one.name}; assert constraint { ${textOf(c, `by${n}.`)} }`, thing: one.name, said: c, ...(c.unread ? { unread: true as const } : {}) }); break; }
       default: {
         const within = d.chance(0.5);
         if (within) types.D!.binds.push('bind u = E::x;');
@@ -161,10 +163,15 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
   };
 
   const asked: AskedEnd[] = [];
+  const references: string[] = [];
   for (const { name, type } of [...things, { name: 'any E', type: 'E' }, { name: 'any D', type: 'D' }]) {
     const value = d.of(types[type]!.values);
     const requirements = d.chance(0.65);
-    asked.push({ measure: name.startsWith('any ') ? `${type}::${value}` : `${name}.${value}`, requirements, free: false, ...ends(name, type, value, requirements) });
+    const isAny = name.startsWith('any ');
+    // By a reference that is given it the value is the same one.
+    const by = !isAny && d.chance(0.2) ? `is_${name.replace('.', '_')}` : undefined;
+    if (by !== undefined) references.push(`ref part ${by} : ${type} = ${name};`);
+    asked.push({ measure: isAny ? `${type}::${value}` : `${by ?? name}.${value}`, requirements, free: false, ...ends(name, type, value, requirements) });
   }
   const inside = (some: readonly Said[]): string => some.map((s) => ` assert constraint { ${textOf(s)} }`).join('');
   const text = [
@@ -175,6 +182,7 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
     ...(things.some((t) => t.name === 's.e') ? ['part def S { part e : E; } part s : S;'] : []),
     ...things.filter((t) => t.name !== 's.e').map((t) => `part ${t.name} : ${t.type} {${inside(t.said)} }`),
     ...statements.map((s) => s.text),
+    ...references,
   ].join('\n');
   return { text, asked };
 }

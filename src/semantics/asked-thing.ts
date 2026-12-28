@@ -6,14 +6,18 @@
  *
  *  - THE THING is the usage written in a package that the name begins with, with all that is in it: for `P::s::e::b` the part s. For the
  *    name of a type it is one more of that type, put beside the model's own for the question ({@link askedReading}): nothing else is
- *    said of it, and whatever is found of it holds of every one. `P::f::r::v` and `f.r.v` are two spellings of one name.
+ *    said of it, and whatever is found of it holds of every one of which no more is said. `P::f::r::v` and `f.r.v` are two spellings
+ *    of one name, and where `part f = g;` they are those of `g.r.v`. A value whose place is not read has no end.
  *  - WHAT HOLDS OF IT is read for it, in its own context and with its own values where they override the type's: what its types and it
  *    itself assert and bind, the same of each part in it, and, where requirements are asked, each requirement on any H asked of it and
- *    of each part in it that is an H. The worklist reads all of it ({@link ./obligations}, `whole`); none is read a second way here.
+ *    of each part in it that is an H. What a requirement asserts of its subject is a fact of each it is asked of, requirements asked or
+ *    not. The worklist reads all of it ({@link ./obligations}, `whole`); none is read a second way here.
  *  - WHAT IS SAID OF IT ELSEWHERE counts as well: a relation of a package, or of another part, over a value of it that is not one
  *    number. The other thing that relation names, and each it refers to, has to exist beside it then, so all that holds of that one
  *    counts too ({@link factsOf}).
- *    A value worked out elsewhere from one of it (`c = p.b + 1`) says nothing of p by itself, and counts once something limits c.
+ *    A value worked out elsewhere from one of it (`c = p.b + 1`), by a package, a requirement or another part, says nothing of p by
+ *    itself. Once something limits c, that is said of p, though p.b is a number: it is what the relation over `p.b + 1` would say.
+ *    What is said in a type is said by each thing that is one or has one, and by nobody where there is none.
  *  - A REFERENCE THAT IS GIVEN A THING, and a connected end, are names of what is elsewhere: what is said through one is said of that
  *    thing. Where it is not found which one that is, what it refers to may say anything, and no end is given ({@link Facts.silent}).
  *  - A SECOND NAME of something it has, by which more is said of it than is read (`ref part r : Low = p`, `attribute g :> f`), leaves its
@@ -22,8 +26,10 @@
  *    of which, and is not read ({@link readByType}).
  *  - WHAT IS NOT READ is about this thing where it is said in it, in its types or in a requirement asked of it, or where it names it
  *    ({@link Facts.concerns}). Then no end is given, unless it can be met whatever the rest says.
- *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each, and a constant says nothing of who reads it.
- *    A part that cannot be made takes no answer from one it has nothing to do with.
+ *  - A CONSTANT of a package ties nobody to another who reads it. What is said of constants alone, read or not, is said of all who
+ *    read one of them.
+ *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each. A part that cannot be made takes no answer
+ *    from one it has nothing to do with. A part there need not be counts only where the value asked for is in it.
  */
 import { isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { resolveFullName } from './bind';
@@ -61,9 +67,17 @@ function at(definitions: ReturnType<typeof sharedDefinitions>, root: ElementId, 
 }
 
 /** The place a name gives, however it is spelled: `P::h2::x`, `P::h2.x` and `h2.x`, or `P::H2::x` for that of any H2. */
-export function placeNamed(model: Model, spelling: string): Place | undefined {
+export function placeNamed(model: Model, spelling: string, within = 8): Place | undefined {
   const definitions = sharedDefinitions(model);
-  return placeBy(model, spelling, (root, steps) => at(definitions, root.id, steps.join('.'))?.feature);
+  const place = placeBy(model, spelling, (root, steps) => at(definitions, root.id, steps.join('.'))?.feature);
+  // What `part pp : T = top.a;` has is what top's a has.
+  const of = place?.path === '' ? undefined : place?.root.attrs.value;
+  if (place === undefined || typeof of !== 'string' || !isUsage(place.root.eClass) || !isPlainName(of)) return place;
+  const steps = namesIn(of);
+  const first = new Named(model).start(steps, place.root.ownerId);
+  const from = first === undefined ? -1 : steps.indexOf(effectiveNameOf(model, first) ?? '');
+  if (within === 0 || from < 0 || !isPackage(first!.ownerId === null ? undefined : model.get(first!.ownerId))) return undefined;
+  return placeNamed(model, [effectiveQualifiedName(model, first!.id), ...steps.slice(from + 1).map((s) => exprRef(s))].join('::') + `.${place.path}`, within - 1);
 }
 
 /** The value a name is of by the types on the way, where what it is there is not read ({@link placeNamed} gives none). */

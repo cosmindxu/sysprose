@@ -208,6 +208,13 @@ describe('what is not read leaves open whether there is such a thing', () => {
     holds('part def W { attribute w : Real; } part def G { attribute m : Real; attribute n : Real; part ws : W[3]; assert constraint { m <= 4.0 } assert constraint { NumericalFunctions::sum(ws.w) + n <= 5.5 } } part g : G; part h : G { assert constraint { n >= 1.0 } }', ['P::G::m, g.m', ['none', 4]], ['h.m', ['open', 'open']]), 60_000);
 });
 
+it('a part of the package that is given another has what that one has', async () => {
+  const T0 = 'part def T0 { attribute load : Real default = 1.0; attribute free : Real; assert constraint { free <= load } }';
+  await holds(`${T0} part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part top : T1 { attribute :>> L = 50.0; } part pp : T0 = top.a; part o : T0;`, ['pp.load, P::pp::load, top.a.load', [50, 50]], ['pp.free', ['none', 50]], ['o.free', ['none', 1]]);
+  await holds(`${T0} part 'p 1' : T0 { attribute :>> load = 50.0; } ref part r1 : T0 = 'p 1'; ref part r2 : T0 = r1; assert constraint { r1.free <= 40.0 }`, ['r2.load', [50, 50]], ['r2.free, r1.free', ['none', 40]]);
+  await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
+}, 60_000);
+
 describe('a binding that names a value by its type', () => {
   const TWO = 'part def Supply { attribute level : Real; assert constraint { level <= 9.0 } } part def Sink { attribute level : Real; attribute x : Real; assert constraint { x <= 3.0 } bind level = Supply::level; }';
   it('is of the one there is, or of any, where it is written in the type of the thing', async () => {
@@ -227,6 +234,8 @@ describe('a binding that names a value by its type', () => {
     await holds(`${SINK} part def Rig { part k : Sink { assert constraint { level <= 3.0 } } } part rig : Rig;`, ['u.level', ['none', 3]]);
     await holds(`${SINK} part s : Sink; requirement r { subject x : Sink = s; require constraint { x.level <= 3.0 } }`, ['u.level', ['none', 3], REQ], ['u.level', ['none', 4]]);
   }, 60_000);
+  it('says nothing where there is none of the type that has it', () =>
+    holds('part def D { attribute u : Real; assert constraint { u <= 0.0 } bind u = E::x; } part def E { attribute x : Real; assert constraint { x >= 2.5 } } part p : E;', ['p.x, P::E::x', [2.5, 'none']], ['P::D::u', ['vacuous', 'vacuous']]), 60_000);
   it('leaves what is asked of one of a type as it is, where it joins the parts of a rig', async () => {
     const RIG = 'part def Supply { attribute level : Real = 12.0; } part def Sink { attribute level : Real = 12.0; } part def Rig { part supply : Supply; part sink : Sink; bind Supply::level = Sink::level; } requirement def Top { subject sys : Rig; require constraint { sys.sink.level >= 1.0 } }';
     await holds(`${RIG} requirement def Good { subject k : Sink; require constraint { k.level >= 2.0 } } satisfy Top by Rig; satisfy Good by Rig::sink;`, ['P::Sink::level', [12, 12], REQ]);
@@ -275,6 +284,20 @@ describe('what is refused before it is read', () => {
     // Of another part it is said of that one, whoever reads the constant.
     await holds(`${K} assert constraint { NumericalFunctions::max(k, q.y) <= 5.0 }`, ['p.x', ['none', 3]], ['q.y', ['open', 'open']]);
   }, 60_000);
+  it('what limits a value worked out from a number of the thing is said of the thing', async () => {
+    const E4 = 'part def E { attribute x : Real = 4.0; attribute y : Real; assert constraint { y <= 1.0 } } part p : E; part q : E;';
+    // 4 + 1 = 5 and 5 * 2 = 10, which is no 9: there is no such p, as where it is written in one.
+    for (const said of ['attribute c : Real = p.x + 1.0; attribute d : Real = c * 2.0; assert constraint { d <= 9.0 }', 'assert constraint { (p.x + 1.0) * 2.0 <= 9.0 }']) {
+      await holds(`${E4} ${said}`, ['p.y', ['vacuous', 'vacuous']], ['q.y, P::E::y', ['none', 1]]);
+    }
+    await holds(`${E4} requirement r { attribute c : Real = p.x; require constraint { c == 9.5 } }`, ['p.y', ['vacuous', 'vacuous'], REQ], ['q.y', ['none', 1], REQ], ['p.y', ['none', 1]]);
+    await holds(`${E4} requirement r { attribute c : Real = p.x; require constraint { NumericalFunctions::max(c, 1.0) == 9.5 } }`, ['p.x, p.y', ['open', 'open'], REQ], ['q.y', ['none', 1], REQ]);
+    await holds('part def Q { attribute x : Real; attribute y : Real; assert constraint { y <= 1.0 } } part a : Q { attribute :>> x = 3.0; } part b : Q { attribute :>> x = 4.0; } part c : Q; attribute z : Real = a.x + b.x; assert constraint { z <= 5.0 }', ['a.y, b.y', ['vacuous', 'vacuous']], ['c.y', ['none', 1]]);
+    const TOP = 'attribute top : Real = 4.0; part def E { attribute y : Real; assert constraint { y <= top } } part p : E; part q { attribute x : Real = 1.0; attribute y : Real; assert constraint { y <= 1.0 } }';
+    await holds(`${TOP} attribute z : Real = top * 2.0; assert constraint { z <= 3.0 }`, ['p.y', ['vacuous', 'vacuous']], ['q.y', ['none', 1]]);
+    // A constant ties nobody to another who reads it.
+    await holds(`${TOP} attribute z : Real = top + q.x; assert constraint { z <= 3.0 }`, ['p.y', ['none', 4]], ['q.y', ['vacuous', 'vacuous']]);
+  }, 120_000);
   it('and a value the reading leaves out has no end', () =>
     holds('part def A { attribute a : Real default = 11.0; } part def A2 :> A { attribute :>> a default = 13.0; } part def H { part p : A; } part def H1 :> H { part :>> p { attribute q :>> a = 16.0; } } part def U { part w : H1 { part :>> p : A2; } attribute k : Real = 5.0; bind k = w.p.a; }', ['P::U::k', ['open', 'open']]), 60_000);
 });
