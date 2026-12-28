@@ -291,6 +291,30 @@ export function drawSystem(seed: number): Drawn {
     state(l, 'sure', 'a binding of two parts', is(val(`${q}.${y}`), '==', val(`${p}.${x}`)));
   }
 
+  // A quotient whose divisor may be 0, or is, in the body of a part, and what is asserted of it. By a draw of its own too.
+  const divided = new Draw(seed * 67867967 + 31);
+  if (divided.chance(0.35)) {
+    const l = divided.of<Level>(['S0', 'S', 's1']);
+    const p = divided.of(['c', 'd', 'd'] as const);
+    const [over, by] = divided.of<[string, string]>([['', 'y'], ['', 'u'], ['u', 'y'], ['u', 'y'], ['y', 'u']]);
+    const how = divided.of(['named', 'named', 'within', 'after the condition', 'unread'] as const);
+    const op = divided.of<Op>(['<', '<', '>', '<=', '>=']);
+    const k = divided.of([0, 0, 1]);
+    const ratio = `${over === '' ? '1.0' : inPart(over)} / ${inPart(by)}`;
+    const [z, none] = [val(`${p}.z`), is(val(`${p}.${by}`), '==', num(0))];
+    quotients.push({ q: `${p}.z`, over: over === '' ? num(1) : val(`${p}.${over}`), by: val(`${p}.${by}`), systems: from(l) });
+    if (how === 'named' || how === 'unread') ofPart[l][p].push(`attribute z : Real = ${ratio};`);
+    if (how !== 'unread') {
+      const said = `${how === 'named' ? 'z' : ratio} ${op} ${say(k)}`;
+      ofPart[l][p].push(`assert constraint { ${how === 'after the condition' ? `${inPart(by)} == 0.0 or ${said}` : said} }`);
+      state(l, 'asserted', `asserted of a quotient, ${how}`, how === 'after the condition' ? any(none, is(z, op, num(k))) : is(z, op, num(k)), undefined, p);
+    }
+    if (divided.chance(0.3)) {
+      ofPart[l][p].push(`assert constraint { ${inPart(by)} == 0.0 }`);
+      state(l, 'asserted', 'asserted that a divisor is 0', none, undefined, p);
+    }
+  }
+
   /* ── what is promised and owed ── */
   const limits = new Map<string, string>();
   /** A requirement `name` of a subject `x` of the type `type`; some of its numbers are attributes of its own. */
