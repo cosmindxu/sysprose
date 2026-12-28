@@ -139,6 +139,19 @@ export function askedElsewhere(model: Model, rows: readonly Obligation[], held: 
   };
   /** The instance of what says it: an interface in the one its names are read in, where one says it. */
   const saidIn = (r: Obligation): string | undefined => (r.instance?.path === undefined ? readIn(r) : r.element.id.slice(r.element.id.indexOf('@') + 1));
+  /**
+   * Where `r` reads the value `v` names: `Boat::battery::out1::voltage` for what an interface of Boat says of `supply.voltage`, whose
+   * symbol is `Battery::out1::voltage` while every Battery has the same. `undefined` for a name that is not read in what has `r`.
+   */
+  const placeOf = (r: Obligation, v: ContractVariable): string | undefined => {
+    const context = contextOf(r);
+    const d = context === undefined ? undefined : definitions.denote(context).get(v.path);
+    const name = d === undefined ? undefined : definitions.nameOf(d.feature);
+    if (d === undefined || name === undefined) return undefined;
+    // Read for one instance of it, what is in it is in that one.
+    const own = r.instance?.path === undefined ? undefined : below(d.instance, definitions.instanceNameOf(context!));
+    return own === undefined ? `${d.instance}::${name}` : [r.instance!.path!, ...own.split('.').filter((s) => s !== ''), name].join('::');
+  };
   const way = (r: Obligation): string => (r.instance?.through ?? []).join('/');
   const places = new Set(rows.filter((r) => r.role === 'obligation').map((r) => `${baseOf(r)}/${way(r)} ${readIn(r)}`));
 
@@ -162,14 +175,16 @@ export function askedElsewhere(model: Model, rows: readonly Obligation[], held: 
     for (const r of [row, ...on]) {
       const from = readIn(r);
       const at = from === undefined ? [] : pathsOf(from);
-      for (const v of r.vars) {
-        const direct = pathsOf(symbolOf(v));
-        const name = [...direct, ...at.map((p) => join(p, v.path))].find((n) => known.has(n));
-        if (name !== undefined) names.add(name);
-        else if (direct.length > 0) unnamed = true;
-      }
       const by = saidIn(r);
-      for (const path of by === undefined ? [] : pathsOf(by)) {
+      const said = by === undefined ? [] : pathsOf(by);
+      for (const v of r.vars) {
+        const place = placeOf(r, v);
+        const direct = [symbolOf(v), ...(place === undefined ? [] : [place])].flatMap(pathsOf);
+        const its = [...direct, ...at.map((p) => join(p, v.path))].filter((n) => known.has(n));
+        for (const n of its) names.add(n);
+        if (its.length === 0 && (direct.length > 0 || (place === undefined && said.length > 0))) unnamed = true;
+      }
+      for (const path of said) {
         const steps = path.split('.');
         for (let k = 1; k <= steps.length; k++) if (known.has(steps.slice(0, k).join('.'))) names.add(steps.slice(0, k).join('.'));
       }

@@ -69,6 +69,46 @@ describe('a relation is asked of each part that gives otherwise what its proof m
 });
 
 /**
+ * The port an interface connects may be one of a part, or of a part of that: what gives it another value is then as far down. While
+ * every Ba has the same, a relation reads it as Ba's own.
+ */
+describe('and however far down that is given', () => {
+  const LINK = `${S} interface def W { end x : S; end y : S; assert constraint same { y.v == x.v } } part def La { port i : S; }`;
+  const BA = `${LINK} part def Ba { port o : S { attribute :>> v default 12.0; } }`;
+  const WEAK = 'part def Weak :> Ba { port :>> o { attribute :>> v = 10.0; } }';
+  const boat = (from = 'ba.o', says = 'constraint lit { la.i.v >= 12.0 }', more = ''): string => `part def Boat { part ba : Ba; part la : La; ${more} interface w : W connect ${from} to la.i; ${says} }`;
+  const DOWN = 'part :>> ba { port :>> o { attribute :>> v = 10.0; } }';
+  const [MET, OPEN] = [{ 'Boat::lit': 'proved' }, { 'Boat::lit': 'proved', 'Boat::lit in slow': 'inconclusive' }];
+  const CE = `${LINK} part def Ce { port o : S { attribute :>> v default 12.0; } } part def Ba { part ce : Ce; }`;
+
+  it.each<[string, string, Record<string, string>]>([
+    ['in a part', `${BA} ${boat()} part slow : Boat { ${DOWN} } part fine : Boat { part :>> ba { port :>> o { attribute :>> v = 13.0; } } }`, { ...OPEN, 'Boat::lit in fine': 'proved' }],
+    ['in a part of a part', `${CE} ${boat('ba.ce.o')} part slow : Boat { part :>> ba { part :>> ce { port :>> o { attribute :>> v = 10.0; } } } }`, OPEN],
+    ['by the type a part is given', `${BA} ${WEAK} ${boat()} part slow : Boat { part :>> ba : Weak; }`, OPEN],
+    ['by the type a special gives it', `${BA} ${WEAK} ${boat()} part def Slow :> Boat { part :>> ba : Weak; } part s : Slow;`, { ...MET, 'Boat::lit in Slow': 'inconclusive' }],
+    ['by a type that changes a part of it', `${CE} part def Weak :> Ba { part :>> ce { port :>> o { attribute :>> v = 10.0; } } } ${boat('ba.ce.o')} part slow : Boat { part :>> ba : Weak; }`, OPEN],
+    ['in each of a list', `${BA} ${boat().replace('ba : Ba;', 'ba : Ba[2];')} part slow : Boat { ${DOWN} }`, OPEN],
+    ['by a port of another name', `${BA} ${boat()} part slow : Boat { part :>> ba { port out :>> o { attribute :>> v = 10.0; } } }`, OPEN],
+    ['by way of another part', `${BA} part def Fu { port p : S; } ${boat('fu.p', 'constraint lit { la.i.v >= 12.0 }', 'part fu : Fu; interface u : W connect ba.o to fu.p;')} part slow : Boat { ${DOWN} }`, OPEN],
+    ['in a part of a system', `${BA} ${boat()} part def Sys { part b : Boat; } part slow : Sys { part :>> b { ${DOWN} } }`, { ...MET, 'Boat::lit in slow::b': 'inconclusive' }],
+    ['by a part that refers to the ports', `${BA} part def R { ref port x : S; ref port y : S; assert constraint { y.v == x.v } } part def Boat { part ba : Ba; part la : La; part w : R { ref port :>> x = ba.o; ref port :>> y = la.i; } constraint lit { la.i.v >= 12.0 } } part slow : Boat { ${DOWN} }`, OPEN],
+    ['of a relation in the part it is joined to', `${BA} part def Boat { part ba : Ba; part la : La { constraint lit { i.v >= 12.0 } } interface w : W connect ba.o to la.i; } part slow : Boat { ${DOWN} }`, { 'Boat::la::lit': 'proved', 'Boat::la::lit in slow::la': 'inconclusive' }],
+    ['of what slow is said to satisfy', `${BA} ${boat('ba.o', '')} requirement lit { subject b : Boat; require constraint { b.la.i.v >= 12.0 } } part slow : Boat { ${DOWN} } satisfy lit by slow;`, { 'lit::k': 'proved', 'lit::k in slow': 'inconclusive' }],
+  ])('%s', async (_name, body, says) => {
+    expect(await claims(body)).toEqual(says);
+  }, 30_000);
+
+  it('of the one of two that is changed', async () => {
+    const two = `${BA} part def Boat { part b1 : Ba; part b2 : Ba; part la : La; part lb : La; interface w1 : W connect b1.o to la.i; interface w2 : W connect b2.o to lb.i; constraint one { la.i.v >= 12.0 } constraint two { lb.i.v >= 12.0 } }`;
+    expect(await claims(`${two} part slow : Boat { ${DOWN.replace('ba', 'b1')} }`)).toEqual({ 'Boat::one': 'proved', 'Boat::one in slow': 'inconclusive', 'Boat::two': 'proved' });
+  }, 30_000);
+
+  it('and of none that changes nothing on the way', async () => {
+    expect(await claims(`${BA} ${boat()} part red : Boat { attribute colour : Real = 1.0; } part def Tug :> Boat { part :>> la { attribute lumen : Real = 2.0; } } part t : Tug;`)).toEqual(MET);
+  }, 30_000);
+});
+
+/**
  * `part w : W { ref part :>> x = o; }` in Boat: the x of the w of a Boat is the o of that Boat. What W asserts of x is said of slow's
  * own o, which is 10, in slow, and was said of the 12 of Boat's.
  */
