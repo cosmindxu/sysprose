@@ -1,9 +1,9 @@
 /**
  * Refinement, fault trees and the composition of contracts, against the search of ../independent/component-promises.
  *
- * A definite "refined" is wrong where an implementation keeps every promise and every fact of the component and breaks what is
- * owed. "Not refined" is wrong where none keeps every promise and every fact and breaks it: what only the facts rule out is no
- * proof, and no refutation either.
+ * A number the component states for its own feature is of this design, and the question is about every one that keeps its promises: it
+ * counts for nothing. A definite "refined" is wrong where an implementation that keeps every promise breaks what is owed. "Not refined" is
+ * wrong where none that keeps every promise and what the component asserts breaks it. An answer withheld is lost where there is one.
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
 import { admissible, bodies, counterexample, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
@@ -17,15 +17,20 @@ const FALSE = new Set(['not-refined', 'top-event-open', 'refuted']);
 export async function compareRefinement(seeds: Seeds, general = false): Promise<Compared> {
   const tally = new Tally('refinement');
   const judge = (seed: number, c: Promises & { text: string }, name: Name, outcome: string): void => {
-    if (!TRUE.has(outcome) && !FALSE.has(outcome)) { tally.open(`${name}: ${outcome}`); return; }
-    tally.definite(`${name}: ${outcome}`);
     // `compose` reads what is owed as an assumption of the system, with none above it
     const assumed = name !== 'compose';
-    const against = counterexample(c, true, assumed);
+    const broken = counterexample({ ...c, values: {} }, true, assumed);
+    const against = counterexample(c, false, assumed);
+    if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
+      tally.open(`${name}: ${outcome}`);
+      if (outcome !== 'vacuous' && outcome !== 'open' && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && admissible({ ...c, promises: [] }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
+      return;
+    }
+    tally.definite(`${name}: ${outcome}`);
     if (TRUE.has(outcome)) {
-      if (against) tally.wrong(seed, 'FALSE PROOF', `${name} says ${outcome}; y=${against.y} u=${against.u} keeps every promise and fact and breaks what is owed`, c.text);
+      if (against) tally.wrong(seed, 'FALSE PROOF', `${name} says ${outcome}; y=${against.y} u=${against.u} keeps every promise and breaks what is owed`, c.text);
       else if (!admissible(c, true)) tally.bump(`${name}: ${outcome}, where no component keeps its promises and its facts`);
-    } else if (!against) tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}; no value of the grid keeps the promises and the facts and breaks what is owed`, c.text);
+    } else if (!broken) tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}; no value of the grid keeps the promises and what is asserted and breaks what is owed`, c.text);
   };
   // the same question twice: the component within the system, and the two side by side
   for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawPromises(seed); return { ...c, ...(general ? inherited(c, seed) : { text: bodies(c).one, asked: undefined }) }; }, tally)) {

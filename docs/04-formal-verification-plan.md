@@ -302,7 +302,7 @@ It returns a back-translation of the AST into structured English and the inserti
 - **(3)** ⋀ nf(C′) ∧ γ ⊨ nf(C)
 - **(4)** for each component *U*: A ∧ ⋀_{S′≠U} nf(C′) ∧ γ ⊨ A_U
 
-Step (0) is not decoration. Sub-contracts C₁ = ⟨true, x > 10⟩ and C₂ = ⟨true, x < 5⟩ over one bind class, against a system contract ⟨true, x > 1000000⟩, make **the antecedent of obligation (3) unsatisfiable**, so (3) holds **vacuously** — without step (0) the tool prints "obligation (3) proved" for an architecture whose components cannot coexist and whose system guarantee is absurd. `fault-tree` inherits the same hole, and §3.9 closes it there.
+Step (0) is not decoration. It asks about every promise below the system, those of parts further down included. Sub-contracts C₁ = ⟨true, x > 10⟩ and C₂ = ⟨true, x < 5⟩ over one bind class, against a system contract ⟨true, x > 1000000⟩, make **the antecedent of obligation (3) unsatisfiable**, so (3) holds **vacuously** — without step (0) the tool prints "obligation (3) proved" for an architecture whose components cannot coexist and whose system guarantee is absurd. `fault-tree` inherits the same hole, and §3.9 closes it there.
 
 The normal form is load-bearing too. With bare guarantees the static check is **unsound** under mutual support: take A₁ = G₂ = p and A₂ = G₁ = p with system contract ⟨true, p⟩; both obligations pass, yet an implementation with p false satisfies each component contract and breaks the system guarantee. `cimatti-2015` reduces to normal form precisely for the refinement checks, and so does this.
 

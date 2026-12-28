@@ -1151,7 +1151,7 @@ The verification lane, and the severity splits it in two. Almost all of these ar
 - **Severity:** info
 - **Source:** verification
 - **Fires when:** Step (0) of the refinement check found the antecedent unsatisfiable: the sub-contracts, the connection assertion and the system assumption cannot hold together. Every refinement obligation over them is entailed by a contradiction, so none of them is claimed.
-- **Hint given:** Read the unsat core named on the row for the statements that collide — two sibling contracts over one bind class whose guarantees exclude each other are the usual cause. Without this step the tool would print "obligation (3) proved" over an architecture whose components cannot coexist. It is inconclusive, exits 2, and no flag lowers it; `--strict-vacuity` is a `verify` flag and does not change this code.
+- **Hint given:** Read the unsat core named on the row for the statements that collide — two contracts whose guarantees exclude each other are the usual cause: of two siblings over one bind class, or of parts further down. Without this step the tool would print "obligation (3) proved" over an architecture whose components cannot coexist. It is inconclusive, exits 2, and no flag lowers it; `--strict-vacuity` is a `verify` flag and does not change this code.
 
 ### `verification/derivation-not-refinement`
 

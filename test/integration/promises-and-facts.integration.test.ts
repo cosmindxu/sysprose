@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { requirementSatisfaction } from '../../src/api';
+import type { Model } from '../../src/core/index';
 import { loadModelText } from '../../src/text/load';
 
 // Each test loads several models with the library: seconds on a busy machine.
@@ -70,13 +71,23 @@ describe('what is no promise is not taken for one, and is named', () => {
     expect(g!.outcome).toBe('inconclusive');
     expect(g!.obligations[0]!.detail).toContain('`t % 8.0 == 0.0`, which `P::S` asserts');
   });
-  it('but a plain value of what is promised is one design of many: it does not make up for a weak promise, and nothing is refuted beside it', async () => {
-    expect((await refine(`part def C { attribute y : Real = 9.0; } part def S { part c : C; attribute t : Real = c.y; } ${AT_LEAST(2)} ${OWED(4)} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('inconclusive');
+  it('but a plain value of what is promised is one design of many, and does not make up for a weak promise', async () => {
+    expect((await refine(`part def C { attribute y : Real = 9.0; } part def S { part c : C; attribute t : Real = c.y; } ${AT_LEAST(2)} ${OWED(4)} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('not-refined');
   });
-  it('nor does a plain value of what is owed, where no promise bounds it', async () => {
+  it('nor is a plain value of what is owed, where no promise bounds it', async () => {
     const S = 'part def C { attribute y : Real = 9.0; } part def S { part c : C; part d : C; }';
     const owed = 'requirement Top { subject s : S; require constraint { s.c.y + s.d.y >= 4.0 } }';
-    expect((await refine(`${S} ${AT_LEAST(2)} ${owed} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('inconclusive');
+    expect((await refine(`${S} ${AT_LEAST(2)} ${owed} satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('not-refined');
+  });
+  it.each([['a default', ' default = 0.5'], ['a value', ' = 0.5'], ['no value', '']])('so with %s of the part, the promises are asked and nothing else', async (_name, value) => {
+    const model = (promised: string): Promise<Model> => load(`part def C { attribute y : Real${value}; } part def S { part c : C; } requirement Top { subject s : S; require constraint { s.c.y <= 1.0 } } requirement Sub { subject c : C; require constraint { c.y <= ${promised} } } satisfy Top by S; satisfy Sub by S::c;`);
+    const answers = async (promised: string): Promise<string[]> => { const m = await model(promised); return [(await refinementReport(m)).groups[0]!.outcome, (await faultTreeReport(m)).groups[0]!.outcome]; };
+    expect(await answers('3.0')).toEqual(['not-refined', 'top-event-open']);
+    expect(await answers('0.9')).toEqual(['refined', 'cut-sets']);
+  });
+  it('nor is a value of the system beside, that nothing asked reads', async () => {
+    const [g] = await refine(`part def C { attribute y : Real; attribute u : Real = 0.5; } part def S { part c : C; attribute t : Real; attribute v : Real = 0.5; bind t = c.y; bind v = c.u; } ${AT_LEAST(1)} ${OWED(5)} satisfy Sub by S::c; satisfy Top by S;`);
+    expect(g!.outcome).toBe('not-refined');
   });
   it('but one that a computed value reads is read with it', async () => {
     expect((await refine(`${C} part def S { part c : C; attribute k : Real = 2.0; attribute t : Real = c.y * k; } ${AT_LEAST(2)} requirement Top { subject s : S; require constraint { s.t >= 2.0 * s.k } } satisfy Sub by S::c; satisfy Top by S;`))[0]!.outcome).toBe('refined');

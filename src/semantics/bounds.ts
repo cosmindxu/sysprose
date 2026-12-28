@@ -95,13 +95,14 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
-import { isDesignValueAxiom, isLiteralValueAxiom } from './consistency';
-import { askedReading, factsOf, isThing, OF_WHOLES, onTypes, placeNamed, readByType, withoutWholes, type AskedReading, type Place, type Statement } from './asked-thing';
+import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
+import { askedReading, factsOf, isThing, onTypes, placeNamed, readByType, type AskedReading, type Place, type Statement } from './asked-thing';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
 import { effectiveNameOf } from './inheritance';
+import { STEP_KINDS } from './path-values';
 import { parseRelationBody } from './relations';
 import { blockEnd, testOf } from './written-lists';
 import { refText, type ExprNode } from './expr';
@@ -111,6 +112,8 @@ import {
   featureOfValue,
   isCurrentWorklist,
   isFreedValueAxiom,
+  isReadByNameOnly,
+  refusedByName,
   isValueRead,
   obligationsOf,
   reachesAnything,
@@ -621,9 +624,13 @@ function isMetByOne(model: Model, row: Obligation, alone: (id: ElementId) => boo
       return n.path.length === 2 && n.path[0] === item && names.every((x) => x === refText(n)) && of.length > 0 && of.every((id) => effectiveNameOf(model, model.require(id)) === n.path[1] && sortOf(model, id) === 'Real' && alone(id));
     }
     const v = row.vars.find((x) => x.path === refText(n));
-    return v !== undefined && row.vars.filter((x) => x.featureId === v.featureId).length === 1 && row.sortPerVar[v.path] === 'Real' && v.restricted === undefined && v.symbol === undefined && alone(v.featureId);
+    return v !== undefined && !isReadByNameOnly(model, v.featureId) && row.vars.filter((x) => x.featureId === v.featureId).length === 1 && row.sortPerVar[v.path] === 'Real' && v.restricted === undefined && v.symbol === undefined && alone(v.featureId);
   });
 }
+
+/** `a != b` of two parts: that they are not one, which says nothing of what they have. */
+const isOfTwo = (model: Model, { source, node, vars }: Obligation): boolean =>
+  source === 'assert' && node?.kind === 'binary' && node.op === '!=' && node.left.kind === 'ref' && node.right.kind === 'ref' && vars.length === 2 && vars.every((v) => STEP_KINDS.has(model.get(v.featureId)?.eClass ?? ''));
 
 /** A statement of the reading, encoded. */
 interface Said extends Statement {
@@ -658,6 +665,9 @@ export function prepareBounds(
       ? opts.rows
       : obligationsOf(model);
 
+  const held = opts.freeAll === true ? limitsHeld(model, stated) : model;
+  if (held !== model) return prepareBounds(held, { ...opts, rows: undefined });
+
   // THE RELEASE. `--free F` drops the axiom that PINS F, exactly as it does in
   // `verify`; `--free all` drops every feature value the file states, which is
   // the mode `consistency` runs in by default. Nothing else is dropped: a
@@ -690,7 +700,7 @@ export function prepareBounds(
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
     const reading = run?.model ?? asked.model;
     const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
-    const read = { ...asked, model: reading, rows: withoutWholes(reading, readByType({ ...asked, model: reading }, rows)), free: run?.free ?? names };
+    const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
     if (prepared.more.length === 0) return prepared;
     others.push(...prepared.more);
@@ -716,9 +726,12 @@ function gather(
 
   const statements: Said[] = [];
   const encodedOf = new Map<Obligation, EncodedRow>();
-  for (const row of rows) {
+  for (const as of rows) {
+    // A clause that is asked about is one thing, and one that is taken for a fact another.
+    const refused = as.role === 'obligation' && as.encodable === true && opts.withRequirements === true ? refusedByName(read.model, as) : undefined;
+    const row = refused === undefined ? as : { ...as, encodable: refused };
     const encoded = encodeRow(row, free);
-    encodedOf.set(row, encoded);
+    encodedOf.set(as, encoded);
     if (row.role !== 'axiom' || (row.source === 'feature-value' && isFreedValueAxiom(row, free))) continue;
     encoded.rereadable = row.source !== 'feature-value' || isLiteralValueAxiom(read.model, row);
     statements.push({ rows: [row], encoded: [encoded] });
@@ -785,7 +798,7 @@ function gather(
   const reachedSet = reachedBy([...kept.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((x) => x.qualifiedName) }))), { vars: [], symbols: reached }]);
   const features = new Set(reachedSet.features).add(measureId);
   // A value that nothing asked here reads limits nothing.
-  const about = refused.filter((r) => facts.concerns(r.s, r.reach));
+  const about = refused.filter((r) => facts.concerns(r.s, r.reach) && !(r.rows.length === 1 && isOfTwo(read.model, r.rows[0]!.row)));
   const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), about.flatMap((r) => r.rows.map((x) => x.row)))];
   const concerning = about.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
     const reach = reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
@@ -798,7 +811,8 @@ function gather(
       const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
       return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
     };
-    const isMet = ({ row }: EncodedRow): boolean => row.encodable !== OF_WHOLES && ((featureOfValue(row) !== undefined && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone));
+    const isMet = ({ row }: EncodedRow): boolean =>
+      (featureOfValue(row) !== undefined && row.valueIsLimited !== true && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
     return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
   });
   const silent = facts.silent.map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));

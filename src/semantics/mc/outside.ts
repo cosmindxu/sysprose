@@ -28,7 +28,7 @@
 import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 import { itemFlowsOf } from '../connectors';
 import { exploreMachine, type StepActs } from './explore';
-import { effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
+import { effectiveNameOf, generalizationsOf, isParameter, redefinedBy, redefinedClosure } from '../inheritance';
 import { isKindOf } from '../metaclasses';
 import { oneWith, startsFrom } from '../run-scope';
 import {
@@ -164,12 +164,24 @@ function runsItself(model: Model, x: ElementRecord): boolean {
   return true;
 }
 
+/**
+ * The parameters `f` stands for without `:>>`: `in g = 1;` of `exhibit state m : M` is the `g` of M, and by its place the
+ * parameter there (KerML 7.4.7.2, SysML 7.6.4). Where place and name say two, it is told of both.
+ */
+function parametersFor(model: Model, f: ElementRecord): ElementRecord[] {
+  const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+  if (!isParameter(f) || owner === undefined || !isBehaviour(owner) || redefinedBy(model, f).length > 0) return [];
+  const of = (x: ElementId): ElementRecord[] => model.children(x).filter(isParameter);
+  const at = of(owner.id).findIndex((c) => c.id === f.id);
+  return generalizationsOf(model, owner.id).flatMap((g) => of(g.id).filter((p, k) => k === at || (f.declaredName !== undefined && p.declaredName === f.declaredName)));
+}
+
 /** What redefines each feature: where a part or a kind of it states it anew, it is the same feature there. */
 export function redefinersOf(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
   const cache = cacheOf(model);
   if (cache.redefiners === undefined) {
     const out = new Map<ElementId, ElementRecord[]>();
-    for (const f of model.all()) if (f.attrs.isLibrary !== true) for (const g of redefinedBy(model, f)) out.set(g.id, [...(out.get(g.id) ?? []), f]);
+    for (const f of model.all()) if (f.attrs.isLibrary !== true) for (const g of new Set([...redefinedBy(model, f), ...parametersFor(model, f)])) out.set(g.id, [...(out.get(g.id) ?? []), f]);
     cache.redefiners = out;
   }
   return cache.redefiners;

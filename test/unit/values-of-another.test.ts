@@ -375,3 +375,19 @@ describe('a value a step of an action begins with', () => {
     expect(runActionFlow(m, id(m, 'ac')).valueStore.get('z')).toBe(1);
   });
 });
+
+describe('a use of a machine that gives a parameter without `:>>`', () => {
+  const machine = 'state def M { in k : Integer default = 0; in g : Integer default = 0; entry; then a; state a; transition t1 first a accept e if g == 1 then b; state b; }';
+  it.each([
+    ['by its name and place', 'in k = 0; in g = 1;', 'gives `g` anew'],
+    ['by its place, under another name', 'in k = 0; in other = 1;', 'gives `g` anew'],
+  ])('%s', async (_, given, said) => {
+    const all = await rows(`${machine} part h { exhibit state m : M { ${given} } }`);
+    expect(all['P::M']!.unreachable).toEqual(['b']);
+    expect(all['P::M']!.says).toContain(said);
+  });
+  it('and nothing is said of one that gives the same', async () => {
+    const all = await rows(`${machine} part h { exhibit state m : M { in k = 0; in g = 0; } }`);
+    expect(all['P::M']!.says).not.toContain('anew');
+  });
+});

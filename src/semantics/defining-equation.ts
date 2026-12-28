@@ -17157,6 +17157,15 @@ function groupsOf(model: Model): InstanceGroup[] {
               if (element !== undefined && element.id !== usage.id && definitions.instanceNameOf(element.id) === instance) {
                 standsFor.set(instance, element.id);
               }
+              // Where a name is inherited twice no one element stands for the instance (Q3's p). A usage written there
+              // (Q3's own `part :>> p;`) is still that instance: where what it reads is left open too, this row says
+              // it, and no second one. One that states what the relation reads itself keeps its own answer.
+              if (element === undefined && crossed.has(instance) && 'contexts' in walked) {
+                const { taint } = satisfierTaint(model);
+                const open = (x: ElementRecord): boolean => names.some((n) => readsTainted(model, taint, [x.id], n) !== undefined);
+                const same = walked.contexts.find((x) => isUsage(x.eClass) && !usages.includes(x) && definitions.instanceNameOf(x.id) === instance && open(x));
+                if (same !== undefined) standsFor.set(instance, same.id);
+              }
               const verdict = instanceReadsOtherwise(definitions, el, usage, instance, own, names, read, caches);
               if (verdict === undefined) continue;
               if ('element' in verdict) readIn.set(instance, verdict.element.id);

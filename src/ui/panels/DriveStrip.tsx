@@ -48,6 +48,7 @@ import {
   driveFileName,
   driveLink,
   driveTime,
+  readingFault,
   typedTextFaulted,
   useAppStore,
   type DrivePrompt,
@@ -193,10 +194,11 @@ export function DriveStrip(): JSX.Element | null {
   const link = useAppStore((s) => driveLink(s));
   const projectName = useAppStore((s) => s.projectName);
   // While the question about unsaved work stands: text typed in the Text view
-  // that the parser cannot read is no model this browser can save. Read only
-  // then — it parses the typed text, once per text.
+  // that the parser cannot read is no model this browser can save, nor is a
+  // model that is what could be read of such a text. Read only then — it parses
+  // the typed text, once per text.
   const typedFaulted = useAppStore(
-    (s) => s.drive.prompt?.kind === 'guard' && s.drive.prompt.variant === 'browser' && s.textDirty && typedTextFaulted(),
+    (s) => s.drive.prompt?.kind === 'guard' && s.drive.prompt.variant === 'browser' && ((s.textDirty && typedTextFaulted()) || readingFault() !== null),
   );
   const byHand = useLinkByHand((s) => s.link);
   const [copied, setCopied] = useState(false);

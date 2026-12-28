@@ -121,14 +121,30 @@ function sort(report: CheckReport, only: ReadonlySet<Concern> | undefined, stric
 /** The rules that say how a constraint fares: a warning where it is violated, an info where it holds or was not judged. */
 const JUDGES = new Set(['constraint-violation', 'constraint-by-instance', 'target-by-specialisation']);
 
+/** How `check` words what `variability` decides of a constraint over variants (`decidedSelectionConstraints`). */
+const SELECTION = /is a selection constraint over the variation points of /;
+type Finding = CheckReport['diagnostics'][number];
+
 /** What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. */
 function constraintsSaid(report: CheckReport): string {
   const of = report.diagnostics.filter((d) => JUDGES.has(d.ruleId));
   const violated = of.filter((d) => d.severity !== 'info').length;
-  const open = of.filter((d) => d.severity === 'info' && (/\bcould not be (evaluated|judged|read)\b/.test(d.message) || (d.instances !== undefined && d.instances.unknown + d.instances.unread > 0))).length;
-  const noun = (n: number): string => `${n} constraint${n === 1 ? '' : 's'}`;
-  if (violated === 0) return open === 0 ? '' : `${noun(open)} not judged`;
-  return `${noun(violated)} violated${open === 0 ? '' : `, ${open} not judged`}`;
+  const infos = of.filter((d) => d.severity === 'info');
+  // Whatever is not said to hold was not judged: a wording nobody thought of here must not read as OK.
+  const holds = (d: Finding): boolean =>
+    d.instances !== undefined
+      ? d.instances.unknown + d.instances.unread === 0
+      : SELECTION.test(d.message)
+        ? !/ (PARTIAL|NOT EVALUATED|INVALID selection|HOLDS over the constraints read)\b|no configuration is written/.test(d.message)
+        : / (meets?|holds?) |satisfied/.test(d.message) && !/could not/i.test(d.message);
+  const open = infos.filter((d) => !holds(d));
+  // Of a definition that states no value: what it comes to stands in the rows of those that state one.
+  const elsewhere = open.filter((d) => / evaluated per specialisation: /.test(d.message)).length;
+  const counts: [number, string][] = [[violated, 'violated'], [open.length - elsewhere, 'not judged'], [elsewhere, 'judged only where a value is given']];
+  return counts
+    .filter(([n]) => n > 0)
+    .map(([n, word], k) => (k > 0 ? `${n} ${word}` : `${n} constraint${n === 1 ? '' : 's'} ${word}`))
+    .join(', ');
 }
 
 /** Human-readable rendering: one `file:line:col: severity code message` per finding. */

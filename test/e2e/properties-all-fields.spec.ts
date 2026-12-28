@@ -211,7 +211,10 @@ test('properties edits identity/usage/port/requirement/transition/doc/unit field
   const massId = await findElementId(page, 'AttributeUsage', 'mass');
   await selectElementById(page, massId);
   await page.getByTestId('prop-value').fill('1500 [kg]');
-  await expect.poll(() => readAttr(page, massId, 'value')).toBe('1500 [kg]');
+  // The element holds the value and its unit apart, as the text reads; the box shows what was typed.
+  await expect.poll(() => readAttr(page, massId, 'value')).toBe(1500);
+  expect(await readAttr(page, massId, 'unit')).toBe('kg');
+  await expect(page.getByTestId('prop-value')).toHaveValue('1500 [kg]');
 
   // The quantity block now shows a dimension and a unit-convert control.
   await expect(page.getByTestId('prop-dimension')).toBeVisible();

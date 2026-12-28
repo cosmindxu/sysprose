@@ -13,6 +13,9 @@
  *  - WHAT IS SAID OF IT ELSEWHERE counts as well: a relation of a package, or of another part, over a value of it that is not one
  *    number. The other thing that relation names, and each it refers to, has to exist beside it then, so all that holds of that one
  *    counts too ({@link factsOf}).
+ *    A value worked out elsewhere from one of it (`c = p.b + 1`) says nothing of p by itself, and counts once something limits c.
+ *  - A REFERENCE THAT IS GIVEN A THING, and a connected end, are names of what is elsewhere: what is said through one is said of that
+ *    thing. Where it is not found which one that is, what it refers to may say anything, and no end is given ({@link Facts.silent}).
  *  - WHAT NAMES A TYPE'S VALUE from outside, `bind Bus::v = Pack::v;`, holds of the one thing of that type; of several it does not say
  *    of which, and is not read ({@link readByType}).
  *  - WHAT IS NOT READ is about this thing where it is said in it, in its types or in a requirement asked of it, or where it names it
@@ -24,13 +27,14 @@ import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementReco
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import { sortOf, type Contract, type Refusal } from './contracts';
+import { sortOf, type Contract } from './contracts';
 import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
 import { exprRef, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
 import { OF_WHICH } from './released-values';
+import { askedByOthers } from './requirement-readings';
 
 /** Where the value asked for is: in `root`, by `path` from it; at `root` itself where that is empty. */
 export interface Place {
@@ -147,9 +151,10 @@ const mayBeAbsent = ({ attrs }: ElementRecord): boolean => attrs.multiplicity !=
 
 const subjectOf = (model: Model, id: ElementId): ElementRecord | undefined => effectiveFeatures(model, id).find((f) => f.attrs.requirementRole === 'subject');
 
-/** The requirements that say what every one of a type has to meet: those with a subject that no value binds. */
+/** The requirements that say what every one of a type has to meet: those with a subject that no value binds, and that no other asks for them. */
 export function onTypes(model: Model, contracts: readonly Contract[]): Contract[] {
-  return contracts.filter((c) => c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
+  const byOthers = askedByOthers(model, contracts);
+  return contracts.filter((c) => !byOthers.has(c.id) && c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
 }
 
 /* ── What holds of it ─────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -237,7 +242,7 @@ function limitedAmong(model: Model, statements: readonly Statement[], unread: re
     values.push({ of, row, reads: reads.filter((id) => id !== of), anything });
     const symbol = definedBy(row)!;
     const v = row.vars.find((x) => x.qualifiedName === symbol);
-    if (known.has(symbol) || sortOf(model, of) !== 'Real' || v?.restricted !== undefined) limit([of]);
+    if (known.has(symbol) || row.valueIsLimited === true || sortOf(model, of) === 'Int' || v?.restricted !== undefined) limit([of]);
     known.add(symbol);
   };
   for (const { rows } of statements) for (const row of rows) take(row, row.vars.map((v) => v.featureId), false);
@@ -385,27 +390,6 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
     });
     return isOpen && row.encodable === true ? { ...row, encodable: OF_WHICH } : vars.some((v, i) => v !== row.vars[i]) ? { ...row, vars } : row;
   });
-}
-
-/** Why a relation that compares two things as wholes is not read. */
-export const OF_WHOLES: Refusal = {
-  reason: 'unread-definition',
-  detail: 'it compares things that have values of their own, and this tool does not read what that says of these values',
-};
-
-/**
- * `rows` where a relation over whole things is not read: `plant.pump == cooling.pump` says that the flow of one is that of the other,
- * and the solver would compare two numbers nothing else reads. That two parts are not one says nothing of their values.
- */
-export function withoutWholes(model: Model, rows: readonly Obligation[]): readonly Obligation[] {
-  const known = new Map<ElementId, boolean>();
-  const isWhole = (id: ElementId): boolean => {
-    let hit = known.get(id);
-    if (hit === undefined) known.set(id, (hit = effectiveFeatures(model, id).some((f) => isWritten(f) && (f.eClass === 'AttributeUsage' || STEP_KINDS.has(f.eClass)))));
-    return hit;
-  };
-  const isDistinct = ({ node, vars }: Obligation): boolean => node?.kind === 'binary' && node.op === '!=' && vars.every((v) => STEP_KINDS.has(model.get(v.featureId)?.eClass ?? ''));
-  return rows.map((row) => ((row.source === 'assert' || row.source === 'require') && row.encodable === true && row.vars.some((v) => isWhole(v.featureId)) && !isDistinct(row) ? { ...row, encodable: OF_WHOLES } : row));
 }
 
 const symbolsIn = (rows: readonly Obligation[]): string[] => rows.flatMap((r) => r.vars.map((v) => v.qualifiedName));
@@ -557,6 +541,8 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
   /** What only these have: the parts, and what the model writes in them. */
   const own = new Set<ElementId>();
   for (const id of roots) if (!isType(model.require(id))) for (const el of [model.require(id), ...model.descendants(id)]) own.add(el.id);
+  /** What these have, by the feature it is of. */
+  const has = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()].map((d) => d.feature.id)));
   /** Is it a relation of a package whose names are all of parts that have nothing to do with these? What it reads need not be known then. */
   const isOfOthers = ({ rows: [row], contract }: Statement): boolean => {
     if (contract !== undefined || row!.source !== 'assert' || row!.readsAnything === true || tops.of(placeOf(model, row!)) !== undefined) return false;
@@ -574,6 +560,9 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     const holder = elementOf(model, row)?.ownerId;
     if (row.source === 'assert' && row.instance === undefined && row.expression === '' && holder != null && kinds.has(holder)) return true;
     if (isSaidElsewhere(st)) return isAboutThese(st, reach);
+    // A value a type gives by what is not read has the type's name in each of it, though not one value.
+    const of = featureOfValue(row);
+    if (of !== undefined && isLimited(row) && (row.instance === undefined ? has.has(of) : kinds.has(row.instance.contextId))) return true;
     // It names what every one of a type has, and does not say of which it holds.
     if (row.encodable === OF_WHICH && reach.features.some((f) => kinds.has(model.get(f)?.ownerId ?? ''))) return true;
     return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => own.has(f)) || reach.symbols.some((s) => symbols.has(s) && !isShared(s));

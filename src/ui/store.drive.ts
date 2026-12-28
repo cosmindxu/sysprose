@@ -628,6 +628,12 @@ export const DRIVE_MESSAGES = {
     "Saved in this browser without the text typed in the Text view: in a collaboration room, Save does not replace the room's model with it. Apply text → model does, for everyone in the room; then save again.",
   typedTextNotExported: (line: number) =>
     `Exported without the text typed in the Text view: it has a syntax error at line ${line}. Fix it, then export again.`,
+  readingNotSaved: (line: number) =>
+    `Not saved in this browser: the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then save again. A copy saved before is as it was.`,
+  readingExported: (line: number) =>
+    `Exported, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then export again.`,
+  readingInDrive: (line: number) =>
+    `Saved to Google Drive, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then save again.`,
   typedTextOverChanges:
     'Saved in this browser with the text typed in the Text view applied over changes made in the app since you began typing: where the two differ, the text won. Undo brings those changes back.',
   typedTextAppliedOverChanges:
@@ -863,6 +869,10 @@ export interface DriveInternals {
    * was applied over a field's change made since the typing began; else null.
    */
   applyTypedTextToSave(opts?: { replacing?: boolean }): TypedTextNote | null;
+  /** The model is what could be read of a text with a syntax error, at that line: this browser stores no such model. */
+  readingFault(): { readLine: number } | null;
+  /** After a save to Google Drive: say so when the file holds such a reading, and not the text it was read from. */
+  sayReadingInDrive(): void;
   /** Text typed in the Text view and not applied stands over a field's change: applying it drops the change. */
   typedOverChanges(): boolean;
   /** Say in the strip that typed text was applied over a field's change; `replaced` names the command that replaced the model after. */
@@ -1161,9 +1171,12 @@ export function createDriveActions(
   /**
    * Save the project in this browser too (Save / Ctrl+S with a Drive file
    * attached, the offline row's Save). Resolves with whether the browser kept
-   * it — see {@link browserSaveFailed} for when it did not.
+   * it — see {@link browserSaveFailed} for when it did not. A model that is only
+   * what could be read of a text with a syntax error is not stored over the copy
+   * there, and the browser refused nothing: the caller says so.
    */
   const browserSave = async (): Promise<boolean> => {
+    if (internals.readingFault() !== null) return true;
     try {
       await get().saveProject();
       return true;
@@ -1191,6 +1204,7 @@ export function createDriveActions(
   /** {@link browserSave}, saying so when the browser refused it. */
   const saveInBrowser = async (): Promise<void> => {
     if (!(await browserSave())) browserSaveFailed();
+    else if (internals.readingFault() !== null) internals.sayWhatTheBrowserKept(internals.readingFault());
   };
 
   /**
@@ -1340,9 +1354,11 @@ export function createDriveActions(
     const gen = attachment;
     let savedInBrowser = !opts.inBrowser;
     let browserRefused = false;
+    let keptBack = false;
     const applied = { over: false };
     const inBrowser = async (): Promise<void> => {
       savedInBrowser = true;
+      keptBack = internals.readingFault() !== null;
       if (!(await browserSave())) browserRefused = true;
     };
     const saving = attempt(
@@ -1361,6 +1377,9 @@ export function createDriveActions(
     const done = savedInBrowser ? saving : saving.then(() => (savedInBrowser ? undefined : inBrowser()));
     return done.then(() => {
       if (browserRefused) browserSaveFailed();
+      // Neither place holds the model, or Drive holds what was read of a text and not the text.
+      if (keptBack && driveDirty(get())) internals.sayWhatTheBrowserKept(internals.readingFault());
+      else if (get().drive.file !== null && !driveDirty(get())) internals.sayReadingInDrive();
       // The text went over a field's change whatever became of the upload: said after the save's own notice.
       if (!applied.over) return;
       if (opts.replacing) opts.replacing.over = true;
@@ -1748,6 +1767,7 @@ export function createDriveActions(
         },
         { prompt: null },
       ).then(() => {
+        if (get().drive.file !== null && !driveDirty(get())) internals.sayReadingInDrive();
         if (applied.over) internals.sayTypedTextOverChanges();
       });
     },
@@ -2006,7 +2026,7 @@ export function createDriveActions(
         // Not saved — the browser refused it, or the typed text cannot be
         // saved: the command waits, and the question stands again, saying
         // why when the browser refused.
-        const faulted = internals.typedTextFaulted();
+        const faulted = internals.typedTextFaulted() || internals.readingFault() !== null;
         if (!(await saveBeforeReplacing(replacing))) {
           if (get().drive.prompt === null) ask({ ...standing.prompt, refused: !faulted }, standing.run);
           // The command waits and the text is in the model: the plain note.

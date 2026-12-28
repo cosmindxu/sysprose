@@ -29,7 +29,8 @@ export async function compareOpenParts(seeds: Seeds): Promise<Compared> {
     }
     for (const g of (await consistencyReport(model, {})).groups) {
       const asked = g.requirements.map((q) => q.qualifiedName);
-      if (!asked.some((q) => q.endsWith('::Claim')) || !asked.some((q) => q.endsWith('::Facts'))) continue;
+      // `low` is of `Facts` and asks what that says.
+      if (!asked.some((q) => q.endsWith('::Claim')) || !asked.some((q) => /::(?:Facts|low)$/.test(q))) continue;
       const [seed, d] = of(asked[0]!);
       judge(seed, d, 'consistency', yes(g.outcome, ['consistent'], ['inconsistent']), so(d.together));
     }

@@ -44,16 +44,25 @@ export function truthOf(s: System, kept: (p: System['promises'][number]) => bool
     ...s.quotients.map((q) => ({ y: undefined, at: beside(q.q), names: [...Object.keys(q.over.by), ...Object.keys(q.by.by)] })),
   ];
   const isParameter = (x: Statement): boolean => x.use === 'plain' && x.gives !== undefined && !spoken.has(x.gives) && read.some((r) => r.y !== x && r.names.includes(x.gives!) && (x.gives === 't' || r.at === beside(x.gives!)));
-  const by = (uses: readonly Use[]): Formula[] => s.stated.filter((x) => (uses.includes(x.use) || (uses.includes('sure') && isParameter(x))) && says(x)).map((x) => x.holds);
+  // A number a part states for a feature of its own is this design's, and a refinement is about every part that keeps its promises: it
+  // proves nothing and stands against no counterexample. Only one that is a parameter of what is stated beside it, and that no promise,
+  // binding or owed condition speaks of, is held.
+  const named = new Set([...spoken, ...namesIn(s.owes), ...(s.assumes === undefined ? [] : namesIn(s.assumes)), ...s.stated.filter((x) => x.form.startsWith('a binding')).flatMap((x) => namesIn(x.holds))]);
+  const readBeside = (x: Statement): boolean => [
+    ...s.stated.filter((y) => y !== x && y.gives !== x.gives && (y.gives !== undefined ? beside(y.gives) : (y.of ?? '')) === beside(x.gives!)).map((y) => namesIn(y.holds)),
+    ...s.quotients.filter((q) => beside(q.q) === beside(x.gives!)).map((q) => [...Object.keys(q.over.by), ...Object.keys(q.by.by)]),
+  ].some((names) => names.includes(x.gives!));
+  const isDesign = (x: Statement): boolean => (x.use === 'plain' || x.use === 'start') && x.gives !== undefined && beside(x.gives) !== '' && namesIn(x.holds).length === 1 && (named.has(x.gives) || !readBeside(x));
+  const by = (uses: readonly Use[], designs = false): Formula[] => s.stated.filter((x) => (uses.includes(x.use) || (uses.includes('sure') && isParameter(x))) && says(x) && (designs || !isDesign(x))).map((x) => x.holds);
   const given = assumes && s.assumes !== undefined ? [s.assumes] : [];
   const denied = [...given, not(s.owes)];
   const can = (facts: readonly Formula[], loosely: boolean): Point | undefined => pointWith(facts, s.quotients, loosely);
-  const nothing = can([...promised, ...given, ...by(COMPUTED)], true) === undefined || can(by(FIXED), true) === undefined;
+  const nothing = can([...promised, ...given, ...by(COMPUTED)], true) === undefined || can(by(FIXED, true), true) === undefined;
   // A `default` that cannot stand is there to be given anew.
   const all = can([...promised, ...given, ...by(ALL)], true) === undefined ? STATED : ALL;
   const broken = can([...promised, ...by(all), ...denied], false);
   const weak = can([...promised, ...by(SURE), ...denied], true);
-  const proved = weak === undefined && can([...promised, ...given, ...by(FIRM)], false) !== undefined && can(by(FIXED), false) !== undefined;
+  const proved = weak === undefined && can([...promised, ...given, ...by(FIRM)], false) !== undefined && can(by(FIXED, true), false) !== undefined;
   return { proved, nothing, ...(broken === undefined ? {} : { broken }), ...(weak === undefined ? {} : { weak }) };
 }
 
@@ -100,7 +109,7 @@ export async function compareSystems(seeds: Seeds): Promise<Compared> {
       tally.open(`${name}: ${outcome}`);
       const why = [...new Set([...s.stated.map((x) => x.form), ...forms])].filter((f) => UNREAD.test(f));
       tally.bump(`${name}: withheld, and it is ${word}`);
-      if (word !== 'neither' && outcome !== 'open' && why.length === 0) { tally.bump(`${name}: lost`); tally.bump(`${name}: lost, seed ${seed}, ${word}`); }
+      if (word !== 'neither' && outcome !== 'open' && s.promises.length > 0 && why.length === 0) { tally.bump(`${name}: lost`); tally.bump(`${name}: lost, seed ${seed}, ${word}`); }
       return truth;
     }
     tally.definite(`${name}: ${outcome}`);

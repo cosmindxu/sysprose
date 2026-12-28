@@ -7,11 +7,13 @@ import { holdTo } from '../support/compared/held-to';
 it('a component that keeps its promises breaks nothing called refined, and some breaks what is called not refined', async () => {
   const { tally } = await holdTo('refinement', 60, compareRefinement, { comparisons: 125, definite: 105 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'compose: discharged', 'compose: refuted', 'fault tree: cut-sets']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
+  expect(Object.keys(tally).filter((k) => k.includes('lost'))).toEqual([]);
 }, 180_000);
 
 it('and the same where the component is a part of a general type of the system, redefined or under another name there, and the usages of both are asked', async () => {
   const { tally } = await holdTo('refinement', 60, (seeds) => compareRefinement(seeds, true), { comparisons: 170, definite: 115 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'fault tree: cut-sets']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
+  expect(Object.keys(tally).filter((k) => k.includes('lost'))).toEqual([]);
 }, 180_000);
 
 it('and where the model computes values and asserts, of the system and of the parts, or names a part its type has redefined away; and no answer there is one is withheld', async () => {
@@ -21,6 +23,6 @@ it('and where the model computes values and asserts, of the system and of the pa
 }, 240_000);
 
 it('and where anything in the system says something of its values: a part beside, an interface, a division, a number of a requirement or a package, and what is not read', async () => {
-  const { tally } = await holdTo('refinement', 48, compareSystems, { comparisons: 200, definite: 65 });
+  const { tally } = await holdTo('refinement', 48, compareSystems, { comparisons: 200, definite: 95 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'refine: vacuous', 'fault tree: a set cuts', 'fault tree: a set cuts not', 'compose: refuted']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
 }, 300_000);

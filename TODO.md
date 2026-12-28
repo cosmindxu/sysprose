@@ -2574,7 +2574,8 @@ every reader, which is why comparing the readers never showed them.
       where `dia` has the default 1.0 and a usage of `S` redefines `r` as another part. Without such a usage it is undecided, as it should be.
       The random models draw neither a binding over a reference nor a part of two definitions that disagree: add both.
 - [x] **A recorded proof was called current after two parameters or two interface ends had changed places** (2026-12-28, found by review):
-      the digest of the model listed its elements by name. It now holds the place of parameters, ends and steps with no name. Records taken
+      the digest of the model listed its elements by name. It now holds the place of parameters, ends and steps with no name, and what
+      each of several redefinitions with no name holds (`:>> x = 2.0;` and `:>> y = 1.0;` could change values unseen). Records taken
       of a model with two of these beside each other read `stale` once: run `verify --record` again.
 - [ ] **The app in a real browser: work replaced without a word** (review of 2026-12-28, each run twice there; run again before fixing). Save
       replaces another stored project whose top package has the same name (every new draft is `NewModel`); with two tabs on one project the
@@ -2586,6 +2587,21 @@ every reader, which is why comparing the readers never showed them.
       warning; Problems rows cannot be reached by keyboard, and the fields and the text editor have no name for a screen reader.
 - [ ] **A missing `;` is accepted without a message**, and docs/CONFORMANCE.md does not say so.
 - [ ] **`orphans` calls a definition unused** that is only accepted by a transition, applied as metadata, or called in a formula.
+- [ ] **What the rebuild of `refine` and fault trees left** (2026-12-28). What is asserted in the type of a connection, or of a part with
+      `ref` ends, is not read for each use, so a few right answers in a hundred random systems stay open. `part def B :> C { attribute yy :
+      Real :>> y = 1.0; attribute y : Real = 5.0; }` reads `c.y` of a `B` as 1, and 5 is right. The general row of a nested requirement is
+      judged without the assumptions of the one around it. Save still writes `S0::c` for an `S::c` that is gone, and `compose` names `S0::n`
+      for `S::n`. Undecided: `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume
+      requirement`, a requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
+- [ ] **The last line of `check` counts findings that are none** (2026-12-28; the findings are older than the line): a constraint of an
+      abstract definition at a default that every special replaces, and an `assume` that is false with the `require` beside it, are listed
+      as violated.
+- [ ] **`check` warns of a port inside a conjugated port where `icd` leaves its direction undecided.** One of the two should give way.
+- [ ] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
+      refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
+- [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
+      first 1,000 are not examined. `bounds --measure P::w::dia` says "names nothing in this model" where `bind w.dia = g` exists;
+      `w.dia` works (`resolveFreeFeatures`, src/semantics/engines/smt.ts).
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

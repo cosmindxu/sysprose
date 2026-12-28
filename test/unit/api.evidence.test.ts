@@ -1008,10 +1008,19 @@ describe('the model digest keeps the order that is read by place', () => {
     ['the parameters of a calculation', 'calc def Less { in a : Real; in b : Real; return : Real = a - b; }', 'calc def Less { in b : Real; in a : Real; return : Real = a - b; }'],
     ['the parameters of a constraint', 'constraint def Under { in a : Real; in b : Real; a <= b }', 'constraint def Under { in b : Real; in a : Real; a <= b }'],
     ['the ends of an interface', `${PLUG} interface def J { end nut : D; end bolt : D; } interface i : J connect w.n to h.s;`, `${PLUG} interface def J { end bolt : D; end nut : D; } interface i : J connect w.n to h.s;`],
+    ['the values of redefinitions with no name', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; }', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 1.0; attribute :>> y = 2.0; }'],
+    ['the types of redefinitions with no name', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : D; part :>> y : E; }', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : E; part :>> y : D; }'],
+    ['values further down', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 1.0; } part :>> y { attribute :>> v = 2.0; } }', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 2.0; } part :>> y { attribute :>> v = 1.0; } }'],
     ['the steps of an action that have no name', 'part p { attribute x : Real; action a { first start; then assign x := 1.0; then assign x := 2.0; then done; } }', 'part p { attribute x : Real; action a { first start; then assign x := 2.0; then assign x := 1.0; then done; } }'],
   ])('%s', async (_, one, other) => {
     expect(await digest(one)).not.toBe(await digest(other));
     expect(await digest(one)).toBe(await digest(one));
+  });
+  it('and not the order of redefinitions and constraints with no name', async () => {
+    const c = 'part def C { attribute x : Real; attribute y : Real; }';
+    expect(await digest(`${c} part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; assert constraint { x <= 3.0 } assert constraint { y <= 3.0 } }`)).toBe(
+      await digest(`${c} part c : C { assert constraint { y <= 3.0 } attribute :>> y = 1.0; assert constraint { x <= 3.0 } attribute :>> x = 2.0; }`),
+    );
   });
   it('and not the order of what is read by name', async () => {
     expect(await digest('port def D { in attribute a : Real; out attribute b : Real; } part def A; part def B;')).toBe(
