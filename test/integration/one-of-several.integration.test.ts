@@ -207,7 +207,8 @@ describe('what is promised of a part that varies', () => {
     expect(g.line).toBe(UNDECIDED);
     for (const text of [g.detail, g.treeDetail]) expect(text).toContain('it gives a value to `P::S::k`, which is one of its variants `k::k1`, `k::k2`');
   });
-  it('is no matter of what a variant asserts, once the part does not keep it', async () => {
-    expect((await said(vary('assert constraint { y >= 3.0 }', 'assert constraint { y >= 4.0 }'), 'satisfy a by S::k;')).line).toBe('refined | {a}');
+  it('and once the part does not keep it, what its variants assert still holds: where that keeps what is owed, its failure is left open', async () => {
+    expect((await said(vary('assert constraint { y >= 3.0 }', 'assert constraint { y >= 4.0 }'), 'satisfy a by S::k;')).line).toBe('refined | inconclusive');
+    expect((await said(vary('assert constraint { y <= 9.0 }', 'assert constraint { y <= 9.0 }'), 'satisfy a by S::k;')).line).toBe('refined | {a}');
   });
 });
