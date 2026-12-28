@@ -8,7 +8,8 @@
  *    a variation is one of its variants (SysML 7.6.7), and a promise of it is one of whichever that is;
  *  - a subset that states no number inherits that of what it subsets (SysML 7.6.3), and is then all of it: whatever is said of a system
  *    with such a part is held to both readings, as one of them and as all;
- *  - a part with `[0..1]` may not be there, and nothing that names it says anything then.
+ *  - a part with `[0..1]` may not be there, and nothing that names it says anything then;
+ *  - what C says of two of its features is so of each part of it: they are one value there, whatever is promised.
  *
  * What is asked is what the tool says it answers. Of what a system owes: whether a system can be built at all in which every other
  * part, at any depth, keeps what is promised of it, with all the wiring; and if so, whether the nearest promises below it, with the
@@ -63,6 +64,8 @@ export interface DeepModel {
   ask: (contract: string, part: string) => Truth[] | undefined;
   /** Is there a part that may not be there, or a variant? */
   loose: boolean;
+  /** Does C only assert that its two names have one value? What that alone gives is no promise, and is rightly left open. */
+  asserted: boolean;
 }
 
 const minimal = (sets: string[][]): string[][] => {
@@ -192,15 +195,20 @@ export function drawDeep(seed: number): DeepModel {
     return `part ${p.path} : ${p.type}${number(p)};`;
   }).join(' ');
   const clause = (word: string, c: Clause): string => `${word} constraint { ${c.text((p) => (p === '' ? 'x.y' : `x.${p}.y`))} }`;
+  // C may have a second name for its value, by what it says of itself: x and y are one in every system, whichever a text speaks of. By a
+  // draw of its own, so that the rest of a seed is what it was.
+  const inside_ = new Draw(seed * 86028121 + 17);
+  const alias = inside_.chance(0.3) ? inside_.of(['bind x = y;', 'bind y = x;', 'flow from y to x;', 'assert constraint { x == y }']) : undefined;
+  if (alias !== undefined) ways.push(`${alias} in C`);
   const text = [
-    'part def C { attribute y : Real; }',
+    `part def C { attribute y : Real; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}}`,
     `part def M { ${body(ofM)} ${inM.map((e) => e.text).join(' ')} }`,
     `part def S { ${body(ofS)} ${inS.map((e) => e.text).join(' ')} }`,
     ...(special ? [`part def H :> S { ${inH.map((e) => e.text).join(' ')} }`] : []),
     ...(usage ? ['part w : S;'] : []),
     ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume) : ''} ${clause('require', c.need)} }`),
     ...satisfy,
-  ].join('\n');
+  ].join('\n').replace(/\.y\b/g, (y) => (alias !== undefined && inside_.chance(0.5) ? '.x' : y));
   ways.push(...[...inM, ...inS, ...inH].map((e) => `${e.text} in ${e.at}`));
 
   /* The search. */
@@ -340,5 +348,5 @@ export function drawDeep(seed: number): DeepModel {
     const cutSets = minimal([...sets.values()]);
     return { can, holds: !cutSets.some((s) => s.length === 0), met, lacking, cutSets, named: minimal([...named.values()]) };
   }
-  return { text, ways, ask, loose: maybe !== undefined || v };
+  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true };
 }

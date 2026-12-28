@@ -2952,7 +2952,7 @@ describe('L8 — refine: Cimatti’s obligations, in normal form, over the equal
     expect(three.witnessConfirmed).toBe(true);
     // The counterexample is exactly the implementation the plan names: `p`
     // false, both component contracts satisfied, the system guarantee broken.
-    const signal = three.witness.find((w) => w.symbol === 'RefinementMutualSupport::Alpha::signal')!;
+    const signal = three.witness.find((w) => w.symbol === 'RefinementMutualSupport::Loop::alpha::signal')!;
     expect(signal, 'the witness no longer names the quantity p is about').toBeDefined();
     expect(Number(signal.value), 'the witness satisfies the system guarantee it is meant to break').toBeLessThan(1);
     expect(r.exitCode).toBe(1);

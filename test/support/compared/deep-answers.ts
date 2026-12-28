@@ -30,7 +30,7 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
       const truths = m.ask(contract, part);
       if (truths === undefined) { tally.definite('a system nobody asked about'); wrong('A SYSTEM THE TEXT HAS NOT', g.outcome); continue; }
       const words = [...new Set(truths.map(worded))];
-      const sure = words.length === 1 && !m.loose;
+      const sure = words.length === 1 && !m.loose && !m.asserted;
       /** Where an answer is withheld: what is so, and whether that is an answer lost. */
       const open = (name: string): void => tally.open(`${name}: open, ${words.length > 1 ? 'and it is as one reads it' : `and ${words[0]}`}${m.loose ? ', with a part that may not be there' : ''}`);
 

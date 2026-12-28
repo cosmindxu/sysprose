@@ -6,7 +6,7 @@
  * wrong where none that keeps every promise and what the component asserts breaks it. An answer withheld is lost where there is one.
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
-import { admissible, bodies, counterexample, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
+import { admissible, bodies, counterexample, relatesTwo, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
 import { Tally, loaded, seedOf, type Compared, type Seeds } from './compared';
 
 type Name = 'refine' | 'fault tree' | 'compose';
@@ -19,11 +19,13 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
   const judge = (seed: number, c: Promises & { text: string }, name: Name, outcome: string): void => {
     // `compose` reads what is owed as an assumption of the system, with none above it
     const assumed = name !== 'compose';
+    // A number beside an assertion of two features is one of what that says of the other, which the search leaves free.
+    const held = relatesTwo(c) && /attribute \w : Real (?:default )?=/.test(c.text);
     const broken = counterexample({ ...c, values: {} }, true, assumed);
     const against = counterexample(c, false, assumed);
     if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
       tally.open(`${name}: ${outcome}`);
-      if (outcome !== 'vacuous' && outcome !== 'open' && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && admissible({ ...c, promises: [] }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
+      if (outcome !== 'vacuous' && outcome !== 'open' && !held && !(name === 'fault tree' && against === undefined && counterexample({ ...c, values: {}, promises: [] }, true, assumed) === undefined) && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && admissible({ ...c, promises: [] }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
       return;
     }
     tally.definite(`${name}: ${outcome}`);
@@ -40,7 +42,23 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
       return c.asked === undefined ? c : { ...c.asked.get(name)!, text: `of ${name}: ${c.text}` };
     };
     for (const g of (await refinementReport(model)).groups) { const seed = seedOf(g.system.qualifiedName); judge(seed, asked(seed, g.part), 'refine', g.outcome); }
-    for (const g of (await faultTreeReport(model)).groups) { const seed = seedOf(g.top.qualifiedName); judge(seed, asked(seed, g.part), 'fault tree', g.outcome); }
+    for (const g of (await faultTreeReport(model)).groups) { 
+      const seed = seedOf(g.top.qualifiedName);
+      const c = asked(seed, g.part);
+      judge(seed, c, 'fault tree', g.outcome);
+      if (g.outcome !== 'cut-sets' && g.outcome !== 'no-cut-set' && g.undecided.length === 0) continue;
+      // Each promise by itself: is what is owed lost with it, by a component that keeps to what it asserts and joins all the same?
+      for (const [i, name] of c.names.entries()) {
+        const without = { ...c, values: {}, promises: c.promises.filter((_, j) => j !== i) };
+        const [breaks, may] = [counterexample(without, true), counterexample(without, false)];
+        const isIn = (s: { order: number; events: string[] }): boolean => s.order === 1 && s.events[0]!.includes(`::${name}`);
+        const [single, open] = [g.cutSets.some(isIn), g.undecided.some(isIn)];
+        tally.bump(`fault tree: one promise ${single ? 'cuts' : open ? 'left open' : 'cuts not'}`);
+        if (single && breaks === undefined) tally.wrong(seed, 'FALSE CUT SET', `${name} alone is called a cut set, and nothing breaks what is owed without it`, c.text);
+        if (!single && !open && may !== undefined) tally.wrong(seed, 'CUT SET MISSED', `${name} alone is called none, and what is owed is broken without it: y=${may.y} u=${may.u}`, c.text);
+        if (open && (breaks !== undefined || may === undefined) && !(relatesTwo(c) && /attribute \w : Real (?:default )?=/.test(c.text))) tally.bump(`fault tree: lost set, seed ${seed}`);
+      }
+    }
   }
   if (general) return tally.result;
   for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawPromises(seed); return { ...c, text: bodies(c).two }; }, tally)) {
@@ -64,8 +82,8 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
 export async function compareStated(seeds: Seeds): Promise<Compared> {
   const tally = new Tally('refinement');
   /** What is so: by all that is stated, and by what may be used. */
-  const truth = (c: Stated, kept: (p: Stated['promises'][number]) => boolean = () => true, failed: ReadonlySet<'c' | 'd'> = new Set()): 'yes' | 'no' | 'neither' => {
-    if (pointOf(c, { promises: kept, asserts: (of) => !failed.has(of), byDefault: true, broken: true })) return 'no';
+  const truth = (c: Stated, kept: (p: Stated['promises'][number]) => boolean = () => true): 'yes' | 'no' | 'neither' => {
+    if (pointOf(c, { promises: kept, byDefault: true, broken: true })) return 'no';
     return pointOf(c, { promises: kept, asserts: () => false, broken: true }) ? 'neither' : 'yes';
   };
   const judge = (seed: number, text: string, c: Stated, gone: boolean, name: Name, outcome: string): void => {
@@ -75,7 +93,8 @@ export async function compareStated(seeds: Seeds): Promise<Compared> {
       tally.open(`${name}: ${outcome}`);
       // A contradiction, a name that is gone, and what only a part's own assert or a default gives are rightly left open.
       if (gone) tally.bump(`${name}: left open, for a name that is gone`);
-      else if (can && right !== 'neither' && c.promises.length > 0 && outcome !== 'open') tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}`);
+      // So is a tree of what nothing breaks, whatever promise fails, by what the parts assert alone.
+      else if (can && right !== 'neither' && c.promises.length > 0 && outcome !== 'open' && !(name === 'fault tree' && right === 'yes' && truth(c, () => false) === 'neither')) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}`);
       return;
     }
     tally.definite(`${name}: ${outcome}`);
@@ -99,14 +118,15 @@ export async function compareStated(seeds: Seeds): Promise<Compared> {
       const text = `of ${of(g.part)}: ${c.text}`;
       judge(seed, text, stated, c.gone, 'fault tree', g.outcome);
       if (g.outcome !== 'cut-sets' && g.outcome !== 'no-cut-set') continue;
-      // Each promise by itself: is what is owed lost with it, where the part that breaks it is held to nothing it asserts?
+      // Each promise by itself: is what is owed lost with it, by a part that keeps to what it asserts all the same?
       for (const p of stated.promises) {
-        const lost = truth(stated, (x) => x !== p, new Set([p.of]));
+        const lost = truth(stated, (x) => x !== p);
         const single = g.cutSets.some((s) => s.order === 1 && s.events[0]!.includes(`::${p.name}`));
         const open = g.undecided.some((u) => u.order === 1 && u.events[0]!.includes(`::${p.name}`));
         tally.bump(`fault tree: one promise ${single ? 'cuts' : open ? 'left open' : 'cuts not'}`);
         if (single && lost !== 'no') tally.wrong(seed, 'FALSE CUT SET', `${p.name} alone is called a cut set, and nothing breaks what is owed without it`, text);
         if (!single && !open && lost !== 'yes') tally.wrong(seed, 'CUT SET MISSED', `${p.name} alone is called none, and what is owed is broken without it`, text);
+        if (open && lost !== 'neither') tally.bump(`fault tree: lost set, seed ${seed}`);
       }
     }
   }
