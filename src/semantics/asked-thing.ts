@@ -16,6 +16,8 @@
  *    A value worked out elsewhere from one of it (`c = p.b + 1`) says nothing of p by itself, and counts once something limits c.
  *  - A REFERENCE THAT IS GIVEN A THING, and a connected end, are names of what is elsewhere: what is said through one is said of that
  *    thing. Where it is not found which one that is, what it refers to may say anything, and no end is given ({@link Facts.silent}).
+ *  - A SECOND NAME of something it has, by which more is said of it than is read (`ref part r : Low = p`, `attribute g :> f`), leaves its
+ *    ends open ({@link ./asked-names}).
  *  - WHAT NAMES A TYPE'S VALUE from outside, `bind Bus::v = Pack::v;`, holds of the one thing of that type; of several it does not say
  *    of which, and is not read ({@link readByType}).
  *  - WHAT IS NOT READ is about this thing where it is said in it, in its types or in a requirement asked of it, or where it names it
@@ -27,12 +29,12 @@ import { isUsage, type AttrValue, type ElementId, type ElementRecord, type Model
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
-import { clashSentence, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
+import { clashSentence, isAsserted, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
-import { defaultsBound, elementOf, isPackage, isPlainName, isType, Named, namesIn, secondNames, subjectOf } from './asked-names';
+import { defaultsBound, elementOf, endByType, isPackage, isPlainName, isType, Named, namesIn, secondNames, subjectOf } from './asked-names';
 import { OF_WHICH } from './released-values';
 import { askedByOthers } from './requirement-readings';
 
@@ -152,6 +154,10 @@ export function onTypes(model: Model, contracts: readonly Contract[]): Contract[
   const byOthers = askedByOthers(model, contracts);
   return contracts.filter((c) => !byOthers.has(c.id) && c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
 }
+
+/** Does the requirement `id`, or one it is of, assert something of its subject? */
+export const assertsOfSubject = (model: Model, id: ElementId): boolean =>
+  [model.require(id), ...generalizationsOf(model, id)].some((g) => g.attrs.isLibrary !== true && model.descendants(g.id).some(isAsserted));
 
 /* ── What holds of it ─────────────────────────────────────────────────────────────────────────────────────────────── */
 
@@ -282,6 +288,8 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
   const types = new Map<string, ElementRecord | undefined>();
   /** The type whose value `v` is by its name. */
   const typeNamed = (at: ElementRecord, v: Obligation['vars'][number]): ElementRecord | undefined => {
+    const end = endByType(model, v);
+    if (end !== undefined) return end;
     const steps = namesIn(v.path);
     const owner = model.get(v.featureId)?.ownerId;
     if (steps.length < 2 || owner == null || !isType(model.require(owner))) return undefined;
@@ -402,7 +410,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
       if (context !== undefined && r.asked.has(context)) return true;
       // What is asked of every one of a type is asked of these by name.
       if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
-    } else if (isOfThing(place)) return true;
+    } else if (isOfThing(place) || (context !== undefined && r.asked.has(context))) return true;
     const of = definedBy(rows[0]!);
     if (of !== undefined) return symbols.has(of) || isTwoNumbers(rows[0]!) || (isLimited(rows[0]!) && reads.some((s) => s !== of && !one.has(s) && (isOfThing(s) || (symbols.has(s) && !isShared(s)))));
     // A constant ties nobody to another who reads it. What is said of constants alone holds or does not for all who read one.

@@ -77,7 +77,7 @@ export class Named {
     return rows.flatMap((row) => {
       const el = elementOf(this.model, row);
       const { at } = this.written(row);
-      const types = [...at, ...row.vars.flatMap((v) => this.start(namesIn(v.path), el?.ownerId ?? null) ?? [])].filter(isType);
+      const types = [...at, ...row.vars.flatMap((v) => endByType(this.model, v) ?? this.start(namesIn(v.path), el?.ownerId ?? null) ?? [])].filter(isType);
       return el === undefined ? types : types.filter((type) => !this.model.ancestors(el.id).some((a) => conforms(this.model, a.id, type.id)));
     });
   }
@@ -189,10 +189,33 @@ export interface Said {
  *    is followed, by {@link ./defining-equation}.
  *  - `ref part r : Low = p`: p is a Low then, whatever type it is written with, and all that is said of every Low is said of it. So
  *    is what stands in the body of r.
+ *  - The subject of an analysis, a verification or a concern: whether what is asserted there of its x is so of every one x may be is
+ *    not told. What a requirement asserts of its subject is read ({@link ./asked-thing}).
  *  - `attribute g :> f`, where f has one value, or `part b :> a`, where there is one a: what is said of either is said of both.
  */
 export function secondNames(model: Model, named: Named, said: Said): SecondName[] {
-  return [...referencesTo(model, named, said), ...kindsBy(model, named, said), ...subsets(model, named, said)];
+  return [...referencesTo(model, named, said), ...kindsBy(model, named, said), ...subsets(model, named, said), ...subjectsBy(model, named, said)];
+}
+
+/** The type that has what an end of a binding names, where the binding is written neither in it nor above: such an end has no path. */
+export function endByType(model: Model, v: Obligation['vars'][number]): ElementRecord | undefined {
+  const owner = /^__[lr]$/.test(v.path) ? model.get(model.get(v.featureId)?.ownerId ?? '') : undefined;
+  return owner !== undefined && isType(owner) ? owner : undefined;
+}
+
+/** The subjects, of what is no requirement, that may be one of these and of which something is asserted. */
+function subjectsBy(model: Model, named: Named, { kinds, all }: Said): SecondName[] {
+  const said = new Map<ElementId, SecondName>();
+  for (const row of all) {
+    if (row.source !== 'assert' || row.instance !== undefined) continue;
+    for (const by of model.ancestors(elementOf(model, row)?.id ?? '')) {
+      const subject = /^Requirement/.test(by.eClass) ? undefined : subjectOf(model, by.id);
+      if (subject === undefined || subject.attrs.value !== undefined || said.has(subject.id) || !model.typesOf(subject.id).some((t) => kinds.has(t.id)) || !named.mentions(row, subject.id)) continue;
+      const name = effectiveQualifiedName(model, subject.id);
+      said.set(subject.id, { symbol: name, feature: subject, name, why: `\`${effectiveNameOf(model, by) ?? ''}\` asserts something of its subject, and whether that is so of every one it may be is not read` });
+    }
+  }
+  return [...said.values()];
 }
 
 /** Is the thing a reference is given a plain name, or one this tool looks for no further? */

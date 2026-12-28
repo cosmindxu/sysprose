@@ -2092,6 +2092,13 @@ function wholeRequirementRows(
     const isAsked = context.attrs.asked === true;
     const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id);
     const members = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId);
+    // What it asserts of its subject is a fact of each that it is asked of, and no clause of it.
+    if (isAsked) {
+      const requirement = definitions.askedAt(context.id);
+      for (const by of [model.require(requirement), ...generalizationsOf(model, requirement)]) {
+        for (const el of model.descendants(by.id)) if (isAsserted(el) && read.has(el.id)) out.push(...rowsOfRelation(model, read.get(el.id)!, memo, [context]));
+      }
+    }
     // None, or read there already for a value that differs.
     if (members.length === 0 || members.some((m) => places.has(place(m.clause!.id, context.id)))) continue;
     const type = definitions.subjectTypeOf(definitions.askedAt(context.id));
@@ -2942,7 +2949,7 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
           for (const r of split ?? [row]) file(r);
         } else if (isBindingEdge(c)) {
           done.add(key);
-          file(instanceBindRow(model, c, holder, context, path, memo));
+          file(instanceBindRow(model, c, holder, context, path, memo, undefined, whole.length > 0));
         }
       }
       // A package's binding on the holder's features holds in each of its instances too (w4).
@@ -3286,6 +3293,8 @@ function instanceConjunctRows(
  * instance's (`p2.load == W4::L`). One whose end is a feature of an instance
  * enclosing `holder` is read in that instance ({@link enclosedBindingFrame}):
  * `q.p.load == L` in r, for r's q.
+ * With `byType`, an end named by its type alone (`bind level = Supply::level;` in Sink) is read by the symbol of that type; who asks
+ * about a thing says which one it is ({@link ./asked-thing}).
  */
 function instanceBindRow(
   model: Model,
@@ -3295,6 +3304,7 @@ function instanceBindRow(
   path: string,
   memo: DerivationMemo,
   ends?: readonly [string | undefined, string | undefined],
+  byType = false,
 ): Obligation | undefined {
   const [left, right] = ends ?? [pathBelow(model, el.source?.[0], holder.id), pathBelow(model, el.target?.[0], holder.id)];
   const definitions = sharedDefinitions(model);
@@ -3312,7 +3322,7 @@ function instanceBindRow(
   } else {
     const own = left ?? right;
     const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
-    if (ends === undefined || own === undefined || one === undefined) return undefined;
+    if (own === undefined || one === undefined || (ends === undefined && !byType)) return undefined;
     const spelled = spelledIn(definitions, context.id, own);
     const id = definitions.scope(context.id, 'all').get(spelled);
     if (id === undefined) return undefined;

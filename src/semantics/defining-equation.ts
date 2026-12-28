@@ -4970,7 +4970,7 @@ export class DefiningEquations {
       for (const id of reads) {
         const met = overCap.get(id);
         if (met !== undefined) return { pastCap: met };
-        if (unread.has(id)) return { pastCap: 'outside' };
+        if (unread.has(id) && !this.isBoundOfOthers(contextId, id)) return { pastCap: 'outside' };
       }
     }
     const seen = new Set<ElementId>();
@@ -4990,6 +4990,23 @@ export class DefiningEquations {
     // reads in that element's instances (H5's enclosing rule): each instance
     // reads it otherwise, as under a binding.
     return this.boundInRedefiner(contextId, reads, names) ?? assertedThrough(this.model, contextId, reads);
+  }
+
+  /**
+   * Is `contextId` the one more of a type that a question puts beside the model ({@link ./asked-thing}), and is its value `id` bound
+   * by the name of that type alone, in a whole that this one stands in no more than any other does: `bind Supply::level =
+   * Sink::level;` in a rig, where the model has no Sink? What binds something in the type itself is of this one.
+   */
+  private isBoundOfOthers(contextId: ElementId, id: ElementId): boolean {
+    const { model } = this;
+    // Asked by a requirement, it is what that one is about.
+    const one = this.subjectInstance(contextId)?.bound ?? model.require(contextId);
+    if (one.attrs.asked !== true) return false;
+    const types = new Set(generalizationsOf(model, one.id).map((g) => g.id));
+    const isThing = (el: ElementRecord): boolean => el.id !== one.id && isUsage(el.eClass) && el.ownerId !== null && isPackage(model.require(el.ownerId));
+    return !model.all().some((el) => el.attrs.isLibrary !== true && (el.eClass === 'BindingConnectorAsUsage'
+      ? model.ancestors(el.id).some((a) => types.has(a.id))
+      : isThing(el) && [...this.denote(el.id).values()].some((d) => d.feature.id === id)));
   }
 
   /**

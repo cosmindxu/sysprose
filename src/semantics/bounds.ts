@@ -96,7 +96,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
-import { askedReading, factsOf, isThing, onTypes, placeNamed, readByType, type AskedReading, type Place, type Statement } from './asked-thing';
+import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, type AskedReading, type Place, type Statement } from './asked-thing';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
@@ -691,7 +691,8 @@ export function prepareBounds(
 
   const place = [opts.measureSpelling, opts.measureSymbol, model.qualifiedName(opts.measureId)].flatMap((name) => (name === undefined ? [] : (placeNamed(model, name) ?? [])))[0];
   const contracts = contractsOf(model);
-  const onEvery = opts.withRequirements === true ? onTypes(model, contracts) : [];
+  // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
+  const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
   const others: ElementId[] = [];
   for (;;) {
     const asked: AskedReading = place === undefined ? { model, roots: [], asked: new Set(), onEvery: new Set() } : askedReading(model, place.root, others, onEvery);
