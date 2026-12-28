@@ -1045,9 +1045,10 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
   // What the system is made of: a part elsewhere that something is compared with is the one the file has.
   const isPartOf = (place: string): boolean => place !== at && (place.startsWith(`${at}::`) || contracts.some((c, i) => i > 0 && c.at?.place === place));
   // What a fact names of one of several is read of it too.
-  const byFacts = readWithFacts(model, prepared, contracts, wired).facts.flatMap((f) => f.vars.map((v) => v.qualifiedName));
+  const plainly = readWithFacts(model, prepared, contracts, wired, false, undefined, isPartOf);
+  const byFacts = plainly.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName));
   const each = saidOfEach(model, scope, contracts, wired({ facts: [], joining: [], parts: [], roots: new Map(), variants: new Set() }), byFacts);
-  const all = each === undefined ? readWithFacts(model, prepared, contracts, wired, false, undefined, isPartOf)
+  const all = each === undefined ? plainly
     : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (stated) => {
         const gamma = each.gamma(wired(stated, each.contracts));
         return [...gamma, ...alikeRows(model, scope, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], stated.facts)];
@@ -1969,10 +1970,9 @@ async function askWhole(model: Model, run: RunWith, whole: ReadGroup & { name: s
  * A part that states no number may be all of those it is one of ({@link doubted}), and what is said of it is then said of each. Where no
  * whole can be built in which it is, nothing tells whether there is one. `undefined` where there is, and where no part is in question.
  */
-async function askAlike(model: Model, run: RunWith, prepared: Prepared, d: Decomposition, read: (ReadGroup & { name: string }) | undefined, assume: { name: string; words: string }): Promise<StepZero | undefined> {
+async function askAlike(model: Model, run: RunWith, prepared: Prepared, d: Decomposition, read: ReadGroup, assume: { name: string; words: string }): Promise<StepZero | undefined> {
   const { root, at, told } = scopeOf(model, prepared, d);
-  const whole = read ?? readWhole(model, prepared, d, true)!;
-  const names = new Set([...readNames([...clausesOf([whole.system, ...whole.components]), ...whole.gamma.rows.map((g) => g.row)]).map((n) => n.name), ...(whole.facts === undefined ? [] : [...whole.facts.sure, ...whole.facts.known].flatMap((f) => readsOf(f.row)))]);
+  const names = new Set([...readNames([...clausesOf([read.system, ...read.components]), ...read.gamma.rows.map((g) => g.row)]).map((n) => n.name), ...(read.facts === undefined ? [] : [...read.facts.sure, ...read.facts.known].flatMap((f) => readsOf(f.row)))]);
   const several = severalAmong(model, root, at, names).filter((s) => !s.variants);
   for (const doubt of several.length === 0 ? [] : doubted(model, root, at, several, names, told())) {
     let can: StepZero | undefined;
@@ -1985,7 +1985,7 @@ async function askAlike(model: Model, run: RunWith, prepared: Prepared, d: Decom
       break;
     }
     const [all, ...ones] = doubt.alike[0]!.map((p) => `\`${p.slice(at.length + 2)}\``);
-    if (can === undefined) return { outcome: { status: 'unknown', reason: '', timeoutMs: 0 } as CheckOutcome, of: whole.name, whole: true, doubt: null, open: `whether \`${whole.name}\` can be built with all that is promised of its parts is not told: ${ones.join(' and ')} may be all of ${all}, and no such system was found (write \`[1]\` where each is one)` };
+    if (can === undefined) return { outcome: { status: 'unknown', reason: '', timeoutMs: 0 } as CheckOutcome, of: at, whole: true, doubt: null, open: `whether \`${at}\` can be built with all that is promised of its parts is not told: ${ones.join(' and ')} may be all of ${all}, and no such system was found (write \`[1]\` where each is one)` };
   }
   return undefined;
 }
@@ -1994,7 +1994,7 @@ async function askAlike(model: Model, run: RunWith, prepared: Prepared, d: Decom
  * {@link askWhole} of what `d` is a part of, and where it can be built, with each variant of a variation in turn until it can be with one;
  * `undefined` where there is nothing to ask beside its own group.
  */
-async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decomposition, always: boolean, assume: { name: string; words: string }): Promise<StepZero | undefined> {
+async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decomposition, group: ReadGroup, always: boolean, assume: { name: string; words: string }): Promise<StepZero | undefined> {
   const whole = readWhole(model, prepared, d, always);
   let answer = whole && (await askWhole(model, run, whole, assume));
   if (answer !== undefined && (answer.outcome.status !== 'sat' || answer.open !== undefined)) return answer;
@@ -2012,7 +2012,7 @@ async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decom
     if (answer === undefined || last.doubt !== null) answer = last;
     if (last.doubt !== null) return last;
   }
-  return (await askAlike(model, run, prepared, d, whole, assume)) ?? answer;
+  return (await askAlike(model, run, prepared, d, whole ?? group, assume)) ?? answer;
 }
 
 /**
@@ -3832,7 +3832,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   // where they cannot and one of them may be missing, for then it may be built without that one.
   const without = clash !== undefined ? missingParts(model, decomposition, read, [system, ...components]) : [];
   const asked: StepZero = (input.without !== true && ((zero.status === 'sat' && unclear === undefined) || without.length > 0)
-    ? await askBuilt(model, run, prepared, decomposition, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: 'the system assumption' })
+    ? await askBuilt(model, run, prepared, decomposition, read, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: 'the system assumption' })
     : undefined) ?? { outcome: zero, of: 'the sub-contracts, the connections and the system assumption', whole: false, doubt: null };
   // What the same is of a system without the parts it can be built without, where what it owes does not speak of them: what is proved
   // there holds with them too, and a counterexample is one of it.
@@ -5038,7 +5038,7 @@ function injectionTarget(
       const of = `the sub-contracts, the connections and ${assumed}`;
       const clash = zero.status === 'unsat' ? zero : unless;
       const without = clash !== undefined ? missingParts(model, decomposition, read, [system, ...components]) : [];
-      const asked = (zero.status === 'sat' && open === undefined) || without.length > 0 ? await askBuilt(model, ask, prepared, decomposition, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: assumed }) : undefined;
+      const asked = (zero.status === 'sat' && open === undefined) || without.length > 0 ? await askBuilt(model, ask, prepared, decomposition, read, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: assumed }) : undefined;
       if (asked === undefined || (open !== undefined && without.length === 0)) return { outcome: zero, of, whole: false, doubt, checks, ...(open === undefined ? {} : { open }) };
       const instead = without.length > 0 && asked.outcome.status === 'sat' ? cannotBeWithout(clash!, of, without) : null;
       return { ...asked, doubt: instead ?? doubt ?? asked.doubt, checks };
