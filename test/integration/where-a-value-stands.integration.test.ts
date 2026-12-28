@@ -122,6 +122,11 @@ describe('where no system can be, nothing is said of one', () => {
       expect(await answers(m(joined, '2.0')), joined).toEqual(['refined', 'cut-sets {r}']);
     }
   });
+  it('and a number the type of a part gives it is one design\'s, and makes no system one that cannot be', async () => {
+    // d.u is 1.0 as C has it and `u == y`, where `d.y > 5.0` is promised: with another number d keeps it.
+    const m = await load(`part def C { attribute y : Real; attribute u : Real = 1.0; assert constraint { u == y } } part def S { part c : C; part d : C; assert constraint { c.y >= d.y } } ${requirement('r', 'C', need('x.y > 5.0'))} satisfy r by S::d; ${requirement('Top', 'S', need('x.c.u + x.d.y >= 3.0'))} satisfy Top by S;`);
+    expect((await refinementReport(m)).groups.map((g) => g.outcome)).toEqual(['inconclusive']);
+  });
   it('and a value that cannot be read is looked at where a promise beside the question reads it', async () => {
     // q is y, in words the tool does not read: `y > q` cannot be kept. `y > 0.0` can, and says nothing of q.
     const asked = async (kept: string, most: string): Promise<string[]> => {
