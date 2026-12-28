@@ -137,13 +137,14 @@ const FAMILIES: { name: string; body: string; family: Truth; broken: string[]; w
 ];
 
 /** What a component promises and a system owes, in units that differ: does the one give the other? */
-const DESIGNS: { name: string; system: string; component: string; owes: string; promises: string; truth: Truth }[] = [
+const DESIGNS: { name: string; system: string; component: string; owes: string; promises: string; truth: Truth; composed?: Truth }[] = [
   { name: 'under, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4000 [g]', truth: 'T' },
   { name: 'over, in another unit', system: 'attribute t : MassValue;', component: 'attribute y : MassValue;', owes: 's.t <= 5 [kg]', promises: 'c.y <= 6000 [g]', truth: 'F' },
   { name: 'a bare bound, in the unit the feature declares', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 4999', truth: 'T' },
-  // The component's own 4500 [g] would do; what it promises would not. A value is a choice of this design: neither is claimed.
-  { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001', truth: '-' },
-  { name: 'temperatures, over', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: '-' },
+  // The component's own 4500 [g] would do; what it promises would not, and that is what is asked.
+  { name: 'a value that would do under a promise that does not', system: 'attribute t : MassValue;', component: 'attribute y : MassValue = 4500 [g];', owes: 's.t <= 5 [kg]', promises: 'c.y <= 5001', truth: 'F' },
+  // The 20 is the system's own where it is asked of the system, and nothing is refuted beside it. In a composition it is a part's.
+  { name: 'temperatures, over', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 30', promises: 'c.y <= 304', truth: '-', composed: 'F' },
   { name: 'temperatures, under', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293.15 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: 'T' },
   // The two are bound to one another, so the model states two values for one feature: nothing follows from it.
   { name: 'temperatures that contradict each other', system: "attribute t : ThermodynamicTemperatureValue = 20 ['°C'];", component: 'attribute y : ThermodynamicTemperatureValue = 293 [K];', owes: 's.t <= 31', promises: 'c.y <= 304', truth: '-' },
@@ -222,8 +223,8 @@ describe('one relation, every surface', () => {
     if (broken.length > 0) expect(got.exitCode).toBe(1);
   });
 
-  it.each(DESIGNS)('what a component promises: $name', async ({ system, component, owes, promises, truth }) => {
-    expect(await askDesign(system, component, owes, promises)).toEqual({ refine: truth, 'fault tree': truth, compose: truth });
+  it.each(DESIGNS)('what a component promises: $name', async ({ system, component, owes, promises, truth, composed }) => {
+    expect(await askDesign(system, component, owes, promises)).toEqual({ refine: truth, 'fault tree': truth, compose: composed ?? truth });
   }, 60_000);
 
   it('the evidence of each instance is the same for a value given nested and by a path', async () => {

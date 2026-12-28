@@ -98,7 +98,7 @@ export function inherited(c: Promises, seed: number): { text: string; asked: Map
     .replace('requirement Top { subject s : S;', `requirement Top { subject s : ${both ? 'S0' : 'S'};`)
     .replace('satisfy Top by S;', [...asked.keys()].map((x) => `satisfy Top by ${x === 'k::p' ? 'k.p' : x};`).join(' '))
     .concat(` ${beside[2]}`)
-    .replace(/(?<=^part def C \{.*?)attribute (\w) : Real;/g, (all, y: string) => (valued ? `attribute ${y} : Real${d.of([' = 0.5', ' default = 4.0'])};` : all));
+    .replace(/^part def C \{.*?(?= part def S)/s, (component) => component.replace(/attribute (\w) : Real;/g, (all, y: string) => (valued ? `attribute ${y} : Real${d.of([' = 0.5', ' default = 4.0'])};` : all)));
   return { text, asked };
 }
 export function bodies(c: Promises): { one: string; two: string } {
