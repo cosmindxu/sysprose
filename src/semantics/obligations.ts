@@ -131,6 +131,7 @@ import {
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
 import { refSegments } from '@core/names';
 import { isConstraint } from './constraint-generals';
+import { standInsFor } from './other-values';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
@@ -1014,7 +1015,22 @@ function isReadByNameOnly(model: Model, id: ElementId): boolean {
   if (f.eClass === 'AttributeUsage') return isStructuredByType(model, f);
   return isConstraint(f) || (isStructuralUsage(f) && effectiveFeatures(model, id).some((x) => x.attrs.isLibrary !== true && isUsage(x.eClass)));
 }
-const isStructuralUsage = (f: ElementRecord): boolean => /^(?:Item|Part|Port|Occurrence)Usage$/.test(f.eClass);
+const isStructuralUsage = (f: ElementRecord): boolean => /^(?:Item|Part|Port|Occurrence|Reference)Usage$/.test(f.eClass);
+
+/** `id` and all that is in it, each with what it redefines: what a relation on something in it lists. */
+function insideOf(model: Model, id: ElementId, into = new Set<ElementId>()): Set<ElementId> {
+  if (into.has(id)) return into;
+  for (const g of redefinedLine(model, id)) into.add(g);
+  for (const f of effectiveFeatures(model, id)) if (f.attrs.isLibrary !== true && isUsage(f.eClass)) insideOf(model, f.id, into);
+  return into;
+}
+
+/** `id`, and of the subject of a requirement those of the definitions it is of, whose place it takes with no word of it. */
+function subjectsAbove(model: Model, id: ElementId): ElementId[] {
+  const f = model.get(id);
+  if (f?.attrs.requirementRole !== 'subject' || f.ownerId === null) return [id];
+  return [id, ...generalizationsOf(model, f.ownerId).flatMap((g) => model.children(g.id).filter((c) => c.attrs.requirementRole === 'subject').map((c) => c.id))];
+}
 
 /** The library's number types that not every number is one of. */
 const WHOLE_NUMBERS = new Set(['ScalarValues::Integer', 'ScalarValues::Natural', 'ScalarValues::Positive']);
@@ -1027,8 +1043,12 @@ const isOfWholeNumbers = (model: Model, id: ElementId): boolean => model.has(id)
  *
  * A refused value `f == E` leaves f free to be what E is, whatever that reads: it rules nothing out while no other relation reads f.
  * Where one does, that is one on what E reads as well: `f <= 4.0` beside `f = max(a, 1.0)` leaves no a of 5. So does a type that
- * leaves values out, and a second value for the same f, `:>> f = 4.0` in a special. In a worklist that is
- * not the `whole` one the other may be missing, and is taken to be there.
+ * leaves values out, and a second value for the same f, `:>> f = 4.0` in a special.
+ *
+ * A reference said to be a part, `ref part :>> r = p`, is followed where something reads `r.load`, and no goal that may take another
+ * way through it is read. So what is not read of it limits p only where something is asserted of what r has, as its type may do
+ * (`r : Low = p`), or where r is said to be another part as well. TODO: with `r : Low = p` p is not held back where nothing reads r.
+ * In a worklist that is not the `whole` one the other may be missing, and is taken to be there.
  */
 function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: boolean): void {
   const lineOf = (id: ElementId): ElementId[] => redefinedLine(model, id);
@@ -1049,8 +1069,19 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
   const values = new Map<string, number>();
   const placeOf = (r: Obligation): string => `${own(r)} ${r.instance?.symbol ?? ''}`;
   for (const r of rows) if (own(r) !== undefined) values.set(placeOf(r), (values.get(placeOf(r)) ?? 0) + 1);
+  // What is asserted of features, or read by another's value. A value they have by the type of r is not looked at: p mostly has its own.
+  const stated = new Set<ElementId>();
+  const isReference = (f: ElementId | undefined): f is ElementId => f !== undefined && subjectsAbove(model, f).some((id) => isReadByNameOnly(model, id));
+  for (const r of rows) {
+    if (r.role === 'obligation' || isReference(own(r))) continue;
+    for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? []), ...(short.get(r)?.features ?? [])]) if (id !== own(r)) stated.add(id);
+  }
   for (const [r, about] of short) {
     const f = own(r);
+    if (isReference(f) && values.get(placeOf(r)) === 1) {
+      const inside = [...subjectsAbove(model, f), ...standInsFor(model, [model.require(f)]).map((s) => s.f.id)].flatMap((id) => [...insideOf(model, id)]);
+      if (!inside.some((id) => stated.has(id))) continue;
+    }
     if (f !== undefined && (isOfWholeNumbers(model, f) || values.get(placeOf(r))! > 1)) r.valueIsLimited = true;
     else if (f !== undefined && whole && !lineOf(f).some((id) => read.has(id))) continue;
     if (about === undefined) {
