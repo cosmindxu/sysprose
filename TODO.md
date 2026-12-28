@@ -2649,6 +2649,8 @@ every reader, which is why comparing the readers never showed them.
       `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
 - [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
       composite inside it is (src/semantics/mc/config.ts).
+- [ ] **Speed on large models** (2026-12-28): `land` in src/semantics/path-values.ts walks every redefinition once per connected end (15 % of
+      `check` at 800 parts), and `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this release.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
