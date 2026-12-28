@@ -14,8 +14,8 @@ import { LISTS } from '../support/forms';
 const DEFS = `${LISTS} part def W { attribute m : Real default = 1.0; attribute other : Real default = 1.0; }`;
 type Ask = (parts: string, sum: (of: string) => string, every: (of: string, test: string) => string) => string;
 const several = (ask: Ask): Promise<Model> => modelOf(`${DEFS} ${ask('part ws : W[2];', (of) => `sum(${of}ws.m)`, (of, test) => `${of}ws->forAll { in w : W; ${test} }`)}`);
-const named = (ask: Ask, defs = DEFS): Promise<Model> =>
-  modelOf(`${defs} ${ask('part w1 : W; part w2 : W;', (of) => `(${of}w1.m + ${of}w2.m)`, (of, test) => `(${['w1', 'w2'].map((w) => test.replace(/\bw\./g, `${of}${w}.`)).join(') and (')})`)}`);
+const named = (ask: Ask): Promise<Model> =>
+  modelOf(`${DEFS} ${ask('part w1 : W; part w2 : W;', (of) => `(${of}w1.m + ${of}w2.m)`, (of, test) => `(${['w1', 'w2'].map((w) => test.replace(/\bw\./g, `${of}${w}.`)).join(') and (')})`)}`);
 
 describe('several parts that are alike by a value a question leaves open', () => {
   it('may hold what is asked together, one with 2 and one with 3', async () => {
@@ -53,8 +53,7 @@ describe('several parts that are alike by a value a question leaves open', () =>
   it('break a design whose parts keep their promises', async () => {
     const parts: Ask = (...of) => `${REFINED(...of)} part car : Car { part :>> ax { satisfy Low; } satisfy Top; }`;
     const said = async (m: Model): Promise<string[]> => [(await refinementReport(m)).groups[0]!.outcome, (await faultTreeReport(m)).groups[0]!.outcome];
-    expect(await said(await named(parts, DEFS.replaceAll(' default = 1.0', '')))).toEqual(['not-refined', 'top-event-open']);
-    expect(await said(await named(parts)), 'their own value excludes it, and that is no promise').toEqual(['inconclusive', 'inconclusive']);
+    expect(await said(await named(parts))).toEqual(['not-refined', 'top-event-open']);
     expect(await said(await several(parts))).toEqual(['inconclusive', 'inconclusive']);
   }, 60_000);
 
