@@ -2614,6 +2614,10 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
 - [ ] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
 - [ ] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
+- [ ] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too):
+      `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
+      `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
+      in src/semantics/obligations.ts.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
