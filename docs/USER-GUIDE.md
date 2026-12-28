@@ -2943,6 +2943,10 @@ Where the text leaves open what an end is, no relation that reads it is decided,
 A default of a port that is connected gives way: where a definition binds or asserts something over a port that has only a default,
 its value is undecided unless an instance states it.
 
+Two sources that disagree about one feature leave it undecided too, and the message names both: a binding over a reference
+(`ref part r : Wheel = left; bind r.radius = g;`) against the default that `left` has, and two definitions of one part
+(`part y : A1, A2`) that give one of its features different values. State the value at the part itself.
+
 **Source of truth:** `src/semantics/connected-ends.ts` (what an end is, and why one is not read),
 `src/semantics/inherited-assertions.ts` (what holds of a special's own ports).
 

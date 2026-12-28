@@ -2569,6 +2569,10 @@ every reader, which is why comparing the readers never showed them.
       one typed both `PD` and `~PD`, which `check` and `icd` report; a demand above the capacity by less than a double can hold is `proved` where the
       capacity is read through a feature (`capacity = bw`, `bw = 0.3`, demand 0.3000000000000000001). Fault trees, requirement
       coverage and nested ports were searched on 2026-12-27 (`test/integration/one-of-several`, `independent-*`).
+- [ ] **Solve calls a relation in a definition satisfied that the other readers leave undecided**, in one combination (2026-12-28, in the
+      published version too): `part def S { attribute g : Real default = 5.0; ref part r : W; bind r.dia = g; constraint k { r.dia == 1.0 } }`
+      where `dia` has the default 1.0 and a usage of `S` redefines `r` as another part. Without such a usage it is undecided, as it should be.
+      The random models draw neither a binding over a reference nor a part of two definitions that disagree: add both.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
