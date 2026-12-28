@@ -2629,6 +2629,13 @@ every reader, which is why comparing the readers never showed them.
       `part def S { part e : E; }`, and a requirement `u.e.y >= 3.0` on an S: "consistent" at y = 3, and y is 2 (asked of an E it is
       "inconsistent", which is right). `bindingRows` files the general's binding for E and nobody for the e of S; `verify` is undecided
       there, also where the promise holds. `bounds` files it (`instanceRelationRows` in src/semantics/obligations.ts, the `whole` loop).
+- [ ] **`bounds` misses a value that is stated twice, in two forms** (2026-12-28, published version too). (1) One value that redefines two:
+      `part def A { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def B { attribute x2 : Real = z + 2.0; attribute z :
+      Real; }`, `part def E :> A, B { attribute w : Real :>> x, x2 = 3.0; }`, `part p : E;`: y is 2, and z is 1, of which `bounds`
+      says that it has no end. `contradictedBindingOf` (src/semantics/defining-equation.ts) gives the first binding the value stands
+      beside, and the second is filed by nobody. (2) Two texts: `attribute s : String = "a";` in a general and `:>> s = "b"` in a
+      special, both with `=`: there is no such special, and `bounds` gives its other values the ends they would have. Of two numbers or
+      two Booleans it says `vacuous`. `bindingRows` files no row for a text.
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
