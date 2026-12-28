@@ -1783,10 +1783,10 @@ const targetBySpecialisation: ValidationRule = {
       if (rows.length === 0) continue;
       if (rows.length <= TARGET_CONTEXT_FOLD) {
         for (const inst of rows) {
-          out.push(mk(inst.message, anchorFor(model, check, inst), inst.result === 'violated' ? 'warning' : 'info'));
+          out.push({ ...mk(inst.message, anchorFor(model, check, inst), inst.result === 'violated' ? 'warning' : 'info'), relationId: el.id });
         }
       } else {
-        out.push(...foldTargetRows(model, check, rows));
+        out.push(...foldTargetRows(model, check, rows).map((d) => ({ ...d, relationId: el.id })));
       }
     }
     return atWritten(model, out);
@@ -1854,6 +1854,7 @@ const constraintByInstance: ValidationRule = {
           ...(row.instances ? { instances: row.instances } : {}),
           ...(row.instance !== undefined ? { instance: row.instance } : {}),
           ...(row.relation !== undefined ? { relation: row.relation } : {}),
+          relationId: el.id,
         });
       }
     }
@@ -1874,7 +1875,9 @@ const constraintByInstance: ValidationRule = {
 type Sweep = ConstraintCheck[];
 /** Findings of a reading of the model ({@link pathValuesNested}), each at an element the model has. */
 function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
-  return writtenModel(reading) === reading ? found : found.map((d) => (d.elementId === undefined ? d : { ...d, elementId: writtenElement(reading, d.elementId) }));
+  if (writtenModel(reading) === reading) return found;
+  const written = (id: string | undefined): string | undefined => (id === undefined ? undefined : writtenElement(reading, id));
+  return found.map((d) => (d.elementId === undefined ? d : { ...d, elementId: written(d.elementId), ...(d.relationId !== undefined ? { relationId: written(d.relationId) } : {}) }));
 }
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function* sweepConstraints(model: Model): Steps<Sweep> {
