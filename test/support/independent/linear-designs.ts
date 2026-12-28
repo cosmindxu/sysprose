@@ -61,12 +61,15 @@ const rel = (left: Sum, op: Op, right: Sum | number): Relation => ({ left, op, r
 const of = (subject: string, t: Term): string => (subject === '' ? t.text : t.text.replace(/\b(?!sum\b)[a-z]\w*(\.\w+)*/g, (path) => `${subject}.${path}`));
 
 /** A drawing whose types no design meets is drawn again: what follows from a contradiction is asked elsewhere. */
-export function drawDesigns(seed: number): DrawnDesigns {
+export function drawDesigns(seed: number, inherited = false): DrawnDesigns {
   for (let k = 0; ; k++) {
-    const drawn = new Designs(new Draw(seed * 1009 + k)).drawn();
+    const drawn = new Designs(new Draw(seed * 1009 + k), inherited).drawn();
     if (drawn.places.every((p) => mayHold({ all: [...p.facts, ...p.given] })) && drawn.asked.every((r) => mayHold({ all: [...r.limits, ...r.assumes, ...r.requires] }))) return drawn;
   }
 }
+
+/** Designs with an interface each, and specials that say something of the ports they inherit. */
+export const drawInherited = (seed: number): DrawnDesigns => drawDesigns(seed, true);
 
 class Designs {
   private readonly out: string[] = [];
@@ -79,7 +82,8 @@ class Designs {
   /** What `F` and `p` may give anew. */
   private readonly defaults: string[] = [];
   private count = 0;
-  constructor(private readonly d: Draw) {}
+  /** `inherited`: every design has an interface, and a special that says something of the ports it inherits. */
+  constructor(private readonly d: Draw, private readonly inherited = false) {}
 
   private limit(): number { return this.d.upTo(13) / 2; }
   /** A relation about what the part has, and the text of it with `subject` before each name. */
@@ -97,12 +101,13 @@ class Designs {
     const { d } = this;
     this.attributes();
     if (d.chance(0.5)) this.parts();
-    if (d.chance(0.35)) this.interface();
+    if (this.inherited || d.chance(0.35)) this.interface();
     for (let n = d.upTo(3); n > 0; n--) this.fact(this.body, this.facts);
     this.out.push(`part def E { ${this.body.join(' ')} }`);
     const e: Place = { name: 'E', kinds: ['E'], facts: this.facts, given: this.given };
     const places = [e];
-    if (d.chance(0.35)) places.push(this.special('part def F :> E', 'F', e, ['F', 'E']));
+    if (this.inherited || d.chance(0.35)) places.push(this.special('part def F :> E', 'F', e, ['F', 'E']));
+    if (this.inherited && d.chance(0.4)) places.push(this.special('part def G :> F', 'G', places.at(-1)!, ['G', 'F', 'E']));
     const typed = places.at(-1)!;
     const satisfied = d.chance(0.35) ? this.special(`part p : ${typed.name}`, 'p', typed, typed.kinds) : undefined;
     for (let n = 2 + d.upTo(3); n > 0; n--) this.requirement(d.of(places).name);
@@ -169,6 +174,7 @@ class Designs {
     const loss = this.limit();
     const op = d.of(['==', '<=', '=='] as const);
     const own = d.chance(0.5);
+    if (this.inherited && d.chance(0.5)) return this.byGap(loss, op, d.chance(0.5));
     this.out.push(
       'port def O { attribute v : Real; } port def I { attribute v : Real; }',
       `interface def L { end port x : O; end port y : I;${own ? ` attribute loss : Real = ${real(loss)};` : ''} assert constraint { y.v ${op} x.v + ${own ? 'loss' : real(loss)} } }`,
@@ -179,6 +185,23 @@ class Designs {
     this.terms.push({ text: 'o.v', is: { 'o.v': 1 } }, { text: 'i.v', is: { 'i.v': 1 } });
     this.forms.push('the ends of an interface');
   }
+
+  /** The same by an attribute of the interface, or of a part that refers to the two ports. */
+  private byGap(loss: number, op: '==' | '<=', part: boolean): void {
+    this.out.push(
+      'port def O { attribute v : Real; } port def I { attribute v : Real; }',
+      `${part ? 'part def L { ref port x : O; ref port y : I;' : 'interface def L { end port x : O; end port y : I;'} attribute gap : Real = y.v - x.v; assert constraint { gap ${op} ${real(loss)} } }`,
+    );
+    this.body.push(`port o : O; port i : I; ${part ? 'part l : L { ref port :>> x = o; ref port :>> y = i; }' : 'interface l : L connect o to i;'}`);
+    const gap = { 'i.v': 1, 'o.v': -1 };
+    this.facts.push(rel(gap, op, loss));
+    this.terms.push({ text: 'o.v', is: { 'o.v': 1 } }, { text: 'i.v', is: { 'i.v': 1 } }, { text: 'l.gap', is: gap });
+    this.forms.push('the ends of an interface');
+    this.again = [part ? 'part :>> l;' : 'interface :>> l;'];
+  }
+
+  /** What a special may write of the interface it inherits, which changes nothing of what that says. */
+  private again: readonly string[] = ['interface :>> l;', 'interface ll :>> l;'];
 
   /** What a part asserts, in place or by a definition. */
   private fact(body: string[], facts: Relation[]): void {
@@ -210,7 +233,8 @@ class Designs {
       given.splice(given.findIndex((r) => r.left[a] === 1), 1, rel({ [a]: 1 }, '==', v));
       if (name === 'F') this.defaults.splice(this.defaults.indexOf(a), 1);
     }
-    if (d.chance(0.5)) this.fact(body, facts);
+    if (this.inherited && d.chance(0.3)) body.push(d.of([...this.again, 'port :>> o;']));
+    if (d.chance(this.inherited ? 0.85 : 0.5)) this.fact(body, facts);
     this.out.push(`${head} { ${body.join(' ')} }`);
     return { name, kinds, facts, given };
   }

@@ -1,0 +1,77 @@
+/**
+ * What an interface that a part inherits asserts of the ports of that part.
+ *
+ * L says that y is x and one more; `interface l : L connect o to i;` in E says it of the ports of every E, and so of every F that
+ * specialises E (SysML v2 7.13, KerML 8.4.3: a special has the features of its general). F says `o.v + 2.0 * i.v > 2.0`. By hand,
+ * with o.v = i.v - 1.0, that is i.v > 1.0: no F has an i.v of 0.5, and one of 1.5 can be. Read in E alone, the interface left the
+ * ports of F free, and `consistency` had an F with 0.5.
+ */
+import { describe, expect, it } from 'vitest';
+import { boundsReport, consistencyReport, refinementReport, verifyModel } from '../../src/api/verification';
+import { loadModelText } from '../../src/text/load';
+
+const HEAD = `private import ScalarValues::*; port def O { attribute v : Real; } port def I { attribute v : Real; }
+  interface def L { end port x : O; end port y : I; assert constraint { y.v == x.v + 1.0 } }
+  interface def Gap { end port x : O; end port y : I; attribute gap : Real = y.v - x.v; assert constraint { gap == 1.0 } }
+  part def Pair { ref port x : O; ref port y : I; assert constraint { y.v == x.v + 1.0 } }`;
+const E = (l = 'interface l : L connect o to i;'): string => `part def E { port o : O; port i : I; ${l} }`;
+const SAYS = 'assert constraint { o.v + 2.0 * i.v > 2.0 }';
+const load = async (body: string) => (await loadModelText(`package P { ${HEAD} ${body} }`, { fileName: 'm.sysml' })).model!;
+/** Can one of `kind` have an i.v of at most `most`? */
+const canBe = async (body: string, kind: string, most: string, i = 'e.i.v'): Promise<string> => {
+  const { groups } = await consistencyReport(await load(`${body} requirement r1 { subject e : ${kind}; require constraint { ${i} <= ${most} } }`));
+  expect(groups).toHaveLength(1);
+  return groups[0]!.outcome;
+};
+
+describe('an inherited interface is said of the ports of the special', () => {
+  const MODELS: [string, string, string?, string?][] = [
+    ['the general itself', `part def E { port o : O; port i : I; interface l : L connect o to i; ${SAYS} }`, 'E'],
+    ['a special', `${E()} part def F :> E { ${SAYS} }`],
+    ['a special of a special', `${E()} part def F0 :> E; part def F :> F0 { ${SAYS} }`],
+    ['an interface with no name', `${E('interface : L connect o to i;')} part def F :> E { ${SAYS} }`],
+    ['a special that has a port anew', `${E()} port def O2 :> O { attribute w : Real; } part def F :> E { port :>> o : O2; ${SAYS} }`],
+    ['a special that gives a port a default', `${E()} part def F :> E { port :>> o { attribute :>> v default = 3.0; } ${SAYS} }`],
+    ['a special that has the interface anew', `${E()} part def F :> E { interface :>> l { attribute q : Real; } ${SAYS} }`],
+    ['by an attribute of the interface', `${E('interface l : Gap connect o to i;')} part def F :> E { ${SAYS} }`],
+    ['by that, in an interface with another name', `${E('interface l : Gap connect o to i;')} part def F :> E { interface ll :>> l; ${SAYS} }`],
+    ['of two generals', `part def E1 { port o : O; port i : I; } part def E2 :> E1 { interface l : L connect o to i; } part def E3 :> E1 { attribute z : Real; } part def F :> E2, E3 { ${SAYS} }`],
+    ['by a part that refers to the ports', `${E('part u : Pair { ref port :>> x = o; ref port :>> y = i; }')} part def F :> E { ${SAYS} }`],
+    ['between the ports of parts', `part def A { port o : O; } part def B { port i : I; } part def E { part a : A; part b : B; interface l : L connect a.o to b.i; } part def F :> E { assert constraint { a.o.v + 2.0 * b.i.v > 2.0 } }`, 'F', 'e.b.i.v'],
+    ['of a part inside', `${E()} part def G { part p : E; } part def F :> G { assert constraint { p.o.v + 2.0 * p.i.v > 2.0 } }`, 'F', 'e.p.i.v'],
+  ];
+  it.each(MODELS)('%s', async (_name, body, kind = 'F', i = 'e.i.v') => {
+    expect(await canBe(body, kind, '0.5', i)).toBe('inconsistent');
+    expect(await canBe(body, kind, '1.5', i)).toBe('consistent');
+  }, 30_000);
+
+  it('and the end itself, asked through the special, is its port', async () => {
+    expect(await canBe(`${E()} part def F :> E { assert constraint { i.v >= 2.0 } }`, 'F', '0.5', 'e.l.y.v')).toBe('inconsistent');
+  }, 30_000);
+});
+
+describe('and in every command', () => {
+  const BODY = `${E()} part def F :> E { ${SAYS} constraint k { i.v > 1.0 } constraint n { i.v >= 1.5 } } part p : F; constraint kp { p.i.v > 1.0 }`;
+
+  it('a proof has it', async () => {
+    const { results } = await verifyModel(await load(BODY), { engine: 'smt' });
+    const of = Object.fromEntries(results.map((r) => [r.clause.qualifiedName, r.claim]));
+    expect([of['P::F::k'], of['P::kp']]).toEqual(['proved', 'proved']);
+    expect(of['P::F::n']).not.toBe('proved');
+  }, 30_000);
+
+  it('a bound has it, of the special and of a part', async () => {
+    const model = await load(BODY);
+    for (const measure of ['P::F::i::v', 'P::p::i::v']) {
+      const { bounds } = await boundsReport(model, { measure, sense: 'min', freeAll: true });
+      expect(bounds.map((b) => [b.outcome, b.value])).toEqual([['infimum', 1]]);
+    }
+  }, 30_000);
+
+  it('a refinement that rests on it is not called refuted', async () => {
+    const model = await load(`${E()} part def F :> E; part def T { part f : F; } part t : T;
+      requirement sys { subject s : T; require constraint { s.f.i.v > 1.0 } } requirement comp { subject f : F; require constraint { f.o.v > 0.0 } }
+      satisfy sys by t; satisfy comp by t.f;`);
+    expect((await refinementReport(model)).groups.map((g) => g.outcome)).toEqual(['inconclusive']);
+  }, 30_000);
+});

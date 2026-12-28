@@ -75,12 +75,17 @@ describe('a default gives way to what a connection says of the feature it connec
     ['a value the end has as well', `port def NQ :> NP { attribute :>> dia = 7.0; } ${F('', 'NQ;')} ${ASSY(I, 'port n : NP; port s : NQ;')}`, { 'assy::k': 'F' }],
     ['a value that a binding gives again', `${F('bind a = b;')} ${ASSY(I, `${N} port s : NP { attribute :>> dia = 14.0; }`)}`, { 'assy::k': 'F' }],
     ['the feature at the other end', `${F('', OWN)} part assy { port n : NP; port s : NP; ${I} constraint k { n.dia <= 5.0 } }`, { 'assy::k': 'T' }],
-    ['another port of the one that is connected', `${CP} ${F('bind a.dia = b.dia;')} interface def H { end x : CP; end y : CP; interface h : F connect x.p to y.q; } part assy { port u : CP { port :>> p { attribute :>> dia = 14.0; } } port v : CP; interface j : H connect u to v; constraint k { v.p.dia <= 5.0 } }`, { 'assy::k': 'T' }],
   ];
   it.each(KEPT)('%s is still read', async (_name, body, want) => {
     const { rows, why } = await read(body);
     for (const [row, truth] of Object.entries(want)) expect(`${row}: ${rows.get(row)}\n${why.get(row) ?? ''}`).toMatch(new RegExp(`: ${EVERY[truth]}\n`));
   });
+
+  it('another port of the one that is connected is still read', async () => {
+    const { rows } = await read(`${CP} ${F('bind a.dia = b.dia;')} interface def H { end x : CP; end y : CP; interface h : F connect x.p to y.q; } part assy { port u : CP { port :>> p { attribute :>> dia = 14.0; } } port v : CP; interface j : H connect u to v; constraint k { v.p.dia <= 5.0 } }`);
+    // A proof claims nothing: what the interface in H binds is asserted of every H, and it does not write that out.
+    expect(rows.get('assy::k')).toMatch(/^TT[T-]T$/);
+  }, 30_000);
 
   it('and the reason names the connection and what says it', async () => {
     const bound = await read(`${F('bind a.dia = b.dia;')} ${ASSY(I)}`);

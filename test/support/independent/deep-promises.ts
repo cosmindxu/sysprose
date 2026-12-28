@@ -271,7 +271,7 @@ export function drawDeep(seed: number): DeepModel {
       const { is } = by.get(path)!;
       return is === undefined ? [] : 'var' in is ? [is.var] : 'several' in is ? is.several : varsAt('oneOf' in is ? is.oneOf : is.variantOf);
     };
-    /** Each bound of a value, or of one it is joined to, a little either side, and far beyond: a quarter is less than any sum of two needs. */
+    /** Each bound of a value, or of one it is joined to, a little either side, and far beyond, once so far that it makes up for another: a quarter is less than any sum of two needs. */
     const values = new Map<string, number[]>();
     const joinedTo = (x: string, seen = new Set([x])): Set<string> => {
       for (const e of joined) { const [a, b] = e.of.map(varsAt); for (const [from, to] of [[a!, b!], [b!, a!]]) if (from!.includes(x)) for (const y of to!) if (!seen.has(y)) joinedTo(y, seen.add(y)); }
@@ -280,7 +280,7 @@ export function drawDeep(seed: number): DeepModel {
     for (const x of new Set(parts.flatMap((p) => varsAt(p.path)))) {
       const near_ = joinedTo(x);
       const of = held.flatMap((h) => [h.contract.need, ...(h.contract.assume ? [h.contract.assume] : [])].flatMap((c) => c.bounds.filter(([at_]) => varsAt(join(h.path, at_)).some((y) => near_.has(y))).map(([, k]) => k)));
-      values.set(x, [...new Set([-50, 50, ...of.flatMap((k) => [k - 0.25, k, k + 0.25])])]);
+      values.set(x, [...new Set([-50, 50, 200, ...of.flatMap((k) => [k - 0.25, k, k + 0.25])])]);
     }
     /** Every system of the parts `of`, by turns. */
     const systems = (of: readonly Part[], look: (w: World) => boolean | void): void => {

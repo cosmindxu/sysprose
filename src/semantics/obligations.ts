@@ -133,11 +133,12 @@ import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedCl
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
+import { assertedByUsages } from './inherited-assertions';
 import { unreadHere, writtenModel } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
-import { callsSomething } from './expression-tokens';
+import { callsSomething, isAbsentValue } from './expression-tokens';
 import { type DerivationMemo } from './units-eval';
 import { aboutOf, type About } from './unread-reach';
 
@@ -1006,6 +1007,9 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
   const short = new Map<Obligation, About | undefined>();
   for (const r of rows) {
     if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;
+    // A feature of which there is none has no value, whatever has one, and a binding that lists its two ends says no more.
+    if (r.source === 'feature-value' && isAbsentValue(model.get(r.instance?.baseId ?? r.element.id)?.attrs.value)) continue;
+    if (r.source === 'bind' && r.vars.length === 2) continue;
     const about = aboutOf(model, r.instance?.baseId ?? r.element.id, r.expression);
     const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
     if (about === undefined || about.nothing || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
@@ -2868,6 +2872,15 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
       // instance below this one.
       if (leading.size > 0) nested(holder, path, filedAt.get(path) ?? 0);
     }
+    if (bindings) return;
+    // What the usages it has assert of features beside them: an interface of a general connects the ports of this one.
+    for (const { constraint, path: below, as } of assertedByUsages(model, context)) {
+      const at = `${path}::${below.join('::')}`;
+      const key = `${constraint.id} ${at}`;
+      if (done.has(key)) continue;
+      done.add(key);
+      file(inheritedAssertRow(model, constraint, context, path, at, as, memo));
+    }
   };
   // How many bindings deep the instance a binding is filed for is, along the chain of instances that led to it: a
   // definition that holds a usage typed by one that holds the first again (A's `part b : B { bind xb = La; }` in B's
@@ -3126,6 +3139,27 @@ function instanceAssertRow(
     ...readFields(reading),
     instance: { baseId: el.id, contextId: context.id, path },
   };
+}
+
+/**
+ * What is asserted of the usages of `holder` that read features beside them ({@link assertedByUsages}), a row each over the names
+ * of `holder`: what an interface says of the two ports it connects, for who asks of a part what the model states of it.
+ */
+export function usageAssertRows(model: Model, holder: ElementRecord): Obligation[] {
+  const path = sharedDefinitions(model).instanceNameOf(holder.id);
+  const memo: DerivationMemo = new Map();
+  return assertedByUsages(model, holder).map(({ constraint, path: below, as }) => inheritedAssertRow(model, constraint, holder, path, `${path}::${below.join('::')}`, as, memo));
+}
+
+/** What `el` asserts of a usage `at` that `context`, read as the instance `path`, has: over the names of `context` ({@link assertedByUsages}). */
+function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: { text: string } | { why: string }, memo: DerivationMemo): Obligation {
+  const text = 'text' in as ? as.text : (el.attrs.expression as string);
+  const row = instanceAssertRow(model, { ...el, ownerId: context.id, attrs: { ...el.attrs, expression: text } }, context, path, memo);
+  const element = instanceElement(model, el, at);
+  const instance = { baseId: el.id, contextId: context.id, path, text };
+  if ('text' in as) return { ...row, element, instance };
+  const encodable: Encodable = { reason: 'unread-definition', detail: `what \`${text}\` says in ${at} is not read: ${as.why}` };
+  return { ...row, element, instance, node: null, encodable, status: statusOf(encodable) };
 }
 
 /**

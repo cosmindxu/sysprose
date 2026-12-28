@@ -2492,7 +2492,8 @@ that load lose something on a save, all through a file of theirs with a syntax e
       in Drive's version history. Say so after the save, and say it in the user guide. Shown on the fake drive only.
 - [ ] **The second readers of the tests draw their numbers from short lists**, none longer than four digits, and machines compute with whole
       numbers only. That is why the rounding above stayed unseen. Draw long, very large and very small numbers too.
-- [ ] **`check` ends with "OK", exit 0 and `"ok": true` over a violated requirement or `assert constraint`**; `--strict` fails on that,
+- [ ] **`check` ends with exit 0 and `"ok": true` over a violated requirement or `assert constraint`** (its summary line says so since
+      2026-12-28; the exit code and the JSON are to be settled); `--strict` fails on that,
       and not on a requirement that could not be judged. "OK" means that the file loads. A pipeline that runs `check` alone, as in the
       install guide, passes a design that breaks a requirement. Say on that line what is violated and what is not judged, and
       decide which exit code each has.
@@ -2576,6 +2577,11 @@ every reader, which is why comparing the readers never showed them.
 - [x] **Machines and runs that begin later, or in a part that gives a value anew**: the row of a definition's machine called a state
       unreachable that a part reaches; a state definition used only inside a state was walked from the values at the start; a run of an
       action showed a value from before an inherited step that was stated anew. DONE 2026-12-27 (`test/unit/values-of-another.test.ts`).
+- [ ] **Right answers the reading of constraints with parameters and sums leaves undecided** (2026-12-27): a value that a type gives by
+      `default`, where a binding in another part of the model may replace it (`CH1::P::c` of the differential table); a sum over several
+      parts once values are released, or in `refine`; "every part is at most 5, so every part is at most 6" with no stated value; a
+      constraint of another part named by a path (`assert eng.c;`); a fixed value in one general beside a default in an unrelated one.
+      `reach` prints a guard with the body of the calculation put in, not as it is written.
 - [ ] **What is left of machines and runs** (2026-12-27). (1) `t1` is called dead, but a completion in another region may come first: `item
       def e2; part h { attribute g : Integer := 0; exhibit state st parallel { state s1 { entry; then a; state a; state b; transition t1
       first a if g == 1 then b; transition t2 first a accept e2 then b; } state s4 { entry; then c; state c; transition t3 first c accept

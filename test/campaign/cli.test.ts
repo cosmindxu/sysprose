@@ -100,6 +100,23 @@ describe('L7 — CLI contract', () => {
     expect(r.code).toBe(0);
   }, 60_000);
 
+  it('says OK only where no constraint is violated and none was left unjudged, and keeps its exit code', () => {
+    const last = (body: string, ...more: string[]): { code: number; line: string } => {
+      const r = run(['-', ...more], `package P { private import ScalarValues::*; ${body} }`);
+      return { code: r.code, line: r.stdout.split('\n').find((l) => l.startsWith('<stdin>: ')) ?? '' };
+    };
+    const met = 'part a { attribute m : Real = 1.0; constraint c { m <= 2.0 } }';
+    const violated = 'part b { attribute m : Real = 3.0; constraint c { m <= 2.0 } }';
+    const open = 'part d { attribute m : Real; constraint c { m <= 2.0 } }';
+    expect(last(met)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: OK — 0 error/) });
+    expect(last(`${met} ${violated}`)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: loads, but 1 constraint violated — 0 error/) });
+    expect(last(`${met} ${open}`)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: loads, but 1 constraint not judged — 0 error/) });
+    expect(last(`${violated} ${violated.replace('part b', 'part e')} ${open}`)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: loads, but 2 constraints violated, 1 not judged — 0 error/) });
+    expect(last(violated, '--strict')).toEqual({ code: 1, line: expect.stringMatching(/^<stdin>: FAILED, 1 constraint violated — 0 error/) });
+    // The language alone was asked: what the design does is told as left out.
+    expect(last(violated, '--only', 'language')).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: OK for language alone — 0 error/) });
+  }, 120_000);
+
   it('checks several files at once and fails if any one fails', () => {
     const r = run([
       `${FIX}/L0-empty-file/fixed.sysml`,
