@@ -3158,7 +3158,9 @@ function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRec
   const element = instanceElement(model, el, at);
   const instance = { baseId: el.id, contextId: context.id, path, text };
   if ('text' in as) return { ...row, element, instance };
-  const encodable: Encodable = { reason: 'unread-definition', detail: `what \`${text}\` says in ${at} is not read: ${as.why}` };
+  // A name that names nothing where it is written is a fault of the text, not of this reading.
+  const written = readRelation(model, el, text, memo).encodable;
+  const encodable: Encodable = written !== true && written.reason === 'unresolved-name' ? written : { reason: 'unread-definition', detail: `what \`${text}\` says in ${at} is not read: ${as.why}` };
   return { ...row, element, instance, node: null, encodable, status: statusOf(encodable) };
 }
 

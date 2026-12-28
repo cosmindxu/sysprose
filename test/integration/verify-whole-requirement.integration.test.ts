@@ -130,6 +130,7 @@ describe('a requirement in the requirement is asked of the part too', () => {
     ['with a limit given anew', 'requirement b : D { attribute :>> lim = 6.0; }'],
     ['with a limit that is worked out', 'requirement b { attribute half : Real = 2.0; attribute lim : Real = half * 2.0; require constraint { c.m <= lim } }'],
     ['with a limit worked out from the part', 'requirement b { subject k : C = c; attribute lim : Real = k.n; require constraint { k.m <= lim } }'],
+    ['with a limit worked out from the part by the name it has around', 'requirement b { attribute lim : Real = c.n; require constraint { c.m <= lim } }'],
     ['where it assumes what holds', 'requirement b { assume constraint { c.n <= 6.0 } require constraint { c.m <= 5.0 } }'],
     ['in a requirement in it', 'requirement a { requirement b : D; }'],
     ['with no name', 'requirement : D;'],
@@ -156,12 +157,6 @@ describe('a requirement in the requirement is asked of the part too', () => {
     expect(await claims(model('requirement b : D { attribute :>> lim = 10.0; }'))).toEqual(['proved', 'proved']);
     expect(await claims(model('requirement b { assume constraint { c.n >= 6.0 } require constraint { c.m <= 5.0 } }'))).toEqual(['proved', 'proved']);
     expect(await claims(model('requirement b { subject k : C = c; attribute lim : Real = 2.0 * k.n; require constraint { k.m <= lim } }'))).toEqual(['proved', 'proved']);
-  });
-  // The proof does not read `lim = c.n` where it is written, and takes what it is about for open (./obligations, tellWhatIsUnread).
-  it('and with a limit worked out from the part by the name it has around the check finds it, and no proof is claimed', async () => {
-    const body = model('requirement b { attribute lim : Real = c.n; require constraint { c.m <= lim } }');
-    expect((await at(body)).filter((r) => r.of === 'P::R::b in P::c1').map((r) => r.claim)).toEqual(['inconclusive']);
-    expect(await checked(body)).toEqual(['satisfied', 'violated']);
   });
   it('and a name in it is that of the package, though the part has one of that name', async () => {
     const asked = (clause: string): Promise<string[]> => claims(model(`requirement b { require constraint { ${clause} } }`, 'attribute t : Real = 20.0; attribute u : Real = 1.0;').replace('c.m <= 50.0', 'c.m <= 50.0 * u'));
