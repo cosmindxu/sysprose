@@ -206,6 +206,8 @@ export interface Facts<S extends Statement> {
   held: ReadonlySet<S>;
   /** Usages of a package it turns out to have to do with, that the reading does not hold whole yet. */
   more: ElementId[];
+  /** Is the value of that name one of these things'? */
+  isOfThing(symbol: string): boolean;
   /** May `statement`, which is not read and would reach `reach`, be about any of these? */
   concerns: (statement: S, reach: RefusalReach) => boolean;
   /** Is `statement` about a part these need not have (`part e : D[0..1]`), and the one asked for is not in? It rules them out no more than its absence does. */
@@ -599,5 +601,5 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, m
     if ([...held, ...unread.map(({ s }) => s)].some(({ rows: [row] }) => `${placeOf(model, row!)}::`.startsWith(`${name}::`))) silent.push({ symbol: name, feature: d.feature, name, why: `how many there are of \`${definitions.nameOf(d.feature) ?? ''}\` is not read, and none may be` });
   }
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
-  return { held, more, concerns, conditional, limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
+  return { held, more, isOfThing, concerns, conditional, limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
 }

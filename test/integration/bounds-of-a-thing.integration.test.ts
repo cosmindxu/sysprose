@@ -207,6 +207,12 @@ describe('what is not read leaves open whether there is such a thing', () => {
     const REAL = 'attribute w : Real;';
     await holds(G(REAL, 'attribute n : Integer;', 'assert constraint { NumericalFunctions::sum(ws.w) + n == 5.5 }'), ['g.m', ['open', 'open']]);
     await holds(G(REAL, 'attribute n : Real;', 'assert constraint { NumericalFunctions::sum(ws.w) + n <= 5.5 } assert constraint { NumericalFunctions::max(ws.w) + n >= 9.5 }'), ['g.m', ['open', 'open']]);
+    // Nor by what is not its own to choose: a constant, a value of a requirement, and a number of another part, which that one limits.
+    const K = 'attribute k : Real = 1.0; part def E { attribute x : Real; attribute y : Real; assert constraint { x >= 2.0 } } part p : E;';
+    await holds(`${K} assert constraint { NumericalFunctions::max(p.y, 1.0) + k <= 1.0 }`, ['p.x', ['open', 'open']], ['p.x', ['open', 'open'], { all: true }]);
+    await holds(`${K} requirement def A { subject q : E; assert constraint { NumericalFunctions::max(q.y, 1.0) + k <= 1.0 } }`, ['p.x, P::E::x', ['open', 'open']]);
+    await holds(`${K} requirement def A { subject q : E; attribute c : Real = 1.0; assert constraint { NumericalFunctions::max(q.y, 1.0) + c <= 1.0 } }`, ['p.x', ['open', 'open']]);
+    await holds('part def W { attribute w : Real; assert constraint { w >= 0.0 } } part def E { attribute x : Real; part ws : W[3]; assert constraint { x >= 2.0 } } part p : E; part o { attribute n : Real; assert constraint { n >= 100.0 } } assert constraint { NumericalFunctions::sum(p.ws.w) + o.n <= 5.5 }', ['p.x', ['open', 'open']]);
     const ALL = 'assert constraint { ws->forAll { in x : W; x.w <= 2.5 } }';
     await holds(G(REAL, '', ALL), ['g.m', ['none', 4]]);
     await holds(G(`${REAL} assert constraint { w >= 3.0 }`, '', ALL), ['g.m', ['open', 'open']]);

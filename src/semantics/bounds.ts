@@ -595,7 +595,7 @@ const NUMBERS_OF: ReadonlySet<string> = new Set(['sum', 'product', 'min', 'max',
  * not read. Nor does `ws->forAll { in w : W; w.m <= 2.5 }` where nothing else reads the m of any. `alone` says of a feature that
  * nothing else reads it.
  */
-function isMetByOne(model: Model, row: Obligation, alone: (id: ElementId) => boolean): boolean {
+function isMetByOne(model: Model, row: Obligation, alone: (id: ElementId, symbol?: string) => boolean): boolean {
   if (row.source !== 'assert' || row.node === null) return false;
   let { node } = row;
   let item: string | undefined;
@@ -627,7 +627,7 @@ function isMetByOne(model: Model, row: Obligation, alone: (id: ElementId) => boo
       return n.path.length === 2 && n.path[0] === item && names.every((x) => x === refText(n)) && of.length > 0 && of.every((id) => effectiveNameOf(model, model.require(id)) === n.path[1] && sortOf(model, id) === 'Real' && alone(id));
     }
     const v = row.vars.find((x) => x.path === refText(n));
-    return v !== undefined && !isReadByNameOnly(model, v.featureId) && row.vars.filter((x) => x.featureId === v.featureId).length === 1 && row.sortPerVar[v.path] === 'Real' && v.restricted === undefined && v.symbol === undefined && alone(v.featureId);
+    return v !== undefined && !isReadByNameOnly(model, v.featureId) && row.vars.filter((x) => x.featureId === v.featureId).length === 1 && row.sortPerVar[v.path] === 'Real' && v.restricted === undefined && v.symbol === undefined && alone(v.featureId, v.qualifiedName);
   });
 }
 
@@ -813,7 +813,9 @@ function gather(
     const near = refusalReaches(reach, { features, symbols: reachedSet.symbols });
     if (near) return [{ ...r, near }];
     // One that shares nothing with the measure moves no end, but may leave no such thing. Not where it need not hold, or can be met.
-    const alone = (id: ElementId): boolean => {
+    const alone = (id: ElementId, symbol?: string): boolean => {
+      // What is said of another's value, or that a constant has one, is not among what holds of these.
+      if (symbol !== undefined && !facts.isOfThing(symbol)) return false;
       const line = redefinedLine(read.model, id);
       const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
       return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
