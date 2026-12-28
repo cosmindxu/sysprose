@@ -56,6 +56,7 @@ export {
 export type { DirtiedRedefinitions, RedefinitionToRetarget } from './serializer';
 export { measureTextHealth, serializeUserModelSignals } from './health';
 export type { MeasuredText, TextSignals } from './health';
+export { typedValueAttrs, withTypedValue } from './value-text';
 export { lex } from './lexer';
 export type { Token, TokenKind } from './lexer';
 

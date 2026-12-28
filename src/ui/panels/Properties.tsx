@@ -49,6 +49,7 @@ import {
 import { DIMENSIONLESS, dimEqual, dimToString } from '@semantics/units';
 import { dimensionalFacets } from '@semantics/units-eval';
 import { evidenceRowAt, inLibrary, proveInTerminalHint, useAppStore } from '../store';
+import { scheduleParserWarmUp } from '../parser-warmup';
 import { ImpactGraph } from './ImpactGraph';
 
 /** Read an attribute as a display string (empty for absent/non-primitive). */
@@ -57,6 +58,11 @@ function attrString(el: ElementRecord, key: string): string {
   if (v === undefined || v === null) return '';
   if (typeof v === 'object') return '';
   return String(v);
+}
+
+/** What the element stores of its value, as one string to compare it by. */
+function valueHeld(el: ElementRecord | undefined): string {
+  return JSON.stringify([el?.attrs.value, el?.attrs.unit, el?.attrs.valueText]);
 }
 
 /** Label for an element used in read-only relationship lists. */
@@ -280,6 +286,11 @@ export function Properties(): JSX.Element {
   const facets = el && !quantity && el.attrs.value !== undefined ? dimensionalFacets(model, el.id) : undefined;
   const unreadQuantity = facets !== undefined && (facets.unit !== undefined || facets.kindDimension !== undefined);
 
+  // What was typed in the Value box, for as long as the element holds what was read from it (`held`): the element keeps
+  // a value and its unit apart, and the box goes on showing `3000 [kg]`. `unit` is the one the element had when the
+  // typing began, which the box did not show: it stays while none is typed, and one typed can be deleted again.
+  const [typedValue, setTypedValue] = useState<{ id: ElementId; text: string; unit: string; held: string } | null>(null);
+
   const [targetUnit, setTargetUnit] = useState('');
   const [showImpact, setShowImpact] = useState(false);
   // Which free-text box was last refused, and on which element. A note body has
@@ -381,6 +392,14 @@ export function Properties(): JSX.Element {
 
   function setAttrOrClear(key: string, value: string): void {
     setAttr(id, key, value as AttrValue);
+  }
+
+  const typing = typedValue !== null && typedValue.id === id && typedValue.held === valueHeld(el) ? typedValue : null;
+
+  function commitValue(text: string): void {
+    const unit = typing?.unit ?? attrString(el!, 'unit');
+    setAttr(id, 'value', text, { unit });
+    setTypedValue({ id, text, unit, held: valueHeld(useAppStore.getState().model.get(id)) });
   }
 
   /**
@@ -535,8 +554,10 @@ export function Properties(): JSX.Element {
             <label>Value</label>
             <input
               data-testid="prop-value"
-              value={attrString(el, 'value')}
-              onChange={(e) => setAttrOrClear('value', e.target.value)}
+              value={typing?.text ?? attrString(el, 'value')}
+              // Read by the parser at each key: built while the page is idle, if it is not yet.
+              onFocus={() => scheduleParserWarmUp()}
+              onChange={(e) => commitValue(e.target.value)}
             />
           </div>
         )}

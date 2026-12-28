@@ -11,7 +11,9 @@
 
 import { pathValuesNested } from '@semantics/path-values';
 import { withWritten } from '@semantics/written-text';
+import { withTypedValue } from '../text/value-text';
 import {
+  type AttrValue,
   type ElementId,
   type ElementRecord,
   type Model,
@@ -482,17 +484,26 @@ export class ModelApi {
 
   /* ───────────────────────────── Mutation ───────────────────────────────── */
 
-  /** Create an element (passthrough to the model). */
+  /**
+   * Create an element (passthrough to the model). A value given as text (`attrs: { value: '3000 [kg]' }`) is read as
+   * the model's text would be, so the element holds 3000 and its unit apart; one given with its `unit` is taken as it is.
+   */
   create(eClass: string, opts: CreateElementOptions = {}): ElementRecord {
-    return this.model.create(eClass, opts);
+    if (typeof opts.attrs?.value !== 'string') return this.model.create(eClass, opts);
+    const read = Object.entries(withTypedValue(opts.attrs)).filter((e): e is [string, AttrValue] => e[1] !== undefined);
+    return this.model.create(eClass, { ...opts, attrs: Object.fromEntries(read) });
   }
 
-  /** Update an element (passthrough to the model). */
+  /** Update an element (passthrough to the model). A value given as text is read as {@link create} reads it. */
   update(
     id: ElementId,
     patch: Partial<Omit<ElementRecord, 'id' | 'ownerId'>>,
   ): ElementRecord {
-    return this.model.update(id, patch);
+    if (typeof patch.attrs?.value !== 'string') return this.model.update(id, patch);
+    const unit = this.model.get(id)?.attrs.unit;
+    // A key set to `undefined` is taken off (`Model.update`), which its type does not say.
+    const attrs = withTypedValue(patch.attrs, typeof unit === 'string' ? unit : undefined) as Record<string, AttrValue>;
+    return this.model.update(id, { ...patch, attrs });
   }
 
   /**

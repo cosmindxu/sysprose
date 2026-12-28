@@ -23,7 +23,7 @@ import { useAppStore } from '../store';
 import { useRovingMenu } from './useRovingMenu';
 import { Collaborate } from './Collaborate';
 import { DriveMenu } from './DriveMenu';
-import { VIEW_COMMANDS, runExportSysml, runSave } from '../commands';
+import { VIEW_COMMANDS, runExportJson, runExportSysml, runSave } from '../commands';
 import { svgFromDiagram, type DiagramGraph, type ViewKind } from '@diagram/index';
 import { detectFormat, downloadText, downloadBytes, openTextFile } from '@persistence/index';
 import { exportFmu, fmiModelDescription } from '@interop/index';
@@ -325,7 +325,6 @@ export function Toolbar(): JSX.Element {
   const listProjects = useAppStore((s) => s.listProjects);
   const importModel = useAppStore((s) => s.importModel);
   const importFmi = useAppStore((s) => s.importFmi);
-  const exportModel = useAppStore((s) => s.exportModel);
   const runValidation = useAppStore((s) => s.runValidation);
   const runConstraintCheck = useAppStore((s) => s.runConstraintCheck);
   const simulate = useAppStore((s) => s.simulate);
@@ -580,8 +579,8 @@ export function Toolbar(): JSX.Element {
           testid="tb-export"
           items={[
             { label: 'SysML (.sysml)', testid: 'tb-export-sysml', onClick: () => runExportSysml(), title: 'Export SysML v2 textual notation' },
-            { label: 'Model JSON', testid: 'tb-export-json', onClick: () => exportModel('model-json'), title: 'Export native model JSON' },
-            { label: 'OMG API JSON', testid: 'tb-export-api-json', onClick: () => exportModel('api-json'), title: 'Export OMG API element-graph JSON' },
+            { label: 'Model JSON', testid: 'tb-export-json', onClick: () => runExportJson('model-json'), title: 'Export native model JSON' },
+            { label: 'OMG API JSON', testid: 'tb-export-api-json', onClick: () => runExportJson('api-json'), title: 'Export OMG API element-graph JSON' },
             { label: 'Diagram SVG', testid: 'tb-export-svg', onClick: () => onExportSvg(), disabled: !isGraphView, title: graphOnlyTitle('Export the current diagram as SVG') },
             { label: 'Diagram PNG', testid: 'tb-export-png', onClick: () => void onExportPng(), disabled: !isGraphView, title: graphOnlyTitle('Export the current diagram as PNG') },
             { label: 'FMU (.fmu)', testid: 'tb-export-fmu', onClick: () => onExportFmu(), disabled: !fmuTarget, title: 'Export the selected block (else the first part) as an FMI 3.0 FMU' },

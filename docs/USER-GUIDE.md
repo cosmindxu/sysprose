@@ -154,7 +154,7 @@ examples/uav-isr.sysml: 113 element(s) — 82 node(s), 31 relationship(s), 1 roo
     ...
 ```
 
-**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:527-669`,
+**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:526-668`,
 `src/core/factory.ts:194` (the boot sample), `scripts/sysprose.ts`.
 
 ---
@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:336-349` (`diagramRootId`, the diagram
-scope), `1590-1764` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `3076-3093` (`pinNodePositions`: the move itself), `2668-2727`
+(the grouping); `src/ui/store.ts:337-350` (`diagramRootId`, the diagram
+scope), `1595-1769` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3088-3105` (`pinNodePositions`: the move itself), `2677-2737`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4740-4782` (`openText`: a file opened as text starts afresh).
+`4768-4810` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -700,7 +700,10 @@ terminal lists them in, which depends on where the element stands.
 >
 > 1. **A syntax error does not cancel the apply.** Error recovery produces a
 >    partial reading, and that partial reading becomes your model. The parse
->    errors appear in Problems and in the strip under the editor.
+>    errors appear in Problems and in the strip under the editor, and stay
+>    there through Validate, Check, Solve and Simulate, until the model changes.
+>    **Save** does not store such a reading in this browser, edited or not
+>    ([§8](#8-what-is-kept-and-what-is-not)).
 > 2. **One undo restores exactly what you had** — one snapshot is pushed first,
 >    and that is the whole safety net. A second edit and it is gone.
 > 3. **Editing the model discards unapplied text edits.** A local model edit
@@ -724,16 +727,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1819-1998` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2344-2575` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2266-2317` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2584-2769` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1824-2003` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2353-2584` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2271-2325` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2593-2779` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `925-982` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3371-3402`
-(`createElement`: a new element), `3694-3762` (`reparent`, `reparentMany`: a
-move), `5521-5582` (`libraryNote`: the note that says so), `4119-4132`
-(`applyText`), `4590-4644` (`undo`, `redo`), `5610-5668`
+field's change over typed text), `930-987` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3384-3415`
+(`createElement`: a new element), `3715-3783` (`reparent`, `reparentMany`: a
+move), `5620-5708` (`libraryNote`: the note that says so), `4141-4154`
+(`applyText`), `4614-4672` (`undo`, `redo`), `5736-5794`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -6253,8 +6256,8 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3887-3984` (`runValidation`,
-`solveParametric`: the four buttons), `2577-2769` (`afterSdkEdit`: an SDK edit),
+**Source of truth:** `src/ui/store.ts:3908-4006` (`runValidation`,
+`solveParametric`: the four buttons), `2586-2779` (`afterSdkEdit`: an SDK edit),
 `src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
@@ -6605,6 +6608,18 @@ toolbar says so.
 
 The next save that holds the text takes the note down; **×** hides it.
 
+**A model that is only a partial reading is not stored in this browser**, so a
+good copy saved before stays. It is one after **Apply text → model** over a
+syntax error, or the import of a SysML file with one. The strip says *Not saved in
+this browser: the model is only what could be read of a text with a syntax error
+at line N. Undo, or apply a text without one, then save again. A copy saved
+before is as it was.* An edit does not change that. After an edit the Text view
+holds the model's own text; apply it if the partial reading is the model you
+want. **Export ▾** writes its file and says *Exported, but the model is only what
+could be read of a text with a syntax error at line N.* An attached Google Drive
+file gets the text as typed; after an edit it gets the partial reading, and the
+strip says so.
+
 A third note is about text that *was* applied. When a field's change (a
 Properties box, a rename, a Requirements table cell) went into the model while
 your typed text stood — it stays, as above, when the element is not in the text
@@ -6650,8 +6665,9 @@ touched nothing is never asked; Undo back to the saved model reads saved
 again. An import is not a save. Boxes moved by hand count too: they differ
 from the ones the last **Save**, **Open ▾** or **New** left (a commit in the Versions tab, a branch switch or a save to Google Drive does not hold them, and leaves them unsaved); an apply of text renews every element, so after one the boxes read as moved until the next **Save** (Undo of the apply reads saved). A merge that meets conflicts (**manual**) loads nothing, and
 asks nothing. **Save and continue** is disabled while text
-typed in the Text view has a syntax error — this browser keeps models, not
-text: fix it, or discard it. A command given while the browser is still
+typed in the Text view has a syntax error, or the model is only what could be
+read of such a text — this browser keeps models, not text: fix it, or discard
+it. A command given while the browser is still
 storing a **Save** waits for it; if the browser refuses the save (its storage
 full, or blocked for the site), the command waits, and the question says so.
 With a Google Drive file attached, the question is about that file's unsaved
@@ -6693,17 +6709,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:849-867` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `4136-4235` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4492-4561` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5404-5414` (`mergeLoads`: a merge that loads),
-`5416-5582` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
-a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
+`src/ui/store.ts:854-872` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4158-4257` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4516-4585` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5498-5508` (`mergeLoads`: a merge that loads),
+`5510-5708` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+a save or an export, or kept back and said so), `src/ui/commands.ts:40-130`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
-`leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
+`leaveBeforeUnload`: the tab's question), `1456-1524` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5394-5402` (`askBeforeLeaving`),
+`src/ui/store.ts:5488-5496` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6884,8 +6900,8 @@ first, as Save does — one Undo step — unless it has a syntax error or a
 collaboration room is connected ([§8](#8-what-is-kept-and-what-is-not)). It
 names the file after the project, so save it under the name the command uses.
 
-**Source of truth:** `src/ui/store.drive.ts:568-656` (every sentence the
-feature says), `1241-1255` (the content check), `src/persistence/drive/`,
+**Source of truth:** `src/ui/store.drive.ts:568-662` (every sentence the
+feature says), `1255-1269` (the content check), `src/persistence/drive/`,
 `src/ui/panels/DriveMenu.tsx`, `src/ui/panels/DriveStrip.tsx`,
 `test/e2e/drive.spec.ts` (against faked Google services).
 
@@ -6963,11 +6979,11 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:243`
-(`UNDO_LIMIT`: undo is bounded), `1819-1849` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5755-5878` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:244`
+(`UNDO_LIMIT`: undo is bounded), `1824-1854` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5887-6013` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
-`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:224-336`.
 
 ---
 
@@ -7000,9 +7016,9 @@ quietly go stale.
 |---|---|---|
 | New | Clears the model to an empty `NewModel` package. With work no save holds, the strip under the toolbar asks first ([§8](#8-what-is-kept-and-what-is-not)) — about an attached Google Drive file's unsaved changes instead, when one is attached ([§8.1](#81-google-drive-optional)). One undo restores. The standard library stays loaded. | `tb-new` |
 | Open ▾ | Lists saved projects; picking one replaces the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first | `tb-open` |
-| Save | Writes the model into browser storage under the current project name. No dialog. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
+| Save | Writes the model into browser storage under the current project name. No dialog. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. A model that is only a partial reading of a text with a syntax error is not stored, and the strip says so ([§8](#8-what-is-kept-and-what-is-not)). With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
 | Import | Opens a `.sysml` / `.json` / `.txt` file and **replaces** the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first, once the file is chosen. The imported model is not saved | `tb-import` |
-| The question before a model is replaced | With no Google Drive file attached, on every deployment: before New, Open ▾, Import, a branch switch or a merge that resolves (Versions tab) or joining a room replaces a model with work no save holds, the strip under the toolbar reads *`<project>` has unsaved changes* (`data-status="guard"`, announced as an alert) — **Save and continue** saves the project in this browser, text typed in the Text view applied first (disabled while that text has a syntax error), then goes on; **Discard and continue** (**Join without saving**, before a room join); **Keep editing**. When the browser refuses the save, the command waits and the row says so | `guard-save`, `guard-discard`, `guard-keep` |
+| The question before a model is replaced | With no Google Drive file attached, on every deployment: before New, Open ▾, Import, a branch switch or a merge that resolves (Versions tab) or joining a room replaces a model with work no save holds, the strip under the toolbar reads *`<project>` has unsaved changes* (`data-status="guard"`, announced as an alert) — **Save and continue** saves the project in this browser, text typed in the Text view applied first (disabled while that text has a syntax error, or the model is only the reading of one), then goes on; **Discard and continue** (**Join without saving**, before a room join); **Keep editing**. When the browser refuses the save, the command waits and the row says so | `guard-save`, `guard-discard`, `guard-keep` |
 | Import FMI | Adds a block read from an FMI 3.0 `modelDescription.xml` (adds, does not replace) | `tb-import-fmi` |
 | Export ▾ | The export menu | `tb-export` |
 | Export → SysML (.sysml) | The model as textual notation, text typed in the Text view applied first | `tb-export-sysml` |
@@ -7172,5 +7188,5 @@ over the field's change, which one Undo brings back.
 
 There is no `Ctrl+N`; **New** is a button only.
 
-**Source of truth:** `src/ui/commands.ts:40-113`, `207-442`, `src/ui/App.tsx:144-149`,
+**Source of truth:** `src/ui/commands.ts:40-130`, `224-459`, `src/ui/App.tsx:144-149`,
 `src/ui/panels/RequirementsTable.tsx:575-651` (the reference picker).

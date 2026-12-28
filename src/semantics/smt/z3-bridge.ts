@@ -1062,7 +1062,7 @@ async function checkOn(
  * heap, so their checks cannot race each other.
  */
 /** Experiment switch: SYSPROSE_Z3_GUARDS=off disables the queue, the overlap assertion and the explicit release. */
-const guardsOff = (): boolean => process.env.SYSPROSE_Z3_GUARDS === 'off';
+const guardsOff = (): boolean => typeof process !== 'undefined' && process.env?.SYSPROSE_Z3_GUARDS === 'off';
 
 function serially<T>(entry: CachedModule, fn: () => Promise<T>): Promise<T> {
   if (guardsOff()) return fn();
