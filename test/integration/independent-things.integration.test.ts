@@ -8,5 +8,5 @@ it('an end is that of the thing asked, and none is given where there can be none
 }, 300_000);
 
 it('an end is that of the thing asked, whoever says what holds of it', async () => {
-  await holdTo('ends said from elsewhere', 20, compareSaidFromElsewhere, { comparisons: 140, definite: 70 });
+  await holdTo('ends said from elsewhere', 20, compareSaidFromElsewhere, { comparisons: 220, definite: 130 });
 }, 300_000);

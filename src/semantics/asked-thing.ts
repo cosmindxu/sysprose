@@ -15,7 +15,8 @@
  *    not. The worklist reads all of it ({@link ./obligations}, `whole`); none is read a second way here.
  *  - WHAT IS SAID OF IT ELSEWHERE counts as well: a relation of a package, or of another part, over a value of it. The other thing
  *    that relation names, and each it refers to, has to exist beside it then, so all that holds of that one counts too ({@link
- *    factsOf}). But one that reads a number of it and limits a value of another part by that is said of that part.
+ *    factsOf}). But what another part says of its own by a number of this one, `y <= p.w` in k, is said of k; and so it is where a
+ *    requirement asks it of k.
  *    A value worked out elsewhere from one of it (`c = p.b + 1`), by a package, a requirement or another part, says nothing of p by
  *    itself. Once something limits c, that is said of p, though p.b is a number: it is what the relation over `p.b + 1` would say.
  *    What is said in a type is said by each thing that is one or has one, and by nobody where there is none.
@@ -32,10 +33,11 @@
  *    that number counts: what g, its types and what is asked of it say of it, with the values it is worked out from or limited with
  *    there; what anybody says of it and of numbers alone; and all that is one value with it, `bind g.w = z` or `g.w == z`, z being
  *    5.0. So on through each of these: a number that cannot be is none that h may read, and one of which something is not read leaves
- *    h open. The rest of g, though it cannot be, is no matter of h ({@link factsOf}, the second round).
- *  - WHO ELSE READS IT is not tied to h by it, nor to g: `y <= g.w` in k is said of k's y.
+ *    h open. The rest of g, though it cannot be, is no matter of h ({@link factsOf}, the second round), and neither is who else reads
+ *    that number.
  *  - A CONSTANT, a number of a package itself or of a requirement, is no thing's. What is said of constants alone, read or not, is said
- *    of all who read one of them, and so is that it is one value with another. Nothing else said of it is.
+ *    of all who read one of them; so is that it is one value with another, `bind c = g.w`, and what a package says it is, `c == g.w *
+ *    2.0`. Nothing else said of it is.
  *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each. A part that cannot be made takes no answer
  *    from one it has nothing to do with. A part there need not be counts only where the value asked for is in it.
  */
@@ -44,6 +46,7 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
 import { clashSentence, isAsserted, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
+import { refText, type ExprNode } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
@@ -494,6 +497,13 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   };
   /** Does it reach one of these by a reference of another, `r.dia >= 3.0` where r is given w? */
   const namesThrough = (st: Statement): boolean => named.of(st).some((el) => !roots.has(el.id) && [...leadingFrom(el)].some((f) => st.rows.some((row) => named.mentions(row, f))));
+  /** Does `row` say what a constant is that is read here: one value with another, or, where a package says it, `c == g.w * 2.0`? */
+  const isGiven = (row: Obligation, name: string): boolean => {
+    if (!isConstant(name) || !symbols.has(name)) return false;
+    const { node } = row;
+    const isIt = (side: ExprNode): boolean => side.kind === 'ref' && row.vars.some((v) => v.qualifiedName === name && v.path === refText(side));
+    return isOneValue(row) || (row.source === 'assert' && isOfNone(row) && node?.kind === 'binary' && node.op === '==' && (isIt(node.left) || isIt(node.right)));
+  };
   /** Whose value `v` is: of a thing, or of any one of a type. A symbol a type's things share is that of the one named, or of where it is said. */
   const holderOf = (row: Obligation, v: Obligation['vars'][number]): ElementRecord | undefined => {
     const top = tops.of(v.qualifiedName);
@@ -501,14 +511,16 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     const by = named.topOf(row, v);
     return by !== undefined && isThing(by) ? by : namesIn(v.path).length === 1 ? (tops.of(placeOf(model, row)) ?? top) : top;
   };
-  /** Is it said of what another has that is not one number, `x <= g.w`, and of these by a number alone? Who reads that is not of these by it. */
-  const isOfAnother = ({ rows: [row], contract }: Statement): boolean => {
+  /** Is it said, in another or of one a requirement asks it of, of what that one has: `x <= g.w`, with a number alone of these? */
+  const isOfAnother = ({ rows, contract }: Statement): boolean => (contract !== undefined || !isOfNone(rows[0]!)) && rows.every((row) => {
     // What is not read may be of more than it lists.
-    if (contract !== undefined || !named.listsAll(row!)) return false;
-    const open = row!.vars.filter((v) => !one.has(v.qualifiedName) && v.qualifiedName !== definedBy(row!));
-    if (isOneValue(row!) || open.length === 0 || row!.vars.some((v) => made.has(v.qualifiedName))) return false;
-    return open.every((v) => { const holder = holderOf(row!, v); return holder !== undefined && ((isThing(holder) && holder.eClass !== 'AttributeUsage') || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id); });
-  };
+    if (isOneValue(row) || !named.listsAll(row) || row.vars.some((v) => made.has(v.qualifiedName))) return false;
+    const open = row.vars.filter((v) => !one.has(v.qualifiedName) && v.qualifiedName !== definedBy(row));
+    return open.length > 0 && open.every((v) => {
+      const holder = holderOf(row, v);
+      return holder !== undefined && ((isThing(holder) && holder.eClass !== 'AttributeUsage') || isType(holder)) && !roots.has(holder.id) && !kinds.has(holder.id);
+    });
+  });
   /** Is it said where these are, or by its names of what they have? */
   const isFact = (st: Statement): boolean => {
     const { rows, contract } = st;
@@ -517,6 +529,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     const reads = symbolsIn(rows);
     if (contract !== undefined) {
       if (isAsked(context)) return true;
+      if (isOfAnother(st)) return false;
       // What is asked of every one of a type is asked of these by name.
       if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
     } else if (isOfThing(place) || isAsked(context)) return true;
@@ -528,7 +541,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     // A constant ties nobody to another who reads it. What is said of constants alone holds or does not for all who read one.
     const ofConstants = isOfNone(rows[0]!) && from.every(isConstant);
     // That it is one value with another is said of it as well.
-    if (near !== undefined && contract === undefined && isOneValue(rows[0]!) && from.some((s) => isConstant(s) && symbols.has(s))) return true;
+    if (near !== undefined && contract === undefined && from.some((s) => isGiven(rows[0]!, s))) return true;
     return from.some((s) => isOfThing(s) || made.has(s) || (symbols.has(s) && (!isShared(s) || ofConstants))) || namesOne(st) || (from.every((s) => one.has(s)) && namesThrough(st)) || named.types(st).some((t) => kinds.has(t.id));
   };
   /**
@@ -593,7 +606,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     const of = definedBy(st.rows[0]!);
     const reads = symbolsIn(st.rows);
     if (reads.some((s) => tied.has(s)) || (of !== undefined && symbols.has(of))) return true;
-    if (reads.some((s) => symbols.has(s) && isConstant(s)) && (isOneValue(st.rows[0]!) || reads.every(isConstant))) return true;
+    if (reads.some((s) => isGiven(st.rows[0]!, s) || (symbols.has(s) && reads.every(isConstant)))) return true;
     return reach !== undefined && (reachesAnything(reach) || reach.symbols.some((s) => tied.has(s)) || [...reach.features, ...(reach.extraDeps ?? [])].some((f) => tiedFeatures.has(f)));
   };
   let isJoined = false;
@@ -695,7 +708,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   }
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
   const others = symbolsIn(rows).filter((s) => one.has(s) && !isOfThing(s));
-  const readsNumbers = near === undefined && others.length > 0 && (others.some((s) => !isConstant(s)) || [...statements, ...unread.map(({ s }) => s)].some((st) => isOneValue(st.rows[0]!) && symbolsIn(st.rows).some((s) => others.includes(s))));
+  const readsNumbers = near === undefined && others.some((s) => !isConstant(s) || [...statements, ...unread.map((u) => u.s)].some((st) => isGiven(st.rows[0]!, s)));
   if (near !== undefined) for (const t of near.silent) if (!silent.some((x) => x.symbol === t.symbol && x.why === t.why)) silent.push(t);
   return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, concerns, conditional, limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
 }

@@ -2643,6 +2643,12 @@ every reader, which is why comparing the readers never showed them.
       beside, and the second is filed by nobody. (2) Two texts: `attribute s : String = "a";` in a general and `:>> s = "b"` in a
       special, both with `=`: there is no such special, and `bounds` gives its other values the ends they would have. Of two numbers or
       two Booleans it says `vacuous`. `bindingRows` files no row for a text.
+- [ ] **`bounds` does not see that a part reads what cannot be, where the relation that reads it is not read itself** (2026-12-28,
+      published version too): `part g { attribute w : Real = 3.0; }`, `attribute z : Real = 5.0; bind g.w = z;` and `part h { attribute
+      b : Real; assert constraint { b <= 10.0 } attribute y : Real = NumericalFunctions::max(g.w, 1.0); }`: there is no such h, and
+      `bounds` says that b is at most 10. With `y = g.w + 1.0` it says `vacuous`. What is not read brings no other part in
+      (`factsAbout` in src/semantics/asked-thing.ts), and a relation that one value alone can meet is set aside (`isMetByOne` in
+      src/semantics/bounds.ts). To bring in each part such a relation names will leave right answers undecided; count these first.
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.

@@ -94,7 +94,7 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
   for (let i = 0; i < count; i++) {
     const [op, n] = [d.of(OPS), half()];
     const one = (a: string, b: string): void => { lines.push(d.chance(0.5) ? `bind ${a} = ${b};` : `assert constraint { ${a} == ${b} }`); say([a, b], { [a]: 1 }, '==', { [b]: 1 }); };
-    switch (d.upTo(9)) {
+    switch (d.upTo(12)) {
       case 0: case 1: { const z = like(w); lines.push(`attribute z${i} : Real = ${num(z)};`); is(`z${i}`, z); one('g.w', `z${i}`); break; }
       case 2: { const z = like(c); lines.push(`attribute z${i} : Real = ${num(z)};`); is(`z${i}`, z); one('c', `z${i}`); break; }
       case 3: one('g.w', 'q.w'); break;
@@ -105,7 +105,10 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
         told.push({ claim: unread ? claimOf({ of: [[1, 'w']], op, k: n, unread }, 'g') : { left: { 'g.w': 1 }, op, right: { '': n } }, of: ['g.w'], ...(unread ? { unread } : {}) });
         break;
       }
-      case 6: lines.push(`requirement n${i} { subject s : N; require constraint { s.w ${op} ${real(n)} } }`); for (const t of ['g', 'q']) say([`${t}.w`], { [`${t}.w`]: 1 }, op, { '': n }, { required: true }); break;
+      case 8: { const q = d.of(['q.w', 'g.w']); lines.push(`assert constraint { c == ${q} * 2.0 }`); say(['c', q], { c: 1 }, '==', { [q]: 2 }); break; }
+      case 9: lines.push(`assert constraint { g.w ${op} q.w * 2.0 }`); say(['g.w', 'q.w'], { 'g.w': 1 }, op, { 'q.w': 2 }); break;
+      case 10: { const [q, z] = [d.of(['q.w', 'c']), like(w)]; lines.push(`attribute z${i} : Real = ${num(z)}; bind ${q} = z${i};`); is(`z${i}`, z); say([q, `z${i}`], { [q]: 1 }, '==', { [`z${i}`]: 1 }); break; }
+      case 6: lines.push(`requirement ofN${i} { subject s : N; require constraint { s.w ${op} ${real(n)} } }`); for (const t of ['g', 'q']) say([`${t}.w`], { [`${t}.w`]: 1 }, op, { '': n }, { required: true }); break;
       case 7: {
         lines.push(`part k${i} { attribute x : Real; assert constraint { x <= g.w } assert constraint { x >= ${real(n)} } }`);
         say([`k${i}.x`, 'g.w'], { [`k${i}.x`]: 1 }, '<=', { 'g.w': 1 }, { byReader: true });
