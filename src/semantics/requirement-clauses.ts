@@ -47,12 +47,41 @@ export const isRequirementElement = (el: ElementRecord): boolean => REQUIREMENTS
 /**
  * Is what the attribute `el` is given the value it has, whatever part is made? So is a number a requirement states and a constant of a
  * package, one inside such an attribute (`attribute lims : Lims { attribute :>> max = 3.0; }`) and a `default` of either: no part has
- * them, so none can have another value. A feature of a part is not, nor one of an `attribute def`, which is of whatever has one.
+ * them, so none can have another value. A feature of a part is not. One of an `attribute def` is of whatever has one: it stands where
+ * only such attributes do. Where a part has one as well, each has a value of its own ({@link ./stated-limits}).
  */
 export function standsOutright(model: Model, el: ElementRecord): boolean {
   if (el.eClass !== 'AttributeUsage') return false;
   const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
+  if (owner?.eClass === 'AttributeDefinition') return ofLimitsAlone(model, owner.id, new Set());
   return owner === undefined || owner.eClass.endsWith('Package') || isRequirementElement(owner) || standsOutright(model, owner);
+}
+
+const usesOfKinds = new WeakMap<Model, { rev: number; of: Map<ElementId, ElementRecord[]> }>();
+/** The features that are of the attribute definition `id`, or of a special of it. */
+export function usesOf(model: Model, id: ElementId): readonly ElementRecord[] {
+  let hit = usesOfKinds.get(model);
+  if (hit === undefined || hit.rev !== model.rev) {
+    const of = new Map<ElementId, ElementRecord[]>();
+    for (const f of model.all()) {
+      if (!isUsage(f.eClass) || f.attrs.isLibrary === true) continue;
+      for (const g of generalizationsOf(model, f.id)) if (g.eClass === 'AttributeDefinition' && g.attrs.isLibrary !== true) void (of.get(g.id)?.push(f) ?? of.set(g.id, [f]));
+    }
+    usesOfKinds.set(model, (hit = { rev: model.rev, of }));
+  }
+  return hit.of.get(id) ?? [];
+}
+
+/** Is what is of the attribute definition `id` a limit or a constant, each one, and is there one? One given as a whole is what it is given. */
+function ofLimitsAlone(model: Model, id: ElementId, on: ReadonlySet<ElementId>): boolean {
+  if (on.has(id)) return true;
+  const around = new Set([...on, id]);
+  const uses = usesOf(model, id);
+  return uses.length > 0 && uses.every((f) => {
+    const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
+    if (f.eClass !== 'AttributeUsage' || f.attrs.value !== undefined) return false;
+    return owner?.eClass === 'AttributeDefinition' ? ofLimitsAlone(model, owner.id, around) : standsOutright(model, f);
+  });
 }
 
 /** Is it an `assume` or a `require`, with a body or without? */

@@ -79,6 +79,66 @@ describe('a definition with no subject', () => {
   }, 60_000);
 });
 
+describe('a definition is asked by the requirements that are of it', () => {
+  const D = (more = ''): string => `requirement def D { subject e : E; attribute top : Real default = 4.0; ${more} require constraint { e.m <= top } }`;
+  const FLOOR = 'requirement floor { subject e : E; require constraint { e.m >= 5.0 } }';
+  // `default = 4.0` holds of what gives no other value (KerML 7.4.11), and of `D` itself nothing is asked.
+  it.each([
+    ['its limit given by a usage', `${D()} requirement r : D { attribute :>> top = 6.0; }`, ['r', 'floor'], 6],
+    ['abstract', `abstract ${D()} requirement r : D { attribute :>> top = 6.0; }`, ['r', 'floor'], 6],
+    ['given by a special of it', `${D()} requirement def D2 :> D { attribute :>> top default = 7.0; } requirement r : D2;`, ['r', 'floor'], 7],
+    ['given by a special that nobody uses', `${D()} requirement def D2 :> D { attribute :>> top default = 7.0; }`, ['D2', 'floor'], 7],
+    ['by one in another', `${D().replace('subject e', 'subject x').replace('e.m', 'x.m')} requirement r { subject e : E; requirement q : D { subject x = e; attribute :>> top = 6.0; } }`, ['r', 'floor'], 6],
+    ['in a requirement of it', `requirement def D { subject e : E; attribute top : Real default = 4.0; requirement q { require constraint { e.m <= top } } } requirement r : D { attribute :>> top = 6.0; }`, ['r', 'floor'], 6],
+    ['a clause that is redefined', 'requirement def D { subject e : E; require constraint k { e.m <= 4.0 } require constraint { e.n <= 4.0 } } requirement r : D { require constraint :>> k { e.m <= 9.0 } }', ['r', 'floor'], 9],
+  ])('%s', async (_, text, of, top) => {
+    expect(await onE(`${text} ${FLOOR}`)).toMatchObject({ outcome: 'consistent', of });
+    expect(await most(`${text} ${FLOOR}`)).toEqual(['optimum', top]);
+  }, 60_000);
+  it('with the assumption it gives', async () => {
+    const of = (least: string): string => `requirement def D { subject e : E; attribute least : Real default = 1.0; assume constraint { e.n >= least } require constraint { e.m <= 3.0 } } requirement r : D { ${least} } ${FLOOR} requirement n { subject e : E; require constraint { e.n == 2.0 } }`;
+    expect((await onE(of('attribute :>> least = 9.0;'))).outcome).not.toBe('inconsistent');
+    expect((await onE(of(''))).outcome).toBe('inconsistent');
+  }, 60_000);
+  it('and asks all it says of each that gives nothing else', async () => {
+    expect(await onE(`${D()} ${FLOOR}`)).toMatchObject({ outcome: 'inconsistent', of: ['D', 'floor'] });
+    expect(await onE(`${D()} requirement r : D; ${FLOOR}`)).toMatchObject({ outcome: 'inconsistent', of: ['r', 'floor'] });
+    expect((await onE(`${D()} requirement r : D { attribute :>> top = 6.0; } requirement s : D; ${FLOOR}`)).core).toContain('s');
+    expect((await onE(`${D()} requirement r : D { require constraint { e.n >= 1.0 } } ${FLOOR}`)).outcome).toBe('inconsistent');
+    expect((await onE(`${D()} requirement def B { subject e : E; require constraint { e.n <= 1.0 } } requirement r : B, D; ${FLOOR}`)).outcome).toBe('inconsistent');
+  }, 60_000);
+  it('of a special subject, where nothing is asked of the general one', async () => {
+    const { groups } = await consistencyReport(await load(`${D()} part def F :> E; requirement r : D { subject f : F; attribute :>> top = 4.5; } ${FLOOR}`), {});
+    expect(Object.fromEntries(groups.map((g) => [g.subject?.typeQualifiedName, g.outcome]))).toEqual({ 'P::E': 'consistent', 'P::F': 'inconsistent' });
+  }, 60_000);
+});
+
+describe('a limit with a structure stands as one without', () => {
+  const FLOOR = 'requirement floor { subject e : E; require constraint { e.m >= 5.0 } }';
+  const asks = (lims: string, body = 'attribute l : Lims; require constraint { e.m <= l.max }'): string => `${lims} requirement r { subject e : E; ${body} } ${FLOOR}`;
+  it.each([
+    ['stated', asks('attribute def Lims { attribute max : Real = 3.0; }')],
+    ['by default', asks('attribute def Lims { attribute max : Real default = 3.0; }')],
+    ['worked out', asks('attribute def Lims { attribute half : Real = 1.5; attribute max : Real = half * 2.0; }')],
+    ['one level down', asks('attribute def In { attribute max : Real = 3.0; } attribute def Lims { attribute i : In; }', 'attribute l : Lims; require constraint { e.m <= l.i.max }')],
+    ['in a special of it', asks('attribute def Any { attribute max : Real default = 9.0; } attribute def Lims :> Any { attribute :>> max = 3.0; }')],
+  ])('%s by its definition', async (_, text) => {
+    expect((await onE(text)).outcome).toBe('inconsistent');
+    expect((await onE(text.replaceAll('3.0', '8.0').replaceAll('1.5', '4.0'))).outcome).toBe('consistent');
+    expect(await most(text.replace(FLOOR, ''), true)).toEqual(['optimum', 3]);
+  }, 60_000);
+  it('while a part that has one gives it up', async () => {
+    const lims = (value: string): string => `attribute def Lims { attribute max : Real ${value}; } part def G { attribute g : Lims; }`;
+    const onG = async (body: string): Promise<string> => (await consistencyReport(await load(body), {})).groups.map((g) => g.outcome).join();
+    const high = 'requirement high { subject e : G; require constraint { e.g.max >= 5.0 } }';
+    for (const value of ['= 3.0', 'default = 3.0']) {
+      expect(await onG(`${lims(value)} ${high}`), value).toBe('consistent');
+      expect(await onG(`${lims(value)} ${high} requirement r { subject e : G; attribute l : Lims; require constraint { e.g.max <= l.max } }`), value).toBe('inconsistent');
+    }
+    expect(await most(`${lims('= 3.0')} requirement r { subject e : G; attribute l : Lims; require constraint { e.g.max <= l.max * 2.0 } }`, true, [], 'P::G::g::max')).toEqual(['optimum', 6]);
+  }, 60_000);
+});
+
 describe('a limit a requirement states stands, and a number of the design does not', () => {
   const limits = (top: string, floor: string): string => `requirement a { subject e : E; attribute top : Real ${top}; require constraint { e.m <= top } } requirement b { subject e : E; attribute floor : Real ${floor}; require constraint { e.m >= floor } }`;
   it('in `consistency`: stated, by default, worked out of it, and as a constant of a package', async () => {

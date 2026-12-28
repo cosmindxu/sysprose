@@ -7,12 +7,16 @@
  *    where the other does not read it (it is of another subject), and the other has a clause that is refused.
  *  - WHAT A DEFINITION WITH NO SUBJECT SAYS, read in a requirement that has one, is that one's: of the definition nothing says what
  *    it is about, and a set of requirements on a part never met it.
- *  - Every other row is of the requirement that writes its clause, which is in the set beside those that specialise it.
+ *  - WHAT A DEFINITION SAYS that another requirement of the set is of, is asked by that one, with the limits it gives: `top default = 4.0`
+ *    holds of what gives no other, and nothing asks the definition by itself. So it is of what a requirement specialises on the same
+ *    subject, and an `abstract` definition asks nothing. A definition nobody uses is asked as it is, and one that a `satisfy` names.
+ *  - Every other row is of the requirement that writes its clause.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Contract } from './contracts';
 import type { Obligation } from './obligations';
 import { clausesSaidBy, isRequirementElement, type Said } from './requirement-clauses';
+import { generalizationsOf } from './inheritance';
 import type { DerivationMemo } from './units-eval';
 import { wholeContract } from './whole-contract';
 
@@ -31,27 +35,51 @@ export function requirementReadIn(model: Model, row: Obligation): ElementRecord 
   return el !== undefined && isRequirementElement(el) ? el : undefined;
 }
 
+/** The requirements that are asked by those that specialise them, or by none. */
+function askedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
+  const out = new Set<ElementId>();
+  const satisfied = new Set([...model.all()].flatMap((e) => (e.eClass === 'Satisfy' ? (e.target ?? []) : [])));
+  const subjects = new Map(contracts.map((c) => [c.id, c.subject?.typeId]));
+  const isDefinition = (id: ElementId): boolean => model.get(id)?.eClass.endsWith('Definition') === true;
+  const above = new Map(contracts.map((c) => [c.id, new Set(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]));
+  for (const c of contracts) {
+    if (isDefinition(c.id) && model.get(c.id)!.attrs.isAbstract === true && !satisfied.has(c.id)) out.add(c.id);
+    for (const g of above.get(c.id)!) {
+      if (!subjects.has(g) || satisfied.has(g) || above.get(g)!.has(c.id)) continue;
+      if (isDefinition(g) || subjects.get(g) === subjects.get(c.id)) out.add(g);
+    }
+  }
+  return out;
+}
+
 /** `rows` is the worklist of `model`. */
 export function requirementReadings(model: Model, contracts: readonly Contract[], rows: readonly Obligation[]): RequirementReadings {
   const byId = new Map(contracts.map((c) => [c.id, c]));
   const depth = (c: Contract): number => model.ancestors(c.id).length;
   const inside = new Map<ElementId, Said[]>();
   const parts = new Set<ElementId>();
+  const general = askedByOthers(model, contracts);
+  /** Who writes what is said: the requirement itself, or the one the outermost requirement in it is written in. */
+  const writerOf = (s: Said): ElementId | null => s.through[0]?.ownerId ?? s.clause.ownerId;
   for (const c of [...contracts].sort((a, b) => depth(a) - depth(b))) {
     const req = model.get(c.id);
     if (req === undefined || parts.has(c.id)) continue;
     // One in it that has a subject where this one names none is read by itself.
-    const said = clausesSaidBy(model, req).filter((s) => s.through[0]?.ownerId === c.id && (s.within === c.id || s.refused !== undefined));
+    const said = clausesSaidBy(model, req).filter((s) => (s.within === c.id || s.refused !== undefined) && ((s.through.length > 0 && writerOf(s) === c.id) || general.has(writerOf(s) ?? '')));
     if (said.length > 0) inside.set(c.id, said);
     for (const s of said) if (s.refused === undefined) for (const q of s.through) parts.add(q.id);
   }
 
   const isTyped = (id: ElementId | undefined): boolean => id !== undefined && byId.get(id)?.subject?.typeId != null;
-  const memberOf = (row: Obligation): ElementId | undefined => {
+  const writes = (row: Obligation): ElementId | undefined => {
     const through = row.instance?.through?.[0];
-    const writer = through === undefined ? (row.instance?.requirementId ?? row.requirement?.id) : (model.get(through)?.ownerId ?? undefined);
+    return through === undefined ? (row.instance?.requirementId ?? row.requirement?.id) : (model.get(through)?.ownerId ?? undefined);
+  };
+  const memberOf = (row: Obligation): ElementId | undefined => {
+    const writer = writes(row);
     const readIn = requirementReadIn(model, row)?.id;
     if (writer === undefined || parts.has(writer) || (readIn !== undefined && parts.has(readIn))) return undefined;
+    if (general.has(writer)) return readIn;
     return !isTyped(writer) && isTyped(readIn) ? readIn : writer;
   };
   const rowsOf = new Map<ElementId, Obligation[]>();
@@ -59,20 +87,47 @@ export function requirementReadings(model: Model, contracts: readonly Contract[]
   // The premises of a reading are those of its goals, wherever each is written: one of the goals says whose it is.
   const home = new Map<ElementId, ElementId | undefined>();
   const asked = rows.filter((r) => r.role !== 'axiom' && r.source !== 'none' && r.requirement !== null);
-  for (const r of [...asked.filter((x) => x.role !== 'premise'), ...asked]) if (!home.has(r.requirement!.id)) home.set(r.requirement!.id, memberOf(r));
+  // What a general says is filed for those of it that read it otherwise; the others say it as the nearest that does, or as it is written.
+  const readings = new Map<ElementId, Map<ElementId, Obligation[]>>();
+  const sets = new Map<ElementId, Obligation[]>();
+  for (const r of asked) void (sets.get(r.requirement!.id)?.push(r) ?? sets.set(r.requirement!.id, [r]));
+  for (const r of [...asked.filter((x) => x.role !== 'premise'), ...asked]) {
+    const of = r.requirement!.id;
+    if (home.has(of)) continue;
+    home.set(of, memberOf(r));
+    const writer = writes(r);
+    if (writer === undefined || !general.has(writer) || model.get(r.instance?.contextId ?? '')?.eClass === 'Satisfy') continue;
+    const at = requirementReadIn(model, r)?.id ?? writer;
+    const its = readings.get(writer) ?? new Map<ElementId, Obligation[]>();
+    readings.set(writer, its.set(at, [...(its.get(at) ?? []), ...sets.get(of)!]));
+  }
   for (const r of asked) {
     const id = home.get(r.requirement!.id);
-    if (id !== undefined) add(id, r);
+    if (id !== undefined && !general.has(id)) add(id, r);
+  }
+  for (const c of contracts) {
+    if (general.has(c.id) || parts.has(c.id)) continue;
+    const above = generalizationsOf(model, c.id).map((g) => g.id);
+    const says = new Set((inside.get(c.id) ?? []).map((s) => s.clause.id));
+    for (const g of above) {
+      const its = readings.get(g);
+      if (its === undefined || its.has(c.id)) continue;
+      const at = [...above, g].find((x) => its.has(x));
+      for (const r of its.get(at ?? '') ?? []) if (says.has(r.instance?.baseId ?? r.element.id)) add(c.id, r);
+    }
   }
 
   // What the worklist does not read in the requirement around, for it reads there as where it is written, or is not read.
   const memo: DerivationMemo = new Map();
   for (const [id, said] of inside) {
-    const has = (s: Said): boolean => (rowsOf.get(id) ?? []).some((r) => r.instance?.baseId === s.clause.id && (r.instance.contextId === id || s.refused !== undefined) && r.instance.through?.join(' ') === s.through.map((q) => q.id).join(' '));
+    if (general.has(id)) continue;
+    const heir = (r: Obligation): boolean => r.instance === undefined || [id, ...generalizationsOf(model, id).map((g) => g.id)].includes(requirementReadIn(model, r)?.id ?? '');
+    const has = (s: Said): boolean =>
+      (rowsOf.get(id) ?? []).some((r) => (r.instance?.baseId ?? r.element.id) === s.clause.id && (s.refused !== undefined || (heir(r) && model.get(r.instance?.contextId ?? '')?.eClass !== 'Satisfy')) && (r.instance?.through ?? []).join(' ') === s.through.map((q) => q.id).join(' '));
     const missing = said.filter((s) => !has(s));
     if (missing.length === 0) continue;
     const whole = wholeContract(model, byId.get(id)!, memo, missing);
     for (const r of whole?.rows ?? []) add(id, r);
   }
-  return { members: contracts.filter((c) => !parts.has(c.id)), rowsOf };
+  return { members: contracts.filter((c) => !parts.has(c.id) && !general.has(c.id)), rowsOf };
 }

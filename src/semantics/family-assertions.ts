@@ -85,19 +85,15 @@ export function assertedOfFeatures(model: Model, family: ElementRecord, points: 
       else if ([...lineOf(model, at), ...model.typesOf(at.id)].some((g) => g.attrs.isVariation === true)) unknown = `no selection of the family says which variant \`${name ?? `«${at.eClass}»`}\` is`;
     }
     const keyOf = (c: ElementRecord): string => [c.id, ...way.slice(1).map((s) => s.name ?? s.at.id)].join(' ');
-    for (const f of features) {
+    // One that another redefines is asserted as well: what is of the special is of the general, and `check` asks both.
+    const has = new Set(features);
+    for (const f of features) if (isAssertion(f)) for (const g of redefinedClosure(model, f)) if (isAssertion(g) && g.attrs.isLibrary !== true) has.add(g);
+    for (const f of has) {
       if (!isAssertion(f)) {
         if (f.attrs.isEnd !== true && f.attrs.isVariant !== true && isStructure(f)) visit([...way, { at: f, name: nameOf(model, f) }], of, unknown);
         continue;
       }
       if (f.ownerId === family.id) continue;
-      // Where another redefines it, it is not asserted.
-      for (const g of redefinedClosure(model, f)) {
-        const general = found.get(keyOf(g));
-        if (general === undefined) continue;
-        general.of = general.of.filter((o) => !of.every((c) => o.some((x) => x.point === c.point && x.variant === c.variant)));
-        if (general.of.length === 0) found.delete(keyOf(g));
-      }
       const known = found.get(keyOf(f));
       if (known !== undefined) known.of.push([...of]);
       else for (const a of assertedAt(model, way, f, points, of.length > 0, unknown)) found.set(keyOf(f), { ...a, of: of.length > 0 ? [[...of]] : [] });

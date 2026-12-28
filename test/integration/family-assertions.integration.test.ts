@@ -42,6 +42,7 @@ describe('what a definition asserts of the features of a family is read in each 
     ['the type of a variation', P('Eng { attribute :>> p = 1.0; }', 'Eng { attribute :>> p = 5.0; }', 'assert constraint low { p <= 3.0 }')],
     ['the type of one variant', P('Eng { attribute :>> p = 1.0; }', 'Big { attribute :>> p = 5.0; }')],
     ['one variant itself', P('Eng { attribute :>> p = 1.0; }', 'Eng { attribute :>> p = 5.0; assert constraint low { p <= 3.0 } }')],
+    ['the type of a variation, of a variant whose type redefines the assertion', `part def Soft :> Eng { assert constraint :>> low { p <= 9.0 } } ${P('Eng { attribute :>> p = 1.0; }', 'Soft { attribute :>> p = 5.0; }', 'assert constraint low { p <= 3.0 }')}`],
     ['the type of a variation given by its definition', `part def Eng { attribute p : Real; assert constraint low { p <= 3.0 } }
       variation part def EngV :> Eng { variant part small : Eng { attribute :>> p = 1.0; } variant part big : Eng { attribute :>> p = 5.0; } }
       part def Car { part eng : EngV; } part carB : Car { part :>> eng = EngV::big; } part carS : Car { part :>> eng = EngV::small; }`],
@@ -95,10 +96,12 @@ describe('what a configuration has of its own is read there', () => {
     expect(text.slice(text.indexOf('configuration P::carB'), text.indexOf('configuration P::carS'))).not.toMatch(/violate/i);
   });
 
-  it('an assertion in place of that of the type, in one variant', async () => {
-    // low is `p <= 3.0` with small (1.0) and `p <= 10.0` with big (5.0).
-    const { report, big, small } = await read(P('Eng { attribute :>> p = 1.0; }', 'Eng { attribute :>> p = 5.0; assert constraint :>> low { p <= 10.0 } }', 'assert constraint low { p <= 3.0 }'));
-    expect([big, small, report.exitCode]).toEqual(['holds', 'holds', 0]);
+  it('an assertion that redefines that of the type, in one variant, beside the one it redefines', async () => {
+    // A redefinition is a subsetting (KerML 7.3.4.5): what big's `low` says holds beside `p <= 3.0`, as `check` and `verify` ask it, and p is 5.0.
+    const of = (p: string) => read(P('Eng { attribute :>> p = 1.0; }', `Eng { attribute :>> p = ${p}; assert constraint :>> low { p <= 10.0 } }`, 'assert constraint low { p <= 3.0 }'));
+    const { report, big, small } = await of('5.0');
+    expect([big, small, report.exitCode]).toEqual(['violated', expect.stringMatching(/^holds/), 1]);
+    expect((await of('2.0')).report.exitCode).toBe(0);
   });
 });
 
