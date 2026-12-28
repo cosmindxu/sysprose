@@ -1,6 +1,6 @@
 /**
- * What the text links to a requirement: what satisfies it, what verifies it, what it is derived from. THE reading of the three,
- * for every report that lists links or counts coverage; none looks at the edges by itself.
+ * What the text links to a requirement: what satisfies it, what verifies it, what it is derived from. The reading of the three
+ * for the reports that list links or count coverage. Not every reader asks it yet (TODO.md).
  *
  * A link has two ends, and three forms of the standard write one of them only, or neither as an edge:
  *  - `satisfy r;` with no `by`: "the satisfying feature is considered to be given by the containing definition or usage" (SysML

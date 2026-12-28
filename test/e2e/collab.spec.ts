@@ -87,6 +87,24 @@ test('a link to a room joins nothing until the user says so, and names the relay
   expect(sockets.filter((u) => u.includes(':1234'))).toEqual([]);
 });
 
+test('a link that names only a relay elsewhere: Connect asks before the model or a secret goes there', async ({ page }) => {
+  const sockets: string[] = [];
+  page.on('websocket', (ws) => sockets.push(ws.url()));
+  await page.goto(`/?collabUrl=${encodeURIComponent('ws://relay.test:1238')}`, { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('tb-collab').click();
+  await page.getByTestId('collab-room').fill('team');
+  await page.getByTestId('collab-secret').fill('s3cret');
+  await page.getByTestId('collab-connect').click();
+  const ask = page.getByTestId('collab-invite');
+  await expect(ask).toContainText('team on ws://relay.test:1238');
+  await expect(ask).toContainText('the secret you typed');
+  await expect(ask).not.toContainText('s3cret');
+  await page.waitForTimeout(1000);
+  expect(sockets.filter((u) => u.includes(':1238'))).toEqual([]);
+  await ask.getByTestId('collab-invite-join').click();
+  await expect.poll(() => sockets.filter((u) => u.includes('relay.test:1238/team?token=s3cret')).length).toBeGreaterThan(0);
+});
+
 /** Open the Collaborate popover and wait for the status line to read "Connected". */
 async function openCollabConnected(page: Page): Promise<void> {
   await page.getByTestId('tb-collab').click();

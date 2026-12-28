@@ -2,7 +2,7 @@
  * CollabInvite — asks before a link joins a collaboration room.
  *
  * `?room=…&collabUrl=…` names a room and the relay it is on. Whoever is in the room gets the model this page works on, and may
- * change it, so the link only asks: this strip says which room, on whose relay, and what is shared, and joins on **Join and
+ * change it, so the link only asks (and one that names only a relay asks when the user joins a room of their own there): this strip says which room, on whose relay, and what is shared, and joins on **Join and
  * share**. Neither button has the focus, so no key pressed for something else answers it.
  */
 import { useAppStore, relayOf, roomName } from '../store';
@@ -12,15 +12,16 @@ export function CollabInvite(): JSX.Element | null {
   const connectCollab = useAppStore((s) => s.connectCollab);
   const driveGuard = useAppStore((s) => s.driveGuard);
   if (invite === null) return null;
-  const { room, url } = invite;
+  const { room, url, secret } = invite;
   return (
     <div className="drive-strip" data-testid="collab-invite" role="alert">
       <span className="drive-strip-text">
         This link asks to join the collaboration room <strong>{roomName(room)}</strong> on <strong>{relayOf(url)}</strong>. Everyone
-        in the room will see and can change the model you have open here, and so can the relay. Join only if you know who sent it.
+        in the room will see and can change the model you have open here, and so can the relay
+        {secret !== undefined ? ', which also gets the secret you typed' : ''}. Join only if you know who sent it.
       </span>
       <span className="drive-strip-actions">
-        <button data-testid="collab-invite-join" onClick={() => driveGuard('Join room', 'dirty', () => connectCollab(room, url))}>
+        <button data-testid="collab-invite-join" onClick={() => driveGuard('Join room', 'dirty', () => connectCollab(room, url, secret))}>
           Join and share
         </button>
         <button data-testid="collab-invite-decline" onClick={() => useAppStore.setState((s) => ({ collab: { ...s.collab, invite: null } }))}>

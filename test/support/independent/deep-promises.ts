@@ -188,27 +188,59 @@ export function drawDeep(seed: number): DeepModel {
 
   /* The text. */
   const number = (p: Part): string => (p.if.includes(p.path) ? ' [0..1]' : '');
-  const body = (parts: readonly Part[]): string => parts.filter((p) => !p.path.includes('.')).map((p) => {
+  const body = (parts: readonly Part[], of: string): string => parts.filter((p) => !p.path.includes('.')).map((p) => {
     if (p.is !== undefined && 'several' in p.is) return `part ${p.path} : C[2];`;
     if (p.is !== undefined && 'oneOf' in p.is) return `part ${p.path} : C${p.is.states ? '[1]' : ''} :> ${p.is.oneOf};`;
     if (p.path === 'v') return 'variation part v : C { variant part v1 : C; variant part v2 : C; }';
-    return `part ${p.path} : ${p.type}${number(p)};`;
+    const own = inBody.get(`${of} ${p.path}`);
+    return `part ${p.path} : ${p.type}${number(p)}${own === undefined ? ';' : ` { ${own} }`}`;
   }).join(' ');
-  const clause = (word: string, c: Clause): string => `${word} constraint { ${c.text((p) => (p === '' ? 'x.y' : `x.${p}.y`))} }`;
+  const clause = (word: string, c: Clause, of: Contract): string => `${word} constraint { ${c.text((p) => (p === '' ? `x.${calledIn(of, p)}` : `x.${p}.${calledIn(of, p)}`))} }`;
   // C may have a second name for its value, by what it says of itself: x and y are one in every system, whichever a text speaks of. By a
   // draw of its own, so that the rest of a seed is what it was.
   const inside_ = new Draw(seed * 86028121 + 17);
   const alias = inside_.chance(0.3) ? inside_.of(['bind x = y;', 'bind y = x;', 'flow from y to x;', 'assert constraint { x == y }']) : undefined;
   if (alias !== undefined) ways.push(`${alias} in C`);
+  // The type may give y a number or a default: that is one design's, and a refinement is about every one. And a flow says of two values
+  // what a binding does.
+  const given = inside_.chance(0.35) ? inside_.of([' = 1.0', ' default = 1.0']) : '';
+  if (given !== '') ways.push(`y${given} in C`);
+  const flowing = inside_.chance(0.4);
+  if (flowing) ways.push('each binding as a flow');
+  // Or a part has that second name by its own body alone, whatever C gives x; one that has not is spoken of by y.
+  const inBody = new Map<string, string>();
+  const xOfType = alias === undefined && inside_.chance(0.5) ? inside_.of(['', ' = 1.0', ' default = 1.0', ' = z + 1.0', ' = z + 1.0']) : undefined;
+  if (xOfType !== undefined) {
+    for (const [of, parts] of [['M', ofM], ['S', ofS]] as const) for (const p of parts) {
+      // A variation holds nothing but its variants.
+      if (p.type !== 'C' || p.is === undefined || !('var' in p.is) || p.path.includes('.') || p.path === 'v' || !inside_.chance(0.75)) continue;
+      inBody.set(`${of} ${p.path}`, inside_.of(['bind x = y;', 'bind y = x;', 'flow from y to x;', 'flow from x to y;']));
+      ways.push(`${inBody.get(`${of} ${p.path}`)} in ${of}::${p.path}, of x${xOfType}`);
+    }
+  }
+  /** The name the value at `path` of an `of` is spoken of by. */
+  const called = (of: string, path: string): string => {
+    const [first, ...rest] = path.split('.');
+    const at = of === 'S' && (first === 'm' || first === 'n') ? `M ${rest.join('.')}` : `${of} ${path}`;
+    return inBody.has(at) && inside_.chance(0.6) ? 'x' : 'y';
+  };
+  /** The same of a contract, from its subject. */
+  const calledIn = (c: Contract, p: string): string => {
+    if (c.of !== 'C') return called(c.of, p);
+    const places = made.filter((m) => m.contract === c);
+    return places.length === 1 && places[0]!.holder !== 'C' ? called(places[0]!.holder === 'M' ? 'M' : 'S', places[0]!.path) : 'y';
+  };
+  const joins = (es: readonly Equal[]): string => es.map((e) => e.text.replace(/(\w[\w.]*)\.y\b/g, (_, p: string) => `${p}.${called(e.at === 'M' ? 'M' : 'S', p)}`)).join(' ');
   const text = [
-    `part def C { attribute y : Real; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}}`,
-    `part def M { ${body(ofM)} ${inM.map((e) => e.text).join(' ')} }`,
-    `part def S { ${body(ofS)} ${inS.map((e) => e.text).join(' ')} }`,
-    ...(special ? [`part def H :> S { ${inH.map((e) => e.text).join(' ')} }`] : []),
+    `part def C { attribute y : Real${given}; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}${xOfType === undefined ? '' : `attribute z : Real; attribute x : Real${xOfType}; `}}`,
+    `part def M { ${body(ofM, 'M')} ${joins(inM)} }`,
+    `part def S { ${body(ofS, 'S')} ${joins(inS)} }`,
+    ...(special ? [`part def H :> S { ${joins(inH)} }`] : []),
     ...(usage ? ['part w : S;'] : []),
-    ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume) : ''} ${clause('require', c.need)} }`),
+    ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume, c) : ''} ${clause('require', c.need, c)} }`),
     ...satisfy,
-  ].join('\n').replace(/\.y\b/g, (y) => (alias !== undefined && inside_.chance(0.5) ? '.x' : y));
+  ].join('\n').replace(/\.y\b/g, (y) => (alias !== undefined && inside_.chance(0.5) ? '.x' : y))
+    .replace(/bind (\w[\w.]*\.[xy]) = (\w[\w.]*\.[xy]);/g, (as, a: string, b: string) => (flowing ? `flow from ${b} to ${a};` : as));
   ways.push(...[...inM, ...inS, ...inH].map((e) => `${e.text} in ${e.at}`));
 
   /* The search. */

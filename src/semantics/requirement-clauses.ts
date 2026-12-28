@@ -57,12 +57,11 @@ export function standsOutright(model: Model, el: ElementRecord): boolean {
   return owner === undefined || owner.eClass.endsWith('Package') || inRequirement(model, owner) || standsOutright(model, owner);
 }
 
-/** Is `el` a requirement, or in one with nothing around it that a design has: in its clause, or in an item it speaks of? */
+/** Is `el` a requirement, or anywhere in one? What a requirement speaks of is its own, but for its subject, which is what a design has. */
 function inRequirement(model: Model, el: ElementRecord): boolean {
   for (let o: ElementRecord | undefined = el; o !== undefined; o = o.ownerId === null ? undefined : model.get(o.ownerId)) {
     if (isRequirementElement(o)) return true;
-    // Its subject is what a design has; a clause has a role as well, and is the requirement's own.
-    if ((o.attrs.requirementRole !== undefined && o.eClass !== 'ConstraintUsage') || !/^(Constraint|Item|Attribute|Reference)Usage$/.test(o.eClass)) return false;
+    if (o.attrs.requirementRole === 'subject') return false;
   }
   return false;
 }
