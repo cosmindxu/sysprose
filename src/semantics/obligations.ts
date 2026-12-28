@@ -2911,14 +2911,20 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
       nested(u, here, depth);
     }
   };
-  // All of what is asked about, and each value stated in it.
+  // All of what is asked about, and each value stated in it. A reference that is given a thing, and the end of a connection, are
+  // names of what is elsewhere: it is held there, with the values it has.
   for (const id of whole) {
     const at = definitions.instanceNameOf(id);
     hold(at, id);
-    for (const d of definitions.denote(id).values()) {
-      const [name, symbol] = [definitions.nameOf(d.feature), definitions.symbolOf(d)];
+    const read = definitions.denote(id);
+    const values = [...read.values()].map((d) => ({ d, name: definitions.nameOf(d.feature) }));
+    const names = [...read].flatMap(([path, d]) => (isGivenElsewhere(model, read, path) ? [`${d.instance}::${definitions.nameOf(d.feature)}`] : []));
+    const isElsewhere = (instance: string): boolean => names.some((n) => instance === n || instance.startsWith(`${n}::`));
+    for (const { d, name } of values) {
+      if (isElsewhere(d.instance)) continue;
+      const symbol = definitions.symbolOf(d);
       hold(d.instance, d.reader);
-      if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) hold(`${d.instance}::${name}`, d.feature.id);
+      if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) { if (!isElsewhere(`${d.instance}::${name}`)) hold(`${d.instance}::${name}`, d.feature.id); }
       else if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
     }
   }
@@ -2980,7 +2986,16 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
   return out;
 }
 
-/** A value a relation, or the one who asks, reads: what {@link instanceRelationRows} needs of it. */
+/** Is what `path` names, among the `values` of a thing, a reference that is given a thing, or an end that is connected to one? */
+export function isGivenElsewhere(model: Model, values: ReadonlyMap<string, { feature: ElementRecord }>, path: string): boolean {
+  const { feature } = values.get(path)!;
+  if (!STEP_KINDS.has(feature.eClass)) return false;
+  if (feature.attrs.isEnd !== true) return feature.attrs.value !== undefined;
+  const of = values.get(path.slice(0, Math.max(0, path.lastIndexOf('.'))))?.feature;
+  return of !== undefined && redefinedLine(model, of.id).some((id) => { const c = model.require(id); return (c.source ?? []).length + (c.target ?? []).length > 0; });
+}
+
+/** A value a relation reads: what {@link instanceRelationRows} needs of it. */
 type ReadValue = Pick<ContractVariable, 'featureId' | 'qualifiedName' | 'instance'>;
 
 /** Does the user's feature `id` redefine another, with no value stated on its line, or the nearest one released? */

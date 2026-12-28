@@ -24,7 +24,7 @@ import type { Contract } from './contracts';
 import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
-import { featureOfValue, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
+import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside } from './path-values';
 import { OF_WHICH } from './released-values';
 
@@ -120,7 +120,8 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
       if (thing.id === thing.from && isType(model.require(thing.from))) continue;
       const parts = new Map<string, ElementId>([['', thing.from]]);
       const within = definitions.instanceNameOf(thing.from);
-      for (const [path, d] of definitions.denote(thing.from)) if (isPart(model, d) && [within, ...stepsOf(path)].join('::') === `${d.instance}::${definitions.nameOf(d.feature)}`) parts.set(path, d.feature.id);
+      const values = definitions.denote(thing.from);
+      for (const [path, d] of values) if (isPart(d) && !isGivenElsewhere(model, values, path) && [within, ...stepsOf(path)].join('::') === `${d.instance}::${definitions.nameOf(d.feature)}`) parts.set(path, d.feature.id);
       for (const r of requirements) {
         for (const [path, of] of parts) {
           if (!conforms(model, of, r.subject!.typeId!)) continue;
@@ -135,9 +136,8 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
   return { model: readingBeside(model, more), roots: things.map((t) => t.id), asked, onEvery: new Set(requirements.map((r) => r.id)), ...(named === undefined ? {} : { named }) };
 }
 
-/** Is it a part of the thing, or one of which nothing is said but its type? What a reference is given is a thing of its own. */
-const isPart = (model: Model, { feature }: Denotation): boolean =>
-  isUsage(feature.eClass) && !/^(Attribute|Constraint|Requirement|Calculation|Enumeration)/.test(feature.eClass) && feature.attrs.requirementRole === undefined && !((feature.attrs.isRef === true || feature.attrs.isEnd === true || feature.eClass === 'ReferenceUsage') && feature.attrs.value !== undefined);
+/** Is it a part, or one of which nothing is said but its type? */
+const isPart = ({ feature }: Denotation): boolean => isUsage(feature.eClass) && !/^(Attribute|Constraint|Requirement|Calculation|Enumeration)/.test(feature.eClass) && feature.attrs.requirementRole === undefined;
 
 const mayBeAbsent = ({ attrs }: ElementRecord): boolean => attrs.multiplicity !== undefined && !/^\s*\[?\s*[1-9]\d*\s*(?:\]|\.\.|$)/.test(String(attrs.multiplicity));
 
@@ -452,7 +452,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (clash === undefined || (clash.contradiction ? clash.decided : !symbols.has(symbol))) return [];
     return [{ symbol, feature: d.feature, name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, why: clashSentence(model, d.reader, clash) }];
   });
-  const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(model, d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
+  const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
   return { held, symbols, more, concerns, conditional, twice };
 }

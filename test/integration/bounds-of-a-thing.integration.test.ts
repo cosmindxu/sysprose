@@ -44,6 +44,20 @@ describe('a part has its own values, and its type those of any one', () => {
     holds('part def Vehicle { attribute mass : Real; } part car : Vehicle { attribute :>> mass = 1500.0; } requirement light { subject v : Vehicle; require constraint { v.mass <= 2000.0 } }', ['car.mass, P::car::mass', ['none', 2000], { req: true, all: true }], ['car.mass', [1500, 1500], REQ]), 60_000);
 });
 
+describe('a value is one value, whoever says something of it', () => {
+  it('the part, a requirement on its type, and one on its special type', async () => {
+    await holds('part def Tank { attribute level : Real; attribute heat : Real; assert constraint { level <= heat } } part tank : Tank { attribute :>> heat = 90.0; } requirement cool { subject t : Tank; require constraint { t.heat <= 60.0 } }', ['tank.heat, tank.level', ['vacuous', 'vacuous'], REQ], ['tank.heat', [90, 90]], ['P::Tank::level', ['none', 60], REQ]);
+    await holds('part def Vehicle { attribute mass : Real; } part def Car :> Vehicle { attribute seats : Real; } part car : Car; requirement light { subject c : Car; require constraint { c.mass <= 2000.0 } }', ['car.mass, P::Car::mass', ['none', 2000], REQ], ['P::Vehicle::mass', ['none', 'none'], REQ]);
+  }, 60_000);
+  it('what a relation of the package names by its type is what the model has of that type', async () => {
+    const bus = 'part def Bus { attribute v : Real; assert constraint { v <= 5.0 } } part def Pack { attribute v : Real; }';
+    await holds(`${bus} bind Bus::v = Pack::v; part b : Bus; part q : Pack;`, ['P::Pack::v, q.v, b.v', ['none', 5]]);
+    await holds(`${bus} part b : Bus; part p { attribute x : Real; } bind p.x = Bus::v;`, ['p.x', ['none', 5]]);
+    // Of two it is not said which.
+    await holds(`${bus} bind Bus::v = Pack::v; part b : Bus; part q : Pack; part q2 : Pack;`, ['q.v, b.v', ['open', 'open']]);
+  }, 60_000);
+});
+
 describe('of what cannot be made no value has an end', () => {
   it('requirements that contradict each other, on the type or on a general of it', async () => {
     await holds(`${E} ${APART} part p : E;`, ['p.b, P::p::b, P::E::b, p.a', ['vacuous', 'vacuous'], REQ], ['p.b, P::E::b', ['none', 10]]);
@@ -60,6 +74,8 @@ describe('of what cannot be made no value has an end', () => {
     await holds('part def E { attribute a : Real = 3.0; attribute b : Real; assert constraint { b >= 1.0 } assert constraint { a <= 2.0 } } part f : E;', ['P::f::b, P::E::b', ['vacuous', 'vacuous']], ['P::f::b, P::E::b', [1, 'none'], { all: true }]);
     await holds('part def A { attribute v : Real; attribute c : Real; assert constraint { c >= 1.0 } } part def A1 :> A { attribute :>> v = 1.0; } part def A2 :> A { attribute :>> v = 2.0; } part y : A1, A2; part z : A1; part w { part y : A1, A2; attribute d : Real; assert constraint { d >= 1.0 } }', ['y.v, y.c, w.d', ['vacuous', 'vacuous']], ['z.c, P::A1::c', [1, 'none']]);
   }, 60_000);
+  it('nor one of a part that contradicts itself, where any other of its type has one', () =>
+    holds('part def Tank { attribute level : Real; attribute heat : Real default = 2.0; assert constraint { level <= 10.0 } } part broken : Tank { assert constraint { heat >= 5.0 } } part good : Tank;', ['broken.level', ['vacuous', 'vacuous']], ['good.level, P::Tank::level', ['none', 10]]), 60_000);
   it('what it refers to', () =>
     holds('part def W { attribute v : Real = 1.0; assert constraint { v >= 2.0 } } part w : W; part f { ref part r : W = w; attribute b : Real; assert constraint { b >= 1.0 } } part g { attribute b : Real; assert constraint { b >= 1.0 } }', ['f.b', ['vacuous', 'vacuous']], ['g.b', [1, 'none']]), 60_000);
 });
@@ -79,6 +95,19 @@ describe('what has nothing to do with it takes no answer away', () => {
     holds('part def D { attribute d : Real; } part def E { attribute b : Real; assert constraint { b <= 10.0 } part e : D[0..1]; } requirement r1 { subject x : E; require constraint { x.e.d >= 5.0 } } requirement r2 { subject x : E; require constraint { x.e.d <= 3.0 } }', ['P::E::b', ['none', 10], REQ], ['P::E::e::d', ['vacuous', 'vacuous'], REQ]), 60_000);
   it('a requirement whose subject is a part, for any other', () =>
     holds(`${E} part p : E; part q : E; requirement r1 { subject x : E = p; require constraint { x.a <= 4.0 } } requirement r2 { subject x : E = p; require constraint { x.a >= 5.0 } }`, ['p.b', ['vacuous', 'vacuous'], REQ], ['P::E::b, q.b', ['none', 10], REQ]), 60_000);
+  it('nor what a reference or the end of an interface would have by its type alone', async () => {
+    const ports = 'port def O { attribute v : Real default = 1.0; assert constraint { v >= 2.0 } } part def Q { attribute v : Real default = 1.0; assert constraint { v >= 2.0 } } requirement r { subject o : O; require constraint { o.v >= 2.5 } }';
+    const between = (says: string): string => `interface def L { end port x : O; end port y : O; ${says} } part f { port o : O { attribute :>> v = 3.0; } port i : O { attribute :>> v = 4.0; } interface l : L connect o to i; attribute b : Real; assert constraint { b <= 10.0 } }`;
+    await holds(`${ports} ${between('')}`, ['f.b', ['none', 10]], ['f.b', ['none', 10], REQ], ['P::O::v', ['vacuous', 'vacuous']]);
+    await holds(`${ports} ${between('assert constraint { x.v >= y.v }')}`, ['f.b', ['vacuous', 'vacuous']]);
+    await holds(`${ports} part f { part o : Q { attribute :>> v = 3.0; } ref part r : Q = o; attribute b : Real; assert constraint { b <= 10.0 } }`, ['f.b', ['none', 10]], ['f.r.v', [3, 3]]);
+  }, 60_000);
+  it('nor what is not read of another, unless it names this one', async () => {
+    const G = 'part def G { attribute a : Real; attribute b : Real; } part p : G { attribute :>> a = 4.0; assert constraint { b <= a } }';
+    const most = (name: string): string => `NumericalFunctions::max(${name}, 1.0)`;
+    await holds(`${G} part k : G { attribute :>> a = 0.5; assert constraint { ${most('a')} <= 2.0 } }`, ['p.b', ['none', 4]]);
+    for (const k of [`part k { ref part r : G = p; assert constraint { ${most('r.b')} <= 2.0 } }`, `part k { assert constraint { ${most('p.b')} <= 2.0 } }`, `part k { attribute c : Real = ${most('p.b')}; assert constraint { c <= 2.0 } }`]) await holds(`${G} ${k}`, ['p.b', ['open', 'open']]);
+  }, 60_000);
   it('but a relation of the package that ties two parts together makes each stand with the other', () =>
     holds('part p { attribute b : Real; assert constraint { b <= 10.0 } } part q { attribute a : Real; attribute c : Real; assert constraint { c >= 5.0 } assert constraint { c <= 3.0 } } assert constraint { p.b >= q.a }', ['p.b', ['vacuous', 'vacuous']]), 60_000);
 });
@@ -87,6 +116,7 @@ describe('what is not read leaves open whether there is such a thing', () => {
   it('a requirement on it, on a part of it, on its general, or that names it', async () => {
     await holds(`${E} part def F :> E; part def S { part e : E; attribute c : Real; assert constraint { c <= 7.0 } } part s : S; part p : F; requirement r1 { subject x : E; require constraint { ${UNREAD} } }`, ['p.b, P::E::b, P::F::b, s.e.b, s.c, P::S::c', ['open', 'open'], REQ], ['p.b, P::E::b', ['none', 10]], ['s.c', ['none', 7]]);
     await holds(`part x { attribute a : Real; attribute b : Real; assert constraint { b <= 10.0 } } requirement r1 { require constraint { ${UNREAD} } }`, ['x.b', ['open', 'open'], REQ], ['x.b', ['none', 10]]);
+    await holds(`part def C { part def E { attribute a : Real; attribute b : Real; assert constraint { b <= 10.0 } } } requirement r1 { subject x : C::E; require constraint { ${UNREAD} } }`, ['P::C::E::b', ['open', 'open'], REQ], ['P::C::E::b', ['none', 10]]);
   }, 60_000);
   it('a relation of its type', () =>
     holds('part def E { attribute a : Real; attribute b : Real; attribute c : Real = NumericalFunctions::max(a, 5.0); assert constraint { c <= 4.0 } assert constraint { b >= 1.0 } } part q { attribute b : Real; assert constraint { b >= 1.0 } }', ['P::E::b', ['open', 'open']], ['P::E::b', ['open', 'open'], { all: true }], ['q.b', [1, 'none']]), 60_000);
