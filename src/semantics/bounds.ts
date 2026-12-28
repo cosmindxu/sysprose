@@ -97,6 +97,7 @@ import {
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Statement } from './asked-thing';
+import { spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
@@ -706,7 +707,7 @@ export function prepareBounds(
   const released = [...names].sort();
 
   // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W.
-  const spelled = [opts.measureSpelling, opts.measureSymbol, model.qualifiedName(opts.measureId)].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
+  const spelled = [opts.measureSpelling, opts.measureSymbol, spelledName(model, opts.measureId)].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
   const place = spelled === undefined ? undefined : placeNamed(model, spelled);
   const contracts = contractsOf(model);
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.

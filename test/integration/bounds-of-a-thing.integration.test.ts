@@ -450,6 +450,13 @@ describe('what is said of it by a name that is not followed leaves it open', () 
 describe('one value, however its name is spelled', () => {
   it('through a reference', () =>
     holds('part def W { attribute v : Real default = 1.0; } part def E { part w : W; ref part r : W = w; } part f : E { part :>> w { attribute :>> v = 3.0; } }', ['P::f::r::v, f.r.v, P::f.r.v, f.w.v, P::f::w::v', [3, 3]], ['P::E::r::v, P::E::w::v', [1, 1]]), 60_000);
+  it('a name that holds a dot, quoted or in the qualified name of the model', async () => {
+    const DOT = "part def E { attribute 'a.b' : Real = 25.0; attribute c : Real; attribute 'd.e' : Real; assert constraint { c <= 'a.b' } } part p : E;";
+    await holds(DOT, ["P::E::a.b, P::E::'a.b', p.'a.b', P::p::'a.b'", [25, 25]], ['P::E::c, p.c', ['none', 25]]);
+    await holds(`${DOT} attribute top : Real = 4.0; part s { part 'q.r' : E; assert constraint { 'q.r'.'d.e' <= top } } requirement r { subject x : E; require constraint { x.'d.e' >= 1.0 } }`, ["s.'q.r'.'d.e', P::s::'q.r'::'d.e'", [1, 4], REQ], ["p.'d.e'", [1, 'none'], REQ]);
+    // One that is a subset of another is that one, where there is one.
+    await holds("part def E { attribute 'a.a' : Real; assert constraint { 'a.a' <= 9.0 } attribute 'g.g' :> 'a.a'; assert constraint { 'g.g' <= 4.0 } } part e1 : E;", ["e1.'a.a'", ['open', 'open']]);
+  }, 60_000);
   it('where a binding gives a part the value', async () => {
     const model = await load('part def W { attribute dia : Real default = 1.0; } part w : W; attribute g : Real = 5.0; bind w.dia = g;');
     for (const measure of ['w.dia', 'P::w::dia', 'P::w.dia']) expect([measure, ...endsOf(await report(model, measure))]).toEqual([measure, 5, 5]);

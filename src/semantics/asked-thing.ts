@@ -38,11 +38,10 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
 import { clashSentence, isAsserted, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
-import { exprRef } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
-import { defaultsBound, elementOf, endByType, isPackage, isPlainName, isType, Named, namesIn, secondNames, subjectOf } from './asked-names';
+import { defaultsBound, elementOf, endByType, isPackage, isPlainName, isType, Named, namesIn, pathOf, secondNames, spelled, stepsOf, subjectOf } from './asked-names';
 import { OF_WHICH } from './released-values';
 import { askedByOthers } from './requirement-readings';
 import { featureAt, mayBeAbsent } from './whole-system';
@@ -56,9 +55,6 @@ export interface Place {
   feature: ElementRecord;
 }
 
-/** The names a path is made of: one that holds a dot is quoted in it. */
-const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
-
 const isWritten = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
 
 /** What `root` has at `path`: a value of a part in it is not also one of its own (`s.p.b` is no `s.b`). */
@@ -71,7 +67,7 @@ function at(definitions: ReturnType<typeof sharedDefinitions>, root: ElementId, 
 /** The place a name gives, however it is spelled: `P::h2::x`, `P::h2.x` and `h2.x`, or `P::H2::x` for that of any H2. */
 export function placeNamed(model: Model, spelling: string, within = 8): Place | undefined {
   const definitions = sharedDefinitions(model);
-  const place = placeBy(model, spelling, (root, steps) => at(definitions, root.id, steps.join('.'))?.feature);
+  const place = placeBy(model, spelling, (root, steps) => at(definitions, root.id, pathOf(steps))?.feature);
   // What `part pp : T = top.a;` has is what top's a has, and so it is where `bind pp = top.a;` says no more of pp.
   const of = place === undefined || place.path === '' ? undefined : (definitions.equatedPart(place.root, place.root.ownerId!)?.path ?? place.root.attrs.value);
   if (place === undefined || typeof of !== 'string' || !isUsage(place.root.eClass) || !isPlainName(of)) return place;
@@ -79,7 +75,7 @@ export function placeNamed(model: Model, spelling: string, within = 8): Place | 
   const first = new Named(model).start(steps, place.root.ownerId);
   const from = first === undefined ? -1 : steps.indexOf(effectiveNameOf(model, first) ?? '');
   if (within === 0 || from < 0 || !isPackage(first!.ownerId === null ? undefined : model.get(first!.ownerId))) return undefined;
-  return placeNamed(model, [effectiveQualifiedName(model, first!.id), ...steps.slice(from + 1).map((s) => exprRef(s))].join('::') + `.${place.path}`, within - 1);
+  return placeNamed(model, [effectiveQualifiedName(model, first!.id), ...steps.slice(from + 1).map(spelled)].join('::') + `.${place.path}`, within - 1);
 }
 
 /** The value a name is of by the types on the way, where what it is there is not read ({@link placeNamed} gives none). */
@@ -101,7 +97,7 @@ function placeBy(model: Model, spelling: string, featureOf: (root: ElementRecord
       if (root === undefined) continue;
       const inside = steps.slice(root === el ? i : i + 1);
       const feature = inside.length === 0 ? (root === el ? undefined : root) : featureOf(root, inside);
-      if (feature !== undefined) return { root, path: inside.join('.'), feature };
+      if (feature !== undefined) return { root, path: pathOf(inside), feature };
     }
   }
   return undefined;
@@ -161,7 +157,7 @@ export function askedReading(model: Model, root: ElementRecord, others: readonly
         for (const [path, of] of parts) {
           if (!conforms(model, of, r.subject!.typeId!)) continue;
           const id = `asked::${r.id}::${thing.id}::${path}`;
-          const attrs: Record<string, AttrValue> = { asked: true, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map((s) => exprRef(s)).join('.') }) };
+          const attrs: Record<string, AttrValue> = { asked: true, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map(spelled).join('.') }) };
           more.push({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
           asked.add(id);
         }
@@ -179,7 +175,7 @@ function countByName(model: Model, part: ElementRecord): number | undefined | nu
   const written = redefinedLine(model, part.id).map((id) => model.require(id)).find((f) => typeof f.attrs.multiplicity === 'string' && f.attrs.multiplicity.trim() !== '');
   const least = written === undefined ? '' : String(written.attrs.multiplicity).replace(/[[\]]/g, '').split('..')[0]!.trim();
   if (/^(?:\d+|\*|)$/.test(least)) return null;
-  const n = isPlainName(least) ? resolveFullName(model, namesIn(least).map((s) => exprRef(s)).join('::'), written!.ownerId) : undefined;
+  const n = isPlainName(least) ? resolveFullName(model, namesIn(least).map(spelled).join('::'), written!.ownerId) : undefined;
   return n?.attrs.value === undefined || n.attrs.defaultValue === true || !/^\d+$/.test(String(n.attrs.value).trim()) ? undefined : Number(n.attrs.value);
 }
 
@@ -338,7 +334,7 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
     const steps = namesIn(v.path);
     const owner = model.get(v.featureId)?.ownerId;
     if (steps.length < 2 || owner == null || !isType(model.require(owner))) return undefined;
-    const name = steps.slice(0, -1).map((s) => exprRef(s)).join('::');
+    const name = steps.slice(0, -1).map(spelled).join('::');
     const key = `${at.ownerId} ${name}`;
     if (!types.has(key)) types.set(key, resolveFullName(model, name, at.ownerId));
     const type = types.get(key);

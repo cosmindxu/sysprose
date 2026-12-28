@@ -7,7 +7,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
-import { exprRef, parseExpr, type ExprNode } from './expr';
+import { exprRef, keySegment, parseExpr, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
@@ -22,8 +22,19 @@ export const elementOf = (model: Model, row: Obligation): ElementRecord | undefi
 /** The names a dotted path has. */
 export const namesIn = (path: string): string[] => refSegments(path.replace(/\.(?=(?:[^']*'[^']*')*[^']*$)/g, '::'));
 
+/** One of these as a text spells it: `'a.b'` is one name, and `a.b` two. */
+export const spelled = (step: string): string => (/[.:]/.test(step) ? keySegment(step) : exprRef(step));
+/** The name of the element `id` with all it stands in, as a text spells it. */
+export const spelledName = (model: Model, id: ElementId): string => [model.require(id), ...model.ancestors(id)].reverse().map((el) => spelled(effectiveNameOf(model, el) ?? '')).join('::');
+
+/** The names a path is made of: one that holds a dot is quoted in it. */
+export const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
+
+/** The path they make, as a thing's values are kept by ({@link stepsOf}). */
+export const pathOf = (steps: readonly string[]): string => steps.map(keySegment).join('.');
+
 type Ref = Extract<ExprNode, { kind: 'ref' }>;
-const pathOf = (n: Ref): string[] => [...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path];
+const namesOf = (n: Ref): string[] => [...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path];
 /** The names in it; `called` is told of each call. */
 function refsIn(n: ExprNode, called?: (name: string) => void): Ref[] {
   const each = (...of: ExprNode[]): Ref[] => of.flatMap((x) => refsIn(x, called));
@@ -88,7 +99,7 @@ export class Named {
     const scope = elementOf(this.model, row)?.ownerId ?? null;
     // One that is refused for a name it holds, `E::x` in a package, has its text alone.
     const node = row.node ?? parsed(row.expression);
-    const starts = node === undefined ? [] : refsIn(node).map((n) => this.start(pathOf(n), scope));
+    const starts = node === undefined ? [] : refsIn(node).map((n) => this.start(namesOf(n), scope));
     const at = starts.filter((el) => el !== undefined);
     const out = { at, isAll: node !== undefined && at.length === starts.length && !hasArrow(node) };
     this.texts.set(row, out);
@@ -116,7 +127,7 @@ export class Named {
     let isFollowed = node !== undefined;
     if (node !== undefined) {
       for (const n of refsIn(node, (call) => { if (resolveFullName(this.model, call, scope)?.attrs.isLibrary !== true) isFollowed = false; })) {
-        const steps = pathOf(n);
+        const steps = namesOf(n);
         for (const step of steps) names.add(step);
         const at = this.follow(steps, scope);
         if (at?.eClass !== 'AttributeUsage' || isStructuredByType(this.model, at)) isFollowed = false;
@@ -150,7 +161,7 @@ export class Named {
   }
   start(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
     for (let i = 1; i <= steps.length; i++) {
-      const name = steps.slice(0, i).map((s) => exprRef(s)).join('::');
+      const name = steps.slice(0, i).map(spelled).join('::');
       const key = `${scope} ${name}`;
       if (!this.known.has(key)) this.known.set(key, resolveFullName(this.model, name, scope));
       const el = this.known.get(key);
@@ -240,7 +251,7 @@ function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): 
     if ([f, ...model.ancestors(f.id)].some((a) => roots.has(a.id))) return [];
     let calls = false;
     const node = parsed(value);
-    const of = node === undefined ? [] : refsIn(node, () => { calls = true; }).map((n) => named.start(pathOf(n), f.ownerId));
+    const of = node === undefined ? [] : refsIn(node, () => { calls = true; }).map((n) => named.start(namesOf(n), f.ownerId));
     const isKind = model.typesOf(f.id).some((t) => kinds.has(t.id));
     const mayBe = of.some((el) => el !== undefined && roots.has(named.above(el)?.id ?? '')) || (isKind && (node === undefined || calls || of.includes(undefined)));
     if (!mayBe || !all.some((row) => !isGivenThing(model, row) && (named.mentions(row, f.id) || isSaidIn(model, row, f.id)))) return [];
@@ -293,7 +304,7 @@ function subsets(model: Model, named: Named, { roots, definitions, measure, at: 
       if (!isAttribute && !STEP_KINDS.has(d.feature.eClass)) continue;
       for (const above of redefinedLine(model, d.feature.id).flatMap((g) => model.relationshipsFrom(g)).filter((r) => r.eClass === 'Subsetting' || r.eClass === 'ReferenceSubsetting').flatMap((r) => r.target ?? [])) {
         const of = model.get(above);
-        const at = of && values.get([...path.split('.').slice(0, -1), effectiveNameOf(model, of) ?? ''].join('.'));
+        const at = of && values.get(pathOf([...stepsOf(path).slice(0, -1), effectiveNameOf(model, of) ?? '']));
         if (of === undefined || at === undefined || of.attrs.isLibrary === true || at.instance !== d.instance || !isOne(model, of)) continue;
         /** Is it asked for, or is something said of it that its type does not say of each? What stands in the general holds of both. */
         const isSpokenOf = (x: Denotation, isGeneral: boolean): boolean => {
