@@ -180,6 +180,22 @@ describe('a statement that is not read leaves open what it is about, and nothing
     // f is 4.0, so a is; a design with another f may have an a of 100.
     expect([await most(false), await most(true)]).toEqual(['inconclusive', 'optimum']);
   }, 60_000);
+  describe('a reference said to be a part, in one usage', () => {
+    const PART = 'part def T0 { attribute load : Real; } part p : T0 { attribute :>> load; assert constraint { load >= 0.0 and load <= 100.0 } }';
+    const most = async (text: string, measure: string): Promise<unknown> => (await boundsReport(await modelOf(text), { measure, sense: 'max' })).bounds.map((b) => b.value ?? b.outcome);
+    it('leaves what is said of every such part as it is', async () => {
+      const of = async (r: string): Promise<string[]> => (await verifyModel(await modelOf(`part def T0 { attribute load : Real default = 1.0; } part p50 : T0 { attribute :>> load = 50.0; } requirement def RF { subject s : T0; require constraint { s.load <= 5.0 } } part def W { ref part r : T0${r}; requirement rr : RF { subject s = r; } } part w : W { ref part :>> r = p50; }`), { engine: 'smt' })).results.map((x) => x.claim);
+      // The second row is what rr asks of a r, which another W may give another part.
+      expect([await of(''), await of(' default = p50')]).toEqual([['proved', 'inconclusive'], ['proved', 'inconclusive']]);
+    }, 60_000);
+    it('is read where something reads the part through it', async () => {
+      const w = 'part def W { ref part r : T0; } part w : W { ref part :>> r = p; assert constraint { r.load <= 4.0 } }';
+      expect([await most(`${PART} ${w}`, 'P::p::load')]).toEqual([[4]]);
+    }, 60_000);
+    it('leaves both parts open where it is said to be two', async () => {
+      expect(await most(`${PART} part q : T0 { attribute :>> load; assert constraint { load <= 4.0 } } part def W { ref part r : T0 = p; } part w : W { ref part :>> r = q; }`, 'P::p::load')).toEqual(['inconclusive']);
+    }, 60_000);
+  });
   it('and not about what another usage of the constraint is given', async () => {
     const two = `${LIMIT} part def Tank { attribute level : Real; attribute other : Real; assert constraint { level <= 100.0 } assert constraint { other <= 100.0 } assert constraint a : Limit { in m = other; } constraint b : Limit { in m = level; } }`;
     const most = async (measure: string): Promise<unknown[]> => (await boundsReport(await modelOf(two), { measure, sense: 'max' })).bounds.map((b) => b.outcome);
