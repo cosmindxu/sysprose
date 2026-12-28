@@ -1,5 +1,6 @@
 /**
- * The worklist of a run that releases values (`--free`, and `consistency`, which releases every one the file states).
+ * The worklist of a run that releases values (`--free`, and `consistency`, which releases every one the design states: a limit in a
+ * requirement and a constant of a package stand).
  *
  * A value is one number in every instance of its feature, so the worklist reads it by one name wherever it is read. Released,
  * it is no longer one number: H's x, that of a special `H2 :> H` and that of each part of either are as many values as those
