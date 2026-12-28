@@ -3,7 +3,9 @@
  *
  * A number the component states for its own feature is of this design, and the question is about every one that keeps its promises: it
  * counts for nothing. A definite "refined" is wrong where an implementation that keeps every promise breaks what is owed. "Not refined" is
- * wrong where none that keeps every promise and what the component asserts breaks it. An answer withheld is lost where there is one.
+ * wrong where none that keeps every promise and what the component asserts breaks it. An answer withheld is lost where there is one. And
+ * "vacuous" is wrong where a component with the numbers as they are written keeps all of it, and what the system assumes; not
+ * asked where something is promised of the part beside it, which the search does not have.
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
 import { admissible, bodies, counterexample, relatesTwo, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
@@ -25,6 +27,8 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
     const against = counterexample(c, false, assumed);
     if (!TRUE.has(outcome) && !FALSE.has(outcome)) {
       tally.open(`${name}: ${outcome}`);
+      const written = Object.fromEntries([...c.text.matchAll(/attribute ([yu]) : Real = (-?[\d.]+);/g)].map((m) => [m[1]!, Number(m[2])]));
+      if (outcome === 'vacuous' && !c.text.includes(' by S0::e;') && admissible({ ...c, values: written, promises: [...c.promises, ...(c.assumeSys ? [c.assumeSys] : [])] }, true)) tally.wrong(seed, 'NOT VACUOUS', `${name} says vacuous, and a component as written keeps every promise and what is asserted and assumed`, c.text);
       if (outcome !== 'vacuous' && outcome !== 'open' && !held && !(name === 'fault tree' && against === undefined && counterexample({ ...c, values: {}, promises: [] }, true, assumed) === undefined) && c.promises.length > 0 && admissible({ ...c, values: {} }, true) && admissible({ ...c, promises: [] }, true) && (broken !== undefined || against === undefined)) tally.bump(`${name}: lost`), tally.bump(`${name}: lost, seed ${seed}, ${broken === undefined ? 'proved' : 'broken'}`);
       return;
     }

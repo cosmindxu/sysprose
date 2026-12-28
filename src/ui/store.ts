@@ -263,8 +263,13 @@ export interface CollabState {
   self: { name: string; color: string };
   /** Remote peers currently present in the room (excludes self). */
   peers: CollabPeer[];
-  /** The room a link asks to join (`?room=`), until the user answers: joining shares the model, so a link does not do it. */
-  invite?: { room: string; url: string } | null;
+  /**
+   * A room to join at a relay a link named, until the user answers: joining shares the model, so a link does not do it. The
+   * link named the room as well (`?room=`), or the user did, with the `secret` they typed.
+   */
+  invite?: { room: string; url: string; secret?: string } | null;
+  /** The relay the user agreed to join, of those that are not on this computer. */
+  agreed?: string;
   /** The relay turned the last connection away: its secret is missing or another one. */
   refused?: boolean;
 }
@@ -729,7 +734,10 @@ export interface AppState extends DriveActions {
    * `ws://localhost:1234`). Idempotent — reconnecting first tears down any prior
    * session.
    */
-  /** Join `room`; `token` is the relay's secret, which may also stand in the room's name (`my-room?token=…`). */
+  /**
+   * Join `room`; `token` is the relay's secret, which may also stand in the room's name (`my-room?token=…`). With no `url`, a
+   * relay elsewhere that only a link named is asked about first ({@link CollabState.invite}): it gets the model and the secret.
+   */
   connectCollab(room: string, url?: string, token?: string): void;
   /** Leave the current room and tear down the doc/binding/transport. */
   disconnectCollab(): void;
@@ -4365,10 +4373,13 @@ export const useAppStore = create<AppState>((set, get) => {
       const trimmed = roomName(room).trim();
       if (!trimmed) return;
       const secret = token?.trim() || (new URLSearchParams(room.split('?')[1] ?? '').get('token') ?? '');
-      set((s) => ({ collab: { ...s.collab, invite: null, refused: false } }));
-
       const { model, collab } = get();
       const useUrl = (url && url.trim()) || collab.url || 'ws://localhost:1234';
+      if (!url?.trim() && useUrl !== collab.agreed && relayOf(useUrl) !== null && !/^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(relayOf(useUrl)!)) {
+        set((s) => ({ collab: { ...s.collab, invite: { room: trimmed, url: useUrl, ...(secret ? { secret } : {}) } } }));
+        return;
+      }
+      set((s) => ({ collab: { ...s.collab, invite: null, refused: false, agreed: useUrl } }));
       const self = collab.self;
 
       let doc: Y.Doc;

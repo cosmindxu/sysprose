@@ -2667,6 +2667,24 @@ every reader, which is why comparing the readers never showed them.
       from rows that do not read it.
 - [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
       wrong answer was found.
+- [ ] **A `private` feature of a general is read as inherited** (2026-12-28; first of the next release, a wrong answer): in a special, a
+      name is taken for the general's private feature where it means the package's (KerML 8.3.3.1.10), and `check` and `verify` judge
+      with it. src/semantics/bind.ts asks no visibility of features. A special with a feature of the same name is warned about wrongly.
+- [ ] **A value followed by a word with no `;` between is read as two statements** (2026-12-28): `attribute load : MassValue = 2 t;` is
+      2, not 2 tonnes, with no message, and `verify` proves with it. The unit is written `2 [t]`. A warning is owed.
+- [ ] **32 words are refused as names that SysML does not reserve** (2026-12-28), such as `class`, `initial`, `trace`, `subset`; in quotes
+      they are read, and no message says so. Others that are reserved are accepted. One grammar serves both languages.
+- [ ] **Small faults of the reading** (2026-12-28): a `//` note inside a relation over several lines leaves it unread; `comment <c1> Note
+      about A` is refused; two subjects, or a `satisfy` of what is no requirement, get no word.
+- [ ] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
+      what it adds, and `part p : Pump;` nothing. Ports become one local number each. `interfaceFeatures` in
+      src/interop/fmi/model-description.ts reads own children only. A value worked out from an input is exported as a parameter of its
+      own. A text start value is written as an attribute, where FMI 3.0 has a child `<Start>` (from memory, not held to the schema).
+- [ ] **`optimize` of the SDK** (2026-12-28) stops short of the best point of a plain trade-off and does not say that its point is local;
+      at a limit it returns a point just outside and calls it not feasible; with no bounds it searches 0 to 1 without saying so.
+- [ ] **Small faults of the reports** (2026-12-28): `links --budget` adds a NO-BUDGET row beside the right one for `connection :>> l { … }`;
+      `requirements` rounds 199 of 200 to 100 %; `links --element` of a part says 0 links where an instance under it has one;
+      `flow f connect a to b;` is accepted and saved as another kind; an evidence row does not say that another build made it.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

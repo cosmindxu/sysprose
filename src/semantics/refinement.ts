@@ -92,7 +92,7 @@ import {
   type RefusalReason,
   type VarSort,
 } from './contracts';
-import { carriedEnd, readsContradictedDefinition, shadowedNamesOf, sharedDefinitions } from './defining-equation';
+import { carriedEnd, pathBelow, readsContradictedDefinition, shadowedNamesOf, sharedDefinitions } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
 import {
   affineRational,
@@ -480,6 +480,8 @@ interface RelationRow {
   sortPerVar: Record<string, VarSort>;
   scaled: boolean;
   encodable: Encodable;
+  /** Of an equality of γ made here: the features its two ends name. A binding of the worklist has those of its element. */
+  ends?: readonly [ElementId, ElementId];
 }
 
 /**
@@ -849,7 +851,7 @@ function equalityRow(
   // Read as a binding's ends are ({@link carriedEnd}): `flow from battery.v to radio.s` carries what the contracts of
   // `battery` and `radio` read, not two copies no contract names, which left the flow out without a word.
   const [l, r] = [carriedEnd(model, left, el.ownerId)!, carriedEnd(model, right, el.ownerId)!];
-  if (!model.has(l) || !model.has(r) || l === r) return undefined;
+  if (!model.has(l) || !model.has(r)) return undefined;
   const { reading, expression } = joinedEquality(model, el, [left, l], [right, r], memo);
   return {
     row: {
@@ -862,6 +864,7 @@ function equalityRow(
       sortPerVar: reading.sortPerVar,
       scaled: reading.scale !== undefined,
       encodable: reading.encodable,
+      ends: [left, right],
     },
     left: model.qualifiedName(l),
     right: model.qualifiedName(r),
@@ -905,6 +908,23 @@ function reachableGamma(
 }
 
 /**
+ * Where the value stands that one end of the equality `el` names, read as `v` in `row`: in the nearest of what `el` is written in that
+ * has it. `bind x = d.x;` in the body of `a : C` is of a's x, though x and what it is are said in C.
+ */
+function endPlace(model: Model, el: ElementRecord, row: RelationRow, v: ContractVariable): string | undefined {
+  const ends = row.ends ?? [el.source?.[0], el.target?.[0]];
+  const end = v.path === '__l' ? ends[0] : v.path === '__r' ? ends[1] : row.vars.length === 2 ? ends[row.vars.indexOf(v)] : undefined;
+  if (end === undefined) return undefined;
+  for (let at = el.ownerId === null ? undefined : model.get(el.ownerId); at !== undefined && !at.eClass.endsWith('Package'); at = at.ownerId == null ? undefined : model.get(at.ownerId)) {
+    const path = pathBelow(model, end, at.id);
+    if (path !== undefined) return [effectiveQualifiedName(model, at.id), ...path.split('.').slice(0, -1)].join('::');
+    const holder = model.get(end)?.ownerId;
+    if (generalizationsOf(model, at.id).some((g) => g.id === holder)) return effectiveQualifiedName(model, at.id);
+  }
+  return undefined;
+}
+
+/**
  * A feature with a number of its own is one symbol in every part of its type ({@link DefiningEquations.symbolOf}): where
  * the number is asserted, that is what it is. This command asserts none, so two parts of `part def C { attribute y default
  * = 0.5; }` shared one y, and S's bound on c's was "refined" by what d promises. Here each part read has its own, by its place.
@@ -938,9 +958,8 @@ function apartByPart(
       const [head, ...below] = v.path.split('.').slice(0, -1);
       const subject = frame !== undefined && head !== undefined && below.length === 0 && model.get(frame.reader)?.attrs.requirementRole === 'subject';
       if (frame === undefined) {
-        // One end of a `bind t = c.y` by its name alone: a feature of what the equality is written in.
-        const holder = v.path.includes('.') ? null : (model.get(v.featureId)?.ownerId ?? null);
-        if (part === null && holder !== null && holder === el.ownerId) out.set(v, settled(move(effectiveQualifiedName(model, holder))));
+        const place = part === null ? endPlace(model, el, row, v) : undefined;
+        if (place !== undefined) out.set(v, settled(move(place)));
         continue;
       }
       const reader = model.get(frame.reader);
@@ -1293,9 +1312,12 @@ function toldIn(model: Model, prepared: Prepared, d: Decomposition, failed: (pla
     // What it keeps as one of several counts where the question has it apart.
     if (d.components.some((c) => c.byThat && !failed(c.at) && within(c.at, place))) return true;
     // What is promised of the part around it may speak of it.
-    clauses ??= new Set(readNames(clausesOf(d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, inSystem(model, holder, at))))).map((n) => n.name));
+    // Each value by where it stands, where the type gives it a number too.
+    const rebase = inSystem(model, holder, at);
+    const settled = (of: string): string => prepared.facts.settledPart(of);
+    clauses ??= new Set(readNames(clausesOf(apartByPart(model, d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase)), [], 'all', settled).contracts)).map((n) => n.name));
     if (clauses.has(`${place}::${value}`)) return true;
-    wired ??= new Set(gammaWhere(model, prepared.gamma.encoded, inSystem(model, holder, at)).flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
+    wired ??= new Set(apartByPart(model, [], gammaWhere(model, prepared.gamma.encoded, rebase).map((g) => ({ g, rebase })), 'all', settled).gamma.flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
     if (wired.has(`${place}::${value}`)) return true;
     const name = `${place}::${value}`;
     const part = featureAt(model, holder, name.slice(at.length + 2).split('::'));
@@ -1565,18 +1587,24 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const every = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => !r.fact.soft);
   const encoded = every.filter((r) => !isDesign(r.fact));
-  const sure = new Set(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))));
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const r of encoded) {
-      const f = r.fact;
-      if (sure.has(r) || f.soft || !r.plain || isChosen(f)) continue;
-      if ([...sure].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (partOf(s.fact) === partOf(f) || f.place === '' || of.isSystem(f.place)))) grew = sure.add(r) !== undefined;
+  /** `these` with the numbers they read: those of a package and of the system, and with `parts` those a part gives what it computes and asserts. */
+  const withNumbers = (these: readonly FactRow[], parts: boolean): Set<FactRow> => {
+    const out = new Set(these);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const r of encoded) {
+        const f = r.fact;
+        if (out.has(r) || f.soft || !r.plain || isChosen(f)) continue;
+        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && ((parts && partOf(s.fact) === partOf(f)) || f.place === '' || of.isSystem(f.place)))) grew = out.add(r) !== undefined;
+      }
     }
-  }
+    return out;
+  };
+  const sure = withNumbers(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))), true);
   const seeds = readNames(clausesOf(of.asked)).map((n) => n.name);
   const reachedSure = new Set(reachableGamma([...read.gamma, ...[...sure].map(asGamma)], seeds).flatMap((g) => g.fact ?? []));
   const known = encoded.filter((r) => !reachedSure.has(r));
+  const firm = known.filter((r) => !r.plain);
   const base = new Set(reachableGamma([...read.gamma, ...[...reachedSure].map(asGamma)], seeds));
   const all = new Set([...seeds, ...every.flatMap((r) => readsOf(r.row))]);
   const gamma = reachableGamma(read.gamma, [...all]).filter((g) => !base.has(g));
@@ -1588,7 +1616,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
   }
   const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
-  return { sure: [...reachedSure], known, firm: known.filter((r) => !r.plain), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
+  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
 }
 
 /** The one of `systems`, each a type or usage of a package, that the part `place` is or is in. */
@@ -1619,7 +1647,7 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
     sure,
     known,
     design,
-    firm: known.filter((f) => !f.plain),
+    firm: known.filter((f) => !f.plain || all.firm.includes(f)),
     fixed: fixed.some((f) => f.plain) ? fixed : [],
     unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || f.fact.place !== '' || asserted.has(f.fact.row))),
     gamma: edges.filter((g, i) => met.has(stated.length + i) && !joined.includes(g)),
@@ -1830,8 +1858,9 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   const first = await run([...assertionsOf(q), ...factAssertions(facts.sure)], clauses, rowsIn(facts.sure));
   const plainly: Asked = { outcome: first, confirm: confirms(q, rowsIn(facts.sure)) };
   const { unread } = facts;
-  // Of a system that may not be there is no proof, and no counterexample.
-  const doubt = mayContradict(q, facts, unread);
+  // Of a system that may not be there is no proof, and no counterexample: what is promised beside is kept in it too.
+  const wider: Question = { ...q, premises: [...q.premises, ...promised] };
+  const doubt = mayContradict(wider, facts, unread);
   if (first.status === 'unsat') {
     if (doubt.length > 0) return { ...plainly, open: `whether all that is stated can hold together is not known without ${unreadNamed(doubt)}` };
     const absent = facts.sure.filter((f) => rests(first, f)).flatMap((f) => absentOf(model, f)).sort();
@@ -1839,7 +1868,6 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   }
   if (first.status !== 'sat') return plainly;
   let known = facts.known;
-  const wider: Question = { ...q, premises: [...q.premises, ...promised] };
   /** `of` beside the facts `there`, none of which divides by 0 but those of `zero`, which do. */
   const ask = async (of: Question, there: readonly FactRow[], gamma: readonly EncodedGamma[], zero?: FactRow): Promise<Asked> => {
     const beside = [...rowsIn(there), ...gamma.map((g) => g.row)];
@@ -2359,9 +2387,13 @@ function buildGamma(
     const el = model.get(flow.id);
     if (!el || !isUserModelElement(model, el)) continue;
     flowEdges.add(flow.id);
-    if (flow.source === undefined || flow.target === undefined) continue;
-    const built = equalityRow(model, el, flow.target, flow.source, memo);
-    if (!built) continue;
+    const built = flow.source === undefined || flow.target === undefined ? undefined : equalityRow(model, el, flow.target, flow.source, memo);
+    if (!built) {
+      const ends = [flow.source, flow.target].flatMap((e) => (e !== undefined && model.has(e) ? [model.qualifiedName(e)] : []));
+      // One with no ends at all carries nothing from anywhere.
+      if (ends.length > 0) notEncoded.push({ id: el.id, qualifiedName: model.qualifiedName(el.id), eClass: el.eClass, ends, hint: 'the flow names fewer than two features, so there is no equality to state.' });
+      continue;
+    }
     take(
       {
         kind: 'flow',
@@ -3258,10 +3290,17 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
   // What a requirement inherits or holds is promised with it, and owed with it ({@link wholeContract}).
   const memo: DerivationMemo = new Map();
   const contracts = contractsOf(model).map((c) => {
+    const promised = [...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`));
+    // A clause that says of an instance what it says of any subject may have no row there: it is read as of any, and never left out.
+    const ofAny = rows.get(c.id) ?? [];
+    for (const key of promised) {
+      const list = rows.get(key)!;
+      rows.set(key, [...list, ...ofAny.filter((r) => !list.some((o) => o.row.baseId === r.row.baseId))]);
+    }
     const whole = wholeContract(model, c, memo);
     if (whole === undefined) return c;
     const more = whole.rows.map((o) => encodeRow(withoutDefaults(model, rowOf(o))));
-    for (const key of [c.id, ...[...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`))]) {
+    for (const key of [c.id, ...promised]) {
       const list = rows.get(key) ?? [];
       rows.set(key, [...list.filter((r) => !more.some((m) => m.row.baseId === r.row.baseId)), ...more]);
     }
