@@ -447,6 +447,81 @@ describe('what is said of it by a name that is not followed leaves it open', () 
   }, 60_000);
 });
 
+describe('a number it reads of another is what that one has, or nothing', () => {
+  const D = 'part def D { attribute w : Real; }';
+  const G = `${D} part g : D { attribute :>> w = 3.0; }`;
+  const H = 'part h { attribute x : Real; assert constraint { x <= g.w } }';
+  /** What h may be where the number it reads cannot be. */
+  const NO: [measures: string, ends: [End, End]] = ['h.x', ['vacuous', 'vacuous']];
+  const THREE: [measures: string, ends: [End, End]] = ['h.x', ['none', 3]];
+  it('two numbers a binding joins, whatever h does with one of them', async () => {
+    const two = (z: string): string => `${G} attribute z : Real = ${z}; bind g.w = z;`;
+    const type = 'part def H { attribute asked : Real = if g.w < 4.0 ? 1.0 else 0.0; } part h : H;';
+    await holds(`${two('5.0')} ${type}`, ['h.asked, P::H::asked, g.w', ['vacuous', 'vacuous']]);
+    await holds(`${two('3.0')} ${type}`, ['h.asked, P::H::asked', [1, 1]], ['g.w', [3, 3]]);
+    await holds(`${two('5.0')} ${H}`, NO);
+    await holds(`${two('10.0 / 2.0')} ${H}`, NO);
+    await holds(`${two('6.0 / 2.0')} ${H}`, THREE);
+    // Through what is worked out from it, and in what is required.
+    await holds(`${two('5.0')} attribute y : Real = g.w * 2.0; part h { attribute x : Real; attribute b : Real = y + 1.0; assert constraint { x <= b } }`, ['h.x, h.b', ['vacuous', 'vacuous']]);
+    await holds(`${two('5.0')} part def H { attribute x : Real; } part h : H; requirement r { subject s : H; require constraint { s.x <= g.w } }`, ['h.x', ['vacuous', 'vacuous'], REQ], ['h.x', ['none', 'none']]);
+    await holds(`${D} part def S { part g : D { attribute :>> w = 3.0; } attribute z : Real = 5.0; bind g.w = z; } part s : S; part h { attribute x : Real; assert constraint { x <= s.g.w } }`, NO);
+  }, 120_000);
+  it('a second number by an equation, a limit, its type or a general of that', async () => {
+    for (const says of ['w == 5.0', 'w <= 2.0', 'w >= 10.0 / 2.0']) {
+      await holds(`part def D { attribute w : Real; assert constraint { ${says} } } part g : D { attribute :>> w = 3.0; } ${H}`, NO);
+      await holds(`part def D { attribute w : Real = 3.0; assert constraint { ${says} } } part g : D; ${H}`, NO);
+      await holds(`${G} assert constraint { g.${says} } ${H}`, NO);
+    }
+    await holds(`part def D { attribute w : Real; attribute y : Real = 5.0; bind w = y; } part g : D { attribute :>> w = 3.0; } ${H}`, NO);
+    await holds(`part def A { attribute w : Real = 3.0; } part def B { attribute w : Real = 5.0; } part g : A, B; ${H}`, NO);
+    // Which of two that are redefined is not read.
+    await holds(`part def D { attribute w : Real = 5.0; } part g : D { attribute :>> w = 3.0; } ${H}`, ['h.x', ['open', 'open']]);
+    await holds(`${G} requirement q { subject d : D; require constraint { d.w >= 5.0 } } ${H}`, ['h.x', ['vacuous', 'vacuous'], REQ], THREE);
+  }, 120_000);
+  it('by a chain of values, open or not', async () => {
+    const chain = (z: string): string => `${G} part q : D; attribute z : Real = ${z}; bind g.w = q.w; bind q.w = z; ${H}`;
+    await holds(chain('5.0'), NO);
+    await holds(chain('3.0'), THREE);
+    await holds(`${G} part q : D { attribute :>> w = 5.0; } bind g.w = q.w; ${H}`, NO);
+    await holds(`${D} part q : D { attribute :>> w = 3.0; assert constraint { w >= 4.0 } } part g : D { attribute :>> w = q.w; } ${H}`, NO);
+    await holds(`part def D { attribute w : Real; attribute m : Real; assert constraint { w == m * 2.0 } assert constraint { m >= 4.0 } } part g : D { attribute :>> w = 3.0; } ${H}`, NO);
+    await holds(`${G} part k { attribute x : Real; bind x = g.w; assert constraint { x >= 9.0 } } ${H}`, NO);
+  }, 120_000);
+  it('a constant that is one value with another', async () => {
+    const h = 'part h { attribute x : Real; assert constraint { x <= c } }';
+    const C = 'attribute c : Real = 3.0; attribute z : Real = 5.0;';
+    await holds(`${C} bind c = z; ${h}`, NO);
+    await holds(`${C} part g : D { attribute :>> w = 5.0; } ${D} bind c = g.w; ${h}`, NO);
+    await holds(`${C} part g : D { attribute :>> w = 5.0; } ${D} assert constraint { c == g.w } ${h}`, NO);
+    await holds(`${C} ${D} part g : D; bind c = g.w; bind g.w = z; ${h}`, NO);
+    await holds(`${C} requirement r { attribute k : Real = 3.0; } bind r.k = z; part h { attribute x : Real; assert constraint { x <= r.k } }`, NO);
+    // Of what is bound to it, what has nothing to do with that value is no matter of h.
+    await holds(`${C} part def E { attribute w : Real; attribute a : Real; assert constraint { a >= 2.0 } assert constraint { a <= 1.0 } } part g : E; bind g.w = c; ${h}`, THREE);
+  }, 120_000);
+  it('and what is not read of it leaves h open', async () => {
+    const most = (name: string): string => `assert constraint { NumericalFunctions::max(${name}, 1.0) <= 2.0 }`;
+    const OPEN: [measures: string, ends: [End, End]] = ['h.x', ['open', 'open']];
+    await holds(`part def D { attribute w : Real; ${most('w')} } part g : D { attribute :>> w = 3.0; } ${H}`, OPEN);
+    await holds(`${G} ${most('g.w')} ${H}`, OPEN);
+    await holds(`${G} attribute z : Real = NumericalFunctions::max(4.0, 5.0); bind g.w = z; ${H}`, OPEN);
+    // By a value that is limited itself, no sum can be met.
+    await holds(`part def D { attribute w : Real; attribute u : Real; assert constraint { u >= 100.0 } assert constraint { NumericalFunctions::max(w, 1.0) + u <= 5.0 } } part g : D { attribute :>> w = 3.0; } ${H}`, OPEN);
+  }, 120_000);
+  it('but nothing else of g, and nobody who reads it as well', async () => {
+    for (const says of ['a >= 2.0 } assert constraint { a <= 1.0', 'NumericalFunctions::max(a, 1.0) <= 0.5']) {
+      await holds(`part def D { attribute w : Real; attribute a : Real; assert constraint { ${says} } } part g : D { attribute :>> w = 3.0; } part g2 : D { attribute :>> w = 4.0; } attribute total : Real = g.w + g2.w; ${H} part h2 { attribute x : Real; assert constraint { x <= total } }`, THREE, ['h2.x', ['none', 7]]);
+    }
+    await holds(`part def D { attribute w : Real = 3.0; attribute u : Real; assert constraint { w == u } } part g : D; part g2 : D { attribute :>> u = 9.0; } ${H} part h2 { attribute x : Real; assert constraint { x <= g2.w } }`, THREE, ['h2.x', ['vacuous', 'vacuous']]);
+    const E1 = 'part def D { attribute w : Real; attribute b : Real; assert constraint { b <= 10.0 } } part g : D { attribute :>> w = 3.0; }';
+    await holds(`${E1} part k { attribute x : Real; assert constraint { x <= g.w } assert constraint { x >= 9.0 } } ${H}`, THREE, ['g.b', ['none', 10]], ['g.w', [3, 3]], ['k.x', ['vacuous', 'vacuous']]);
+    for (const says of ['x >= 5.0', 'NumericalFunctions::max(x, 1.0) <= 0.5', 'NumericalFunctions::max(a, 1.0) <= 0.5']) {
+      const most = says.includes('(x') || says.startsWith('x') ? 'x' : 'a';
+      await holds(`part cfg { attribute top : Real = 3.0; } part def E { attribute x : Real; attribute a : Real; assert constraint { x <= cfg.top } } part p : E; part q : E { assert constraint { ${says} } }`, ['p.x', ['none', 3]], ['cfg.top', [3, 3]], [`q.${most}`, most === 'x' && says.startsWith('x') ? ['vacuous', 'vacuous'] : ['open', 'open']]);
+    }
+  }, 120_000);
+});
+
 describe('one value, however its name is spelled', () => {
   it('through a reference', () =>
     holds('part def W { attribute v : Real default = 1.0; } part def E { part w : W; ref part r : W = w; } part f : E { part :>> w { attribute :>> v = 3.0; } }', ['P::f::r::v, f.r.v, P::f.r.v, f.w.v, P::f::w::v', [3, 3]], ['P::E::r::v, P::E::w::v', [1, 1]]), 60_000);

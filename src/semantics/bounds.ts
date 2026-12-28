@@ -713,8 +713,9 @@ export function prepareBounds(
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
   const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
   const others: ElementId[] = [];
+  let numbersOf: ElementId[] = [];
   for (;;) {
-    const asked: AskedReading = place === undefined ? { model, roots: [], asked: new Set(), onEvery: new Set() } : askedReading(model, place.root, others, onEvery);
+    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), onEvery: new Set() } : askedReading(model, place.root, others, numbersOf, onEvery);
     const whole = asked.roots.filter((id) => isThing(asked.model.require(id)));
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
@@ -722,8 +723,9 @@ export function prepareBounds(
     const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
-    if (prepared.more.length === 0) return prepared;
+    if (prepared.more.length + prepared.read.length === 0) return prepared;
     others.push(...prepared.more);
+    numbersOf = [...numbersOf, ...prepared.read].filter((id) => !others.includes(id));
   }
 }
 
@@ -736,7 +738,7 @@ function gather(
   contracts: readonly Contract[],
   opts: { measureId: ElementId; measureSymbol?: string; measureSpelling?: string; withRequirements?: boolean },
   released: string[],
-): Prepared & { more: ElementId[] } {
+): Prepared & { more: ElementId[]; read: ElementId[] } {
   const { rows, free } = read;
   const definitions = sharedDefinitions(read.model);
   // The measure by the name it has in the thing, once values are released: `h.x` is not every H's x then.
@@ -878,6 +880,7 @@ function gather(
     beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
     ...(read.named === undefined ? {} : { named: read.named }),
     more: facts.more,
+    read: facts.read,
   };
 }
 

@@ -7,7 +7,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
-import { exprRef, keySegment, parseExpr, type ExprNode } from './expr';
+import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
@@ -83,6 +83,11 @@ export class Named {
     if (top !== undefined) out.add(top);
     return [...out];
   }
+  /** The element of a package the name of `v` begins with, and where that is a reference the thing it is given. */
+  topOf(row: Obligation, v: Obligation['vars'][number]): ElementRecord | undefined {
+    const top = this.top(namesIn(v.path), elementOf(this.model, row)?.ownerId ?? null);
+    return top && this.given(top).at(-1);
+  }
   /** The types a name of it begins with, `Bus::v`, those it is said in left out: there it is the own value of each. */
   types({ rows }: Statement): ElementRecord[] {
     return rows.flatMap((row) => {
@@ -111,6 +116,11 @@ export class Named {
    */
   goesBy(row: Obligation, id: ElementId): boolean {
     return !this.stepsOf(row).isFollowed || this.mentions(row, id);
+  }
+  /** Does `row` list each value its text names, though it is not read? */
+  listsAll(row: Obligation): boolean {
+    const node = row.node ?? parsed(row.expression);
+    return node !== undefined && row.readsAnything !== true && !hasArrow(node) && this.stepsOf(row).isFollowed && refsIn(node).every((n) => row.vars.some((v) => v.path === refText(n)));
   }
   /** Is the name of the feature `id` in the text of `row`? */
   mentions(row: Obligation, id: ElementId): boolean {
