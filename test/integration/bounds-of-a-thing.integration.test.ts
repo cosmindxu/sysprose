@@ -227,6 +227,9 @@ describe('what is not read leaves open whether there is such a thing', () => {
 it('a part of the package that is given another has what that one has', async () => {
   const T0 = 'part def T0 { attribute load : Real default = 1.0; attribute free : Real; assert constraint { free <= load } }';
   await holds(`${T0} part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part top : T1 { attribute :>> L = 50.0; } part pp : T0 = top.a; part o : T0;`, ['pp.load, P::pp::load, top.a.load', [50, 50]], ['pp.free', ['none', 50]], ['o.free', ['none', 1]]);
+  await holds(`${T0} part top : T0 { attribute :>> load = 50.0; } part pp : T0; bind pp = top;`, ['pp.load, top.load', [50, 50]], ['pp.free', ['none', 50]]);
+  // Where both say something of their own this tool reads neither by the other.
+  await holds(`${T0} part own : T0 { attribute :>> load = 50.0; } part rest : T0 { assert constraint { free <= 0.5 } } bind own = rest;`, ['own.load, rest.load', ['open', 'open']]);
   await holds(`${T0} part 'p 1' : T0 { attribute :>> load = 50.0; } ref part r1 : T0 = 'p 1'; ref part r2 : T0 = r1; assert constraint { r1.free <= 40.0 }`, ['r2.load', [50, 50]], ['r2.free, r1.free', ['none', 40]]);
   await holds(`${T0} part p1 : T0; part p2 : T0; ref part r : T0[2] = (p1, p2); ref part own : T0 = p1 { assert constraint { free <= 0.5 } }`, ['r.free, own.free, p1.free', ['open', 'open']], ['p2.free', ['none', 1]]);
 }, 60_000);

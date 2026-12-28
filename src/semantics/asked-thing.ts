@@ -70,8 +70,8 @@ function at(definitions: ReturnType<typeof sharedDefinitions>, root: ElementId, 
 export function placeNamed(model: Model, spelling: string, within = 8): Place | undefined {
   const definitions = sharedDefinitions(model);
   const place = placeBy(model, spelling, (root, steps) => at(definitions, root.id, steps.join('.'))?.feature);
-  // What `part pp : T = top.a;` has is what top's a has.
-  const of = place?.path === '' ? undefined : place?.root.attrs.value;
+  // What `part pp : T = top.a;` has is what top's a has, and so it is where `bind pp = top.a;` says no more of pp.
+  const of = place === undefined || place.path === '' ? undefined : (definitions.equatedPart(place.root, place.root.ownerId!)?.path ?? place.root.attrs.value);
   if (place === undefined || typeof of !== 'string' || !isUsage(place.root.eClass) || !isPlainName(of)) return place;
   const steps = namesIn(of);
   const first = new Named(model).start(steps, place.root.ownerId);
