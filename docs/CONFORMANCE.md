@@ -1561,8 +1561,8 @@ Every relation the `verify` lane sends to z3, and every one it refuses to send, 
 | Level | Cells | Which |
 |---|---:|---|
 | `experimental` | 10 | `ground`, `bool`, `nra-poly/pinned`, `nra-poly/free`, `text-as-real`, `partial-context`, `bind-equality`, `asserted-fact`, `inherited-context`, `per-instance` |
-| `tested` | 3 | `lra`, `lira`, `nra-div/pinned` |
-| `differential-tested` | 4 | `units`, `stated-value`, `defining-equation`, `requirement-clause` |
+| `tested` | 2 | `lira`, `nra-div/pinned` |
+| `differential-tested` | 5 | `lra`, `units`, `stated-value`, `defining-equation`, `requirement-clause` |
 | `fenced` | 7 | `fence/no-formal-clause`, `fence/unresolved-name`, `fence/dimension-clash`, `fence/offset-arithmetic`, `fence/refused-derivation`, `fence/unsupported-operator`, `fence/non-numeric-operand` |
 | `unpinned` | 2 | `fence/unparseable`, `fence/unit-unresolved` |
 

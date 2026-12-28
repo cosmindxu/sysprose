@@ -21,9 +21,9 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 1,
       "goldenCases": 0,
       "goldenDecided": 0,
-      "models": 5,
-      "rows": 9,
-      "tableAgree": 237,
+      "models": 6,
+      "rows": 10,
+      "tableAgree": 236,
       "tableDisagree": 0,
       "tableProbes": 141
     },
@@ -43,11 +43,11 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 1,
       "goldenCases": 2,
       "goldenDecided": 2,
-      "models": 15,
-      "rows": 20,
-      "tableAgree": 69,
+      "models": 14,
+      "rows": 18,
+      "tableAgree": 68,
       "tableDisagree": 0,
-      "tableProbes": 42
+      "tableProbes": 41
     },
     "div-guard": {
       "battery": null,
@@ -221,9 +221,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 0,
       "models": 1,
       "rows": 1,
-      "tableAgree": 4,
+      "tableAgree": 2,
       "tableDisagree": 0,
-      "tableProbes": 4
+      "tableProbes": 2
     },
     "inherited-context": {
       "battery": null,
@@ -232,9 +232,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 0,
       "models": 1,
       "rows": 2,
-      "tableAgree": 92,
+      "tableAgree": 95,
       "tableDisagree": 0,
-      "tableProbes": 84
+      "tableProbes": 87
     },
     "ite": {
       "battery": null,
@@ -263,11 +263,11 @@ export const CLASS_FACTS: ClassFacts = {
       "encoderTests": 2,
       "goldenCases": 5,
       "goldenDecided": 6,
-      "models": 73,
-      "rows": 491,
-      "tableAgree": 785,
-      "tableDisagree": 2,
-      "tableProbes": 348
+      "models": 72,
+      "rows": 489,
+      "tableAgree": 797,
+      "tableDisagree": 0,
+      "tableProbes": 353
     },
     "nira/free": {
       "battery": null,
@@ -353,9 +353,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 0,
       "models": 0,
       "rows": 0,
-      "tableAgree": 10,
+      "tableAgree": 0,
       "tableDisagree": 0,
-      "tableProbes": 4
+      "tableProbes": 0
     },
     "partial-context": {
       "battery": null,
@@ -365,7 +365,7 @@ export const CLASS_FACTS: ClassFacts = {
       "models": 2,
       "rows": 2,
       "tableAgree": 0,
-      "tableDisagree": 2,
+      "tableDisagree": 0,
       "tableProbes": 0
     },
     "per-instance": {
@@ -375,9 +375,9 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 0,
       "models": 1,
       "rows": 1,
-      "tableAgree": 327,
-      "tableDisagree": 2,
-      "tableProbes": 167
+      "tableAgree": 333,
+      "tableDisagree": 0,
+      "tableProbes": 169
     },
     "requirement-clause": {
       "battery": null,
@@ -386,20 +386,20 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenDecided": 7,
       "models": 62,
       "rows": 239,
-      "tableAgree": 460,
+      "tableAgree": 464,
       "tableDisagree": 0,
-      "tableProbes": 273
+      "tableProbes": 274
     },
     "stated-value": {
       "battery": null,
       "encoderTests": 1,
       "goldenCases": 5,
       "goldenDecided": 7,
-      "models": 79,
-      "rows": 313,
-      "tableAgree": 739,
+      "models": 78,
+      "rows": 312,
+      "tableAgree": 751,
       "tableDisagree": 0,
-      "tableProbes": 315
+      "tableProbes": 320
     },
     "text-as-real": {
       "battery": null,
@@ -418,7 +418,7 @@ export const CLASS_FACTS: ClassFacts = {
       "goldenCases": 4,
       "goldenDecided": 5,
       "models": 41,
-      "rows": 103,
+      "rows": 102,
       "tableAgree": 28,
       "tableDisagree": 0,
       "tableProbes": 15
@@ -486,7 +486,7 @@ export const CLASS_FACTS: ClassFacts = {
   "digests": {
     "defects": "5ada74e41950117d5e21f664f63d4d72dd2b6b1b797012d87fdb3863bc244609",
     "goldens": "a9677d727ea9d62cc0d720cd7f6c0b98c4b94e1e51d583d3117a3021fb887dac",
-    "probes": "deb1c44e584d7de3e4dd0b3ffa46647b302371f76499735db23a85ec29e19151"
+    "probes": "089beebf9aefbac7c7947e9d50783a66c8140f726ea65217dd5662145fc5969c"
   },
   "fences": {
     "fence/collection-valued": {
@@ -576,7 +576,7 @@ export const CLASS_FACTS: ClassFacts = {
     }
   },
   "knownFalse": {
-    "entries": 2,
+    "entries": 0,
     "parsed": true,
     "unattributed": 0
   },
