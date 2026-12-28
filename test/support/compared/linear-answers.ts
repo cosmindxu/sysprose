@@ -105,7 +105,8 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
   for (const [seed, d] of drawn) {
     const pkg = packageOf(seed);
     for (const r of d.asked.flatMap((one) => [one, ...one.within])) {
-      const heads = [r.name, ...(r.name.includes('::') ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].map((n) => `${pkg}::${n}`);
+      // A definition is proved with its own limit, where the requirement gives another.
+      const heads = [r.name, ...(r.name.includes('::') || r.limits.length > 0 ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].map((n) => `${pkg}::${n}`);
       const place = d.places.find((p) => p.name === r.of)!;
       for (const { text, is } of r.written) {
         const its = rows.filter((row) => { const [owner, at] = row.requirement!.qualifiedName.split(' in '); return squash(row.expression) === squash(text) && (at === undefined ? heads.includes(owner!) : heads.includes(at)); });
