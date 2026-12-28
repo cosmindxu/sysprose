@@ -36,7 +36,7 @@ export interface Chosen {
 }
 
 /** A feature on the way down from the family, the family itself first. A variation is each of its variants in turn, under its own name. */
-interface Step {
+export interface Step {
   at: ElementRecord;
   name: string | undefined;
 }
@@ -173,6 +173,25 @@ function assertedAt(model: Model, way: readonly Step[], c: ElementRecord, points
 }
 
 /**
+ * What `c`, asserted of the last step of `way`, says over the names of the first, or why this tool does not write it out.
+ */
+export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord): { text: string } | { why: string } {
+  const tokens = tokensOf((c.attrs.expression as string).trim());
+  let why: string | undefined;
+  const text = tokens.map((t, i) => {
+    if (t.is !== 'name' || WORDS.has(t.text) || isSign(tokens[after(tokens, i)], '(')) return t.text;
+    try {
+      return placed(model, way, way.length - 1, c.ownerId, namesIn(t.text), t.text).map(quote).join('.');
+    } catch (e) {
+      if (!(e instanceof NotPlaced)) throw e;
+      why ??= e.message;
+      return t.text;
+    }
+  });
+  return why === undefined ? { text: text.join('') } : { why };
+}
+
+/**
  * The names of a path that is written in `home`, from the family: `home` is the step of `way` at `level`, something that step is
  * typed by or specialises, or the element that one of these stands in.
  */
@@ -197,13 +216,19 @@ function fromFamily(model: Model, way: readonly Step[], level: number, f: Elemen
   const { at, name } = way[level]!;
   const lines = new Set(lineOf(model, f).map((g) => g.id));
   if ([...lines].some((id) => model.get(id)?.attrs.isEnd === true)) {
-    const usage = writtenModel(model).get(at.id);
-    const of = usage === undefined ? { why: 'it stands for one of a general' } : connectedAtPlaces(writtenModel(model), usage);
-    if ('why' in of) throw new NotPlaced(`the end \`${own}\` is not read: ${of.why}`, true);
-    const place = of.places.find((p) => p.end.some((e) => lines.has(e.id)));
-    if (place === undefined || place.by.length === 0) throw new NotPlaced(`the end \`${own}\` is not read: nothing is connected to it`, false);
-    if (place.by.length > 1) throw new NotPlaced(`the end \`${own}\` is not read: more than one feature is connected to it`, true);
-    return placed(model, way, level - 1, at.ownerId, [...namesIn(place.by[0]!), ...rest], place.by[0]!);
+    const written = writtenModel(model);
+    const usage = written.get(at.id);
+    if (usage === undefined) throw new NotPlaced(`the end \`${own}\` is not read: it stands for one of a general`, true);
+    // One that says nothing of what it connects connects what the one it redefines does.
+    for (const g of [usage, ...redefinedClosure(written, usage)]) {
+      const of = connectedAtPlaces(written, g);
+      if ('why' in of) throw new NotPlaced(`the end \`${own}\` is not read: ${of.why}`, true);
+      const place = of.places.find((p) => p.end.some((e) => lines.has(e.id)));
+      if (place === undefined || place.by.length === 0) continue;
+      if (place.by.length > 1) throw new NotPlaced(`the end \`${own}\` is not read: more than one feature is connected to it`, true);
+      return placed(model, way, level - 1, g.ownerId, [...namesIn(place.by[0]!), ...rest], place.by[0]!);
+    }
+    throw new NotPlaced(`the end \`${own}\` is not read: nothing is connected to it`, false);
   }
   if (name === undefined) throw new NotPlaced(`it reads \`${written}\` of a feature with no name`, false);
   return fromFamily(model, way, level - 1, at, [own, ...rest], written, name);

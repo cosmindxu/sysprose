@@ -121,10 +121,10 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
   }
 }
 
-export async function compareDesigns(seeds: Seeds, size = 8): Promise<Compared> {
+export async function compareDesigns(seeds: Seeds, size = 8, drawing = drawDesigns): Promise<Compared> {
   const tally = new Tally('open designs');
   const draw = (seed: number): DrawnDesigns => {
-    const drawn = drawDesigns(seed);
+    const drawn = drawing(seed);
     return { ...drawn, text: `private import NumericalFunctions::sum; private import ControlFunctions::forAll;\n${drawn.text}` };
   };
   for await (const { model, drawn } of loaded(seeds, size, draw, tally)) {
