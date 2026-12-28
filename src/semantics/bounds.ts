@@ -569,11 +569,24 @@ interface Prepared {
     variables: EncodeVariable[];
     /** What of it was not read: whether there is such a thing is then not known. */
     refusals: RefusedAxiom[];
-    /** The solver did not say whether it can hold. */
-    undecided?: boolean;
+    /** The solver did not say whether it can hold, and why. */
+    undecided?: NotSaid;
   };
   /** The one more of a type that is asked about, by its name, and the type. */
   named?: { one: string; type: string };
+}
+
+/** What a check leaves open that is answered with neither yes nor no. */
+interface NotSaid {
+  code: 'verification/timeout' | 'verification/not-evaluable';
+  why: string;
+}
+
+/** Is `answer` neither `sat` nor `unsat`? Then it is no answer, and what is asked is not known: it is not taken for the other one. */
+function notSaid(answer: { status: string; reason: string }): NotSaid | undefined {
+  if (answer.status === 'sat' || answer.status === 'unsat') return undefined;
+  const reason = answer.reason || 'no reason given';
+  return answer.status === 'unknown' ? { code: 'verification/timeout', why: `the solver did not say (${reason})` } : { code: 'verification/not-evaluable', why: `the solver failed (${reason})` };
 }
 
 /** The variables of `assertions`, each once. */
@@ -1174,8 +1187,9 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     const held = await opts.backend.check(other.text, { timeoutMs: opts.timeoutMs, variables: other.symbols, witness: false });
     checks += 1;
     if (held.status === 'unsat') [consistency, isBeside] = [held, true];
-    else if (held.status !== 'sat') prepared.beside.undecided = true;
+    else prepared.beside.undecided = notSaid(held);
   }
+  const unsaid = notSaid(consistency);
   const vacuityCore = consistency.status === 'unsat' ? sortedCore(consistency.core) : [];
 
   const bounds: Bound[] = [];
@@ -1202,6 +1216,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
       continue;
     }
     const before = checks;
+    let isConfirmed = false;
     const outcome = await opts.backend.optimize(
       `${script.text}${preamble}(${sense === 'max' ? 'maximize' : 'minimize'} ${symbol})\n`,
       sense,
@@ -1288,8 +1303,16 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
         });
         continue;
       }
+      isConfirmed = true;
     }
-    bounds.push(boundRow(sense, outcome, prepared, census, checks - before));
+    const row = boundRow(sense, outcome, prepared, census, checks - before);
+    // Where the plain check did not say that the assertions can hold together, only a design that another one found shows it.
+    if (unsaid !== undefined && !isConfirmed && (row.code === null || outcome.status === 'unsat')) {
+      const detail = `whether the assertions this bound would stand on can hold together is not known, and where they cannot \`${prepared.own}\` has no ${sense}: ${unsaid.why}. ${census}`;
+      bounds.push({ sense, outcome: 'inconclusive', code: unsaid.code, detail, value: null, siValue: null, term: '', witness: [], checks: checks - before });
+      continue;
+    }
+    bounds.push(row);
   }
 
   return {
@@ -1505,6 +1528,14 @@ function boundRow(
         `so nothing is claimed about the ${word} of \`${name}\`. ${census}`,
     };
   }
+  if (outcome.status === 'unsat') {
+    return {
+      ...empty,
+      outcome: 'inconclusive',
+      code: 'verification/not-evaluable',
+      detail: `z3’s νZ answered that the assertions cannot hold together, and the plain check that they can: of two answers that contradict each other neither is used. ${census}`,
+    };
+  }
   if (outcome.status !== 'sat' || outcome.bound === null) {
     return {
       ...empty,
@@ -1538,16 +1569,17 @@ function boundRow(
 
   // And what a relation not read may make impossible has no end either: `consistency` is undecided there.
   const unsure = prepared.beside.refusals;
-  if (unsure.length > 0 || prepared.beside.undecided === true) {
+  const { undecided } = prepared.beside;
+  if (unsure.length > 0 || undecided !== undefined) {
     return {
       ...empty,
       outcome: 'inconclusive',
-      code: unsure.length > 0 ? 'verification/not-evaluable' : 'verification/timeout',
+      code: undecided === undefined ? 'verification/not-evaluable' : undecided.code,
       detail:
         `whether there can be such a thing at all is not known, and without one \`${name}\` has no ${word}: ` +
-        (unsure.length > 0
+        (undecided === undefined
           ? `${unsure.length} relation(s) that hold of it could not be read (${refusalsSentence(unsure)})`
-          : `the solver did not say whether what else holds of it can hold together`) +
+          : `asked whether what else holds of it can hold together, ${undecided.why}`) +
         `. ${census}`,
     };
   }

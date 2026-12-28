@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { boundsReport, type BoundsReport } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { checkBounds } from '../../src/semantics/bounds';
-import { loadZ3, type Z3Backend } from '../../src/semantics/smt/z3-bridge';
+import { loadZ3, type CheckStatus, type Z3Backend } from '../../src/semantics/smt/z3-bridge';
 import { loadModelText } from '../../src/text/load';
 
 type End = number | 'none' | 'vacuous' | 'open';
@@ -227,6 +227,58 @@ describe('what is not read leaves open whether there is such a thing', () => {
     const [row] = (await checkBounds(model, { backend, measureId: b.id, measureSpelling: 'p.b', sense: 'max' })).bounds;
     expect([row!.outcome, row!.code]).toEqual(['inconclusive', 'verification/timeout']);
     expect(row!.detail).toContain('whether there can be such a thing at all is not known');
+  }, 60_000);
+});
+
+describe('what the solver does not say is never taken for a yes or a no', () => {
+  const FAULTS = [
+    { status: 'unknown', reason: 'timeout', timedOut: true },
+    { status: 'unknown', reason: 'incomplete', timedOut: false },
+    { status: 'error', reason: 'out of memory', timedOut: false },
+  ] as const;
+  /** The greatest `x` of p, the `at`-th call to the solver answered by `fault`; and the calls there were, `c`heck and `o`ptimize. */
+  async function most(body: string, at?: number, fault?: { status: CheckStatus; reason: string }): Promise<{ end: string; code: string | null; detail: string; calls: string }> {
+    const model = await load(body);
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error(z3.reason);
+    let calls = '';
+    const failed = <T extends object>(answer: T): T => (fault !== undefined && calls.length - 1 === at ? { ...answer, ...fault, witness: [], completion: [], core: [], ...('bound' in answer ? { bound: null } : {}) } : answer);
+    const backend: Z3Backend = {
+      ...z3,
+      check: async (...of) => ((calls += 'c'), failed(await z3.check(...of))),
+      optimize: async (...of) => ((calls += 'o'), failed(await z3.optimize(...of))),
+    };
+    const x = model.all().find((el) => model.qualifiedName(el.id) === 'P::E::x')!;
+    const [row] = (await checkBounds(model, { backend, measureId: x.id, measureSpelling: 'p.x', sense: 'max' })).bounds;
+    return { end: `${row!.outcome} ${row!.value}`, code: row!.code, detail: row!.detail, calls };
+  }
+  /** `needs`: the calls no answer can do without. */
+  const each: [what: string, body: string, clean: string, calls: string, needs: number[]][] = [
+    ['an optimum', 'part def E { attribute x : Real; assert constraint { x <= 10.0 } } part p : E;', 'optimum 10', 'cocc', [1, 2, 3]],
+    ['no end', 'part def E { attribute x : Real; assert constraint { x >= 1.0 } } part p : E;', 'unbounded null', 'co', [0, 1]],
+    ['an end that is not taken', 'part def E { attribute x : Real; assert constraint { x < 10.0 } } part p : E;', 'supremum 10', 'co', [0, 1]],
+    ['what holds beside it', 'part def E { attribute x : Real; attribute a : Real; assert constraint { x <= 10.0 } assert constraint { a >= 1.0 } } part p : E;', 'optimum 10', 'ccocc', [1, 2, 3, 4]],
+    ['what cannot hold beside it', 'part def E { attribute x : Real; attribute a : Real; assert constraint { x <= 10.0 } assert constraint { a >= 1.0 } assert constraint { a <= 0.0 } } part p : E;', 'vacuous null', 'cc', [1]],
+    ['what cannot hold', 'part def E { attribute x : Real; assert constraint { x <= 1.0 } assert constraint { x >= 2.0 } } part p : E;', 'vacuous null', 'c', [0]],
+    ['an Integer beside a Real', 'part def E { attribute x : Real; attribute n : Integer; assert constraint { x <= n * 2.0 } assert constraint { n <= 3 } } part p : E;', 'optimum 6', 'cocc', [1]],
+  ];
+  it.each(each)('%s', async (_what, body, clean, calls, needs) => {
+    const right = await most(body);
+    expect([right.end, right.calls]).toEqual([clean, calls]);
+    for (const fault of FAULTS)
+      for (let at = 0; at < calls.length; at++) {
+        const row = await most(body, at, fault);
+        const how = `call ${at} ${fault.status} (${fault.reason})`;
+        expect([how, 'inconclusive null', ...(needs.includes(at) ? [] : [clean])], row.detail).toContain(row.end);
+        if (row.end !== clean) expect([how, row.code], row.detail).not.toEqual([how, null]);
+        // No defect of this tool or of the model is told where the solver only did not answer.
+        if (fault.status === 'unknown') expect(row.detail, how).not.toContain('That is a defect in this tool');
+      }
+  }, 120_000);
+  it('two answers that contradict each other', async () => {
+    const row = await most(each[0]![1], 1, { status: 'unsat', reason: '' });
+    expect([row.end, row.code]).toEqual(['inconclusive null', 'verification/not-evaluable']);
+    expect(row.detail).toContain('of two answers that contradict each other neither is used');
   }, 60_000);
 });
 
