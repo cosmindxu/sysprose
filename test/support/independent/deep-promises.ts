@@ -9,6 +9,7 @@
  *  - a subset that states no number inherits that of what it subsets (SysML 7.6.3), and is then all of it: whatever is said of a system
  *    with such a part is held to both readings, as one of them and as all;
  *  - a part with `[0..1]` may not be there, and nothing that names it says anything then;
+ *  - a number of the package, joined to a value by a binding, a flow or an assertion, is that value's in every system;
  *  - what C says of two of its features is so of each part of it: they are one value there, whatever is promised.
  *
  * What is asked is what the tool says it answers. Of what a system owes: whether a system can be built at all in which every other
@@ -39,11 +40,15 @@ interface Made { contract: Contract; holder: string; path: string }
 /** A part of a system: one value, the two of `[2]`, one of these, or the variants of one. */
 type Is = { var: string } | { several: [string, string] } | { oneOf: string; states: boolean } | { variantOf: string };
 interface Part { path: string; type: 'C' | 'M'; is?: Is; /** The parts it is there with, itself too, that may not be. */ if: string[] }
+/** A value of each M or S that is a number of the package. */
+interface Fixed { at: 'M' | 'S'; place: string; k: number; text: string }
 interface Equal { text: string; at: string; of: [string, string]; how: string }
 
 export interface Truth {
   /** Can a system be built with every promise but what it owes and what it is in owes? */
   can: boolean;
+  /** Do the numbers the text gives with `=` contradict each other by themselves? Then no system is as it says, whatever is promised. */
+  clash: boolean;
   /** Do the nearest promises leave none that breaks it? */
   holds: boolean;
   /** Is what each of the nearest assumes so wherever the others keep their promises? */
@@ -216,6 +221,19 @@ export function drawDeep(seed: number): DeepModel {
       ways.push(`${inBody.get(`${of} ${p.path}`)} in ${of}::${p.path}, of x${xOfType}`);
     }
   }
+  // A value of S, or of M, may be joined to a number of the package. By a draw of its own again.
+  const numbers = new Draw(seed * 15485863 + 41);
+  const fixed: Fixed[] = [];
+  if (numbers.chance(0.25)) {
+    const [of, at] = numbers.chance(0.75) ? [ofS, 'S' as const] : [ofM, 'M' as const];
+    const free = leaves(of).filter((p) => !/^(?:cs|ks|.*\.ks)$/.test(p) && !p.startsWith('v'));
+    const place = numbers.of(free);
+    const ways_ = ['bind @ = g;', 'bind g = @;', 'flow from g to @;', 'assert constraint { @ == g }'];
+    const way = isNamed(of, place) ? ways_[3]! : numbers.of(ways_);
+    fixed.push({ at, place, k: numbers.of([1, 2, 2, 3]), text: way.replace('@', `${place}.y`) });
+    ways.push(`${way.replace('@', `${place}.y`)} in ${at}, g = ${fixed[0]!.k}`);
+  }
+  const fixedIn = (at: string): string => fixed.filter((f) => f.at === at).map((f) => ` ${f.text}`).join('');
   /** The name the value at `path` of an `of` is spoken of by. */
   const called = (of: string, path: string): string => {
     const [first, ...rest] = path.split('.');
@@ -230,9 +248,10 @@ export function drawDeep(seed: number): DeepModel {
   };
   const joins = (es: readonly Equal[]): string => es.map((e) => e.text.replace(/(\w[\w.]*)\.y\b/g, (_, p: string) => `${p}.${called(e.at === 'M' ? 'M' : 'S', p)}`)).join(' ');
   const text = [
+    ...fixed.map((f) => `attribute g : Real = ${f.k}.0;`),
     `part def C { attribute y : Real${given}; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}${xOfType === undefined ? '' : `attribute z : Real; attribute x : Real${xOfType}; `}}`,
-    `part def M { ${body(ofM, 'M')} ${joins(inM)} }`,
-    `part def S { ${body(ofS, 'S')} ${joins(inS)} }`,
+    `part def M { ${body(ofM, 'M')} ${joins(inM)}${fixedIn('M')} }`,
+    `part def S { ${body(ofS, 'S')} ${joins(inS)}${fixedIn('S')} }`,
     ...(special ? [`part def H :> S { ${joins(inH)} }`] : []),
     ...(usage ? ['part w : S;'] : []),
     ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume, c) : ''} ${clause('require', c.need, c)} }`),
@@ -262,12 +281,13 @@ export function drawDeep(seed: number): DeepModel {
       ...(root === 'M' ? [] : inS.map((e) => ({ base: '', of: e.of }))),
       ...(root === 'H' ? inH.map((e) => ({ base: '', of: e.of })) : []),
     ];
+    const given_ = fixed.flatMap((f) => (f.at === root || (f.at === 'S' && root !== 'M') ? [f] : f.at === 'M' ? parts.filter((p) => p.type === 'M').map((p) => ({ ...f, place: join(p.path, f.place) })) : []));
     const some = parts.some((p) => p.is !== undefined && 'oneOf' in p.is && !p.is.states);
-    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, contract, at, all));
+    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, given_, contract, at, all));
   };
 
   /** `all`: a part of several that states no number is all of them. */
-  function search(parts: readonly Part[], held: readonly { contract: Contract; path: string }[], joined: readonly { base: string; of: [string, string] }[], contract: Contract, at: string, all: boolean): Truth {
+  function search(parts: readonly Part[], held: readonly { contract: Contract; path: string }[], joined: readonly { base: string; of: [string, string] }[], given_: readonly { place: string; k: number }[], contract: Contract, at: string, all: boolean): Truth {
     const by = new Map(parts.map((p) => [p.path, p]));
     /** Which of the values of several a part is, and which part is not there. */
     type Shape = { one: Record<string, number>; none: Record<string, boolean> };
@@ -303,6 +323,7 @@ export function drawDeep(seed: number): DeepModel {
       const [a, b] = e.of.map((x) => valuesAt(w, x) ?? []);
       return every(...a!.flatMap((x) => b!.map((y) => is(val(x.value), '==', val(y.value)))));
     };
+    const isGiven = (w: Shape, f: { place: string; k: number }): Formula => every(...(valuesAt(w, f.place) ?? []).map((v_) => is(val(v_.value), '==', num(f.k))));
     /** Every shape of the parts `of`. */
     const shapes = (of: readonly Part[]): Shape[] => {
       const ones = [...new Set(of.flatMap((p) => (p.is === undefined ? [] : 'oneOf' in p.is && !(all && !p.is.states) ? [p.path] : 'variantOf' in p.is ? [p.is.variantOf] : [])))];
@@ -320,8 +341,12 @@ export function drawDeep(seed: number): DeepModel {
     const beside = held.filter((h) => !within(at, h.path));
     const can = shapes(parts).some((w) => {
       const a = assumed(w);
-      return a !== undefined && there(w) && (asked?.if ?? []).every((x) => w.none[x] !== true) && possible([...joined.map((e) => fits(w, e)), a, ...allKept(w, beside)]);
+      return a !== undefined && there(w) && (asked?.if ?? []).every((x) => w.none[x] !== true) && possible([...joined.map((e) => fits(w, e)), ...given_.map((f) => isGiven(w, f)), a, ...allKept(w, beside)]);
     });
+
+    // What C, or a part in its own body, is given with `=`, beside the number of the package.
+    const ones = given_.length === 0 ? [] : parts.filter((p) => p.type === 'C' && (given === ' = 1.0' || (xOfType === ' = 1.0' && [...inBody.keys()].some((k_) => (k_.startsWith('S ') ? `S ${p.path}` : `M ${p.path.replace(/^[mn]\./, '')}`) === k_))));
+    const clash = ones.length > 0 && !shapes(parts).some((w) => possible([...joined.map((e) => fits(w, e)), ...given_.map((f) => isGiven(w, f)), ...ones.map((p) => isGiven(w, { place: p.path, k: 1 }))]));
 
     const under = held.filter((h) => below(h.path, at));
     const near = under.filter((h) => !under.some((o) => below(h.path, o.path)));
@@ -329,14 +354,19 @@ export function drawDeep(seed: number): DeepModel {
     // is there for certain: k is j where both are c.
     const certain = (x: string): boolean => by.get(x)!.if.length === 0 && !(by.get(x)!.is !== undefined && 'variantOf' in by.get(x)!.is!);
     const nextTo = (x: string): string[] => joined.flatMap((e) => (e.of[0] === x ? [e.of[1]] : e.of[1] === x ? [e.of[0]] : [])).flatMap((y) => [y, ...parts.filter((p) => p.is !== undefined && 'oneOf' in p.is && p.is.oneOf === y).map((p) => p.path)]);
-    const across = parts.filter((p) => below(p.path, at)).flatMap(({ path: x }) => {
+    const around = (x: string): Set<string> => {
       const seen = new Set(nextTo(x).filter((y) => !within(y, at) && certain(y)));
       for (const y of seen) for (const z of nextTo(y)) if (!within(z, at) && certain(z)) seen.add(z);
+      return seen;
+    };
+    const across = parts.filter((p) => below(p.path, at)).flatMap(({ path: x }) => {
+      const seen = around(x);
       return [...new Set([...seen].flatMap(nextTo))].filter((y) => below(y, at) && y > x).map((y) => ({ base: '', of: [x, y] as [string, string] }));
     });
+    const numbered = given_.flatMap((f) => (below(f.place, at) ? [f] : parts.filter((p) => below(p.path, at) && around(p.path).has(f.place)).map((p) => ({ place: p.path, k: f.k }))));
     const wired = [...joined.filter((e) => within(e.base, at) || e.of.every((x) => below(x, at))), ...across];
     const isRead = (path: string): boolean =>
-      [...contract.need.at, ...(contract.assume?.at ?? [])].some((x) => join(at, x) === path) || near.some((h) => h.path === path || (h.contract.of !== 'C' && h.contract.need.at.some((x) => join(h.path, x) === path))) || wired.some((e) => e.of.includes(path));
+      [...contract.need.at, ...(contract.assume?.at ?? [])].some((x) => join(at, x) === path) || near.some((h) => h.path === path || (h.contract.of !== 'C' && h.contract.need.at.some((x) => join(h.path, x) === path))) || wired.some((e) => e.of.includes(path)) || numbered.some((f) => f.place === path);
     /** The parts with a name of their own that a value at `path` is, of those the text speaks of. */
     const namesOf = (w: Shape, path: string, which: number, any_: boolean): string[] => {
       const names = parts.filter((p) => p.is !== undefined && (('oneOf' in p.is && p.is.oneOf === path && ((all && !p.is.states) || w.one[p.path] === which)) || ('variantOf' in p.is && p.is.variantOf === path && w.one[path] === Number(p.path.at(-1)) - 1)) && (any_ || isRead(p.path))).map((p) => p.path);
@@ -347,7 +377,7 @@ export function drawDeep(seed: number): DeepModel {
     for (const w of shapes(parts.filter((p) => within(p.path, at)))) {
       const a = assumed(w);
       if (!there(w) || a === undefined) continue;
-      const base = [...wired.map((e) => fits(w, e)), a];
+      const base = [...wired.map((e) => fits(w, e)), ...numbered.map((f) => isGiven(w, f)), a];
       const kept = said(w, contract.need, at);
       if (kept === undefined) lacking ||= possible(base);
       for (const h of near) {
@@ -367,7 +397,7 @@ export function drawDeep(seed: number): DeepModel {
       }
     }
     const cutSets = minimal(sets);
-    return { can, holds: !cutSets.some((x) => x.length === 0), met, lacking, cutSets, named: minimal(named) };
+    return { can, clash, holds: !cutSets.some((x) => x.length === 0), met, lacking, cutSets, named: minimal(named) };
   }
   return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true };
 }
