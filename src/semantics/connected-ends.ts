@@ -586,26 +586,32 @@ function hadIn(model: Model, at: Within, b: Below): Below {
 }
 const isPackage = (e: ElementRecord): boolean => e.eClass.endsWith('Package');
 
-/** The elements that have what is written in `owner` about the feature `path` below it, and each element around one that has it so. */
+/**
+ * The elements that have what is written in `owner` about the feature `path` below it, and each element around one that has it so.
+ * One that is written with nothing of its own has it all from what it is one of, and is left out. A part of a type that has parts
+ * of that type again is gone up through once.
+ */
 function placesWith(model: Model, owner: ElementId, path: readonly string[]): Within[] {
-  const out = new Map<string, Within>();
-  const add = (from: ElementId, way: readonly string[]): void => {
-    for (const e of [from, ...(specialsOf(model).get(from) ?? []).map((x) => x.id)]) {
-      const key = JSON.stringify([e, way]);
-      if (!out.has(key)) out.set(key, { from: e, path: way });
+  if (isPackage(model.require(owner))) return [{ from: owner, path }];
+  const out = new Map<string, { at: Within; through: readonly ElementId[] }>();
+  const isPlain = (e: ElementRecord): boolean => e.ownerId !== null && isPackage(model.require(e.ownerId)) && !model.children(e.id).some((c) => isUsage(c.eClass) || c.eClass === BINDING);
+  const add = (from: ElementId, way: readonly string[], through: readonly ElementId[]): void => {
+    for (const e of [model.require(from), ...(specialsOf(model).get(from) ?? [])]) {
+      const key = JSON.stringify([e.id, way]);
+      if (!out.has(key) && out.size < MOST_PLACES && (e.id === from || !isPlain(e))) out.set(key, { at: { from: e.id, path: way }, through });
     }
   };
-  if (isPackage(model.require(owner))) return [{ from: owner, path }];
-  add(owner, path);
-  for (const at of out.values()) {
+  add(owner, path, []);
+  for (const { at, through } of out.values()) {
     // The one around it, and what is one of that: `part t : T;` has the s of T, and all that is said in it.
     const e = model.require(at.from);
     const name = effectiveNameOf(model, e);
-    if (isDefinition(e.eClass) || e.ownerId === null || name === undefined || at.path.length > 8) continue;
-    if (!isPackage(model.require(e.ownerId))) add(e.ownerId, [name, ...at.path]);
+    if (isDefinition(e.eClass) || e.ownerId === null || name === undefined || through.includes(e.id)) continue;
+    if (!isPackage(model.require(e.ownerId))) add(e.ownerId, [name, ...at.path], [...through, e.id]);
   }
-  return [...out.values()];
+  return [...out.values()].map((x) => x.at);
 }
+const MOST_PLACES = 1000;
 
 /** The steps to an end of the binding `b` from what `b` is written in: without the usages around it, up to one that is `last`. */
 function writtenIn(model: Model, b: ElementRecord, steps: ElementRecord[], last?: (f: ElementRecord) => boolean): ElementRecord[] {
