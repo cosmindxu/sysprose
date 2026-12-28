@@ -154,6 +154,6 @@ describe('one value, however its name is spelled', () => {
     for (const [measure, name] of [['p.b', 'P::p::b'], ['P::E::b', 'P::E::b'], ['s.e.b', 'P::s::e::b'], ['w.a', 'P::w::a']]) expect((await report(model, measure!)).measure?.qualifiedName).toBe(name);
     const { bounds, measure, vacuityCore } = await report(model, 'P::E::b', REQ);
     expect(JSON.stringify([bounds, measure, vacuityCore])).not.toContain('one_of');
-    expect(vacuityCore).toEqual(['P::r1', 'P::r2']);
+    expect(vacuityCore).toEqual(['premise:P::r1', 'premise:P::r2']);
   }, 60_000);
 });

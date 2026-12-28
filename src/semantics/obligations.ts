@@ -2912,21 +2912,22 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     }
   };
   // All of what is asked about, and each value stated in it. A reference that is given a thing, and the end of a connection, are
-  // names of what is elsewhere: it is held there, with the values it has.
+  // names of what is elsewhere: it is held there, with the values it has. What is in it comes first: read for itself, and not by the
+  // names of what it is in.
   for (const id of whole) {
-    const at = definitions.instanceNameOf(id);
-    hold(at, id);
     const read = definitions.denote(id);
     const values = [...read.values()].map((d) => ({ d, name: definitions.nameOf(d.feature) }));
     const names = [...read].flatMap(([path, d]) => (isGivenElsewhere(model, read, path) ? [`${d.instance}::${definitions.nameOf(d.feature)}`] : []));
     const isElsewhere = (instance: string): boolean => names.some((n) => instance === n || instance.startsWith(`${n}::`));
-    for (const { d, name } of values) {
+    const depth = ({ d }: (typeof values)[number]): number => d.instance.split('::').length;
+    for (const { d, name } of values.sort((a, b) => depth(b) - depth(a))) {
       if (isElsewhere(d.instance)) continue;
       const symbol = definitions.symbolOf(d);
       hold(d.instance, d.reader);
       if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) { if (!isElsewhere(`${d.instance}::${name}`)) hold(`${d.instance}::${name}`, d.feature.id); }
       else if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
     }
+    hold(definitions.instanceNameOf(id), id);
   }
   while ((pending.length > 0 || owned.length > 0) && budget > 0) {
     // A usage whose own feature a row reads by its own symbol (`r2.q.p.load`

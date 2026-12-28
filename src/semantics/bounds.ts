@@ -785,8 +785,9 @@ function gather(
   const reachedSet = reachedBy([...kept.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((x) => x.qualifiedName) }))), { vars: [], symbols: reached }]);
   const features = new Set(reachedSet.features).add(measureId);
   // A value that nothing asked here reads limits nothing.
-  const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), refused.filter((r) => facts.concerns(r.s, r.reach)).flatMap((r) => r.rows.map((x) => x.row)))];
-  const concerning = refused.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
+  const about = refused.filter((r) => facts.concerns(r.s, r.reach));
+  const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), about.flatMap((r) => r.rows.map((x) => x.row)))];
+  const concerning = about.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
     const reach = reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
     if (!facts.concerns(r.s, reach)) return [];
     const near = refusalReaches(reach, { features, symbols: reachedSet.symbols });
@@ -795,7 +796,7 @@ function gather(
     const alone = (id: ElementId): boolean => {
       const line = redefinedLine(read.model, id);
       const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
-      return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !refused.some((o) => o !== r && facts.concerns(o.s, o.reach) && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
+      return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
     };
     const isMet = ({ row }: EncodedRow): boolean => (featureOfValue(row) !== undefined && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
     return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
@@ -958,7 +959,7 @@ export async function checkBounds(model: Model, opts: BoundsOptions): Promise<Bo
 /** `of` with the name of the one more of a type that was asked about put as the type's: what is found of it holds of every one. */
 export function namedByType<T>(of: T, named: { one: string; type: string }): T {
   const name = named.one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const [within, itself] = [new RegExp(` in ${name}(?![\\w'])`, 'g'), new RegExp(`${name}(?![\\w'])`, 'g')];
+  const [within, itself] = [new RegExp(` in ${name}(?![\\w':])`, 'g'), new RegExp(`${name}(?![\\w'])`, 'g')];
   const put = (x: unknown): unknown => {
     if (typeof x === 'string') return x.replace(within, '').replace(itself, () => named.type);
     if (Array.isArray(x)) return x.map(put);

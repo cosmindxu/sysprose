@@ -385,12 +385,18 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     } else if (isOfThing(place)) return true;
     const of = definedBy(rows[0]!);
     if (of !== undefined) return symbols.has(of) || isTwoNumbers(rows[0]!);
-    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || tops.of(place) === undefined))) || namesOne(st);
+    // A number a type gives is read by the type's name, whoever has it: which one is meant, `k.a` or `E::a`, the text says.
+    const ofPackage = (s: string): boolean => tops.of(place) === undefined && !isType(tops.of(s) ?? model.require(r.roots[0]!));
+    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || ofPackage(s)))) || namesOne(st) || named.types(st).some((t) => kinds.has(t.id));
   };
-  /** Is it said in another thing, or in a type none of these is of? It is about its own values then, whatever these have alike, unless it names one of these. */
+  /**
+   * Is it said in another thing, in a type none of these is of, or by a requirement that is not asked of every one of a type? It is
+   * about its own values then, whatever these have alike, unless it names one of these.
+   */
   const isSaidElsewhere = (st: Statement): boolean => {
-    const top = st.contract === undefined ? tops.of(placeOf(model, st.rows[0]!)) : undefined;
-    return top !== undefined && !roots.has(top.id) && (isType(top) ? !kinds.has(top.id) : isThing(top));
+    const top = tops.of(placeOf(model, st.rows[0]!));
+    if (top === undefined || roots.has(top.id)) return false;
+    return st.contract !== undefined ? isMade && !r.onEvery.has(st.contract.id) : isType(top) ? !kinds.has(top.id) : isThing(top);
   };
   /** The references by which `top` has what one of these has: r of `r.b`, where r is given p. */
   const leading = new Map<string, Set<ElementId>>();
@@ -409,6 +415,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (of !== undefined && !/^(Attribute|Reference)Usage$/.test(model.get(of)?.eClass ?? '')) return false;
     if (namesOne(st) || symbolsIn(st.rows).some(isOfThing)) return true;
     if (reach === undefined) return false;
+    if (reach.symbols.some((s) => symbols.has(s) && !isShared(s))) return true;
     const by = leadingFrom(tops.of(placeOf(model, st.rows[0]!))!);
     return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => roots.has(f) || by.has(f));
   };
@@ -420,14 +427,14 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
       if (held.has(st) || !isFact(st)) continue;
       held.add(st);
       // Said in every one of a type, `attribute c : Real = p.b`: what is said there of c counts then.
-      if (isSaidElsewhere(st) && isAboutThese(st)) joined = join(placeOf(model, st.rows[0]!), true) || joined;
+      if (st.contract === undefined && isSaidElsewhere(st) && isAboutThese(st)) joined = join(placeOf(model, st.rows[0]!), true) || joined;
       // So it does where a value is named by its type, and the model has none of that type ({@link readByType}).
       for (const s of symbolsIn(st.rows)) if (!one.has(s) && named.types(st).includes(tops.of(s)!)) joined = join(s, true) || joined;
       for (const s of symbolsIn(st.rows)) symbols.add(s);
       grew = true;
     }
     // So it is with one that is not read: what limits `c` there limits `p.b` by `c = max(p.b, 1.0)`.
-    for (const { s, reach } of unread) if (isSaidElsewhere(s) && isAboutThese(s, reach)) joined = join(placeOf(model, s.rows[0]!), true) || joined;
+    for (const { s, reach } of unread) if (s.contract === undefined && isSaidElsewhere(s) && isAboutThese(s, reach)) joined = join(placeOf(model, s.rows[0]!), true) || joined;
     for (const s of symbols) if (!one.has(s)) joined = join(s) || joined;
     if (joined) [kinds, grew] = [kindsNow(), true];
   }

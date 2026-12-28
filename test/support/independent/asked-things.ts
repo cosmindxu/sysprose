@@ -168,12 +168,13 @@ class World {
   text(): string {
     const value = (v: Value | undefined): string => (v === undefined ? '' : v.n !== undefined ? ` ${v.default ? 'default ' : ''}= ${real(v.n)}` : ` = ${sumText(v.is!, '')} + ${real(v.plus ?? 0)}`);
     const said = (of: readonly Said[]): string => of.map((s) => ` assert constraint { ${textOf(s)} }`).join('');
-    const given = (values: ReadonlyMap<string, number>): string => [...values].map(([n, v]) => ` attribute :>> ${n} = ${real(v)};`).join('');
+    // What a part in a type has by default a part of that type may have otherwise.
+    const given = (values: ReadonlyMap<string, number>, how = '='): string => [...values].map(([n, v]) => ` attribute :>> ${n} ${how} ${real(v)};`).join('');
     const out = [`attribute top : Real = ${real(this.top)};`];
     for (const k of this.kinds.values()) {
       const inherited = new Set(this.line(k.general).flatMap((g) => [...g.values.keys()]));
       const attributes = [...k.values].map(([n, v]) => (inherited.has(n) ? ` attribute :>> ${n}${value(v)};` : ` attribute ${n} : Real${value(v)};`)).join('');
-      const parts = [...k.parts].map(([n, p]) => ` part ${n} : ${p.of}${p.optional ? '[0..1]' : ''} {${given(p.values)}${said(p.said)} }`).join('');
+      const parts = [...k.parts].map(([n, p]) => ` part ${n} : ${p.of}${p.optional ? '[0..1]' : ''} {${given(p.values, 'default =')}${said(p.said)} }`).join('');
       out.push(`part def ${k.name}${k.general === undefined ? '' : ` :> ${k.general}`} {${attributes}${parts}${[...k.refs].map(([n, to]) => ` ref part ${n} : D = ${to};`).join('')}${said(k.said)} }`);
     }
     for (const [name, p] of this.parts) out.push(`part ${name} : ${p.of} {${given(p.values)}${[...p.below].map(([n, values]) => ` part :>> ${n} {${given(values)} }`).join('')}${said(p.said)} }`);
