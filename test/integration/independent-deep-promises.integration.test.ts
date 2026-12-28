@@ -11,4 +11,7 @@ it('a system is refined, or cannot be built, where every reading of the text say
   // And four more where a value is joined to a number of the package: a condition on it is not read in every place it stands.
   const numbered = [tally['refine: lost, beside a number of the package'] ?? 0, tally['fault tree: lost, beside a number of the package'] ?? 0];
   expect(numbered[0]! + numbered[1]!, 'the same, beside a number of the package').toBeLessThanOrEqual(8);
+  // And where a part beside has a quotient without a value: there is no such system, which is not claimed, and not told either.
+  const quotient = (tally['refine: lost, beside a quotient without a value'] ?? 0) + (tally['fault tree: lost, beside a quotient without a value'] ?? 0);
+  expect(quotient, 'the same, beside a quotient without a value').toBeLessThanOrEqual(12);
 }, 180_000);

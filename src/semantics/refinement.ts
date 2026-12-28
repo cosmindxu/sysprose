@@ -1451,6 +1451,8 @@ interface WithFacts {
   facts: Fact[];
   /** What is stated of the same systems and about other values. */
   rest: { facts: Fact[]; gamma: EncodedGamma[] };
+  /** All that is stated of those systems, what no question reads too. */
+  stated: readonly Fact[];
 }
 
 const edgeKey = (g: EncodedGamma): string => [g.edge.kind, g.row.row.baseId, ...g.row.row.vars.map((v) => v.qualifiedName)].join('\n');
@@ -1572,6 +1574,7 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
       ...apartByPart(model, contracts, kept, read, settled),
       facts: used,
       rest,
+      stated: facts,
     };
   }
 }
@@ -1593,9 +1596,10 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   // Of what a promise or the wiring speaks of, or what is owed and nothing else the model states reads: no parameter of a formula.
   const isChosen = (f: Fact): boolean => f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   // A number a part states for a feature of its own is this design's, where a refinement is about every part that keeps its promises.
-  // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that.
+  // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that, whether or not anything reads
+  // the formula.
   const partOf = (f: Fact): string => f.part ?? f.place;
-  const isParameter = (f: Fact): boolean => read.facts.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && g.vars.some((v) => v.qualifiedName === f.of));
+  const isParameter = (f: Fact): boolean => read.stated.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && (g.vars.some((v) => v.qualifiedName === f.of) || (g.names ?? g.about)?.includes(f.of!) === true));
   const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && prepared.facts.isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
