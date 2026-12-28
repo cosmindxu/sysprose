@@ -556,11 +556,156 @@ function specialisedBy(model: Model, id: ElementId): readonly ElementRecord[] {
   return hit.by.get(id) ?? [];
 }
 
+/** Of every usage and type, the elements that are one of it. */
+function specialsOf(model: Model): ReadonlyMap<ElementId, readonly ElementRecord[]> {
+  let hit = SPECIALS.get(model);
+  if (hit === undefined || hit.rev !== model.rev) {
+    const by = new Map<ElementId, ElementRecord[]>();
+    for (const e of model.all()) if (e.attrs.isLibrary !== true && (isUsage(e.eClass) || isDefinition(e.eClass))) for (const g of generalizationsOf(model, e.id)) if (g.attrs.isLibrary !== true) by.set(g.id, [...(by.get(g.id) ?? []), e]);
+    SPECIALS.set(model, (hit = { rev: model.rev, by }));
+  }
+  return hit.by;
+}
+const SPECIALS = new WeakMap<Model, { rev: number; by: Map<ElementId, ElementRecord[]> }>();
+
+/** `b` as `holder` has it: a feature it inherits is the one it has under that name. */
+function hadBy(model: Model, holder: ElementId, b: Below): Below {
+  const f = model.require(b.from);
+  const inherits = f.ownerId !== holder && generalizationsOf(model, holder).some((g) => g.id === f.ownerId);
+  return inherits ? { from: featureNamed(model, holder, effectiveNameOf(model, f) ?? '')?.id ?? b.from, path: b.path } : b;
+}
+
+/**
+ * The values that a binding over a reference says more of. `ref part r = w;` is w itself, so `bind r.dia = g;` is said of the dia
+ * of w, as if it were written there: a default gives way to it. Read by the name of w, or through r, that is not seen, so where
+ * the two values are not one the value is not read there. The same where only a special says what r is (`ref part :>> r = w;`),
+ * and where only a special gives g its value.
+ */
+function saidThroughReferences(model: Model): Held[] {
+  const held: Held[] = [];
+  const line = (f: ElementRecord): ElementRecord[] => [f, ...redefinedClosure(model, f)];
+  const references = model.all().filter((r) => r.attrs.isLibrary !== true && isUsage(r.eClass) && r.attrs.isRef === true && !isEnd(r) && typeof r.attrs.value === 'string' && r.ownerId !== null);
+  const bindings = references.length === 0 ? [] : model.ofKind(BINDING).filter((b) => b.attrs.isLibrary !== true);
+  for (const r of references) {
+    const to = startOf(model, r.ownerId, namesOf(String(r.attrs.value)));
+    if (to === undefined || featureAt(model, to) === undefined) continue;
+    const about = new Set(line(r).map((f) => f.id));
+    const name = effectiveNameOf(model, r) ?? '';
+    const around = [r.ownerId!, ...model.ancestors(r.ownerId!).map((a) => a.id)];
+    for (const b of bindings) {
+      const sides = [b.source?.[0], b.target?.[0]].map((id) => (id === undefined ? [] : usagesDownTo(model, id)));
+      for (const [i, steps] of sides.entries()) {
+        const at = steps.findIndex((f) => line(f).some((g) => about.has(g.id)));
+        const first = sides[1 - i]![0];
+        if (at < 0 || first === undefined) continue;
+        const below = steps.slice(at + 1).map((f) => effectiveNameOf(model, f) ?? '');
+        const other = hadBy(model, r.ownerId!, { from: first.id, path: sides[1 - i]!.slice(1).map((f) => effectiveNameOf(model, f) ?? '') });
+        const seen = new Set<string>();
+        for (const holder of around.flatMap((id) => [id, ...(specialsOf(model).get(id) ?? []).map((e) => e.id)])) {
+          for (const port of alsoOf(model, to)) {
+            const [mine, theirs] = [hadBy(model, holder, port), hadBy(model, holder, other)];
+            const key = JSON.stringify([mine, theirs]);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const [f, g] = [featureAt(model, { from: mine.from, path: [...mine.path, ...below] }), featureAt(model, theirs)];
+            if (f === undefined) continue;
+            for (const q of valuedBelow(model, f)) {
+              const value = statedBy(model, featureAt(model, { from: f.id, path: q })!)!;
+              const all = g === undefined ? [] : valuesJoined(model, holder, g, b).flatMap((x) => featureAt(model, { from: x.id, path: q }) ?? []).flatMap((x) => statedBy(model, x) ?? []);
+              if (!all.some((v) => !sameNumber(v, value) && (value.attrs.defaultValue === true || v.attrs.defaultValue !== true))) continue;
+              const path = [...below, ...q];
+              const spelled = quote(effectiveNameOf(model, model.require(mine.from)) ?? '') + mine.path.map((n) => `.${quote(n)}`).join('');
+              const because = `\`${name}\` is \`${spelled}\`, and a binding${b.ownerId === null ? '' : ` of ${effectiveQualifiedName(model, b.ownerId)}`} gives ${path.length === 0 ? 'it' : `its \`${path.map(quote).join('.')}\``} a value ${value.attrs.defaultValue === true ? 'in place of the default it has' : 'beside the one it states'}, which this tool does not carry to \`${spelled}\``;
+              held.push({ usage: r, from: mine.from, path: [...mine.path, ...path], because });
+            }
+          }
+        }
+      }
+    }
+  }
+  return held;
+}
+
+/** `f`, and what other bindings than `but` make one with it, as `holder` has them. */
+function valuesJoined(model: Model, holder: ElementId, f: ElementRecord, but: ElementRecord): ElementRecord[] {
+  const out = [f];
+  const seen = new Set([but.id]);
+  for (const g of out) {
+    for (const x of [g, ...redefinedClosure(model, g)]) for (const b of model.edgesOf(x.id)) {
+      if (b.eClass !== BINDING || seen.has(b.id) || out.length > 32) continue;
+      seen.add(b.id);
+      for (const id of [...(b.source ?? []), ...(b.target ?? [])]) {
+        if (id === x.id) continue;
+        const [first, ...rest] = usagesDownTo(model, id);
+        const other = first && featureAt(model, hadBy(model, holder, { from: first.id, path: rest.map((s) => effectiveNameOf(model, s) ?? '') }));
+        if (other !== undefined && !out.includes(other)) out.push(other);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The values of a feature that an element has from two generals which each redefine it (`part y : A1, A2;`, where both write
+ * `port :>> p { ... }`): it is what both say, and it is read as the first says. Where the other says more of a value below it,
+ * that value is not read. What the element itself states in their place is read.
+ */
+function saidByTwoGenerals(model: Model): Held[] {
+  const held: Held[] = [];
+  for (const [id, generals] of twoGenerals(model)) {
+    const by = new Map<string, ElementRecord[]>();
+    for (const g of generals) for (const f of model.children(g.id)) {
+      const name = isUsage(f.eClass) && f.eClass !== 'AttributeUsage' && !isEmptyCopy(model, f) ? effectiveNameOf(model, f) : undefined;
+      if (name !== undefined) by.set(name, [...(by.get(name) ?? []), f]);
+    }
+    for (const [name, all] of by) {
+      if (all.length < 3) continue;
+      const over = new Map(all.map((f) => [f, new Set(redefinedClosure(model, f).map((g) => g.id))] as const));
+      const last = all.filter((f) => !all.some((g) => over.get(g)!.has(f.id)));
+      const read = last.length < 2 ? undefined : firstNamed(model, id, name);
+      if (read === undefined || !last.some((f) => last.some((g) => g !== f && [...over.get(f)!].some((x) => over.get(g)!.has(x))))) continue;
+      const paths = new Map(last.flatMap((f) => valuedBelow(model, f)).map((q) => [q.join('.'), q] as const));
+      for (const path of paths.values()) {
+        const at = (f: ElementRecord): ElementRecord | undefined => { const g = featureAt(model, { from: f.id, path }); return g && statedBy(model, g); };
+        const mine = at(read);
+        const isOwn = mine !== undefined && model.ancestors(mine.id).some((a) => a.id === id);
+        const other = last.find((f) => {
+          const v = at(f);
+          return v !== undefined && v !== mine && !(mine !== undefined && redefinedClosure(model, mine).includes(v)) && !(mine !== undefined && sameNumber(v, mine));
+        });
+        if (isOwn || other === undefined) continue;
+        const from = (f: ElementRecord): string => effectiveNameOf(model, model.require(f.ownerId!)) ?? 'a general';
+        const its = [name, ...path].map(quote).join('.');
+        const names = last.map((f) => `\`${from(f)}\``);
+        held.push({ usage: model.require(id), from: id, path: [name, ...path], because: `\`${effectiveNameOf(model, model.require(id)) ?? 'the feature'}\` has \`${quote(name)}\` from ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}, which do not say the same of \`${its}\`, and this tool does not read what they say together` });
+      }
+    }
+  }
+  return held;
+}
+
+/** The elements that are one of two types neither of which is one of the other, with all they are one of. */
+function twoGenerals(model: Model): Map<ElementId, readonly ElementRecord[]> {
+  const out = new Map<ElementId, readonly ElementRecord[]>();
+  for (const e of model.all()) {
+    if (e.attrs.isLibrary === true || !(isUsage(e.eClass) || isDefinition(e.eClass))) continue;
+    const generals = generalizationsOf(model, e.id).filter((g) => g.attrs.isLibrary !== true);
+    if (generals.length > 2) out.set(e.id, generals);
+  }
+  return out;
+}
+
+/** The feature of `scope` that is read under a name two of its generals each give a feature. */
+const firstNamed = (model: Model, scope: ElementId, name: string): ElementRecord | undefined => {
+  const all = effectiveFeatures(model, scope).filter((f) => f.attrs.isLibrary !== true && effectiveNameOf(model, f) === name);
+  return all.find((f) => f.ownerId === scope) ?? all[0];
+};
+
 /** Give the feature `held` names an element of its own that says why its value is not read. */
 function holdBack(m: Model, { from, path, usage, because }: Held): void {
   let at = from;
   for (const name of path) {
-    const f = featureNamed(m, at, name);
+    const f = featureNamed(m, at, name) ?? firstNamed(m, at, name);
     if (f === undefined) return;
     if (f.ownerId !== at) {
       const id = `${at}::held::${f.id}`;
@@ -702,7 +847,7 @@ function valueAt(model: Model, { usage, generals }: UsageWithEnds, place: Place,
 /** `model` with, in each usage of a connection whose ends are read, what each end is; `model` itself where there is none. */
 export function connectedEndsPutIn(model: Model): Model {
   const { usages: planned, follow } = plan(model);
-  const said = saidThroughEnds(model, follow);
+  const said = [...saidThroughEnds(model, follow), ...saidThroughReferences(model), ...saidByTwoGenerals(model)];
   if (planned.length === 0 && said.length === 0) return model;
   const copy = model.clone();
   for (const x of said) holdBack(copy, x);
