@@ -113,6 +113,14 @@ describe('L7 — CLI contract', () => {
     expect(last(`${met} ${open}`)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: loads, but 1 constraint not judged — 0 error/) });
     expect(last(`${violated} ${violated.replace('part b', 'part e')} ${open}`)).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: loads, but 2 constraints violated, 1 not judged — 0 error/) });
     expect(last(violated, '--strict')).toEqual({ code: 1, line: expect.stringMatching(/^<stdin>: FAILED, 1 constraint violated — 0 error/) });
+    // Another wording than "could not be evaluated": a part whose port is bound whole, and a choice left open.
+    const boundWhole = 'port def Pipe { inout attribute dia : Real default = 1.0; } part def Pump { port outlet : Pipe; assert constraint { outlet.dia <= 2.0 } } part pump : Pump; part tank { port inlet : Pipe { inout attribute :>> dia = 5.0; } } bind pump.outlet = tank.inlet;';
+    expect(last(boundWhole).line).toMatch(/^<stdin>: loads, but 1 constraint not judged — 0 error/);
+    const choice = 'part def E; abstract part def Car { variation part engine : E { variant part e4 : E; variant part e6 : E; } variation part gear : E { variant part manual : E; variant part auto : E; } assert constraint { engine == engine::e6 implies gear == gear::auto } } part sport : Car { part :>> engine = engine::e6; }';
+    expect(last(choice).line).toMatch(/^<stdin>: loads, but 1 constraint not judged — 0 error/);
+    expect(last('part def Tank { attribute level : Real; assert constraint { level <= 5.0 } } part tank : Tank { attribute :>> level = 3.0; }').line).toMatch(
+      /^<stdin>: loads, but 1 constraint judged only where a value is given — 0 error/,
+    );
     // The language alone was asked: what the design does is told as left out.
     expect(last(violated, '--only', 'language')).toEqual({ code: 0, line: expect.stringMatching(/^<stdin>: OK for language alone — 0 error/) });
   }, 120_000);

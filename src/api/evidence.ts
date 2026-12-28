@@ -447,10 +447,29 @@ function placeRead(model: Model, el: ElementRecord): number | undefined {
   return beside.length > 1 ? beside.findIndex((c) => c.id === el.id) : undefined;
 }
 
+/**
+ * Whether `el` has no name of its own and stands beside another of its kind with none: `attribute :>> x = 2.0;` beside
+ * `attribute :>> y = 1.0;`. The two and all in them bear the same names, so each is told with what it holds
+ * ({@link heldBy}); or the 2.0 and the 1.0 could change places and the list of elements be the same.
+ */
+function namelessBeside(model: Model, el: ElementRecord): boolean {
+  return el.declaredName === undefined && el.ownerId !== null && model.children(el.ownerId).some((c) => c.id !== el.id && c.declaredName === undefined && c.eClass === el.eClass);
+}
+
+/** All that stands in `el`, each with what stands in it, in no order but that of its text. */
+function heldBy(model: Model, el: ElementRecord): string[] {
+  return model
+    .children(el.id)
+    .filter((c) => isUserElement(model, c) && !isEvidenceArtefact(model, c))
+    .map((c) => canonicalJson({ ...canonicalElement(model, c), holds: heldBy(model, c) }))
+    .sort();
+}
+
 /** One element with every id it carries replaced by the name a person would write. */
 function canonicalElement(model: Model, el: ElementRecord): Record<string, unknown> {
   const name = (id: ElementId): string => model.qualifiedName(id) || `«unresolved:${el.eClass}»`;
   const place = placeRead(model, el);
+  const holds = namelessBeside(model, el) ? heldBy(model, el) : [];
   return {
     eClass: el.eClass,
     qualifiedName: model.qualifiedName(el.id),
@@ -459,6 +478,7 @@ function canonicalElement(model: Model, el: ElementRecord): Record<string, unkno
     owner: el.ownerId === null ? null : name(el.ownerId),
     attrs: canonicalAttrs(model, el.attrs),
     ...(place !== undefined ? { place } : {}),
+    ...(holds.length > 0 ? { holds } : {}),
     ...(el.source ? { source: el.source.map(name) } : {}),
     ...(el.target ? { target: el.target.map(name) } : {}),
   };

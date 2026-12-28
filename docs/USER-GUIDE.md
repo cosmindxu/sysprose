@@ -6266,7 +6266,8 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 ### Well written, or well designed
 
 The summary line of `npm run check` begins with **OK** only where no constraint is violated and none was left unjudged. Otherwise it says
-what came of them: `loads, but 2 constraints violated, 1 not judged`. A violated constraint is a warning, so the exit code is still 0;
+what came of them: `loads, but 2 constraints violated, 1 not judged`. A constraint of a definition that states no value is
+`judged only where a value is given`: look at the rows of the parts, and give the others one. A violated constraint is a warning, so the exit code is still 0;
 with `--strict` it is 1, and the line begins with `FAILED`.
 
 Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
