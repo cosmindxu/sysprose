@@ -85,3 +85,30 @@ describe.each(GIVEN)('with %s in the type, a value joined to one that stands els
     expect(await answers(`part def D { attribute x : Real; } part def C { attribute y : Real; attribute x : Real${value}; part d : D; } ${types} part t0 : T; ${requirement('r0', 'C', need(`x.${promised} <= 4.0`))} satisfy r0 by t0.a; ${requirement('rs', 'T', need(`x.${owed} <= 4.0`))} satisfy rs by t0;`)).toEqual(['refined', 'cut-sets {r0}']);
   });
 });
+
+describe.each([['no value', ''], ['a number', ' = 1.0'], ['a default', ' default = 1.0']])('two that may be all of several, with %s in the type', (_, value) => {
+  const several = (promises: string): string => `part def C { attribute y : Real${value}; } part def M { part ks : C[2]; part e1 : C[1] :> ks; part e2 : C :> ks; } part def S { part m : M; } ${promises} ${requirement('Top', 'S', need('x.m.ks.y >= 2.0'))} satisfy Top by S;`;
+  it.each([
+    ['of the part around them', `${requirement('mr', 'M', need('(x.e1.y >= 2.0) and (x.e2.y >= 3.0)'))} satisfy mr by M;`],
+    ['of each', `${requirement('m1', 'C', need('x.y >= 2.0'))} satisfy m1 by M::e1; ${requirement('m2', 'C', need('x.y >= 3.0'))} satisfy m2 by M::e2;`],
+  ])('what is promised %s may be said of all: neither refined nor broken is told', async (_name, promises) => {
+    const m = await load(several(promises));
+    expect((await refinementReport(m)).groups.map((g) => g.outcome)).toEqual(['inconclusive']);
+    expect((await faultTreeReport(m)).groups.map((g) => g.outcome)).not.toContain('top-event-open');
+  });
+});
+
+describe('what the system assumes is assumed of every system it is asked of', () => {
+  // The assumption is of a value that no instance has as its own: c holds the number in its body.
+  const asked = (by: string, assumed: string): string => `part def C { attribute y : Real; } part def S0 { part c : C { attribute :>> y = 4.0; } part d : C; attribute t : Real; } part def S :> S0 { bind t = d.y; } part s1 : S;
+    ${requirement('Sub', 'C', need('x.y >= 5.0'))} satisfy Sub by S0::c; ${requirement('Top', 'S0', assume(assumed), need('x.t <= 2.0'))} ${by}`;
+  it.each([
+    ['the usage alone', 'satisfy Top by s1;', 1],
+    ['the usage beside its type', 'satisfy Top by S; satisfy Top by s1;', 2],
+    ['the usage beside the general type', 'satisfy Top by s1; satisfy Top by S0;', 2],
+  ])('and where it cannot hold with what is promised, nothing is claimed: %s', async (_name, by, count) => {
+    const m = await load(asked(by, 'x.c.y <= 1.0'));
+    expect((await refinementReport(m)).groups.map((g) => g.outcome)).toEqual(Array.from({ length: count }, () => 'vacuous'));
+    expect((await faultTreeReport(m)).groups.map((g) => g.outcome)).toEqual(Array.from({ length: count }, () => 'vacuous'));
+  });
+});

@@ -1312,9 +1312,12 @@ function toldIn(model: Model, prepared: Prepared, d: Decomposition, failed: (pla
     // What it keeps as one of several counts where the question has it apart.
     if (d.components.some((c) => c.byThat && !failed(c.at) && within(c.at, place))) return true;
     // What is promised of the part around it may speak of it.
-    clauses ??= new Set(readNames(clausesOf(d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, inSystem(model, holder, at))))).map((n) => n.name));
+    // Each value by where it stands, where the type gives it a number too.
+    const rebase = inSystem(model, holder, at);
+    const settled = (of: string): string => prepared.facts.settledPart(of);
+    clauses ??= new Set(readNames(clausesOf(apartByPart(model, d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase)), [], 'all', settled).contracts)).map((n) => n.name));
     if (clauses.has(`${place}::${value}`)) return true;
-    wired ??= new Set(gammaWhere(model, prepared.gamma.encoded, inSystem(model, holder, at)).flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
+    wired ??= new Set(apartByPart(model, [], gammaWhere(model, prepared.gamma.encoded, rebase).map((g) => ({ g, rebase })), 'all', settled).gamma.flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
     if (wired.has(`${place}::${value}`)) return true;
     const name = `${place}::${value}`;
     const part = featureAt(model, holder, name.slice(at.length + 2).split('::'));
@@ -3281,10 +3284,17 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
   // What a requirement inherits or holds is promised with it, and owed with it ({@link wholeContract}).
   const memo: DerivationMemo = new Map();
   const contracts = contractsOf(model).map((c) => {
+    const promised = [...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`));
+    // A clause that says of an instance what it says of any subject may have no row there: it is read as of any, and never left out.
+    const ofAny = rows.get(c.id) ?? [];
+    for (const key of promised) {
+      const list = rows.get(key)!;
+      rows.set(key, [...list, ...ofAny.filter((r) => !list.some((o) => o.row.baseId === r.row.baseId))]);
+    }
     const whole = wholeContract(model, c, memo);
     if (whole === undefined) return c;
     const more = whole.rows.map((o) => encodeRow(withoutDefaults(model, rowOf(o))));
-    for (const key of [c.id, ...[...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`))]) {
+    for (const key of [c.id, ...promised]) {
       const list = rows.get(key) ?? [];
       rows.set(key, [...list.filter((r) => !more.some((m) => m.row.baseId === r.row.baseId)), ...more]);
     }
