@@ -161,3 +161,22 @@ it('a part that has broken one promise still keeps the others, and may be all of
   expect(events(open!.undecided)).toContain('p on d, q on ds');
   expect(events((await faultTreeReport(await m('[1]'))).groups[0]!.cutSets)).toEqual(['q on d', 'q on ds']);
 }, 60_000);
+
+describe('what is written in a feature of an heir names the parts the heir has', () => {
+  // S gives its d a number, so `d.v.m` leads to what S says of d; in s1 it is s1's d all the same.
+  const asked = (inside: string, assumed: string, owed: string): string => `attribute def V { attribute m : Real; } part def C { attribute v : V; attribute u : Real; } part def S0 { part c : C; part d : C; attribute w : V; }
+    part def S :> S0 { part :>> d { attribute :>> v { attribute :>> m = 2.0; } } } part s1 : S { ${inside} }
+    ${requirement('r', 'C', need('x.u <= 2.0'))} satisfy r by S0::c; ${requirement('Top', 'S0', assume(assumed), need(owed))} satisfy Top by s1;`;
+  it.each([
+    ['a value inside a value', 'attribute :>> w { attribute :>> m = d.v.m; }', 'x.w.m'],
+    ['a value of a part', 'part :>> c { attribute :>> u = d.v.m; }', 'x.c.u'],
+  ])('%s', async (_name, inside, given) => {
+    expect((await answers(asked(inside, `${given} <= 2.0`, 'x.d.v.m <= 2.0')))[0]).toBe('refined');
+    expect((await answers(asked(inside, `${given} <= 2.0`, 'x.d.v.m <= 1.0')))[0]).toBe('not-refined');
+  });
+  it('and a usage named by its own name is that one', async () => {
+    // e is of the package, and no part of s1: what is assumed of w says nothing of s1's d.
+    const m = await load(`part e : S; ${asked('attribute :>> w { attribute :>> m = e.d.v.m; }', 'x.w.m <= 2.0', 'x.d.v.m <= 2.0')}`);
+    expect((await refinementReport(m)).groups.map((g) => g.outcome)).not.toContain('refined');
+  });
+});
