@@ -2758,6 +2758,18 @@ the faults were), a proof checker of our own, and a list of changes no requireme
       and looks whether any answer or message changes; it gives at least two ways, one of them to leave it as it is, and is tried
       on real faults before anything is built.
 
+## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
+
+- [ ] **1. A numbered release and one command to start**: a version with a tag, a package, and `sysprose serve FOLDER`, which opens the
+      app on this computer with the solver and keeps models as plain files in the folder. Before it: safe defaults of the servers, the
+      known faults of the libraries they use, and a page that stays up when one part of it fails.
+- [ ] **2. A download for each system, in a project of its own**: unpack, double-click, the browser opens; no rights of an administrator
+      needed. It only packs what 1 gives. **Together with 3.**
+- [ ] **3. The website does more**: the solver in the page, behind a switch, and a folder of the computer opened in browsers that can.
+- [ ] **4. Models shared in a local network**, when somebody asks for it: one person changes a file at a time, with a history. No live
+      shared editing there before its open faults are mended.
+- [ ] **5. A signed installer**, when enough people download it.
+
 ## Agents and other people's models (2026-12-26)
 
 - [ ] **Guidance of an imported file says where it is from.** A `#prompt` in a file someone else wrote reaches an agent as guidance, for that
