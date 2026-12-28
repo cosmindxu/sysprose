@@ -3692,8 +3692,8 @@ $ echo $?
 If the requirements on that part contradict each other, no such part can be built,
 and no end is given for any value of it (`verification/inconsistent-axioms`), also
 where the contradiction is about another value. A contradiction on a different
-part leaves the answer alone. Where a relation that could not be read concerns those requirements,
-it is not known whether such a part can be built, and the answer is undecided and names it.
+part leaves the answer alone. Where one of those requirements, or a relation that concerns them,
+could not be read, it is not known whether such a part can be built, and the answer is undecided and names it.
 
 The parenthesis is not noise. **The bound is reported in the magnitude the model
 STORES, with the unit the feature declares beside it** — `payload` is `6 [kg]
