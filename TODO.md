@@ -2618,6 +2618,39 @@ every reader, which is why comparing the readers never showed them.
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
+- [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
+      release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
+      src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
+- [ ] **The palette's Bind and Include lines are saved as a bare word** (`BindingConnector;`), and the relation is gone at the next load.
+      `connect` in src/ui/store.ts makes a kind the writer does not know; the other eleven lines are saved right. With the item above.
+- [ ] **A quoted name that holds `::` is read as a path**: with `'x::y'` beside `x::y`, `part s : 'x::y'` takes the wrong one, and `check`
+      judges with it. The quotes are gone after the mapper.
+- [ ] **The services take too much** (`serve`): a commit over REST may delete the standard library; an OSLC query that is not understood
+      answers nothing or everything where it should be refused, and counts the library.
+- [ ] **The Sequence view draws messages in the order of the text** where successions say another. **A run goes on past an `accept`** that
+      nobody sends to, and calls itself complete (`runActionFlow`).
+- [ ] **Five long names of SI units are read with the wrong dimension** (2026-12-28): `['joule per kilogram kelvin']` as (J/kg)·K. A true
+      relation is refused, and one that is never true can be satisfied. `wordFormExpr` in src/semantics/units.ts writes `a/b*c`; the
+      others are per kilogram second, per mole kelvin, per volt second and per metre kelvin.
+- [ ] **A comparison of two numbers in units that are not converted** (`2.0 [bar] == 2.0 [Btu]`) is "satisfied" for the numeric reader alone
+      (`checkConstraintsNumeric`); `check` and both engines leave it open.
+- [ ] **`variability` leaves out a limit on a total worked out from a variation** (`total <= 150.0` with `total = eng.mass + …`) as one that
+      mentions no variation point, where `check` says that it reads one.
+- [ ] **`requirement h :> g` in one package is left undecided** by `consistency` and `verify`.
+- [ ] **What a set of requirements asks of one named thing** (2026-12-28): `requirement g : G { subject e = tank; … }` with a limit of its own
+      leaves its set undecided, as does one with a typed subject and a value. To be asked with the others of that thing.
+- [ ] **A unit the model declares itself under a symbol this tool knows is read as this tool's** (2026-12-28): with `<gal>` as the imperial
+      gallon, `1.0 [gal] == 4.54609 [L]` is violated; `<nm>` as a nautical mile is a nanometre. src/semantics/units.ts asks no model.
+- [ ] **`variability`: a `satisfy` of a part inside a configuration, written beside it**, is passed over with no word, and the configuration
+      "HOLDS" where the requirement is broken. Written in the configuration it is judged.
+- [ ] **`variability`: two constraints on values in one family** each count the other as not read, so a violated configuration is a warning
+      and exit 2. **Two families whose points have one name** spoil each other's answer the same way.
+- [ ] **A state reached after more than 64 steps without an event is called unreachable** (2026-12-28; first of the next release), and
+      `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
+- [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
+      composite inside it is (src/semantics/mc/config.ts).
+- [ ] **Speed on large models** (2026-12-28): `land` in src/semantics/path-values.ts walks every redefinition once per connected end (15 % of
+      `check` at 800 parts), and `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this release.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

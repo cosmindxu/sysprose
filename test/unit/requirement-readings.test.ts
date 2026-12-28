@@ -159,3 +159,74 @@ describe('a limit a requirement states stands, and a number of the design does n
     expect((await most(body, false, ['P::a::top']))![0]).toBe('unbounded');
   }, 60_000);
 });
+
+describe('a limit written inside a requirement is no value of the design, wherever in it', () => {
+  it.each([
+    ['in its clause', 'requirement top { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } }'],
+    ['in the clause of its definition', 'requirement def D { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } } requirement top : D;'],
+    ['in an item it speaks of', 'item def Spec { attribute most : Real; } requirement top { subject e : E; item spec : Spec { attribute :>> most = 5.0; } require constraint { e.m <= spec.most } }'],
+  ])('%s', async (_, top) => {
+    const low = 'requirement low { subject e : E; require constraint { e.m >= 6.0 } }';
+    expect((await onE(`${top} ${low}`)).outcome).toBe('inconsistent');
+    expect((await onE(`${top} ${low.replace('6.0', '4.0')}`)).outcome).toBe('consistent');
+  });
+  it('and what its subject is given is one still', async () => {
+    expect((await onE('requirement top { subject e : E { attribute :>> m = 5.0; } require constraint { e.m <= 4.0 } }')).outcome).toBe('consistent');
+  });
+});
+
+describe('a definition is asked, whatever is said beside it', () => {
+  const G = 'requirement def G { subject e : E; require constraint { e.m <= 4.0 } } requirement hi { subject e : E; require constraint { e.m >= 6.0 } }';
+  it.each([
+    ['by one whose subject gives its value and no type', 'part tank : E; requirement g : G { subject e = tank; }'],
+    ['by one whose subject has another name as well', 'part tank : E; requirement g : G { subject t = tank; }'],
+    ['where only an abstract one is of it', 'abstract requirement def A :> G;'],
+    ['through an abstract one', 'abstract requirement def A :> G; requirement g : A;'],
+  ])('%s', async (_, beside) => {
+    expect((await onE(`${G} ${beside}`)).outcome).toBe('inconsistent');
+  });
+});
+
+describe('a set with a requirement about one named thing', () => {
+  const HI = 'part tank : E; requirement hi { subject e : E; require constraint { e.m >= 6.0 } }';
+  const G = 'requirement def G { subject e : E; attribute top : Real default = 4.0; require constraint { e.m <= top } }';
+  it.each([
+    ['of a definition, with a limit that conflicts', `${G} requirement g : G { subject e = tank; attribute :>> top = 5.0; }`],
+    ['of a definition, with one that does not', `${G} requirement g : G { subject e = tank; attribute :>> top = 10.0; }`],
+    ['of none', 'requirement g { subject e : E = tank; require constraint { e.m <= 4.0 } }'],
+  ])('is not told consistent, nor inconsistent: %s', async (_, g) => {
+    expect((await onE(`${HI} ${g}`)).outcome).toBe('inconclusive');
+  });
+});
+
+describe('a relation that is not read, by what it is about', () => {
+  const HI = 'requirement hi { subject e : T; require constraint { e.level >= 60.0 } }';
+  const outcome = async (body: string): Promise<string> => {
+    const g = (await consistencyReport(await load(`${body} ${HI}`))).groups.find((x) => x.subject?.typeQualifiedName === 'P::T')!;
+    return g.outcome;
+  };
+  it.each([
+    ['a constraint of the part that it calls', 'part def T { attribute level : Real; attribute lim : Real; constraint def Fits { in q : Real; q + level <= 4.0 and q >= 0.0 } assert constraint { Fits(lim) } }'],
+    ['a parameter given by its place in a special', 'constraint def Limit { in m : Real; m <= 4.0 } part def T { attribute level : Real; constraint def LL :> Limit { in k = level; } assert constraint c : LL; }'],
+  ])('leaves the set undecided: %s', async (_, body) => {
+    expect(await outcome(body)).not.toBe('consistent');
+  });
+  it('and one about another part leaves it told', async () => {
+    expect(await outcome('constraint def Fits { in q : Real; q <= 4.0 and q >= 0.0 } part def T { attribute level : Real; } part def O { attribute o : Real; assert constraint { Fits(o) } }')).toBe('consistent');
+  });
+});
+
+describe('a limit given back to what the first definition had', () => {
+  const DEFS = 'abstract requirement def A { subject e : E; attribute top : Real default = 5.0; require constraint { e.m <= top } } requirement def B :> A { attribute :>> top default = 2.0; }';
+  const LOW = 'requirement low { subject e : E; require constraint { e.m >= 4.0 } }';
+  it.each([
+    ['the first definition has', '5.0', 'consistent'],
+    ['neither has', '6.0', 'consistent'],
+    ['conflicts', '3.0', 'inconsistent'],
+  ])('is the one the requirement gives, where it is what %s', async (_, top, outcome) => {
+    expect((await onE(`${DEFS} requirement r : B { attribute :>> top = ${top}; } ${LOW}`)).outcome).toBe(outcome);
+  });
+  it('and that of the nearest where it gives none', async () => {
+    expect((await onE(`${DEFS} requirement r : B; ${LOW}`)).outcome).toBe('inconsistent');
+  });
+});

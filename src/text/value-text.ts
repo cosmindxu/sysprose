@@ -43,6 +43,8 @@ function readValue(text: string): ValueAttrs | null {
  * no value is kept as typed: it is written back so, and the parse of the model's text says what is wrong with it.
  */
 export function typedValueAttrs(text: string, unit?: string): ValueAttrs {
+  // An emptied box takes the value away. The unit waits for the next one typed: the box is read at each key.
+  if (text.trim() === '') return { value: undefined, unit: unit === '' ? undefined : unit, valueText: undefined };
   const own = readValue(text);
   if (unit === undefined || unit === '') return own ?? { value: text, unit: undefined, valueText: undefined };
   if (own?.unit !== undefined) return own;

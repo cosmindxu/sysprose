@@ -736,7 +736,7 @@ field's change over typed text), `930-987` (`inLibrary`, `userOwner`,
 `sdkIntoLibrary`: nothing added to the standard library), `3384-3415`
 (`createElement`: a new element), `3715-3783` (`reparent`, `reparentMany`: a
 move), `5620-5708` (`libraryNote`: the note that says so), `4141-4154`
-(`applyText`), `4614-4672` (`undo`, `redo`), `5736-5794`
+(`applyText`), `4614-4672` (`undo`, `redo`), `5836-5896`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -6726,15 +6726,15 @@ carry the merged library too, as a saved project does.
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
 `src/ui/store.ts:854-872` (`persistScenarios`: the Regroup scenarios kept in
 this browser), `4158-4257` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4516-4585` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5498-5508` (`mergeLoads`: a merge that loads),
-`5510-5708` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+what they mark saved), `4516-4598` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5509-5519` (`mergeLoads`: a merge that loads),
+`5521-5719` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-130`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1456-1524` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5488-5496` (`askBeforeLeaving`),
+`src/ui/store.ts:5499-5507` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 

@@ -43,7 +43,10 @@ import { type ExprNode } from '../semantics/expr';
 import { type ContractRef, type ContractVariable } from '../semantics/contracts';
 import { sharedDefinitions } from '../semantics/defining-equation';
 import { countedByName } from '../semantics/case-rows';
-import { generalizationsOf } from '../semantics/inheritance';
+import { resolveFullName } from '../semantics/bind';
+import { headText } from '../semantics/calculation-kinds';
+import { refOf } from '../semantics/expression-tokens';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../semantics/inheritance';
 import { releasedRows } from '../semantics/released-values';
 import {
   axiomsOf,
@@ -297,7 +300,7 @@ export function canonicalElements(model: Model): string[] {
     (el) => isUserElement(model, el) && !isEvidenceArtefact(model, el),
   );
   return snapshot.elements
-    .map((el) => [model.qualifiedName(el.id), canonicalJson(canonicalElement(model, el))] as const)
+    .map((el) => [effectiveQualifiedName(model, el.id), canonicalJson(canonicalElement(model, el))] as const)
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
     .map(([, json]) => json);
 }
@@ -448,12 +451,13 @@ function placeRead(model: Model, el: ElementRecord): number | undefined {
 }
 
 /**
- * Whether `el` has no name of its own and stands beside another of its kind with none: `attribute :>> x = 2.0;` beside
- * `attribute :>> y = 1.0;`. The two and all in them bear the same names, so each is told with what it holds
- * ({@link heldBy}); or the 2.0 and the 1.0 could change places and the list of elements be the same.
+ * Whether `el` has no name at all and stands beside another of its kind with none, as two `assert constraint { … }` do: the two
+ * and all in them bear the same names, so each is told with what it holds ({@link heldBy}). `attribute :>> x = 2.0;` has a
+ * name, that of what it redefines.
  */
 function namelessBeside(model: Model, el: ElementRecord): boolean {
-  return el.declaredName === undefined && el.ownerId !== null && model.children(el.ownerId).some((c) => c.id !== el.id && c.declaredName === undefined && c.eClass === el.eClass);
+  const nameless = (c: ElementRecord): boolean => effectiveNameOf(model, c) === undefined;
+  return nameless(el) && el.ownerId !== null && model.children(el.ownerId).some((c) => c.id !== el.id && c.eClass === el.eClass && nameless(c));
 }
 
 /** All that stands in `el`, each with what stands in it, in no order but that of its text. */
@@ -465,18 +469,46 @@ function heldBy(model: Model, el: ElementRecord): string[] {
     .sort();
 }
 
+/**
+ * The attributes of `el`, the ends of a link by the place they name. `a.p`, `P::s0.a.p` and, by an alias of a, `z.p` are one
+ * end of one link, and Save writes the second for each.
+ */
+function chainsByPlace(model: Model, el: ElementRecord): Record<string, unknown> {
+  const { sourceChain, targetChain } = el.attrs;
+  if (typeof sourceChain !== 'string' && typeof targetChain !== 'string') return el.attrs;
+  const place = (chain: unknown): unknown => {
+    const ref = typeof chain === 'string' ? refOf(chain) : undefined;
+    const head = ref === undefined ? undefined : resolveFullName(model, headText(ref), el.ownerId);
+    if (ref === undefined || head === undefined) return chain;
+    // What the owner has of its type, it has at a place of its own.
+    const around = new Set<ElementId | null>([null]);
+    for (let o = el.ownerId; o !== null && !around.has(o); o = model.get(o)?.ownerId ?? null) around.add(o);
+    const own = ref.qualifier !== undefined || around.has(head.ownerId) || el.ownerId === null;
+    const at = own ? effectiveQualifiedName(model, head.id) : `${effectiveQualifiedName(model, el.ownerId!)}::${effectiveNameOf(model, head)}`;
+    return [at, ...ref.path.slice(1)].join('::');
+  };
+  const attrs: Record<string, unknown> = { ...el.attrs };
+  for (const [key, end] of [['sourceChain', el.source?.[0]], ['targetChain', el.target?.[0]]] as const) {
+    const at = place(attrs[key]);
+    // An end that is where its name says needs no way to it.
+    if (at === undefined || (end !== undefined && at === effectiveQualifiedName(model, end))) delete attrs[key];
+    else attrs[key] = at;
+  }
+  return attrs;
+}
+
 /** One element with every id it carries replaced by the name a person would write. */
 function canonicalElement(model: Model, el: ElementRecord): Record<string, unknown> {
-  const name = (id: ElementId): string => model.qualifiedName(id) || `«unresolved:${el.eClass}»`;
+  const name = (id: ElementId): string => effectiveQualifiedName(model, id) || `«unresolved:${el.eClass}»`;
   const place = placeRead(model, el);
   const holds = namelessBeside(model, el) ? heldBy(model, el) : [];
   return {
     eClass: el.eClass,
-    qualifiedName: model.qualifiedName(el.id),
+    qualifiedName: effectiveQualifiedName(model, el.id),
     ...(el.declaredName !== undefined ? { declaredName: el.declaredName } : {}),
     ...(el.declaredShortName !== undefined ? { declaredShortName: el.declaredShortName } : {}),
     owner: el.ownerId === null ? null : name(el.ownerId),
-    attrs: canonicalAttrs(model, el.attrs),
+    attrs: canonicalAttrs(model, chainsByPlace(model, el)),
     ...(place !== undefined ? { place } : {}),
     ...(holds.length > 0 ? { holds } : {}),
     ...(el.source ? { source: el.source.map(name) } : {}),
@@ -497,7 +529,7 @@ function canonicalAttrs(model: Model, attrs: Record<string, unknown>): Record<st
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') {
       const el = model.get(v);
-      return el ? `#${model.qualifiedName(v)}` : v;
+      return el ? `#${effectiveQualifiedName(model, v)}` : v;
     }
     if (Array.isArray(v)) return v.map(walk);
     if (v !== null && typeof v === 'object') {

@@ -1677,7 +1677,17 @@ function objectiveOf(model: Model, el: ElementRecord): ElementRecord | undefined
  */
 function subjectOfRequirement(model: Model, el: ElementRecord): ContractSubject | null {
   const own = model.children(el.id).find((c) => c.attrs.requirementRole === 'subject');
-  if (own) return subjectFrom(model, own, 'declared');
+  if (own) {
+    const said = subjectFrom(model, own, 'declared');
+    if (said.typeId !== null || said.typeRef !== null) return said;
+    // The subject of a special is that of its general, whatever its name (KerML 7.3.4.5): `subject t = tank;` is of the type `G` gives it.
+    for (const g of generalizationsOf(model, el.id)) {
+      const theirs = model.children(g.id).find((c) => c.attrs.requirementRole === 'subject');
+      const of = theirs === undefined ? undefined : subjectFrom(model, theirs, 'declared');
+      if (of !== undefined && of.typeId !== null) return { ...said, typeRef: of.typeRef, typeId: of.typeId };
+    }
+    return said;
+  }
   const inherited = effectiveFeatures(model, el.id).find(
     (c) => c.attrs.requirementRole === 'subject',
   );

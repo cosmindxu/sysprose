@@ -4523,8 +4523,14 @@ export const useAppStore = create<AppState>((set, get) => {
       const repo = api.repository;
       const branchId = get().currentBranchId || api.branchId;
       const count = repo.listCommits(api.projectId, branchId).length;
-      repo.commit(api.projectId, branchId, get().model, description ?? `Snapshot ${count}`);
+      const commit = repo.commit(api.projectId, branchId, get().model, description ?? `Snapshot ${count}`);
       get().refreshVersions();
+      // Of a text with a syntax error the commit holds what could be read, and not the rest: nothing is held by it.
+      const reading = readingOf(get().model);
+      if (reading !== null) {
+        readingOfCommit.set(commit.id, reading);
+        return;
+      }
       // The commit holds the model for this session, as a save does: a branch
       // switch, or New, loses nothing switching back to this branch restores.
       // Not the tab, though: the repository goes with it (`savedInVersions`).
@@ -4566,6 +4572,8 @@ export const useAppStore = create<AppState>((set, get) => {
         // A commit lists the model as it stood when it was made (`Model.adoptSerialOrder`).
         model.adoptSerialOrder({ whole: true });
       });
+      const reading = readingOfCommit.get(branch.headCommitId);
+      faultyReading = reading === undefined ? null : { ...reading, model, parse: null, modelRev: model.rev, roots: userRootIds(model) };
       set((s) => ({
         currentBranchId: branchId,
         diagnostics: safeValidate(model),
@@ -4578,7 +4586,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
       // The branch head holds the text it loaded: nothing unsaved there. The boxes
       // stay as they were, and unsaved: a branch head holds none.
-      versionsHold();
+      if (faultyReading === null) versionsHold();
       void get().rebuildDiagram();
       get().refreshVersions();
       void loadStandardLibraryAsync();
@@ -5381,6 +5389,9 @@ let faultyReading: FaultyReading | null = null;
 
 /** The faulty reading an Undo or Redo snapshot holds, for the step that puts it back. */
 const readingOfSnapshot = new WeakMap<object, FaultyReading>();
+
+/** The faulty reading a commit of this session holds, for the branch switch that puts it back. */
+const readingOfCommit = new Map<string, FaultyReading>();
 
 /** `model` was just made from a text whose parse found `found`: note it when a syntax error is among them. */
 function readWithFaults(model: Model, found: readonly ParseDiagnostic[], parse: ParseResult | null): void {
