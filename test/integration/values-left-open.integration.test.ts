@@ -142,4 +142,12 @@ describe('a statement that is not read leaves open what it is about, and nothing
     const m = await modelOf(`${LISTS} part def W { attribute m : Real; assert constraint { m >= 0.0 } } part def E { part w : W[2]; attribute t : Real = sum(w.m); assert constraint { t <= 4.0 } }`);
     expect((await bounds(m, 'P::W::m'))[1]).not.toEqual(['unbounded', null]);
   }, 60_000);
+
+  it('a value that only a requirement limits limits nothing where no requirement is asked', async () => {
+    const m = await modelOf(`part def E { attribute a : Real; } part def F :> E { } requirement def Cap { attribute x : Real; attribute top : Real; require constraint { x < top } }
+      requirement r { subject e : F; requirement q : Cap { attribute :>> x = e.a; attribute :>> top = 2.5; } }`);
+    expect(await bounds(m, 'P::E::a')).toEqual([['unbounded', null], ['unbounded', null]]);
+    const asked = await boundsReport(m, { measure: 'P::E::a', sense: 'max', withRequirements: true });
+    expect(asked.bounds[0]!.outcome).not.toBe('unbounded');
+  }, 60_000);
 });
