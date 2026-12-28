@@ -128,13 +128,12 @@ import {
   pathBelow,
 } from './defining-equation';
 import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, significantDigitsOf, type ExprNode } from './expr';
-import { refSegments } from '@core/names';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
 import { assertedByUsages } from './inherited-assertions';
-import { unreadHere, writtenModel } from './path-values';
+import { STEP_KINDS, unreadHere, writtenModel } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
@@ -470,10 +469,12 @@ export interface ObligationOptions {
    */
   maxInstanceGoals?: number;
   /**
-   * Values asked for by a name of each (`h2.x`, `P::h2.x` or `P::h2::x`), read by no relation it may be: what their
-   * instance holds is filed as for one a relation reads ({@link instanceRelationRows}).
+   * Usages asked about as a whole: all that holds of each and of what is in it is filed for that instance, as for one a relation
+   * reads ({@link instanceRelationRows}), whether a relation reads it or not.
    */
-  reads?: readonly string[];
+  whole?: readonly ElementId[];
+  /** A feature asked for, read by no relation it may be: a parameter's value is a row then. */
+  measured?: ElementId;
 }
 
 /** The metaclasses whose `attrs.expression` carries a relation body. */
@@ -925,9 +926,8 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     out.push(...bindingInstanceRows(model, el, memo));
   }
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
-  const measured = (opts.reads ?? []).flatMap((spelling) => valueNamed(model, spelling) ?? []);
-  out.push(...instanceRelationRows(model, out, memo, measured));
-  out = withoutUnreadParameters(model, out, measured.map((v) => v.featureId));
+  out.push(...instanceRelationRows(model, out, memo, opts.whole ?? []));
+  out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {
     if (withClause.has(contract.id)) continue;
@@ -2005,6 +2005,8 @@ function wholeRequirementRows(
     if ((context.eClass !== 'Satisfy' && context.eClass !== 'RequirementUsage') || !isUserModelElement(model, context) || !inScope(context)) continue;
     const subject = definitions.subjectInstance(context.id);
     if (subject === undefined) continue;
+    // Asked of that one by who asks about it: all of it has a row there, whatever tells it apart.
+    const isAsked = context.attrs.asked === true;
     const said = definitions.clausesAt(context.id).filter((c) => c.said.through.length > 0 || c.el.ownerId !== context.id);
     const members = said.map(relationOf).filter((m): m is FiledRelation => m !== undefined && m.clause!.said.within === m.el.ownerId);
     // None, or read there already for a value that differs.
@@ -2016,20 +2018,20 @@ function wholeRequirementRows(
       generalizationsOf(model, subject.bound.id).some((g) => g.attrs.isLibrary !== true && !kinds.has(g.id)) ||
       subject.enclosing.some((e) => !/Package$/.test(model.get(e.reader)?.eClass ?? 'Package')) ||
       readsUnder(subject.instance);
-    if (!distinguished) continue;
+    if (!distinguished && !isAsked) continue;
     const instance = definitions.instanceNameOf(context.id);
     const there = members.map((m) => symbols(readRelation(model, { ...m.el, ownerId: context.id }, m.raw, memo, undefined, undefined, instance).variables));
     const generic = (m: FiledRelation): string | undefined => {
       if (m.clause!.said.through.length === 0) return own.has(m.el.id) ? symbols(own.get(m.el.id)!.vars) : undefined;
       return symbols(readRelation(model, m.el, m.raw, memo).variables);
     };
-    if (!members.some((m, i) => generic(m) !== there[i])) continue;
+    if (!isAsked && !members.some((m, i) => generic(m) !== there[i])) continue;
     const under = members.flatMap((m, i) => (goals(m.clause!) ? [] : [`${m.clause!.id}=${there[i]}`])).join('\n');
     members.forEach((m, i) => {
       // One part may satisfy two requirements of one definition: what that says is asked of it once.
       const asked = `${m.clause!.id}=${there[i]}\n${under}`;
-      if (seen.has(asked)) return;
-      seen.add(asked);
+      if (!isAsked && seen.has(asked)) return;
+      if (!isAsked) seen.add(asked);
       add(rowsOfRelation(model, m, memo, [context]), m.clause);
     });
   }
@@ -2771,7 +2773,7 @@ const MAX_NESTED_BINDING_PATHS = 2048;
  * no `instance` on it: a context that changes nothing a relation reads is no other reading of it ({@link instanceRows}), and
  * an H2 of `H2 :> H { attribute :>> x; }` was held to nothing H asserts of x.
  */
-function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: DerivationMemo, also: readonly ReadValue[] = []): Obligation[] {
+function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: DerivationMemo, whole: readonly ElementId[] = []): Obligation[] {
   const definitions = sharedDefinitions(model);
   const out: Obligation[] = [];
   const done = new Set<string>();
@@ -2811,7 +2813,6 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     }
   };
   for (const r of rows) read(r.vars);
-  read(also);
   let budget = MAX_INSTANCE_RELATIONS;
   const file = (row: Obligation | undefined): void => {
     if (!row) return;
@@ -2910,6 +2911,17 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
       nested(u, here, depth);
     }
   };
+  // All of what is asked about, and each value stated in it.
+  for (const id of whole) {
+    const at = definitions.instanceNameOf(id);
+    hold(at, id);
+    for (const d of definitions.denote(id).values()) {
+      const [name, symbol] = [definitions.nameOf(d.feature), definitions.symbolOf(d)];
+      hold(d.instance, d.reader);
+      if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) hold(`${d.instance}::${name}`, d.feature.id);
+      else if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
+    }
+  }
   while ((pending.length > 0 || owned.length > 0) && budget > 0) {
     // A usage whose own feature a row reads by its own symbol (`r2.q.p.load`
     // over r2's q's p's `:>> load = 3.0`; p4's `:>> load = 7.0 [kg]`): the
@@ -2979,32 +2991,6 @@ function isRedefinedUnvalued(model: Model, id: ElementId): boolean {
   // Released over a general that states one too, it keeps its own in the reading ({@link releasedReading}) and no row states it.
   const nearest = [f, ...over].find((g) => g.attrs.released !== undefined || hasStatedValue(model, g));
   return over.length > 0 && (nearest === undefined || nearest.attrs.released !== undefined);
-}
-
-/**
- * The value a path from a package of the user's names, the package written before it or not (`P::h2.x`, `h2.x`; `P::h2::x`
- * is the same one), or a path from a type of theirs (`P::H2::x`: that of every H2), with the instance it is read in where
- * that has one of its own.
- */
-export function valueNamed(model: Model, spelling: string): ReadValue | undefined {
-  const definitions = sharedDefinitions(model);
-  const steps = refSegments(spelling.replace(/\.(?=(?:[^']*'[^']*')*[^']*$)/g, '::'));
-  const isPackageOf = (el: ElementRecord): boolean => el.eClass.endsWith('Package');
-  const holders = [...model.all()].filter((el) => el.attrs.isLibrary !== true && el.attrs.implicit !== true && (isPackageOf(el) || el.eClass.endsWith('Definition')));
-  for (let i = 0; i < steps.length; i++) {
-    const within = steps.slice(0, i).join('::');
-    for (const el of holders) {
-      // A name alone is one of a package: `x` says of no type whose x it is, `H2::x` does.
-      if (i === 0 && !isPackageOf(el)) continue;
-      if (i > 0 && !`::${model.qualifiedName(el.id)}`.endsWith(`::${within}`)) continue;
-      const d = definitions.denote(el.id).get(steps.slice(i).join('.'));
-      if (d === undefined) continue;
-      const symbol = definitions.symbolOf(d);
-      const own = symbol === effectiveQualifiedName(model, d.feature.id);
-      return { featureId: d.feature.id, qualifiedName: symbol, ...(own ? {} : { instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } }) };
-    }
-  }
-  return undefined;
 }
 
 /** The element reference and instance of a relation read for the instance `path`. */
@@ -3742,10 +3728,14 @@ export function whatIsRead(model: Model, asserted: Iterable<Obligation>, refused
 export function reachWhereAsked(model: Model, row: Obligation, reach: RefusalReach, reads: readonly Reads[]): RefusalReach {
   const x = featureOfValue(row);
   if (x === undefined || (reach.anything !== true && (reach.extraDeps ?? []).length === 0)) return reach;
+  return isValueRead(model, row, reads) ? reach : { features: reach.features, symbols: reach.symbols };
+}
+
+/** Do these relations read the value `row` states, that of its instance where it is one's? One that nothing reads rules nothing out. */
+export function isValueRead(model: Model, row: Obligation, reads: readonly Reads[]): boolean {
   const symbol = row.instance?.path !== undefined ? row.instance.symbol : undefined;
-  const line = redefinedLine(model, x);
-  const isRead = reads.some((r) => (symbol !== undefined && r.symbols.has(symbol)) || line.some((id) => (symbol === undefined ? r.features : r.symbols).has(id)));
-  return isRead ? reach : { features: reach.features, symbols: reach.symbols };
+  const line = redefinedLine(model, featureOfValue(row)!);
+  return reads.some((r) => (symbol !== undefined && r.symbols.has(symbol)) || line.some((id) => (symbol === undefined ? r.features : r.symbols).has(id)));
 }
 
 /**

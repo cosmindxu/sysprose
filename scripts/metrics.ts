@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { obligationsReport, verifyModel } from '../src/api/verification';
 import { loadModelText } from '../src/text/load';
 import { saveRoundTripLosses } from '../src/text/save-roundtrip';
+import { compareAskedThings } from '../test/support/compared/asked-thing-answers';
 import { compareActions, compareMachines, compareRunValues, compareWalk } from '../test/support/compared/behaviour-answers';
 import { AREAS, type Area, type Compared, type Seeds } from '../test/support/compared/compared';
 import { compareBounds, compareProofs } from '../test/support/compared/design-answers';
@@ -45,6 +46,7 @@ const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
   actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
   'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'open designs': compareDesigns,
+  'ends of one thing': compareAskedThings,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────

@@ -51,7 +51,7 @@ export function releasedRows(
     return { model: reading, rows: reading === model ? rows : obligationsOf(reading, opts.worklist ?? {}), free: names };
   }
   const bound = new Map([...released].flatMap((id) => { const g = boundAbove(model, id, released); return g === undefined ? [] : [[id, g] as const]; }));
-  const key = `${[...released].sort().join('\n')}\n\n${[...names].sort().join('\n')}\n\n${opts.worklist?.scopeId ?? ''}\n\n${(opts.worklist?.reads ?? []).join('\n')}`;
+  const key = `${[...released].sort().join('\n')}\n\n${[...names].sort().join('\n')}\n\n${opts.worklist?.scopeId ?? ''}\n\n${(opts.worklist?.whole ?? []).join('\n')}`;
   const hit = last.get(rows);
   if (hit !== undefined && hit.rev === model.rev && hit.key === key) return hit.of;
   if (bound.size > 0) {
@@ -104,9 +104,10 @@ export function releasedRows(
 const boundAbove = (model: Model, id: ElementId, released: ReadonlySet<ElementId>): ElementRecord | undefined =>
   redefinedClosure(model, model.require(id)).find((g) => g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.initialValue !== true && !released.has(g.id));
 
-const OF_WHICH: Refusal = {
+/** Why a relation that names a feature by its type is not read where there are several of that type, each with a value of its own. */
+export const OF_WHICH: Refusal = {
   reason: 'unread-definition',
-  detail: 'the relation names a feature of a type from outside it, and the model has more than one of that type: released, the value is each one’s own, and the relation does not say of which it holds',
+  detail: 'the relation names a feature of a type from outside it, and the model has more than one of that type: the value is each one’s own, and the relation does not say of which it holds',
 };
 
 /** The features of `released` that an axiom written outside their type names by the type (`Bus::voltage`), by the axiom. */
@@ -132,7 +133,7 @@ function namedByType(model: Model, rows: readonly Obligation[], released: Readon
 function isInstantiatedOnce(model: Model, id: ElementId, on: readonly ElementId[] = []): boolean {
   const el = model.get(id);
   if (el === undefined || on.includes(id)) return false;
-  const others = [...model.all()].filter((e) => e.id !== id && e.attrs.isLibrary !== true && e.attrs.implicit !== true && e.attrs.requirementRole === undefined && (isDefinition(e.eClass) || STEP_KINDS.has(e.eClass)) && conforms(model, e.id, id));
+  const others = [...model.all()].filter((e) => e.id !== id && e.attrs.isLibrary !== true && e.attrs.implicit !== true && e.attrs.asked !== true && e.attrs.requirementRole === undefined && (isDefinition(e.eClass) || STEP_KINDS.has(e.eClass)) && conforms(model, e.id, id));
   if (isDefinition(el.eClass)) return others.length === 0 || (others.length === 1 && !isDefinition(others[0]!.eClass) && isInstantiatedOnce(model, others[0]!.id, [...on, id]));
   if (!STEP_KINDS.has(el.eClass)) return true;
   return others.length === 0 && isOne(model, el) && model.ancestors(id).every((a) => isInstantiatedOnce(model, a.id, [...on, id]));

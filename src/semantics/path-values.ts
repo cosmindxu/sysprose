@@ -210,6 +210,15 @@ export function readOf(model: Model, sets: readonly { requirements: readonly Ele
   return places.map((p) => p?.reading ?? model);
 }
 
+/** The reading `model` with the elements `more` beside its own, for a question about something the text does not write. */
+export function readingBeside(model: Model, more: readonly ElementRecord[]): Model {
+  if (more.length === 0) return model;
+  const reading = model.readingWith(new Map(), new Map(), more);
+  written.set(reading, writtenModel(model));
+  callsNotedAs(model, reading);
+  return reading;
+}
+
 /** Is the value of the feature `id` released in the reading `model`? It is then no one value, whatever it redefines says. */
 export const isReleasedIn = (model: Model, id: ElementId): boolean => releases.get(model)?.released.has(id) === true;
 

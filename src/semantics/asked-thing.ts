@@ -1,0 +1,431 @@
+/**
+ * WHICH THING a question about one value is asked of, and what holds of that thing.
+ *
+ * `bounds` asks for the least and the greatest value of `P::p::b`. That is a value of one thing: of the part p, and of the whole that p
+ * stands in. Asked for `P::E::b` it is the value of any one E, of which the model says no more than what it says of every E.
+ *
+ *  - THE THING is the usage written in a package that the name begins with, with all that is in it: for `P::s::e::b` the part s. For the
+ *    name of a type it is one more of that type, put beside the model's own for the question ({@link askedReading}): nothing else is
+ *    said of it, and whatever is found of it holds of every one. `P::f::r::v` and `f.r.v` are two spellings of one name.
+ *  - WHAT HOLDS OF IT is read for it, in its own context and with its own values where they override the type's: what its types and it
+ *    itself assert and bind, the same of each part in it, and, where requirements are asked, each requirement on any H asked of it and
+ *    of each part in it that is an H. The worklist reads all of it ({@link ./obligations}, `whole`); none is read a second way here.
+ *  - WHAT IS SAID OF IT ELSEWHERE counts as well: a relation of a package, or of another part, over a value of it that is not one
+ *    number. The other thing that relation names, and each it refers to, has to exist beside it then, so all that holds of that one
+ *    counts too ({@link factsOf}).
+ *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each, and a constant says nothing of who reads it.
+ *    A part that cannot be made takes no answer from one it has nothing to do with.
+ */
+import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { refSegments } from '@core/names';
+import { resolveFullName } from './bind';
+import { conforms } from './conformance';
+import type { Contract } from './contracts';
+import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
+import { exprRef } from './expr';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { featureOfValue, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
+import { readingBeside } from './path-values';
+import { OF_WHICH } from './released-values';
+
+/** Where the value asked for is: in `root`, by `path` from it; at `root` itself where that is empty. */
+export interface Place {
+  /** A usage of a package, or a type: the thing is then any one of it. */
+  root: ElementRecord;
+  path: string;
+  /** What is there. */
+  feature: ElementRecord;
+}
+
+/** The names a path is made of: one that holds a dot is quoted in it. */
+const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
+
+const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
+/** A definition, but not a package, which the metamodel counts with them. */
+const isType = (el: ElementRecord): boolean => isDefinition(el.eClass) && !isPackage(el);
+const isWritten = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
+
+/** What `root` has at `path`: a value of a part in it is not also one of its own (`s.p.b` is no `s.b`). */
+function at(definitions: ReturnType<typeof sharedDefinitions>, root: ElementId, path: string): Denotation | undefined {
+  const values = definitions.denote(root);
+  const [first] = /^(?:'(?:\\.|[^'\\])*'|[^.]+)/.exec(path) ?? [''];
+  return values.get(first)?.instance === definitions.instanceNameOf(root) ? values.get(path) : undefined;
+}
+
+/** The place a name gives, however it is spelled: `P::h2::x`, `P::h2.x` and `h2.x`, or `P::H2::x` for that of any H2. */
+export function placeNamed(model: Model, spelling: string): Place | undefined {
+  const definitions = sharedDefinitions(model);
+  const steps = namesIn(spelling);
+  const holders = model.all().filter((el) => isWritten(el) && (isPackage(el) || isType(el)));
+  for (let i = 0; i < steps.length; i++) {
+    const within = steps.slice(0, i).join('::');
+    for (const el of holders) {
+      // A name alone is one of a package: `x` says of no type whose x it is, `H2::x` does.
+      if (i === 0 ? !isPackage(el) : !`::${model.qualifiedName(el.id)}`.endsWith(`::${within}`)) continue;
+      const root = isPackage(el) ? model.children(el.id).find((c) => isUsage(c.eClass) && effectiveNameOf(model, c) === steps[i]) : el;
+      if (root === undefined) continue;
+      const path = steps.slice(root === el ? i : i + 1).join('.');
+      const feature = path === '' ? (root === el ? undefined : root) : at(definitions, root.id, path)?.feature;
+      if (feature !== undefined) return { root, path, feature };
+    }
+  }
+  return undefined;
+}
+
+/** What one more of a type is written as. One of another kind (a requirement, an action, a connection) is not read by itself. */
+const USAGE_OF: Readonly<Record<string, string>> = { PartDefinition: 'PartUsage', ItemDefinition: 'ItemUsage', PortDefinition: 'PortUsage', AttributeDefinition: 'AttributeUsage' };
+
+/** The model as it is read for one question. */
+export interface AskedReading {
+  model: Model;
+  /** The thing, and those it has to do with: each a usage of a package, the one more of a type, or a type that is read as it is written. */
+  roots: readonly ElementId[];
+  /** The contexts in which a requirement is asked of one of them, or of a part in it. */
+  asked: ReadonlySet<ElementId>;
+  /** The requirements that are: what one of them says of every one of a type is said there of these. */
+  onEvery: ReadonlySet<ElementId>;
+  /** The name of the value asked for, where it is in the first of them. */
+  at?: string;
+  /** The type, by the name of the one more that is put there for it. */
+  named?: { one: string; type: string };
+}
+
+/**
+ * The reading `model` for a question about `root` and `others`, which it is found to have to do with: with one more of a type, and
+ * with each of `requirements` asked of every one of these things and of every part in them that its subject may be.
+ */
+export function askedReading(model: Model, root: ElementRecord, others: readonly ElementId[], requirements: readonly Contract[]): AskedReading {
+  const more: ElementRecord[] = [];
+  let first: { id: ElementId; name: string; ownerId: ElementId | null; from: ElementId; kinds: readonly ElementId[] } = { id: root.id, name: effectiveNameOf(model, root) ?? '', ownerId: root.ownerId, from: root.id, kinds: [root.id] };
+  let named: AskedReading['named'];
+  const eClass = USAGE_OF[root.eClass];
+  if (eClass !== undefined) {
+    const ownerId = model.ancestors(root.id).find((a) => isPackage(a))?.id ?? null;
+    const taken = new Set(model.all().map((e) => e.declaredName));
+    let name = `one_of_${(root.declaredName ?? '').replace(/\W/g, '_')}`;
+    while (taken.has(name)) name += '_';
+    const id = `asked::${root.id}`;
+    more.push({ id, eClass, declaredName: name, ownerId, attrs: { asked: true } } as ElementRecord);
+    more.push({ id: `${id}::type`, eClass: 'FeatureTyping', ownerId: id, source: [id], target: [root.id], attrs: { asked: true } } as ElementRecord);
+    first = { ...first, id, name, ownerId };
+    const at = ownerId === null ? '' : `${effectiveQualifiedName(model, ownerId)}::`;
+    named = { one: `${at}${name}`, type: effectiveQualifiedName(model, root.id) };
+  }
+  const things = [first, ...others.map((id) => { const el = model.require(id); return { id, name: effectiveNameOf(model, el) ?? '', ownerId: el.ownerId, from: id, kinds: [id] }; })];
+  const asked = new Set<ElementId>();
+  if (requirements.length > 0) {
+    const definitions = sharedDefinitions(model);
+    for (const thing of things) {
+      // A type of a kind that is not made by itself is read as it is written, and so is what is asked of it.
+      if (thing.id === thing.from && isType(model.require(thing.from))) continue;
+      const parts = new Map<string, ElementId>([['', thing.from]]);
+      const within = definitions.instanceNameOf(thing.from);
+      for (const [path, d] of definitions.denote(thing.from)) if (isPart(model, d) && [within, ...stepsOf(path)].join('::') === `${d.instance}::${definitions.nameOf(d.feature)}`) parts.set(path, d.feature.id);
+      for (const r of requirements) {
+        for (const [path, of] of parts) {
+          if (!conforms(model, of, r.subject!.typeId!)) continue;
+          const id = `asked::${r.id}::${thing.id}::${path}`;
+          const attrs: Record<string, AttrValue> = { asked: true, ...(path === '' ? {} : { sourceChain: [thing.name, ...stepsOf(path)].map((s) => exprRef(s)).join('.') }) };
+          more.push({ id, eClass: 'Satisfy', ownerId: thing.ownerId, source: [path === '' ? thing.id : of], target: [r.id], attrs } as ElementRecord);
+          asked.add(id);
+        }
+      }
+    }
+  }
+  return { model: readingBeside(model, more), roots: things.map((t) => t.id), asked, onEvery: new Set(requirements.map((r) => r.id)), ...(named === undefined ? {} : { named }) };
+}
+
+/** Is it a part of the thing, or one of which nothing is said but its type? What a reference is given is a thing of its own. */
+const isPart = (model: Model, { feature }: Denotation): boolean =>
+  isUsage(feature.eClass) && !/^(Attribute|Constraint|Requirement|Calculation|Enumeration)/.test(feature.eClass) && feature.attrs.requirementRole === undefined && !((feature.attrs.isRef === true || feature.attrs.isEnd === true || feature.eClass === 'ReferenceUsage') && feature.attrs.value !== undefined);
+
+const mayBeAbsent = ({ attrs }: ElementRecord): boolean => attrs.multiplicity !== undefined && !/^\s*\[?\s*[1-9]\d*\s*(?:\]|\.\.|$)/.test(String(attrs.multiplicity));
+
+const subjectOf = (model: Model, id: ElementId): ElementRecord | undefined => effectiveFeatures(model, id).find((f) => f.attrs.requirementRole === 'subject');
+
+/** The requirements that say what every one of a type has to meet: those with a subject that no value binds. */
+export function onTypes(model: Model, contracts: readonly Contract[]): Contract[] {
+  return contracts.filter((c) => c.subject?.typeId != null && subjectOf(model, c.id)?.attrs.value === undefined);
+}
+
+/* ── What holds of it ─────────────────────────────────────────────────────────────────────────────────────────────── */
+
+/** What is said in one: a relation, or a requirement with its clauses under its own assumptions. */
+export interface Statement {
+  rows: readonly Obligation[];
+  /** The requirement it is. */
+  contract?: Contract;
+}
+
+export interface Facts<S extends Statement> {
+  /** What holds of the thing and of those it has to do with. */
+  held: ReadonlySet<S>;
+  /** Every symbol that reads, and the one asked for. */
+  symbols: ReadonlySet<string>;
+  /** Usages of a package it turns out to have to do with, that the reading does not hold whole yet. */
+  more: ElementId[];
+  /** May `statement`, which is not read and would reach `reach`, be about any of these? */
+  concerns: (statement: S, reach: RefusalReach) => boolean;
+  /** Is `statement` about a part these need not have (`part e : D[0..1]`), and the one asked for is not in? It rules them out no more than its absence does. */
+  conditional: (statement: S) => boolean;
+  /** Features these inherit two values for, which no row states: with what is said of each. */
+  twice: { symbol: string; feature: ElementRecord; name: string; why: string }[];
+}
+
+/** Is it a thing, and not a statement about some? */
+export const isThing = (el: ElementRecord): boolean => isUsage(el.eClass) && !/^(Constraint|Requirement|Concern|Calculation|Satisfy|View|Rendering)|Case/.test(el.eClass) && el.attrs.requirementRole === undefined;
+
+/** What the names of a reading begin with: the elements its packages hold. */
+class Tops {
+  private readonly named = new Map<string, ElementRecord>();
+  constructor(model: Model) {
+    for (const el of model.all()) {
+      if (el.attrs.isLibrary === true || el.attrs.implicit === true || !(isUsage(el.eClass) || isType(el)) || !isPackage(el.ownerId === null ? undefined : model.get(el.ownerId))) continue;
+      const name = effectiveQualifiedName(model, el.id);
+      if (!this.named.has(name)) this.named.set(name, el);
+    }
+  }
+  /** The one the name `name` is of, or `undefined` where that is a package's own. */
+  of(name: string): ElementRecord | undefined {
+    for (let i = name.indexOf('::'); ; i = name.indexOf('::', i + 2)) {
+      const hit = this.named.get(i < 0 ? name : name.slice(0, i));
+      if (hit !== undefined || i < 0) return hit;
+    }
+  }
+}
+
+const elementOf = (model: Model, row: Obligation): ElementRecord | undefined => model.get(row.instance?.baseId ?? row.element.id) ?? model.get(row.element.id.replace(/[#@].*$/, ''));
+
+/** Where the statement `row` is made: the name of the instance it is read for, or of what holds it. */
+function placeOf(model: Model, row: Obligation): string {
+  const definitions = sharedDefinitions(model);
+  if (row.instance?.path !== undefined) {
+    // What a part of it asserts is read with the names of the whole, `P` for `P::k`, and says in its own which part that is.
+    const at = row.element.id.slice(row.element.id.indexOf('@') + 1);
+    return at.startsWith(`${row.instance.path}::`) ? at : row.instance.path;
+  }
+  if (row.instance !== undefined) return definitions.instanceNameOf(row.instance.contextId);
+  const owner = elementOf(model, row)?.ownerId;
+  return owner == null ? '' : definitions.instanceNameOf(owner);
+}
+
+/** The symbol whose value the row states. */
+function definedBy(row: Obligation): string | undefined {
+  if (row.source !== 'feature-value') return undefined;
+  if (row.instance?.symbol !== undefined) return row.instance.symbol;
+  const id = featureOfValue(row)!;
+  return row.vars.find((v) => v.featureId === id)?.qualifiedName ?? row.element.qualifiedName;
+}
+
+/** The names a dotted path has. */
+const namesIn = (path: string): string[] => refSegments(path.replace(/\.(?=(?:[^']*'[^']*')*[^']*$)/g, '::'));
+
+/** What a statement names, each by the element of a package its name begins with: a value a type gives is read by the type's name, whoever has it. */
+class Named {
+  private readonly known = new Map<string, ElementRecord | undefined>();
+  constructor(private readonly model: Model) {}
+  of(st: Statement): ElementRecord[] {
+    const out = new Set<ElementRecord>();
+    for (const row of st.rows) {
+      const scope = elementOf(this.model, row)?.ownerId ?? null;
+      for (const v of row.vars) {
+        const steps = namesIn(v.path);
+        const top = this.top(steps, scope);
+        if (top !== undefined) out.add(top);
+      }
+    }
+    // The subject of a requirement may be bound to a part.
+    const subject = st.contract === undefined ? undefined : subjectOf(this.model, st.contract.id);
+    const top = typeof subject?.attrs.value === 'string' ? this.top(namesIn(subject.attrs.value), subject.ownerId) : undefined;
+    if (top !== undefined) out.add(top);
+    return [...out];
+  }
+  private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
+    for (let i = 1; i <= steps.length; i++) {
+      const name = steps.slice(0, i).map((s) => exprRef(s)).join('::');
+      const key = `${scope} ${name}`;
+      if (!this.known.has(key)) this.known.set(key, resolveFullName(this.model, name, scope));
+      const el = this.known.get(key);
+      if (el === undefined) return undefined;
+      if (!isPackage(el)) return this.above(el);
+    }
+    return undefined;
+  }
+  private above(el: ElementRecord): ElementRecord | undefined {
+    const up = [el, ...this.model.ancestors(el.id)];
+    return up.find((a, i) => up[i + 1] === undefined || isPackage(up[i + 1]!));
+  }
+}
+
+/**
+ * `rows` with the values they name by a type, `bind Bus::v = Pack::v;` in a rack, read as those of what the model has of it: of the
+ * one Bus, or of the one more that is asked about. Where there are several, each with a value of its own, such a relation does not say
+ * of which it holds, and is not read ({@link ./released-values} has the same rule for a value that is released).
+ */
+export function readByType(r: AskedReading, rows: readonly Obligation[]): readonly Obligation[] {
+  const { model } = r;
+  const definitions = sharedDefinitions(model);
+  let tops: readonly ElementRecord[] | undefined;
+  const known = new Map<ElementId, Map<string, Denotation>>();
+  /** The values of the feature `id` that things of `type` have, each by its symbol. */
+  const valuesOf = (type: ElementId, id: ElementId): Map<string, Denotation> => {
+    let hit = known.get(id);
+    if (hit !== undefined) return hit;
+    known.set(id, (hit = new Map()));
+    tops ??= model.all().filter((el) => isWritten(el) && isThing(el) && isPackage(model.get(el.ownerId ?? '')));
+    const own = tops.filter((t) => r.roots[0] === t.id && t.attrs.asked === true && conforms(model, t.id, type));
+    for (const t of own.length > 0 ? own : tops) {
+      for (const d of definitions.denote(t.id).values()) if (redefinedLine(model, d.feature.id).includes(id) && conforms(model, d.reader, type)) hit.set(definitions.symbolOf(d), d);
+    }
+    return hit;
+  };
+  const types = new Map<string, ElementRecord | undefined>();
+  /** The type whose value `v` is by its name. */
+  const typeNamed = (at: ElementRecord, v: Obligation['vars'][number]): ElementRecord | undefined => {
+    const steps = namesIn(v.path);
+    const owner = model.get(v.featureId)?.ownerId;
+    if (steps.length < 2 || owner == null || !isType(model.require(owner))) return undefined;
+    const name = steps.slice(0, -1).map((s) => exprRef(s)).join('::');
+    const key = `${at.ownerId} ${name}`;
+    if (!types.has(key)) types.set(key, resolveFullName(model, name, at.ownerId));
+    const type = types.get(key);
+    return type !== undefined && isType(type) ? type : undefined;
+  };
+  return rows.map((row) => {
+    const el = elementOf(model, row);
+    if (el === undefined) return row;
+    let isOpen = false;
+    const vars = row.vars.map((v) => {
+      const type = v.instance === undefined ? typeNamed(el, v) : undefined;
+      if (type === undefined || model.ancestors(el.id).some((a) => conforms(model, a.id, type.id))) return v;
+      const values = [...valuesOf(type.id, v.featureId)];
+      if (values.length > 1) isOpen = true;
+      if (values.length !== 1 || values[0]![0] === v.qualifiedName) return v;
+      const [symbol, d] = values[0]!;
+      return { ...v, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } };
+    });
+    return isOpen && row.encodable === true ? { ...row, encodable: OF_WHICH } : vars.some((v, i) => v !== row.vars[i]) ? { ...row, vars } : row;
+  });
+}
+
+const symbolsIn = (rows: readonly Obligation[]): string[] => rows.flatMap((r) => r.vars.map((v) => v.qualifiedName));
+
+/**
+ * Of `statements`, all of them read, those that hold of the thing `r` was made for, starting from the value `measure`; `unread` are
+ * those that are not, with what each would reach.
+ */
+export function factsOf<S extends Statement>(r: AskedReading, measure: string, statements: readonly S[], unread: readonly { s: S; reach: RefusalReach }[]): Facts<S> {
+  const { model } = r;
+  const definitions = sharedDefinitions(model);
+  const tops = new Tops(model);
+  const roots = new Set(r.roots);
+  const more: ElementId[] = [];
+  const join = (name: string, orType = false): boolean => {
+    const top = tops.of(name);
+    if (top === undefined || roots.has(top.id) || !(isThing(top) || (orType && isType(top)))) return false;
+    roots.add(top.id);
+    more.push(top.id);
+    return true;
+  };
+  // A part refers to another, which has to be there for it.
+  for (const id of roots) for (const d of definitions.denote(id).values()) join(d.instance);
+
+  // A symbol the model gives one number says the same to all who read it, and brings nobody together. So does one named by a type:
+  // a reading shares it only where each has the same.
+  const one = new Set<string>();
+  const isShared = (symbol: string): boolean => {
+    if (one.has(symbol)) return true;
+    const top = tops.of(symbol);
+    return top !== undefined && isType(top) && !roots.has(top.id);
+  };
+  const values = statements.flatMap(({ rows: [row] }) => {
+    const of = definedBy(row!);
+    return of === undefined ? [] : [{ of, reads: symbolsIn([row!]).filter((s) => s !== of) }];
+  });
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const v of values) if (!one.has(v.of) && v.reads.every((s) => one.has(s))) grew = one.add(v.of) !== undefined;
+  }
+
+  // A requirement, or a type that is not made by itself, is read as it is written, and so is what is asked of its values.
+  const isMade = r.roots.some((id) => isThing(model.require(id)));
+  // Two numbers a general and another bind one feature to are said of every one of what inherits both.
+  const kindsNow = (): Set<ElementId> => new Set([...roots].flatMap((id) => [id, ...[...definitions.denote(id).values()].map((d) => d.feature.id)]).flatMap((id) => [id, ...generalizationsOf(model, id).map((g) => g.id)]));
+  let kinds = kindsNow();
+  const contradicted = definitions.contradictoryClashes().filter((c) => c.clash.decided);
+  const isTwoNumbers = ({ instance }: Obligation): boolean => instance !== undefined && kinds.has(instance.contextId) && contradicted.some(({ context, clash }) => context.id === instance.contextId && clash.otherValue.id === instance.baseId && clash.keptValue.id === instance.featureId);
+
+  const symbols = new Set([measure]);
+  const isOfThing = (name: string): boolean => roots.has(tops.of(name)?.id ?? '');
+  const named = new Named(model);
+  const names = new Map<Statement, ElementRecord[]>();
+  const namesOne = (st: Statement): boolean => {
+    let hit = names.get(st);
+    if (hit === undefined) names.set(st, (hit = named.of(st)));
+    return hit.some((el) => roots.has(el.id) && isThing(el));
+  };
+  /** Is it said where these are, or by its names of what they have? */
+  const isFact = (st: Statement): boolean => {
+    const { rows, contract } = st;
+    const context = rows.find((row) => row.instance !== undefined && row.instance.path === undefined)?.instance?.contextId;
+    const place = placeOf(model, rows[0]!);
+    const reads = symbolsIn(rows);
+    if (contract !== undefined) {
+      if (context !== undefined && r.asked.has(context)) return true;
+      // What is asked of every one of a type is asked of these by name.
+      if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
+    } else if (isOfThing(place)) return true;
+    const of = definedBy(rows[0]!);
+    if (of !== undefined) return symbols.has(of) || isTwoNumbers(rows[0]!);
+    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || tops.of(place) === undefined))) || namesOne(st);
+  };
+  /** Is it said in another thing, or in a type none of these is of? It is about its own values then, whatever these have alike, unless it names one of these. */
+  const isSaidElsewhere = (st: Statement): boolean => {
+    const top = st.contract === undefined ? tops.of(placeOf(model, st.rows[0]!)) : undefined;
+    return top !== undefined && !roots.has(top.id) && (isType(top) ? !kinds.has(top.id) : isThing(top));
+  };
+  const isAboutThese = (st: Statement, reach?: RefusalReach): boolean =>
+    namesOne(st) || symbolsIn(st.rows).some(isOfThing) || (reach !== undefined && ([...reach.features, ...(reach.extraDeps ?? [])].some((f) => roots.has(f)) || [...definitions.denote(tops.of(placeOf(model, st.rows[0]!))!.id).values()].some((d) => isOfThing(d.instance))));
+  const held = new Set<S>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    let joined = false;
+    for (const st of statements) {
+      if (held.has(st) || !isFact(st)) continue;
+      held.add(st);
+      // Said in every one of a type, `attribute c : Real = p.b`: what is said there of c counts then.
+      if (isSaidElsewhere(st) && isAboutThese(st)) joined = join(placeOf(model, st.rows[0]!), true) || joined;
+      for (const s of symbolsIn(st.rows)) symbols.add(s);
+      grew = true;
+    }
+    // So it is with one that is not read: what limits `c` there limits `p.b` by `c = max(p.b, 1.0)`.
+    for (const { s, reach } of unread) if (isSaidElsewhere(s) && isAboutThese(s, reach)) joined = join(placeOf(model, s.rows[0]!), true) || joined;
+    // A type is read as it is written where a value is named by it and the model has none of it.
+    for (const s of symbols) if (!one.has(s)) joined = join(s, true) || joined;
+    if (joined) [kinds, grew] = [kindsNow(), true];
+  }
+
+  /** What only these have: the parts, and what the model writes in them. */
+  const own = new Set<ElementId>();
+  for (const id of roots) if (!isType(model.require(id))) for (const el of [model.require(id), ...model.descendants(id)]) own.add(el.id);
+  const concerns = (st: S, reach: RefusalReach): boolean => {
+    const row = st.rows[0]!;
+    if (reachesAnything(reach) || isFact(st)) return true;
+    // An assertion with its body elsewhere is read for no instance.
+    const holder = elementOf(model, row)?.ownerId;
+    if (row.source === 'assert' && row.instance === undefined && row.expression === '' && holder != null && kinds.has(holder)) return true;
+    if (isSaidElsewhere(st)) return isAboutThese(st, reach);
+    // It names what every one of a type has, and does not say of which it holds.
+    if (row.encodable === OF_WHICH && reach.features.some((f) => kinds.has(model.get(f)?.ownerId ?? ''))) return true;
+    return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => own.has(f)) || reach.symbols.some((s) => symbols.has(s) && !isShared(s));
+  };
+  const twice = [...roots].flatMap((id) => [...definitions.denote(id).values()]).flatMap((d) => {
+    const clash = definitions.clash(d.reader, d.feature);
+    const symbol = definitions.symbolOf(d);
+    if (clash === undefined || (clash.contradiction ? clash.decided : !symbols.has(symbol))) return [];
+    return [{ symbol, feature: d.feature, name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, why: clashSentence(model, d.reader, clash) }];
+  });
+  const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(model, d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
+  const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
+  return { held, symbols, more, concerns, conditional, twice };
+}

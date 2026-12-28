@@ -1,0 +1,264 @@
+/**
+ * Models with several things in them, drawn from a seed, and the ends of a value of one of them: of a part, of a part in it, or of
+ * any one of a type. ./linear decides each exactly.
+ *
+ * Written from the standard alone. What a definition asserts holds of each of its instances, and of those of its specials (SysML
+ * 7.6.3, KerML 7.3.2.3); a `default` stands until a special or a usage gives the feature another value (KerML 7.4.11); what a part
+ * has is what its type has, with the parts in it, each by itself (7.6.3); a reference is the thing it is given (7.6.4). A
+ * requirement holds where what it requires does or what it assumes does not (7.21.2), and one on a definition is asked of every one
+ * of it, or of its special. `NumericalFunctions::max` is the greater of two (KerML 9.4).
+ *
+ * A VALUE OF ONE THING has an end where that thing can be: with all that holds of it and of the parts in it, of what it refers to, and
+ * of each other that a relation of the package ties to it. What can be said of another thing alone is no matter of this one.
+ *
+ * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
+ */
+import { Draw } from './draw';
+import { mayHold, not, plus, rangeOf, times, type Claim, type End, type Op, type Relation, type Sum } from './linear';
+
+/** A value to ask for, the ends it has, and with what it is asked. */
+export interface AskedEnd {
+  measure: string;
+  requirements: boolean;
+  free: boolean;
+  /** The ends it may have, or `none` where there can be no such thing. One, or two where the text ties it to another only by a number. */
+  is: readonly ({ low?: End; high?: End } | 'none')[];
+  /** Something this tool does not read is among what holds. */
+  unread: boolean;
+}
+export interface DrawnThings { text: string; asked: readonly AskedEnd[] }
+
+/** `2.0 * e.a + b <= 4.5`; `unread`: the greater of the first of them and 1. */
+interface Said { of: readonly (readonly [number, string])[]; op: Op; k: number; unread?: true }
+interface Value { n?: number; is?: readonly (readonly [number, string])[]; plus?: number; default?: true }
+interface Kind { name: string; general?: string; values: Map<string, Value | undefined>; said: Said[]; parts: Map<string, Part>; refs: Map<string, string> }
+/** A usage: of a kind, with values it gives itself and those it gives a part in it. */
+interface Part { of: string; optional?: true; values: Map<string, number>; below: Map<string, Map<string, number>>; said: Said[] }
+interface Demand { name: string; on?: string; by?: string; assumes?: Said; requires: Said }
+
+const OPS: readonly Op[] = ['<=', '>=', '<=', '>=', '<', '>', '=='];
+const real = (n: number): string => (n < 0 ? `(${n.toFixed(1)})` : n.toFixed(1));
+const sumText = (of: Said['of'], before: string): string => of.map(([c, name]) => `${c === 1 ? '' : `${real(c)} * `}${name === 'top' ? '' : before}${name}`).join(' + ');
+const textOf = (s: Said, before = ''): string => {
+  const [head, ...rest] = s.of;
+  return s.unread ? `NumericalFunctions::max(${sumText([head!], before)}, 1.0)${rest.length > 0 ? ` + ${sumText(rest, before)}` : ''} ${s.op} ${real(s.k)}` : `${sumText(s.of, before)} ${s.op} ${real(s.k)}`;
+};
+
+/** The facts gathered of some things: what holds, and which other things that ties in. */
+class Gathered {
+  readonly claims: Claim[] = [];
+  unread = false;
+  readonly things = new Set<string>();
+}
+
+class World {
+  readonly kinds = new Map<string, Kind>();
+  readonly parts = new Map<string, Part>();
+  readonly across: Said[] = [];
+  readonly demands: Demand[] = [];
+  top = 4;
+
+  line(name: string | undefined): Kind[] {
+    const out: Kind[] = [];
+    for (let k = name === undefined ? undefined : this.kinds.get(name); k !== undefined; k = k.general === undefined ? undefined : this.kinds.get(k.general)) out.push(k);
+    return out;
+  }
+  /** What `name` read from `inside` (`e.a`, `r.a`, `top`) is, by one name for each value. */
+  private meant(inside: string, of: string | undefined, name: string): string {
+    if (name === 'top') return 'top';
+    const [head, ...rest] = name.split('.');
+    const to = this.line(of).flatMap((k) => (k.refs.has(head!) ? [k.refs.get(head!)!] : []))[0];
+    if (to === undefined) return `${inside}.${name}`;
+    return this.parts.has(to) ? [to, ...rest].join('.') : [inside, to, ...rest].join('.');
+  }
+  private claim(s: Said, meant: (name: string) => string): Claim {
+    const sum = (of: Said['of']): Sum => plus(...of.map(([c, n]) => times(c, { [meant(n)]: 1 })));
+    const rel = (left: Sum): Relation => ({ left, op: s.op, right: { '': s.k } });
+    if (!s.unread) return rel(sum(s.of));
+    const [head, ...rest] = s.of;
+    const [x, others] = [sum([head!]), sum(rest)];
+    // It is the one that is at least the other.
+    const above = (a: Sum, b: Sum): Relation => ({ left: a, op: '>=', right: b });
+    return { any: [{ all: [above(x, { '': 1 }), rel(plus(x, others))] }, { all: [above({ '': 1 }, x), rel(plus({ '': 1 }, others))] }] };
+  }
+
+  /** All that holds of the one at `inside`, which is of `of`: `own` first, then each kind on its line. */
+  private one(g: Gathered, inside: string, of: string | undefined, own: { values: Map<string, number>; below: Map<string, Map<string, number>>; said: readonly Said[] }, how: { free: boolean; requirements: boolean }, left?: { path: readonly string[] }): void {
+    const line = this.line(of);
+    const meant = (name: string): string => this.meant(inside, of, name);
+    const say = (s: Said): void => { g.claims.push(this.claim(s, meant)); if (s.unread) g.unread = true; for (const [, n] of s.of) this.tie(g, meant(n)); };
+    for (const s of [...own.said, ...line.flatMap((k) => k.said)]) say(s);
+    for (const name of new Set(line.flatMap((k) => [...k.values.keys()]))) {
+      const mine = own.values.get(name);
+      const v: Value | undefined = mine !== undefined ? { n: mine } : line.map((k) => k.values.get(name)).find((x) => x !== undefined);
+      if (v?.n !== undefined && !how.free) g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: { '': v.n } });
+      if (v?.is !== undefined) { g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: plus(...v.is.map(([c, n]) => times(c, { [meant(n)]: 1 })), { '': v.plus ?? 0 }) }); for (const [, n] of v.is) this.tie(g, meant(n)); }
+    }
+    for (const [name, part] of new Map([...line].reverse().flatMap((k) => [...k.parts]))) {
+      // One it need not have is there where the value asked for is in it.
+      if (part.optional && left?.path[0] !== name) continue;
+      const values = new Map([...part.values, ...(own.below.get(name) ?? [])]);
+      this.one(g, `${inside}.${name}`, part.of, { values, below: new Map(), said: part.said }, how, left && { path: left.path.slice(1) });
+    }
+    for (const k of line) for (const to of k.refs.values()) if (this.parts.has(to)) g.things.add(to);
+    if (!how.requirements) return;
+    for (const d of this.demands) if (d.on !== undefined && d.by === undefined && line.some((k) => k.name === d.on)) this.demand(g, d, meant);
+  }
+  private demand(g: Gathered, d: Demand, meant: (name: string) => string): void {
+    // One that names a part and has no subject is not read once that part is another's than its own.
+    if (d.on === undefined || d.assumes?.unread || d.requires.unread) g.unread = true;
+    const requires = this.claim(d.requires, meant);
+    g.claims.push(d.assumes === undefined ? requires : { any: [not(this.claim(d.assumes, meant)), requires] });
+    for (const [, n] of [...d.requires.of, ...(d.assumes?.of ?? [])]) this.tie(g, meant(n));
+  }
+  private tie(g: Gathered, name: string): void { const head = name.split('.')[0]!; if (this.parts.has(head)) g.things.add(head); }
+
+  /** Has the value `p.a` one number, whatever else is? */
+  private isNumber(name: string, free: boolean): boolean {
+    const [head, ...rest] = name.split('.');
+    if (name === 'top') return true;
+    const part = this.parts.get(head!);
+    if (part === undefined || rest.length !== 1) return false;
+    const v = part.values.has(rest[0]!) ? { n: 0 } : this.line(part.of).map((k) => k.values.get(rest[0]!)).find((x) => x !== undefined);
+    if (v?.n !== undefined) return !free;
+    return (v as Value | undefined)?.is?.every(([, n]) => this.isNumber(n === 'top' ? n : `${head}.${n}`, free)) === true;
+  }
+
+  /** The ends of `path` in a part of the package, or in any one of a kind. `loose`: what is tied by a number alone is tied. */
+  ends(thing: string, path: readonly string[], how: { free: boolean; requirements: boolean }, loose: boolean): { is: { low?: End; high?: End } | 'none'; unread: boolean } {
+    const g = new Gathered();
+    const isPart = this.parts.has(thing);
+    const inside = isPart ? thing : `any ${thing}`;
+    const part = this.parts.get(thing);
+    g.claims.push({ left: { top: 1 }, op: '==', right: { '': this.top } });
+    this.one(g, inside, part?.of ?? thing, part ?? { values: new Map(), below: new Map(), said: [] }, how, { path });
+    const done = new Set<string>(isPart ? [thing] : []);
+    const waiting: { s: Said | Demand; names: string[] }[] = [
+      ...this.across.map((s) => ({ s, names: s.of.map(([, n]) => n) })),
+      ...(how.requirements ? this.demands.filter((d) => d.on === undefined || d.by !== undefined).map((d) => ({ s: d, names: [...d.requires.of, ...(d.assumes?.of ?? [])].map(([, n]) => (n === 'top' ? n : d.by === undefined ? n : `${d.by}.${n}`)) })) : []),
+    ];
+    const taken = new Set<unknown>();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const name of [...g.things]) {
+        if (done.has(name)) continue;
+        done.add(name);
+        this.one(g, name, this.parts.get(name)!.of, this.parts.get(name)!, how);
+        grew = true;
+      }
+      for (const w of waiting) {
+        if (taken.has(w)) continue;
+        const here = w.names.filter((n) => n !== 'top' && done.has(n.split('.')[0]!));
+        const others = w.names.filter((n) => n !== 'top' && !done.has(n.split('.')[0]!));
+        if (here.length === 0) continue;
+        const firm = here.some((n) => !this.isNumber(n, how.free)) && others.every((n) => !this.isNumber(n, how.free));
+        if (!loose && !firm && others.length > 0) continue;
+        taken.add(w);
+        grew = true;
+        if ('requires' in w.s) this.demand(g, w.s, (n) => (n === 'top' ? n : w.s && 'by' in w.s && w.s.by !== undefined ? `${w.s.by}.${n}` : n));
+        else { g.claims.push(this.claim(w.s, (n) => n)); if (w.s.unread) g.unread = true; for (const n of w.names) this.tie(g, n); }
+      }
+    }
+    const all: Claim = { all: g.claims };
+    const kind = part?.of ?? thing;
+    return { is: mayHold(all) ? rangeOf(this.meantBelow(inside, kind, path), all)! : 'none', unread: g.unread };
+  }
+  private meantBelow(inside: string, of: string, path: readonly string[]): string { return this.meant(inside, of, path.join('.')); }
+
+  text(): string {
+    const value = (v: Value | undefined): string => (v === undefined ? '' : v.n !== undefined ? ` ${v.default ? 'default ' : ''}= ${real(v.n)}` : ` = ${sumText(v.is!, '')} + ${real(v.plus ?? 0)}`);
+    const said = (of: readonly Said[]): string => of.map((s) => ` assert constraint { ${textOf(s)} }`).join('');
+    const given = (values: ReadonlyMap<string, number>): string => [...values].map(([n, v]) => ` attribute :>> ${n} = ${real(v)};`).join('');
+    const out = [`attribute top : Real = ${real(this.top)};`];
+    for (const k of this.kinds.values()) {
+      const inherited = new Set(this.line(k.general).flatMap((g) => [...g.values.keys()]));
+      const attributes = [...k.values].map(([n, v]) => (inherited.has(n) ? ` attribute :>> ${n}${value(v)};` : ` attribute ${n} : Real${value(v)};`)).join('');
+      const parts = [...k.parts].map(([n, p]) => ` part ${n} : ${p.of}${p.optional ? '[0..1]' : ''} {${given(p.values)}${said(p.said)} }`).join('');
+      out.push(`part def ${k.name}${k.general === undefined ? '' : ` :> ${k.general}`} {${attributes}${parts}${[...k.refs].map(([n, to]) => ` ref part ${n} : D = ${to};`).join('')}${said(k.said)} }`);
+    }
+    for (const [name, p] of this.parts) out.push(`part ${name} : ${p.of} {${given(p.values)}${[...p.below].map(([n, values]) => ` part :>> ${n} {${given(values)} }`).join('')}${said(p.said)} }`);
+    for (const s of this.across) out.push(`assert constraint { ${textOf(s)} }`);
+    for (const d of this.demands) {
+      const before = d.on === undefined ? '' : 'x.';
+      out.push(`requirement ${d.name} {${d.on === undefined ? '' : ` subject x : ${d.on}${d.by === undefined ? '' : ` = ${d.by}`};`}${d.assumes === undefined ? '' : ` assume constraint { ${textOf(d.assumes, before)} }`} require constraint { ${textOf(d.requires, before)} } }`);
+    }
+    return out.join('\n');
+  }
+}
+
+export function drawThings(seed: number): DrawnThings {
+  const d = new Draw(seed * 6007 + 11);
+  const w = new World();
+  w.top = d.upTo(9) / 2 + 2;
+  const limit = (): number => d.upTo(17) / 2;
+  const said = (names: readonly string[]): Said => {
+    const of: [number, string][] = [[1, d.of(names)]];
+    if (d.chance(0.35)) { const other = d.of([...names, 'top']); if (other !== of[0]![1]) of.push([d.of([1, -1, 2]), other]); }
+    return { of, op: d.of(OPS), k: limit(), ...(d.chance(0.07) ? { unread: true as const } : {}) };
+  };
+  const kind = (name: string, general?: string): Kind => { const k: Kind = { name, ...(general === undefined ? {} : { general }), values: new Map(), said: [], parts: new Map(), refs: new Map() }; w.kinds.set(name, k); return k; };
+  const usage = (of: string, p: Partial<Part> = {}): Part => ({ of, values: new Map(), below: new Map(), said: [], ...p });
+  const some = (p: number): Value | undefined => (d.chance(p) ? { n: limit(), default: true } : undefined);
+
+  const D = kind('D');
+  D.values.set('u', some(0.4)).set('v', undefined);
+  if (d.chance(0.5)) D.said.push(said(['u', 'v']));
+  const G = kind('G');
+  G.values.set('a', some(0.4)).set('b', undefined);
+  if (d.chance(0.4)) G.said.push(said(['a', 'b']));
+  const E = kind('E', 'G');
+  E.values.set('c', d.chance(0.35) ? { is: [[1, 'a']], plus: limit() } : some(0.2));
+  if (d.chance(0.3) && G.values.get('a') !== undefined) E.values.set('a', { n: limit(), default: true });
+  if (d.chance(0.6)) E.said.push(said(['a', 'b', 'c']));
+  if (d.chance(0.5)) {
+    E.parts.set('e', usage('D', { ...(d.chance(0.2) ? { optional: true as const } : {}), values: d.chance(0.3) ? new Map([['u', limit()]]) : new Map() }));
+    if (!E.parts.get('e')!.optional && d.chance(0.5)) E.said.push(said(['e.v', 'e.u', 'b']));
+    if (!E.parts.get('e')!.optional && d.chance(0.35)) E.refs.set('r', 'e');
+  }
+  const F = kind('F', 'E');
+  if (d.chance(0.4)) F.said.push(said(['a', 'b', 'c']));
+  if (d.chance(0.3) && w.line('E').some((k) => k.values.get('a') !== undefined)) F.values.set('a', { n: limit(), default: true });
+  const S = kind('S');
+  S.values.set('m', undefined);
+  S.parts.set('p', usage(d.of(['E', 'F']), { values: d.chance(0.3) ? new Map([['b', limit()]]) : new Map() }));
+  if (d.chance(0.5)) S.said.push(said(['m', 'p.b', 'p.a']));
+
+  const own = (of: string): Part => {
+    const p = usage(of);
+    for (const n of ['a', 'b']) if (d.chance(0.25)) p.values.set(n, limit());
+    if (d.chance(0.3)) p.said.push(said(['a', 'b', 'c']));
+    if (E.parts.has('e') && !E.parts.get('e')!.optional && d.chance(0.25)) p.below.set('e', new Map([['u', limit()]]));
+    return p;
+  };
+  w.parts.set('k', own('E'));
+  w.parts.set('l', own('F'));
+  if (d.chance(0.6)) w.parts.set('s', usage('S', { below: d.chance(0.5) ? new Map([['p', new Map([['a', limit()]])]]) : new Map() }));
+  w.parts.set('w', usage('D', { values: d.chance(0.4) ? new Map([['u', limit()]]) : new Map() }));
+  if (d.chance(0.25)) E.refs.set('q', 'w');
+  if (d.chance(0.35)) w.across.push(said(['k.a', 'k.b', 'l.b', 'w.v', 'w.u']));
+  const inside = (on: string): string[] => ({ D: ['u', 'v'], G: ['a', 'b'], E: ['a', 'b', 'c', ...(E.parts.has('e') && !E.parts.get('e')!.optional ? ['e.v'] : [])], F: ['a', 'b', 'c'], S: ['m', 'p.a', 'p.b'] })[on]!;
+  for (let n = 1 + d.upTo(4); n > 0; n--) {
+    const name = `r${n}`;
+    if (d.chance(0.15)) { w.demands.push({ name, requires: said(['k.a', 'k.b', 'l.a', 'w.v']) }); continue; }
+    const on = d.of(['D', 'G', 'E', 'E', 'F', 'S']);
+    const by = d.chance(0.15) ? { D: 'w', G: 'k', E: d.of(['k', 'l']), F: 'l', S: undefined }[on] : undefined;
+    w.demands.push({ name, on, ...(by === undefined ? {} : { by }), ...(d.chance(0.2) ? { assumes: { ...said(inside(on)) } } : {}), requires: said(inside(on)) });
+  }
+
+  const measures: [string, string, string[]][] = [];
+  const at = (thing: string, path: string): void => { measures.push([thing, path, path.split('.')]); };
+  for (const thing of ['k', 'l', 'E', 'F', 'G']) for (const n of thing === 'G' ? ['a', 'b'] : ['a', 'b', 'c']) at(thing, n);
+  for (const n of ['u', 'v']) { at('w', n); at('D', n); }
+  for (const thing of ['S', ...(w.parts.has('s') ? ['s', 's'] : [])]) for (const n of ['m', 'p.a', 'p.b']) at(thing, n);
+  if (E.parts.has('e')) for (const thing of ['k', 'l', 'E']) for (const n of ['e.u', 'e.v', ...(E.refs.has('r') ? ['r.v'] : [])]) at(thing, n);
+  if (E.refs.has('q')) at('k', 'q.v');
+  const asked: AskedEnd[] = [];
+  for (let n = 0; n < 6; n++) {
+    const [thing, path, steps] = d.of(measures);
+    const how = { requirements: d.chance(0.65), free: d.chance(0.4) };
+    const [firm, loose] = [w.ends(thing, steps, how, false), w.ends(thing, steps, how, true)];
+    const measure = w.parts.has(thing) && d.chance(0.5) ? `${thing}.${path}` : `${thing}::${steps.join('::')}`;
+    asked.push({ measure, ...how, is: JSON.stringify(firm.is) === JSON.stringify(loose.is) ? [firm.is] : [firm.is, loose.is], unread: firm.unread || loose.unread });
+  }
+  return { text: w.text(), asked };
+}
