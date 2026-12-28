@@ -2500,7 +2500,7 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **`where-used` and `impact` do not follow the names in formulas**, and say "nothing references it", "complete" of a value a formula
       and a requirement read.
 - [ ] **What a `satisfy` says in its own body is not read**: `satisfy r by p { attribute :>> lim = 3; }` is judged with the limit of `r`, and
-      proved.
+      proved by `verify`. `refine`, `compose` and `fault-tree` leave it undecided and say so (2026-12-28).
 - [ ] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
 - [ ] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
       and the exit code do not.
@@ -2593,6 +2593,13 @@ every reader, which is why comparing the readers never showed them.
       judged without the assumptions of the one around it. Save still writes `S0::c` for an `S::c` that is gone, and `compose` names `S0::n`
       for `S::n`. Undecided: `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume
       requirement`, a requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
+- [ ] **A part's own number proves in one spelling, refutes in a second and is undecided in a third** (`refine`, 2026-12-28):
+      `attribute y : Real = 3.0;` in the type leaves `d.y <= 4.0` refuted, `y = k * 1.0` with `k = 3.0` undecided, and in `y = u * k`
+      the `k = 2.0` is used in a proof. One rule for a number with `=` that every part of the type has, and the guide by it.
+- [ ] **`refine` says "refined" where the system's own number makes a promise impossible** (2026-12-28), and does not name it:
+      `attribute t : Real = 9.0; bind t = c.y;` beside a promised `c.y <= 4.0`. With an `assert` it is `vacuous`.
+- [ ] **A line of `refine` that no test and no model reaches** (2026-12-28): in `endPlace`, the end of a joint found in a general of the
+      part that holds it. Find a model for it, or take it out.
 - [ ] **The last line of `check` counts findings that are none** (2026-12-28; the findings are older than the line): a constraint of an
       abstract definition at a default that every special replaces, and an `assume` that is false with the `require` beside it, are listed
       as violated.

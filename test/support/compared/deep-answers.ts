@@ -4,7 +4,7 @@
  *
  * A definite answer is wrong where a reading of the text says otherwise: "refined" where a system that keeps the nearest promises
  * breaks what is owed, one of these promises rests on what the others do not give, or none can be built; "not refined" where none of
- * this is so, or none can be built; "vacuous" where one can be built; and a cut set where it is none, is not minimal, or one within the
+ * this is so, or none can be built; "vacuous" where one can be built, unless the numbers of the text contradict each other; and a cut set where it is none, is not minimal, or one within the
  * bound is left out; the failure of one of several may be told by its own name or by that of the several. An answer that is withheld is counted
  * with what the search says, and as lost where every reading says the same and every part is there for certain.
  */
@@ -31,14 +31,16 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
       if (truths === undefined) { tally.definite('a system nobody asked about'); wrong('A SYSTEM THE TEXT HAS NOT', g.outcome); continue; }
       const words = [...new Set(truths.map(worded))];
       const sure = words.length === 1 && !m.loose && !m.asserted;
+      const beside = m.numbered ? ', beside a number of the package' : '';
       /** Where an answer is withheld: what is so, and whether that is an answer lost. */
       const open = (name: string): void => tally.open(`${name}: open, ${words.length > 1 ? 'and it is as one reads it' : `and ${words[0]}`}${m.loose ? ', with a part that may not be there' : ''}`);
 
-      if (g.outcome === 'inconclusive') { open('refine'); if (sure) tally.bump('refine: lost'); }
+      if (g.outcome === 'inconclusive') { open('refine'); if (sure) tally.bump(`refine: lost${beside}`); }
       else {
         tally.definite(`refine: ${g.outcome}`);
         const as = { refined: 'refined', 'not-refined': 'not refined', vacuous: 'none can be built' }[g.outcome];
-        if (words.some((w) => w !== as)) wrong(`REFINE SAYS ${g.outcome.toUpperCase()}`, `it is ${words.join(' or ')}; ${g.detail.slice(0, 500)}`);
+        if (g.outcome === 'vacuous' && truths.every((x) => x.clash)) tally.bump('vacuous by the numbers of the text');
+        else if (words.some((w) => w !== as)) wrong(`REFINE SAYS ${g.outcome.toUpperCase()}`, `it is ${words.join(' or ')}; ${g.detail.slice(0, 500)}`);
       }
 
       const t = trees.find((x) => x.top.id === g.system.id && x.part.qualifiedName === g.part!.qualifiedName);
@@ -51,9 +53,10 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
         else if (![...truth.cutSets, ...truth.named].some((c) => c.every((x) => s.events.includes(x)))) wrong('NO CUT SET', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
         else if (s.minimal && ![...truth.cutSets, ...truth.named].some((c) => same(c, s.events))) wrong('NOT MINIMAL', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
       }
-      if (t.outcome === 'inconclusive') { open('fault tree'); if (sure) tally.bump('fault tree: lost'); continue; }
+      if (t.outcome === 'inconclusive') { open('fault tree'); if (sure) tally.bump(`fault tree: lost${beside}`); continue; }
       tally.definite(`fault tree: ${t.outcome}`);
       for (const truth of truths) {
+        if (t.outcome === 'vacuous' && truth.clash) continue;
         const as = !truth.can ? 'vacuous' : !truth.holds ? 'top-event-open' : truth.cutSets.some((s) => s.length <= t.maxOrder) ? 'cut-sets' : 'no-cut-set';
         if (as !== t.outcome) { wrong(`FAULT TREE SAYS ${t.outcome.toUpperCase()}`, `it is ${as}: ${shown(truth.cutSets)}; ${t.detail.slice(0, 400)}`); continue; }
         const missed = as === 'cut-sets' ? truth.cutSets.filter((s) => s.length <= t.maxOrder && !said.some((x) => same(x.events, s)) && !t.undecided.some((u) => u.events.length <= s.length)) : [];
