@@ -2576,6 +2576,11 @@ every reader, which is why comparing the readers never showed them.
 - [x] **Machines and runs that begin later, or in a part that gives a value anew**: the row of a definition's machine called a state
       unreachable that a part reaches; a state definition used only inside a state was walked from the values at the start; a run of an
       action showed a value from before an inherited step that was stated anew. DONE 2026-12-27 (`test/unit/values-of-another.test.ts`).
+- [ ] **Right answers the reading of constraints with parameters and sums leaves undecided** (2026-12-27): a value that a type gives by
+      `default`, where a binding in another part of the model may replace it (`CH1::P::c` of the differential table); a sum over several
+      parts once values are released, or in `refine`; "every part is at most 5, so every part is at most 6" with no stated value; a
+      constraint of another part named by a path (`assert eng.c;`); a fixed value in one general beside a default in an unrelated one.
+      `reach` prints a guard with the body of the calculation put in, not as it is written.
 - [ ] **What is left of machines and runs** (2026-12-27). (1) `t1` is called dead, but a completion in another region may come first: `item
       def e2; part h { attribute g : Integer := 0; exhibit state st parallel { state s1 { entry; then a; state a; state b; transition t1
       first a if g == 1 then b; transition t2 first a accept e2 then b; } state s4 { entry; then c; state c; transition t3 first c accept
