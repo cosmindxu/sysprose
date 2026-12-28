@@ -105,6 +105,7 @@ import {
   replacedParseDiagnostic,
   retractResolvedSpecializationWarnings,
   serializeUserModelSignals,
+  typedValueAttrs,
   followRedefinitionRemovals,
   settleRedefinitionsAfter,
   resolveConnectorFeatureChains,
@@ -593,7 +594,11 @@ export interface AppState extends DriveActions {
    */
   createElement(eClass: string, ownerId?: ElementId | null, name?: string, opts?: { field?: boolean }): ElementId;
   updateElement(id: ElementId, patch: Partial<Omit<ElementRecord, 'id' | 'ownerId'>>): void;
-  setAttr(id: ElementId, key: string, value: AttrValue): void;
+  /**
+   * Set one attribute. A `value` given as text is stored as the parser reads it, its unit apart; where the text says
+   * no unit the element's own stays, or `unit` in its place (the Value box, which may have shown another).
+   */
+  setAttr(id: ElementId, key: string, value: AttrValue, opts?: { unit?: string }): void;
   /**
    * Type a usage by name, as the text `part x : Name` would: the name is
    * resolved the way a loaded model's is (the element's scopes, then the
@@ -3471,7 +3476,7 @@ export const useAppStore = create<AppState>((set, get) => {
       afterMutation(typed === 'kept');
     },
 
-    setAttr(id, key, value) {
+    setAttr(id, key, value, opts) {
       const { model } = get();
       const el = model.get(id);
       if (!el) return;
@@ -3487,13 +3492,21 @@ export const useAppStore = create<AppState>((set, get) => {
         console.error('setAttr refused', UNWRITABLE_NOTE_BODY_REFUSAL);
         return;
       }
-      // Not a change (a value's source lexeme aside): nothing to apply, nor to undo.
-      if (el.attrs[key] === value && (key !== 'value' || el.attrs.valueText === undefined)) return;
+      // A value typed is the element its text reads as (`3000 [kg]`: 3000, and its unit apart); a value given
+      // otherwise invalidates the parser's source lexeme for the one before.
+      const unit = opts?.unit ?? el.attrs.unit;
+      const attrs: Record<string, AttrValue | undefined> =
+        key !== 'value'
+          ? { [key]: value }
+          : typeof value === 'string'
+            ? typedValueAttrs(value, typeof unit === 'string' ? unit : undefined)
+            : { value, valueText: undefined };
+      // Not a change: nothing to apply, nor to undo.
+      if (Object.keys(attrs).every((k) => el.attrs[k] === attrs[k])) return;
       const typed = typedTextFirst([id]);
-      if (typed === 'applied') return get().setAttr(id, key, value);
+      if (typed === 'applied') return get().setAttr(id, key, value, opts);
       pushUndo();
-      // A hand-edited value invalidates the parser's source lexeme for it.
-      model.setAttrs(id, key === 'value' ? { value, valueText: undefined } : { [key]: value });
+      model.setAttrs(id, attrs);
       afterMutation(typed === 'kept');
     },
 

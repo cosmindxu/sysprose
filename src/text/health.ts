@@ -66,6 +66,7 @@ import { astToModel, resolveConnectorFeatureChains } from './langium/map-to-mode
 import { holdsBackVerdicts } from './langium/diagnostic-codes';
 import { tokenStarts } from './langium/module';
 import { serializeElement } from './serializer';
+import { parseValueText } from './value-text';
 
 /** What the serializer can say about the text a file of the model holds, as it writes it. */
 export interface TextSignals {
@@ -165,7 +166,7 @@ function valueTextParses(value: string): boolean {
   if (known !== undefined) return known;
   let ok: boolean;
   try {
-    const { diagnostics } = astToModel(`attribute __value : Real = ${value};`);
+    const { diagnostics } = parseValueText(value);
     ok = diagnostics.every((d: { severity: string }) => d.severity !== 'error');
   } catch {
     ok = false;
