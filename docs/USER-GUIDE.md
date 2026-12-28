@@ -3563,7 +3563,7 @@ two codes. Both are errors and no flag forgives one.
 alike at 1 — both mean a decided negative about the model — but `verify`'s
 paragraph is written in terms of *values*: "with every feature at its model
 value", "a relation not evaluable at the model's values", "a refutation obtained
-under `--free`". A refinement obligation reads no value and there is no `--free`
+under `--free`". A refinement is not asked at the values of the parts, and there is no `--free`
 here, so quoting that paragraph under `refine` would publish three promises it
 cannot keep. `refine --help` and the [command reference](CLI-REFERENCE.md) print
 the contract this command actually implements: **0** every decomposition shown to
@@ -3589,10 +3589,22 @@ line says so. The tool never says "the architecture satisfies its requirements",
 never says `refined` while an obligation is undecided, and never says `refined`
 when the antecedent of (3) or (4) is unsatisfiable.
 
-**A refinement obligation does not read the values in your file.** It is a claim
+**A part's own number neither proves nor refutes a refinement.** It is a claim
 about *every* implementation the contracts admit, so `examples/uav-power-budget.sysml`
 refines whether its design point draws 607 W or 6 W. That is the difference
 between `refine` and `verify`, and it is why `--free` has no meaning here.
+
+What is read is how a value is worked out from others, what the system asserts,
+and the numbers of the requirements and of the packages. A number the system
+states for itself, or what a part asserts, can leave the answer undecided; the
+message names it.
+
+All the promises below the system are checked together first. Where they
+contradict each other, also further down, the row reads `vacuous` and names
+them. A named part of several (`part c1 :> cs;`) keeps what is promised of each
+of them, and without a number it may be all of them: write `[1]` where it is
+one, or the answer can stay open. `trace --relation derive` names the
+connections it did not read.
 
 **`--via` names the family of edges, and there are three of them.**
 `composition` is the question above. `derive` and `refine` ask the same question

@@ -2586,6 +2586,12 @@ every reader, which is why comparing the readers never showed them.
       warning; Problems rows cannot be reached by keyboard, and the fields and the text editor have no name for a screen reader.
 - [ ] **A missing `;` is accepted without a message**, and docs/CONFORMANCE.md does not say so.
 - [ ] **`orphans` calls a definition unused** that is only accepted by a transition, applied as metadata, or called in a formula.
+- [ ] **What the rebuild of `refine` and fault trees left** (2026-12-28). What is asserted in the type of a connection, or of a part with
+      `ref` ends, is not read for each use, so a few right answers in a hundred random systems stay open. `part def B :> C { attribute yy :
+      Real :>> y = 1.0; attribute y : Real = 5.0; }` reads `c.y` of a `B` as 1, and 5 is right. The general row of a nested requirement is
+      judged without the assumptions of the one around it. Save still writes `S0::c` for an `S::c` that is gone, and `compose` names `S0::n`
+      for `S::n`. Undecided: `require other;`, `ref requirement`, `[0..1]` or another subject on a nested requirement, `frame`, `assume
+      requirement`, a requirement usage that specialises another, `bind d.y = c1.y` with `c1` one of several.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

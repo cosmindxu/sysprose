@@ -4616,9 +4616,9 @@ a γ that diverged from `propagateValues` would let a proof rest on an equality
 the rest of the tool does not believe, and every other surface — `checkConstraints`,
 the app, every existing report — honours exactly those two edge kinds.
 
-**A refinement obligation reads no feature value, and a decomposition is read
+**A part's own number neither proves nor refutes a refinement, and a decomposition is read
 off `satisfy`.** Cimatti's (3) and (4) quantify over the component behaviours,
-not over one design point, so `refine` asserts no feature-value axiom and
+not over one design point, so `refine` asserts no part's own number and
 `--free` has no meaning for it: `examples/uav-power-budget.sysml` refines whether
 its design point draws 607 W or 6 W. Which contracts are components of which
 system is likewise not guessed — a contract belongs to a part because the file
