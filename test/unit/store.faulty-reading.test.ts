@@ -216,3 +216,33 @@ describe('a model read from a text with a syntax error', () => {
     expect(await stored()).toBe('Plant');
   });
 });
+
+describe('a partial reading kept in Versions', () => {
+  it('is one still after a branch switch puts it back, and Save keeps the good copy', async () => {
+    await apply(GOOD);
+    await runSave();
+    await apply(BAD);
+    st().commitVersion('with a fault');
+    expect(browserDirty(st()), 'the text it was read from is held nowhere').toBe(true);
+    const first = st().currentBranchId;
+    st().createBranchCmd('other');
+    st().switchBranch(first);
+    await whenLibrarySettled();
+    expect(ownerOf('Vessel')).toBe('Valve');
+    await runSave();
+    expect(note()).not.toBeNull();
+    expect(await stored()).toBe('Plant');
+  });
+  it('and a good commit after it is none', async () => {
+    await apply(BAD);
+    st().commitVersion('with a fault');
+    await apply(GOOD);
+    st().commitVersion('mended');
+    const first = st().currentBranchId;
+    st().createBranchCmd('other');
+    st().switchBranch(first);
+    await whenLibrarySettled();
+    await runSave();
+    expect(await stored()).toBe('Plant');
+  });
+});

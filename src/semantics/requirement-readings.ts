@@ -12,6 +12,7 @@
  *    subject, and an `abstract` definition asks nothing. A definition nobody uses is asked as it is, and one that a `satisfy` names.
  *  - Every other row is of the requirement that writes its clause.
  */
+import { isUsage } from '@core/index';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Contract } from './contracts';
 import type { Obligation } from './obligations';
@@ -35,6 +36,11 @@ export function requirementReadIn(model: Model, row: Obligation): ElementRecord 
   return el !== undefined && isRequirementElement(el) ? el : undefined;
 }
 
+/** Does the requirement `id` say which thing it is about, by a value of its subject? */
+export function aboutOneNamed(model: Model, id: ElementId): boolean {
+  return model.children(id).some((c) => c.attrs.requirementRole === 'subject' && c.attrs.value !== undefined);
+}
+
 /** The requirements that are asked by those that specialise them, or by none. */
 function askedByOthers(model: Model, contracts: readonly Contract[]): Set<ElementId> {
   const out = new Set<ElementId>();
@@ -43,7 +49,14 @@ function askedByOthers(model: Model, contracts: readonly Contract[]): Set<Elemen
   const isDefinition = (id: ElementId): boolean => model.get(id)?.eClass.endsWith('Definition') === true;
   const above = new Map(contracts.map((c) => [c.id, new Set(model.has(c.id) ? generalizationsOf(model, c.id).map((g) => g.id) : [])]));
   for (const c of contracts) {
-    if (isDefinition(c.id) && model.get(c.id)!.attrs.isAbstract === true && !satisfied.has(c.id)) out.add(c.id);
+    if (isDefinition(c.id) && model.get(c.id)!.attrs.isAbstract === true && !satisfied.has(c.id)) {
+      // It asks nothing, of what it specialises neither.
+      out.add(c.id);
+      continue;
+    }
+    // One about a thing it names, `subject t = tank;`, asks it of that one, not of any: what it says is said by the definition. One that
+    // gives another limit is not the definition's, which is left out; the set is then not told consistent.
+    if (aboutOneNamed(model, c.id) && model.children(c.id).every((x) => x.attrs.requirementRole === 'subject' || !isUsage(x.eClass))) continue;
     for (const g of above.get(c.id)!) {
       if (!subjects.has(g) || satisfied.has(g) || above.get(g)!.has(c.id)) continue;
       if (isDefinition(g) || subjects.get(g) === subjects.get(c.id)) out.add(g);
@@ -51,6 +64,10 @@ function askedByOthers(model: Model, contracts: readonly Contract[]): Set<Elemen
   }
   return out;
 }
+
+/** Has the requirement `id` a feature of its own with a value, beside its subject? */
+const givesValues = (model: Model, id: ElementId): boolean =>
+  model.children(id).some((c) => isUsage(c.eClass) && c.attrs.requirementRole === undefined && c.attrs.value !== undefined);
 
 /** `rows` is the worklist of `model`. */
 export function requirementReadings(model: Model, contracts: readonly Contract[], rows: readonly Obligation[]): RequirementReadings {
@@ -112,7 +129,11 @@ export function requirementReadings(model: Model, contracts: readonly Contract[]
     for (const g of above) {
       const its = readings.get(g);
       if (its === undefined || its.has(c.id)) continue;
-      const at = [...above, g].find((x) => its.has(x));
+      const line = [...above, g];
+      const at = line.find((x) => its.has(x));
+      // One that gives a value itself says it as no other does: `top = 5.0` under a definition that made the 5.0 of its general a 2.0 is
+      // read as where it is written, and so filed there alone. It is worked out by itself below.
+      if (at !== undefined && at !== g && [c.id, ...line.slice(0, line.indexOf(at))].some((x) => givesValues(model, x))) continue;
       for (const r of its.get(at ?? '') ?? []) if (says.has(r.instance?.baseId ?? r.element.id)) add(c.id, r);
     }
   }

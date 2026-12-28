@@ -168,7 +168,7 @@ function runsItself(model: Model, x: ElementRecord): boolean {
  * The parameters `f` stands for without `:>>`: `in g = 1;` of `exhibit state m : M` is the `g` of M, and by its place the
  * parameter there (KerML 7.4.7.2, SysML 7.6.4). Where place and name say two, it is told of both.
  */
-function parametersFor(model: Model, f: ElementRecord): ElementRecord[] {
+export function parametersFor(model: Model, f: ElementRecord): ElementRecord[] {
   const owner = f.ownerId === null ? undefined : model.get(f.ownerId);
   if (!isParameter(f) || owner === undefined || !isBehaviour(owner) || redefinedBy(model, f).length > 0) return [];
   const of = (x: ElementId): ElementRecord[] => model.children(x).filter(isParameter);

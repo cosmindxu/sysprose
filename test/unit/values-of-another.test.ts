@@ -390,4 +390,46 @@ describe('a use of a machine that gives a parameter without `:>>`', () => {
     const all = await rows(`${machine} part h { exhibit state m : M { in k = 0; in g = 0; } }`);
     expect(all['P::M']!.says).not.toContain('anew');
   });
+  it('and a special that gives it by its place is not walked at the default of the general', async () => {
+    const m = await load('state def M { in g : Integer default = 0; entry; then a; state a; transition t1 first a accept e if g == 1 then b; state b; } state def M1 :> M { in x : Integer = 1; state c; transition t3 first b accept e then c; }');
+    const walk = reachReport(m).machines.find((w) => w.machine.qualifiedName === 'P::M1')!;
+    expect(walk.states.unreachable).toEqual([]);
+    expect(JSON.stringify(walk)).toContain('P::M1::x is by its place the parameter P::M::g of its general machine');
+    const [row] = behaviourReport(m, { machineId: id(m, 'M1'), pattern: 'pattern=absence, scope=globally, p=state b' }).properties;
+    expect(row!.claim).toBe('inconclusive');
+  });
+});
+
+describe('a guard over a text', () => {
+  const st = 'attribute nm : String default = "a"; exhibit state st { entry; then as1; state as1; transition t4 first as1 accept go if nm == "b" then bs; state bs; }';
+  it('is read in a part that gives the text anew, as one over a number is', async () => {
+    const m = await load(`item def go; part def GS { ${st} } part g4 : GS { attribute :>> nm = "b"; }`);
+    const walks = reachReport(m).machines;
+    expect(walks.map((w) => [w.machine.qualifiedName, w.states.unreachable.length])).toEqual([['P::GS::st', 1], ['P::GS::st', 0]]);
+    expect(JSON.stringify(walks[0])).toContain('gives `nm` anew');
+  });
+});
+
+describe('how often a step happens', () => {
+  const claim = async (body: string, p: string, n: number): Promise<string> => {
+    const m = await load(`item def e; item def f; part h { ${body} }`);
+    return behaviourReport(m, { machineId: id(m, 'st'), pattern: `pattern=bounded-existence, scope=globally, p=${p}, n=${n}` }).properties[0]!.claim;
+  };
+  const ROW = 'exhibit state st { entry; then a; state a; state b; state c; transition t1 first a accept e then b; transition t2 first b accept e then c; }';
+  const LOOP = 'attribute k : Integer := 0; exhibit state st { entry; then a; state a; transition t first a accept e if k < 3 do assign k := k + 1 then a; }';
+  const CHAIN = 'exhibit state st { entry; then a; state a; state b; state c; state d; transition t1 first a accept e then b; transition t2 first b then c; transition t3 first c then d; }';
+  it.each([
+    ['one event twice in a row', ROW, 'trigger e', 1],
+    ['a transition three times in a row', LOOP, 'fires t', 2],
+  ])('counts %s as often as it is', async (_, body, p, n) => {
+    expect(await claim(body, p, n)).toBe('fail');
+    expect(await claim(body, p, n + 1)).toBe('pass');
+  });
+  it('and one event once, whatever follows of itself', async () => {
+    expect(await claim(CHAIN, 'trigger e', 1)).toBe('pass');
+    expect(await claim(CHAIN, 'fires t2', 1)).toBe('pass');
+  });
+  it('and a state that lasts once', async () => {
+    expect(await claim('exhibit state st { entry; then a; state a { entry; then x; state x; state y; transition first x accept e then y; } state b; transition first a accept f then b; }', 'state a', 1)).toBe('pass');
+  });
 });

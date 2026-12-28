@@ -56,7 +56,7 @@ import { resolveFullName } from '../bind';
 // are its result type, and importing them as types keeps this module free of a
 // run-time dependency on the interpreter it was lifted out of.
 import type { PerformedAction, StateFire } from '../execute';
-import { besideSentence, type Outside } from './outside';
+import { besideSentence, parametersFor, type Outside } from './outside';
 
 /* ─────────────────────── store, scope and effects ───────────────────────── */
 
@@ -1026,6 +1026,11 @@ function inheritedRegion(model: Model, id: ElementId, chain: readonly ElementId[
   for (const e of baseOut) if (!movedIds.has(e.id) && isUsage(e.eClass) && e.declaredName) taken.add(e.declaredName);
   const clash = ownKept.find((e) => isUsage(e.eClass) && e.declaredName !== undefined && taken.has(e.declaredName));
   if (clash) return refuse('redefined', clash.id, `${name(clash.id)} takes a name its general machine already holds`);
+  // `in x : Integer = 1;` as the first parameter is the first of the general, whatever it is called there (KerML 7.4.7.2). One
+  // under the same name is no other.
+  const otherName = (e: ElementRecord): ElementRecord | undefined => parametersFor(model, e).find((p) => p.declaredName !== e.declaredName);
+  const inPlace = ownKept.find((e) => e.ownerId === id && otherName(e) !== undefined);
+  if (inPlace) return refuse('redefined', inPlace.id, `${name(inPlace.id)} is by its place the parameter ${name(otherName(inPlace)!.id)} of its general machine`);
   // `parallel` is written on the machine, and what its general holds is performed as the general says: together with states or
   // steps of its own, one of the two would be read the other way.
   const together = [

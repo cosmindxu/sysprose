@@ -105,7 +105,7 @@ import { releasedRows } from './released-values';
 import { generalizationsOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
-import { requirementReadings, requirementReadIn } from './requirement-readings';
+import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
 import {
@@ -1742,6 +1742,22 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
         (noFormalClause > 0 ? `, ${noFormalClause} requirement(s) state no relation at all` : ''),
     };
   }
+
+  // One about a thing it names is asked of that one, and the others of any: the point found has two of them, each with its own numbers.
+  const named = requirements.filter((r) => r.asserted > 0 && aboutOneNamed(input.model, r.id));
+  if (named.length > 0 && requirements.some((r) => r.asserted > 0 && !named.includes(r)))
+    return {
+      ...shape,
+      outcome: 'inconclusive',
+      checks,
+      code: 'verification/not-evaluable',
+      unengageable: engagement.unengageable,
+      witness: outcome.witness,
+      detail:
+        `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)} — but ${named.map((r) => r.qualifiedName).join(', ')} ` +
+        `is about a thing its subject names, and the others are about any on this subject: what they ask together of that one was not ` +
+        `asked, so the set has not been shown consistent. ${refusedSentence(refused)}`,
+    };
 
   return {
     ...shape,

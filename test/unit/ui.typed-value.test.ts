@@ -19,7 +19,7 @@ vi.mock('../../src/library/standard-library', () => ({
   loadCuratedLibrary: () => {},
 }));
 
-import { useAppStore } from '../../src/ui/store';
+import { flushRecompute, useAppStore } from '../../src/ui/store';
 import { Properties } from '../../src/ui/panels/Properties';
 import { ModelApi } from '../../src/api/sdk';
 import { parseModel } from '@text/index';
@@ -104,7 +104,7 @@ describe('a value typed in the app is the element its text reads as', () => {
   }
 
   it('a text the grammar does not read as one value is kept as typed', () => {
-    for (const typed of ['1 +', '3000 [kg', '2; attribute q = 3', '2 parallel', '2 // note', '']) {
+    for (const typed of ['1 +', '3000 [kg', '2; attribute q = 3', '2 parallel', '2 // note']) {
       const id = load('1500');
       st().setAttr(id, 'value', typed);
       expect(held(st().model), typed).toEqual({ value: typed, unit: undefined, valueText: undefined });
@@ -153,6 +153,9 @@ describe('the Value box shows what was typed in it', () => {
     type(view, 'k * 3');
     type(view, 'k * 3 + 1');
     expect(held(st().model).value).toBe('k * 3 + 1 [mm]');
+    type(view, '');
+    type(view, '7');
+    expect(held(st().model)).toEqual({ value: 7, unit: 'mm', valueText: undefined });
     type(view, '900 [m]');
     type(view, '900');
     expect(held(st().model)).toEqual({ value: 900, unit: 'mm', valueText: undefined });
@@ -167,5 +170,18 @@ describe('the Value box shows what was typed in it', () => {
     type(view, '2.50');
     React.act(() => st().setAttr(id, 'value', 7));
     expect(box(view).value).toBe('7');
+  });
+});
+
+describe('an emptied Value box', () => {
+  it.each(['attribute a = 3;', 'attribute a = 3 [kg];', 'attribute a default = 3 [kg];', 'attribute a := 3;'])('takes the value away: %s', async (text) => {
+    st().setTextBuffer(`package P { ${text} }`);
+    st().applyText();
+    const id = st().model.all().find((e) => e.declaredName === 'a')!.id;
+    st().setAttr(id, 'value', '');
+    flushRecompute();
+    expect(st().textBuffer).toMatch(/attribute a;/);
+    st().undo();
+    expect(st().model.get(id)!.attrs.value).toBe(3);
   });
 });

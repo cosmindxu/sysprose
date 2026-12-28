@@ -20,7 +20,7 @@ export function said(row: { expression: string; written?: string }): string {
 /** `{ written }` for the text of the element `id` that the reading `model` has as `text`, else nothing. */
 export function writtenBeside(model: Model, id: string, text: string): { written?: string } {
   const texts = textsOf(model);
-  const hit = texts.length === 0 ? undefined : textIn(text, { id }, { all: texts, sure: [] });
+  const hit = texts.length === 0 ? undefined : textIn(text, { id }, { of: byElement(texts), sure: [] });
   return hit === undefined || hit.unread ? {} : { written: inWords(text, hit) };
 }
 
@@ -30,7 +30,7 @@ const SENTENCES: ReadonlySet<string> = new Set(['message', 'detail', 'reason', '
 /** `report`, of the reading `model`, with what the author wrote beside each formula of a call. The same object where there is none. */
 export function withWritten<T>(model: Model, report: T): T {
   const texts = textsOf(model);
-  return texts.length === 0 ? report : (rewritten(report, { all: texts, sure: surely(model, texts) }, new Map()) as T);
+  return texts.length === 0 ? report : (rewritten(report, { of: byElement(texts), sure: surely(model, texts) }, new Map()) as T);
 }
 
 /** A text of a reading, with whether it is what stands where nothing is read. */
@@ -44,16 +44,30 @@ function textsOf(model: Model): Text[] {
   return [...put.map((t) => ({ ...t, unread: unreadCalls(model, t.id).length > 0 })), ...put.map((t) => ({ ...t, formula: unreadText(t.written), unread: true }))];
 }
 
+interface Placed {
+  at: number;
+  text: Text;
+}
+
+function byElement(texts: readonly Text[]): Map<string, Placed[]> {
+  const of = new Map<string, Placed[]>();
+  texts.forEach((text, at) => void (of.get(text.id)?.push({ at, text }) ?? of.set(text.id, [{ at, text }])));
+  return of;
+}
+
 /** The texts of a reading, and those of them whose formula stands for these words wherever it is met. */
 interface Texts {
-  all: readonly Text[];
+  /** By the element each is of, in the order of the reading. */
+  of: ReadonlyMap<string, readonly Placed[]>;
   sure: readonly Text[];
 }
 
 /** A formula another relation writes by hand, or that two different calls become, does not say whose words it is. */
 function surely(model: Model, texts: readonly Text[]): Text[] {
   const byHand = formulasByHand(model);
-  return texts.filter((t) => !byHand.has(t.formula) && texts.every((o) => o.formula !== t.formula || o.written === t.written));
+  const words = new Map<string, Set<string>>();
+  for (const t of texts) void (words.get(t.formula)?.add(t.written) ?? words.set(t.formula, new Set([t.written])));
+  return texts.filter((t) => !byHand.has(t.formula) && words.get(t.formula)!.size === 1);
 }
 
 function rewritten(node: unknown, texts: Texts, done: Map<object, unknown>): unknown {
@@ -71,10 +85,13 @@ function rewritten(node: unknown, texts: Texts, done: Map<object, unknown>): unk
   const row = node as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   let changed = false;
-  const own = texts.all.filter((t) => isAbout(row, t));
-  const quotable = own.length === 0 ? texts.sure : [...own, ...texts.sure.filter((t) => own.every((o) => o.formula !== t.formula))];
+  let quotable: readonly Text[] | undefined;
+  const toQuote = (): readonly Text[] => {
+    const own = textsAbout(row, texts);
+    return own.length === 0 ? texts.sure : [...own, ...texts.sure.filter((t) => own.every((o) => o.formula !== t.formula))];
+  };
   for (const [k, v] of Object.entries(row)) {
-    out[k] = typeof v === 'string' && SENTENCES.has(k) ? quoted(v, quotable) : rewritten(v, texts, done);
+    out[k] = typeof v === 'string' && SENTENCES.has(k) ? quoted(v, (quotable ??= toQuote())) : rewritten(v, texts, done);
     if (out[k] !== v) changed = true;
     if (k !== 'expression' && k !== 'raw' && k !== 'text') continue;
     const hit = typeof v === 'string' && row.written === undefined ? textIn(v, row, texts) : undefined;
@@ -94,15 +111,23 @@ const isElement = (node: object): node is ElementRecord => 'eClass' in node && '
  * element's words or none: another relation may write the same formula by hand.
  */
 function textIn(text: string, row: Record<string, unknown>, texts: Texts): Text | undefined {
-  const from = idsOf(row).length > 0 ? texts.all.filter((t) => isAbout(row, t)) : texts.sure;
+  const from = idsOf(row).length > 0 ? textsAbout(row, texts) : texts.sure;
   return from.find((t) => text === t.formula || (t.field === 'value' && text.endsWith(` == ${t.formula}`)));
 }
 
 /** `text`, which ends with the formula of `hit`, with the words of the file in its place. */
 const inWords = (text: string, hit: Text): string => text.slice(0, text.length - hit.formula.length) + hit.written;
 
-/** Is the row about the element of `t`, itself or read in a context or an instance (`<id>@…`)? */
-const isAbout = (row: Record<string, unknown>, t: PutInText): boolean => idsOf(row).some((id) => id === t.id || id.startsWith(`${t.id}@`) || id.startsWith(`${t.id}#`));
+/** The texts of the elements the row is about, each itself or read in a context or an instance (`<id>@…`, `<id>#…`). */
+function textsAbout(row: Record<string, unknown>, texts: Texts): Text[] {
+  const found = new Set<Placed>();
+  for (const id of idsOf(row)) {
+    for (let end = 1; end <= id.length; end++) {
+      if (end === id.length || id[end] === '@' || id[end] === '#') for (const p of texts.of.get(id.slice(0, end)) ?? []) found.add(p);
+    }
+  }
+  return [...found].sort((a, b) => a.at - b.at).map((p) => p.text);
+}
 
 /** The elements a row is about, by the fields the reports name them in. */
 function idsOf(row: Record<string, unknown>): string[] {
