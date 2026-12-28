@@ -126,6 +126,13 @@ describe('what is said of several beside promises of them', () => {
     expect(await answer(number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${low} satisfy b by S::c1; satisfy a by S::c2;`)).toBe(OPEN);
     expect(await answer(ONE, 'x.cs.y >= 2.0', `${low} satisfy b by S::c1;`)).toBe(OPEN);
   });
+  it('may be of one that is all of them, in a part that may not be there', async () => {
+    // e1 states no number and may be both of the ks: then none is below 1 without breaking what is promised of e1.
+    const M = 'part def M { part ks : C[2]; part e1 : C :> ks; } part def S { part m : M[0..1]; }';
+    const low = requirement('b', 'C', need('x.y >= 2.0'));
+    const said = (await asked(`${C} ${M} ${requirement('a', 'C', need('x.y >= 1.0'))} ${low} ${requirement('mr', 'M', need('x.ks.y >= 0.0'))} satisfy a by C; satisfy b by M::e1; satisfy mr by S::m;`))['mr on S::m']!;
+    expect(said.line).toBe('refined | {a on e1, b}');
+  });
   it('is the one a condition reads beside the variation', async () => {
     const of = (more: string): string => `${C} part def S { variation part k : C { variant part k1 : C; variant part k2 : C; } } ${a} ${more} satisfy a by S::k; satisfy Top by S;`;
     // The k of a system that has k1 is k1, so nothing breaks this one.

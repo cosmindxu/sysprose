@@ -14,6 +14,7 @@
  */
 
 import { propagatedValue } from './connectors';
+import { heldBack } from './connected-ends';
 import { unreadHere, pathValuesNested, writtenModel } from './path-values';
 import { shownOf, unreadCall } from './calculation-calls';
 import { scopesOf } from './constraint-generals';
@@ -54,6 +55,7 @@ import {
   enclosingAssertOn,
   statesStandingValue,
   equatedPartsFailed,
+  connectionRefusal,
   equatedPartsRefusal,
   headStandsAgainstAbove,
   nameAtInstance,
@@ -1796,13 +1798,14 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
   }
   // A part-valued binding no end of which stands for the other may carry a
   // value (equatedPartsRefusal): no row that may read one is decided, on any
-  // surface. A row that abstains already keeps its sentence. Where listing
+  // surface. A row that abstains already keeps its sentence, unless it only lacks a value that a connection is
+  // the reason for ({@link connectionRefusal}). Where listing
   // what may carry one threw (A.2.9), every row abstains as `internal`.
   yield;
   const internal = equatedPartsFailed(model);
   for (const c of out) {
     yield;
-    const own = c.result === 'unknown' ? undefined : equatedPartsRefusal(model, c.id, c.expression);
+    const own = (c.result === 'unknown' ? connectionRefusal : equatedPartsRefusal)(model, c.id, c.expression);
     if (own !== undefined) {
       c.result = 'unknown';
       c.message = `Could not evaluate: ${own}`;
@@ -1811,12 +1814,13 @@ export function* checkConstraintsSteps(model: Model): Steps<ConstraintCheck[]> {
       delete c.sides;
     }
     for (const i of c.instances ?? []) {
-      if (i.result === 'unknown') continue;
-      const each = equatedPartsRefusal(model, c.id, i.expression ?? c.expression, { contextId: i.contextId, path: i.instance });
+      if (i.result === 'unknown' && i.cause !== undefined) continue;
+      const undecided = i.result === 'unknown';
+      const each = (undecided ? connectionRefusal : equatedPartsRefusal)(model, c.id, i.expression ?? c.expression, { contextId: i.contextId, path: i.instance });
       if (each === undefined) continue;
       i.result = 'unknown';
-      i.message = `Could not evaluate: ${each}`;
-      i.detail = i.message;
+      i.detail = `Could not evaluate: ${each}`;
+      i.message = undecided ? instanceMessage(model, { result: 'unknown', message: i.detail, gap: false }, [], i.context, targetName(model, model.require(c.id)), i.expression ?? c.expression) : i.detail;
       if (internal) {
         i.abstention = 'internal';
         i.cause = 'internal';
@@ -4620,14 +4624,14 @@ function unknownCause(
   // Only a reading of the model withholds a variation's values.
   for (const n of writtenModel(model) === model ? [] : lacking) {
     const chosen = el.ownerId === null ? undefined : variantsGive(model, pass, el.ownerId, n);
-    if (chosen !== undefined) return `\`${n}\` has no one value here: it reads ${chosen}`;
+    if (chosen !== undefined) return `\`${n}\` ${chosen}`;
   }
   const known = chainCauses(model, el, names, scope, pass) ?? givenWayCauses(model, el, names, scope, pass);
   if (known !== undefined) return known;
   return lacking.length > 0 ? `${lacking.map((n) => `\`${n}\``).join(', ')} ${lacking.length === 1 ? 'has' : 'have'} no value here that this tool can work out` : 'a referenced value is unknown';
 }
 
-/** The value of a variation `name` reads, itself or through a derivation or a binding ({@link unreadHere}). */
+/** What the reading withholds of what `name` reads, itself or through a derivation or a binding ({@link unreadHere}), as said of it. */
 function variantsGive(model: Model, pass: ScalarPass, contextId: ElementId, name: string, seen = new Set<ElementId>()): string | undefined {
   const at = [contextId, ...model.ancestors(contextId).map((a) => a.id)].find((c) => pass.definitions.scope(c, 'all').has(name));
   const f = at === undefined ? undefined : model.get(pass.definitions.scope(at, 'all').get(name)!);
@@ -4636,8 +4640,9 @@ function variantsGive(model: Model, pass: ScalarPass, contextId: ElementId, name
   for (const g of [f, ...[...joinedTo(model, f.id)].map((id) => model.get(id))]) {
     if (g === undefined || seen.has(g.id)) continue;
     seen.add(g.id);
-    const said = unreadHere(g);
-    if (said !== undefined) return said;
+    // One given by a path is no value withheld: the path's own reason says why it is not read.
+    const said = g.attrs.noOne === true ? unreadHere(g) : undefined;
+    if (said !== undefined) return heldBack(g) === undefined ? `has no one value here: it reads ${said}` : `is not read here: ${said}`;
     if (typeof g.attrs.value !== 'string') continue;
     for (const n of relationNamesOf(g.attrs.value)) {
       const through = variantsGive(model, pass, at, `${beside}${n}`, seen) ?? (g.ownerId === null ? undefined : variantsGive(model, pass, g.ownerId, n, seen));
@@ -5248,6 +5253,8 @@ function inheritedCause(model: Model, el: ElementRecord, name: string, pass: Sca
 function declaredWithout(model: Model, feature: ElementRecord): string {
   const written = [feature, ...redefinedClosure(model, feature)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
   if (written?.attrs.defaultValue !== true) return `${shortName(model, feature)} is declared without one`;
+  const unread = unreadHere(written);
+  if (unread !== undefined) return `${shortName(model, feature)} is not read here: ${unread}`;
   const shown = typeof written.attrs.valueText === 'string' ? written.attrs.valueText : String(written.attrs.value);
   const states = `${shortName(model, feature)} states \`default = ${shown}\``;
   const to = defaultGivesWayTo(model, feature);
@@ -5840,12 +5847,14 @@ function instanceMessage(
  * Every feature that subsets or redefines `measure`, transitively, grouped by
  * the namespace it is written in. `source` is the specialiser on both
  * relationships; a cycle (`a :> b`, `b :> a`) is walked once; library
- * features are never a user's estimate.
+ * features are never a user's estimate, nor is one that only the reading of
+ * the model has ({@link writtenModel}).
  */
 function specialisersOf(model: Model, measure: ElementRecord): Specialisers {
   const byContext = new Map<ElementId | null, ElementRecord[]>();
   const parents = new Map<ElementId, Set<ElementId>>();
   const queue: ElementId[] = [measure.id];
+  const written = writtenModel(model);
   while (queue.length > 0) {
     const general = queue.shift()!;
     // In the order of the text, as a terminal lists them: a subsetting made in the app is held after every one the model had.
@@ -5853,7 +5862,7 @@ function specialisersOf(model: Model, measure: ElementRecord): Specialisers {
       if (r.eClass !== 'Subsetting' && r.eClass !== 'Redefinition') continue;
       for (const s of r.source ?? []) {
         const specific = model.get(s);
-        if (!specific || specific.attrs.isLibrary === true) continue;
+        if (!specific || specific.attrs.isLibrary === true || written.get(s) === undefined) continue;
         const seen = parents.get(s);
         if (seen) {
           seen.add(general);

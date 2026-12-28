@@ -25,6 +25,7 @@
 
 import { isUsage } from '@core/index';
 import { evaluateFeatureValues } from './evaluate-model';
+import { isAddedForEnds } from './connected-ends';
 import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { defaultGivesWay, hasStatedValue, readsContradictedDefinition } from './defining-equation';
@@ -64,9 +65,6 @@ export const CONNECTOR_KINDS: ReadonlySet<string> = new Set([
   'Allocation',
 ]);
 
-/** Is `id` a reference a reading adds for an end, or the redefinition that says of which ({@link ./connected-ends})? It is no further end. */
-const isAddedEnd = (id: ElementId): boolean => id.includes('::end::');
-
 /** Relationship metaclasses that let an end sub-feature name its referent. */
 const END_REFERENCE_KINDS = new Set(['ReferenceSubsetting', 'Subsetting', 'Redefinition']);
 
@@ -75,7 +73,7 @@ const END_REFERENCE_KINDS = new Set(['ReferenceSubsetting', 'Subsetting', 'Redef
  * (`end :>> a ::> x` connects `x`; `:>> a` says which definition end it is, §7.13.2), else any of the kinds above.
  */
 function endReferences(model: Model, endId: ElementId): ElementRecord[] {
-  const rels = model.relationshipsFrom(endId).filter((r) => END_REFERENCE_KINDS.has(r.eClass) && !isAddedEnd(r.id));
+  const rels = model.relationshipsFrom(endId).filter((r) => END_REFERENCE_KINDS.has(r.eClass) && !isAddedForEnds(r));
   const refs = rels.filter((r) => r.eClass === 'ReferenceSubsetting');
   return refs.length > 0 ? refs : rels;
 }
@@ -99,7 +97,7 @@ export function endsInheritedFrom(model: Model, c: ElementRecord): ElementRecord
 function endFeaturesOf(model: Model, id: ElementId): ElementRecord[] {
   const c = model.get(id);
   const from = c === undefined ? undefined : endsInheritedFrom(model, c);
-  return model.children(from?.id ?? id).filter((k) => !isAddedEnd(k.id));
+  return model.children(from?.id ?? id).filter((k) => !isAddedForEnds(k));
 }
 
 /**
