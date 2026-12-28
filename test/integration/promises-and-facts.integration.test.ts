@@ -119,10 +119,12 @@ describe('a contradiction is never a proof', () => {
   });
 });
 
-it('a part that breaks its promise is not saved by what it asserts of itself', async () => {
+it('a part that breaks its promise still is one of its type: what it asserts holds, and where that alone keeps what is owed nothing is said of its failure', async () => {
   const model = await load(`part def C { attribute y : Real; assert constraint { y >= 2.0 } } part def S { part c : C; part d : C; attribute t : Real = c.y + d.y; } ${AT_LEAST(2)} ${OWED(4)} ${BOTH}`);
   const [g] = (await faultTreeReport(model)).groups;
-  expect([g!.outcome, g!.cutSets.map((c) => c.shortIds)]).toEqual(['cut-sets', [['Sub on c'], ['Sub on d']]]);
+  expect([g!.outcome, g!.cutSets, g!.singlePointOfFailure]).toEqual(['inconclusive', [], null]);
+  expect(g!.undecided.filter((u) => u.order === 1)).toHaveLength(2);
+  for (const u of g!.undecided) expect(u.detail).toContain('`y >= 2.0`');
 });
 
 it('and a composition reads the same', async () => {

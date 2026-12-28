@@ -831,6 +831,17 @@ describe('comparison tolerance and offset units', () => {
     expect(evaluateConstraintQuantity(k.m, k.c)).toBe('satisfied');
   });
 
+  it('`==` and `!=` over °C or °F answer unknown with the offset reason, whatever the other side is', () => {
+    const T = (v: number, unit: string) => ({ type: 'ISQ::TemperatureValue', value: v, unit });
+    for (const [a, b] of [[T(0, '°C'), T(273.15, 'K')], [T(293.15, 'K'), T(20, '°C')], [T(68, '°F'), T(20, '°C')], [T(20, '°C'), T(30, '°C')]]) {
+      for (const op of ['==', '!=']) {
+        const { m, c } = constraintModel(`a ${op} b`, [['a', a!], ['b', b!]]);
+        const r = evaluateConstraintQuantityDetailed(m, c);
+        expect([r.verdict, r.reason], `${a!.value} ${a!.unit} ${op} ${b!.value} ${b!.unit}`).toEqual(['unknown', 'offset']);
+      }
+    }
+  });
+
   it('`==` and `!=` leave a dimensionless side to the caller, exactly as an ordering does', () => {
     // The bare-literal contract: `limit == 25.0` on a 25 kg mass is the same
     // question as `limit >= 25.0`, which the caller's scalar path reads in the

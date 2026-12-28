@@ -30,7 +30,7 @@ function ev(e: E, p: Record<string, number>): number | boolean {
   throw new Error('op');
 }
 
-export interface Promises { vars: string[]; owes: E; promises: E[]; asserts: E[]; values: Record<string, number>; assumeSys?: E }
+export interface Promises { vars: string[]; owes: E; promises: E[]; /** The requirement each promise is of. */ names: string[]; asserts: E[]; /** A binding or a flow between the features of the component itself, which are one value then, and how it is written. */ joined?: string; values: Record<string, number>; assumeSys?: E }
 export function drawPromises(seed: number): Promises {
   const d = new Draw(seed);
   const vars = d.chance(0.5) ? ['y'] : ['y', 'u'];
@@ -51,7 +51,11 @@ export function drawPromises(seed: number): Promises {
   if (d.chance(0.2)) asserts.push({ t: 'bin', op: '==', l: { t: 'var', n: d.of(vars) }, r: vars.length > 1 && d.chance(0.4) ? { t: 'bin', op: '+', l: { t: 'var', n: vars[0]! }, r: lit() } : lit() });
   const values: Record<string, number> = {};
   if (d.chance(0.15)) values[d.of(vars)] = d.of([1, 2, 3, 4]);
-  return { vars, owes, promises, asserts, values, assumeSys: d.chance(0.15) ? rel(0) : undefined };
+  const assumeSys = d.chance(0.15) ? rel(0) : undefined;
+  // Drawn last, so that the rest of a seed is what it was: joined, or asserted to be alike or apart by a step.
+  const joined = vars.length > 1 && d.chance(0.35) ? d.of(['bind u = y;', 'bind y = u;', 'flow from y to u;', undefined]) : undefined;
+  if (vars.length > 1 && joined === undefined && d.chance(0.12)) asserts.push({ t: 'bin', op: '==', l: { t: 'var', n: 'u' }, r: d.chance(0.6) ? { t: 'var', n: 'y' } : { t: 'bin', op: '+', l: { t: 'var', n: 'y' }, r: { t: 'num', v: 1 } } });
+  return { vars, owes, promises, names: promises.map((_, i) => `Sub${i}`), asserts, ...(joined === undefined ? {} : { joined }), values, assumeSys };
 }
 
 const SYS: Record<string, string> = { y: 't', u: 'v' };
@@ -84,7 +88,8 @@ export function inherited(c: Promises, seed: number): { text: string; asked: Map
   // A value in the component's type is no part of what is promised, and names no other feature.
   const valued = d.chance(0.4);
   const beside = d.chance(0.5) ? ['part e : C;', 'part :>> e;', 'satisfy Sub0 by S0::e;'] : ['', '', ''];
-  const of = (...made: string[]): Promises => ({ ...c, promises: c.promises.filter((_, i) => by[i]!.some((x) => made.includes(x))) });
+  const isOf = (made: string[], i: number): boolean => by[i]!.some((x) => made.includes(x));
+  const of = (...made: string[]): Promises => ({ ...c, promises: c.promises.filter((_, i) => isOf(made, i)), names: c.names.filter((_, i) => isOf(made, i)) });
   const asked = new Map<string, Promises>([['S', of(general, system)]]);
   if (usages) asked.set('w', of(general, system, ofW));
   if (both) asked.set('S0', of(general));
@@ -102,7 +107,7 @@ export function inherited(c: Promises, seed: number): { text: string; asked: Map
   return { text, asked };
 }
 export function bodies(c: Promises): { one: string; two: string } {
-  const comp = c.vars.map((v) => `attribute ${v} : Real${c.values[v] !== undefined ? ` = ${c.values[v]}.0` : ''};`).join(' ') + ' ' + c.asserts.map((a) => `assert constraint { ${top(a, { y: 'y', u: 'u' })} }`).join(' ');
+  const comp = c.vars.map((v) => `attribute ${v} : Real${c.values[v] !== undefined ? ` = ${c.values[v]}.0` : ''};`).join(' ') + ' ' + c.asserts.map((a) => `assert constraint { ${top(a, { y: 'y', u: 'u' })} }`).join(' ') + (c.joined === undefined ? '' : ` ${c.joined}`);
   const sys = c.vars.map((v) => `attribute ${SYS[v]} : Real;`).join(' ');
   const binds = c.vars.map((v) => `bind ${SYS[v]} = c.${v};`).join(' ');
   const sPre = { y: 's.t', u: 's.v' }; const cPre = { y: 'c.y', u: 'c.u' };
@@ -124,6 +129,7 @@ export function counterexample(c: Promises, facts: boolean, assume = true): Reco
   const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
   for (const y of ys) for (const u of us) {
     const p = { y, u };
+    if (c.joined !== undefined && y !== u) continue;
     if (!c.promises.every((x) => ev(x, p) === true)) continue;
     if (facts && !c.asserts.every((x) => ev(x, p) === true)) continue;
     if (assume && c.assumeSys && ev(c.assumeSys, p) !== true) continue;
@@ -131,12 +137,14 @@ export function counterexample(c: Promises, facts: boolean, assume = true): Reco
   }
   return undefined;
 }
+/** Does something the component asserts read two of its features? A number it states for one of them is a parameter of that then. */
+export const relatesTwo = (c: Promises): boolean => c.asserts.some((a) => ['y', 'u'].every((v) => JSON.stringify(a).includes(`"n":"${v}"`)));
 /** Can the promises be kept at all? */
 export function admissible(c: Promises, facts: boolean): boolean {
   const grid = QUARTERS;
   const ys = facts && c.values.y !== undefined ? [c.values.y] : grid;
   const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
-  for (const y of ys) for (const u of us) { const p = { y, u }; if (c.promises.every((x) => ev(x, p) === true) && (!facts || c.asserts.every((x) => ev(x, p) === true))) return true; }
+  for (const y of ys) for (const u of us) { const p = { y, u }; if (c.joined !== undefined && y !== u) continue; if (c.promises.every((x) => ev(x, p) === true) && (!facts || c.asserts.every((x) => ev(x, p) === true))) return true; }
   return false;
 }
 

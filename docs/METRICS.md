@@ -105,6 +105,9 @@ Of the same example files, how many load with no error of their own, each with t
 when they are saved and read again: the same elements, names, ends and attributes. It does not say that the tool
 understands every line, only that it keeps it.
 
+The comparison does not look at the order in which the elements stand. A separate comparison on 28 December 2026 did: the
+order was the same in all 252 files.
+
 ### 4. Known wrong answers
 
 The open items of [`TODO.md`](../TODO.md) that say the tool gives a wrong answer. The dashboard calls their class FALSE, and

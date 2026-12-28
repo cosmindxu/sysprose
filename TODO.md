@@ -2605,6 +2605,19 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **A constraint asserted through its name, and two parts said to be equal, are not read** (2026-12-28; answers beside them are
       undecided, before they were wrong): `assert constraint { levelOk and heatOk }`, `plant.pump == cooling.pump`. A constraint
       definition with no body asserted over a part still leaves an end in `bounds`.
+- [ ] **What the review of the tests left** (2026-12-28): 29 small wrong changes were made on purpose, and the tests named for the
+      changed file did not notice 13. Two are covered now (a requirement with an unread assumption in `bounds`, equality on °C). Of
+      eleven it is not known whether the line has any effect: consistency.ts (the check of a conflict at the model's values),
+      connected-ends.ts (three refusals), evaluate-model.ts and defining-equation.ts (default or fixed value, twice each),
+      units-eval.ts (the tolerance of two bound values), obligations.ts (assumptions of a nested clause). Look at each: a test, or
+      take the line away.
+- [ ] **The comparison of a saved file does not look at order** (`src/text/save-roundtrip.ts`). Order matters for parameters and ends.
+- [ ] **`evidence-attach` takes a record of a model that has changed since**, without a word; `evidence-status` says `stale` afterwards.
+- [ ] **A usage of an `abstract` definition is judged at the definition's default** without a remark.
+- [ ] **`bounds` gives a wrong end where a reference makes its part one of a narrower type** (2026-12-28, published version too):
+      `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
+      `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
+      in src/semantics/obligations.ts.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

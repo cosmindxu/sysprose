@@ -12889,7 +12889,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
     // A reference redefined over one written with `=` (w's `ref part :>> r1 = p2` over W's `r1 = p1`) states
     // both, as the binding row says: a row read through it — or through a reference that reaches it, W's `r2 =
     // r1` — abstains (they read p2's 50 alone, on all four, and before the chain was read through p1's 1).
-    // W's own rows read W's own r1, p1.
+    // W's own rows read W's own r1, p1. Two values written with `=` say that p1 and p2 are one part, whose load is then both 1 and 50: the
+    // solver is not given that, so it claims neither answer on p1 where the checks read the values as they are stated.
     'h5-refredef': probe(`package RR2 {
         part def T0 { attribute load : ScalarValues::Real default = 1.0; }
         part p1 : T0 { attribute :>> load = 1.0; }
@@ -12898,8 +12899,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part w : W { ref part :>> r1 = p2; }
         constraint wT { w.r2.load >= 40.0 }
       }`, {
-      'RR2::W::cT': ['F/F/F/F', 'F'],
-      'RR2::W::cF': ['T/T/T/T', 'T'],
+      'RR2::W::cT': ['F/F/F/?', 'F'],
+      'RR2::W::cF': ['T/T/T/?', 'T'],
       'RR2::W::cT in RR2::w': ['?/?/?/?', null],
       'RR2::W::cF in RR2::w': ['?/?/?/?', null],
       'RR2::w::«PartUsage»#binding': ['?/-/?/-', null],

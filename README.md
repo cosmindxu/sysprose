@@ -53,8 +53,9 @@ tool does and does not keep for you.
 ## Verification checks at a glance
 
 Every check runs from a terminal (`npm run sysprose -- <command>`) and from the SDK. Each answer
-prints the conditions it was reached under, and where a check cannot decide it says so, gives a
-code and exits 2, never a pass. Details are in [Formal verification, from a terminal](#formal-verification-from-a-terminal) below
+prints the conditions it was reached under, and where a check cannot decide it says so and gives a
+code. The commands that prove (`verify`, `consistency`, `bounds`, `refine`, `check-behaviour`) then
+exit 2; `check`, `reach` and `evidence-status` list what is undecided and exit 0. Details are in [Formal verification, from a terminal](#formal-verification-from-a-terminal) below
 and in [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md).
 
 | Question it answers | Command | How it is decided | Status |
@@ -166,7 +167,7 @@ with the function that control runs.
 | What satisfies, allocates or verifies what? | **Allocation** view (`tb-view-allocation` → `buildAllocationMatrix`) † | `npm run sysprose -- trace model.sysml --relation satisfy` | `traceabilityMatrix` — `src/api/analytics.ts` |
 | Which ports are wired, and which dangle? | **Interconnection** view (`tb-view-interconnection` → `buildInterconnection`) † | `npm run sysprose -- connectivity model.sysml [--signature]` | `connectivityReport`, `signatureCensus` — `src/api/analytics.ts` |
 | What breaks if I change this element? | Properties → *Used by* (`prop-used-by` → `whereUsed`), *Impact graph* (`prop-impact` → `neighboursOf`) † | `npm run sysprose -- where-used model.sysml --element X` | `impactClosure` — `src/api/analytics.ts` |
-| What did I declare and never use? | any view → palette *Checks* → **Unconnected definitions** → **Run** (`palette-check-run` → `orphanReport`) | `npm run sysprose -- orphans model.sysml` | `orphanReport` — `src/api/analytics.ts` |
+| Which definitions does no relationship reach? | any view → palette *Checks* → **Unconnected definitions** → **Run** (`palette-check-run` → `orphanReport`) | `npm run sysprose -- orphans model.sysml` | `orphanReport` — `src/api/analytics.ts` |
 | What guidance applies to this element? | — no view yet | `npm run sysprose -- prompts model.sysml --element X` | `promptsFor` — `src/api/analytics.ts` |
 | What does each requirement assume and guarantee, and on which subject? | **Contracts** view (`tb-view-contracts` → `buildContractsTable`) † — an inherited clause is shown as a count and its source; the terminal lists its body marked `(inherited)` | `npm run sysprose -- contracts model.sysml` | `contractReport` — `src/api/verification.ts` |
 | What must be shown, over which axioms, and what do the gates refuse? | **Contracts** or **Requirement** view → palette *Checks* → **Obligations** → **Run** (`palette-check-run` → `obligationsReport`) | `npm run sysprose -- obligations model.sysml` | `obligationsReport` — `src/api/verification.ts` |
