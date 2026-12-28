@@ -23,6 +23,6 @@ it('and where the model computes values and asserts, of the system and of the pa
 }, 240_000);
 
 it('and where anything in the system says something of its values: a part beside, an interface, a division, a number of a requirement or a package, and what is not read', async () => {
-  const { tally } = await holdTo('refinement', 48, compareSystems, { comparisons: 200, definite: 65 });
+  const { tally } = await holdTo('refinement', 48, compareSystems, { comparisons: 200, definite: 95 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'refine: vacuous', 'fault tree: a set cuts', 'fault tree: a set cuts not', 'compose: refuted']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
 }, 300_000);
