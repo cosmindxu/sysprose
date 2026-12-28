@@ -1044,11 +1044,13 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
   const scope = scopeOf(model, prepared, d);
   // What the system is made of: a part elsewhere that something is compared with is the one the file has.
   const isPartOf = (place: string): boolean => place !== at && (place.startsWith(`${at}::`) || contracts.some((c, i) => i > 0 && c.at?.place === place));
-  const each = saidOfEach(model, scope, contracts, wired({ facts: [], joining: [], parts: [], roots: new Map(), variants: new Set() }));
+  // What a fact names of one of several is read of it too.
+  const byFacts = readWithFacts(model, prepared, contracts, wired).facts.flatMap((f) => f.vars.map((v) => v.qualifiedName));
+  const each = saidOfEach(model, scope, contracts, wired({ facts: [], joining: [], parts: [], roots: new Map(), variants: new Set() }), byFacts);
   const all = each === undefined ? readWithFacts(model, prepared, contracts, wired, false, undefined, isPartOf)
     : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (stated) => {
         const gamma = each.gamma(wired(stated, each.contracts));
-        return [...gamma, ...alikeRows(model, scope, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], namesIn(stated.facts))];
+        return [...gamma, ...alikeRows(model, scope, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], stated.facts)];
       }, false, each.facts, isPartOf);
   const isSaidThere = (f: Fact): boolean => there(f.place) && isThere(f) && (f.about ?? []).every(there);
   const read = { ...all, contracts: each === undefined ? all.contracts : withAgain(all.contracts, contracts.length, each.again.map((a) => a.of)), gamma: all.gamma.filter((g) => isThere(g.row.row)), facts: all.facts.filter(isSaidThere), rest: { facts: all.rest.facts.filter(isSaidThere), gamma: all.rest.gamma.filter((g) => isThere(g.row.row)) } };
@@ -1087,10 +1089,10 @@ function renamedRow(e: EncodedRow, to: (name: string) => string): EncodedRow | u
  * reads cs is read again with c1 for it. What is promised OF the cs is a promise of c1 already ({@link promisesIn}), and may be
  * broken by c1 alone. `undefined` where nothing read is one of several.
  */
-function saidOfEach(model: Model, { root, at }: Scope, given: readonly EncodedContract[], stated: readonly StatedGamma[]) {
+function saidOfEach(model: Model, { root, at }: Scope, given: readonly EncodedContract[], stated: readonly StatedGamma[], more: readonly string[] = []) {
   const names = (rows: readonly EncodedRow[]): string[] => rows.flatMap((r) => r.row.vars.map((v) => v.qualifiedName));
   const apart = apartByPart(model, given, stated, 'all');
-  const read = [...new Set(names([...clausesOf(apart.contracts), ...apart.gamma.map((g) => g.row)]))];
+  const read = [...new Set([...names([...clausesOf(apart.contracts), ...apart.gamma.map((g) => g.row)]), ...more])];
   const several = severalAmong(model, root, at, read);
   if (several.length === 0) return undefined;
   const ways = several.flatMap((of) => of.ones.filter((o) => read.some((n) => n.startsWith(`${o}::`))).map((one) => ({ of, one })));
@@ -1142,12 +1144,12 @@ function withAgain(read: readonly EncodedContract[], count: number, of: readonly
   });
 }
 
-/** That the parts of each set of `alike` have the same values, of those that `rows` read, or `names`. */
-function alikeRows(model: Model, { root, at }: Scope, alike: readonly (readonly string[])[], rows: readonly EncodedRow[], names: readonly string[]): StatedGamma[] {
-  const known = new Map(rows.flatMap((r) => r.row.vars.map((v) => [v.qualifiedName, { v, sort: r.row.sortPerVar[v.path] }] as const)));
+/** That the parts of each set of `alike` have the same values, of those that `rows` or `facts` read. */
+function alikeRows(model: Model, { root, at }: Scope, alike: readonly (readonly string[])[], rows: readonly EncodedRow[], facts: readonly Fact[]): StatedGamma[] {
+  const known = new Map([...facts.flatMap((f) => f.vars.map((v) => [v.qualifiedName, { v, sort: rowOf(f.row).sortPerVar[v.path] }] as const)), ...rows.flatMap((r) => r.row.vars.map((v) => [v.qualifiedName, { v, sort: r.row.sortPerVar[v.path] }] as const))]);
   return alike.flatMap((places) => {
     const of = (name: string): string | undefined => [...places].sort((a, b) => b.length - a.length).find((p) => name.startsWith(`${p}::`));
-    const values = new Set([...known.keys(), ...names].flatMap((n) => { const p = of(n); return p === undefined ? [] : [n.slice(p.length + 2)]; }));
+    const values = new Set([...known.keys()].flatMap((n) => { const p = of(n); return p === undefined ? [] : [n.slice(p.length + 2)]; }));
     return [...values].flatMap((value) => {
       const like = places.flatMap((p) => known.get(`${p}::${value}`) ?? [])[0];
       if (like === undefined) return [];
@@ -1183,12 +1185,12 @@ const holderName = (model: Model, d: Decomposition): string => effectiveQualifie
  * What has to hold together for the whole to be built that `d` is a part of, with the parts it cannot do without; `undefined` where its
  * own group asks as much, and nothing it asks hangs on another part.
  */
-function readWhole(model: Model, prepared: Prepared, d: Decomposition, always: boolean, chosen: readonly string[] = []): (ReadGroup & { name: string }) | undefined {
+function readWhole(model: Model, prepared: Prepared, d: Decomposition, always: boolean, chosen: readonly string[] = [], alike: readonly (readonly string[])[] = []): (ReadGroup & { name: string }) | undefined {
   const [holder, name] = [d.promise.holder, holderName(model, d)];
   const missing = missingOf(model, d, chosen);
   const made = d.whole.filter((c) => missing(c.at) === undefined);
   if (!always && made.every((c) => d.components.some((o) => o.contract === c.contract && o.at === c.at))) return undefined;
-  return { ...readWithin(model, prepared, d, made, { part: holder, at: name }, (n) => missing(n) === undefined), name };
+  return { ...readWithin(model, prepared, d, made, { part: holder, at: name }, (n) => missing(n) === undefined, alike), name };
 }
 
 /** `d` without what is promised of a part as one of several alone ({@link promisesIn}) where nothing else speaks of that part. */
@@ -1264,7 +1266,10 @@ async function standing(model: Model, run: RunWith, { root, at, told }: Scope, r
   for (const way of ways) {
     const with_ = reread([...already, ...way]);
     if (with_.gamma.rows.some((g) => g.row.encoded === undefined) || with_.misread.length > 0) continue;
-    const again = await askGroup(model, run, with_, question);
+    // Alike in nothing that is read, it is the same question again.
+    if (way.some((set) => !with_.gamma.rows.some((g) => g.row.row.vars.every((v) => set.some((p) => v.qualifiedName.startsWith(`${p}::`)))))) continue;
+    // Alike with one of them, its values may have to be those of another in turn.
+    const again = await standing(model, run, { root, at, told }, reread, with_, await askGroup(model, run, with_, question), question, [...already, ...way]);
     if (again.outcome.status === 'sat' && again.open === undefined) return again;
   }
   return no(doubts[0]!.why);
@@ -1276,8 +1281,14 @@ function toldIn(model: Model, prepared: Prepared, d: Decomposition, failed: (pla
   const promised = promisesIn(model).of(holder).held.filter((h) => !h.byThat).map((h) => placeName(model, holder, h.place));
   const within = (name: string, place: string): boolean => name === place || name.startsWith(`${place}::`);
   let wired: Set<string> | undefined;
+  let clauses: Set<string> | undefined;
   return (place, value) => {
     if (promised.some((p) => within(p, place))) return true;
+    // What it keeps as one of several counts where the question has it apart.
+    if (d.components.some((c) => c.byThat && !failed(c.at) && within(c.at, place))) return true;
+    // What is promised of the part around it may speak of it.
+    clauses ??= new Set(readNames(clausesOf(d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, inSystem(model, holder, at))))).map((n) => n.name));
+    if (clauses.has(`${place}::${value}`)) return true;
     wired ??= new Set(gammaWhere(model, prepared.gamma.encoded, inSystem(model, holder, at)).flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
     if (wired.has(`${place}::${value}`)) return true;
     const name = `${place}::${value}`;
@@ -1415,7 +1426,6 @@ function joinedWhole(model: Model, prepared: Prepared, g: EncodedGamma): Fact[] 
 }
 
 /** The values some facts read. */
-const namesIn = (facts: readonly Fact[]): string[] => facts.flatMap((f) => f.vars.map((v) => v.qualifiedName));
 
 /** What a fact is about, for {@link meeting}. */
 const saysOf = (f: Fact): Says =>
@@ -1956,6 +1966,31 @@ async function askWhole(model: Model, run: RunWith, whole: ReadGroup & { name: s
 }
 
 /**
+ * A part that states no number may be all of those it is one of ({@link doubted}), and what is said of it is then said of each. Where no
+ * whole can be built in which it is, nothing tells whether there is one. `undefined` where there is, and where no part is in question.
+ */
+async function askAlike(model: Model, run: RunWith, prepared: Prepared, d: Decomposition, read: (ReadGroup & { name: string }) | undefined, assume: { name: string; words: string }): Promise<StepZero | undefined> {
+  const { root, at, told } = scopeOf(model, prepared, d);
+  const whole = read ?? readWhole(model, prepared, d, true)!;
+  const names = new Set([...readNames([...clausesOf([whole.system, ...whole.components]), ...whole.gamma.rows.map((g) => g.row)]).map((n) => n.name), ...(whole.facts === undefined ? [] : [...whole.facts.sure, ...whole.facts.known].flatMap((f) => readsOf(f.row)))]);
+  const several = severalAmong(model, root, at, names).filter((s) => !s.variants);
+  for (const doubt of several.length === 0 ? [] : doubted(model, root, at, several, names, told())) {
+    let can: StepZero | undefined;
+    for (const set of doubt.alike) {
+      const with_ = readWhole(model, prepared, d, true, [], [set])!;
+      if (with_.gamma.rows.some((g) => g.row.encoded === undefined)) continue;
+      const now = await askWhole(model, run, with_, assume);
+      if (now.outcome.status !== 'sat' || now.open !== undefined) continue;
+      can = now;
+      break;
+    }
+    const [all, ...ones] = doubt.alike[0]!.map((p) => `\`${p.slice(at.length + 2)}\``);
+    if (can === undefined) return { outcome: { status: 'unknown', reason: '', timeoutMs: 0 } as CheckOutcome, of: whole.name, whole: true, doubt: null, open: `whether \`${whole.name}\` can be built with all that is promised of its parts is not told: ${ones.join(' and ')} may be all of ${all}, and no such system was found (write \`[1]\` where each is one)` };
+  }
+  return undefined;
+}
+
+/**
  * {@link askWhole} of what `d` is a part of, and where it can be built, with each variant of a variation in turn until it can be with one;
  * `undefined` where there is nothing to ask beside its own group.
  */
@@ -1977,7 +2012,7 @@ async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decom
     if (answer === undefined || last.doubt !== null) answer = last;
     if (last.doubt !== null) return last;
   }
-  return answer;
+  return (await askAlike(model, run, prepared, d, whole, assume)) ?? answer;
 }
 
 /**
@@ -2794,7 +2829,7 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
     const around = (of: Stated): StatedGamma[] => [...wired, ...gammaAround(model, prepared, of)];
     const all = each === undefined ? readWithFacts(model, prepared, stated, around, false, undefined, isMade) : readWithFacts(model, prepared, [...each.contracts, ...each.again.map((a) => a.contract)], (of) => {
       const gamma = each.gamma(around(of));
-      return [...gamma, ...alikeRows(model, scope!, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], namesIn(of.facts))];
+      return [...gamma, ...alikeRows(model, scope!, alike, [...clausesOf([...each.contracts, ...each.again.map((a) => a.contract)]), ...gamma.map(({ g }) => g.row)], of.facts)];
     }, false, each.facts, isMade);
     const contracts = each === undefined ? all.contracts : withAgain(all.contracts, stated.length, each.again.map((a) => a.of));
     const [system, ...components] = contracts as [EncodedContract, ...EncodedContract[]];

@@ -30,7 +30,9 @@ describe('what is promised of several', () => {
   const forms: [string, string, string, string, string][] = [
     ['holds of one of them with a name of its own', ONE, 'x.c1.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1}'],
     ['no more of it than of each', ONE, 'x.c1.y >= 4.0', `${a} ${BY_ALL}`, OPEN],
-    ['of every one that has a name', TWO, 'x.t >= 6.0', `${a} ${BY_ALL}`, 'refined | {a on c1} {a on c2}'],
+    ['of every one that has a name', TWO.replace(/ : C :>/g, ' : C[1] :>'), 'x.t >= 6.0', `${a} ${BY_ALL}`, 'refined | {a on c1} {a on c2}'],
+    // With no number each may be both (SysML 7.6.3): whether one can fail alone is left open.
+    ['and of both at once, where neither states a number', TWO, 'x.t >= 6.0', `${a} ${BY_ALL}`, 'refined | {a on c1, a on c2}'],
     ['so that one of two is enough where either is', TWO, 'x.c1.y >= 2.0 or x.c2.y >= 2.0', `${a} ${BY_ALL}`, 'refined | {a on c1, a on c2}'],
     ['beside what is promised of that one', TWO.replace(/ : C :>/g, ' : C[1] :>'), 'x.t >= 8.0', `${a} ${more} ${BY_ALL} satisfy b by S::c1;`, 'refined | {a on c2} {b}'],
     ['and where that is against it there is no such system', ONE, 'x.c1.y >= 2.0', `${a} ${less} ${BY_ALL} satisfy b by S::c1;`, NONE],
@@ -125,6 +127,38 @@ describe('what is said of several beside promises of them', () => {
     const low = requirement('b', 'C', need('x.y >= 1.0'));
     expect(await answer(number(2, 'c1', 'c2'), 'x.cs.y >= 2.0', `${a} ${low} satisfy b by S::c1; satisfy a by S::c2;`)).toBe(OPEN);
     expect(await answer(ONE, 'x.cs.y >= 2.0', `${low} satisfy b by S::c1;`)).toBe(OPEN);
+  });
+  it('reaches one that only an assert names', async () => {
+    const M = 'part def M { part k : C; part ks : C[2]; part e : C[1] :> ks; } part def S { part m : M; assert constraint { m.k.y == m.e.y } }';
+    const said = await lines(`${C} ${M} ${requirement('mr', 'M', need('x.ks.y <= 3.0'))} ${requirement('Top', 'S', need('x.m.k.y <= 3.0'))} satisfy mr by S::m; satisfy Top by S;`);
+    expect(said['Top on S']).toBe('refined | {mr}');
+  });
+  it('has regard to one that may be all of them', async () => {
+    const M = 'part def M { part ks : C[2]; part e : C :> ks; } part def S { part c : C; part m : M; }';
+    const p = requirement('p', 'C', need('x.y >= 2.0'));
+    // What the part around it promises of it.
+    const by = await lines(`${C} ${M} ${p} ${requirement('mr', 'M', need('x.e.y >= 3.0'))} ${requirement('Top', 'S', need('x.c.y >= 2.0 or x.m.ks.y >= 3.0'))} satisfy p by S::c; satisfy mr by S::m; satisfy Top by S;`);
+    expect(by['Top on S']).toBe('refined | {p, mr}');
+    // What it keeps as one of them itself.
+    const own = await lines(`${C} ${ONE} ${requirement('p', 'C', need('x.y > 2.0'))} ${requirement('Top', 'S', need('x.cs.y >= 2.0 or x.c1.y >= 3.0'))} satisfy p by S::cs; satisfy Top by S;`);
+    expect(own['Top on S']).toBe('refined | {p on c1}');
+    // Not of d1 alone, where d2 may be both.
+    const d = 'part def S { part cs : C[2]; part d1 : C[1] :> cs; part d2 : C :> cs; }';
+    const lower = requirement('low', 'C', need('x.y < 1.0'));
+    const if_ = requirement('p', 'C', assume('x.y < 1.0'), need('x.y <= 2.0'));
+    const third = await lines(`${C} ${d} ${if_} ${lower} ${requirement('q', 'C', need('x.y <= 2.0'))} ${requirement('Top', 'S', need('x.d2.y <= 5.0'))} satisfy p by S::cs; satisfy q by S::d1; satisfy low by S::d2; satisfy Top by S;`);
+    expect(third['Top on S']).toMatch(/^inconclusive/);
+    // What asserts alone say of it.
+    const both = 'part def S { part c : C; part k : C; part cs : C[2]; part d1 : C :> cs; part d2 : C[1] :> cs; assert constraint { d2.y == k.y } assert constraint { d1.y == c.y } }';
+    const joined = await lines(`${C} ${both} ${a} ${requirement('p', 'C', need('x.y > 2.0'))} ${requirement('Top', 'S', need('x.k.y >= 1.0'))} satisfy a by S::c; satisfy p by S::k; satisfy Top by S;`);
+    expect(joined['Top on S']).toBe('refined | {a, p}');
+  });
+  it('proves nothing of a system there is only where one of them is not all', async () => {
+    // e1 states no number. As both of the ks it is e2 too, and at most 2, where c and so e2 is at least 3.
+    const M = (e1: string): string => `part def M { part k : C; part ks : C[2]; part e1 : C${e1} :> ks; part e2 : C[1] :> ks; } part def S { part c : C; part m : M; assert constraint { m.e2.y == c.y } assert constraint { m.e2.y == m.k.y } }`;
+    const told = (e1: string) => lines(`${C} ${M(e1)} ${requirement('p', 'C', need('x.y >= 3.0'))} ${requirement('q', 'C', need('x.y >= 2.0'))} ${requirement('r', 'C', need('x.y <= 2.0'))} ${requirement('mr', 'M', need('x.ks.y >= 2.0'))} ${requirement('Top', 'S', need('x.m.ks.y >= 1.0 and x.m.e2.y >= 2.0'))} satisfy p by S::c; satisfy q by S::m.ks; satisfy r by S::m.e1; satisfy mr by S::m; satisfy Top by S;`);
+    expect((await told(''))['Top on S']).toMatch(/^inconclusive/);
+    expect((await told('[1]'))['Top on S']).toMatch(/^refined/);
   });
   it('may be of one that is all of them, in a part that may not be there', async () => {
     // e1 states no number and may be both of the ks: then none is below 1 without breaking what is promised of e1.
