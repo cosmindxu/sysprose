@@ -64,6 +64,8 @@ export interface DeepModel {
   ask: (contract: string, part: string) => Truth[] | undefined;
   /** Is there a part that may not be there, or a variant? */
   loose: boolean;
+  /** Does C only assert that its two names have one value? What that alone gives is no promise, and is rightly left open. */
+  asserted: boolean;
 }
 
 const minimal = (sets: string[][]): string[][] => {
@@ -346,5 +348,5 @@ export function drawDeep(seed: number): DeepModel {
     const cutSets = minimal([...sets.values()]);
     return { can, holds: !cutSets.some((s) => s.length === 0), met, lacking, cutSets, named: minimal([...named.values()]) };
   }
-  return { text, ways, ask, loose: maybe !== undefined || v };
+  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true };
 }
