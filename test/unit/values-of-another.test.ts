@@ -399,3 +399,13 @@ describe('a use of a machine that gives a parameter without `:>>`', () => {
     expect(row!.claim).toBe('inconclusive');
   });
 });
+
+describe('a guard over a text', () => {
+  const st = 'attribute nm : String default = "a"; exhibit state st { entry; then as1; state as1; transition t4 first as1 accept go if nm == "b" then bs; state bs; }';
+  it('is read in a part that gives the text anew, as one over a number is', async () => {
+    const m = await load(`item def go; part def GS { ${st} } part g4 : GS { attribute :>> nm = "b"; }`);
+    const walks = reachReport(m).machines;
+    expect(walks.map((w) => [w.machine.qualifiedName, w.states.unreachable.length])).toEqual([['P::GS::st', 1], ['P::GS::st', 0]]);
+    expect(JSON.stringify(walks[0])).toContain('gives `nm` anew');
+  });
+});

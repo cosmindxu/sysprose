@@ -159,3 +159,18 @@ describe('a limit a requirement states stands, and a number of the design does n
     expect((await most(body, false, ['P::a::top']))![0]).toBe('unbounded');
   }, 60_000);
 });
+
+describe('a limit written inside a requirement is no value of the design, wherever in it', () => {
+  it.each([
+    ['in its clause', 'requirement top { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } }'],
+    ['in the clause of its definition', 'requirement def D { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } } requirement top : D;'],
+    ['in an item it speaks of', 'item def Spec { attribute most : Real; } requirement top { subject e : E; item spec : Spec { attribute :>> most = 5.0; } require constraint { e.m <= spec.most } }'],
+  ])('%s', async (_, top) => {
+    const low = 'requirement low { subject e : E; require constraint { e.m >= 6.0 } }';
+    expect((await onE(`${top} ${low}`)).outcome).toBe('inconsistent');
+    expect((await onE(`${top} ${low.replace('6.0', '4.0')}`)).outcome).toBe('consistent');
+  });
+  it('and what its subject is given is one still', async () => {
+    expect((await onE('requirement top { subject e : E { attribute :>> m = 5.0; } require constraint { e.m <= 4.0 } }')).outcome).toBe('consistent');
+  });
+});

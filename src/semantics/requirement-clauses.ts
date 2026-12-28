@@ -54,7 +54,17 @@ export function standsOutright(model: Model, el: ElementRecord): boolean {
   if (el.eClass !== 'AttributeUsage') return false;
   const owner = el.ownerId === null ? undefined : model.get(el.ownerId);
   if (owner?.eClass === 'AttributeDefinition') return ofLimitsAlone(model, owner.id, new Set());
-  return owner === undefined || owner.eClass.endsWith('Package') || isRequirementElement(owner) || standsOutright(model, owner);
+  return owner === undefined || owner.eClass.endsWith('Package') || inRequirement(model, owner) || standsOutright(model, owner);
+}
+
+/** Is `el` a requirement, or in one with nothing around it that a design has: in its clause, or in an item it speaks of? */
+function inRequirement(model: Model, el: ElementRecord): boolean {
+  for (let o: ElementRecord | undefined = el; o !== undefined; o = o.ownerId === null ? undefined : model.get(o.ownerId)) {
+    if (isRequirementElement(o)) return true;
+    // Its subject is what a design has; a clause has a role as well, and is the requirement's own.
+    if ((o.attrs.requirementRole !== undefined && o.eClass !== 'ConstraintUsage') || !/^(Constraint|Item|Attribute|Reference)Usage$/.test(o.eClass)) return false;
+  }
+  return false;
 }
 
 const usesOfKinds = new WeakMap<Model, { rev: number; of: Map<ElementId, ElementRecord[]> }>();

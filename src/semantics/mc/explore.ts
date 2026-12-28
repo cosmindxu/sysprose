@@ -178,6 +178,7 @@ import { payloadOf } from '../connectors';
 // because its remedy is not the one for a nested definition.
 import { bindingClassOf } from '../connectors';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedBy } from '../inheritance';
+import { tokensOf, WORDS } from '../expression-tokens';
 import { quantityRefsIn } from '../units-eval';
 import { valueOf } from '../instance-read';
 
@@ -4209,7 +4210,8 @@ function readBy(model: Model, machine: ElementRecord, asked: readonly string[]):
   }
   const scope = regionScope(model, machine.id);
   const behind = new Set<ElementId>();
-  for (const n of texts.flatMap((t) => quantityRefsIn(t) ?? [])) {
+  // A text that is no arithmetic, `nm == "b"`, names what it reads all the same.
+  for (const n of texts.flatMap((t) => quantityRefsIn(t) ?? tokensOf(t).flatMap((x) => (x.is === 'name' && !WORDS.has(x.text) ? [x.text] : [])))) {
     names.add(n.split('.')[0]!);
     const f = scope.denoted(n) ?? scope.feature(n) ?? scope.around(n);
     if (f !== undefined && isUsage(f.eClass)) for (const id of scope.rests(f).on) behind.add(id);

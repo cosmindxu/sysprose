@@ -2629,6 +2629,14 @@ every reader, which is why comparing the readers never showed them.
       answers nothing or everything where it should be refused, and counts the library.
 - [ ] **The Sequence view draws messages in the order of the text** where successions say another. **A run goes on past an `accept`** that
       nobody sends to, and calls itself complete (`runActionFlow`).
+- [ ] **Five long names of SI units are read with the wrong dimension** (2026-12-28): `['joule per kilogram kelvin']` as (J/kg)·K. A true
+      relation is refused, and one that is never true can be satisfied. `wordFormExpr` in src/semantics/units.ts writes `a/b*c`; the
+      others are per kilogram second, per mole kelvin, per volt second and per metre kelvin.
+- [ ] **A comparison of two numbers in units that are not converted** (`2.0 [bar] == 2.0 [Btu]`) is "satisfied" for the numeric reader alone
+      (`checkConstraintsNumeric`); `check` and both engines leave it open.
+- [ ] **`variability` leaves out a limit on a total worked out from a variation** (`total <= 150.0` with `total = eng.mass + …`) as one that
+      mentions no variation point, where `check` says that it reads one.
+- [ ] **`requirement h :> g` in one package is left undecided** by `consistency` and `verify`.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
