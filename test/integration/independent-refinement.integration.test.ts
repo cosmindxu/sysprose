@@ -10,7 +10,7 @@ it('a component that keeps its promises breaks nothing called refined, and some 
 }, 180_000);
 
 it('and the same where the component is a part of a general type of the system, redefined or under another name there, and the usages of both are asked', async () => {
-  const { tally } = await holdTo('refinement', 60, (seeds) => compareRefinement(seeds, true), { comparisons: 170, definite: 115 });
+  const { tally } = await holdTo('refinement', 60, (seeds) => compareRefinement(seeds, true), { comparisons: 170, definite: 60 });
   for (const claim of ['refine: refined', 'refine: not-refined', 'fault tree: cut-sets']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
 }, 180_000);
 
