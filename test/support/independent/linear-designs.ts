@@ -91,8 +91,6 @@ class Designs {
   private readonly defaults: string[] = [];
   /** What has no value in `E`, or one by default, by how a special gives it one. */
   private readonly open = new Map<string, (value: string) => string>();
-  /** The parts of `E` that a special may give another type. */
-  private readonly retyped = new Set<string>();
   private count = 0;
   private readonly inherited: boolean;
   private readonly specials: boolean;
@@ -139,11 +137,11 @@ class Designs {
     return { text: this.out.join('\n'), places, asked: this.asked, goals: this.goals, measures, forms: this.forms };
   }
 
-  /** One of the attributes and one of what is in a part or a port, of each thing that has them; but none in a part that a special gives another type, whose ends are open work. */
+  /** One of the attributes and one of what is in a part or a port, of each thing that has them. */
   private ends(places: readonly Place[]): { of: string; path: string }[] {
     const own = this.terms.flatMap((t) => (t.is[t.text] === 1 ? [t.text] : []));
     const some = [own.filter((n) => !n.includes('.')), own.filter((n) => n.includes('.'))].flatMap((names) => (names.length === 0 ? [] : [this.d.of(names)]));
-    return places.flatMap((p) => some.filter((path) => p === places[0] || !this.retyped.has(path.split('.')[0]!)).map((path) => ({ of: p.name, path })));
+    return places.flatMap((p) => some.map((path) => ({ of: p.name, path })));
   }
 
   /** Real features: open, given a number, or worked out from those before. */
@@ -230,7 +228,6 @@ class Designs {
     if (how === 2) { this.forms.push('a part that another part is'); return `part j${n} [1] :> ${name} { ${says} }`; }
     this.out.push(`part def T${n} :> ${type} { ${says} }`);
     this.forms.push('a part of another type');
-    this.retyped.add(path.split('.')[0]!);
     return `part :>> ${name} : T${n};`;
   }
 
