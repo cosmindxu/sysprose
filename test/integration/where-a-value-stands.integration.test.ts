@@ -4,6 +4,7 @@
  * system, never by the feature of the type. `refine`, `fault-tree` and `compose`; each answer is worked out by hand.
  */
 import { describe, expect, it, vi } from 'vitest';
+import type { Model } from '@core/index';
 import { composeReport, faultTreeReport, refinementReport } from '../../src/api/verification';
 import { assume, load, need, requirement } from '../support/asked-of-systems';
 
@@ -149,3 +150,14 @@ describe.each([['no value', ''], ['a number', ' = 1.0'], ['a default', ' default
     expect(await m('x.d.y >= 4.0')).toEqual(['not-refined']);
   }, 20_000);
 });
+
+it('a part that has broken one promise still keeps the others, and may be all of several with these', async () => {
+  // d may be both of ds: then ds.y is d.y, above 1.0 by q, and the sum is above 2.0 whatever becomes of p.
+  const m = (number: string): Promise<Model> => load(`part def C { attribute y : Real; } part def S { part ds : C[2]; part d : C${number} :> ds; } ${requirement('p', 'C', assume('x.y >= 2.0'), need('x.y >= 1.0'))} satisfy p by S::ds; ${requirement('q', 'C', need('x.y > 1.0'))} satisfy q by S::ds;
+    ${requirement('Top', 'S', need('x.d.y + x.ds.y >= 2.0'))} satisfy Top by S;`);
+  const events = (of: readonly { events: string[] }[]): string[] => of.map((c) => c.events.map((e) => e.replace(/\w+::/g, '')).sort().join(', ')).sort();
+  const [open] = (await faultTreeReport(await m(''))).groups;
+  expect(events(open!.cutSets)).toEqual(['q on d']);
+  expect(events(open!.undecided)).toContain('p on d, q on ds');
+  expect(events((await faultTreeReport(await m('[1]'))).groups[0]!.cutSets)).toEqual(['q on d', 'q on ds']);
+}, 60_000);

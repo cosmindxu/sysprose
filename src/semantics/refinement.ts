@@ -1092,13 +1092,13 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
   return { system, components, gamma: gammaFor(read.gamma, read.contracts, facts?.sure ?? []), facts, misread: [...read.shared.values()] };
 }
 
-/** What holds the parts a question is about, its name, and whether something is said of a value of a part of it, but where that has `failed`. */
+/** What holds the parts a question is about, its name, and whether something is said of a value of a part of it, but by the promises `dropped`. */
 interface Scope {
   root: ElementRecord;
   at: string;
-  told: (failed?: (place: string) => boolean) => (place: string, value: string) => boolean;
+  told: (dropped?: ReadonlySet<number>) => (place: string, value: string) => boolean;
 }
-const scopeOf = (model: Model, prepared: Prepared, d: Decomposition): Scope => ({ root: d.promise.holder, at: holderName(model, d), told: (failed) => toldIn(model, prepared, d, failed) });
+const scopeOf = (model: Model, prepared: Prepared, d: Decomposition): Scope => ({ root: d.promise.holder, at: holderName(model, d), told: (dropped) => toldIn(model, prepared, d, dropped) });
 
 /** `v`, read in a part, under the name `name` of a part of the same kind. */
 const inPlace = (v: ContractVariable, name: string): ContractVariable => ({ ...v, qualifiedName: name, instance: { path: name.slice(0, name.lastIndexOf('::')), reader: v.instance?.reader ?? v.featureId, enclosing: v.instance?.enclosing ?? [] } });
@@ -1285,7 +1285,7 @@ async function standing(model: Model, run: RunWith, { root, at, told }: Scope, r
   const other = chosen.find(() => already.some(isOther));
   if (other !== undefined) return no(`\`${other.place}\` is another of its variants there than \`${other.one}\`, which is read of it`);
   const doubts = [
-    ...doubted(model, root, at, several, names, told(question.failed)).filter((x) => !chosen.some((c) => x.alike[0]!.includes(c.place) && x.alike[0]!.includes(c.one))),
+    ...doubted(model, root, at, several, names, told(question.dropped)).filter((x) => !chosen.some((c) => x.alike[0]!.includes(c.place) && x.alike[0]!.includes(c.one))),
     ...chosen.filter((c) => several.some((s) => s.place === c.place && [...names].some((n) => isOf(n, s)))).map((c) => ({ why: `it gives a value to \`${c.place}\` that its variant \`${c.one}\`, which is read of it, has not`, alike: [[c.place, c.one]] })),
   ].filter((x) => !x.alike.some((set) => already.some((a) => set.every((p) => a.includes(p)))));
   if (doubts.length === 0) return asked;
@@ -1303,8 +1303,11 @@ async function standing(model: Model, run: RunWith, { root, at, told }: Scope, r
   return no(doubts[0]!.why);
 }
 
-/** Is something said of the value `value` of the part `place`: promised, joined, asserted or computed? What is promised of a part `failed` names counts for nothing. */
-function toldIn(model: Model, prepared: Prepared, d: Decomposition, failed: (place: string) => boolean = () => false): (place: string, value: string) => boolean {
+/**
+ * Is something said of the value `value` of the part `place`: promised, joined, asserted or computed? The promises `dropped`, by their
+ * number in `d`, count for nothing; what else is promised of the same part does.
+ */
+function toldIn(model: Model, prepared: Prepared, d: Decomposition, dropped: ReadonlySet<number> = new Set()): (place: string, value: string) => boolean {
   const [holder, at] = [d.promise.holder, holderName(model, d)];
   const promised = promisesIn(model).of(holder).held.filter((h) => !h.byThat).map((h) => placeName(model, holder, h.place));
   const within = (name: string, place: string): boolean => name === place || name.startsWith(`${place}::`);
@@ -1313,12 +1316,12 @@ function toldIn(model: Model, prepared: Prepared, d: Decomposition, failed: (pla
   return (place, value) => {
     if (promised.some((p) => within(p, place))) return true;
     // What it keeps as one of several counts where the question has it apart.
-    if (d.components.some((c) => c.byThat && !failed(c.at) && within(c.at, place))) return true;
+    if (d.components.some((c, i) => c.byThat && !dropped.has(i) && within(c.at, place))) return true;
     // What is promised of the part around it may speak of it.
     // Each value by where it stands, where the type gives it a number too.
     const rebase = inSystem(model, holder, at);
     const settled = (of: string): string => prepared.facts.settledPart(of);
-    clauses ??= new Set(readNames(clausesOf(apartByPart(model, d.components.filter((c) => !c.byThat && !failed(c.at)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase)), [], 'all', settled).contracts)).map((n) => n.name));
+    clauses ??= new Set(readNames(clausesOf(apartByPart(model, d.components.filter((c, i) => !c.byThat && !dropped.has(i)).map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase)), [], 'all', settled).contracts)).map((n) => n.name));
     if (clauses.has(`${place}::${value}`)) return true;
     wired ??= new Set(apartByPart(model, [], gammaWhere(model, prepared.gamma.encoded, rebase).map((g) => ({ g, rebase })), 'all', settled).gamma.flatMap((g) => g.row.row.vars.map((v) => v.qualifiedName)));
     if (wired.has(`${place}::${value}`)) return true;
