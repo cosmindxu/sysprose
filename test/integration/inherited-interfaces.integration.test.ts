@@ -151,9 +151,9 @@ describe('where it is not told which port an end is, no value is called free', (
     expect(bounds.map((b) => [b.outcome, b.value])).toEqual([['optimum', 5]]);
   }, 30_000);
 
-  it('and where nothing is connected, it is free', async () => {
-    const { bounds } = await boundsReport(await load(`${A} part def E { part a : A; part b : B; interface l : L; }`), { measure: 'E.b.i.v', sense: 'min' });
-    expect(bounds.map((b) => b.outcome)).toEqual(['unbounded']);
+  it('and where nothing is connected, it says nothing of them and takes no proof away', async () => {
+    const { results } = await verifyModel(await load(`${A} part def E { part a : A; part b : B { assert constraint { i.v >= 3.0 } } interface l : L; constraint c { b.i.v >= 2.0 } }`), { engine: 'smt' });
+    expect(results.map((r) => [r.clause.qualifiedName, r.claim])).toEqual([['P::E::c', 'proved']]);
   }, 30_000);
 });
 
