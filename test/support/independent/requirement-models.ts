@@ -221,7 +221,7 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
     // The subject is bound to what satisfies the requirement, so that has to be of its type: `satisfy B by h;` over `subject t : H2` is no
     // sound model where h is only an H. What it should come to is not said, and such a one is left out, counted neither way.
     const subject = ref.subjectOf(req);
-    const fits = (n: Node): boolean => subject === undefined || ref.generals(subject).every((t) => t.ast.k !== 'part' || ref.isA(n, t));
+    const fits = (n: Node): boolean => subject === undefined || ref.generals(subject).every((t) => t.ast.k === 'subject' || ref.isA(n, t));
     // A part that is one of those a `satisfy` is written in has it too.
     if (a.by.length === 0) for (const part of [s.owner!, ...ref.all((n) => n !== s.owner && n.ast.k === 'part' && s.owner!.ast.k === 'part' && ref.isA(n, s.owner!))].filter(fits)) apps.push({ req, part: { node: part, static: true }, keys: [qname(part)] });
     else { const part = ref.path(a.by, s.owner!, undefined); if (fits(part.node)) apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
