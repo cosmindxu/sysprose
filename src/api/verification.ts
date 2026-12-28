@@ -145,7 +145,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
-import { placeNamed } from '../semantics/asked-thing';
+import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
   VERDICT_CHANGED_CODE,
@@ -2993,7 +2993,7 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
   // reached first.
   const measure = resolveFreeFeatures(model, [opts.measure], rows, { measure: true });
   // `P::w::dia`, a value w has by its type, and `P::r::dia`, one of what the reference r is given, are the values `w.dia` and `r.dia` name.
-  const placed = measure.unresolved.length > 0 ? placeNamed(model, opts.measure)?.feature : undefined;
+  const placed = measure.features.size === 0 ? (placeNamed(model, opts.measure)?.feature ?? valueNamed(model, opts.measure)) : undefined;
   const isPlaced = placed?.eClass === 'AttributeUsage' || placed?.eClass === 'ReferenceUsage';
   if ((measure.unresolved.length > 0 && !isPlaced) || measure.ambiguous.length > 0) {
     throw new VerifyOptionError(

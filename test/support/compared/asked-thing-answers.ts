@@ -1,11 +1,12 @@
 /**
- * The ends `bounds` gives a value of one thing among several, against ../independent/asked-things.
+ * The ends `bounds` gives a value of one thing among several, against ../independent/asked-things and ../independent/said-from-elsewhere.
  *
  * An answer withheld where everything that holds is read is counted by name: there is little reason for it.
  */
 import { boundsReport, type BoundsReport } from '../../../src/api/verification';
-import { drawThings, type AskedEnd } from '../independent/asked-things';
-import { Tally, loaded, packageOf, type Compared, type Seeds } from './compared';
+import { drawThings, type AskedEnd, type DrawnThings } from '../independent/asked-things';
+import { drawSaidFromElsewhere } from '../independent/said-from-elsewhere';
+import { Tally, loaded, packageOf, type Area, type Compared, type Seeds } from './compared';
 
 /** What a row says, in the words of the reference; `undefined` where it says it cannot tell. */
 export function saidBy({ outcome, value }: BoundsReport['bounds'][number]): string | undefined {
@@ -20,9 +21,12 @@ export function rightOf(asked: AskedEnd, sense: 'min' | 'max'): string[] {
   });
 }
 
-export async function compareAskedThings(seeds: Seeds): Promise<Compared> {
-  const tally = new Tally('ends of one thing');
-  for await (const { model, drawn } of loaded(seeds, 10, drawThings, tally)) {
+export const compareAskedThings = (seeds: Seeds): Promise<Compared> => compare(seeds, 'ends of one thing', drawThings);
+export const compareSaidFromElsewhere = (seeds: Seeds): Promise<Compared> => compare(seeds, 'ends said from elsewhere', drawSaidFromElsewhere);
+
+async function compare(seeds: Seeds, area: Area, draw: (seed: number) => DrawnThings): Promise<Compared> {
+  const tally = new Tally(area);
+  for await (const { model, drawn } of loaded(seeds, 10, draw, tally)) {
     for (const [seed, d] of drawn) {
       for (const a of d.asked) {
         const how = `${a.requirements ? ', with requirements' : ''}${a.free ? ', values left open' : ''}`;

@@ -96,13 +96,13 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
-import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, type AskedReading, type Place, type Statement } from './asked-thing';
+import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Statement } from './asked-thing';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
 import { before, isSign, textOf, tokensOf } from './expression-tokens';
-import { effectiveNameOf } from './inheritance';
-import { STEP_KINDS } from './path-values';
+import { effectiveNameOf, effectiveQualifiedName } from './inheritance';
+import { STEP_KINDS, unreadHere } from './path-values';
 import { parseRelationBody } from './relations';
 import { blockEnd, testOf } from './written-lists';
 import { refText, type ExprNode } from './expr';
@@ -529,6 +529,9 @@ interface Prepared {
   measure: MeasureRef | null;
   /** The name the relations read it by: its type's, where the model states one number for all of these. */
   symbol: string;
+  /** The value asked for, and the thing it is a value of, by the names a row gives them. */
+  own: string;
+  thing: string;
   assertions: Assertion[];
   refused: RefusedAxiom[];
   /**
@@ -689,7 +692,9 @@ export function prepareBounds(
   }
   const released = [...names].sort();
 
-  const place = [opts.measureSpelling, opts.measureSymbol, model.qualifiedName(opts.measureId)].flatMap((name) => (name === undefined ? [] : (placeNamed(model, name) ?? [])))[0];
+  // The value it is written as and no other: `s.w.dia`, where what it is there is not read, is not that of any W.
+  const spelled = [opts.measureSpelling, opts.measureSymbol, model.qualifiedName(opts.measureId)].find((name) => name !== undefined && (placeNamed(model, name) ?? valueNamed(model, name)) !== undefined);
+  const place = spelled === undefined ? undefined : placeNamed(model, spelled);
   const contracts = contractsOf(model);
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
   const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
@@ -802,7 +807,8 @@ function gather(
   const about = refused.filter((r) => facts.concerns(r.s, r.reach) && !(r.rows.length === 1 && isOfTwo(read.model, r.rows[0]!.row)));
   const readHere = [whatIsRead(read.model, assertions.flatMap((a) => a.rows.map((r) => r.row)), about.flatMap((r) => r.rows.map((x) => x.row)))];
   const concerning = about.flatMap((r): ((typeof refused)[number] & { near: boolean })[] => {
-    const reach = reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
+    const isOutside = facts.limitsOutside(r.s);
+    const reach = isOutside ? r.reach : reachWhereAsked(read.model, r.s.rows[0]!, r.reach, readHere);
     if (!facts.concerns(r.s, reach)) return [];
     const near = refusalReaches(reach, { features, symbols: reachedSet.symbols });
     if (near) return [{ ...r, near }];
@@ -813,10 +819,17 @@ function gather(
       return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
     };
     const isMet = ({ row }: EncodedRow): boolean =>
-      (featureOfValue(row) !== undefined && row.valueIsLimited !== true && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
+      (featureOfValue(row) !== undefined && row.valueIsLimited !== true && !isOutside && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
     return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
   });
-  const silent = facts.silent.map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
+  // Without a place it is not known what holds of it: `k` in a part where a binding joins it to what is not read. Nor where it is left unread.
+  const left = measure === null && at !== undefined ? unreadHere(at.feature) : undefined;
+  const why =
+    place === undefined ? `\`${opts.measureSpelling ?? own}\` is not read in what it is a value of, so what holds of it is not known`
+    : left !== undefined && at!.feature.attrs.noOne !== true ? `${left} is not read there`
+    : left;
+  const nowhere = why === undefined ? [] : [{ symbol: measureName, feature: at?.feature ?? model.require(measureId), name: own, why }];
+  const silent = [...nowhere, ...facts.silent].map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
   const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near).map((t) => t.axiom)];
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
   const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
@@ -829,13 +842,15 @@ function gather(
   return {
     measure,
     symbol: measureName,
+    own,
+    thing: place === undefined ? own : effectiveQualifiedName(read.model, read.roots[0]!),
     assertions: kept,
     refused: once(refused.flatMap((r) => r.rows.map(refusalOf))),
     relevantRefusals: listed(true),
     relevantRefusedRows: concerning.filter((r) => r.near).flatMap((r) => r.rows),
     ...(equated !== undefined ? { equated } : {}),
     released,
-    requirements: kept.filter((a) => a.assertion.kind === 'premise').map((a) => a.assertion.name),
+    requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],
     variables: variablesOf(kept),
     nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
     syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
@@ -860,9 +875,14 @@ function sensesOf(sense: BoundsSense | undefined): OptimizeSense[] {
   return [sense ?? 'max'];
 }
 
+const refusalsSentence = (refused: readonly RefusedAxiom[]): string =>
+  refused.map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`).join('; ');
+
 /** The sentence every row of this run carries about what stood behind it. */
 function axiomSentence(prepared: Prepared, withRequirements: boolean): string {
-  const head = `over ${prepared.assertions.length} assertion(s) — ${withRequirements ? WITH_REQUIREMENTS_NOTE : AXIOMS_ONLY_NOTE}`;
+  // Of a type the answer is for one more of it: what a special or a usage gives instead (`:>> m = 8.0`) is a matter of that one.
+  const whose = prepared.named === undefined ? '' : ` of a \`${prepared.named.type}\` of which nothing more is said`;
+  const head = `over ${prepared.assertions.length} assertion(s)${whose} — ${withRequirements ? WITH_REQUIREMENTS_NOTE : AXIOMS_ONLY_NOTE}`;
   const released =
     prepared.released.length === 0
       ? 'no feature value was released'
@@ -1016,8 +1036,11 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
   // "unbounded", the arithmetically true answer, would read as a finding about
   // a model that never mentions the quantity in a relation at all.
   if (prepared.measure === null) {
+    // One a gate refused may read it all the same.
+    const refused = [...prepared.relevantRefusals, ...prepared.beside.refusals];
     return {
       ...base,
+      asked: prepared.own,
       // ONE ROW PER SENSE, exactly as a run that reached the solver publishes:
       // `--sense both` asks two questions and gets two answers, and a payload
       // whose shape depended on whether a solver had loaded would make the
@@ -1027,8 +1050,10 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
         outcome: 'inconclusive' as const,
         code: 'verification/unsupported-construct',
         detail:
-          `no relation this lane encodes reads \`${model.qualifiedName(opts.measureId)}\`, so there ` +
-          `is nothing to optimise over: a measure is bounded by the relations that mention it. ` +
+          `no relation this lane encodes reads \`${prepared.own}\`, so there is nothing to optimise over: ` +
+          (refused.length > 0
+            ? `${refused.length} relation(s) that read it, or may, were refused (${refusalsSentence(refused)}). `
+            : 'a measure is bounded by the relations that mention it. ') +
           `${census}`,
         value: null,
         siValue: null,
@@ -1119,6 +1144,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
   // STEP 0: can the axioms hold together at all? A bound over an unsatisfiable
   // set is entailed by a contradiction, exactly as a refinement obligation is,
   // and the core is what makes the row actionable. Its model is never read.
+  let isBeside = false;
   let consistency = await opts.backend.check(script.text, {
     timeoutMs: opts.timeoutMs,
     variables: script.symbols,
@@ -1132,7 +1158,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
     const other = encodeScript({ variables, assertions: assertions.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
     const held = await opts.backend.check(other.text, { timeoutMs: opts.timeoutMs, variables: other.symbols, witness: false });
     checks += 1;
-    if (held.status === 'unsat') consistency = held;
+    if (held.status === 'unsat') [consistency, isBeside] = [held, true];
     else if (held.status !== 'sat') prepared.beside.undecided = true;
   }
   const vacuityCore = consistency.status === 'unsat' ? sortedCore(consistency.core) : [];
@@ -1146,9 +1172,12 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
         outcome: 'vacuous',
         code: 'verification/inconsistent-axioms',
         detail:
-          `the assertions this bound would stand on cannot hold together ` +
-          `(core ${vacuityCore.length > 0 ? vacuityCore.join(', ') : 'the solver named none'}), ` +
-          `so every bound over them is entailed by a contradiction and none is claimed. ${census}`,
+          (isBeside
+            ? `there can be no such \`${prepared.thing}\`, and without one \`${prepared.own}\` has no ${sense}: what else holds of it cannot hold together `
+            : `the assertions this bound would stand on cannot hold together `) +
+          `(core ${vacuityCore.length > 0 ? vacuityCore.join(', ') : 'the solver named none'})` +
+          (isBeside ? '. ' : `, so every bound over them is entailed by a contradiction and none is claimed. `) +
+          census,
         value: null,
         siValue: null,
         term: '',
@@ -1487,9 +1516,7 @@ function boundRow(
       detail:
         `the ${word} of \`${name}\` was computed over a PARTIAL axiom set: ` +
         `${prepared.relevantRefusals.length} relation(s) a gate refused read, or may read, what this ` +
-        `objective reaches (${prepared.relevantRefusals
-          .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
-          .join('; ')}), and the very relation that was dropped may be the one that bounds it. A bound ` +
+        `objective reaches (${refusalsSentence(prepared.relevantRefusals)}), and the very relation that was dropped may be the one that bounds it. A bound ` +
         `over a widened space is looser than the model’s, so none is claimed. ${census}`,
     };
   }
@@ -1504,9 +1531,7 @@ function boundRow(
       detail:
         `whether there can be such a thing at all is not known, and without one \`${name}\` has no ${word}: ` +
         (unsure.length > 0
-          ? `${unsure.length} relation(s) that hold of it could not be read (${unsure
-              .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
-              .join('; ')})`
+          ? `${unsure.length} relation(s) that hold of it could not be read (${refusalsSentence(unsure)})`
           : `the solver did not say whether what else holds of it can hold together`) +
         `. ${census}`,
     };

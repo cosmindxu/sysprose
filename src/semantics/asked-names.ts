@@ -86,9 +86,11 @@ export class Named {
     const hit = this.texts.get(row);
     if (hit !== undefined) return hit;
     const scope = elementOf(this.model, row)?.ownerId ?? null;
-    const starts = row.node === null ? [] : refsIn(row.node).map((n) => this.start(pathOf(n), scope));
+    // One that is refused for a name it holds, `E::x` in a package, has its text alone.
+    const node = row.node ?? parsed(row.expression);
+    const starts = node === undefined ? [] : refsIn(node).map((n) => this.start(pathOf(n), scope));
     const at = starts.filter((el) => el !== undefined);
-    const out = { at, isAll: row.node !== null && at.length === starts.length && !hasArrow(row.node) };
+    const out = { at, isAll: node !== undefined && at.length === starts.length && !hasArrow(node) };
     this.texts.set(row, out);
     return out;
   }
@@ -191,10 +193,11 @@ export interface Said {
  *    is what stands in the body of r.
  *  - The subject of an analysis, a verification or a concern: whether what is asserted there of its x is so of every one x may be is
  *    not told. What a requirement asserts of its subject is read ({@link ./asked-thing}).
+ *  - `ref part r = p` in a type, and `:>> r = q` in one of it: p and q are one then, unless the first is a default.
  *  - `attribute g :> f`, where f has one value, or `part b :> a`, where there is one a: what is said of either is said of both.
  */
 export function secondNames(model: Model, named: Named, said: Said): SecondName[] {
-  return [...referencesTo(model, named, said), ...kindsBy(model, named, said), ...subsets(model, named, said), ...subjectsBy(model, named, said)];
+  return [...referencesTo(model, named, said), ...givenTwo(model, named, said), ...kindsBy(model, named, said), ...subsets(model, named, said), ...subjectsBy(model, named, said)];
 }
 
 /** The type that has what an end of a binding names, where the binding is written neither in it nor above: such an end has no path. */
@@ -243,6 +246,19 @@ function referencesTo(model: Model, named: Named, { roots, kinds, all }: Said): 
     if (!mayBe || !all.some((row) => !isGivenThing(model, row) && (named.mentions(row, f.id) || isSaidIn(model, row, f.id)))) return [];
     const name = effectiveQualifiedName(model, f.id);
     return [{ symbol: name, feature: f, name, why: `this tool does not read which thing \`${value}\` is, and what is said of it by \`${effectiveNameOf(model, f) ?? name}\` may be said here` }];
+  });
+}
+
+/** The references that are given one of these and, by one they redefine, another. */
+function givenTwo(model: Model, named: Named, { roots }: Said): SecondName[] {
+  const thingOf = (f: ElementRecord): ElementRecord | undefined => (typeof f.attrs.value === 'string' && isPlainName(f.attrs.value) ? named.follow(namesIn(f.attrs.value), f.ownerId) : undefined);
+  return model.all().flatMap((f) => {
+    if (f.attrs.isLibrary === true || !STEP_KINDS.has(f.eClass) || typeof f.attrs.value !== 'string') return [];
+    const thing = thingOf(f);
+    const other = redefinedLine(model, f.id).slice(1).map((id) => model.require(id)).filter((g) => g.attrs.defaultValue !== true).map(thingOf).find((x) => x !== undefined && x.id !== thing?.id);
+    if (thing === undefined || other === undefined || ![thing, other].some((x) => roots.has(named.above(x)?.id ?? ''))) return [];
+    const name = effectiveQualifiedName(model, f.id);
+    return [{ symbol: name, feature: f, name, why: `\`${effectiveNameOf(model, f) ?? ''}\` is given both \`${effectiveNameOf(model, thing) ?? ''}\` and \`${effectiveNameOf(model, other) ?? ''}\`, which are one then, and what is said of each is not read of the other` }];
   });
 }
 

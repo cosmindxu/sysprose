@@ -16,7 +16,7 @@ export async function compareUnreadLimits(seeds: Seeds): Promise<Compared> {
     }
     for (const [seed, d] of drawn) for (const [i, { of, ...range }] of d.ends.entries()) {
       const { bounds } = await boundsReport(model, { measure: `${packageOf(seed)}::${of}`, sense: 'both', freeAll: true });
-      const kind = i === 0 ? `an end, by ${d.route}` : 'an end of another level';
+      const kind = [`an end, by ${d.route}`, 'an end of another level', 'an end of another thing'][i]!;
       for (const b of bounds) {
         if (b.outcome === 'inconclusive') { tally.open(`${kind}: open`); continue; }
         tally.definite(kind);
