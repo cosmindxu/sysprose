@@ -363,14 +363,12 @@ const symbolsIn = (rows: readonly Obligation[]): string[] => rows.flatMap((r) =>
 const isOfListedNumbers = (model: Model, id: ElementId): boolean =>
   model.has(id) && isReadAsNumber(model, id) && redefinedLine(model, id).some((g) => model.typesOf(g).some((t) => t.eClass === 'EnumerationDefinition'));
 const isReadAsNumber = (model: Model, id: ElementId): boolean => model.require(id).eClass === 'AttributeUsage' && !isStructuredByType(model, model.require(id));
-/** Does one of `rows` give the value of that name by what reads no other? */
-const isGivenNumber = (rows: readonly Obligation[], symbol: string): boolean => rows.some((r) => featureOfValue(r) !== undefined && r.vars.length === 1 && r.vars[0]!.qualifiedName === symbol);
 
 /**
- * Of `statements`, all of them read, those that hold of the thing `r` was made for, starting from the value `measure`; `unread` are
- * those that are not, with what each would reach.
+ * Of `statements`, all of them read, those that hold of the thing `r` was made for, starting from the value `measure`, of the
+ * feature `measured`; `unread` are those that are not, with what each would reach.
  */
-export function factsOf<S extends Statement>(r: AskedReading, measure: string, statements: readonly S[], unread: readonly { s: S; reach: RefusalReach }[]): Facts<S> {
+export function factsOf<S extends Statement>(r: AskedReading, measure: string, measured: ElementId, statements: readonly S[], unread: readonly { s: S; reach: RefusalReach }[]): Facts<S> {
   const { model } = r;
   const definitions = sharedDefinitions(model);
   const tops = new Tops(model);
@@ -590,7 +588,8 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
   for (const st of held) if (bound.some(({ row }) => st.rows.includes(row))) held.delete(st);
   for (const { symbol, feature, name, why } of bound) silent.push({ symbol, feature, name, why });
   const rows = [...held].flatMap((st) => st.rows);
-  const listed = new Map(rows.flatMap((row) => row.vars).filter((v) => !isGivenNumber(rows, v.qualifiedName) && isOfListedNumbers(model, v.featureId)).map((v) => [v.qualifiedName, v] as const));
+  const itself = { qualifiedName: measure, featureId: measured, path: effectiveNameOf(model, model.require(measured)) ?? measure };
+  const listed = new Map([itself, ...rows.flatMap((row) => row.vars)].filter((v) => !one.has(v.qualifiedName) && isOfListedNumbers(model, v.featureId)).map((v) => [v.qualifiedName, v] as const));
   for (const [symbol, v] of listed) silent.push({ symbol, feature: model.require(v.featureId), name: symbol, why: `\`${v.path}\` is one of an enumeration, and which ones there are is not read` });
   const all = [...statements, ...unread.map(({ s }) => s)].flatMap((st) => st.rows);
   silent.push(...secondNames(model, named, { roots, kinds, definitions, measure, at: r.at ?? measure, held: rows, all, subjects: new Set(statements.flatMap(({ contract }) => contract?.subject?.typeId ?? [])) }));

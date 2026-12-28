@@ -782,7 +782,7 @@ function gather(
     const reach: RefusalReach = { features: r.flatMap((x) => x.features), symbols: r.flatMap((x) => x.symbols), extraDeps: r.flatMap((x) => x.extraDeps ?? []), anything: r.some(reachesAnything) };
     return [{ s, reach, rows: s.encoded.filter((row) => !row.encoded) }];
   });
-  const facts = factsOf({ ...read, at: own }, measureName, readable.filter((x) => x.assertions.length > 0).map((x) => x.s), refused);
+  const facts = factsOf({ ...read, at: own }, measureName, measureId, readable.filter((x) => x.assertions.length > 0).map((x) => x.s), refused);
   const assertions = readable.filter((x) => facts.held.has(x.s)).flatMap((x) => x.assertions);
 
   // The measure's own facets are read off ANY row that names it — including one
@@ -824,8 +824,13 @@ function gather(
   });
   // Without a place it is not known what holds of it: `k` in a part where a binding joins it to what is not read. Nor where it is left unread.
   const left = measure === null && at !== undefined ? unreadHere(at.feature) : undefined;
+  // What its type says of a value counts though no relation reads it: a `Natural` is no less than 0.
+  const isRead = variablesOf(kept).some((x) => x.qualifiedName === measureName);
+  const alike = isRead || v?.restricted === undefined ? undefined : [...encodedOf.values()].flatMap((row) => row.vars).find((x) => x.qualifiedName === v.qualifiedName);
+  const typed = alike && { ...alike, qualifiedName: measureName };
   const why =
-    place === undefined ? `\`${opts.measureSpelling ?? own}\` is not read in what it is a value of, so what holds of it is not known`
+    typed !== undefined && typed.floor === undefined ? `which numbers a ${typed.restricted} may be is not read`
+    : place === undefined ? `\`${opts.measureSpelling ?? own}\` is not read in what it is a value of, so what holds of it is not known`
     : left !== undefined && at!.feature.attrs.noOne !== true ? `${left} is not read there`
     : left;
   const nowhere = why === undefined ? [] : [{ symbol: measureName, feature: at?.feature ?? model.require(measureId), name: own, why }];
@@ -851,7 +856,7 @@ function gather(
     ...(equated !== undefined ? { equated } : {}),
     released,
     requirements: [...new Set(readable.flatMap(({ s: { contract }, assertions: made }) => (contract !== undefined && made.some((a) => kept.includes(a)) ? [contract.qualifiedName] : [])))],
-    variables: variablesOf(kept),
+    variables: [...variablesOf(kept), ...(typed?.floor === undefined ? [] : [typed])],
     nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
     syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
     beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
@@ -991,6 +996,14 @@ export async function checkBounds(model: Model, opts: BoundsOptions): Promise<Bo
   return attachClasses(result, rollup.statement({ scope: 'run', basis: decided ? 'solver' : 'none', z3: opts.backend.version }));
 }
 
+/** What has the script declare the value asked for with the range its type gives it, where no relation reads it. */
+function ofTypeAlone({ variables, assertions, symbol }: Prepared): ScriptAssertion[] {
+  const v = variables.find((x) => x.qualifiedName === symbol && x.floor !== undefined);
+  const name = symbolOf(symbol);
+  if (v === undefined || name === undefined || variablesOf(assertions).some((x) => x.qualifiedName === symbol)) return [];
+  return [{ kind: 'type', name: symbol, term: `(>= ${name} ${name})` }];
+}
+
 /** `of` with the name of the one more of a type that was asked about put as the type's: what is found of it holds of every one. */
 export function namedByType<T>(of: T, named: { one: string; type: string }): T {
   const name = named.one.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1104,7 +1117,7 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
   const symbol = symbolOf(prepared.symbol);
   const script = encodeScript({
     variables: prepared.variables,
-    assertions: prepared.assertions.map((a) => a.assertion),
+    assertions: [...prepared.assertions.map((a) => a.assertion), ...ofTypeAlone(prepared)],
     nonlinear: prepared.nonlinear,
     syntacticNonlinear: prepared.syntacticNonlinear,
   });

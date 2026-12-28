@@ -302,6 +302,13 @@ describe('what is refused before it is read', () => {
     holds('part def A { attribute a : Real default = 11.0; } part def A2 :> A { attribute :>> a default = 13.0; } part def H { part p : A; } part def H1 :> H { part :>> p { attribute q :>> a = 16.0; } } part def U { part w : H1 { part :>> p : A2; } attribute k : Real = 5.0; bind k = w.p.a; }', ['P::U::k', ['open', 'open']]), 60_000);
 });
 
+it('what its type says of a value counts where no relation reads it', async () => {
+  const read = (names: string): string => `requirement q { subject x : E; require constraint { ${names} <= 5 } }`;
+  await holds(`part def E { attribute n : Natural; attribute m : Positive; } part p : E; ${read('x.n + x.m')}`, ['p.n, P::E::n', [0, 'none']], ['p.m', [1, 'none']], ['p.n', [0, 4], REQ]);
+  // One of several numbers, which are not read, and one that is said.
+  await holds(`enum def Size :> Real { enum small = 1.0; enum big = 2.0; } part def E { attribute s : Size; } part p : E; part def F { attribute t : Size = Size::big; } part f : F; ${read('x.s')}`, ['p.s, P::E::s', ['open', 'open']], ['f.t', [2, 2]]);
+}, 60_000);
+
 it('a part of which there are as many as a number says has to be there where that is one or more', async () => {
   const of = (n: string): string => `${n} part def G { attribute a : Real; assert constraint { a >= 2.0 } assert constraint { a <= 1.0 } } part def T { part g : G [n]; attribute c : Real; assert constraint { c >= 2.0 } } part t : T;`;
   await holds(of('attribute n : Integer = 2;'), ['t.c', ['vacuous', 'vacuous']]);
