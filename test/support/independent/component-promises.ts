@@ -1,6 +1,6 @@
 /**
- * What components promise against what a system owes, drawn from a seed, with a search for an implementation that keeps every
- * promise and breaks what is owed (quarters from -4 to 10, for each of at most two features).
+ * What components promise against what a system owes, drawn from a seed, and whether there is an implementation that keeps every
+ * promise and breaks what is owed: worked out by ./system-formulas over all real values, and not looked for on a grid.
  *
  * {@link bodies} writes the same question twice: with the component a part of the system, and with the two side by side.
  * Clauses: SysML 7.21.4 (`satisfy`), SysML 7.13.2 (a binding: the two ends are one value), and the operators of the KerML
@@ -9,26 +9,27 @@
  * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
 import { Draw } from './draw';
+import { all, any, is, not, num, plus, pointAt, val, type Formula, type Op, type Sum } from './system-formulas';
 
 type E = { t: 'num'; v: number } | { t: 'var'; n: string } | { t: 'bin'; op: string; l: E; r: E } | { t: 'not'; e: E };
 const txt = (e: E, pre: Record<string, string>): string => e.t === 'num' ? (Number.isInteger(e.v) ? `${e.v}.0` : String(e.v)) : e.t === 'var' ? pre[e.n]! : e.t === 'not' ? `(not (${txt(e.e, pre)}))` : `(${txt(e.l, pre)} ${e.op} ${txt(e.r, pre)})`;
 const top = (e: E, pre: Record<string, string>): string => { const s = txt(e, pre); return s.startsWith('(') && s.endsWith(')') && e.t === 'bin' ? s.slice(1, -1) : s; };
-function ev(e: E, p: Record<string, number>): number | boolean {
-  switch (e.t) {
-    case 'num': return e.v;
-    case 'var': return p[e.n]!;
-    case 'not': return !ev(e.e, p);
-    case 'bin': {
-      const l = ev(e.l, p); const r = ev(e.r, p);
-      switch (e.op) {
-        case '+': return (l as number) + (r as number); case '-': return (l as number) - (r as number); case '*': return (l as number) * (r as number);
-        case '<': return l < r; case '>': return l > r; case '<=': return l <= r; case '>=': return l >= r; case '==': return l === r; case '!=': return l !== r;
-        case 'and': return (l as boolean) && (r as boolean); case 'or': return (l as boolean) || (r as boolean); case 'implies': return !(l as boolean) || (r as boolean); case 'xor': return l !== r;
-      }
-    }
-  }
-  throw new Error('op');
+/** A side of a comparison: a value, a number, their sum, or a value so many times. */
+function sumOf(e: E): Sum {
+  if (e.t === 'num') return num(e.v);
+  if (e.t === 'var') return val(e.n);
+  if (e.t === 'bin' && (e.op === '+' || e.op === '-')) return plus(sumOf(e.l), sumOf(e.r), e.op === '+' ? 1 : -1);
+  if (e.t === 'bin' && e.op === '*' && e.r.t === 'num') return plus(num(0), sumOf(e.l), e.r.v);
+  throw new Error('no sum');
 }
+const formulaOf = (e: E): Formula => {
+  if (e.t === 'not') return not(formulaOf(e.e));
+  if (e.t !== 'bin') throw new Error('no formula');
+  if (e.op === 'and') return all(formulaOf(e.l), formulaOf(e.r));
+  if (e.op === 'or') return any(formulaOf(e.l), formulaOf(e.r));
+  if (e.op === 'implies') return any(not(formulaOf(e.l)), formulaOf(e.r));
+  return is(sumOf(e.l), e.op as Op, sumOf(e.r));
+};
 
 export interface Promises { vars: string[]; owes: E; promises: E[]; /** The requirement each promise is of. */ names: string[]; asserts: E[]; /** A binding or a flow between the features of the component itself, which are one value then, and how it is written. */ joined?: string; values: Record<string, number>; assumeSys?: E }
 export function drawPromises(seed: number): Promises {
@@ -119,54 +120,42 @@ export function bodies(c: Promises): { one: string; two: string } {
   return { one, two };
 }
 
-/** Far enough out that a value can be past every bound on the other and on their sum and difference. */
-const QUARTERS = Array.from({ length: 161 }, (_, i) => (i - 80) / 4);
-
+/** What holds of every implementation that keeps the promises, and with `facts` what the component asserts and its bound values. */
+const keptBy = (c: Promises, facts: boolean): Formula[] => [
+  ...c.promises.map(formulaOf),
+  ...(c.joined === undefined ? [] : [is(val('y'), '==', val('u'))]),
+  ...(facts ? [...c.asserts.map(formulaOf), ...Object.entries(c.values).map(([x, v]) => is(val(x), '==', num(v)))] : []),
+];
 /** An implementation that keeps every promise (and, with `facts`, what the component asserts and its bound values) and breaks what is owed. */
 export function counterexample(c: Promises, facts: boolean, assume = true): Record<string, number> | undefined {
-  const grid = QUARTERS;
-  const ys = facts && c.values.y !== undefined ? [c.values.y] : grid;
-  const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
-  for (const y of ys) for (const u of us) {
-    const p = { y, u };
-    if (c.joined !== undefined && y !== u) continue;
-    if (!c.promises.every((x) => ev(x, p) === true)) continue;
-    if (facts && !c.asserts.every((x) => ev(x, p) === true)) continue;
-    if (assume && c.assumeSys && ev(c.assumeSys, p) !== true) continue;
-    if (ev(c.owes, p) === false) return p;
-  }
-  return undefined;
+  const p = pointAt([...keptBy(c, facts), ...(assume && c.assumeSys ? [formulaOf(c.assumeSys)] : []), not(formulaOf(c.owes))]);
+  return p && { y: 0, u: 0, ...p };
 }
 /** Does something the component asserts read two of its features? A number it states for one of them is a parameter of that then. */
 export const relatesTwo = (c: Promises): boolean => c.asserts.some((a) => ['y', 'u'].every((v) => JSON.stringify(a).includes(`"n":"${v}"`)));
 /** Can the promises be kept at all? */
-export function admissible(c: Promises, facts: boolean): boolean {
-  const grid = QUARTERS;
-  const ys = facts && c.values.y !== undefined ? [c.values.y] : grid;
-  const us = !c.vars.includes('u') ? [0] : facts && c.values.u !== undefined ? [c.values.u] : grid;
-  for (const y of ys) for (const u of us) { const p = { y, u }; if (c.joined !== undefined && y !== u) continue; if (c.promises.every((x) => ev(x, p) === true) && (!facts || c.asserts.every((x) => ev(x, p) === true))) return true; }
-  return false;
-}
+export const admissible = (c: Promises, facts: boolean): boolean => pointAt(keptBy(c, facts)) !== undefined;
 
 /* What a system states beside: how a value is computed, what is asserted, and a part named by what its type redefines away. */
 
-/** A point: the a and y of c, the y of d, and the t and v of the system. */
-type Point = { a: number; y: number; dy: number; t: number; v: number };
-type Holds = (p: Point) => boolean;
-interface Relation { text: (of: { y: string; a: string; dy: string; t: string; v: string }) => string; holds: Holds }
+/** The a and y of c, the y of d, and the t and v of the system. */
+type Name = 'y' | 'a' | 'dy' | 't' | 'v';
+type Point = Record<Name, number>;
+interface Relation { text: (of: Record<Name, string>) => string; of: Name; op: Op; than: number }
+const said = (r: Relation, of: Name = r.of): Formula => is(val(of), r.op, num(r.than));
 
 /** What holds of one thing asked, and what of it may be used. */
 export interface Stated {
-  promises: { of: 'c' | 'd'; holds: Holds; name: string }[];
+  promises: { of: 'c' | 'd'; holds: Formula; name: string }[];
   /** What c and d assert of themselves (SysML 7.19.2: an asserted constraint holds of every instance). */
-  asserts: { of: 'c' | 'd'; holds: Holds }[];
+  asserts: { of: 'c' | 'd'; holds: Formula }[];
   /** What the system asserts. The values are {@link computed}: a feature value is a binding (KerML 7.4.11). */
-  system: Holds[];
+  system: Formula[];
   /** Is t given by a `default` alone? An heir may give it another value (KerML 7.4.11), and then nothing is said of it. */
   loose: boolean;
-  /** The a of c, from its y, by a value or by an assert of c; and t, from the parts. */
-  computed: { a?: (y: number) => number; byAssert: boolean; t: (p: Point) => number };
-  owes: Holds;
+  /** How the y of c is had from its a, by a value (or by an assert, which is among these); and t from the parts. */
+  computed: { y?: Formula; t: Sum };
+  owes: Formula;
 }
 const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
 /**
@@ -177,16 +166,16 @@ const HALVES = [0, 1, 2, 3, 4, 5, 2.5, 1.5];
 export function drawStated(seed: number): { text: string; need: string; asked: Map<string, Stated>; needOf: (name: string) => Stated; gone: boolean } {
   const d = new Draw(seed * 32452843 + 11);
   const lit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : String(n));
-  const rel = (of: 'y' | 'a' | 'dy' | 't' | 'v', ops = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
+  const rel = (of: Name, ops: Op[] = ['>=', '<=', '>', '<', '>=', '>=']): Relation => {
     const [op, n] = [d.of(ops), d.of(HALVES)];
-    return { text: (names) => `${names[of]} ${op} ${lit(n)}`, holds: (p) => (op === '>=' ? p[of] >= n : op === '<=' ? p[of] <= n : op === '>' ? p[of] > n : p[of] < n) };
+    return { text: (names) => `${names[of]} ${op} ${lit(n)}`, of, op, than: n };
   };
   const inC = { y: 'y', a: 'a', dy: 'y', t: '', v: '' };
   const byC = { y: 'c.y', a: 'c.a', dy: 'c.y', t: '', v: '' };
   // The component, and what its y is computed from. d has it too, and what d says of its own a is not asked.
   const how = d.of(['', '', '= a + 1.0', '= 2.0 * a', 'assert']);
   const hasA = how !== '';
-  const ofA: Holds = (p) => p.y === p.a + 1;
+  const ofA = is(val('y'), '==', how === '= 2.0 * a' ? val('a', 2) : plus(val('a'), num(1)));
   const own = d.chance(0.35) ? rel('y') : undefined;
   const component = `part def C { ${hasA ? 'attribute a : Real; ' : ''}attribute y : Real${how.startsWith('=') ? ` ${how}` : ''};${how === 'assert' ? ' assert constraint { y == a + 1.0 }' : ''}${own ? ` assert constraint { ${own.text(inC)} }` : ''} }`;
   // The system: S0 has the parts, and S is one, with c as it is, restated or under another name.
@@ -195,8 +184,8 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const inS = d.chance(0.4);
   const at = inS ? c : 'c';
   const k = d.of([1.5, 2]);
-  const [sum, sumOf] = d.of<[string, (p: Point) => number]>([
-    [`${at}.y + d.y`, (p) => p.y + p.dy], [`${at}.y + d.y`, (p) => p.y + p.dy], [`2.0 * ${at}.y`, (p) => 2 * p.y], [`${at}.y + k`, (p) => p.y + k], [`${at}.y - d.y`, (p) => p.y - p.dy], [`${at}.y`, (p) => p.y],
+  const [sum, total] = d.of<[string, Sum]>([
+    [`${at}.y + d.y`, plus(val('y'), val('dy'))], [`${at}.y + d.y`, plus(val('y'), val('dy'))], [`2.0 * ${at}.y`, val('y', 2)], [`${at}.y + k`, plus(val('y'), num(k))], [`${at}.y - d.y`, plus(val('y'), val('dy'), -1)], [`${at}.y`, val('y')],
   ]);
   const given = d.of(['value', 'value', 'value', 'default', 'assert', 'bind']);
   const as = given === 'bind' && sum !== `${at}.y` ? 'assert' : given;
@@ -225,12 +214,12 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   const statedOf = (name: string): Stated => {
     const general = name === 'S0';
     return {
-      promises: promises.map((p, i) => ({ ...p, i })).filter((p) => !p.lost && (!general || p.by.startsWith('S0'))).map((p) => ({ of: p.of, holds: p.r.holds, name: `Sub${p.i}` })),
-      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: own.holds }, { of: 'd' as const, holds: (p: Point) => own.holds({ ...p, y: p.dy }) }] : [])],
-      system: mine ? [mine.holds] : [],
+      promises: promises.map((p, i) => ({ ...p, i })).filter((p) => !p.lost && (!general || p.by.startsWith('S0'))).map((p) => ({ of: p.of, holds: said(p.r), name: `Sub${p.i}` })),
+      asserts: [...(how === 'assert' ? [{ of: 'c' as const, holds: ofA }] : []), ...(own ? [{ of: 'c' as const, holds: said(own) }, { of: 'd' as const, holds: said(own, 'dy') }] : [])],
+      system: mine ? [said(mine)] : [],
       loose: as === 'default',
-      computed: { ...(hasA ? { a: (y: number) => (how === '= 2.0 * a' ? y / 2 : y - 1) } : {}), byAssert: how === 'assert', t: sumOf },
-      owes: owed.holds,
+      computed: { ...(how.startsWith('=') ? { y: ofA } : {}), t: total },
+      owes: said(owed),
     };
   };
   const both = !inS && d.chance(0.4);
@@ -240,24 +229,17 @@ export function drawStated(seed: number): { text: string; need: string; asked: M
   return { text, need: need.replace('satisfy Need by S::n;', inS ? 'satisfy Need by S::n;' : `satisfy Need by ${both ? 'S0::n' : 'S::n'};`), asked: new Map(names.map((x) => [x, statedOf(x)])), needOf: statedOf, gone };
 }
 
-/** A point of the grid that keeps what `held` picks and, with `broken`, breaks what is owed. */
+/** A point that keeps what `held` picks and, with `broken`, breaks what is owed. */
 export function pointOf(c: Stated, held: { promises?: (p: Stated['promises'][number]) => boolean; asserts?: (of: 'c' | 'd') => boolean; byDefault?: boolean; broken: boolean }): Point | undefined {
-  const asserts = c.asserts.filter((a) => held.asserts?.(a.of) ?? true);
-  // What is said of the parts reads nothing of the system's values, and the other way about.
-  const ofParts = [...c.promises.filter((p) => held.promises?.(p) ?? true).map((p) => p.holds), ...asserts.map((a) => a.holds)];
-  const ofSystem = [...c.system, ...(held.broken ? [(p: Point) => !c.owes(p)] : [])];
-  // Eighths, since v is twice t; and wider than any bound on the other part or on the sum asks for.
-  const grid = (from: number, to: number, step: number): number[] => Array.from({ length: (to - from) / step + 1 }, (_, i) => from + i * step);
-  const [ys, dys, as, ts] = [grid(-12, 16, 1 / 8), grid(-12, 16, 1 / 4), grid(-4, 10, 1 / 4), grid(-4, 12, 1 / 8)];
-  // a from y where something joins the two, and any where nothing does.
-  const from = c.computed.a !== undefined && (!c.computed.byAssert || asserts.some((a) => a.of === 'c')) ? c.computed.a : undefined;
-  const p: Point = { a: 0, y: 0, dy: 0, t: 0, v: 0 };
-  const free = c.loose && held.byDefault !== true;
-  const whole = (t: number): boolean => { p.t = t; p.v = 2 * t; return ofSystem.every((h) => h(p)); };
-  if (free && !ts.some(whole)) return undefined;
-  for (p.y of ys) for (p.dy of dys) {
-    if (!free && !whole(c.computed.t(p))) continue;
-    for (p.a of from !== undefined ? [from(p.y)] : c.computed.a !== undefined ? as : [0]) if (ofParts.every((h) => h(p))) return { ...p };
-  }
-  return undefined;
+  const p = pointAt([
+    ...c.promises.filter((x) => held.promises?.(x) ?? true).map((x) => x.holds),
+    ...c.asserts.filter((x) => held.asserts?.(x.of) ?? true).map((x) => x.holds),
+    ...(c.computed.y === undefined ? [] : [c.computed.y]),
+    ...c.system,
+    is(val('v'), '==', val('t', 2)),
+    // A default may be given anew, and then nothing is said of it.
+    ...(c.loose && held.byDefault !== true ? [] : [is(val('t'), '==', c.computed.t)]),
+    ...(held.broken ? [not(c.owes)] : []),
+  ]);
+  return p && { a: 0, y: 0, dy: 0, t: 0, v: 0, ...p };
 }
