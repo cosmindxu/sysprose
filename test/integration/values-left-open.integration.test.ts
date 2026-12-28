@@ -140,14 +140,18 @@ describe('a statement that is not read leaves open what it is about, and nothing
 
   it('also what each of the parts has', async () => {
     const m = await modelOf(`${LISTS} part def W { attribute m : Real; assert constraint { m >= 0.0 } } part def E { part w : W[2]; attribute t : Real = sum(w.m); assert constraint { t <= 4.0 } }`);
-    expect((await bounds(m, 'P::W::m'))[1]).not.toEqual(['unbounded', null]);
+    expect((await bounds(m, 'P::E::w::m'))[1]).not.toEqual(['unbounded', null]);
+    // One in no E has no such limit.
+    expect(await bounds(m, 'P::W::m')).toEqual([['optimum', 0], ['unbounded', null]]);
   }, 60_000);
 
   it('a value that only a requirement limits limits nothing where no requirement is asked', async () => {
     const m = await modelOf(`part def E { attribute a : Real; } part def F :> E { } requirement def Cap { attribute x : Real; attribute top : Real; require constraint { x < top } }
       requirement r { subject e : F; requirement q : Cap { attribute :>> x = e.a; attribute :>> top = 2.5; } }`);
     expect(await bounds(m, 'P::E::a')).toEqual([['unbounded', null], ['unbounded', null]]);
-    const asked = await boundsReport(m, { measure: 'P::E::a', sense: 'max', withRequirements: true });
-    expect(asked.bounds[0]!.outcome).not.toBe('unbounded');
+    const asked = async (measure: string): Promise<unknown> => (await boundsReport(m, { measure, sense: 'max', withRequirements: true })).bounds.map((b) => [b.outcome, b.value]);
+    expect(await asked('P::F::a')).toEqual([['supremum', 2.5]]);
+    // It is asked of an F, and not of every E.
+    expect(await asked('P::E::a')).toEqual([['unbounded', null]]);
   }, 60_000);
 });

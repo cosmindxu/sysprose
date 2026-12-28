@@ -240,14 +240,22 @@ class Named {
     if (top !== undefined) out.add(top);
     return [...out];
   }
+  /** The types a name of it begins with: `Bus::v`. */
+  types({ rows }: Statement): ElementRecord[] {
+    return rows.flatMap((row) => row.vars.flatMap((v) => this.start(namesIn(v.path), elementOf(this.model, row)?.ownerId ?? null) ?? [])).filter(isType);
+  }
   private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
+    const el = this.start(steps, scope);
+    return el && this.above(el);
+  }
+  private start(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
     for (let i = 1; i <= steps.length; i++) {
       const name = steps.slice(0, i).map((s) => exprRef(s)).join('::');
       const key = `${scope} ${name}`;
       if (!this.known.has(key)) this.known.set(key, resolveFullName(this.model, name, scope));
       const el = this.known.get(key);
       if (el === undefined) return undefined;
-      if (!isPackage(el)) return this.above(el);
+      if (!isPackage(el)) return el;
     }
     return undefined;
   }
@@ -384,8 +392,26 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     const top = st.contract === undefined ? tops.of(placeOf(model, st.rows[0]!)) : undefined;
     return top !== undefined && !roots.has(top.id) && (isType(top) ? !kinds.has(top.id) : isThing(top));
   };
-  const isAboutThese = (st: Statement, reach?: RefusalReach): boolean =>
-    namesOne(st) || symbolsIn(st.rows).some(isOfThing) || (reach !== undefined && ([...reach.features, ...(reach.extraDeps ?? [])].some((f) => roots.has(f)) || [...definitions.denote(tops.of(placeOf(model, st.rows[0]!))!.id).values()].some((d) => isOfThing(d.instance))));
+  /** The references by which `top` has what one of these has: r of `r.b`, where r is given p. */
+  const leading = new Map<string, Set<ElementId>>();
+  const leadingFrom = (top: ElementRecord): Set<ElementId> => {
+    const key = `${roots.size} ${top.id}`;
+    let hit = leading.get(key);
+    if (hit !== undefined) return hit;
+    leading.set(key, (hit = new Set()));
+    const values = definitions.denote(top.id);
+    for (const [path, d] of values) if (isOfThing(d.instance)) for (let i = path.indexOf('.'); i >= 0; i = path.indexOf('.', i + 1)) { const by = values.get(path.slice(0, i)); if (by !== undefined) hit.add(by.feature.id); }
+    return hit;
+  };
+  const isAboutThese = (st: Statement, reach?: RefusalReach): boolean => {
+    // `ref part r = p` says which one r is, and nothing of p.
+    const of = featureOfValue(st.rows[0]!);
+    if (of !== undefined && !/^(Attribute|Reference)Usage$/.test(model.get(of)?.eClass ?? '')) return false;
+    if (namesOne(st) || symbolsIn(st.rows).some(isOfThing)) return true;
+    if (reach === undefined) return false;
+    const by = leadingFrom(tops.of(placeOf(model, st.rows[0]!))!);
+    return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => roots.has(f) || by.has(f));
+  };
   const held = new Set<S>();
   for (let grew = true; grew; ) {
     grew = false;
@@ -395,13 +421,14 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
       held.add(st);
       // Said in every one of a type, `attribute c : Real = p.b`: what is said there of c counts then.
       if (isSaidElsewhere(st) && isAboutThese(st)) joined = join(placeOf(model, st.rows[0]!), true) || joined;
+      // So it does where a value is named by its type, and the model has none of that type ({@link readByType}).
+      for (const s of symbolsIn(st.rows)) if (!one.has(s) && named.types(st).includes(tops.of(s)!)) joined = join(s, true) || joined;
       for (const s of symbolsIn(st.rows)) symbols.add(s);
       grew = true;
     }
     // So it is with one that is not read: what limits `c` there limits `p.b` by `c = max(p.b, 1.0)`.
     for (const { s, reach } of unread) if (isSaidElsewhere(s) && isAboutThese(s, reach)) joined = join(placeOf(model, s.rows[0]!), true) || joined;
-    // A type is read as it is written where a value is named by it and the model has none of it.
-    for (const s of symbols) if (!one.has(s)) joined = join(s, true) || joined;
+    for (const s of symbols) if (!one.has(s)) joined = join(s) || joined;
     if (joined) [kinds, grew] = [kindsNow(), true];
   }
 
