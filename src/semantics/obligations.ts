@@ -123,6 +123,7 @@ import {
   spelledIn,
   statedValueOf,
   usageOwnedRefusal,
+  type InstanceFrame,
   type InstanceGroup,
   type ReadClause,
   pathBelow,
@@ -137,14 +138,15 @@ import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import type { ConstraintCheck } from './evaluate-model';
 import { isEndOfAttribute, isValueForEnds } from './connected-ends';
+import { overNamesOf } from './family-assertions';
 import { assertedByUsages, type InheritedAssertion } from './inherited-assertions';
 import { unreadHere, writtenModel } from './path-values';
 import { askedElsewhere } from './proof-contexts';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
-import { callsSomething, isAbsentValue } from './expression-tokens';
-import { type DerivationMemo } from './units-eval';
+import { callsSomething, isAbsentValue, resultText } from './expression-tokens';
+import { expressionValueUnitOf, type DerivationMemo } from './units-eval';
 import { aboutOf, type About } from './unread-reach';
 
 /** Which side of a proof a relation stands on. */
@@ -3234,6 +3236,8 @@ function instanceValueRow(
       text = String(stood);
     }
   }
+  const beside = besideValueRow(model, valueSource, text.trim(), target, context, path, memo, symbol);
+  if (beside !== undefined) return beside;
   const reading = readRelation(model, { ...valueSource, id: target.id, ownerId: context.id }, text.trim(), memo, name, valueSource, path);
   // A value reading a name the instance declares anew without `:>>` (`part e : D { attribute u = 9.0; }` over D's `u default
   // = 5.0; v = u * 2.0`): refused with the asserts and bindings that do. By name v is 18 there, by D's own u it is 10, and
@@ -3261,6 +3265,32 @@ function instanceValueRow(
     ...readFields(reading),
     instance: { baseId: valueSource.id, contextId: context.id, featureId: target.id, path, symbol },
   };
+}
+
+/**
+ * The value of `target` in the instance `path`, where `source` works it out from what is beside that: the gap `y.v - x.v` that E's l
+ * has of the ports of E is, for the l of F, that of F's. It is written over the names of the outermost one that has the instance, as
+ * what is asserted of it is ({@link assertedByUsages}). `undefined` where it reads nothing beside it.
+ */
+function besideValueRow(model: Model, source: ElementRecord, text: string, target: ElementRecord, context: ElementRecord, path: string, memo: DerivationMemo, symbol: string): Obligation | undefined {
+  const definitions = sharedDefinitions(model);
+  const [name, names, unit] = [definitions.nameOf(source), relationNamesOf(text), expressionValueUnitOf(source)];
+  if (name === undefined || names.length === 0) return undefined;
+  // E's l, and what E has around it: read in an l of F, or in `interface :>> l;`, the names of a value lead there.
+  const theirs = [context, ...redefinedClosure(model, context)].map((g) => definitions.instanceNameOf(g.id));
+  const framesOf = (instance: string): InstanceFrame[] => (definitions.framesAbove(instance) ?? []).filter((f) => !model.require(f.reader).eClass.endsWith('Package'));
+  const around = theirs.flatMap(framesOf);
+  if (around.length === 0) return undefined;
+  const isIn = (instance: string, of: string): boolean => instance === of || instance.startsWith(`${of}::`);
+  const known = definitions.denote(context.id);
+  const instances = names.flatMap((n) => known.get(n)?.instance ?? []);
+  const frames = framesOf(path);
+  if (!instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)))) return undefined;
+  const way = [...frames, { instance: path, reader: context.id }].map(({ instance, reader }, k) => ({ at: model.require(reader), name: k === 0 ? undefined : instance.slice(frames[k - 1]!.instance.length + 2) }));
+  const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${unit === undefined ? text : resultText({ attrs: { value: text, unit } })}` } };
+  const [first] = frames;
+  const row = inheritedAssertRow(model, says, way[0]!.at, first?.instance ?? path, path, first ? overNamesOf(model, way, says) : { why: 'what it is a part of is not told' }, memo);
+  return { ...row, source: 'feature-value', instance: { baseId: source.id, contextId: context.id, featureId: target.id, path, symbol } };
 }
 
 /** An assert of `context`'s types, read for the instance `path` of `context`. */

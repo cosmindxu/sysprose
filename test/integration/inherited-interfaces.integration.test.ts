@@ -50,6 +50,52 @@ describe('an inherited interface is said of the ports of the special', () => {
   }, 30_000);
 });
 
+/** Gap says that `i.v - o.v` is 1.0. With an i.v of 6.0 in E and of 4.0 in F, the o.v of F is 3.0; by the ports of E it was 5.0. */
+describe('what it works out is worked out of the ports of the one that has it', () => {
+  const FOUR = 'port :>> i { attribute :>> v = 4.0; }';
+  const G = `part def E { port o : O; port i : I { attribute :>> v default = 6.0; } interface l : Gap connect o to i; constraint k { o.v >= 5.0 } }`;
+  const MODELS: [string, string, string?][] = [
+    ['a special', `${G} part def F :> E { ${FOUR} }`],
+    ['a part', `${G} part F : E { ${FOUR} }`],
+    ['a special that has the port under another name', `${G} part def F :> E { port j :>> i { attribute :>> v = 4.0; } }`],
+    ['a special that has the interface anew', `${G} part def F :> E { ${FOUR} interface :>> l; }`],
+    ['a special of a special', `${G} part def F0 :> E { ${FOUR} } part def F :> F0;`],
+    ['a part inside', `${G} part def D { part p : E; } part F : D { part :>> p { ${FOUR} } }`, 'F.p.o.v'],
+    ['a part inside with the name of its definition', `${G} part F { part E : E { ${FOUR} } }`, 'F.E.o.v'],
+    ['by a part that refers to the ports', `part def Of { ref port x : O; ref port y : I; attribute gap : Real = y.v - x.v; assert constraint { gap == 1.0 } }
+      part def E { port o : O; port i : I { attribute :>> v default = 6.0; } part l : Of { ref port :>> x = o; ref port :>> y = i; } } part def F :> E { ${FOUR} }`],
+    ['between the ports of parts', `part def A { port o : O; } part def B { port i : I { attribute :>> v default = 6.0; } } part def E { part a : A; part b : B; interface l : Gap connect a.o to b.i; } part def F :> E { part :>> b { ${FOUR} } }`, 'F.a.o.v'],
+    ['by two values', `interface def Two { end port x : O; end port y : I; attribute gap : Real = y.v - x.v; attribute more : Real = gap + y.v; assert constraint { more == 5.0 } }
+      part def E { port o : O; port i : I { attribute :>> v default = 6.0; } interface l : Two connect o to i; } part def F :> E { ${FOUR} }`],
+    ['in another unit', `private import ISQ::*; private import SI::*; port def V { attribute v : ElectricPotentialValue; } interface def L2 { end port x : V; end port y : V; attribute gap : ElectricPotentialValue = y.v - x.v; assert constraint { gap == 1000 [mV] } }
+      part def E { port o : V; port i : V { attribute :>> v default = 6 [V]; } interface l : L2 connect o to i; } part def F :> E { port :>> i { attribute :>> v = 4000 [mV]; } }`],
+  ];
+  it.each(MODELS)('%s', async (_name, body, measure = 'F.o.v') => {
+    const model = await load(body);
+    for (const sense of ['min', 'max'] as const) {
+      const { bounds } = await boundsReport(model, { measure, sense });
+      expect(bounds.map((b) => [b.outcome, b.value]), sense).toEqual([['optimum', 3]]);
+    }
+  }, 30_000);
+
+  it('and is proved of no other', async () => {
+    const { results } = await verifyModel(await load(`${G} part def F :> E { ${FOUR} constraint n { o.v >= 5.0 } constraint m { o.v >= 3.0 } }`), { engine: 'smt' });
+    const of = Object.fromEntries(results.map((r) => [r.clause.qualifiedName.replaceAll('P::', ''), r.claim]));
+    expect(of).toEqual({ 'E::k': 'proved', 'E::k in F': 'inconclusive', 'F::n': 'inconclusive', 'F::m': 'proved' });
+    const { groups } = await consistencyReport(await load(`${G} part def F :> E { ${FOUR} } requirement r1 { subject e : F; require constraint { e.o.v <= 3.0 } }`), { withValues: true });
+    expect(groups.map((g) => g.outcome)).toEqual(['consistent']);
+  }, 60_000);
+
+  it.each([
+    ['it is not told which port it is', `${G} part def F :> E { port j :>> i { attribute :>> v = 4.0; } port k :>> i { attribute :>> v = 3.0; } }`],
+    ['a binding says it', `interface def By { end port x : O; end port y : I; attribute top : Real; bind top = y.v; assert constraint { top - x.v == 1.0 } }
+      part def E { port o : O; port i : I { attribute :>> v default = 6.0; } interface l : By connect o to i; } part def F :> E { ${FOUR} }`],
+  ])('and is left open where %s', async (_why, body) => {
+    const { bounds } = await boundsReport(await load(body), { measure: 'F.o.v', sense: 'min' });
+    expect(bounds.map((b) => b.outcome)).toEqual(['inconclusive']);
+  }, 30_000);
+});
+
 describe('and in every command', () => {
   const BODY = `${E()} part def F :> E { ${SAYS} constraint k { i.v > 1.0 } constraint n { i.v >= 1.5 } } part p : F; constraint kp { p.i.v > 1.0 }`;
 
