@@ -4258,6 +4258,15 @@ is not walked, and `verification/behaviour-unsupported-construct` names both val
 for each property, adding a row `M in P::d1` where the instance's verdict differs from the definition's. The diagram
 marks stay the definition's.
 
+The definition's own row holds for the values written there. Where a part gives one of them anew, by a redefinition, a binding, a
+subset with a value, a value worked out from one of these, or an assert, the row says so and names the part. A part that is not walked
+is named as well (`notWalked` in `--json`).
+
+**When a value begins.** The values of a state, of a step and of one pass of a loop are there anew each time it begins, and `:=` takes
+the value the other feature has at that moment. So a machine that starts later, inside a state or an action, does not simply start from
+the values written in the file: where they may have changed before, its guards are undecided and the report says why. The same goes for a
+machine that may be entered again after a change. States given by a definition in which something moves are not walked.
+
 ```console
 $ npm run sysprose -- reach examples/uav-isr.sysml
 examples/uav-isr.sysml: 1 state machine(s), 1 walked to exhaustion; 4 configuration(s) explored
@@ -5553,6 +5562,9 @@ not complete; of a step beside it that nothing puts before it, the run says that
 it tells no value that such a step may have changed or that was worked out from one. A `terminate` that names what it
 ends stops the run.
 
+A run that stops at a guard it cannot evaluate, or at a trigger, shows no value that a later step may change. A loop is not run where
+its condition or its range names a feature and the body has another one of the same name: the text does not make clear which is asked.
+
 A run keeps values by the names of the action it is of. A performed step that changes a feature of another part (`perform a.lib.s1;`)
 and an assignment to a path (`assign lib.x := 5;`) are therefore not run: the run is not complete, and it tells no value of what they
 change, under whichever path, alias, redefinition, binding or parameter that is read. An alias of a feature is that feature.
@@ -6490,7 +6502,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:742-755`, `1704-1734` (the two rules that ask),
+`src/validation/rules.ts:744-757`, `1706-1736` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 

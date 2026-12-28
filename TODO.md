@@ -2573,19 +2573,21 @@ every reader, which is why comparing the readers never showed them.
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
       "complete". `satisfy r by s.c`, where the type of s redefines `c`, links to the general's `c`. `impact` and the diagrams do not use
       the reading of links the checks use.
-- [ ] **"Unreachable" in the row of a definition's machine, beside a usage that gives the value anew.** With `attribute g : Integer
-      default := 0;` in `H`, a guard `g == 1` and `part h2 : H { attribute :>> g := 1; }`, the row of `H::st` calls `b` unreachable and
-      the row in `h2` reaches it. The first should say that it holds for the default only.
-- [ ] **"Reachable" for a state definition used only by a part inside a state.** `state def QD` asks `h.g == 0`, and only a part inside
-      a state of `h` exhibits it (`exhibit state q1 : QD;`), entered after `g := 2`. The row of QD says its state d is reachable; no run
-      reaches it. The same for a state definition walked alone (`state s9 : SD`). Older than the release of 2026-12-27.
-- [ ] **Wrong answers, open: a run of an action that shows a value from before.** (1) says it is complete. (1) An `out` of a redefined step, read by its
-      path: z is 5, 0 is shown (by a flow it is right): `part h { attribute z : Integer := 0; action def D0 { action s1 { out o :
-      Integer := 0; } then action s2 assign z := s1.o; } action ac : D0 { action :>> s1 { assign o := 5; } } }`. (2) A step with steps
-      that redefines an `if`: the run is not complete, and z is still shown as 0 though the `if` may have changed x: `part h {
-      attribute x : Integer := 0; attribute y : Integer := 0; attribute z : Integer := 0; attribute g : Integer := 0; action def D0 {
-      action s0 assign g := 1; then action s1 if g == 1 { assign x := 3; } then action s2 assign z := x; } action ac : D0 { action
-      :>> s1 { assign y := 1; } } }`.
+- [x] **Machines and runs that begin later, or in a part that gives a value anew**: the row of a definition's machine called a state
+      unreachable that a part reaches; a state definition used only inside a state was walked from the values at the start; a run of an
+      action showed a value from before an inherited step that was stated anew. DONE 2026-12-27 (`test/unit/values-of-another.test.ts`).
+- [ ] **What is left of machines and runs** (2026-12-27). (1) `t1` is called dead, but a completion in another region may come first: `item
+      def e2; part h { attribute g : Integer := 0; exhibit state st parallel { state s1 { entry; then a; state a; state b; transition t1
+      first a if g == 1 then b; transition t2 first a accept e2 then b; } state s4 { entry; then c; state c; transition t3 first c accept
+      e2 if g == 0 do assign g := 1 then c; } } }`. The tool's stated reading puts completions after the event, and the standard (SysML
+      §7.18.2) can be read either way. (2) `check` warns that `action :>> s1 { assign o := 5; }` owns a feature `o`; it is an assignment.
+      (3) `simulate` shows the attributes of a `@PropertyPattern` as values, and says "nothing to simulate" of a machine whose steps all
+      come from definitions. (4) The note "gives `g` anew" also stands where a binding gives the same number.
+- [ ] **Machines and runs left undecided though they have one answer**: one that always starts from another value, or from a few (one walk
+      for each would do); one whose start value a change could alter that can never happen; states given by a definition in which
+      something moves; `b.q` of a loop's body read after the loop; an `if` whose two branches have a feature of one name. Of 3,833 right
+      answers about such machines in 1,000 random models, 1,217 were given up for this. They cannot be told from the wrong ones without
+      those walks.
 - [ ] **A path to a feature a type has redefined away is read as the general's.** With `part def S :> S0 { part c2 :>> c; }`, S has
       no `c` (KerML 7.3.4.5: a redefined feature is not inherited), but `satisfy Sub by S::c;` is a promise of S0's c, so of every S0,
       and `refine` says "refined" of `satisfy Top by S0;`. The same with `private part :>> c;`, and with `part :>> c :>> d;` and `S::d`.
