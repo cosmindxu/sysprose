@@ -73,3 +73,21 @@ describe('what a part asserts, where one of its promises has failed', () => {
     expect([a.refine, a.tree]).toEqual(['inconclusive', 'inconclusive']);
   });
 });
+
+describe('a value read by the name it is written under', () => {
+  it.each([['redefined in the heir', 'part :>> c;', 'c'], ['under another name', 'part c2 :>> c;', 'c2']])('a bind of the general type to a value its heir gives anew is of each heir by itself: %s', async (_, again, c) => {
+    const { result } = await composeReport(await load(`part def C { attribute y : Real; attribute u : Real; } part def N { attribute g0 : Real; attribute g1 : Real; }
+      part def S0 { part c : C; attribute t : Real; part n : N; bind n.g0 = c.y; bind n.g1 = t; } part def S :> S0 { ${again} attribute :>> t = ${c}.y + ${c}.u; } part s1 : S;
+      ${requirement('p0', 'C', need('x.y <= x.u'))} satisfy p0 by s1.${c}; ${requirement('p1', 'C', need('x.u == 0.0'))} satisfy p1 by S::${c};
+      ${requirement('Of', 'N', assume('x.g0 + x.g1 < 2.0'), need('x.g0 == x.g0'))} satisfy Of by S::n;`));
+    // p0 is promised of s1 alone: another S may have y = 1.
+    const said = result!.rows.filter((r) => r.contract.qualifiedName.endsWith('::Of')).map((r) => `${r.part!.qualifiedName.replace('P::', '')} ${r.outcome}`);
+    expect(said.sort()).toEqual(['S0::n open', 'S::n refuted', 's1::n discharged']);
+  });
+  it.each([['of the part itself', 'attribute m : Real;', 'm', 'attribute :>> m = 2.0;'], ['of an attribute of the part', 'attribute v : V;', 'v.m', 'attribute :>> v { attribute :>> m = 2.0; }']])('a number that an assertion of the part reads is held to: %s', async (_, has, m, given) => {
+    const a = await answers(`attribute def V { attribute m : Real; } part def C { ${has} assert constraint { ${m} <= 3.0 } } part def S { part a : C; part b : C { ${given} } attribute t : Real = a.${m} / b.${m}; } part s0 : S;
+      ${requirement('p0', 'C', need(`x.${m} >= -9.0`))} satisfy p0 by S::a; ${requirement('Top', 'S', need('x.t < 4.0'))} satisfy Top by s0;`);
+    // t is 3 / 2 at most, by what the parts assert alone.
+    expect([a.refine, a.tree]).toEqual(['inconclusive', 'inconclusive']);
+  });
+});

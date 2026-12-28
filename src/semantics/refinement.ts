@@ -944,6 +944,11 @@ function apartByPart(
         continue;
       }
       const reader = model.get(frame.reader);
+      // The same end where an heir gives that feature a value of its own (`attribute :>> t = c.y;`): of the heir, so of each part that is one.
+      if (part === null && !v.path.includes('.') && reader !== undefined && !isUsage(reader.eClass)) {
+        out.set(v, settled(move(frame.instance)));
+        continue;
+      }
       if (!subject && (!isUsage(reader?.eClass ?? '') || isRequirementElement(reader!))) continue;
       // What a contract reads below its subject (`p.cell.charge`) is below the part it is read at, not below any of its type.
       out.set(v, settled(place === undefined || ofInstance(from) ? move(there?.get(v.path) ?? frame.instance) : [place, ...below].join('::')));
@@ -1542,7 +1547,8 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const isChosen = (f: Fact): boolean => f.of !== undefined && (spoken.has(f.of) || (owed.has(f.of) && !readByFacts.has(f.of)));
   // A number a part states for a feature of its own is this design's, where a refinement is about every part that keeps its promises.
   // One that a formula or an assert beside it reads, and nobody else speaks of, is a parameter of that.
-  const isParameter = (f: Fact): boolean => read.facts.some((g) => g !== f && g.place === f.place && g.of !== f.of && g.vars.some((v) => v.qualifiedName === f.of));
+  const partOf = (f: Fact): string => f.part ?? f.place;
+  const isParameter = (f: Fact): boolean => read.facts.some((g) => g !== f && partOf(g) === partOf(f) && g.of !== f.of && g.vars.some((v) => v.qualifiedName === f.of));
   const isDesign = (f: Fact): boolean => f.said !== true && f.of !== undefined && f.place !== '' && of.isMade(f.place) && prepared.facts.isPlain(f) && (spoken.has(f.of) || owed.has(f.of) || !isParameter(f));
   const symbols = [...new Set([...readNames([...clausesOf(read.contracts), ...read.gamma.map((g) => g.row)]).map((n) => n.name), ...read.facts.flatMap((f) => f.vars.map((v) => v.qualifiedName))])];
   const within = (names: readonly string[]): string[] => symbols.filter((x) => names.some((n) => x === n || x.startsWith(`${n}::`)));
@@ -1565,7 +1571,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     for (const r of encoded) {
       const f = r.fact;
       if (sure.has(r) || f.soft || !r.plain || isChosen(f)) continue;
-      if ([...sure].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (s.fact.place === f.place || f.place === '' || of.isSystem(f.place)))) grew = sure.add(r) !== undefined;
+      if ([...sure].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (partOf(s.fact) === partOf(f) || f.place === '' || of.isSystem(f.place)))) grew = sure.add(r) !== undefined;
     }
   }
   const seeds = readNames(clausesOf(of.asked)).map((n) => n.name);

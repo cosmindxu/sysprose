@@ -41,6 +41,8 @@ export interface Fact {
   vars: ContractVariable[];
   /** The part it is of, by name; empty for what a package states. */
   place: string;
+  /** The part that has it, where `place` is an attribute with attributes of its own (`v` of `:>> v { :>> m = 2.0; }`). */
+  part?: string;
   kind: 'assert' | 'value';
   /** Of a value: the name of the feature it is the value of. */
   of?: string;
@@ -380,7 +382,8 @@ export class FactIndex {
     const refusal =
       unreadRowRefusal(o) ??
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
-    const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', kind, soft, through: [...through] };
+    const holder = at.find((p) => p.chain.at(-1)?.eClass !== 'AttributeUsage')?.name;
+    const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
     if (refusal === undefined) return fact;
     // Not all it names is among what it reads.
     const written = el === undefined ? undefined : writtenModel(this.model).get(o.instance?.baseId ?? o.element.id);
