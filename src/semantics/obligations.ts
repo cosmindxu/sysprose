@@ -137,7 +137,7 @@ import { unreadHere, writtenModel } from './path-values';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
-import { callsSomething } from './expression-tokens';
+import { callsSomething, isAbsentValue } from './expression-tokens';
 import { type DerivationMemo } from './units-eval';
 import { aboutOf, type About } from './unread-reach';
 
@@ -1006,6 +1006,9 @@ function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: bool
   const short = new Map<Obligation, About | undefined>();
   for (const r of rows) {
     if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;
+    // A feature of which there is none has no value, whatever has one, and a binding that lists its two ends says no more.
+    if (r.source === 'feature-value' && isAbsentValue(model.get(r.instance?.baseId ?? r.element.id)?.attrs.value)) continue;
+    if (r.source === 'bind' && r.vars.length === 2) continue;
     const about = aboutOf(model, r.instance?.baseId ?? r.element.id, r.expression);
     const listed = new Set(r.vars.flatMap((v) => lineOf(v.featureId)));
     if (about === undefined || about.nothing || about.named.size === 0 || ![...about.named].every((id) => listed.has(id))) short.set(r, about);
