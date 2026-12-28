@@ -4338,7 +4338,10 @@ export class DefiningEquations {
         // context's own: one its inputs make other than where it is written.
         const at = valued ? this.readAt(x.id, nx) : undefined;
         const site = valued ? undefined : this.definitionSite(x.id, nx);
-        reading.push(`${n}=${idX ?? ''}:${valued}:${site ?? ''}:${at ?? ''}`);
+        // An equation the owner asserts gives the name its value there, and not here, where something it reads is changed:
+        // what it gives is the context's own (`b == a` in two usages with an `a` each), so no other context reads it alike.
+        const given = !valued && site === undefined && this.definitionSite(owner, n) !== undefined ? x.id : '';
+        reading.push(`${n}=${idX ?? ''}:${valued}:${site ?? ''}:${at ?? ''}:${given}`);
         // A name the context reads in an instance other than the owner's own,
         // re-rooted there ({@link landsElsewhere}): a reference on its path the
         // context rebinds, or a renamed redefinition. W's `pp.load` over `ref
