@@ -2492,7 +2492,8 @@ that load lose something on a save, all through a file of theirs with a syntax e
       in Drive's version history. Say so after the save, and say it in the user guide. Shown on the fake drive only.
 - [ ] **The second readers of the tests draw their numbers from short lists**, none longer than four digits, and machines compute with whole
       numbers only. That is why the rounding above stayed unseen. Draw long, very large and very small numbers too.
-- [ ] **`check` ends with "OK", exit 0 and `"ok": true` over a violated requirement or `assert constraint`**; `--strict` fails on that,
+- [ ] **`check` ends with exit 0 and `"ok": true` over a violated requirement or `assert constraint`** (its summary line says so since
+      2026-12-28; the exit code and the JSON are to be settled); `--strict` fails on that,
       and not on a requirement that could not be judged. "OK" means that the file loads. A pipeline that runs `check` alone, as in the
       install guide, passes a design that breaks a requirement. Say on that line what is violated and what is not judged, and
       decide which exit code each has.

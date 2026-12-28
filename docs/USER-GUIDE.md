@@ -6245,6 +6245,10 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 
 ### Well written, or well designed
 
+The summary line of `npm run check` begins with **OK** only where no constraint is violated and none was left unjudged. Otherwise it says
+what came of them: `loads, but 2 constraints violated, 1 not judged`. A violated constraint is a warning, so the exit code is still 0;
+with `--strict` it is 1, and the line begins with `FAILED`.
+
 Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
 fault of the design; a part typed by a name nothing declares is a fault of the text, whatever the design. Each finding is
 about one of four things, and `npm run check` counts them (`about: 2 language, 1 design`):
