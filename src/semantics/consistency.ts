@@ -102,7 +102,9 @@ import {
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
+import { generalizationsOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
+import { limitsStated } from './stated-limits';
 import { requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -724,6 +726,17 @@ export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
   return el === undefined || !standsOutright(model, el);
 }
 
+const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
+/** The reading `model`, with the worklist `rows`, for a question that releases what the design states ({@link limitsStated}). */
+export function limitsHeld(model: Model, rows: readonly Obligation[]): Model {
+  const hit = heldReadings.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.reading;
+  const reading = limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id)));
+  heldReadings.set(model, { rev: model.rev, reading });
+  if (reading !== model) heldReadings.set(reading, { rev: reading.rev, reading });
+  return reading;
+}
+
 /**
  * The axioms this requirement set can reach, by shared symbols.
  *
@@ -816,6 +829,9 @@ interface Prepared {
  */
 function prepare(model: Model, withValues: boolean): Prepared {
   const stated = obligationsOf(model);
+  // What a part and a limit have of one definition is let go of for the part alone.
+  const held = withValues ? model : limitsHeld(model, stated);
+  if (held !== model) return prepare(held, withValues);
 
   // THE RELEASE. Everything that carries a literal value goes, unless the
   // caller asked for the other question — see {@link isDesignValueAxiom}.
@@ -1283,7 +1299,7 @@ function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<Ele
   const members = new Set(group.contracts.map((c) => c.id));
   const asked = (id: ElementId, row: Obligation): boolean => {
     const heir = model.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy' ? undefined : requirementReadIn(model, row)?.id;
-    return heir === undefined || heir === id || members.has(heir);
+    return heir === undefined || heir === id || members.has(heir) || (model.has(id) && generalizationsOf(model, id).some((g) => g.id === heir));
   };
   return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row))]));
 }

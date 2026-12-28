@@ -148,6 +148,15 @@ export function boundReading(model: Model, bound: ReadonlyMap<ElementId, Element
   return reading;
 }
 
+/** The reading `model` with what `change` adds to a copy of it. */
+export function readingFrom(model: Model, change: (copy: Model) => void): Model {
+  const reading = model.clone();
+  change(reading);
+  written.set(reading, writtenModel(model));
+  callsNotedAs(model, reading);
+  return reading;
+}
+
 const releases = new WeakMap<Model, { released: ReadonlySet<ElementId>; from: Model }>();
 
 /** The reading `model` with no value at the features `released` ({@link ./released-values}); each keeps what it was as `released`. */

@@ -90,7 +90,7 @@ import {
   type Refusal,
   type RefusalReason,
 } from './contracts';
-import { isDesignValueAxiom, isLiteralValueAxiom } from './consistency';
+import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { conforms } from './conformance';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal } from './defining-equation';
@@ -648,6 +648,9 @@ export function prepareBounds(
     opts.rows !== undefined && opts.rowsRev === model.rev && isCurrentWorklist(model, opts.rows)
       ? opts.rows
       : obligationsOf(model);
+
+  const held = opts.freeAll === true ? limitsHeld(model, stated) : model;
+  if (held !== model) return prepareBounds(held, { ...opts, rows: undefined });
 
   // THE RELEASE. `--free F` drops the axiom that PINS F, exactly as it does in
   // `verify`; `--free all` drops every feature value the file states, which is

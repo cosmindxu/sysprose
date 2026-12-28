@@ -349,8 +349,10 @@ describe('a clause is a clause however it is written, read or not (SysML 7.21.1)
       requirement named { subject e : D; require other; } requirement words { doc /* light */ subject e : D; } }`;
     const { out } = await cli('consistency', text);
     expect(out).toContain('  1 requirement(s) carry prose and no relation — no gate refused them\n');
-    expect(out).toContain('  2 requirement(s) have a clause and no relation of their own — see the line of each\n');
-    expect(out).toContain('P::high  0 relation(s) asserted, 0 refused — its clauses are on `P::High`, and are counted there\n');
+    expect(out).toContain('  1 requirement(s) have a clause and no relation of their own — see the line of each\n');
+    // `High` is asked by the one that is of it.
+    expect(out).toContain('P::high  1 relation(s) asserted, 0 refused\n');
+    expect(out).not.toMatch(/^ *P::High /m);
     // Of what `Cap` says something nothing tells: `low` says it, so it is asked there.
     expect(out).toContain('P::low  1 relation(s) asserted, 0 refused\n');
     expect(out).toContain('"words" carries prose and no relation, so it was not part of the question.');
