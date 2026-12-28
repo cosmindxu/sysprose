@@ -46,6 +46,15 @@ describe('a requirement in another', () => {
   }, 60_000);
 });
 
+describe('requirements that contradict each other', () => {
+  const both = 'requirement a { subject e : E; require constraint { e.n >= 5.0 } } requirement b { subject e : E; require constraint { e.n <= 3.0 } }';
+  it('leave no end to another value of the same part, and one to a value of another', async () => {
+    expect((await most(`${both} requirement c { subject e : E; require constraint { e.m <= 4.0 } }`))![0]).toBe('vacuous');
+    const other = 'part def F { attribute n : Real; } requirement a { subject e : F; require constraint { e.n >= 5.0 } } requirement b { subject e : F; require constraint { e.n <= 3.0 } }';
+    expect(await most(`${other} requirement c { subject e : E; require constraint { e.m <= 4.0 } }`)).toEqual(['optimum', 4]);
+  }, 60_000);
+});
+
 describe('a definition with no subject', () => {
   it('says what it says in the requirement that has one', async () => {
     expect(await onE(`${CAP} requirement low : Cap { subject e : E; attribute :>> x = e.m; } ${HIGH}`)).toMatchObject({ outcome: 'inconsistent', core: expect.arrayContaining(['low', 'high']) });

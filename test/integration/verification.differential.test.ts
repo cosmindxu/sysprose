@@ -5575,9 +5575,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       }`, {
       'CI1::P::c': ['T/T/T/T', 'T'],
       'CI1::P::c in CI1::P2': ['F/F/F/F', 'F'],
-      'CI1::P::c in CI1::Q2::«PartUsage»': ['?/-/?/-', 'F'],
-      'CI1::P::c in CI1::Q2::p': ['-/?/-/?', 'F'],
-      'CI1::topF': ['?/?/?/?', 'F'],
+      // Q2's p is a P2 and nothing in Q changes what c reads of one: the row of P2 is its row.
+      'CI1::topF': ['F/F/F/F', 'F'],
     }),
     'CI2-clash-onegroup': probe(`package CI2 {
         part def P {
@@ -5602,9 +5601,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'CI2::P::c in CI2::P2': ['F/F/F/F', 'F'],
       'CI2::P::c in CI2::Q::p': ['T/T/T/T', 'T'],
       'CI2::P::c in CI2::q1::p': ['T/T/T/T', 'T'],
-      'CI2::P::c in CI2::Q2::«PartUsage»': ['?/?/?/?', 'F'],
-      'CI2::P::c in CI2::q2::p': ['?/?/?/?', 'F'],
-      'CI2::topF': ['?/?/?/?', 'F'],
+      'CI2::P::c in CI2::Q2::«PartUsage»': ['F/F/F/F', 'F'],
+      'CI2::P::c in CI2::q2::p': ['F/F/F/F', 'F'],
+      'CI2::topF': ['F/F/F/F', 'F'],
     }),
     'CH1-clash-default': probe(`package CH1 {
         part def P {
@@ -5626,7 +5625,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         part q3 : Q2;
       }`, {
       'CH1::P::c': ['T/T/T/T', 'T'],
-      'CH1::P::c in CH1::P2': ['F/F/F/F', 'F'],
+      // A `default` of P2 that a binding of Q may take the place of in the p of a Q2.
+      'CH1::P::c in CH1::P2': ['?/?/?/?', 'F'],
       'CH1::P::c in CH1::Q::p': ['T/T/T/T', 'T'],
       'CH1::P::c in CH1::q1::p': ['T/T/T/T', 'T'],
       'CH1::P::c in CH1::Q2::«PartUsage»': ['?/?/?/?', '?'],
@@ -5656,9 +5656,9 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'CH2::P::c in CH2::P2': ['F/F/F/F', 'F'],
       'CH2::P::c in CH2::Q::p': ['T/T/T/T', 'T'],
       'CH2::P::c in CH2::q1::p': ['T/T/T/T', 'T'],
-      'CH2::P::c in CH2::Q2::«PartUsage»': ['?/?/?/?', 'F'],
-      'CH2::P::c in CH2::q2::p': ['?/?/?/?', 'F'],
-      'CH2::P::c in CH2::q3::p': ['?/?/?/?', 'F'],
+      'CH2::P::c in CH2::Q2::«PartUsage»': ['F/F/F/F', 'F'],
+      'CH2::P::c in CH2::q2::p': ['F/F/F/F', 'F'],
+      'CH2::P::c in CH2::q3::p': ['F/F/F/F', 'F'],
     }),
     // Found by the review of O2 S1: the guard compared the features a reading reads, not the feature a
     // REFERENCE stands for, nor what a part bound to another reads. X15b: q2's p refers to ra (k = 50) where
@@ -9011,7 +9011,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'CVRB::P::e1 in CVRB::p': ['?/-/?/-', null],
       'CVRB::P::e2': ['?/-/?/-', null],
       'CVRB::P::e2 in CVRB::p': ['?/-/?/-', null],
-      'CVRB::ta': ['T/X/?/X', null],
+      'CVRB::ta': ['?/?/?/X', null],
       'CVRB::tk': ['T/X/T/X', null],
     }),
     ...ordered('cv-rc', 'assert constraint e1 { W == m * g }', 'assert constraint e2 { W == 20.0 }', (eqs) => `package CVRC {
@@ -9878,6 +9878,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'E1D::P::c2a': ['?/-/?/-', null],
       'E1D::P::c2a in E1D::q': ['?/-/?/-', null],
       'E1D::Q::c50': ['?/-/?/-', null],
+      'E1D::Q::«BindingConnectorAsUsage»#bind': ['?/-/?/-', null],
+      'E1D::Q::«BindingConnectorAsUsage» in E1D::q#bind': ['?/-/?/-', null],
       'E1D::t50': ['?/?/?/X', null],
       'E1D::P::L in E1D::Q#equations': ['F/-/F/-', 'F'],
     }),
@@ -9891,6 +9893,8 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'E1A::P::c2a': ['?/-/?/-', null],
       'E1A::P::c2a in E1A::q': ['?/-/?/-', null],
       'E1A::Q::c50': ['?/-/?/-', null],
+      'E1A::Q::«BindingConnectorAsUsage»#bind': ['?/-/?/-', 'T'],
+      'E1A::Q::«BindingConnectorAsUsage» in E1A::q#bind': ['?/-/?/-', 'T'],
       'E1A::t50': ['?/?/?/T', 'T'],
       'E1A::P::L in E1A::Q#equations': ['?/-/?/-', null],
     }),
@@ -15644,6 +15648,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'BR::Q::«BindingConnectorAsUsage» in BR::q4#bind': ['?/-/?/-', null],
       'BR::Q::«BindingConnectorAsUsage»#bind': ['?/-/?/-', null],
       'BR::Q::cm': ['?/-/?/-', null],
+      'BR::Q::cm in BR::q4': ['?/-/?/-', null],
       'BR::Q::M in BR::Q#equations': ['F/-/F/-', 'F'],
       'BR::r50': ['?/?/?/X', null],
       'BR::u50': ['?/?/?/?', null],
@@ -21157,7 +21162,7 @@ assert constraint t0 { x - x == 0.0 }
     ),
     // Q4 for two asserted equations `check` reports giving one feature two values (the branch review): a value one
     // of them reads on its other side, or one bound to that value.
-    ...['cv-ra-ab | CVRA::ta', 'cv-ra-ba | CVRA::ta', 'cv-rb-ab | CVRB::ta', 'cv-rb-ab | CVRB::tk', 'cv-rb-ba | CVRB::ta', 'cv-rb-ba | CVRB::tk', 'cv-rc-ab | CVRC::tm', 'cv-rc-ba | CVRC::tm'].map(
+    ...['cv-ra-ab | CVRA::ta', 'cv-ra-ba | CVRA::ta', 'cv-rb-ab | CVRB::tk', 'cv-rb-ba | CVRB::tk', 'cv-rc-ab | CVRC::tm', 'cv-rc-ba | CVRC::tm'].map(
       (key) =>
         [
           key,

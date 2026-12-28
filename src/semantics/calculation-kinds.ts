@@ -119,11 +119,15 @@ export function featureNamed(model: Model, at: ElementRecord, node: Extract<Expr
   return steps[steps.length - 1]!;
 }
 
+/** The name a path starts with, `A::b` of `A::b.c`, each part in quotes. */
+export const headText = (node: Extract<ExprNode, { kind: 'ref' }>): string =>
+  [...(node.qualifier === undefined ? [] : refSegments(node.qualifier)), node.path[0]!].map((s) => `'${s.replace(/[\\']/g, '\\$&')}'`).join('::');
+
 /** The features a path read at `at` goes through, each the same one from the element itself and from what it stands in. */
 export function stepsNamed(model: Model, at: ElementRecord, node: Extract<ExprNode, { kind: 'ref' }>): ElementRecord[] {
   const text = refText(node);
-  const [last, ...rest] = node.path;
-  const head = [...(node.qualifier === undefined ? [] : refSegments(node.qualifier)), last!].map((s) => `'${s.replace(/[\\']/g, '\\$&')}'`).join('::');
+  const [, ...rest] = node.path;
+  const head = headText(node);
   const inner = model.has(at.id) ? at.id : at.ownerId;
   // The body of a definition is read by its own names alone; that of any other element is read in the scope of its owner.
   const [inside, beside] = [inner, at.eClass === 'ConstraintDefinition' ? inner : at.ownerId].map((s) => resolveFullName(model, head, s));

@@ -25,7 +25,7 @@ export interface Wanted {
   /** The parts, special definitions or interfaces it is read in with this answer; none for the place it is declared in. */
   at: readonly string[];
   truth: Truth;
-  form: 'sum' | 'parameters' | 'each' | 'ends' | 'bodies';
+  form: 'sum' | 'parameters' | 'each' | 'ends' | 'bodies' | 'said in a definition';
   /** Every value the constraint reads is the same as where it is declared, so the row there may stand for this place. */
   asDeclared?: boolean;
   /** The readers that may leave it open: a value a special replaces is not read at all, the numeric check reads no `A::b` and the others one that is a mass only in some units, and what is asserted is proved by none. */
@@ -159,6 +159,7 @@ class Forms {
   /** `forAll` over several parts nothing tells apart, over parts written out, and through a parameter. */
   each(n: number): void {
     const { d } = this;
+    if (d.chance(0.5)) { this.asked(n); return; }
     const mass = d.chance(0.6);
     const type = mass ? 'MassValue' : 'Real';
     const op = d.of(OPS);
@@ -183,8 +184,46 @@ class Forms {
     this.wants.push({ constraint: `h${n}::${name}`, at: [], truth, form: 'each' });
   }
 
+  /**
+   * More that `forAll` may ask of each part: a sum of what the part has, the one or the other of all of them, and that not all are
+   * so. Two amounts nobody states need not be one: where one is missing, all of them being on one side of a limit is `open`.
+   */
+  private asked(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.5);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const count = 2 + d.upTo(2);
+    const several = d.chance(0.6);
+    // each part has two amounts, of which one may be missing or stated by its definition alone
+    const usual = [this.amount(), this.amount()] as const;
+    const none = d.chance(0.25) ? d.upTo(2) : undefined;
+    const names = ['m', 'k'] as const;
+    const parts = Array.from({ length: several ? 1 : count }, () => names.map((_, i) => (none === i ? undefined : several || d.chance(0.5) ? usual[i]! : this.amount())));
+    const what = d.upTo(3);
+    const limit = this.near(d.of(what === 1 ? [usual[0], usual[1]] : [usual[0] + usual[1], this.amount() * 2]));
+    const test = what === 0 ? `sum((w.m, w.k)) ${op} most` : what === 1 ? `w.m ${op} most` : `w.m + w.k ${op} most`;
+    const of = ([m, k]: readonly (number | undefined)[]): Truth => this.judge(what === 1 ? m : this.add([m, k]), op, limit);
+    const said = parts.map(of);
+    const every: Truth = said.includes('false') ? 'false' : said.includes('open') ? 'open' : 'true';
+    const [held, broken] = [said.filter((t) => t === 'true').length, said.filter((t) => t === 'false').length];
+    const all = several ? `ws${n}` : `(${parts.map((_, i) => `w${n}x${i}`).join(', ')})`;
+    const asks = (body: string): string => `${all}->forAll {in w : W${n}; ${body}}`;
+    const shape = d.upTo(3);
+    const [text, truth]: [string, Truth] = shape === 0 ? [asks(test), every]
+      : shape === 1 ? [`${asks(test)} or ${asks(`not (${test})`)}`, held > 0 && broken > 0 ? 'false' : held === said.length || broken === said.length ? 'true' : 'open']
+      : [`not ${asks(test)}`, every === 'open' ? 'open' : every === 'true' ? 'false' : 'true'];
+    const own = names.map((k, i) => `attribute ${k} : ${type}${none === i ? '' : ` default = ${this.written(usual[i]!, mass)}`};`).join(' ');
+    const given = (p: readonly (number | undefined)[]): string => names.flatMap((k, i) => (p[i] === undefined || p[i] === usual[i] ? [] : [`attribute :>> ${k} = ${this.written(p[i]!, mass)};`])).join(' ');
+    this.out.push(
+      `part def W${n} { ${own} }`,
+      `part h${n} { attribute most : ${type} = ${this.written(limit, mass)}; ${several ? `part ws${n} : W${n}[${count}];` : parts.map((p, i) => `part w${n}x${i} : W${n} { ${given(p)} }`).join(' ')} constraint c${n} { ${text} } }`,
+    );
+    this.wants.push({ constraint: `h${n}::c${n}`, at: [], truth, form: 'each' });
+  }
+
   /** A body that stands elsewhere: at a usage, under a default, behind a clause; and what is given in one place only. */
-  bodies(n: number): void { this[this.d.of(['defaults', 'clause', 'required', 'twice', 'elsewhere', 'plain', 'relisted'] as const)](n); }
+  bodies(n: number): void { this[this.d.of(['defaults', 'clause', 'required', 'twice', 'elsewhere', 'plain', 'relisted', 'another', 'nearer', 'kinds'] as const)](n); }
 
   /** A default at the definition or at the usage, which a part may replace: by a redefinition, by a path or by a binding. */
   private defaults(n: number): void {
@@ -288,6 +327,107 @@ class Forms {
     }, ['a', 'most'], (v) => (mass || (!beside && v.most === undefined) ? 'all' : 'numeric'));
   }
 
+  /** The constraint of another part, named by a path: it says what it says of that part, and nothing of the one it is named in. */
+  private another(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [own, theirs, most] = [this.amount(), this.amount(), this.amount()];
+    const beside = d.chance(0.5);
+    const path = beside ? d.of([`o${n}.k`, `o${n}::k`]) : `h${n}.o${n}.k`;
+    const named = `constraint c${n} :> ${path};`;
+    this.out.push(
+      `part def V${n} { attribute a : ${type}; constraint k { a ${op} ${this.written(most, mass)} } }`,
+      `part h${n} : V${n} { attribute :>> a = ${this.written(own, mass)}; part o${n} : V${n} { attribute :>> a = ${this.written(theirs, mass)}; } ${beside ? named : `part i${n} { attribute a : ${type} = ${this.written(own, mass)}; ${named} }`} }`,
+    );
+    this.wants.push(
+      { constraint: `h${n}::${beside ? '' : `i${n}::`}c${n}`, at: [], truth: this.judge(theirs, op, most), form: 'bodies', mayBeOpen: 'all' },
+      { constraint: `V${n}::k`, at: [], truth: 'open', form: 'bodies' },
+      { constraint: `V${n}::k`, at: [`h${n}`], truth: this.judge(own, op, most), form: 'bodies' },
+      { constraint: `V${n}::k`, at: [`h${n}::o${n}`], truth: this.judge(theirs, op, most), form: 'bodies' },
+    );
+  }
+
+  /** A name that is one of the package and one the holder inherits: the inherited one is meant (KerML 8.2.3.5). */
+  private nearer(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [u, outer, inner] = [this.amount(), this.amount(), this.amount()];
+    const clause = d.of(['require', 'special', 'value'] as const);
+    if (clause === 'value') {
+      this.out.push(
+        `attribute top${n} : ${type} = ${this.written(outer, mass)};`, `constraint def K${n} { in p : ${type}; in q : ${type}; p ${op} q }`, `part def V${n} { attribute top${n} : ${type} = ${this.written(inner, mass)}; }`,
+        `part h${n} : V${n} { attribute a : ${type} = ${this.written(u, mass)}; constraint c${n} : K${n} { in p = a; in q = top${n}; } }`,
+      );
+      this.wants.push({ constraint: `h${n}::c${n}`, at: [], truth: this.judge(u, op, inner), form: 'bodies' });
+      return;
+    }
+    const lim = (most: number): string => `constraint lim${n} { in p : ${type}; in q : ${type} default = ${this.written(most, mass)}; p ${op} q }`;
+    const inherits = d.chance(0.7);
+    const [kind, use] = clause === 'require' ? ['requirement', `require lim${n} { in p = a; }`] : ['part', `constraint c${n} :> lim${n} { in p = a; }`];
+    this.out.push(lim(outer), `${kind} def V${n} { ${inherits ? lim(inner) : ''} }`, `${kind} h${n} : V${n} { attribute a : ${type} = ${this.written(u, mass)}; ${use} }`);
+    this.wants.push(
+      { constraint: `lim${n}`, at: [], truth: 'open', form: 'bodies' },
+      ...(inherits ? [{ constraint: `V${n}::lim${n}`, at: [], truth: 'open' as const, form: 'bodies' as const }] : []),
+      // one of the inherited ones that says something of its own beside what they say
+      { constraint: `h${n}::${clause === 'require' ? `lim${n}` : `c${n}`}`, at: [], truth: this.judge(u, op, inherits ? inner : outer), form: 'bodies', ...(clause === 'special' && inherits ? { mayBeOpen: 'all' as const } : {}) },
+    );
+  }
+
+  /** A list or an amount a part has from the kind a special gives it, `part :>> q : R;`, and one of the same kind that is no q. */
+  private kinds(n: number): void {
+    const { d } = this;
+    const op = d.of(OPS);
+    const [a, b, c] = this.amounts(3) as [number, number, number];
+    const listed = d.chance(0.5);
+    const again = d.chance(0.6);
+    const real = (v: number): string => this.written(v, false);
+    const count = 2 + d.upTo(2);
+    const [one, two] = listed ? [a + b, a + b + c] : [count * a, count * b];
+    const most = d.of([one, two, this.amount() * 2]);
+    this.out.push(
+      `part def Q${n} { attribute a : Real = ${real(a)}; attribute b : Real = ${real(b)}; attribute xs : Real[0..*] default = (a, b); attribute m : Real default = a; }`,
+      `part def R${n} :> Q${n} { ${listed ? `attribute :>> xs = (a, b, ${real(c)});` : 'attribute :>> m = b;'} }`,
+      `part def T${n} { ${listed ? `part q : Q${n} { constraint c${n} { sum(xs) ${op} ${real(most)} } }` : `part q : Q${n}[${count}]; constraint c${n} { sum(q.m) ${op} ${real(most)} }`} }`,
+      `part h${n} : T${n} { ${again ? `part :>> q : R${n};` : `part other : R${n};`} }`,
+      d.of([`part x${n} : Q${n}[0];`, `part x${n} : Q${n} { attribute :>> m := 1.0; }`, '']),
+    );
+    const at = listed ? `T${n}::q::c${n}` : `T${n}::c${n}`;
+    const more = again && listed ? { mayBeOpen: 'all' as const } : {};
+    this.wants.push(
+      { constraint: at, at: [], truth: this.judge(one, op, most), form: 'bodies', ...more },
+      { constraint: at, at: [listed ? `h${n}::q` : `h${n}`], truth: this.judge(again ? two : one, op, most), form: 'bodies', asDeclared: !again, ...more },
+    );
+  }
+
+  /** Two definitions of which neither is a special of the other, each with a default: what the parameter then has is said nowhere, unless they agree or something nearer says it. */
+  generals(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.6);
+    const type = mass ? 'MassValue' : 'Real';
+    const op = d.of(OPS);
+    const [u, least, first, own] = [this.amount(), this.amount(), this.amount(), this.amount()];
+    const second = d.chance(0.3) ? first : this.amount();
+    const q = (v: number): string => `in q : ${type} default = ${this.written(v, mass)};`;
+    // the same words, for one value in two units is a second thing to say
+    const one = q(first);
+    const two = first === second ? one : q(second);
+    const near = d.of(['usage', 'definition', 'none', 'none'] as const);
+    const order = d.chance(0.5) ? `A${n}, B${n}` : `B${n}, A${n}`;
+    const typed = near === 'definition' || d.chance(0.5);
+    this.out.push(
+      `constraint def K${n} { in p : ${type}; in q : ${type} default = ${this.written(least, mass)}; p ${op} q }`,
+      `constraint def A${n} :> K${n} { in p : ${type}; ${one} }`, `constraint def B${n} :> K${n} { in p : ${type}; ${two} }`,
+      ...(typed ? [`constraint def C${n} :> ${order} { in p : ${type};${near === 'definition' ? ` ${q(own)}` : ''} }`] : []),
+      `part h${n} { attribute a : ${type} = ${this.written(u, mass)}; constraint c${n} : ${typed ? `C${n}` : order} { in p = a;${near === 'usage' ? ` in q = ${this.written(own, mass)};` : ''} } }`,
+    );
+    const has = near !== 'none' ? own : first === second ? first : undefined;
+    this.wants.push({ constraint: `h${n}::c${n}`, at: [], truth: has === undefined ? 'none' : this.judge(u, op, has), form: 'bodies', mayBeOpen: 'proofs' });
+  }
+
   /** A plain number beside a mass, in the body or as the value of a parameter: which unit it is in is said nowhere. */
   private plain(n: number): void {
     const { d } = this;
@@ -327,7 +467,10 @@ class Forms {
   /** An interface definition with a constraint over its ends, and interfaces that connect ports with amounts of their own. */
   ends(n: number): void {
     const { d } = this;
-    if (d.chance(0.65)) { this.connected(n); return; }
+    const form = d.upTo(20);
+    if (form < 11) { this.connected(n); return; }
+    if (form < 15) { this.saidInDefinition(n); return; }
+    if (form < 17) { this.boundEnds(n); return; }
     const mass = d.chance(0.6);
     const type = mass ? 'MassValue' : 'Real';
     const op = d.of(OPS);
@@ -457,7 +600,7 @@ class Forms {
       if (three) return way === 1 ? ` connect (${paths.join(', ')});` : ` connect (${all.map(pair).join(', ')});`;
       return way === 1 ? ` connect ${paths[0]} to ${paths[1]};` : ` connect ${pair(0)} to ${pair(1)};`;
     };
-    const outside: string[] = [];
+    const outside: { name: string; path: string; op: Op; limit: number; reads: readonly (typeof ports)[number][] }[] = [];
     const count = 1 + d.upTo(3);
     for (let i = 1; i <= count; i++) {
       const special = again > 0 && d.chance(0.6);
@@ -482,8 +625,7 @@ class Forms {
         if (d.chance(0.4)) {
           const op = d.of(OPS), limit = this.amount(), name = `o${n}x${i}`, e = d.upTo(ends.length);
           const both = through && d.chance(0.5);
-          outside.push(`constraint ${name} { i${i}.${both ? 'both' : `${names[e]}.m`} ${op} ${this.written(limit, mass)} }`);
-          this.wants.push({ constraint: `${S}::${name}`, at: [], truth: this.judge(both ? this.add([to[0]!.v, to[1]!.v]) : to[e]!.v, op, limit), form: 'ends' });
+          outside.push({ name, path: `i${i}.${both ? 'both' : `${names[e]}.m`}`, op, limit, reads: both ? [to[0]!, to[1]!] : [to[e]!] });
         }
       }
     }
@@ -503,21 +645,140 @@ class Forms {
       lines.push(`interface k : H${n} connect ${swap ? 'w to v' : 'v to w'} { interface h : ${I}${wire(ends, [`x.${q}`, `y.${r}`])} }`);
       wants(1, `${S}::k::h`, [{ path: `${x}.${q}`, ...inner[x]![q] }, { path: `${y}.${r}`, ...inner[y]![r] }]);
     }
-    const all = `${lines.join(' ')} ${outside.join(' ')}`;
-    if (outside.length > 0 || d.chance(0.6)) this.out.push(`part ${S} { ${all} }`);
-    else {
-      // in a definition, whose parts have the same connections; one of them may have another amount at a port
-      const p = d.of(ports);
-      const other = d.chance(0.5);
-      this.out.push(`part def D${n} { ${all.replace(/ {2,}/g, ' ')} }`, `part ${S} : D${n};`);
-      // (a value written with `=` is the only one there is)
-      if (other && !p.fixed && !p.path.includes('.')) {
-        this.out.push(`part t${n} : D${n} { port :>> ${p.path} { attribute :>> m = ${this.written(this.amount(), mass)}; } }`);
+    const asks = outside.map((o) => `constraint ${o.name} { ${o.path} ${o.op} ${this.written(o.limit, mass)} }`).join(' ');
+    const all = `${lines.join(' ')} ${asks}`.replace(/ {2,}/g, ' ');
+    const says = (o: (typeof outside)[number], of: (p: (typeof ports)[number]) => number | undefined = (p) => p.v): Truth => this.judge(this.add(o.reads.map(of)), o.op, o.limit);
+    if (d.chance(0.6)) {
+      this.out.push(`part ${S} { ${all} }`);
+      for (const o of outside) this.wants.push({ constraint: `${S}::${o.name}`, at: [], truth: says(o), form: 'ends' });
+      return;
+    }
+    // in a definition, whose parts have the same connections; one of them may have another amount at a port
+    const p = d.of(ports);
+    // (a value written with `=` is the only one there is)
+    const other = d.chance(0.5) && !p.fixed && !p.path.includes('.') ? this.amount() : undefined;
+    this.out.push(`part def D${n} { ${all} }`, `part ${S} : D${n};`);
+    if (other !== undefined) this.out.push(`part t${n} : D${n} { port :>> ${p.path} { attribute :>> m = ${this.written(other, mass)}; } }`);
+    for (const w of this.wants) if (w.at.some((a) => a.startsWith(`${S}::`))) {
+      const at = w.at.map((a) => a.replace(`${S}::`, `D${n}::`));
+      this.wants[this.wants.indexOf(w)] = { ...w, at };
+    }
+    // the same is asked of the definition, in it, and of each of its parts, from beside them
+    for (const o of outside) {
+      const there = says(o, (x) => (x === p && other !== undefined ? other : x.v));
+      this.wants.push({ constraint: `D${n}::${o.name}`, at: [], truth: says(o), form: 'said in a definition' });
+      if (other !== undefined) this.wants.push({ constraint: `D${n}::${o.name}`, at: [`t${n}`], truth: there, form: 'said in a definition', ...(o.reads.includes(p) ? {} : { same: true as const }) });
+      for (const [part, truth] of [[S, says(o)], ...(other === undefined ? [] : [[`t${n}`, there] as const])] as const) {
+        this.out.push(`constraint ${part}${o.name} { ${part}.${o.path} ${o.op} ${this.written(o.limit, mass)} }`);
+        this.wants.push({ constraint: `${part}${o.name}`, at: [], truth, form: 'said in a definition' });
       }
-      for (const w of this.wants) if (w.at.some((a) => a.startsWith(`${S}::`))) {
-        const at = w.at.map((a) => a.replace(`${S}::`, `D${n}::`));
-        this.wants[this.wants.indexOf(w)] = { ...w, at };
-      }
+    }
+  }
+
+  /**
+   * What a definition says of a feature a connection in it connects, or that a reference in it is: an attribute has its value, is
+   * bound to it or is asserted to equal it, or it is read as it is. Asked in the definition and in a part of it, and from beside
+   * them. A part, or a special definition, may give the feature another amount, and what the definition says is then said of that.
+   */
+  private saidInDefinition(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.5);
+    const type = mass ? 'MassValue' : 'Real';
+    const usual = d.chance(0.5) ? this.amount() : undefined;
+    const v = d.chance(0.8) ? this.amount() : undefined;
+    const has = (m: number | undefined, how: string): string => (m === undefined ? '' : ` { attribute :>> m ${how} ${this.written(m, mass)}; }`);
+    const port = (text: string): string => (text.endsWith('}') ? text : `${text};`);
+    this.out.push(`port def P${n} { attribute m : ${type}${usual === undefined ? '' : ` default = ${this.written(usual, mass)}`}; }`);
+
+    // the feature p, by the name it is read by: the first end of a connection, or a reference
+    const kind = d.of(['interface', 'connection', 'flow', 'allocation', 'reference'] as const);
+    const how = d.of(['value', 'bound', 'asserted', 'as it is'] as const);
+    const wire = { interface: 'connect p to q', connection: 'connect p to q', flow: 'from p to q', allocation: 'allocate p to q', reference: '' }[kind];
+    const says = (path: string): string =>
+      how === 'value' ? `attribute g : ${type} = ${path};` : how === 'bound' ? `attribute g : ${type}; bind g = ${path};` : how === 'asserted' ? `attribute g : ${type}; assert constraint e${n} { g == ${path} }` : '';
+    // said in the definition of the connection, of its own end, or beside the connection
+    const inKind = kind !== 'reference' && how !== 'as it is' && d.chance(0.4);
+    if (kind !== 'reference') this.out.push(`${kind} def I${n} { end one : P${n}; end two : P${n};${inKind ? ` ${says('one.m')}` : ''} }`);
+    const through = kind === 'reference' ? 'r.m' : 'i.one.m';
+    const read = how === 'as it is' ? through : inKind ? 'i.g' : 'g';
+    const op = d.of(OPS), limit = this.amount();
+    const asked = (name: string, path: string): string => `constraint ${name} { ${path} ${op} ${this.written(limit, mass)} }`;
+    const link = kind === 'reference' ? `ref port r : P${n} = p;` : `${kind} i : I${n} ${wire};`;
+    this.out.push(`part def D${n} { ${port(`port p : P${n}${has(v, 'default =')}`)} port q : P${n}; ${link} ${inKind || how === 'as it is' ? '' : says(through)} ${asked(`c${n}`, read)} }`.replace(/ {2,}/g, ' '));
+    const plain = v ?? usual;
+    const truth = (m: number | undefined): Truth => this.judge(m, op, limit);
+    const form = 'said in a definition';
+    this.wants.push({ constraint: `D${n}::c${n}`, at: [], truth: truth(plain), form });
+    // what is asserted is true in every part, for g has its value from it
+    if (how === 'asserted') {
+      const constraint = `${inKind ? `I${n}` : `D${n}`}::e${n}`;
+      const parts = [`D${n}`, `s${n}`, `t${n}`, `E${n}`, `A${n}::x`, `b${n}::x`, `b${n}::«PartUsage»`];
+      for (const at of [[], [...parts, ...parts.map((x) => `${x}::i`)]]) this.wants.push({ constraint, at, truth: 'true', form, mayBeOpen: 'all' });
+    }
+
+    const w = this.amount();
+    const again = `port :>> p { attribute :>> m = ${this.written(w, mass)}; }`;
+    this.out.push(`part s${n} : D${n};`);
+    const parts: [string, number | undefined][] = [[`s${n}`, plain]];
+    const where: string[] = [];
+    const deep = d.upTo(3);
+    if (deep === 0) {
+      this.out.push(`part t${n} : D${n} { ${again} }`);
+      parts.push([`t${n}`, w]);
+      where.push(`t${n}`);
+    } else if (deep === 1) {
+      this.out.push(`part def E${n} :> D${n} { ${again} }`, `part t${n} : E${n};`);
+      parts.push([`t${n}`, w]);
+      where.push(`E${n}`, `t${n}`);
+    } else {
+      // a part of a part, retyped or given its amount further down
+      const retyped = d.chance(0.5);
+      if (retyped) this.out.push(`part def E${n} :> D${n} { ${again} }`);
+      this.out.push(`part def A${n} { part x : D${n}; ${asked(`k${n}`, `x.${read}`)} }`, `part b${n} : A${n} { part :>> x${retyped ? ` : E${n};` : ` { ${again} }`} }`);
+      this.wants.push({ constraint: `A${n}::k${n}`, at: [], truth: truth(plain), form }, { constraint: `A${n}::k${n}`, at: [`b${n}`], truth: truth(w), form });
+      parts.push([`b${n}.x`, w]);
+      where.push(...(retyped ? [`E${n}`] : []), `b${n}::x`, `b${n}::«PartUsage»`);
+    }
+    this.wants.push({ constraint: `D${n}::c${n}`, at: where, truth: truth(w), form }, { constraint: `D${n}::c${n}`, at: [`s${n}`, `A${n}::x`], truth: truth(plain), form, same: true });
+    parts.forEach(([part, m], i) => {
+      this.out.push(asked(`o${n}x${i}`, `${part}.${read}`));
+      this.wants.push({ constraint: `o${n}x${i}`, at: [], truth: truth(m), form });
+    });
+  }
+
+  /**
+   * A connection whose definition binds its ends to one another, or a value of them: the feature that states an amount gives it
+   * to the other, whose own is a default or none. Read by the name of that other feature, in a definition and in parts of it.
+   */
+  private boundEnds(n: number): void {
+    const { d } = this;
+    const mass = d.chance(0.5);
+    const type = mass ? 'MassValue' : 'Real';
+    const usual = d.chance(0.5) ? this.amount() : undefined;
+    const [v, beside, limit] = [this.amount(), this.amount(), this.amount()];
+    const op = d.of(OPS);
+    const turned = d.chance(0.5);
+    const kind = d.of(['interface', 'connection'] as const);
+    const own = d.chance(0.5);
+    const form = 'said in a definition';
+    const asked = (name: string, path: string): string => `constraint ${name} { ${path} ${op} ${this.written(limit, mass)} }`;
+    this.out.push(
+      `port def P${n} { attribute m : ${type}${usual === undefined ? '' : ` default = ${this.written(usual, mass)}`}; }`,
+      `${kind} def I${n} { end one : P${n}; end two : P${n}; bind ${d.of(['one.m = two.m', 'two.m = one.m', 'one = two'])}; }`,
+      `part def D${n} { port p : P${n} { attribute :>> m = ${this.written(v, mass)}; } port q : P${n}${own ? ` { attribute :>> m default = ${this.written(beside, mass)}; }` : ';'} ${kind} i : I${n} connect ${turned ? 'q to p' : 'p to q'}; ${asked(`c${n}`, 'q.m')} }`,
+      `part s${n} : D${n};`,
+      asked(`o${n}`, `s${n}.q.m`),
+    );
+    const truth = this.judge(v, op, limit);
+    this.wants.push(
+      { constraint: `D${n}::c${n}`, at: [], truth, form },
+      { constraint: `D${n}::c${n}`, at: [`s${n}`, `t${n}`], truth, form, same: true },
+      { constraint: `o${n}`, at: [], truth, form },
+    );
+    // another default gives way as the first does
+    if (d.chance(0.5)) {
+      this.out.push(`part t${n} : D${n} { port :>> q { attribute :>> m default = ${this.written(this.amount(), mass)}; } }`, asked(`r${n}`, `t${n}.q.m`));
+      this.wants.push({ constraint: `r${n}`, at: [], truth, form });
     }
   }
 }
@@ -527,6 +788,14 @@ export function drawEnds(seed: number): DrawnForms {
   const f = new Forms(seed);
   const n = 1 + new Draw(seed).upTo(3);
   for (let i = 1; i <= n; i++) f.ends(i);
+  return { text: f.text(), wants: f.wants };
+}
+
+/** The model of `seed` with constraints of two definitions, neither a special of the other: no proof is made over a text with one. */
+export function drawGenerals(seed: number): DrawnForms {
+  const f = new Forms(seed);
+  const n = 1 + new Draw(seed).upTo(3);
+  for (let i = 1; i <= n; i++) f.generals(i);
   return { text: f.text(), wants: f.wants };
 }
 

@@ -102,6 +102,7 @@ import {
   isCurrentWorklist,
   isFreedValueAxiom,
   obligationsOf,
+  reachesAnything,
   reachOfRow,
   reachedBy,
   refusalReaches,
@@ -539,6 +540,25 @@ interface Prepared {
   variables: EncodeVariable[];
   nonlinear: boolean;
   syntacticNonlinear: boolean;
+  /**
+   * What is asserted besides of the thing the measure is of, and shares no variable with it. It moves no end, and where it cannot hold
+   * there is no such thing: of an E whose requirements contradict each other `E::b` has no least value.
+   */
+  beside: { assertions: Assertion[]; variables: EncodeVariable[] };
+}
+
+/** `P::E::` for `P::E::o::v`: the name everything begins with that is said of the thing the measure is of. */
+function thingOf(model: Model, measureName: string): string {
+  const steps = measureName.split('::');
+  const packages = new Set(model.all().filter((e) => e.eClass.endsWith('Package') && e.attrs.isLibrary !== true).map((e) => model.qualifiedName(e.id)));
+  let n = 0;
+  while (n < steps.length - 1 && packages.has(steps.slice(0, n + 1).join('::'))) n++;
+  return n < steps.length - 1 ? `${steps.slice(0, n + 1).join('::')}::` : measureName;
+}
+
+/** The variables of `assertions`, each once. */
+function variablesOf(assertions: readonly Assertion[]): EncodeVariable[] {
+  return [...new Map(assertions.flatMap((a) => a.rows).flatMap((r) => r.vars).reverse().map((v) => [v.qualifiedName, v] as const)).values()].reverse();
 }
 
 /**
@@ -696,6 +716,7 @@ export function prepareBounds(
       features: r.flatMap((x) => x.features),
       symbols: r.flatMap((x) => x.symbols),
       extraDeps: r.flatMap((x) => x.extraDeps ?? []),
+      anything: r.some(reachesAnything),
     };
   };
   for (const row of encoded) {
@@ -759,15 +780,10 @@ export function prepareBounds(
   features.add(measureId);
   const relevant = refusedReach.filter((r) => refusalReaches(r.reach, { features, symbols: reachedSet.symbols }));
   const relevantRefusals = once(relevant.map((r) => r.axiom));
-  const variables: EncodeVariable[] = [];
-  const seen = new Set<string>();
-  for (const a of kept) {
-    for (const v of a.rows.flatMap((r) => r.vars)) {
-      if (seen.has(v.qualifiedName)) continue;
-      seen.add(v.qualifiedName);
-      variables.push(v);
-    }
-  }
+  const variables = variablesOf(kept);
+  const thing = thingOf(run.model, measureName);
+  const others = assertions.filter((a) => !kept.includes(a));
+  const beside = reachable(others, others.flatMap(readsOf).filter((name) => name.startsWith(thing))).kept;
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
   const read = free.has(measureName) ? undefined : operandDerivation(model, measureId);
   const equated =
@@ -790,6 +806,7 @@ export function prepareBounds(
     variables,
     nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
     syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
+    beside: { assertions: beside, variables: variablesOf(beside) },
   };
 }
 
@@ -1053,12 +1070,21 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
   // STEP 0: can the axioms hold together at all? A bound over an unsatisfiable
   // set is entailed by a contradiction, exactly as a refinement obligation is,
   // and the core is what makes the row actionable. Its model is never read.
-  const consistency = await opts.backend.check(script.text, {
+  let consistency = await opts.backend.check(script.text, {
     timeoutMs: opts.timeoutMs,
     variables: script.symbols,
     witness: false,
   });
   checks += 1;
+  // And what else is said of the same thing ({@link Prepared.beside}): it shares no variable, so it is a question of its own.
+  if (consistency.status !== 'unsat' && prepared.beside.assertions.length > 0) {
+    const { assertions, variables } = prepared.beside;
+    const is = (k: 'nonlinear' | 'syntacticNonlinear'): boolean => assertions.some((a) => a.rows.some((r) => r.encoded?.[k] === true));
+    const other = encodeScript({ variables, assertions: assertions.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
+    const held = await opts.backend.check(other.text, { timeoutMs: opts.timeoutMs, variables: other.symbols, witness: false });
+    checks += 1;
+    if (held.status === 'unsat') consistency = held;
+  }
   const vacuityCore = consistency.status === 'unsat' ? sortedCore(consistency.core) : [];
 
   const bounds: Bound[] = [];
@@ -1409,9 +1435,9 @@ function boundRow(
       code: 'verification/not-evaluable',
       detail:
         `the ${word} of \`${name}\` was computed over a PARTIAL axiom set: ` +
-        `${prepared.relevantRefusals.length} relation(s) a gate refused share a symbol with what this ` +
+        `${prepared.relevantRefusals.length} relation(s) a gate refused read, or may read, what this ` +
         `objective reaches (${prepared.relevantRefusals
-          .map((r) => `${r.qualifiedName}: ${r.reason}`)
+          .map((r) => `${r.qualifiedName}: ${r.reason}${r.reason === 'unread-definition' ? `, ${r.detail}` : ''}`)
           .join('; ')}), and the very relation that was dropped may be the one that bounds it. A bound ` +
         `over a widened space is looser than the model’s, so none is claimed. ${census}`,
     };

@@ -47,11 +47,11 @@ import {
 import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
-import { boundThroughEnds, endIsRead, endUnread, isConnectedEnd, endUnreadBecause, usagesWithEnds } from './connected-ends';
+import { endIsRead, endUnread, endUnreadBecause, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { isKindOf } from './metaclasses';
-import { isAbsentValue, isReleasedIn } from './path-values';
+import { isAbsentValue, isReleasedIn, unreadHere } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
 import { isNonNormativeStatement } from './statement-kind';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
@@ -350,7 +350,7 @@ export interface ReadOtherwise {
    * as one of what that instance's feature is ({@link
    * DefiningEquations.subsettingOtherwise}).
    */
-  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end' | 'bound-end';
+  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end' | 'held-back';
   /** The `satisfy` relationship, the requirement usage, the reference, the valueless redefinition, or the subsetting usage. */
   written: ElementRecord;
   /**
@@ -3915,7 +3915,9 @@ export class DefiningEquations {
   /**
    * The user contexts that SPECIALISE `typeId` — every usage typed by it and
    * every definition or usage that specialises it, transitively — in model
-   * order. Implicit connector-end copies are no context of their own.
+   * order. Implicit connector-end copies are no context of their own, and nor is
+   * an end that is put in for a connection ({@link ./connected-ends}): it is the
+   * feature it is connected to, which is one.
    */
   specialisersOf(typeId: ElementId): readonly ElementRecord[] {
     if (!this.specialised) {
@@ -3927,7 +3929,7 @@ export class DefiningEquations {
         else out.set(g.id, [x]);
       };
       for (const x of this.model.all()) {
-        if (x.attrs.isLibrary === true || x.attrs.implicit === true) continue;
+        if (x.attrs.isLibrary === true || x.attrs.implicit === true || isAddedForEnds(x)) continue;
         // A `satisfy R by x` specialises R, and what R specialises.
         const satisfied = this.satisfaction(x.id);
         if (satisfied) {
@@ -6717,7 +6719,8 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       // (`in port cap = drone.battery.capacity`, a value only the call reads):
       // then the partner's reading is the whole of it.
       const quiet = silent(e, holder, 0, true);
-      const named = valuePartners(model, e, path)
+      // What a reading says of a value it leaves out names nothing of the model ({@link unreadHere}).
+      const named = (unreadHere(e) !== undefined ? [] : valuePartners(model, e, path))
         .filter(({ partner }) => !quiet || ![...kinds(e)].every((t) => kinds(partner).has(t)))
         .flatMap(({ links: through }) => through);
       if (named.length > 0) partners.set(e.id, [...new Set(named)]);
@@ -7697,16 +7700,11 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
     }
   }
   for (const f of model.all()) {
-    const reason = endUnread(f);
-    const usage = f.ownerId === null || reason === undefined ? undefined : model.get(f.ownerId);
-    if (usage === undefined || taint.has(f.id)) continue;
+    const kind = endUnread(f) !== undefined ? 'end' : heldBack(f) !== undefined ? 'held-back' : undefined;
+    const holder = f.ownerId === null || kind === undefined ? undefined : model.get(f.ownerId);
+    if (kind === undefined || holder === undefined || taint.has(f.id)) continue;
     taint.set(f.id, { source: f });
-    why.set(f.id, { kind: 'end', written: usage, scope: usage, path: effectiveNameOf(model, f) ?? '', instance: undefined, redefined: f });
-  }
-  for (const { port, name, usage, binding } of boundThroughEnds(model)) {
-    if (taint.has(port.id)) continue;
-    taint.set(port.id, { source: port });
-    why.set(port.id, { kind: 'bound-end', written: usage, scope: model.get(binding.ownerId ?? '') ?? usage, path: name, instance: undefined, redefined: port });
+    why.set(f.id, { kind, written: holder, scope: holder, path: effectiveNameOf(model, f) ?? '', instance: undefined, redefined: f });
   }
   // What subsets one by reference (`ref part r2 ::> r;`) too, as {@link subsettingTaint} follows.
   if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')]);
@@ -7778,7 +7776,8 @@ function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrow
       const target = r.target?.[0] !== undefined ? model.get(r.target[0]) : undefined;
       const source = r.source?.[0] !== undefined ? model.get(r.source[0]) : undefined;
       const hit = target ? taint.get(target.id)?.source : undefined;
-      if (hit && source && !(r.eClass === 'Redefinition' && isConnectedEnd(source))) join(source, hit);
+      // What redefines a value a connection says more of is said more of, or not, by itself ({@link heldBack}).
+      if (hit && source && !(r.eClass === 'Redefinition' && (isConnectedEnd(source) || heldBack(target!) !== undefined))) join(source, hit);
     }
   }
 }
@@ -7991,6 +7990,15 @@ function satisfierRefusal(
   const missing = at === undefined ? [] : valuelessThroughEnds(model, at.contextId, expression);
   const first = missing.length === 0 ? '' : `${missing.map((n) => `\`${n}\``).join(' and ')} ${missing.length === 1 ? 'has' : 'have'} no value here; besides, `;
   return `${first}${satisfierSentence(model, answer)}`;
+}
+
+/**
+ * {@link equatedPartsRefusal} of a row that has no value for something it reads, where a connection is why: an end that is not
+ * read, or a value a connection says another of. `undefined` where neither is.
+ */
+export function connectionRefusal(model: Model, relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
+  const kind = satisfierTaint(model).failed === undefined ? satisfierAnswer(model, relationId, expression, at)?.kind : undefined;
+  return kind === 'end' || kind === 'held-back' ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
 }
 
 /** The names of `expression`, read in the usage `contextId`, that go through one of its ends to a feature nothing gives a value. */
@@ -8737,10 +8745,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
       ? `\`${name}\` in ${where} says something of its own, and ${nm(via)} subsets more than one usage, which joins it with the others: ${reads}, never as one of them${rows}`
       : `\`${name}\` in ${where} is one usage with ${nm(sayer)}, which says something of its own (${nm(via)} subsets more than one usage, which joins them): ${reads}, never as the ${nm(sayer)} it is${rows}`;
   }
-  if (s.kind === 'bound-end' && s.redefined) {
-    const port = effectiveNameOf(model, s.redefined) ?? '';
-    return `\`${effectiveNameOf(model, s.written) ?? `«${s.written.eClass}»`}\` connects \`${port}\`, and a binding of ${where} gives its \`${s.path}\` a value in place of the default it has, which this tool does not carry to \`${port}\`${so(`no relation that reads through \`${port}\``)}`;
-  }
+  if (s.kind === 'held-back' && s.redefined) return `${heldBack(s.redefined)}${so('no relation that reads it')}`;
   if (s.kind === 'subsetting' && s.chain && s.subsetter) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;
     const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
@@ -14436,6 +14441,7 @@ function abstentionSentence(
       const v = f && rootEl ? endValue(model, f, rootEl, path) : undefined;
       if (v?.kind !== 'default') return path;
       const g = v.source;
+      if (unreadHere(g) !== undefined) return `${path} (not read)`;
       const text = typeof g.attrs.valueText === 'string' ? g.attrs.valueText : String(g.attrs.value).trim();
       const unit = typeof g.attrs.unit === 'string' && g.attrs.unit !== '' ? ` [${g.attrs.unit}]` : '';
       return `${path} (default ${text}${unit})`;
@@ -17802,6 +17808,7 @@ function writtenName(model: Model, f: ElementRecord): string {
 
 /** A feature's value as written, its unit beside it. */
 function writtenValue(f: ElementRecord): string {
+  if (unreadHere(f) !== undefined) return 'a value that is not read';
   const text = typeof f.attrs.valueText === 'string' ? f.attrs.valueText : String(f.attrs.value);
   return typeof f.attrs.unit === 'string' && f.attrs.unit !== '' ? `${text} [${f.attrs.unit}]` : text;
 }
@@ -18261,4 +18268,49 @@ export function headBindingSentence(model: Model, c: HeadBindingConflict): strin
     `${writtenName(model, c.stated)} = ${writtenValue(c.stated)} where ${writtenName(model, c.other)} = ${writtenValue(c.other)} — a binding holds ` +
     'in every instance, as a value written with `=` does, so the model states both values'
   );
+}
+
+/**
+ * The feature a binding end is read as: the end itself, or — for a redefinition that states nothing, the implicit copy a
+ * `bind cap = cell.x` creates of Cell's `x` — the feature whose value it reads ({@link DefiningEquations.carrier}), the one
+ * symbol every relation over `cell.x` already reads. Bound to the copy, the equality met no relation: `refine` read CellReq's
+ * `c.x <= 1.0` on `Cell::x` and γ on `Pack::cell::x`, and called a decomposition that holds "not refined"; and the numeric
+ * reader solved for a variable nothing fixes, and read P's `len default = 2.0 [km]` as 2 m.
+ *
+ * Below a reference that is given another feature (`bind g = r.m` over `ref port r : P = p`, in the element `holder`), it is
+ * the feature `r.m` names there, p's m: the copy in r redefines P's m, whose default g was given.
+ */
+export function carriedEnd(model: Model, id: ElementId | undefined, holder: ElementId | null): ElementId | undefined {
+  const end = id !== undefined ? model.get(id) : undefined;
+  if (!end || end.ownerId == null) return id;
+  if (holder !== null && end.ownerId !== holder && givenAbove(model, end, holder)) {
+    const path = pathBelow(model, end.id, holder);
+    const named = path === undefined ? undefined : sharedDefinitions(model).scope(holder, 'all').get(path);
+    if (named !== undefined && named !== end.id) return named;
+  }
+  return sharedDefinitions(model).carrier(end.ownerId, end).id;
+}
+
+/** Does a feature between `f` and `holder` have its value from another one, itself or by what it redefines? */
+function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
+  for (const a of model.ancestors(f.id)) {
+    if (a.id === holder) return false;
+    if ([a, ...redefinedClosure(model, a)].some((g) => typeof g.attrs.value === 'string')) return true;
+  }
+  return false;
+}
+
+/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
+export function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
+  const segments: string[] = [];
+  const seen = new Set<ElementId>();
+  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
+    if (seen.has(cur.id)) return undefined;
+    seen.add(cur.id);
+    const name = effectiveNameOf(model, cur);
+    if (name === undefined) return undefined;
+    segments.unshift(name);
+  }
+  return undefined;
 }

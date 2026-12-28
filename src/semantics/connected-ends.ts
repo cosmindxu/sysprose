@@ -14,8 +14,9 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage } from '@core/index';
-import { effectiveFeatures, effectiveNameOf, generalizationsOf, isEmptyCopy, redefinedClosure } from './inheritance';
-import { featureNamed, land, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
+import { isKindOf } from './metaclasses';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEmptyCopy, isParameter, redefinedClosure } from './inheritance';
+import { featureNamed, land, leaveUnread, segmentsOf, STEP_KINDS, valuesBelow, withholdBelow } from './path-values';
 import { resolveName } from './resolve-names';
 
 /** A usage that has ends: a connection, an interface, a flow, an allocation, a binding, or one kept as written. */
@@ -70,7 +71,9 @@ function usagesUncached(model: Model): UsageWithEnds[] {
   const definitions = [...byOwner.keys()].flatMap((id) => model.get(id) ?? []).filter((d) => isDefinition(d.eClass));
   const out: UsageWithEnds[] = [];
   for (const usage of model.all()) {
-    if (usage.attrs.isLibrary === true || usage.ownerId === null || isDefinition(usage.eClass) || usage.id.endsWith(RELATION)) continue;
+    if (usage.attrs.isLibrary === true || usage.ownerId === null || isDefinition(usage.eClass) || usage.attrs.relationOf !== undefined) continue;
+    // A subject, or another parameter, stands for what is given for it, and connects nothing itself: it reads as its definition does.
+    if (isParameter(usage)) continue;
     const text = usage.attrs.unparsedText;
     if (typeof text === 'string') {
       // What it connects is not read, so of a definition its text names no end is.
@@ -123,35 +126,15 @@ export const endUnread = (f: ElementRecord): string | undefined => (typeof f.att
 /** Is `f` an end the reading gives the feature it is connected to? What that is stands in place of what a general connects it to. */
 export const isConnectedEnd = (f: ElementRecord): boolean => typeof f.attrs.connectedEnd === 'string';
 
-/** A feature that is connected to an end, and what the connection binds that end's feature `name` to. */
-export interface BoundThroughEnd { port: ElementRecord; name: string; usage: ElementRecord; binding: ElementRecord }
+/** Is the value of `f` one the reading gives for the ends of a connection: which feature an end is, or why it is not read? The text states none there. */
+export const isValueForEnds = (f: ElementRecord): boolean => isAddedForEnds(f) || isConnectedEnd(f) || endUnread(f) !== undefined;
 
-/**
- * The connected features a default of which a binding of the connection gives way to: `bind a.dia = b.dia;` in an interface
- * definition joins the dia of the two ports each interface connects, and a reading of one of the ports sees none of it.
- */
-export function boundThroughEnds(model: Model): BoundThroughEnd[] {
-  const found: BoundThroughEnd[] = [];
-  for (const u of usagesWithEnds(model)) {
-    const said = model.children(u.usage.id).filter(isConnectedEnd);
-    if (said.length === 0) continue;
-    for (const binding of [u.usage, ...u.generals].flatMap((g) => model.children(g.id)).filter((c) => c.eClass === BINDING)) {
-      for (const side of [binding.source?.[0], binding.target?.[0]]) {
-        const steps = side === undefined ? [] : usagesDownTo(model, side);
-        const at = steps.findIndex((f) => said.some((e) => e.id === f.id || redefinedClosure(model, e).some((g) => g.id === f.id)));
-        const end = at < 0 ? undefined : said.find((e) => e.id === steps[at]!.id || redefinedClosure(model, e).some((g) => g.id === steps[at]!.id));
-        const port = end === undefined ? undefined : model.get(String(end.attrs.connectedEnd));
-        if (port === undefined) continue;
-        const names = steps.slice(at + 1).map((f) => effectiveNameOf(model, f) ?? '');
-        let f: ElementRecord | undefined = port;
-        for (const name of names) f = f === undefined ? undefined : featureNamed(model, f.id, name);
-        const stated = f === undefined ? undefined : [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
-        if (stated?.attrs.defaultValue === true) found.push({ port, name: names.join('.'), usage: u.usage, binding });
-      }
-    }
-  }
-  return found;
-}
+/** What the reading leaves the value of `f` unread for, where a connection says another or a further one of it ({@link saidThroughEnds}). */
+export const heldBack = (f: ElementRecord): string | undefined => (typeof f.attrs.heldBack === 'string' ? f.attrs.heldBack : undefined);
+
+/** Is `f` an end that is connected to an attribute, so that it has a value itself? */
+export const isEndOfAttribute = (model: Model, f: ElementRecord): boolean =>
+  isConnectedEnd(f) && endUnread(f) === undefined && isKindOf(model.get(f.attrs.connectedEnd as ElementId)?.eClass ?? '', 'AttributeUsage');
 
 const BINDING = 'BindingConnectorAsUsage';
 
@@ -162,32 +145,30 @@ function usagesDownTo(model: Model, id: ElementId): ElementRecord[] {
   return out;
 }
 
-/**
- * An allocation, a flow or a succession is a relationship here and holds no features, so in the reading a usage has its
- * place and its ends, and the relationship stands beside it under this id.
- */
-const RELATION = '::relation';
+/** Is `e` an element the reading adds for the ends of a connection? The model as written has none of them, and no report shows one. */
+export const isAddedForEnds = (e: ElementRecord): boolean => e.attrs.addedForEnds !== undefined;
 
 /**
- * The reading `model` with each of those relationships in its own place again, and no usage in it; `model` where it has none.
- * For a report on what flows and allocations join: they carry one another there, and what is written in one is in it. An end of
- * one is then not read, and no value through it.
+ * The reading `model` with each relationship that has a usage in its place ({@link putIn}) in its own place again, and no usage
+ * in it; `model` where it has none. For a report on what flows and allocations join: they carry one another there, and what is
+ * written in one is in it. An end of one is then not read, and no value through it.
  */
 export function relationsPutBack(model: Model): Model {
-  const relations = [...model.all()].filter((e) => e.id.endsWith(RELATION));
+  const relations = [...model.all()].filter((e) => e.attrs.relationOf !== undefined);
   if (relations.length === 0) return model;
   const m = model.clone();
-  for (const { id, eClass, source, target, attrs } of relations) {
-    const usage = stoodInFor(id);
-    for (const c of m.children(usage)) if (c.id.startsWith(`${usage}::end::`) || (c.eClass === 'FeatureTyping' && c.id.startsWith(`${usage}::`))) m.remove(c.id);
-    m.update(usage, { eClass, ...(source && { source }), ...(target && { target }), attrs });
-    m.remove(id);
+  for (const relation of relations) {
+    const { eClass, source, target, attrs } = relation;
+    const usage = stoodInFor(relation);
+    for (const c of m.children(usage)) if (c.attrs.addedForEnds === usage) m.remove(c.id);
+    m.update(usage, { eClass, ...(source && { source }), ...(target && { target }), attrs: { ...attrs, relationOf: undefined } as unknown as Record<string, AttrValue> });
+    m.remove(relation.id);
   }
   return m;
 }
 
-/** The element of the written model an added one stands for. */
-export const stoodInFor = (id: ElementId): ElementId => (id.endsWith(RELATION) ? id.slice(0, -RELATION.length) : id);
+/** The element of the written model that `e` stands for: the usage whose relationship it is, or itself. */
+export const stoodInFor = (e: ElementRecord): ElementId => (typeof e.attrs.relationOf === 'string' ? e.attrs.relationOf : e.id);
 
 /** Is the end `end` of `u` given a value, or a reason it has none, in the reading `model`? */
 export function endIsRead(model: Model, u: UsageWithEnds, end: ElementRecord): boolean {
@@ -264,15 +245,16 @@ function connectedBy(model: Model, u: ElementRecord, places: readonly Place[]): 
 
 /**
  * What the connection `usage` itself connects at each of its ends, for a report on what a connection joins: the features that
- * declare the end, the most specific first, and what is connected there. Or why that is not known: of ends that are written in
- * another order than its definition has them, say, which is which is not guessed.
+ * declare the end, the most specific first, what is connected there, and the path to it from where the connection is written.
+ * Or why that is not known: of ends that are written in another order than its definition has them, say, which is which is not
+ * guessed.
  */
-export function connectedAtPlaces(model: Model, usage: ElementRecord): { places: { end: readonly ElementRecord[]; to: readonly ElementId[] }[] } | { why: string } {
+export function connectedAtPlaces(model: Model, usage: ElementRecord): { places: { end: readonly ElementRecord[]; to: readonly ElementId[]; by: readonly string[] }[] } | { why: string } {
   if (usage.attrs.unparsedText !== undefined) return { why: 'it is kept as written and not read' };
   const of = placesOf(model, usage, namedDefinitions(model, usage));
   if ('why' in of) return of;
   const by = connectedBy(model, usage, of.places);
-  return 'why' in by ? by : { places: of.places.map((end, i) => ({ end, to: by.at[i]!.map((c) => c.to) })) };
+  return 'why' in by ? by : { places: of.places.map((end, i) => ({ end, to: by.at[i]!.map((c) => c.to), by: by.at[i]!.map((c) => c.path) })) };
 }
 
 /** `w.n` for the n of the part w beside `u`: a path that ends at a feature of one part of the model is kept as that feature alone. */
@@ -292,12 +274,15 @@ const quote = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) ? name : `'
 /** What an end of a usage is connected to, where the walk of a path comes to one. */
 type FollowEnd = (usage: ElementId, end: ElementRecord) => ElementRecord | undefined;
 
+/** The names of a path, one or more. */
+const namesOf = (path: string): string[] | undefined => segmentsOf(path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(path) ? [path.replace(/^'|'$/g, '').replace(/\\(.)/g, '$1')] : undefined);
+
 /**
  * The features on the way from where `u` is written to what the path names, the last of them that; `undefined` where it leads
  * elsewhere. An end on the way is the feature it is connected to there: the q of `a.q` in an interface whose end a is a port p.
  */
 function stepsTo(model: Model, u: ElementRecord, c: Connected, follow: FollowEnd): ElementRecord[] | undefined {
-  const names = segmentsOf(c.path) ?? (/^(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)$/.test(c.path) ? [c.path.replace(/^'|'$/g, '').replace(/\\(.)/g, '$1')] : undefined);
+  const names = namesOf(c.path);
   if (names === undefined) return undefined;
   const line = (f: ElementRecord): ElementId[] => [f.id, ...redefinedClosure(model, f).map((g) => g.id)];
   for (let scope = u.ownerId; scope !== null; scope = model.get(scope)?.ownerId ?? null) {
@@ -329,6 +314,8 @@ function maybeNone(model: Model, u: ElementRecord): boolean {
   return false;
 }
 
+/** Why an end is not read that a variation is on the way to: ./variability reads it, where a configuration selects a variant. */
+export const DECIDED_BY_VARIATION = 'a variation decides what it is connected to';
 const isVaried = (e: ElementRecord): boolean => e.attrs.isVariation === true || e.attrs.isVariant === true;
 
 /** Does `f`, or a feature of it, state a value below what `than` has too? */
@@ -347,9 +334,254 @@ function saysMore(model: Model, place: Place, to: ElementRecord): string | undef
   return undefined;
 }
 
+/* ── What a connection says of the features it connects ────────────────────────────────────────────────────────────── */
+
+/** A feature by where it is had: `path` below `from`. */
+interface Below { from: ElementId; path: readonly string[] }
+
+/** What is said of an end, `path` below it: a binding (`by`) joins the feature there with `other`, or the end (`by`) has the value of `value` there. */
+interface SaidOfEnd { path: readonly string[]; by: ElementRecord; other?: Below; value?: ElementRecord }
+
+/** A value that is not read, as a connection says another or a further one of it. */
+interface Held extends Below { usage: ElementRecord; because: string }
+
+/** The features a usage connects to one of its ends, by what stands for the end there, the most specific first. */
+interface ConnectedAt { ends: ElementRecord[]; ports: Below[] }
+
+const featureAt = (model: Model, { from, path }: Below): ElementRecord | undefined =>
+  path.reduce<ElementRecord | undefined>((f, name) => (f === undefined ? f : featureNamed(model, f.id, name)), model.get(from));
+
+/** What states the value of `f`: itself, or the nearest it redefines. */
+const statedBy = (model: Model, f: ElementRecord): ElementRecord | undefined => [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined);
+
+const sameNumber = (a: ElementRecord, b: ElementRecord): boolean => a === b || (typeof a.attrs.value !== 'string' && a.attrs.value === b.attrs.value && a.attrs.unit === b.attrs.unit);
+
+/** The path to `f` itself and to each feature below it that has a value. */
+function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [], on: readonly ElementId[] = []): string[][] {
+  const here = statedBy(model, f) === undefined ? [] : [[...path]];
+  if (path.length > 8 || on.includes(f.id)) return here;
+  const below = effectiveFeatures(model, f.id).filter((g) => isUsage(g.eClass) && g.attrs.isLibrary !== true);
+  return [...here, ...below.flatMap((g) => valuedBelow(model, g, [...path, effectiveNameOf(model, g) ?? ''], [...on, f.id]))].filter((p) => !p.includes(''));
+}
+
+/** Where `names`, written in `owner`, lead: from the feature of the first name, in `owner` or around it. */
+function startOf(model: Model, owner: ElementId | null, names: readonly string[] | undefined): Below | undefined {
+  for (let scope = owner; names !== undefined && scope !== null; scope = model.get(scope)?.ownerId ?? null) {
+    const head = featureNamed(model, scope, names[0]!);
+    if (head !== undefined) return { from: head.id, path: names.slice(1) };
+  }
+  return undefined;
+}
+
+/** What `usage` itself connects, whichever end it is for. */
+function connectedAnywhere(model: Model, usage: ElementRecord): Connected[] {
+  const refs = ownEnds(model, usage.id).flatMap((e) => model.relationshipsFrom(e.id)).filter((r) => r.eClass === 'ReferenceSubsetting' || r.eClass === 'Subsetting');
+  return [...(usage.source ?? []), ...(usage.target ?? []), ...refs.flatMap((r) => r.target ?? [])].filter((id) => model.has(id)).map((to) => ({ to, path: pathDown(model, usage, to) }));
+}
+
+/** The features `u` connects to each of its ends, itself or by what it is one of: all it connects to each, where which is which is not known. */
+function connectedAt(model: Model, u: UsageWithEnds, follow: FollowEnd): ConnectedAt[] {
+  const { usage } = u;
+  if (u.kept === true) {
+    // Of a text that is not read, whatever it names may be what it connects.
+    const paths = String(usage.attrs.unparsedText).match(/(?:[\p{L}_][\p{L}\p{N}_]*|'(?:\\.|[^'\\])*')(?:\s*\.\s*(?:[\p{L}_][\p{L}\p{N}_]*|'(?:\\.|[^'\\])*'))*/gu) ?? [];
+    const ports = paths.flatMap((path) => startOf(model, usage.ownerId, namesOf(path)) ?? []).filter((p) => p.from !== usage.id);
+    return u.ends.map((e) => ({ ends: [e], ports }));
+  }
+  const of = placesOf(model, usage, namedDefinitions(model, usage));
+  const places = 'why' in of ? u.ends.map((e): Place => [e]) : of.places;
+  const lines = [usage, ...u.generals.filter((g) => !isDefinition(g.eClass))].map((g) => {
+    const by = connectedBy(model, g, places);
+    return { g, by: 'why' in of || 'why' in by ? places.map(() => connectedAnywhere(model, g)) : by.at };
+  });
+  const own = model.children(usage.id).filter((f) => isUsage(f.eClass));
+  return places.map((place, i) => {
+    const line = lines.find(({ by }) => by[i]!.length > 0);
+    const ends = [...own.filter((f) => !place.includes(f) && redefinedClosure(model, f).some((g) => place.includes(g))), ...place];
+    return { ends, ports: line === undefined ? [] : line.by[i]!.flatMap((c) => alsoOf(model, portOf(model, line.g, c, follow))) };
+  });
+}
+
+/** Where the feature `c` is had that `u` connects: from the last end on its way that is another feature, or from its first name. */
+function portOf(model: Model, u: ElementRecord, c: Connected, follow: FollowEnd): Below {
+  const past = new Set<ElementRecord>();
+  const steps = stepsTo(model, u, c, (usage, end) => {
+    const to = follow(usage, end);
+    if (to !== undefined) past.add(to);
+    return to;
+  });
+  if (steps === undefined) return { from: c.to, path: [] };
+  const from = Math.max(0, steps.map((f) => past.has(f)).lastIndexOf(true));
+  return { from: steps[from]!.id, path: namesOf(c.path)!.slice(from + 1) };
+}
+
+/** `port`, and the features it is another name of: what a reference names, and what a binding makes it one with. */
+function alsoOf(model: Model, port: Below): Below[] {
+  const out = [port];
+  for (const p of out) {
+    const f = featureAt(model, p);
+    if (f === undefined || out.length > 8) continue;
+    const { value } = f.attrs;
+    const bound = model.edgesOf(f.id).filter((e) => e.eClass === BINDING).flatMap((e) => [...(e.source ?? []), ...(e.target ?? [])]);
+    const also = [typeof value === 'string' && isUsage(f.eClass) && f.eClass !== 'AttributeUsage' ? startOf(model, f.ownerId, namesOf(value)) : undefined, ...bound.map((id): Below => ({ from: id, path: [] }))];
+    for (const x of also) if (x !== undefined && featureAt(model, x) !== undefined && !out.some((y) => featureAt(model, y) === featureAt(model, x))) out.push(x);
+  }
+  return out;
+}
+
+/**
+ * The values that a connection says more of. An end is the feature it is connected to, so what is said of the end is said of
+ * that feature: by a binding (`bind a.dia = b.dia;` in an interface definition, or `bind a = b;`), and by a value that the end
+ * states itself (`end b : NP { attribute :>> dia = 7.0; }`). A default gives way to it and a stated value may be contradicted
+ * by it, and neither is seen where the feature is read by its own name: its value is then not read there. One that is stated
+ * stays beside a default and beside the same number.
+ */
+function saidThroughEnds(model: Model, follow: FollowEnd): Held[] {
+  const usages = usagesWithEnds(model);
+  if (usages.length === 0) return [];
+  const said = new Map<ElementId, SaidOfEnd[]>();
+  const say = (end: ElementId, what: SaidOfEnd): void => void said.set(end, [...(said.get(end) ?? []), what]);
+  const nameOf = (f: ElementRecord): string => effectiveNameOf(model, f) ?? '';
+  const endIn = (steps: readonly ElementRecord[]): number => steps.findIndex((f) => [f, ...redefinedClosure(model, f)].some(isEnd));
+  for (const b of model.ofKind(BINDING)) {
+    const sides = [b.source?.[0], b.target?.[0]].map((id) => (id === undefined ? [] : usagesDownTo(model, id)));
+    const below = (steps: readonly ElementRecord[]): Below | undefined => {
+      const from = steps[Math.max(0, endIn(steps))];
+      return from && { from: from.id, path: steps.slice(steps.indexOf(from) + 1).map(nameOf) };
+    };
+    for (const [i, steps] of sides.entries()) {
+      const end = steps[endIn(steps)];
+      // One that names an end of one usage is read as a binding of the feature that end is, where the end is read.
+      const its = end === undefined ? undefined : [end, ...redefinedClosure(model, end)].find(isEnd);
+      if (end === undefined || (end !== its && follow(end.ownerId!, its!) !== undefined)) continue;
+      say(end.id, { path: below(steps)!.path, by: b, other: below(sides[1 - i]!) });
+    }
+  }
+  const within = new Map<ElementId, UsageWithEnds[]>();
+  for (const u of usages) for (const a of model.ancestors(u.usage.id)) within.set(a.id, [...(within.get(a.id) ?? []), u]);
+  const held: Held[] = [];
+  const seen = new Set<UsageWithEnds>();
+  const visit = (u: UsageWithEnds): void => {
+    if (seen.has(u)) return;
+    seen.add(u);
+    // What the connections in its definition say of the ends of that comes first: it is said of what they are connected to here.
+    for (const g of [u.usage, ...u.generals]) for (const inner of within.get(g.id) ?? []) visit(inner);
+    const at = connectedAt(model, u, follow);
+    const here = (b: Below | undefined): (Below | undefined)[] => {
+      const place = at.find(({ ends }) => ends.some((e) => e.id === b?.from));
+      if (b === undefined || place !== undefined) return place?.ports.map((p) => ({ from: p.from, path: [...p.path, ...b!.path] })) ?? [undefined];
+      const f = model.require(b.from);
+      return [u.generals.some((g) => g.id === f.ownerId) ? { from: u.usage.id, path: [nameOf(f), ...b.path] } : b];
+    };
+    for (const { ends, ports } of at) {
+      for (const port of ports) {
+        for (const what of [...ends.flatMap((e) => said.get(e.id) ?? []), ...saidByEnd(model, ends, port)]) {
+          const others = what.value === undefined ? here(what.other) : [];
+          const path = [...port.path, ...what.path];
+          if (isEnd(model.require(port.from))) for (const other of what.value === undefined ? others : [undefined]) say(port.from, { ...what, path, ...(other && { other }) });
+          held.push(...notRead(model, u.usage, port, what, others));
+        }
+      }
+    }
+  };
+  for (const u of usages) visit(u);
+  return held;
+}
+
+/** The values the end itself states that the feature `port` has otherwise; none for one whose end only says what every such feature has. */
+function saidByEnd(model: Model, ends: readonly ElementRecord[], port: Below): SaidOfEnd[] {
+  const to = featureAt(model, port);
+  const [end] = ends;
+  if (to === undefined || end === undefined || (isEnd(end) && saysMore(model, [...ends], to) === undefined)) return [];
+  return valuedBelow(model, end).flatMap((path): SaidOfEnd[] => {
+    const value = statedBy(model, featureAt(model, { from: end.id, path })!)!;
+    if (path.length === 0) return [{ path, by: end, other: startOf(model, value.ownerId, typeof value.attrs.value === 'string' ? namesOf(value.attrs.value) : undefined) }];
+    const its = featureAt(model, { from: to.id, path });
+    const stated = its === undefined ? undefined : statedBy(model, its);
+    // The feature has the same, or one of its own in place of it.
+    return its === undefined || stated === value || (stated !== undefined && redefinedClosure(model, stated).includes(value)) ? [] : [{ path, by: end, value }];
+  });
+}
+
+/** What of the values at or below `what.path` of `port` is not read, in each element that has the port, with the reason. */
+function notRead(model: Model, usage: ElementRecord, port: Below, what: SaidOfEnd, others: readonly (Below | undefined)[]): Held[] {
+  const froms = [port, ...others].flatMap((b) => (b === undefined ? [] : [model.require(b.from)]));
+  const holders = new Set(froms.flatMap((f) => [f, ...specialisedBy(model, f.id)]).flatMap((f) => f.ownerId ?? []));
+  const has = (holder: ElementId, id: ElementId): ElementId => {
+    const f = model.require(id);
+    const inherits = f.ownerId !== holder && generalizationsOf(model, holder).some((g) => g.id === f.ownerId);
+    return (inherits ? featureNamed(model, holder, effectiveNameOf(model, f) ?? '')?.id : undefined) ?? id;
+  };
+  const by = what.by.ownerId === null ? '' : ` of ${effectiveQualifiedName(model, what.by.ownerId)}`;
+  const spelled = (path: readonly string[]): string => path.map(quote).join('.');
+  const name = spelled([effectiveNameOf(model, model.require(port.from)) ?? '', ...port.path]);
+  const out: Held[] = [];
+  for (const holder of holders) {
+    const from = has(holder, port.from);
+    const first = featureAt(model, { from, path: [...port.path, ...what.path] });
+    if (first === undefined) continue;
+    const beside = others.map((o) => (o === undefined ? undefined : featureAt(model, { from: has(holder, o.from), path: o.path })));
+    // One that has no value has one by what is said of the end, and is not free to be solved for.
+    const paths = what.value === undefined ? new Map([first, ...beside].flatMap((f) => (f === undefined ? [] : valuedBelow(model, f))).map((q) => [q.join('.'), q] as const)).values() : [[]];
+    for (const q of paths) {
+      const its = featureAt(model, { from: first.id, path: q });
+      if (its === undefined) continue;
+      const mine = statedBy(model, its);
+      const theirs = what.value === undefined ? beside.map((f) => f && featureAt(model, { from: f.id, path: q })).map((f) => f && statedBy(model, f)) : [what.value];
+      const stays = mine !== undefined && mine.attrs.defaultValue !== true && theirs.every((v) => v === undefined || v.attrs.defaultValue === true || sameNumber(v, mine));
+      if (stays) continue;
+      const path = [...what.path, ...q];
+      const toIt = path.length === 0 ? 'it' : `its \`${spelled(path)}\``;
+      const instead = mine === undefined ? '' : mine.attrs.defaultValue === true ? ' in place of the default it has' : ' beside the one it states';
+      const because =
+        what.by.eClass === BINDING
+          ? `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\`, and a binding${by} gives ${toIt} a value${instead}, which this tool does not carry to \`${name}\``
+          : `\`${effectiveNameOf(model, usage) ?? `«${usage.eClass}»`}\` connects \`${name}\` to the end \`${effectiveNameOf(model, what.by) ?? ''}\`${by}, which gives ${toIt} a value of its own${instead}, and this tool does not read which one holds`;
+      out.push({ usage, from, path: [...port.path, ...path], because });
+    }
+  }
+  return out;
+}
+
+const SPECIALISED = new WeakMap<Model, { rev: number; by: Map<ElementId, ElementRecord[]> }>();
+
+/** The usages that redefine or subset the feature `id`, or what does. */
+function specialisedBy(model: Model, id: ElementId): readonly ElementRecord[] {
+  let hit = SPECIALISED.get(model);
+  if (hit === undefined || hit.rev !== model.rev) {
+    const by = new Map<ElementId, ElementRecord[]>();
+    for (const u of model.all()) if (isUsage(u.eClass) && u.attrs.isLibrary !== true) for (const g of generalizationsOf(model, u.id)) if (isUsage(g.eClass)) by.set(g.id, [...(by.get(g.id) ?? []), u]);
+    SPECIALISED.set(model, (hit = { rev: model.rev, by }));
+  }
+  return hit.by.get(id) ?? [];
+}
+
+/** Give the feature `held` names an element of its own that says why its value is not read. */
+function holdBack(m: Model, { from, path, usage, because }: Held): void {
+  let at = from;
+  for (const name of path) {
+    const f = featureNamed(m, at, name);
+    if (f === undefined) return;
+    if (f.ownerId !== at) {
+      const id = `${at}::held::${f.id}`;
+      m.create(f.eClass, { id, ownerId: at, attrs: { implicit: true, addedForEnds: usage.id, ...(f.attrs.isRef === true ? { isRef: true } : {}) } });
+      m.create('Redefinition', { id: `${id}::r`, ownerId: id, source: [id], target: [f.id], attrs: { addedForEnds: usage.id } });
+      land(m, id, f.id, at);
+      at = id;
+    } else at = f.id;
+  }
+  const f = m.require(at);
+  if (f.attrs.heldBack !== undefined) return;
+  // A default that gives way is no value here. One that is stated stays one of two, which the binding's own row is about.
+  if (statedBy(m, f)?.attrs.defaultValue === true) leaveUnread(m, at, because);
+  m.setAttrs(at, { heldBack: because });
+}
+
 /** What the reading says of the end at one place of a usage: the path it is connected to, or why it is not read. */
 type EndValue = { path: string; to: ElementRecord; steps: ElementRecord[] } | { why: string };
 interface PlannedUsage { usage: ElementRecord; named: ElementRecord[]; ends: { place: Place; value: EndValue }[] }
+/** The usages whose ends are read, and what an end of one is connected to. */
+interface Plan { usages: PlannedUsage[]; follow: FollowEnd }
 
 /** The names in the text of a value, a relation or a guard of the model: an end of none of them is read by nothing. */
 function namesRead(model: Model): Set<string> {
@@ -367,9 +599,9 @@ function namesRead(model: Model): Set<string> {
 }
 const NOT_READ: ReadonlySet<string> = new Set(['sourceChain', 'targetChain', 'chain', 'sourceRef', 'targetRef', 'sourceEndName', 'targetEndName', 'type', 'definedBy', 'multiplicity', 'visibility', 'direction', 'importedName', 'unparsedText', 'keptStatement', 'endsInherited', 'body', 'text']);
 
-function plan(model: Model): PlannedUsage[] {
+function plan(model: Model): Plan {
   const usages = usagesWithEnds(model).filter((u) => u.kept !== true);
-  if (usages.length === 0) return [];
+  if (usages.length === 0) return { usages: [], follow: () => undefined };
   const read = namesRead(model);
   const isRead = (e: ElementRecord): boolean => {
     const name = effectiveNameOf(model, e);
@@ -406,7 +638,7 @@ function plan(model: Model): PlannedUsage[] {
     const hit = of(usage)?.ends.find(({ place }) => place.some((e) => e.id === end.id))?.value;
     return hit !== undefined && 'to' in hit ? hit.to : undefined;
   };
-  return [...byUsage.keys()].flatMap((id) => of(id) ?? []);
+  return { usages: [...byUsage.keys()].flatMap((id) => of(id) ?? []), follow };
 }
 
 function planOf(model: Model, u: UsageWithEnds, follow: FollowEnd): PlannedUsage | undefined {
@@ -423,17 +655,18 @@ function planOf(model: Model, u: UsageWithEnds, follow: FollowEnd): PlannedUsage
   const above = u.generals.filter((g) => !isDefinition(g.eClass)).map((g) => ({ g, by: connectedBy(model, g, places) }));
   const ends: PlannedUsage['ends'] = [];
   for (const [i, place] of places.entries()) {
-    const value = valueAt(model, usage, place, 'why' in own ? own : { at: own.at[i]! }, above.map(({ g, by }) => ({ g, at: 'why' in by ? undefined : (by.at[i] ?? []) })), follow);
+    const value = valueAt(model, u, place, 'why' in own ? own : { at: own.at[i]! }, above.map(({ g, by }) => ({ g, at: 'why' in by ? undefined : (by.at[i] ?? []) })), follow);
     if (value !== undefined) ends.push({ place, value });
   }
   return ends.length > 0 ? { usage, named, ends } : undefined;
 }
 
 /** What the end at `place` of `usage` is; `undefined` where the usage has it as what it is one of says, or its author gives it a value. */
-function valueAt(model: Model, usage: ElementRecord, place: Place, own: { at: Connected[] } | { why: string }, above: { g: ElementRecord; at: Connected[] | undefined }[], follow: FollowEnd): EndValue | undefined {
+function valueAt(model: Model, { usage, generals }: UsageWithEnds, place: Place, own: { at: Connected[] } | { why: string }, above: { g: ElementRecord; at: Connected[] | undefined }[], follow: FollowEnd): EndValue | undefined {
   if ('why' in own) return own;
   const inPlace = new Set(place.map((e) => e.id));
-  const given = model.children(usage.id).filter((f) => f.attrs.isEnd !== true && isUsage(f.eClass) && !isEmptyCopy(model, f) && redefinedClosure(model, f).some((g) => inPlace.has(g.id)));
+  // What the usage, or what it is one of, says of the end beside its declaration: `attribute :>> a.dia = 3.0;`.
+  const given = [usage, ...generals].flatMap((g) => model.children(g.id)).filter((f) => f.attrs.isEnd !== true && isUsage(f.eClass) && !isEmptyCopy(model, f) && redefinedClosure(model, f).some((g) => inPlace.has(g.id)));
   const byAuthor = given.some((f) => f.attrs.value !== undefined);
   const general = above.find(({ at }) => at === undefined || at.length > 0);
   if (own.at.length === 0) {
@@ -447,7 +680,7 @@ function valueAt(model: Model, usage: ElementRecord, place: Place, own: { at: Co
   const [c] = own.at;
   const steps = stepsTo(model, usage, c!, follow);
   if (steps === undefined) return { why: `this tool does not follow the path \`${c!.path}\` it is connected by` };
-  if ([usage, ...above.map(({ g }) => g), ...model.ancestors(usage.id), ...steps].some(isVaried)) return { why: 'a variation decides what it is connected to' };
+  if ([usage, ...above.map(({ g }) => g), ...model.ancestors(usage.id), ...steps].some(isVaried)) return { why: DECIDED_BY_VARIATION };
   const to = steps[steps.length - 1]!;
   const more = saysMore(model, place, to);
   if (more !== undefined) return { why: more };
@@ -468,9 +701,11 @@ function valueAt(model: Model, usage: ElementRecord, place: Place, own: { at: Co
 
 /** `model` with, in each usage of a connection whose ends are read, what each end is; `model` itself where there is none. */
 export function connectedEndsPutIn(model: Model): Model {
-  const planned = plan(model);
-  if (planned.length === 0) return model;
+  const { usages: planned, follow } = plan(model);
+  const said = saidThroughEnds(model, follow);
+  if (planned.length === 0 && said.length === 0) return model;
   const copy = model.clone();
+  for (const x of said) holdBack(copy, x);
   // The general's before the special's, so the special's end redefines the one now between it and the definition.
   const depth = (p: PlannedUsage): number => generalizationsOf(copy, p.usage.id).length;
   for (const p of planned.map((q) => ({ q, d: depth(q) })).sort((a, b) => a.d - b.d).map((x) => x.q)) putIn(copy, p);
@@ -480,10 +715,12 @@ export function connectedEndsPutIn(model: Model): Model {
 function putIn(m: Model, { usage, named, ends }: PlannedUsage): void {
   const holder = usage.id;
   if (!isUsage(usage.eClass)) {
+    // An allocation, a flow or a succession is a relationship here and holds no features: a usage has its place and its ends, and
+    // it stands beside that.
     const { eClass, ownerId, declaredName, source, target, attrs } = usage;
-    m.create(eClass, { id: `${holder}${RELATION}`, ownerId, ...(declaredName === undefined ? {} : { declaredName }), ...(source && { source }), ...(target && { target }), attrs });
+    m.create(eClass, { id: `${holder}::relation`, ownerId, ...(declaredName === undefined ? {} : { declaredName }), ...(source && { source }), ...(target && { target }), attrs: { ...attrs, relationOf: holder } });
     m.update(holder, { eClass: 'OccurrenceUsage', source: [], target: [], attrs: Object.fromEntries(Object.keys(attrs).filter((k) => k !== 'multiplicity').map((k) => [k, undefined])) as unknown as Record<string, AttrValue> });
-    for (const t of named) m.create('FeatureTyping', { id: `${holder}::${t.id}`, ownerId: holder, source: [holder], target: [t.id] });
+    for (const t of named) m.create('FeatureTyping', { id: `${holder}::${t.id}`, ownerId: holder, source: [holder], target: [t.id], attrs: { addedForEnds: holder } });
   }
   for (const [i, { place, value }] of ends.entries()) {
     const id = `${usage.id}::end::${i}`;
@@ -502,20 +739,21 @@ function putIn(m: Model, { usage, named, ends }: PlannedUsage): void {
       m.setAttrs(at, attrs);
       nameConnected(m, own);
     }
-    else m.create(kind, { id, ownerId: holder, attrs });
+    else m.create(kind, { id, ownerId: holder, attrs: { ...attrs, addedForEnds: holder } });
     // Each end at this place that no other of them redefines: `end p : P;` in a special definition says no more than its place.
     const rest = own === undefined ? place : place.slice(1);
-    const over = rest.filter((e) => !rest.some((f) => redefinedClosure(m, f).some((g) => g.id === e.id)));
+    const all = [...rest, ...between(m, holder, at, inPlace)];
     const said = new Set(own === undefined ? [] : redefinedClosure(m, own).map((g) => g.id));
-    const near = new Map(over.filter((e) => !said.has(e.id)).map((e) => nearest(m, holder, at, e)).map((e) => [e.id, e] as const));
-    for (const [k, e] of [...near.values()].entries()) {
-      m.create('Redefinition', { id: `${id}::r${k}`, ownerId: at, source: [at], target: [e.id] });
+    const over = all.filter((e) => !said.has(e.id) && !all.some((f) => redefinedClosure(m, f).some((g) => g.id === e.id)));
+    for (const [k, e] of over.entries()) {
+      m.create('Redefinition', { id: `${id}::r${k}`, ownerId: at, source: [at], target: [e.id], attrs: { addedForEnds: holder } });
       land(m, at, e.id, holder);
     }
     if ('why' in value) {
       // Unread, and so is each value the end would have by its type: one read there would be said of what is not known.
       const text = (path: readonly string[]): string => quote(`${path.length === 0 ? '' : `${path.join('.')} of `}the end ${name}: ${value.why.replace(/['\\`]/g, '')}`);
       withholdBelow(m, at, valuesBelow(m, m.require(at), (f) => f.eClass === 'AttributeUsage'), text);
+      for (const f of m.descendants(at)) if (f.attrs.ofVariation === at) m.setAttrs(f.id, { addedForEnds: holder });
     }
   }
 }
@@ -542,13 +780,11 @@ function nameConnected(m: Model, end: ElementRecord): void {
   m.remove(refs[0]!.id);
 }
 
-/** The end reference a general of `holder` has for `end` by now, or `end` itself. */
-function nearest(m: Model, holder: ElementId, id: ElementId, end: ElementRecord): ElementRecord {
-  for (const g of generalizationsOf(m, holder)) {
-    const hit = m.children(g.id).find((f) => f.id !== id && f.attrs.value !== undefined && redefinedClosure(m, f).some((x) => x.id === end.id));
-    if (hit !== undefined) return hit;
-  }
-  return end;
+/** What stands for an end `inPlace` in a general of `holder`: the reference one has by now, or the copy that a path in it made (`bind h = a.dia;`). */
+function between(m: Model, holder: ElementId, id: ElementId, inPlace: ReadonlySet<ElementId>): ElementRecord[] {
+  return generalizationsOf(m, holder)
+    .flatMap((g) => m.children(g.id))
+    .filter((f) => f.id !== id && !inPlace.has(f.id) && isUsage(f.eClass) && (f.attrs.value !== undefined || isEmptyCopy(m, f)) && redefinedClosure(m, f).some((x) => inPlace.has(x.id)));
 }
 
 /**
@@ -561,6 +797,6 @@ function pastOwnNames(m: Model, holder: ElementId, usage: ElementRecord, value: 
   if (!has) return value.path;
   const name = `${value.path.replace(/['\\]/g, '')} of ${effectiveNameOf(m, usage) ?? 'the connection'} ${id.slice(-1)}`;
   const kind = STEP_KINDS.has(value.to.eClass) || value.to.eClass === 'AttributeUsage' ? value.to.eClass : 'ReferenceUsage';
-  m.create(kind, { id: `${id}::beside`, ownerId: usage.ownerId, declaredName: name, attrs: { ...(kind === 'AttributeUsage' ? {} : { isRef: true }), value: value.path } });
+  m.create(kind, { id: `${id}::beside`, ownerId: usage.ownerId, declaredName: name, attrs: { ...(kind === 'AttributeUsage' ? {} : { isRef: true }), value: value.path, addedForEnds: holder } });
   return quote(name);
 }

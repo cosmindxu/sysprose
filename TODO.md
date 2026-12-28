@@ -2506,6 +2506,17 @@ that load lose something on a save, all through a file of theirs with a syntax e
 - [ ] **The old name of a feature a redefinition renames is still read inside**, where an outer feature may have that name now.
 - [ ] **A plain `constraint` that is false is "violated" and "refuted"**, though the standard does not assert it. The guide says so; the
       list of deviations in docs/CONFORMANCE.md does not.
+- [ ] **Two people who change one value at once in a shared room can get a value neither wrote**: of `500 [g]` and `6 [kg]` the room keeps
+      `6 [g]`, for the number and its unit are merged apart. They have to be one.
+- [ ] **A malformed element in a shared room stops a page from sending its own edits, without a message**; a page that joins then fails with
+      a line in the console alone.
+- [ ] **A page that joins a room adds its own model to the room**, so a file two people opened is there twice.
+- [ ] **The FMI import**: the start value of a text becomes a name (`= eco`), the export's placeholder becomes a value of the model, an FMI 2.0
+      file becomes an empty block, and the variables of FMI 3.0 it does not know are left out, all without a message.
+- [ ] **The server's older routes and OSLC answer from the model it started with**, after a commit too, with status 200.
+- [ ] **A stored query can stall the server**: the guard against slow patterns lets `(a|a)*` through, and each letter doubles the time.
+- [ ] **Loading and committing take more than their share**: a chain of 1,000 specialisations 32 s, a cycle of 300 lines 39 s, a commit of one
+      element at 40,000 elements over 9 s, by the review of 2026-12-28. Part of faster loading.
 - [ ] **`for i in 1..5` in the run of an action** is not worked out, and the run says it is incomplete; a state machine goes round it.
 - [x] **A constraint that calls a `calc def`** was undecided. A call of a calculation of the model is read as its result with the
       arguments in it, by every reader alike; the reports show the words of the file and the formula. One that is not read says why.

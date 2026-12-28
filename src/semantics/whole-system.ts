@@ -183,11 +183,12 @@ export function featureAt(model: Model, root: ElementRecord, place: readonly str
 function numberAt(model: Model, root: ElementRecord, place: readonly string[]): { least: number; most: number } {
   let part: ElementRecord | undefined = root;
   let [least, most] = [1, 1];
-  for (const step of place) {
+  for (const [i, step] of place.entries()) {
     part = stepTo(model, part, step);
     if (part === undefined) return { least: 0, most: Infinity };
     const n = numberOf(model, part);
-    least *= n.least;
+    // Of a part that is there: what it is in is there too.
+    least *= i === place.length - 1 ? n.least : Math.max(1, n.least);
     most *= n.most;
   }
   return { least, most };

@@ -319,7 +319,7 @@ export const isSum = (tokens: readonly Token[], i: number): boolean =>
   tokens[i]!.is === 'name' && isSign(tokens[after(tokens, i)], '(') && partsOf(tokens[i]!.text).at(-1)!.replace(/'/g, '') === 'sum' && !isSign(tokens[before(tokens, i)], '->');
 
 /** Where the list before an arrow starts in `parts`: at a name, or at the parenthesis that opens it. */
-function startOfList(parts: readonly (Token | Token[])[]): number | undefined {
+export function startOfList(parts: readonly (Token | Token[])[]): number | undefined {
   const tokens = parts.map((p) => (Array.isArray(p) ? sign('…') : p));
   let i = before(tokens, tokens.length);
   if (tokens[i]?.is === 'name') return i;

@@ -38,6 +38,7 @@ import { generalizationsWithImplicit } from '@semantics/featuring';
 import { resolveInherited, resolveName } from '@semantics/resolve-names';
 import { UnwritableNoteBodyError, isWritableNoteBody } from '@semantics/notes';
 import { NOT_SAVED_MARK, type LineComments } from './langium/line-comments';
+import { namesOne } from '@semantics/constraint-generals';
 import { negatedClauseBody } from '@semantics/requirements';
 
 const INDENT = '    ';
@@ -1215,10 +1216,11 @@ const CONSTRAINT_CLAUSE_KINDS = new Set(['require', 'assume', 'assert']);
  * published alternative at all, and that — not the named form — is the writer
  * defect this commit closes.
  */
-function clauseDeclarator(el: ElementRecord): string[] {
+function clauseDeclarator(model: Model, el: ElementRecord): string[] {
   const declares = el.attrs.declares;
   if (typeof declares === 'string' && declares) return [declares];
-  return el.declaredName === undefined ? ['constraint'] : [];
+  // One built in the editor says neither: it declares its name unless something else there has it.
+  return el.declaredName === undefined || !namesOne(model, el) ? ['constraint'] : [];
 }
 
 /** Requirement clause: `subject`, `require constraint`, `objective`, … */
@@ -1235,7 +1237,7 @@ function requirementClauseLine(model: Model, el: ElementRecord, indent: number):
   // `require spec.mass;` (§7.21.2): a clause with no name of its own refers to the constraint its path names.
   const refers = CONSTRAINT_CLAUSE_KINDS.has(role) && el.declaredName === undefined && el.attrs.declares === undefined ? frags.findIndex((f) => f.startsWith('::> ') && !f.includes(',')) : -1;
   if (refers >= 0) parts.push(frags.splice(refers, 1)[0]!.slice(4));
-  else if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(el));
+  else if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(model, el));
   // `verify requirement q : R;` declares a requirement, `verify q;` refers to one (BNF RequirementVerificationUsage).
   if (role === 'verify' && el.attrs.declares === 'requirement') parts.push('requirement');
   if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));

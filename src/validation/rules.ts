@@ -70,6 +70,7 @@ import type { Diagnostic, Severity, ValidationRule } from './types';
 import { conjugationConflict, definitionEndsFor, hasDirectedFeatureDeep, hasLibraryEnds } from '../semantics/port-conformance';
 import { borrowedGenerals, inheritsNamed, namesPayload, specialisesImplied } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
+import { namesOne } from '../semantics/constraint-generals';
 import { endsInheritedFrom } from '../semantics/connectors';
 import { referencedFeatures } from '../semantics/resolve-names';
 import {
@@ -271,7 +272,8 @@ const duplicateName: ValidationRule = {
       if (el.attrs.byName === true) continue;
       // `assert c { … }`, `verify r;`: the word names a constraint or requirement written elsewhere, perhaps beside it (§7.20.2).
       const role = el.attrs.requirementRole;
-      if ((role === 'assert' || role === 'assume' || role === 'require' || role === 'verify' || role === 'frame') && el.attrs.declares === undefined) continue;
+      if ((role === 'verify' || role === 'frame') && el.attrs.declares === undefined) continue;
+      if (namesOne(model, el)) continue;
       const name = el.declaredName;
       if (name === undefined || name.trim() === '') continue;
       const ownerKey = el.ownerId ?? '\0root';
