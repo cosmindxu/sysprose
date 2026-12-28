@@ -26,7 +26,7 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import type { Contract, Refusal } from './contracts';
 import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
-import { exprRef } from './expr';
+import { exprRef, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
@@ -225,6 +225,7 @@ const namesIn = (path: string): string[] => refSegments(path.replace(/\.(?=(?:[^
 /** What a statement names, each by the element of a package its name begins with: a value a type gives is read by the type's name, whoever has it. */
 class Named {
   private readonly known = new Map<string, ElementRecord | undefined>();
+  private readonly texts = new Map<Obligation, { at: ElementRecord[]; isAll: boolean }>();
   constructor(private readonly model: Model) {}
   of(st: Statement): ElementRecord[] {
     const out = new Set<ElementRecord>();
@@ -235,6 +236,8 @@ class Named {
         const top = this.top(steps, scope);
         if (top !== undefined) out.add(top);
       }
+      // What a call is given, `max(k.b, 1.0)`, is not read, and is named all the same.
+      for (const el of this.written(row).at) out.add(this.above(el)!);
     }
     // The subject of a requirement may be bound to a part.
     const subject = st.contract === undefined ? undefined : subjectOf(this.model, st.contract.id);
@@ -242,9 +245,37 @@ class Named {
     if (top !== undefined) out.add(top);
     return [...out];
   }
-  /** The types a name of it begins with: `Bus::v`. */
+  /** The types a name of it begins with, `Bus::v`, those it is said in left out: there it is the own value of each. */
   types({ rows }: Statement): ElementRecord[] {
-    return rows.flatMap((row) => row.vars.flatMap((v) => this.start(namesIn(v.path), elementOf(this.model, row)?.ownerId ?? null) ?? [])).filter(isType);
+    return rows.flatMap((row) => {
+      const el = elementOf(this.model, row);
+      const { at } = this.written(row);
+      const types = [...at, ...row.vars.flatMap((v) => this.start(namesIn(v.path), el?.ownerId ?? null) ?? [])].filter(isType);
+      return el === undefined ? types : types.filter((type) => !this.model.ancestors(el.id).some((a) => conforms(this.model, a.id, type.id)));
+    });
+  }
+  /** The elements the names of a relation begin with, as it is written, whether it is read or not; and are these all? */
+  written(row: Obligation): { at: ElementRecord[]; isAll: boolean } {
+    const hit = this.texts.get(row);
+    if (hit !== undefined) return hit;
+    const scope = elementOf(this.model, row)?.ownerId ?? null;
+    const at: ElementRecord[] = [];
+    let isAll = row.node !== null;
+    const read = (n: ExprNode): void => {
+      if (n.kind === 'ref') {
+        const el = this.start([...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path], scope);
+        if (el === undefined) isAll = false;
+        else at.push(el);
+      } else if (n.kind === 'call') n.args.forEach(read);
+      else if (n.kind === 'unary') read(n.operand);
+      else if (n.kind === 'binary') [n.left, n.right].forEach(read);
+      else if (n.kind === 'if') [n.cond, n.then, n.else].forEach(read);
+      else if (n.kind === 'arrow') { isAll = false; read(n.left); }
+    };
+    if (row.node !== null) read(row.node);
+    const out = { at, isAll };
+    this.texts.set(row, out);
+    return out;
   }
   private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
     const el = this.start(steps, scope);
@@ -429,7 +460,15 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (hit !== undefined) return hit;
     leading.set(key, (hit = new Set()));
     const values = definitions.denote(top.id);
-    for (const [path, d] of values) if (isOfThing(d.instance)) for (let i = path.indexOf('.'); i >= 0; i = path.indexOf('.', i + 1)) { const by = values.get(path.slice(0, i)); if (by !== undefined) hit.add(by.feature.id); }
+    for (const [path, d] of values) {
+      if (!isOfThing(d.instance)) continue;
+      for (let i = path.lastIndexOf('.'); i >= 0; i = path.lastIndexOf('.', i - 1)) {
+        const by = values.get(path.slice(0, i));
+        if (by === undefined || isOfThing(by.instance)) continue;
+        hit.add(by.feature.id);
+        break;
+      }
+    }
     return hit;
   };
   const isAboutThese = (st: Statement, reach?: RefusalReach): boolean => {
@@ -465,9 +504,16 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
   /** What only these have: the parts, and what the model writes in them. */
   const own = new Set<ElementId>();
   for (const id of roots) if (!isType(model.require(id))) for (const el of [model.require(id), ...model.descendants(id)]) own.add(el.id);
+  /** Is it a relation of a package whose names are all of parts that have nothing to do with these? What it reads need not be known then. */
+  const isOfOthers = ({ rows: [row], contract }: Statement): boolean => {
+    if (contract !== undefined || row!.source !== 'assert' || row!.readsAnything === true || tops.of(placeOf(model, row!)) !== undefined) return false;
+    const { at, isAll } = named.written(row!);
+    return isAll && at.length > 0 && at.every((el) => STEP_KINDS.has(el.eClass) && !roots.has(el.id) && leadingFrom(el).size === 0);
+  };
   const concerns = (st: S, reach: RefusalReach): boolean => {
     const row = st.rows[0]!;
-    if (reachesAnything(reach) || isFact(st)) return true;
+    if (isOfOthers(st)) return false;
+    if (reachesAnything(reach) || isFact(st) || named.types(st).some((t) => kinds.has(t.id))) return true;
     // An assertion with its body elsewhere is read for no instance.
     const holder = elementOf(model, row)?.ownerId;
     if (row.source === 'assert' && row.instance === undefined && row.expression === '' && holder != null && kinds.has(holder)) return true;
