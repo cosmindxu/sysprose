@@ -7,6 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { boundsReport, type BoundsReport } from '../../src/api/verification';
 import type { Model } from '../../src/core';
+import { checkBounds } from '../../src/semantics/bounds';
+import { loadZ3, type Z3Backend } from '../../src/semantics/smt/z3-bridge';
 import { loadModelText } from '../../src/text/load';
 
 type End = number | 'none' | 'vacuous' | 'open';
@@ -193,12 +195,6 @@ describe('what is not read leaves open whether there is such a thing', () => {
     await holds(of('attribute :>> s = 2.0; assert constraint { x <= s }'), ['p.x', ['none', 2]], ['p.x', ['open', 'open'], { all: true }]);
     await holds(of('assert constraint { x <= 4.0 }'), ['p.x', ['none', 4]]);
   }, 60_000);
-  it('one the solver does not decide', async () => {
-    const hard = (n: number): string => Array.from({ length: n }, (_, i) => `attribute v${i} : Real;`).join(' ');
-    const model = await load(`part def E { attribute b : Real; assert constraint { b <= 10.0 } ${hard(3)} assert constraint { v0 ^ 3.0 + v1 ^ 3.0 + v2 ^ 3.0 == 42.0 and v0 * v1 * v2 == 7.0 and v0 ^ 5.0 == v1 ^ 4.0 + v2 ^ 2.0 + 1.0 and v0 > 0.0 } }`);
-    const { bounds } = await boundsReport(model, { measure: 'P::E::b', sense: 'max', timeoutMs: 1 });
-    expect(bounds[0]!.outcome).toBe('inconclusive');
-  }, 60_000);
   it('two values of two generals this tool does not compare', async () => {
     const two = (one: string, other: string): string => `part def A { attribute v : Real; attribute k : Real = 3.0; attribute c : Real; assert constraint { c <= 1.0 } } part def A1 :> A { attribute :>> v ${one}; } part def A2 :> A { attribute :>> v ${other}; } part y : A1, A2;`;
     await holds(two('= k', '= k * 2.0'), ['y.v, y.c', ['open', 'open']], ['y.v', ['open', 'open'], { all: true }]);
@@ -206,6 +202,26 @@ describe('what is not read leaves open whether there is such a thing', () => {
   }, 60_000);
   it('but not a sum that one value nothing else reads can meet', () =>
     holds('part def W { attribute w : Real; } part def G { attribute m : Real; attribute n : Real; part ws : W[3]; assert constraint { m <= 4.0 } assert constraint { NumericalFunctions::sum(ws.w) + n <= 5.5 } } part g : G; part h : G { assert constraint { n >= 1.0 } }', ['P::G::m, g.m', ['none', 4]], ['h.m', ['open', 'open']]), 60_000);
+  it('but not where the value it could be met by is an Integer, or another that is not read has it too', async () => {
+    const G = (w: string, n: string, more: string): string => `part def W { ${w} } part def G { attribute m : Real; ${n} part ws : W[3]; assert constraint { m <= 4.0 } ${more} } part g : G;`;
+    const REAL = 'attribute w : Real;';
+    await holds(G(REAL, 'attribute n : Integer;', 'assert constraint { NumericalFunctions::sum(ws.w) + n == 5.5 }'), ['g.m', ['open', 'open']]);
+    await holds(G(REAL, 'attribute n : Real;', 'assert constraint { NumericalFunctions::sum(ws.w) + n <= 5.5 } assert constraint { NumericalFunctions::max(ws.w) + n >= 9.5 }'), ['g.m', ['open', 'open']]);
+    const ALL = 'assert constraint { ws->forAll { in x : W; x.w <= 2.5 } }';
+    await holds(G(REAL, '', ALL), ['g.m', ['none', 4]]);
+    await holds(G(`${REAL} assert constraint { w >= 3.0 }`, '', ALL), ['g.m', ['open', 'open']]);
+    await holds(G('attribute w : Integer;', '', ALL.replace('<=', '==')), ['g.m', ['open', 'open']]);
+  }, 60_000);
+  it('nor where the solver does not say whether what else holds of it can', async () => {
+    const model = await load(`${E} part p : E { assert constraint { a >= 1.0 } }`);
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error(z3.reason);
+    const backend: Z3Backend = { ...z3, optimize: (...of) => z3.optimize(...of), check: async (script, how) => ({ ...(await z3.check(script, how)), ...(script.includes('::a|') ? { status: 'unknown' as const } : {}) }) };
+    const b = model.all().find((el) => model.qualifiedName(el.id) === 'P::E::b')!;
+    const [row] = (await checkBounds(model, { backend, measureId: b.id, measureSpelling: 'p.b', sense: 'max' })).bounds;
+    expect([row!.outcome, row!.code]).toEqual(['inconclusive', 'verification/timeout']);
+    expect(row!.detail).toContain('whether there can be such a thing at all is not known');
+  }, 60_000);
 });
 
 it('a part of the package that is given another has what that one has', async () => {
