@@ -215,3 +215,18 @@ describe('a relation that is not read, by what it is about', () => {
     expect(await outcome('constraint def Fits { in q : Real; q <= 4.0 and q >= 0.0 } part def T { attribute level : Real; } part def O { attribute o : Real; assert constraint { Fits(o) } }')).toBe('consistent');
   });
 });
+
+describe('a limit given back to what the first definition had', () => {
+  const DEFS = 'abstract requirement def A { subject e : E; attribute top : Real default = 5.0; require constraint { e.m <= top } } requirement def B :> A { attribute :>> top default = 2.0; }';
+  const LOW = 'requirement low { subject e : E; require constraint { e.m >= 4.0 } }';
+  it.each([
+    ['the first definition has', '5.0', 'consistent'],
+    ['neither has', '6.0', 'consistent'],
+    ['conflicts', '3.0', 'inconsistent'],
+  ])('is the one the requirement gives, where it is what %s', async (_, top, outcome) => {
+    expect((await onE(`${DEFS} requirement r : B { attribute :>> top = ${top}; } ${LOW}`)).outcome).toBe(outcome);
+  });
+  it('and that of the nearest where it gives none', async () => {
+    expect((await onE(`${DEFS} requirement r : B; ${LOW}`)).outcome).toBe('inconsistent');
+  });
+});

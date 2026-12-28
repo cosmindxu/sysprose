@@ -65,6 +65,10 @@ function askedByOthers(model: Model, contracts: readonly Contract[]): Set<Elemen
   return out;
 }
 
+/** Has the requirement `id` a feature of its own with a value, beside its subject? */
+const givesValues = (model: Model, id: ElementId): boolean =>
+  model.children(id).some((c) => isUsage(c.eClass) && c.attrs.requirementRole === undefined && c.attrs.value !== undefined);
+
 /** `rows` is the worklist of `model`. */
 export function requirementReadings(model: Model, contracts: readonly Contract[], rows: readonly Obligation[]): RequirementReadings {
   const byId = new Map(contracts.map((c) => [c.id, c]));
@@ -125,7 +129,11 @@ export function requirementReadings(model: Model, contracts: readonly Contract[]
     for (const g of above) {
       const its = readings.get(g);
       if (its === undefined || its.has(c.id)) continue;
-      const at = [...above, g].find((x) => its.has(x));
+      const line = [...above, g];
+      const at = line.find((x) => its.has(x));
+      // One that gives a value itself says it as no other does: `top = 5.0` under a definition that made the 5.0 of its general a 2.0 is
+      // read as where it is written, and so filed there alone. It is worked out by itself below.
+      if (at !== undefined && at !== g && [c.id, ...line.slice(0, line.indexOf(at))].some((x) => givesValues(model, x))) continue;
       for (const r of its.get(at ?? '') ?? []) if (says.has(r.instance?.baseId ?? r.element.id)) add(c.id, r);
     }
   }
