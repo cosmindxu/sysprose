@@ -2651,6 +2651,15 @@ every reader, which is why comparing the readers never showed them.
       composite inside it is (src/semantics/mc/config.ts).
 - [ ] **Speed on large models** (2026-12-28): `land` in src/semantics/path-values.ts walks every redefinition once per connected end (15 % of
       `check` at 800 parts), and `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this release.
+- [ ] **More than half of `check` on 800 plain parts goes into one question** (2026-12-28): `mostSpecificRedefining` in
+      src/semantics/bind.ts walks every redefinition of a feature, once per part, asked by the comparison with the saved text. 0.2, 1.2
+      and 14.4 s at 200, 400 and 800 parts, as before this release. And `verify` asks each question over all that the model states, not
+      over what it rests on.
+- [ ] **Small answers left undecided** (2026-12-28): a connection made in a definition and valued in a special of it has no row; a `sum`
+      over a list of which a special redefines one place, `part :>> t[2]`; one value not read in another definition takes their proofs
+      from rows that do not read it.
+- [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
+      wrong answer was found.
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says

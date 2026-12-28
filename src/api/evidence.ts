@@ -214,7 +214,9 @@ function inNode(): boolean {
  * `cwd` is a parameter rather than an assumption so the absence path is
  * TESTABLE: run it in a directory that is not a git working tree and the `git`
  * field must be gone. An absence that cannot be exercised is an absence that
- * rots into a fabricated commit id.
+ * rots into a fabricated commit id. Without it the commit is that of the
+ * repository THIS FILE is kept in, wherever the command is called from: a model
+ * is checked from inside its own repository, whose commit is not the tool's.
  */
 export function toolVersion(cwd?: string): ToolVersion {
   const base: ToolVersion = { name: PRODUCT_SLUG, version: PRODUCT_VERSION };
@@ -224,13 +226,14 @@ export function toolVersion(cwd?: string): ToolVersion {
     const cp = proc.getBuiltinModule('node:child_process') as {
       execFileSync: (f: string, a: string[], o: Record<string, unknown>) => string;
     };
-    const sha = cp
-      .execFileSync('git', ['rev-parse', 'HEAD'], {
-        cwd: cwd ?? process.cwd(),
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      })
-      .trim();
+    const here = import.meta.url;
+    if (cwd === undefined && !here.startsWith('file:')) return base;
+    const url = proc.getBuiltinModule('node:url') as { fileURLToPath: (u: string | URL) => string };
+    const git = (...args: string[]): string =>
+      cp.execFileSync('git', args, { cwd: cwd ?? url.fileURLToPath(new URL('.', here)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    // Installed in a project, it lies in that project's repository and is no file of it.
+    if (cwd === undefined) git('ls-files', '--error-unmatch', '--', url.fileURLToPath(here));
+    const sha = git('rev-parse', 'HEAD');
     return /^[0-9a-f]{40}$/.test(sha) ? { ...base, git: sha } : base;
   } catch {
     return base;

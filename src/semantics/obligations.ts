@@ -3234,16 +3234,6 @@ function instanceAssertRow(
   };
 }
 
-/**
- * What is asserted of the usages of `holder` that read features beside them ({@link assertedByUsages}), a row each over the names
- * of `holder`: what an interface says of the two ports it connects, for who asks of a part what the model states of it.
- */
-export function usageAssertRows(model: Model, holder: ElementRecord): Obligation[] {
-  const path = sharedDefinitions(model).instanceNameOf(holder.id);
-  const memo: DerivationMemo = new Map();
-  return assertedByUsages(model, holder).map(({ constraint, path: below, as }) => inheritedAssertRow(model, constraint, holder, path, `${path}::${below.join('::')}`, as, memo));
-}
-
 /** What `el` asserts of a usage `at` that `context`, read as the instance `path`, has: over the names of `context` ({@link assertedByUsages}). */
 function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRecord, path: string, at: string, as: { text: string } | { why: string }, memo: DerivationMemo): Obligation {
   const text = 'text' in as ? as.text : (el.attrs.expression as string);
