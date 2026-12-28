@@ -109,7 +109,7 @@ It takes pages of this computer only. For the app at another address, such as th
 `COLLAB_ALLOW_ORIGIN=https://cosmindxu.github.io`. Only the pages you list are then let in; separate several with commas.
 
 In an app on the same computer, choose **Collaborate**, enter a room name and connect. For a relay elsewhere, open the app with its
-address: `?collabUrl=wss://relay.example.org`. A page opened over `https` needs `wss://`, so put a reverse proxy with HTTPS
+address: `?collabUrl=wss://relay.example.org`. Connect then names that relay and asks before anything is sent to it. A page opened over `https` needs `wss://`, so put a reverse proxy with HTTPS
 before the relay.
 
 Before others can reach it (`HOST=0.0.0.0`), set both:

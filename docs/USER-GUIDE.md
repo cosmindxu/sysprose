@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:337-350` (`diagramRootId`, the diagram
-scope), `1595-1769` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `3088-3105` (`pinNodePositions`: the move itself), `2677-2737`
+(the grouping); `src/ui/store.ts:342-355` (`diagramRootId`, the diagram
+scope), `1603-1777` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3096-3113` (`pinNodePositions`: the move itself), `2685-2745`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4768-4810` (`openText`: a file opened as text starts afresh).
+`4779-4821` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -727,16 +727,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1824-2003` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2353-2584` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2271-2325` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2593-2779` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1832-2011` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2361-2592` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2279-2333` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2601-2787` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `930-987` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3384-3415`
-(`createElement`: a new element), `3715-3783` (`reparent`, `reparentMany`: a
-move), `5620-5708` (`libraryNote`: the note that says so), `4141-4154`
-(`applyText`), `4614-4672` (`undo`, `redo`), `5836-5896`
+field's change over typed text), `938-995` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3392-3423`
+(`createElement`: a new element), `3723-3791` (`reparent`, `reparentMany`: a
+move), `5631-5719` (`libraryNote`: the note that says so), `4149-4162`
+(`applyText`), `4625-4683` (`undo`, `redo`), `5847-5907`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -6270,8 +6270,8 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3908-4006` (`runValidation`,
-`solveParametric`: the four buttons), `2586-2779` (`afterSdkEdit`: an SDK edit),
+**Source of truth:** `src/ui/store.ts:3916-4014` (`runValidation`,
+`solveParametric`: the four buttons), `2594-2787` (`afterSdkEdit`: an SDK edit),
 `src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
@@ -6724,17 +6724,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:854-872` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `4158-4257` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4516-4598` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5509-5519` (`mergeLoads`: a merge that loads),
-`5521-5719` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+`src/ui/store.ts:862-880` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4166-4265` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4527-4609` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5520-5530` (`mergeLoads`: a merge that loads),
+`5532-5730` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
 a save or an export, or kept back and said so), `src/ui/commands.ts:40-130`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
 `leaveBeforeUnload`: the tab's question), `1456-1524` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5499-5507` (`askBeforeLeaving`),
+`src/ui/store.ts:5510-5518` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6995,8 +6995,8 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
 **Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:244`
-(`UNDO_LIMIT`: undo is bounded), `1824-1854` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5887-6013` (`mergeLibrary`, `loadStandardLibraryAsync`:
+(`UNDO_LIMIT`: undo is bounded), `1832-1862` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5898-6024` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
 `src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:224-336`.
 

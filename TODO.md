@@ -2660,6 +2660,18 @@ every reader, which is why comparing the readers never showed them.
       from rows that do not read it.
 - [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
       wrong answer was found.
+- [ ] **A `private` feature of a general is read as inherited** (2026-12-28; first of the next release, a wrong answer): in a special, a
+      name is taken for the general's private feature where it means the package's (KerML 8.3.3.1.10), and `check` and `verify` judge
+      with it. src/semantics/bind.ts asks no visibility of features. A special with a feature of the same name is warned about wrongly.
+- [ ] **A value followed by a word with no `;` between is read as two statements** (2026-12-28): `attribute load : MassValue = 2 t;` is
+      2, not 2 tonnes, with no message, and `verify` proves with it. The unit is written `2 [t]`. A warning is owed.
+- [ ] **32 words are refused as names that SysML does not reserve** (2026-12-28), such as `class`, `initial`, `trace`, `subset`; in quotes
+      they are read, and no message says so. Others that are reserved are accepted. One grammar serves both languages.
+- [ ] **Small faults of the reading** (2026-12-28): a `//` note inside a relation over several lines leaves it unread; `comment <c1> Note
+      about A` is refused; two subjects, or a `satisfy` of what is no requirement, get no word.
+- [ ] **What a run cannot repeat** (2026-12-28): the solver's limit is time, so an undecided answer can depend on the PC, and
+      `consistency` and `bounds` have no `--timeout`. A record says neither the version of Node nor what the library held; and a
+      relation true of every model is recorded as `pass`, though the run that made the record ends with exit 2.
 - [ ] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
       what it adds, and `part p : Pump;` nothing. Ports become one local number each. `interfaceFeatures` in
       src/interop/fmi/model-description.ts reads own children only. A value worked out from an input is exported as a parameter of its
@@ -2732,6 +2744,12 @@ Seven ideas from recent papers were tried on 30 of the faults we had ([`docs/05`
 Small, beside these: z3 against cvc5 in the CI (a disagreement is "cannot tell", cvc5 has had wrong answers too), and
 `scripts/referee-opensysml.ts` at each release. Not taken up: a certificate for the walk (its checker would share the step function, where
 the faults were), a proof checker of our own, and a list of changes no requirement notices (5 of 8 lines on the trial were wrong).
+- [ ] **One place that decides which statements a question asks** (2026-12-28, agreed for the next release; a design first). Of the wrong
+      answers found in the reviews the commonest cause was a statement of the model left out of the question with no word of it. Each
+      command decides today for itself what it reads. Wanted: one owner of that decision, so that each statement that bears on a
+      question is asked, or named as not read. The design starts from what a search finds that takes out one statement at a time
+      and looks whether any answer or message changes; it gives at least two ways, one of them to leave it as it is, and is tried
+      on real faults before anything is built.
 
 ## Agents and other people's models (2026-12-26)
 
