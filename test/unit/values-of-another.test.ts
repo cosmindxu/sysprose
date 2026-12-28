@@ -390,4 +390,12 @@ describe('a use of a machine that gives a parameter without `:>>`', () => {
     const all = await rows(`${machine} part h { exhibit state m : M { in k = 0; in g = 0; } }`);
     expect(all['P::M']!.says).not.toContain('anew');
   });
+  it('and a special that gives it by its place is not walked at the default of the general', async () => {
+    const m = await load('state def M { in g : Integer default = 0; entry; then a; state a; transition t1 first a accept e if g == 1 then b; state b; } state def M1 :> M { in x : Integer = 1; state c; transition t3 first b accept e then c; }');
+    const walk = reachReport(m).machines.find((w) => w.machine.qualifiedName === 'P::M1')!;
+    expect(walk.states.unreachable).toEqual([]);
+    expect(JSON.stringify(walk)).toContain('P::M1::x is by its place the parameter P::M::g of its general machine');
+    const [row] = behaviourReport(m, { machineId: id(m, 'M1'), pattern: 'pattern=absence, scope=globally, p=state b' }).properties;
+    expect(row!.claim).toBe('inconclusive');
+  });
 });

@@ -52,6 +52,7 @@ import { obligationsOf } from '@semantics/obligations';
 import { validate } from '@validation/index';
 import { serializeElement } from '@text/index';
 import { loadModelText } from '@text/load';
+import { serializeUserModelSignals } from '@text/health';
 import type { Model } from '@core/index';
 
 /** The oracle: Node's own SHA-256 over the same UTF-8 bytes. */
@@ -1011,6 +1012,9 @@ describe('the model digest keeps the order that is read by place', () => {
     ['the values of redefinitions with no name', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; }', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 1.0; attribute :>> y = 2.0; }'],
     ['the types of redefinitions with no name', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : D; part :>> y : E; }', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : E; part :>> y : D; }'],
     ['values further down', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 1.0; } part :>> y { attribute :>> v = 2.0; } }', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 2.0; } part :>> y { attribute :>> v = 1.0; } }'],
+    ['a redefinition of one of two that have no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute :>> x = 4.0; }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute :>> y = 4.0; }'],
+    ['a binding of one of two that have no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute g : Real = 3.0; bind x = g; }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute g : Real = 3.0; bind y = g; }'],
+    ['a redefinition of one in a part with no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part def S { part a : D; part b : D; } part def T :> S { part :>> a; part :>> b; } part t : T { part :>> a { attribute :>> x = 4.0; } }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part def S { part a : D; part b : D; } part def T :> S { part :>> a; part :>> b; } part t : T { part :>> b { attribute :>> x = 4.0; } }'],
     ['the steps of an action that have no name', 'part p { attribute x : Real; action a { first start; then assign x := 1.0; then assign x := 2.0; then done; } }', 'part p { attribute x : Real; action a { first start; then assign x := 2.0; then assign x := 1.0; then done; } }'],
   ])('%s', async (_, one, other) => {
     expect(await digest(one)).not.toBe(await digest(other));
@@ -1021,6 +1025,19 @@ describe('the model digest keeps the order that is read by place', () => {
     expect(await digest(`${c} part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; assert constraint { x <= 3.0 } assert constraint { y <= 3.0 } }`)).toBe(
       await digest(`${c} part c : C { assert constraint { y <= 3.0 } attribute :>> y = 1.0; assert constraint { x <= 3.0 } attribute :>> x = 2.0; }`),
     );
+  });
+  // Save writes the ends of a link in full, `P::s0.a.p`, where the text says `a.p`: attaching a record is a save.
+  it.each([
+    ['connect', 'connect a.p to b.p;'],
+    ['bind', 'bind a.x = b.x;'],
+    ['flow', 'flow from a.p.m to b.p.m;'],
+    ['alias', 'alias z for a; connect z.p to b.p;'],
+    ['binding of an attribute of its own', 'attribute :>> own = 1.0; attribute w : Real; bind w = own;'],
+  ])('and is the same after a save, also of a %s between parts with no name of their own', async (_, link) => {
+    const body = `port def Q { attribute m : Real; } part def C { attribute x : Real; port p : Q; } part def S { attribute own : Real; part a : C; part b : C; } part s0 : S { part :>> a { attribute :>> x = 2.0; } part :>> b; ${link} }`;
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);
+    const again = await loadModelText(serializeUserModelSignals(model!).text);
+    expect(modelVersionOf(again.model!).graph).toBe(modelVersionOf(model!).graph);
   });
   it('and not the order of what is read by name', async () => {
     expect(await digest('port def D { in attribute a : Real; out attribute b : Real; } part def A; part def B;')).toBe(
