@@ -84,10 +84,17 @@ describe('a value read by the name it is written under', () => {
     const said = result!.rows.filter((r) => r.contract.qualifiedName.endsWith('::Of')).map((r) => `${r.part!.qualifiedName.replace('P::', '')} ${r.outcome}`);
     expect(said.sort()).toEqual(['S0::n open', 'S::n refuted', 's1::n discharged']);
   });
-  it.each([['of the part itself', 'attribute m : Real;', 'm', 'attribute :>> m = 2.0;'], ['of an attribute of the part', 'attribute v : V;', 'v.m', 'attribute :>> v { attribute :>> m = 2.0; }']])('a number that an assertion of the part reads is held to: %s', async (_, has, m, given) => {
-    const a = await answers(`attribute def V { attribute m : Real; } part def C { ${has} assert constraint { ${m} <= 3.0 } } part def S { part a : C; part b : C { ${given} } attribute t : Real = a.${m} / b.${m}; } part s0 : S;
+  it.each([['of the part itself', 'attribute m : Real;', 'm', 'attribute :>> m = 2.0;'], ['of an attribute of the part', 'attribute v : V;', 'v.m', 'attribute :>> v { attribute :>> m = 2.0; }'], ['of a port of the part', 'port v : Pt;', 'v.m', 'port :>> v { attribute :>> m = 2.0; }']])('a number that an assertion of the part reads is held to: %s', async (_, has, m, given) => {
+    const a = await answers(`attribute def V { attribute m : Real; } port def Pt { attribute m : Real; } part def C { ${has} assert constraint { ${m} <= 3.0 } } part def S { part a : C; part b : C { ${given} } attribute t : Real = a.${m} / b.${m}; } part s0 : S;
       ${requirement('p0', 'C', need(`x.${m} >= -9.0`))} satisfy p0 by S::a; ${requirement('Top', 'S', need('x.t < 4.0'))} satisfy Top by s0;`);
     // t is 3 / 2 at most, by what the parts assert alone.
     expect([a.refine, a.tree]).toEqual(['inconclusive', 'inconclusive']);
+  });
+  it('and what is promised in the system asked about counts, though only what is asserted there leads to it', async () => {
+    const { result } = await composeReport(await load(`attribute LEAST : Real = 1.0; connection def F { end part a : C; end part b : C; assert constraint { a.y == b.y } } part def C { attribute y : Real; } part def N { attribute g : Real; }
+      part def S0 { part c : C; part d : C; part n : N; bind n.g = d.y; assert constraint { d.y >= LEAST } } part def S :> S0 { connection : F connect d to c; } part s1 : S;
+      ${requirement('p0', 'C', need('x.y >= 5.0'))} satisfy p0 by S::c; ${requirement('p1', 'C', need('x.y > 4.0'))} satisfy p1 by s1.c; ${requirement('Of', 'N', assume('x.g >= 3.0'), need('x.g == x.g'))} satisfy Of by S::n;`));
+    // d.y is c.y there, and that is 5 or more: no counterexample, and no promise that gives it.
+    expect(result!.rows.filter((r) => r.part!.qualifiedName === 'P::s1::n').map((r) => r.outcome)).toEqual(['undecided']);
   });
 });

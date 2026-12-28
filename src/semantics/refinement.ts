@@ -5765,9 +5765,9 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
       // A contract no promise of which was read is in neither list, and may exclude the point as well.
       const unread = enc.filter((p) => !isOwn(p) && p.nf === null && p.guarantees.some((g) => g.encoded === undefined));
       const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal), ...(chain.length === 0 ? [] : unread)], reached);
-      // What is promised beside in the systems of the providers: nothing asked reads it, and where it cannot be kept there is no such
+      // What is promised beside in the systems of the providers, and in that of the consumer: nothing asked reads it, and where it cannot be kept there is no such
       // system, so that anything would be said of it.
-      const providing = systemsOf(systems, chain);
+      const providing = systemsOf(systems, [u, ...chain]);
       const beside = enc.filter((p) => !isOwn(p) && p.nf !== null && !p.hasRefusedAssumption && p.at !== undefined && providing.has(systemOf(systems, p.at.place) ?? p.at.place) && !chain.includes(p));
       const facts = factsFor(prepared, factsAll, gammaAll, joined, [...seeds, ...clausesOf(beside).flatMap(readsOf)], [u, ...chain], systems);
       const heldAs = (p: EncodedContract): Held => ({ name: premiseName(p, enc), contract: p });
