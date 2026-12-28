@@ -2924,6 +2924,28 @@ boat::toLamp::supply.voltage = 12, boat::toLamp::load.voltage = 12 meets Plug::e
 The definition itself connects nothing. Its own row is read with the values the
 types of its ends state, and stays undecided where they state none, as here.
 
+This is read of interfaces, connections, flows, allocations, and of bindings and successions with a definition; ends may be given by
+place or by name (`connect supply ::> battery.out1 to load ::> pump.in1`), or in the body (`end :>> supply ::> battery.out1;`). What
+an inherited interface asserts holds of the special's own ports too: with `part def Fast :> Boat`, a relation of an interface in `Boat`
+joins the ports of a `Fast`, in `check`, `verify`, `bounds` and `consistency`.
+
+Where the text leaves open what an end is, no relation that reads it is decided, and the message says so, mostly as "the end `a` of … is not read":
+
+| The message says | What to write |
+|---|---|
+| names 1 of its 2 ends | connect each end the relation reads |
+| its multiplicity leaves open whether there is such a connection | a count that is not `[0..1]` or `[*]` |
+| the ends are written in another order than its definition has them | the definition's order |
+| the end states values of its own beside those of what it is connected to | the value at the port that is connected |
+| a variation decides what it is connected to | ask `variability`, or a chosen variant |
+| ends are written both beside it and in its body | one of the two |
+
+A default of a port that is connected gives way: where a definition binds or asserts something over a port that has only a default,
+its value is undecided unless an instance states it.
+
+**Source of truth:** `src/semantics/connected-ends.ts` (what an end is, and why one is not read),
+`src/semantics/inherited-assertions.ts` (what holds of a special's own ports).
+
 ### Whether it holds, and the two words that are not the same
 
 `verify` is the one subcommand that reaches a **verdict**, and it is the one
@@ -3670,8 +3692,8 @@ $ echo $?
 If the requirements on that part contradict each other, no such part can be built,
 and no end is given for any value of it (`verification/inconsistent-axioms`), also
 where the contradiction is about another value. A contradiction on a different
-part leaves the answer alone. Where a relation that could not be read concerns those requirements,
-it is not known whether such a part can be built, and the answer is undecided and names it.
+part leaves the answer alone. Where one of those requirements, or a relation that concerns them,
+could not be read, it is not known whether such a part can be built, and the answer is undecided and names it.
 
 The parenthesis is not noise. **The bound is reported in the magnitude the model
 STORES, with the unit the feature declares beside it** — `payload` is `6 [kg]
@@ -6222,6 +6244,10 @@ for the elements it adds; each `reparent` lists it at its own call, inside a
 ---
 
 ### Well written, or well designed
+
+The summary line of `npm run check` begins with **OK** only where no constraint is violated and none was left unjudged. Otherwise it says
+what came of them: `loads, but 2 constraints violated, 1 not judged`. A violated constraint is a warning, so the exit code is still 0;
+with `--strict` it is 1, and the line begins with `FAILED`.
 
 Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
 fault of the design; a part typed by a name nothing declares is a fault of the text, whatever the design. Each finding is

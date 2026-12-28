@@ -91,6 +91,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom } from './consistency';
+import { conforms } from './conformance';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal } from './defining-equation';
 import { effectiveQualifiedName, generalizationsOf } from './inheritance';
@@ -716,7 +717,7 @@ export function prepareBounds(
    * never met it, and `p.e <= 1.0` (refused) beside P's `e == x * 2.0` left
    * the maximum of `x` at 100 "exactly" where the requirement makes it 0.5.
    */
-  const refusedReach: Array<{ axiom: RefusedAxiom; reach: RefusalReach; row: EncodedRow }> = [];
+  const refusedReach: Array<{ axiom: RefusedAxiom; reach: RefusalReach; row: EncodedRow; /** The requirement it is a clause of. */ of?: Contract }> = [];
   const reachOfRows = (rows: readonly EncodedRow[]): RefusalReach => {
     const r = rows.map((row) => reachOfRow(row.row, row.vars.map((v) => v.qualifiedName)));
     return {
@@ -767,7 +768,7 @@ export function prepareBounds(
             if (c.encoded) continue;
             const axiom = refusalOf(c);
             refused.push(axiom);
-            refusedReach.push({ axiom, reach, row: c });
+            refusedReach.push({ axiom, reach, row: c, of: contract });
           }
           continue;
         }
@@ -794,7 +795,11 @@ export function prepareBounds(
   const others = assertions.filter((a) => !kept.includes(a));
   const beside = reachable(others, others.flatMap(readsOf).filter((name) => name.startsWith(thing))).kept;
   const besideReach = reachedBy(beside.flatMap((a) => a.rows.map((r) => ({ vars: r.row.vars, symbols: r.vars.map((v) => v.qualifiedName) }))));
-  const besideRefused = !beside.some((a) => a.assertion.kind === 'premise') ? [] : refusedReach.filter((r) => !relevant.includes(r) && refusalReaches(r.reach, besideReach));
+  const asksOf = beside.some((a) => a.assertion.kind === 'premise');
+  // A requirement on the same thing that was itself not read is one that may not be met, as is one that a relation not read concerns.
+  const thingId = run.model.all().find((e) => `${effectiveQualifiedName(run.model, e.id)}::` === thing)?.id;
+  const isAskedOfThing = (q: Contract | undefined): boolean => thingId !== undefined && q?.subject?.typeId != null && conforms(run.model, thingId, q.subject.typeId);
+  const besideRefused = refusedReach.filter((r) => !relevant.includes(r) && (isAskedOfThing(r.of) || (asksOf && refusalReaches(r.reach, besideReach))));
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
   const read = free.has(measureName) ? undefined : operandDerivation(model, measureId);
   const equated =

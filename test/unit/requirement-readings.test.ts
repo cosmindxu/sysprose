@@ -60,6 +60,8 @@ describe('a requirement on another value that a relation not read concerns', () 
   it('leaves open whether there is such a part, so the other value has no end', async () => {
     const r = await most(`${W} requirement c { subject e : G; require constraint { e.m <= 4.0 } } requirement d { subject e : G; require constraint { e.n > 7.0 } }`, false, [], 'P::G::m');
     expect(r![0]).toBe('inconclusive');
+    const itself = await most(`${W} requirement c { subject e : G; require constraint { e.m <= 4.0 } } requirement d { subject e : G; require constraint { sum(e.ws.w) <= 4.0 } }`, false, [], 'P::G::m');
+    expect(itself![0]).toBe('inconclusive');
     expect(await most(`${W} requirement c { subject e : G; require constraint { e.m <= 4.0 } }`, false, [], 'P::G::m')).toEqual(['optimum', 4]);
   }, 60_000);
 });

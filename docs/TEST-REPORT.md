@@ -621,23 +621,23 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 <!-- BEGIN GENERATED constraint-classes:test-report (scripts/gen-constraint-classes.ts; npm run classes) -->
 | Cell | Rows | Models | Encoder tests | Decided golden rows | Agreeing table rows (probes) | Table rows against | Battery cells | Level |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `ground` | 1 | 1 | 1 | 0 | 4 (4) | 0 | none | `experimental` |
+| `ground` | 1 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `bool` | 54 | 3 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `lra` | 491 | 73 | 2 | 6 | 785 (348) | 2 | none | `tested` |
+| `lra` | 489 | 72 | 2 | 6 | 797 (353) | 0 | none | `differential-tested` |
 | `lira` | 15 | 13 | 1 | 1 | 0 (0) | 0 | none | `tested` |
 | `nra-poly/pinned` | 6 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `nra-poly/free` | 1 | 1 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
 | `nra-div/pinned` | 17 | 9 | 1 | 1 | 8 (6) | 0 | none | `tested` |
-| `units` | 103 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
+| `units` | 102 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
 | `text-as-real` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 2 | none | `experimental` |
-| `stated-value` | 313 | 79 | 1 | 7 | 739 (315) | 0 | none | `differential-tested` |
-| `defining-equation` | 20 | 15 | 1 | 2 | 69 (42) | 0 | none | `differential-tested` |
-| `bind-equality` | 9 | 5 | 1 | 0 | 237 (141) | 0 | none | `experimental` |
+| `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
+| `stated-value` | 312 | 78 | 1 | 7 | 751 (320) | 0 | none | `differential-tested` |
+| `defining-equation` | 18 | 14 | 1 | 2 | 68 (41) | 0 | none | `differential-tested` |
+| `bind-equality` | 10 | 6 | 1 | 0 | 236 (141) | 0 | none | `experimental` |
 | `asserted-fact` | 29 | 9 | 1 | 0 | 31 (18) | 0 | none | `experimental` |
-| `requirement-clause` | 239 | 62 | 1 | 7 | 460 (273) | 0 | none | `differential-tested` |
-| `inherited-context` | 2 | 1 | 1 | 0 | 92 (84) | 0 | none | `experimental` |
-| `per-instance` | 1 | 1 | 1 | 0 | 327 (167) | 2 | none | `experimental` |
+| `requirement-clause` | 239 | 62 | 1 | 7 | 464 (274) | 0 | none | `differential-tested` |
+| `inherited-context` | 2 | 1 | 1 | 0 | 95 (87) | 0 | none | `experimental` |
+| `per-instance` | 1 | 1 | 1 | 0 | 333 (169) | 0 | none | `experimental` |
 | `fence/no-formal-clause` | 40 | 7 | 1 | — | — | — | none | `fenced` |
 | `fence/unparseable` | 1 | 1 | 1 | — | — | — | none | `unpinned` |
 | `fence/unresolved-name` | 10 | 4 | 2 | — | — | — | none | `fenced` |

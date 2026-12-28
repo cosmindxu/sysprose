@@ -39,6 +39,12 @@ const SAID_OF: Readonly<Record<string, string>> = {
   '`left` is one of `wheels` and says something of its own, so they need not be alike': 'part wheels : Wheel[2]; part left :> wheels { attribute :>> mass = 12 [kg]; } constraint c { sum(wheels.mass) <= 100 [kg] }',
   '`seats.mass` has no value': 'part seats : Seat[2]; constraint c { sum(seats.mass) <= 100 [kg] }',
   'the name is not imported here': 'part wheels : Wheel[2]; constraint c { wheels->forAll { in w : Wheel; w.mass <= 100 [kg] } }',
+  'names 1 of its 2 ends': 'interface p : Plug { end :>> a ::> o; }',
+  'its multiplicity leaves open whether there is such a connection': 'interface p : Plug [0..1] connect o to i;',
+  'the ends are written in another order than its definition has them': 'interface p : Plug connect b ::> i to a ::> o;',
+  'the end states values of its own beside those of what it is connected to': 'interface p : Plug { end :>> a ::> o { attribute :>> v = 1.0; } end :>> b ::> i; }',
+  'a variation decides what it is connected to': 'part box { variation port x : So { variant port one { attribute :>> v = 1.0; } variant port two { attribute :>> v = 2.0; } } } interface p : Plug connect box.x to i;',
+  'ends are written both beside it and in its body': 'interface p : Plug connect o to i { end :>> a ::> o; }',
 };
 const DEFINITIONS = `private import ScalarValues::*; private import ISQ::*; private import SI::*; private import NumericalFunctions::sum;
   calc def Area { in w : LengthValue; in h : LengthValue; return a : AreaValue = w * h; }
@@ -50,8 +56,10 @@ const DEFINITIONS = `private import ScalarValues::*; private import ISQ::*; priv
   constraint def Heavy { in mass : MassValue; mass <= 100 [kg] }
   part def Disc { attribute diameter : LengthValue = 320 [mm]; }
   part def Wheel { attribute rim : LengthValue = 400 [mm]; attribute hub : LengthValue; attribute mass : MassValue default = 10 [kg]; }
+  port def So { attribute v : Real; } interface def Plug { end a : So; end b : So; constraint enough { a.v >= b.v } }
   part def Seat { attribute mass : MassValue; }
-  part def Car { part disc : Disc; part wheel : Wheel; attribute mass : MassValue = 90 [kg]; }`;
+  part def Car { part disc : Disc; part wheel : Wheel; attribute mass : MassValue = 90 [kg];
+    port o : So { attribute :>> v = 12.0; } port i : So { attribute :>> v = 24.0; } }`;
 
 /** `@` is the constraint `e`: typed by a definition, or its relation written out. */
 interface Shape { of: string; model: string; typed: string; written: string }
