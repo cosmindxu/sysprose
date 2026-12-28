@@ -54,13 +54,12 @@ describe('a relation is asked of each part that gives otherwise what its proof m
   }, 60_000);
 
   // Both read lit by a b that is worked out from their a: what it is in one says nothing of the other.
-  it('and what is worked out in one is no answer for another', async () => {
+  it('and what is worked out in one is no answer for another, whichever is written first', async () => {
     const [fine, slow] = ['part fine : Boat { attribute :>> a = 13.0; }', 'part slow : Boat { attribute :>> a = 10.0; }'];
-    const says = (parts: string, engine: 'literal' | 'smt'): Promise<Record<string, string>> => claims(`${numbers('b == a')} ${parts}`, engine);
-    expect(await says(`${fine} ${slow}`, 'literal')).toEqual({ 'Boat::lit': 'holds-at-values', 'Boat::lit in fine': 'holds-at-values', 'Boat::lit in slow': 'inconclusive' });
-    expect(await says(`${slow} ${fine}`, 'literal')).toEqual({ 'Boat::lit': 'holds-at-values', 'Boat::lit in slow': 'refuted', 'Boat::lit in fine': 'inconclusive' });
-    expect(await says(`${fine} ${slow}`, 'smt')).toEqual({ 'Boat::lit': 'proved', 'Boat::lit in fine': 'proved', 'Boat::lit in slow': 'inconclusive' });
-    expect(await says(`${slow} ${fine}`, 'smt')).toEqual({ 'Boat::lit': 'proved', 'Boat::lit in slow': 'refuted', 'Boat::lit in fine': 'proved' });
+    for (const parts of [`${fine} ${slow}`, `${slow} ${fine}`]) {
+      expect(await claims(`${numbers('b == a')} ${parts}`, 'literal')).toEqual({ 'Boat::lit': 'holds-at-values', 'Boat::lit in fine': 'holds-at-values', 'Boat::lit in slow': 'refuted' });
+      expect(await claims(`${numbers('b == a')} ${parts}`, 'smt')).toEqual({ 'Boat::lit': 'proved', 'Boat::lit in fine': 'proved', 'Boat::lit in slow': 'refuted' });
+    }
   }, 60_000);
 
   it('and not of one that gives nothing of it otherwise', async () => {
