@@ -4328,8 +4328,9 @@ export class DefiningEquations {
         const at = valued ? this.readAt(x.id, nx) : undefined;
         const site = valued ? undefined : this.definitionSite(x.id, nx);
         // An equation the owner asserts gives the name its value there, and not here, where something it reads is changed:
-        // what it gives is the context's own (`b == a` in two usages with an `a` each), so no other context reads it alike.
-        const given = !valued && site === undefined && this.definitionSite(owner, n) !== undefined ? x.id : '';
+        // what it gives is told by the features it reads here (`b == a` in two usages with an `a` each).
+        const ownSite = valued || site !== undefined ? undefined : this.definitionSite(owner, n);
+        const given = ownSite !== undefined ? this.givenBy(x.id, all, idX, nx, ownSite) : '';
         reading.push(`${n}=${idX ?? ''}:${valued}:${site ?? ''}:${at ?? ''}:${given}`);
         // A name the context reads in an instance other than the owner's own,
         // re-rooted there ({@link landsElsewhere}): a reference on its path the
@@ -5193,6 +5194,34 @@ export class DefiningEquations {
   private definitionSite(contextId: ElementId, name: string): ElementId | undefined {
     if (name.includes('.')) return this.chainSite([contextId], name)?.site;
     return this.of(contextId, name).length > 0 ? contextId : this.inheritedSite(contextId, name);
+  }
+
+  /**
+   * What the asserted equations of `site` give the feature `name` in `contextId`: the features they read, as `names`, the scope of the
+   * context, has them, and what those are given in turn. Two contexts with the same ones read it alike.
+   */
+  private givenBy(contextId: ElementId, names: ReadonlyMap<string, ElementId>, feature: ElementId | undefined, name: string, site: ElementId): string {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const visit = (id: ElementId | undefined, spelled: string): void => {
+      if (seen.has(spelled)) return;
+      seen.add(spelled);
+      const f = id === undefined ? undefined : this.model.get(id);
+      const reads = f && this.readsOf(f, spelled.includes('.') ? [] : [site]);
+      // Not told by names: the context's own.
+      if (!reads) {
+        out.push(`${spelled}~${contextId}`);
+        return;
+      }
+      const above = spelled.slice(0, spelled.lastIndexOf('.') + 1);
+      for (const n of new Set(reads.flatMap((r) => r.names))) {
+        const read = names.get(above + n);
+        out.push(`${above}${n}=${read ?? contextId}`);
+        if (read !== undefined) visit(read, above + n);
+      }
+    };
+    visit(feature, name);
+    return out.join(',');
   }
 
   /** {@link statedValueOf}, once per feature — and the names a string value reads, once. */

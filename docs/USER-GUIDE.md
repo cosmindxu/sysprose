@@ -3749,6 +3749,17 @@ every limit a requirement states (also one that stands in an `attribute def` its
 constant of a package (name one in `--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
 over different design spaces.
 
+**The question is about one thing.** Name the part whose value you ask for:
+`plane.wing.mass`, or `Plane.wing.mass` for any one plane of that type of which
+nothing else is said. `::` and `.` mean the same here. What counts is what its
+types, the thing itself and its parts say, the requirements asked of it, and what is said of its
+value elsewhere, by a connection for example. A requirement whose subject is a
+type is asked of every part of that type, also where a `satisfy` names only one
+of them. A limit that another part states for itself does not count. There is no end, and the row says so, where the thing, a part in it or
+something it refers to cannot exist as described. A part that may be absent
+counts only when it is asked for itself. The range of a type counts too: a
+`Natural` is not negative.
+
 **Exact, or honest about not being exact.** Four answers, and they are not the
 same sentence:
 
@@ -3767,12 +3778,11 @@ bound as the optimum is the one sentence this command may never write.
 **A refused axiom is a missing axiom, and the row says so instead of a number.**
 A relation a gate could not encode was not asserted, and dropping one **widens**
 the design space — so the bound over what is left is looser than the model's,
-never tighter. When such a refusal shares a symbol with what the objective can
-reach, the row is `verification/not-evaluable` at exit **2** rather than a
-bound: a file whose only ceiling on a quantity is a relation the encoder refused
-would otherwise read *unbounded above*. A refusal in an unrelated corner of the
-file cannot move the answer and is listed rather than acted on — the same reach
-test `verify` applies before it publishes a refutation.
+never tighter. When such a refusal may concern the thing asked, the row is
+`verification/not-evaluable` at exit **2** rather than a bound, and so it is
+where the solver does not answer one of the checks: a file whose only ceiling on a quantity is a relation the encoder refused
+would otherwise read *unbounded above*. A refusal in a part the thing has nothing to
+do with cannot move the answer and is listed rather than acted on.
 
 **An optimum is checked before it is believed.** z3's optimiser has open faults, on
 scripts of Integers alone too, so no `optimum` stands on its word: two plain checks,
