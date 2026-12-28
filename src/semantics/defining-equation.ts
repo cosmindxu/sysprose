@@ -4028,6 +4028,11 @@ export class DefiningEquations {
     return this.contextsOf(el, names).listed;
   }
 
+  /** Of the contexts that specialise `ownerId`, how each reads `names` that reads them otherwise: the same for two that read them alike. */
+  readingsApart(ownerId: ElementId, names: readonly string[]): ReadonlyMap<ElementId, string> {
+    return this.contextsOf({ id: '~', ownerId }, names).keys;
+  }
+
   /**
    * Is the context `contextId` one `el` is read in ({@link readingContexts})
    * only because a binding member is read there otherwise than where it is

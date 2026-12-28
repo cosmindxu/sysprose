@@ -170,44 +170,61 @@ function assertedAt(model: Model, way: readonly Step[], c: ElementRecord, points
 
 /**
  * What `c`, asserted of the last step of `way`, says over the names of the first, or why this tool does not write it out.
+ * `byReference`: a name in it goes on through a reference, which is then not told by the names what it is.
  */
-export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord): { text: string } | { why: string } {
+export function overNamesOf(model: Model, way: readonly Step[], c: ElementRecord): { text: string; byReference: boolean } | { why: string } {
   const tokens = tokensOf((c.attrs.expression as string).trim());
   let why: string | undefined;
+  let byReference = false;
   const text = tokens.map((t, i) => {
     if (t.is !== 'name' || WORDS.has(t.text) || isSign(tokens[after(tokens, i)], '(')) return t.text;
     try {
-      return placed(model, way, way.length - 1, c.ownerId, namesIn(t.text), t.text).map(quote).join('.');
+      const names = placed(model, way, way.length - 1, c.ownerId, namesIn(t.text), t.text);
+      byReference ||= featuresOn(model, way[0]!.at, names).some((f) => f.attrs.isRef === true);
+      return names.map(quote).join('.');
     } catch (e) {
       if (!(e instanceof NotPlaced)) throw e;
       why ??= e.message;
       return t.text;
     }
   });
-  return why === undefined ? { text: text.join('') } : { why };
+  return why === undefined ? { text: text.join(''), byReference } : { why };
+}
+
+/** The features a path from `from` goes through, as far as it is one. */
+function featuresOn(model: Model, from: ElementRecord, names: readonly string[]): ElementRecord[] {
+  const out: ElementRecord[] = [];
+  for (const name of names) {
+    const f = featureIn(model, out[out.length - 1] ?? from, name);
+    if (f === undefined) break;
+    out.push(f);
+  }
+  return out;
 }
 
 /**
  * The names of a path that is written in `home`, from the family: `home` is the step of `way` at `level`, something that step is
- * typed by or specialises, or the element that one of these stands in.
+ * typed by or specialises, or the element that one of these stands in. `followed`: the references it was given for.
  */
-function placed(model: Model, way: readonly Step[], level: number, home: ElementId | null, names: readonly string[], written: string): string[] {
+function placed(model: Model, way: readonly Step[], level: number, home: ElementId | null, names: readonly string[], written: string, followed: readonly ElementId[] = []): string[] {
   const at = home === null ? undefined : model.get(home);
   const scope = way[level]?.at;
   if (at === undefined || scope === undefined || written.includes('::')) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
   const declared = featureIn(model, at, names[0]!);
   const here = declared === undefined ? undefined : effectiveFeatures(model, scope.id).find((f) => f.id === declared.id || redefinedClosure(model, f).some((g) => g.id === declared.id));
-  if (here !== undefined) return fromFamily(model, way, level, here, names.slice(1), written);
+  if (here !== undefined) return fromFamily(model, way, level, here, names.slice(1), written, followed);
   // Around the element it is written in, where that is the step before.
   const around = at.ownerId;
   const before = way[level - 1]?.at;
-  if (around === null || before === undefined || !effectiveFeatures(model, before.id).some((f) => f.id === at.id)) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
-  return placed(model, way, level - 1, around, names, written);
+  if (around === null || before === undefined || !effectiveFeatures(model, before.id).some((f) => lineOf(model, f).some((g) => g.id === at.id))) throw new NotPlaced(`it reads \`${written}\`, which is no feature of the family`, false);
+  return placed(model, way, level - 1, around, names, written, followed);
 }
 
 /** The feature `f` of the step at `level`, and `rest` below it, from the family. An end is the feature that is connected to it. */
-function fromFamily(model: Model, way: readonly Step[], level: number, f: ElementRecord, rest: readonly string[], written: string, own = nameOf(model, f)): string[] {
+function fromFamily(model: Model, way: readonly Step[], level: number, f: ElementRecord, rest: readonly string[], written: string, followed: readonly ElementId[] = [], own = nameOf(model, f)): string[] {
   if (own === undefined) throw new NotPlaced(`it reads \`${written}\`, which has no name here`, false);
+  const given = partGiven(model, way.slice(0, level + 1), f, rest, followed);
+  if (given !== undefined) return given;
   if (level === 0) return [own, ...rest];
   const { at, name } = way[level]!;
   const lines = new Set(lineOf(model, f).map((g) => g.id));
@@ -222,25 +239,39 @@ function fromFamily(model: Model, way: readonly Step[], level: number, f: Elemen
       const place = of.places.find((p) => p.end.some((e) => lines.has(e.id)));
       if (place === undefined || place.by.length === 0) continue;
       if (place.by.length > 1) throw new NotPlaced(`the end \`${own}\` is not read: more than one feature is connected to it`, true);
-      return placed(model, way, level - 1, g.ownerId, [...namesIn(place.by[0]!), ...rest], place.by[0]!);
+      return placed(model, way, level - 1, g.ownerId, [...namesIn(place.by[0]!), ...rest], place.by[0]!, followed);
     }
     throw new NotPlaced(`the end \`${own}\` is not read: nothing is connected to it`, false);
   }
   if (name === undefined) throw new NotPlaced(`it reads \`${written}\` of a feature with no name`, false);
-  return fromFamily(model, way, level - 1, at, [own, ...rest], written, name);
+  return fromFamily(model, way, level - 1, at, [own, ...rest], written, followed, name);
+}
+
+/**
+ * The path that is `f` of the last step of `way` and `rest` below it, where it goes through a reference that is given a part by its
+ * name (`ref part :>> x = left;`): that part, and what is left of the path. `undefined` where it goes through none.
+ */
+function partGiven(model: Model, way: readonly Step[], f: ElementRecord, rest: readonly string[], followed: readonly ElementId[]): string[] | undefined {
+  const by = f.attrs.isRef === true ? lineOf(model, f).find((g) => g.attrs.value !== undefined) : undefined;
+  if (by === undefined) {
+    const next = rest.length === 0 ? undefined : featureIn(model, f, rest[0]!);
+    return next && partGiven(model, [...way, { at: f, name: nameOf(model, f) }], next, rest.slice(1), followed);
+  }
+  // A default may give way in one instance and not in another.
+  const value = by.attrs.defaultValue === true || by.attrs.initialValue === true ? '' : String(by.attrs.value).trim();
+  const [t, ...more] = tokensOf(value);
+  if (t?.is !== 'name' || more.length > 0 || WORDS.has(t.text) || followed.includes(by.id)) return undefined;
+  try {
+    return placed(model, way, way.length - 1, by.ownerId, [...namesIn(value), ...rest], value, [...followed, by.id]);
+  } catch (e) {
+    if (!(e instanceof NotPlaced)) throw e;
+    return undefined;
+  }
 }
 
 /** Why the path names more than one value, where one of its features may be there more or less often than once. */
 function notOne(model: Model, from: ElementRecord, names: readonly string[]): string | undefined {
-  let at = from;
-  for (const name of names) {
-    const f = featureIn(model, at, name);
-    if (f === undefined) return undefined;
-    const many = manifold(model, f);
-    if (many !== undefined) return many;
-    at = f;
-  }
-  return undefined;
+  return featuresOn(model, from, names).map((f) => manifold(model, f)).find((m) => m !== undefined);
 }
 
 function manifold(model: Model, f: ElementRecord): string | undefined {

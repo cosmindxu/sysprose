@@ -18,7 +18,7 @@ export interface InheritedAssertion {
   constraint: ElementRecord;
   /** The names from the one that inherits it down to the usage it is asserted of. */
   path: string[];
-  as: { text: string } | { why: string };
+  as: ReturnType<typeof overNamesOf>;
 }
 
 /** How far down a usage is looked for, and how many. */
