@@ -272,6 +272,25 @@ export function drawSystem(seed: number): Drawn {
     }
   }
 
+  // Of one part alone, in its own body, and of two parts; over values the type gives a number or none. By a draw of its own too.
+  const bodies = new Draw(seed * 49979687 + 23);
+  const yOfType = shape !== 'whole' && given.size === 0 && bodies.chance(0.35) ? bodies.of(['=', 'default =', 'default ='] as const) : undefined;
+  const y0 = bodies.of([1, 2, 3]);
+  if (yOfType !== undefined) for (const p of ['c', 'd'] as const) state('S0', yOfType === '=' ? 'plain' : 'start', 'a number given in the type', is(val(`${p}.y`), '==', num(y0)), `${p}.y`, p);
+  if (bodies.chance(0.4)) for (const p of bodies.of<readonly Part[]>([['c'], ['d'], ['c', 'd'], ['c', 'd']])) {
+    const l = bodies.of<Level>(['S0', 'S', 's1']);
+    ofPart[l][p].push(bodies.of([`bind u = ${Y};`, `bind ${Y} = u;`, `flow from ${Y} to u;`, `flow from u to ${Y};`]));
+    state(l, 'sure', 'a binding in the body of a part', is(val(`${p}.u`), '==', val(`${p}.y`)), undefined, p);
+  }
+  if (bodies.chance(0.35)) {
+    const l = bodies.of<Level>(['S0', 'S', 's1']);
+    const [p, q] = bodies.of<[Part, Part]>([['c', 'd'], ['d', 'c']]);
+    const [x, y] = bodies.of<[string, string]>([['y', 'y'], ['y', 'y'], ['u', 'u'], ['y', 'u']]);
+    const [a, b] = [at(l)(`${p}.${x}`), at(l)(`${q}.${y}`)];
+    body[l].push(bodies.chance(0.7) ? `flow from ${a} to ${b};` : `bind ${b} = ${a};`);
+    state(l, 'sure', 'a binding of two parts', is(val(`${q}.${y}`), '==', val(`${p}.${x}`)));
+  }
+
   /* ── what is promised and owed ── */
   const limits = new Map<string, string>();
   /** A requirement `name` of a subject `x` of the type `type`; some of its numbers are attributes of its own. */
@@ -325,8 +344,9 @@ export function drawSystem(seed: number): Drawn {
     return `${decl}${inside === '' ? ';' : ` { ${inside} }`}`;
   };
   const bodyOf = (l: Level, more = ''): string => `${partIn(l, 'c')} ${partIn(l, 'd')} ${l === 'S0' ? `${t} ${w}` : ''} ${more} ${body[l].join(' ')}`;
-  const types = `${shape === 'port' ? 'port def Pt { attribute d : Real; }' : ''} ${shape === 'whole' || hasW ? 'attribute def V { attribute m : Real; }' : ''} ${pkg.join(' ')}
-    part def C { ${{ plain: 'attribute y : Real;', port: 'port p : Pt;', whole: 'attribute v : V;' }[shape]} attribute u : Real${uOfType === undefined ? '' : ` ${uOfType} ${say(u0)}`}; ${inC.join(' ')} }`;
+  const ofY = yOfType === undefined ? '' : ` ${yOfType} ${say(y0)}`;
+  const types = `${shape === 'port' ? `port def Pt { attribute d : Real${ofY}; }` : ''} ${shape === 'whole' || hasW ? 'attribute def V { attribute m : Real; }' : ''} ${pkg.join(' ')}
+    part def C { ${{ plain: `attribute y : Real${ofY};`, port: 'port p : Pt;', whole: 'attribute v : V;' }[shape]} attribute u : Real${uOfType === undefined ? '' : ` ${uOfType} ${say(u0)}`}; ${inC.join(' ')} }`;
   const text = (more = ''): string => `private import NumericalFunctions::*; private import RealFunctions::*; ${types}
     part def S0 { ${bodyOf('S0', more)} }
     part def S :> S0 { ${bodyOf('S')} }
