@@ -1587,20 +1587,20 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const every = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => !r.fact.soft);
   const encoded = every.filter((r) => !isDesign(r.fact));
-  /** `these` with the numbers they read: a formula or an assert counts with its parameters. */
-  const withNumbers = (these: readonly FactRow[]): Set<FactRow> => {
+  /** `these` with the numbers they read: those of a package and of the system, and with `parts` those a part gives what it computes and asserts. */
+  const withNumbers = (these: readonly FactRow[], parts: boolean): Set<FactRow> => {
     const out = new Set(these);
     for (let grew = true; grew; ) {
       grew = false;
       for (const r of encoded) {
         const f = r.fact;
         if (out.has(r) || f.soft || !r.plain || isChosen(f)) continue;
-        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (partOf(s.fact) === partOf(f) || f.place === '' || of.isSystem(f.place)))) grew = out.add(r) !== undefined;
+        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && ((parts && partOf(s.fact) === partOf(f)) || f.place === '' || of.isSystem(f.place)))) grew = out.add(r) !== undefined;
       }
     }
     return out;
   };
-  const sure = withNumbers(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))));
+  const sure = withNumbers(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))), true);
   const seeds = readNames(clausesOf(of.asked)).map((n) => n.name);
   const reachedSure = new Set(reachableGamma([...read.gamma, ...[...sure].map(asGamma)], seeds).flatMap((g) => g.fact ?? []));
   const known = encoded.filter((r) => !reachedSure.has(r));
@@ -1616,7 +1616,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
   }
   const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
-  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
+  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
 }
 
 /** The one of `systems`, each a type or usage of a package, that the part `place` is or is in. */
