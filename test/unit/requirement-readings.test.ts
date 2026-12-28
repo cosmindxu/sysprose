@@ -165,6 +165,12 @@ describe('a limit written inside a requirement is no value of the design, wherev
     ['in its clause', 'requirement top { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } }'],
     ['in the clause of its definition', 'requirement def D { subject e : E; require constraint c { attribute most : Real = 5.0; e.m <= most } } requirement top : D;'],
     ['in an item it speaks of', 'item def Spec { attribute most : Real; } requirement top { subject e : E; item spec : Spec { attribute :>> most = 5.0; } require constraint { e.m <= spec.most } }'],
+    ['in a part it speaks of', 'part def Doc { attribute most : Real; } requirement top { subject e : E; part paper : Doc { attribute :>> most = 5.0; } require constraint { e.m <= paper.most } }'],
+    ['in a port it speaks of', 'port def Doc { attribute most : Real; } requirement top { subject e : E; port paper : Doc { attribute :>> most = 5.0; } require constraint { e.m <= paper.most } }'],
+    ['in an action it speaks of', 'action def Doc { attribute most : Real; } requirement top { subject e : E; action paper : Doc { attribute :>> most = 5.0; } require constraint { e.m <= paper.most } }'],
+    ['in a state it speaks of', 'state def Doc { attribute most : Real; } requirement top { subject e : E; state paper : Doc { attribute :>> most = 5.0; } require constraint { e.m <= paper.most } }'],
+    ['in an occurrence it speaks of', 'occurrence def Doc { attribute most : Real; } requirement top { subject e : E; occurrence paper : Doc { attribute :>> most = 5.0; } require constraint { e.m <= paper.most } }'],
+    ['in an item of a part it speaks of', 'item def Spec { attribute most : Real; } part def Doc { item spec : Spec; } requirement top { subject e : E; part paper : Doc { item :>> spec { attribute :>> most = 5.0; } } require constraint { e.m <= paper.spec.most } }'],
   ])('%s', async (_, top) => {
     const low = 'requirement low { subject e : E; require constraint { e.m >= 6.0 } }';
     expect((await onE(`${top} ${low}`)).outcome).toBe('inconsistent');

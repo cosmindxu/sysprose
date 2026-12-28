@@ -17,6 +17,11 @@
  * differential oracle — available here because a test runs in Node even though
  * the module under test may not.
  */
+import { toolVersion } from '../../src/api/evidence';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -1376,4 +1381,23 @@ describe('proofScopeOf — what a proof stood on, from the model alone', () => {
       obligationDigest(b.row),
     );
   }, 60_000);
+});
+
+describe('the version a record names', () => {
+  it('is that of the tool, wherever it is called from', () => {
+    const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const other = mkdtempSync(join(tmpdir(), 'another-repository-'));
+    const was = process.cwd();
+    try {
+      git(other, 'init', '-q');
+      git(other, '-c', 'user.name=a', '-c', 'user.email=a@example.org', 'commit', '-q', '--allow-empty', '-m', 'a');
+      const own = toolVersion().git;
+      process.chdir(other);
+      expect(toolVersion().git).toBe(own);
+      expect(toolVersion().git).not.toBe(git(other, 'rev-parse', 'HEAD'));
+    } finally {
+      process.chdir(was);
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
 });
