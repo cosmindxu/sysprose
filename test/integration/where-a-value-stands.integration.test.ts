@@ -352,3 +352,17 @@ describe('a quotient is a value only where its divisor is not 0, in what stands 
     expect((await answers(m))[0]).not.toBe('vacuous');
   });
 });
+
+it('an assertion a part down in a usage is about the part it names, where the type gives the value a number too', async () => {
+  // y >= 2.0 is promised of c, and chk asserts another number of the same c: there is no such s1.
+  const m = (y: string, k: string, said = 'c.y == 1.0'): string => `part def C { attribute y : Real${y}; attribute u : Real; } part def S { part c : C; part d : C; } part s1 : S { attribute t : Real = 1.0; part chk { assert constraint { ${said} } } }
+    ${requirement('r', 'C', need('x.y >= 2.0'))} satisfy r by S::c; ${requirement('Top', 'S', need(`x.c.y >= ${k}`))} satisfy Top by s1;`;
+  for (const y of [' = 1.0', ' default = 1.0']) for (const k of ['1.0', '3.0']) {
+    expect(await answers(m(y, k)), y + k).toEqual(['vacuous', 'vacuous']);
+    expect(await answers(m(y, k, 'c.y == t')), y + k).toEqual(['vacuous', 'vacuous']);
+  }
+  expect((await answers(m(' default = 1.0', '1.0', 'c.y >= 2.0')))[0]).toBe('refined');
+  expect((await answers(m(' default = 1.0', '3.0', 'c.y >= 2.0')))[0]).toBe('not-refined');
+  // And one of d is none of c.
+  expect((await answers(m(' default = 1.0', '1.0', 'd.y == 1.0')))[0]).toBe('refined');
+});
