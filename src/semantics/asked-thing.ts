@@ -23,16 +23,16 @@
  *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each, and a constant says nothing of who reads it.
  *    A part that cannot be made takes no answer from one it has nothing to do with.
  */
-import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
-import { refSegments } from '@core/names';
+import { isUsage, type AttrValue, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
 import { clashSentence, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
-import { exprRef, parseExpr, type ExprNode } from './expr';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { exprRef } from './expr';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
+import { defaultsBound, elementOf, isPackage, isPlainName, isType, Named, namesIn, secondNames, subjectOf } from './asked-names';
 import { OF_WHICH } from './released-values';
 import { askedByOthers } from './requirement-readings';
 
@@ -48,9 +48,6 @@ export interface Place {
 /** The names a path is made of: one that holds a dot is quoted in it. */
 const stepsOf = (path: string): string[] => (path.match(/'(?:\\.|[^'\\])*'|[^.]+/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1).replace(/\\(.)/g, '$1') : s));
 
-const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
-/** A definition, but not a package, which the metamodel counts with them. */
-const isType = (el: ElementRecord): boolean => isDefinition(el.eClass) && !isPackage(el);
 const isWritten = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
 
 /** What `root` has at `path`: a value of a part in it is not also one of its own (`s.p.b` is no `s.b`). */
@@ -149,7 +146,6 @@ const isPart = ({ feature }: Denotation): boolean => isUsage(feature.eClass) && 
 
 const mayBeAbsent = ({ attrs }: ElementRecord): boolean => attrs.multiplicity !== undefined && !/^\s*\[?\s*[1-9]\d*\s*(?:\]|\.\.|$)/.test(String(attrs.multiplicity));
 
-const subjectOf = (model: Model, id: ElementId): ElementRecord | undefined => effectiveFeatures(model, id).find((f) => f.attrs.requirementRole === 'subject');
 
 /** The requirements that say what every one of a type has to meet: those with a subject that no value binds, and that no other asks for them. */
 export function onTypes(model: Model, contracts: readonly Contract[]): Contract[] {
@@ -201,7 +197,6 @@ class Tops {
   }
 }
 
-const elementOf = (model: Model, row: Obligation): ElementRecord | undefined => model.get(row.instance?.baseId ?? row.element.id) ?? model.get(row.element.id.replace(/[#@].*$/, ''));
 
 /** Where the statement `row` is made: the name of the instance it is read for, or of what holds it. */
 function placeOf(model: Model, row: Obligation): string {
@@ -260,120 +255,6 @@ function limitedAmong(model: Model, statements: readonly Statement[], unread: re
     }
   }
   return (row) => { const of = featureOfValue(row); return of !== undefined && isLimited(of); };
-}
-
-/** The names a dotted path has. */
-const namesIn = (path: string): string[] => refSegments(path.replace(/\.(?=(?:[^']*'[^']*')*[^']*$)/g, '::'));
-
-/** What a statement names, each by the element of a package its name begins with: a value a type gives is read by the type's name, whoever has it. */
-class Named {
-  private readonly known = new Map<string, ElementRecord | undefined>();
-  private readonly texts = new Map<Obligation, { at: ElementRecord[]; isAll: boolean }>();
-  private readonly steps = new Map<Obligation, ReadonlySet<string> | undefined>();
-  constructor(private readonly model: Model) {}
-  of(st: Statement): ElementRecord[] {
-    const out = new Set<ElementRecord>();
-    for (const row of st.rows) {
-      const scope = elementOf(this.model, row)?.ownerId ?? null;
-      for (const v of row.vars) {
-        const steps = namesIn(v.path);
-        const top = this.top(steps, scope);
-        if (top !== undefined) out.add(top);
-      }
-      // What a call is given, `max(k.b, 1.0)`, is not read, and is named all the same.
-      for (const el of this.written(row).at) out.add(this.above(el)!);
-    }
-    // The subject of a requirement may be bound to a part.
-    const subject = st.contract === undefined ? undefined : subjectOf(this.model, st.contract.id);
-    const top = typeof subject?.attrs.value === 'string' ? this.top(namesIn(subject.attrs.value), subject.ownerId) : undefined;
-    if (top !== undefined) out.add(top);
-    return [...out];
-  }
-  /** The types a name of it begins with, `Bus::v`, those it is said in left out: there it is the own value of each. */
-  types({ rows }: Statement): ElementRecord[] {
-    return rows.flatMap((row) => {
-      const el = elementOf(this.model, row);
-      const { at } = this.written(row);
-      const types = [...at, ...row.vars.flatMap((v) => this.start(namesIn(v.path), el?.ownerId ?? null) ?? [])].filter(isType);
-      return el === undefined ? types : types.filter((type) => !this.model.ancestors(el.id).some((a) => conforms(this.model, a.id, type.id)));
-    });
-  }
-  /** The elements the names of a relation begin with, as it is written, whether it is read or not; and are these all? */
-  written(row: Obligation): { at: ElementRecord[]; isAll: boolean } {
-    const hit = this.texts.get(row);
-    if (hit !== undefined) return hit;
-    const scope = elementOf(this.model, row)?.ownerId ?? null;
-    const at: ElementRecord[] = [];
-    let isAll = row.node !== null;
-    const read = (n: ExprNode): void => {
-      if (n.kind === 'ref') {
-        const el = this.start([...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path], scope);
-        if (el === undefined) isAll = false;
-        else at.push(el);
-      } else if (n.kind === 'call') n.args.forEach(read);
-      else if (n.kind === 'unary') read(n.operand);
-      else if (n.kind === 'binary') [n.left, n.right].forEach(read);
-      else if (n.kind === 'if') [n.cond, n.then, n.else].forEach(read);
-      else if (n.kind === 'arrow') { isAll = false; read(n.left); }
-    };
-    if (row.node !== null) read(row.node);
-    const out = { at, isAll };
-    this.texts.set(row, out);
-    return out;
-  }
-  /**
-   * Does the text of `row` go by the feature `id`, `q` of `t.q.v`? A name that is not followed down to one value, and what is called
-   * beside the library, may: `t` as a whole is all that t has.
-   */
-  goesBy(row: Obligation, id: ElementId): boolean {
-    if (!this.steps.has(row)) this.steps.set(row, this.stepsOf(row));
-    const steps = this.steps.get(row);
-    return steps === undefined || redefinedLine(this.model, id).some((g) => this.model.has(g) && steps.has(effectiveNameOf(this.model, this.model.require(g)) ?? ''));
-  }
-  private stepsOf(row: Obligation): ReadonlySet<string> | undefined {
-    const scope = elementOf(this.model, row)?.ownerId ?? null;
-    const out = new Set<string>();
-    const isFollowed = (n: ExprNode): boolean => {
-      if (n.kind === 'ref') {
-        const steps = [...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path];
-        for (const step of steps) out.add(step);
-        let at = this.start(steps, scope);
-        const from = at === undefined ? -1 : steps.indexOf(effectiveNameOf(this.model, at) ?? '');
-        for (const step of from < 0 ? [] : steps.slice(from + 1)) at = at && effectiveFeatures(this.model, at.id).find((f) => effectiveNameOf(this.model, f) === step);
-        return from >= 0 && at?.eClass === 'AttributeUsage' && !isStructuredByType(this.model, at);
-      }
-      if (n.kind === 'call') return resolveFullName(this.model, n.name, scope)?.attrs.isLibrary === true && n.args.every(isFollowed);
-      if (n.kind === 'unary') return isFollowed(n.operand);
-      if (n.kind === 'binary') return [n.left, n.right].every(isFollowed);
-      if (n.kind === 'if') return [n.cond, n.then, n.else].every(isFollowed);
-      return n.kind === 'num';
-    };
-    // One that is refused may have its text alone.
-    try {
-      return isFollowed(row.node ?? parseExpr(row.expression)) ? out : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
-    const el = this.start(steps, scope);
-    return el && this.above(el);
-  }
-  start(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
-    for (let i = 1; i <= steps.length; i++) {
-      const name = steps.slice(0, i).map((s) => exprRef(s)).join('::');
-      const key = `${scope} ${name}`;
-      if (!this.known.has(key)) this.known.set(key, resolveFullName(this.model, name, scope));
-      const el = this.known.get(key);
-      if (el === undefined) return undefined;
-      if (!isPackage(el)) return el;
-    }
-    return undefined;
-  }
-  private above(el: ElementRecord): ElementRecord | undefined {
-    const up = [el, ...this.model.ancestors(el.id)];
-    return up.find((a, i) => up[i + 1] === undefined || isPackage(up[i + 1]!));
-  }
 }
 
 /**
@@ -456,8 +337,12 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
   const named = new Named(model);
   /** References whose thing is not found. */
   const unfollowed = new Map<string, ElementRecord>();
+  /** Those given several, each of which has values of its own: no one is that of the reference. */
+  const lists = new Map<string, ElementRecord>();
   // A part refers to another, which has to be there for it; or to several, `(o, o2)`.
   for (const id of roots) {
+    const itself = model.require(id);
+    if (STEP_KINDS.has(itself.eClass) && typeof itself.attrs.value === 'string' && !isPlainName(itself.attrs.value)) unfollowed.set(definitions.instanceNameOf(id), itself);
     const values = definitions.denote(id);
     for (const [path, d] of values) {
       join(d.instance);
@@ -467,7 +352,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
       if (below === undefined || !(below[1].instance === name || below[1].instance.startsWith(`${name}::`))) continue;
       const each = /^\(([^()]*)\)$/.exec(d.feature.attrs.value.trim())?.[1]!.split(',').map((x) => named.start(namesIn(x.trim()), d.feature.ownerId));
       if (each === undefined || each.some((el) => el === undefined || !STEP_KINDS.has(el.eClass))) unfollowed.set(name, d.feature);
-      else for (const el of each) join(definitions.instanceNameOf(el!.id));
+      else { lists.set(name, d.feature); for (const el of each) join(definitions.instanceNameOf(el!.id)); }
     }
   }
 
@@ -505,6 +390,8 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (hit === undefined) names.set(st, (hit = named.of(st)));
     return hit.some((el) => roots.has(el.id) && isThing(el));
   };
+  /** Does it reach one of these by a reference of another, `r.dia >= 3.0` where r is given w? */
+  const namesThrough = (st: Statement): boolean => named.of(st).some((el) => !roots.has(el.id) && [...leadingFrom(el)].some((f) => st.rows.some((row) => named.mentions(row, f))));
   /** Is it said where these are, or by its names of what they have? */
   const isFact = (st: Statement): boolean => {
     const { rows, contract } = st;
@@ -520,7 +407,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (of !== undefined) return symbols.has(of) || isTwoNumbers(rows[0]!) || (isLimited(rows[0]!) && reads.some((s) => s !== of && !one.has(s) && (isOfThing(s) || (symbols.has(s) && !isShared(s)))));
     // A constant ties nobody to another who reads it. What is said of constants alone holds or does not for all who read one.
     const ofConstants = tops.of(place) === undefined && reads.every((s) => one.has(s) && tops.of(s)?.eClass === 'AttributeUsage');
-    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || ofConstants))) || namesOne(st) || named.types(st).some((t) => kinds.has(t.id));
+    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || ofConstants))) || namesOne(st) || (reads.every((s) => one.has(s)) && namesThrough(st)) || named.types(st).some((t) => kinds.has(t.id));
   };
   /**
    * Is it said in another thing, in a type none of these is of, or by a requirement that is not asked of every one of a type? It is
@@ -617,11 +504,17 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (clash === undefined || (clash.contradiction ? clash.decided : !symbols.has(symbol))) return [];
     return [{ symbol, feature: d.feature, name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, why: clashSentence(model, d.reader, clash) }];
   });
+  for (const [name, feature] of lists) if ((r.at ?? measure).startsWith(`${name}::`) || [...held].some((st) => st.rows.some((row) => featureOfValue(row) !== feature.id && named.mentions(row, feature.id)))) unfollowed.set(name, feature);
   for (const [name, feature] of unfollowed) silent.push({ symbol: name, feature, name, why: `this tool does not read which thing \`${String(feature.attrs.value)}\` is, and what holds of that one holds here` });
   // One of an enumeration of numbers is one of those, and which ones there are is not read: the number that is given is, where one is.
+  const bound = defaultsBound(model, [...held].flatMap((st) => st.rows));
+  for (const st of held) if (bound.some(({ row }) => st.rows.includes(row))) held.delete(st);
+  for (const { symbol, feature, name, why } of bound) silent.push({ symbol, feature, name, why });
   const rows = [...held].flatMap((st) => st.rows);
   const listed = new Map(rows.flatMap((row) => row.vars).filter((v) => !isGivenNumber(rows, v.qualifiedName) && isOfListedNumbers(model, v.featureId)).map((v) => [v.qualifiedName, v] as const));
   for (const [symbol, v] of listed) silent.push({ symbol, feature: model.require(v.featureId), name: symbol, why: `\`${v.path}\` is one of an enumeration, and which ones there are is not read` });
+  const all = [...statements, ...unread.map(({ s }) => s)].flatMap((st) => st.rows);
+  silent.push(...secondNames(model, named, { roots, kinds, definitions, measure, at: r.at ?? measure, held: rows, all, subjects: new Set(statements.flatMap(({ contract }) => contract?.subject?.typeId ?? [])) }));
   const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
   return { held, more, concerns, conditional, silent };

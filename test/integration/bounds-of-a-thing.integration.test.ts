@@ -208,6 +208,42 @@ describe('what is not read leaves open whether there is such a thing', () => {
     holds('part def W { attribute w : Real; } part def G { attribute m : Real; attribute n : Real; part ws : W[3]; assert constraint { m <= 4.0 } assert constraint { NumericalFunctions::sum(ws.w) + n <= 5.5 } } part g : G; part h : G { assert constraint { n >= 1.0 } }', ['P::G::m, g.m', ['none', 4]], ['h.m', ['open', 'open']]), 60_000);
 });
 
+describe('what is said of it by a name that is not followed leaves it open', () => {
+  const PUMPS = 'part def Pump { attribute flow : Real; assert constraint { flow <= 9.0 } } part left : Pump; part right : Pump;';
+  it('a reference that is given a thing by more than a name', async () => {
+    for (const given of ['(left)', 'if a > 5.0 ? left else right', 'left ?? right']) {
+      const ref = `attribute a : Real = 6.0; ref part r : Pump = ${given};`;
+      await holds(`${PUMPS} part other { attribute k : Real; assert constraint { k <= 3.0 } } part p { ${ref} assert constraint { r.flow <= 4.0 } }`, ['left.flow', ['open', 'open']], ['other.k', ['none', 3]]);
+      // Nothing is said by r here: left has its own limit.
+      await holds(`${PUMPS} part p { ${ref} }`, ['left.flow', ['none', 9]]);
+    }
+    await holds('part def Pump { attribute flow : Real default = 1.0; } part left : Pump { attribute :>> flow = 3.0; } part right : Pump; part p { ref part r : Pump = (left); } part q { ref part r : Pump[2] = (left, right); }', ['p.r.flow, q.r.flow', ['open', 'open']], ['left.flow', [3, 3]]);
+  }, 60_000);
+  it('a requirement by such a reference, where requirements are asked', () =>
+    holds(`${PUMPS} part def H { attribute a : Real = 6.0; ref part r : Pump = if a > 5.0 ? left else right; } part h : H; requirement q { subject x : H; require constraint { x.r.flow <= 4.0 } }`, ['left.flow', ['open', 'open'], REQ], ['left.flow', ['none', 9]]), 60_000);
+  it('what stands in the body of a reference to it, and the type a reference has it by', async () => {
+    await holds(`${PUMPS} part p { ref part r : Pump = left { assert constraint { flow <= 4.0 } } }`, ['left.flow', ['open', 'open']], ['right.flow', ['none', 9]]);
+    const T = 'part def T0 { attribute load : Real; } part def Low :> T0 { assert constraint { load <= 4.0 } } part def W { ref part r : T0; }';
+    await holds(`${T} part p : T0 { attribute :>> load; assert constraint { load <= 100.0 } } part w : W { ref part :>> r : Low = p; }`, ['p.load', ['open', 'open']]);
+    await holds(`${T} part p : T0 { attribute :>> load; assert constraint { load <= 100.0 } } part w : W { ref part :>> r : T0 = p; }`, ['p.load', ['none', 100]]);
+    await holds(`${T} part p : Low; part w : W { ref part :>> r : T0 = p; }`, ['p.load', ['none', 4]]);
+  }, 60_000);
+  it('one that is a subset of the one there is', async () => {
+    await holds('part def E { attribute a : Real; assert constraint { a <= 9.0 } attribute f : Real = a; attribute g :> f; assert constraint { g <= 4.0 } } part e1 : E;', ['e1.a', ['open', 'open']]);
+    await holds('part def E { attribute f : Real; attribute g :> f; assert constraint { g <= 4.0 } } part e1 : E;', ['e1.g', ['none', 4]]);
+    const of = (says: string): string => `part def Pump { attribute flow : Real; assert constraint { flow <= 9.0 } } part def H { part a : Pump; part b :> a; ${says} } part h : H;`;
+    await holds(of('assert constraint { b.flow <= 4.0 }'), ['h.a.flow', ['open', 'open']], ['h.b.flow', ['none', 4]]);
+    await holds(of(''), ['h.a.flow, h.b.flow', ['none', 9]]);
+  }, 60_000);
+  it('a default beside a binding of two references, which it gives way to', async () => {
+    const W = 'part def W { attribute dia : Real default = 1.0; attribute x : Real; }';
+    await holds(`${W} part w : W; part v : W { attribute :>> dia = 5.0; } ref part r : W = w; ref part q : W = v; bind r.dia = q.dia;`, ['w.dia, v.dia', ['open', 'open']]);
+    await holds('part a { attribute x : Real default = 1.0; } part b { attribute y : Real; } bind a.x = b.y;', ['a.x, b.y', [1, 1]]);
+    // And a fixed number, by the reference of another: no such w.
+    await holds(`${W} part w : W { assert constraint { x <= 2.0 } } part p { ref part r : W = w; assert constraint { r.dia >= 3.0 } } part k { attribute y : Real; assert constraint { y <= 1.0 } }`, ['w.x', ['vacuous', 'vacuous']], ['k.y', ['none', 1]]);
+  }, 60_000);
+});
+
 describe('one value, however its name is spelled', () => {
   it('through a reference', () =>
     holds('part def W { attribute v : Real default = 1.0; } part def E { part w : W; ref part r : W = w; } part f : E { part :>> w { attribute :>> v = 3.0; } }', ['P::f::r::v, f.r.v, P::f.r.v, f.w.v, P::f::w::v', [3, 3]], ['P::E::r::v, P::E::w::v', [1, 1]]), 60_000);
