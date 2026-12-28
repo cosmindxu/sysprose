@@ -248,7 +248,8 @@ export function toolVersion(cwd?: string): ToolVersion {
  * run a different design.
  *
  * What it does NOT ignore: anything the author wrote. Change a literal, rename
- * a feature, add a clause, and the digest moves — which is what the stale-record
+ * a feature, add a clause, let two parameters or two ends change places
+ * ({@link placeRead}), and the digest moves — which is what the stale-record
  * rule of the plan's §3.10 is built on.
  */
 export function modelVersionOf(model: Model, sourceText?: string): ModelVersion {
@@ -424,9 +425,32 @@ function isRequirementMetadata(el: ElementRecord): boolean {
   );
 }
 
+/** What has features and no order among them: its directed features are read by name alone. */
+const READ_BY_NAME = /^(Part|Item|Port|ConjugatedPort|Occurrence|Attribute)(Definition|Usage)$/;
+
+/**
+ * Which parameter or which end of its owner `el` is, where there are several: a call gives its arguments and a
+ * connection its ends by place, so two orders say two things. The same of steps with no name. `undefined` for all that is
+ * read by name.
+ */
+function placeRead(model: Model, el: ElementRecord): number | undefined {
+  const isEnd = el.attrs.isEnd === true;
+  // Steps that bear one name (none of their own: an assignment is stored under what it sets) are told apart by where they stand.
+  if (el.ownerId !== null && /Action(Usage|Definition)$/.test(el.eClass)) {
+    const steps = model.children(el.ownerId).filter((c) => c.declaredName === el.declaredName && c.eClass === el.eClass);
+    if (steps.length > 1) return steps.findIndex((c) => c.id === el.id);
+  }
+  if (el.ownerId === null || (!isEnd && el.attrs.direction === undefined)) return undefined;
+  const owner = model.get(el.ownerId);
+  if (owner === undefined || READ_BY_NAME.test(owner.eClass)) return undefined;
+  const beside = model.children(owner.id).filter((c) => (isEnd ? c.attrs.isEnd === true : c.attrs.direction !== undefined && c.attrs.isEnd !== true));
+  return beside.length > 1 ? beside.findIndex((c) => c.id === el.id) : undefined;
+}
+
 /** One element with every id it carries replaced by the name a person would write. */
 function canonicalElement(model: Model, el: ElementRecord): Record<string, unknown> {
   const name = (id: ElementId): string => model.qualifiedName(id) || `«unresolved:${el.eClass}»`;
+  const place = placeRead(model, el);
   return {
     eClass: el.eClass,
     qualifiedName: model.qualifiedName(el.id),
@@ -434,6 +458,7 @@ function canonicalElement(model: Model, el: ElementRecord): Record<string, unkno
     ...(el.declaredShortName !== undefined ? { declaredShortName: el.declaredShortName } : {}),
     owner: el.ownerId === null ? null : name(el.ownerId),
     attrs: canonicalAttrs(model, el.attrs),
+    ...(place !== undefined ? { place } : {}),
     ...(el.source ? { source: el.source.map(name) } : {}),
     ...(el.target ? { target: el.target.map(name) } : {}),
   };

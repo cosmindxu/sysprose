@@ -999,6 +999,27 @@ describe('the model digest ignores what a verification run wrote', () => {
   }, 60_000);
 });
 
+describe('the model digest keeps the order that is read by place', () => {
+  const PLUG = 'port def D { attribute d : Real; } part def W { port n : D { attribute :>> d = 8.0; } } part def H { port s : D { attribute :>> d = 12.0; } } part w : W; part h : H;';
+  const digest = async (body: string): Promise<string> =>
+    modelVersionOf((await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!).graph;
+  // Each pair says the same words in another order, and another thing: `Less(5.0, 3.0)` is 2 or -2, the first end is 8 or 12.
+  it.each([
+    ['the parameters of a calculation', 'calc def Less { in a : Real; in b : Real; return : Real = a - b; }', 'calc def Less { in b : Real; in a : Real; return : Real = a - b; }'],
+    ['the parameters of a constraint', 'constraint def Under { in a : Real; in b : Real; a <= b }', 'constraint def Under { in b : Real; in a : Real; a <= b }'],
+    ['the ends of an interface', `${PLUG} interface def J { end nut : D; end bolt : D; } interface i : J connect w.n to h.s;`, `${PLUG} interface def J { end bolt : D; end nut : D; } interface i : J connect w.n to h.s;`],
+    ['the steps of an action that have no name', 'part p { attribute x : Real; action a { first start; then assign x := 1.0; then assign x := 2.0; then done; } }', 'part p { attribute x : Real; action a { first start; then assign x := 2.0; then assign x := 1.0; then done; } }'],
+  ])('%s', async (_, one, other) => {
+    expect(await digest(one)).not.toBe(await digest(other));
+    expect(await digest(one)).toBe(await digest(one));
+  });
+  it('and not the order of what is read by name', async () => {
+    expect(await digest('port def D { in attribute a : Real; out attribute b : Real; } part def A; part def B;')).toBe(
+      await digest('part def B; part def A; port def D { out attribute b : Real; in attribute a : Real; }'),
+    );
+  });
+});
+
 describe('evidenceStatus — current, stale, unrecorded, overstated', () => {
   it('reports a fresh attach as current, and names the tool that produced it', async () => {
     const model = await parse(SUBJECT);

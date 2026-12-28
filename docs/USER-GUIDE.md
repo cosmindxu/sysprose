@@ -4224,8 +4224,9 @@ Bare `current` appears only on a record that carries no scope, where it means
 what it has always meant — the model still hashes to what the record names.
 
 **What the digest can and cannot say.** It is taken over the whole user model —
-every element you wrote, canonicalised so that reformatting, reordering and
-reparsing leave it alone, and so that what a verification run itself wrote is
+every element you wrote, canonicalised so that reformatting, reparsing and
+another order of what is read by name leave it alone (the order of parameters,
+of ends and of steps with no name says something, and moves it), and so that what a verification run itself wrote is
 excluded (or every record would be stale the instant it was attached). So the
 comparison knows **that** something moved and can never know **what**: it never
 saw the earlier model, only its hash. Naming the requirement's slice is the
