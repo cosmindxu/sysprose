@@ -69,6 +69,8 @@ export interface DeepModel {
   loose: boolean;
   /** Does C only assert that its two names have one value? What that alone gives is no promise, and is rightly left open. */
   asserted: boolean;
+  /** Is a value joined to a number of the package? */
+  numbered: boolean;
 }
 
 const minimal = (sets: string[][]): string[][] => {
@@ -399,5 +401,5 @@ export function drawDeep(seed: number): DeepModel {
     const cutSets = minimal(sets);
     return { can, clash, holds: !cutSets.some((x) => x.length === 0), met, lacking, cutSets, named: minimal(named) };
   }
-  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true };
+  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true, numbered: fixed.length > 0 };
 }

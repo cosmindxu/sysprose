@@ -31,10 +31,11 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
       if (truths === undefined) { tally.definite('a system nobody asked about'); wrong('A SYSTEM THE TEXT HAS NOT', g.outcome); continue; }
       const words = [...new Set(truths.map(worded))];
       const sure = words.length === 1 && !m.loose && !m.asserted;
+      const beside = m.numbered ? ', beside a number of the package' : '';
       /** Where an answer is withheld: what is so, and whether that is an answer lost. */
       const open = (name: string): void => tally.open(`${name}: open, ${words.length > 1 ? 'and it is as one reads it' : `and ${words[0]}`}${m.loose ? ', with a part that may not be there' : ''}`);
 
-      if (g.outcome === 'inconclusive') { open('refine'); if (sure) tally.bump('refine: lost'); }
+      if (g.outcome === 'inconclusive') { open('refine'); if (sure) tally.bump(`refine: lost${beside}`); }
       else {
         tally.definite(`refine: ${g.outcome}`);
         const as = { refined: 'refined', 'not-refined': 'not refined', vacuous: 'none can be built' }[g.outcome];
@@ -52,7 +53,7 @@ export async function compareDeep(seeds: Seeds): Promise<Compared> {
         else if (![...truth.cutSets, ...truth.named].some((c) => c.every((x) => s.events.includes(x)))) wrong('NO CUT SET', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
         else if (s.minimal && ![...truth.cutSets, ...truth.named].some((c) => same(c, s.events))) wrong('NOT MINIMAL', `said {${s.events.join(', ')}}; they are ${shown(truth.cutSets)}`);
       }
-      if (t.outcome === 'inconclusive') { open('fault tree'); if (sure) tally.bump('fault tree: lost'); continue; }
+      if (t.outcome === 'inconclusive') { open('fault tree'); if (sure) tally.bump(`fault tree: lost${beside}`); continue; }
       tally.definite(`fault tree: ${t.outcome}`);
       for (const truth of truths) {
         if (t.outcome === 'vacuous' && truth.clash) continue;
