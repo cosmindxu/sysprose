@@ -2599,6 +2599,9 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **`check` warns of a port inside a conjugated port where `icd` leaves its direction undecided.** One of the two should give way.
 - [ ] **A requirement in a requirement that is text alone is not mentioned by `refine`** ("refined"); `verify` lists it. `trace --relation
       refine` does not know `#refinement dependency from p to a;`. `verify` refutes a requirement definition nobody satisfies at its default.
+- [ ] **What the reading of references and of two definitions left** (2026-12-28). In part types that contain themselves, places beyond the
+      first 1,000 are not examined. `bounds --measure P::w::dia` says "names nothing in this model" where `bind w.dia = g` exists;
+      `w.dia` works (`resolveFreeFeatures`, src/semantics/engines/smt.ts).
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
