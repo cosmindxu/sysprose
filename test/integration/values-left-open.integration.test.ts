@@ -106,6 +106,34 @@ describe('a value whose formula is not read', () => {
   }, 60_000);
 });
 
+/** One E has a t of its own, and another has another: what is asserted of the t of one says nothing of the rest. */
+describe('a value whose formula is not read is one for each part that has it', () => {
+  const W = 'part def W { attribute m : Real; }';
+  const E = `${W} part def E { part w : W[3]; attribute t : Real = sum(w.m); }`;
+  const R = 'requirement r { subject e : E; require constraint { e.t == 3.5 } }';
+  const sets = async (body: string): Promise<Record<string, string>> => Object.fromEntries((await consistencyReport(await modelOf(`${LISTS} ${body}`), {})).groups.map((g) => [g.subject!.typeQualifiedName!.replace('P::', ''), g.outcome]));
+  it.each([
+    ['a sum', `${E} part p : E { assert constraint { t > 4.5 } } ${R}`],
+    ['a function', `part def E { attribute a : Real; attribute t : Real = max(a, 1.0); } part p : E { assert constraint { t > 4.5 } } ${R}`],
+    ['how many there are', `${W} part def E { part w : W[0..*]; attribute t : Integer = size(w); } part p : E { assert constraint { t > 4 } } ${R.replace('3.5', '3')}`],
+    ['computed from one', `${E.replace(' }', ' } ').replace('sum(w.m); }', 'sum(w.m); attribute u : Real = t + 1.0; }')} part p : E { assert constraint { u > 4.5 } } ${R.replace('e.t', 'e.u')}`],
+    ['of a part of it', `${E.replace('def E', 'def I')} part def E { part i : I; } part p : E { assert constraint { i.t > 4.5 } } ${R.replace('e.t', 'e.i.t')}`],
+    ['that a package shows no other value of', `${E} part p : E { attribute :>> t; assert constraint { t > 4.5 } } ${R}`],
+  ])('%s', async (_, body) => {
+    expect(await sets(body)).toEqual({ E: 'inconclusive' });
+  }, 60_000);
+
+  it('and what a special says of its own is said of each of them', async () => {
+    expect(await sets(`${E} part def F :> E { assert constraint { t > 4.5 } } ${R} ${R.replace('r {', 'q {').replace('e : E', 'e : F')}`)).toEqual({ E: 'inconclusive', F: 'inconsistent' });
+  }, 60_000);
+
+  it('where a part inside reads it as well', async () => {
+    const Q = 'part def I { attribute load : Real; } part def Q { attribute a : Real; attribute t : Real = max(a, 1.0); part i : I { attribute :>> load = t; } }';
+    const two = `${Q} part q1 : Q { assert constraint { i.load > 4.5 } } part q2 : Q { assert constraint { i.load < 3.0 } } requirement r { subject q : Q; require constraint { q.i.load == 3.5 } }`;
+    expect(await sets(two)).toEqual({ Q: 'inconclusive' });
+  }, 60_000);
+});
+
 describe('a statement that is not read leaves open what it is about, and nothing else', () => {
   const bounds = async (m: Model, measure: string): Promise<unknown[]> => (await boundsReport(m, { measure, sense: 'both', freeAll: true })).bounds.map((b) => [b.outcome, b.value ?? null]);
   const about = async (m: Model, at: string): Promise<unknown> => ({

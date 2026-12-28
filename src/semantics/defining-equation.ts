@@ -50,6 +50,7 @@ import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { endIsRead, endUnread, endUnreadBecause, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
+import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
 import { isAbsentValue, isReleasedIn, unreadHere } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
@@ -1588,8 +1589,9 @@ export class DefiningEquations {
     const v = f.attrs.value;
     if (typeof v === 'number' || typeof v === 'boolean') return undefined;
     if (typeof v !== 'string') return `${name} states no value`;
-    if (isQuoted(v.trim())) return undefined;
-    for (const m of namesOfValue(v)) {
+    const names = allNamesOfValue(v);
+    if (names === undefined) return `the formula of ${name}'s value is not read`;
+    for (const m of names) {
       if (m.includes('.')) return `${name}'s value reads ${m} through another feature`;
       const g = this.byName(ownerId).get(m);
       if (g) {
@@ -2809,7 +2811,8 @@ export class DefiningEquations {
    * states nothing of a value that is ({@link carrier}); a feature an asserted
    * equation defines over such values? A feature with no value, a value a
    * binding holds, and one whose inputs the context changes are not: each
-   * instance has its own ({@link symbolOf}).
+   * instance has its own ({@link symbolOf}). So has each one of a value whose
+   * text is not read whole ({@link allNamesOfValue}).
    */
   pinnedIn(contextId: ElementId, f: ElementRecord): boolean {
     const key = `${contextId} ${f.id}`;
@@ -2846,7 +2849,8 @@ export class DefiningEquations {
     if (typeof v === 'string') {
       const s = v.trim();
       if (f.ownerId == null || (f.ownerId !== contextId && !this.sameIn(contextId, f))) return false;
-      return this.namesPinnedIn(f.ownerId, namesOfValue(s));
+      const names = allNamesOfValue(s);
+      return names !== undefined && this.namesPinnedIn(f.ownerId, names);
     }
     const g = this.carrier(contextId, f);
     if (g !== f) return this.pinnedIn(contextId, g);
@@ -5649,6 +5653,17 @@ function namesOfValue(text: string): string[] {
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return [];
   const body = parseRelationBody(s);
   return body ? refsIn(body.node, body.literals) : [];
+}
+
+/**
+ * {@link namesOfValue}, where these are all the value rests on: `undefined` for a text no reader takes whole, `sum(w.m)`, `(a, b)`.
+ * Its names say of no such value that it is the same in two places.
+ */
+function allNamesOfValue(text: string): string[] | undefined {
+  const s = text.trim();
+  if (isQuoted(s)) return [];
+  const body = parseRelationBody(s);
+  return body === undefined || callsSomething(body.node) ? undefined : refsIn(body.node, body.literals);
 }
 
 /** The names a node reads, a `[unit]` literal's marker excluded. */
