@@ -1481,6 +1481,11 @@ export class DefiningEquations {
         if (typeof x.attrs.value === 'string') add(namesOfValue(x.attrs.value), x);
         if (typeof x.attrs.expression === 'string') add(relationNamesOf(x.attrs.expression), x);
       }
+      // What a requirement in it says is said in it too, by its names: `x` there is what it is here, and no `x` of the subject.
+      const el = this.model.get(id);
+      if (el !== undefined && el.attrs.isLibrary !== true && el.eClass.startsWith('Requirement')) {
+        for (const c of this.clausesIn(id)) if (c.said.through.length > 0 && c.said.refused === undefined && c.said.within === id) add(relationNamesOf(c.said.text), el);
+      }
       this.writtenNames.set(id, (hit = out));
     }
     return hit;
@@ -6425,7 +6430,7 @@ function isStructuredAttribute(model: Model, e: ElementRecord): boolean {
  * does one whose type is a library scalar's specialisation ({@link
  * isScalarTyped}).
  */
-function isStructuredByType(model: Model, e: ElementRecord): boolean {
+export function isStructuredByType(model: Model, e: ElementRecord): boolean {
   if (e.eClass !== 'AttributeUsage') return false;
   return (
     [e, ...redefinedClosure(model, e)].some((h) =>

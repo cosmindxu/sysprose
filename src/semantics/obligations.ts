@@ -987,6 +987,12 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   return out;
 }
 
+/** The feature whose value the row states, where it states one. */
+export const featureOfValue = (r: Pick<Obligation, 'source' | 'element' | 'instance'>): ElementId | undefined => (r.source === 'feature-value' ? (r.instance?.featureId ?? r.element.id) : undefined);
+
+/** `id` and all it redefines: a relation on one of them is on the others. */
+export const redefinedLine = (model: Model, id: ElementId): ElementId[] => [id, ...(model.has(id) ? redefinedClosure(model, model.require(id)).map((g) => g.id) : [])];
+
 /**
  * Says of each relation that no engine can assert what it is about beside what it lists: of a text no reader takes whole it lists
  * few of its names, or none ({@link ./unread-reach}).
@@ -996,8 +1002,8 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
  * not the `whole` one the other may be missing, and is taken to be there.
  */
 function tellWhatIsUnread(model: Model, rows: readonly Obligation[], whole: boolean): void {
-  const lineOf = (id: ElementId): ElementId[] => [id, ...(model.has(id) ? redefinedClosure(model, model.require(id)).map((g) => g.id) : [])];
-  const own = (r: Obligation): ElementId | undefined => (r.source === 'feature-value' ? (r.instance?.featureId ?? r.element.id) : undefined);
+  const lineOf = (id: ElementId): ElementId[] => redefinedLine(model, id);
+  const own = featureOfValue;
   const short = new Map<Obligation, About | undefined>();
   for (const r of rows) {
     if (r.encodable === true && (r.node === null || !callsSomething(r.node))) continue;

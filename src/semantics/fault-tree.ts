@@ -970,7 +970,7 @@ async function judgeTargetInner(
   // ({@link InjectionTarget.baseline}): a `sat` found without a refused
   // clause leaves the top event's survival possibly vacuous — checked below,
   // at order 0.
-  const { outcome: zero, of, whole, doubt, checks: before } = await target.baseline(solverOpts);
+  const { outcome: zero, of, whole, doubt, open, checks: before } = await target.baseline(solverOpts);
   let checks = before;
   if (zero.status === 'unsat') {
     const core = sortedCore(zero.core);
@@ -1001,6 +1001,11 @@ async function judgeTargetInner(
             'tool, not in the model') +
         `. No cut set is claimed and none is ruled out. ${target.census}`,
     };
+  }
+
+  // A set not known to hold together has no baseline either, whatever obligation (3) comes to.
+  if (open !== undefined) {
+    return { ...base, checks, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${open}. No cut set is claimed and none is ruled out. ${target.census}` };
   }
 
   // ── order 0: does the top event hold with every sub-contract honoured? ─────

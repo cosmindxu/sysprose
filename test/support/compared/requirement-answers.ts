@@ -59,7 +59,8 @@ async function ask(model: Model): Promise<{ said: Said[]; contradicted: string[]
     if (contradicted.has(c.id)) continue; // the same row again
     const owner = ownerOf(c.id);
     if (owner === undefined) continue;
-    const at = c.id.split('@')[1];
+    // What it goes through on the way is named after the part it is read in.
+    const at = c.id.split('@')[1]?.split('/')[0];
     said.push({ reader: 'numeric', owner, expr: squash(c.raw), place: at === undefined ? null : `~${places.get(at) ?? model.qualifiedName(at)}`, truth: word(c.result), raw: c.result });
   }
   return { said, contradicted: [...contradicted.values()] };
@@ -73,8 +74,13 @@ function judge(seed: number, text: string, readings: readonly Ctx[], said: reado
   for (const s of said) {
     if (s.truth === '-') { tally.open(`${s.reader}: open`); continue; }
     const where = `${s.reader} ${s.owner}${s.place ? ` in ${s.place}` : ''}: ${s.expr} says ${s.raw}`;
-    const mine = readings.filter((c) => c.owner === s.owner && (c.expr === s.expr || c.here === s.expr)
+    // One row for all a requirement asks, where nothing of it is asked: it has no clause of its own, and is held to each.
+    const ofAll = s.expr === '' && s.truth === 'V';
+    const there = readings.filter((c) => c.owner === s.owner && (ofAll ? c.role === 'require' : c.expr === s.expr || c.here === s.expr)
       && (s.place === null ? c.generic : s.place.startsWith('~') ? c.keys.some((k) => last(k) === last(s.place!.slice(1))) : c.keys.includes(s.place)));
+    // The engines answer for what is required; an assumption may be written with the same words.
+    const required = there.filter((c) => c.role === 'require');
+    const mine = (s.reader === 'smt' || s.reader === 'literal') && required.length > 0 ? required : there;
     if (mine.length === 0) { tally.definite(`${s.reader}: definite`); wrong('A READING THE TEXT HAS NOT', where); continue; }
     const byItself = s.reader === 'check' || s.reader === 'numeric';
     const truths = new Set(mine.map((c) => (byItself ? c.alone : c.truth)));
