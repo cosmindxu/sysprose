@@ -801,8 +801,8 @@ function gather(
     const isMet = ({ row }: EncodedRow): boolean => row.encodable !== OF_WHOLES && ((featureOfValue(row) !== undefined && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone));
     return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
   });
-  const twice = facts.twice.map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
-  const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...twice.filter((t) => t.near === near).map((t) => t.axiom)];
+  const silent = facts.silent.map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
+  const listed = (near: boolean): RefusedAxiom[] => [...once(concerning.filter((r) => r.near === near).flatMap((r) => r.rows.map(refusalOf))), ...silent.filter((t) => t.near === near).map((t) => t.axiom)];
   // A value the check will not read has no bound to print either: `x : Real = m` over 5000 [g] was "5000 exactly", in no unit.
   const value = free.has(measureName) ? undefined : operandDerivation(model, measureId);
   const equated =

@@ -30,7 +30,8 @@ export interface DrawnThings { text: string; asked: readonly AskedEnd[] }
 
 /** `2.0 * e.a + b <= 4.5`; `unread`: the greater of the first of them and 1. */
 interface Said { of: readonly (readonly [number, string])[]; op: Op; k: number; unread?: true }
-interface Value { n?: number; is?: readonly (readonly [number, string])[]; plus?: number; default?: true }
+/** A number, or what is worked out from others: `unread` as in {@link Said}. */
+interface Value { n?: number; is?: readonly (readonly [number, string])[]; plus?: number; default?: true; unread?: true }
 interface Kind { name: string; general?: string; values: Map<string, Value | undefined>; said: Said[]; parts: Map<string, Part>; refs: Map<string, string> }
 /** A usage: of a kind, with values it gives itself and those it gives a part in it. */
 interface Part { of: string; optional?: true; values: Map<string, number>; below: Map<string, Map<string, number>>; said: Said[] }
@@ -39,10 +40,11 @@ interface Demand { name: string; on?: string; by?: string; assumes?: Said; requi
 const OPS: readonly Op[] = ['<=', '>=', '<=', '>=', '<', '>', '=='];
 const real = (n: number): string => (n < 0 ? `(${n.toFixed(1)})` : n.toFixed(1));
 const sumText = (of: Said['of'], before: string): string => of.map(([c, name]) => `${c === 1 ? '' : `${real(c)} * `}${name === 'top' ? '' : before}${name}`).join(' + ');
-const textOf = (s: Said, before = ''): string => {
-  const [head, ...rest] = s.of;
-  return s.unread ? `NumericalFunctions::max(${sumText([head!], before)}, 1.0)${rest.length > 0 ? ` + ${sumText(rest, before)}` : ''} ${s.op} ${real(s.k)}` : `${sumText(s.of, before)} ${s.op} ${real(s.k)}`;
+const leftText = (of: Said['of'], unread: true | undefined, before = ''): string => {
+  const [head, ...rest] = of;
+  return unread ? `NumericalFunctions::max(${sumText([head!], before)}, 1.0)${rest.length > 0 ? ` + ${sumText(rest, before)}` : ''}` : sumText(of, before);
 };
+const textOf = (s: Said, before = ''): string => `${leftText(s.of, s.unread, before)} ${s.op} ${real(s.k)}`;
 
 /** The facts gathered of some things: what holds, and which other things that ties in. */
 class Gathered {
@@ -55,6 +57,8 @@ class World {
   readonly kinds = new Map<string, Kind>();
   readonly parts = new Map<string, Part>();
   readonly across: Said[] = [];
+  /** Values of the package itself, `attribute t : Real = k.b + 1.0;`: each worked out from those of parts, or from one before it. */
+  readonly made = new Map<string, Value>();
   readonly demands: Demand[] = [];
   top = 4;
 
@@ -67,19 +71,30 @@ class World {
   private meant(inside: string, of: string | undefined, name: string): string {
     if (name === 'top') return 'top';
     const [head, ...rest] = name.split('.');
+    if (inside === '') return name;
     const to = this.line(of).flatMap((k) => (k.refs.has(head!) ? [k.refs.get(head!)!] : []))[0];
     if (to === undefined) return `${inside}.${name}`;
     return this.parts.has(to) ? [to, ...rest].join('.') : [inside, to, ...rest].join('.');
   }
   private claim(s: Said, meant: (name: string) => string): Claim {
-    const sum = (of: Said['of']): Sum => plus(...of.map(([c, n]) => times(c, { [meant(n)]: 1 })));
-    const rel = (left: Sum): Relation => ({ left, op: s.op, right: { '': s.k } });
-    if (!s.unread) return rel(sum(s.of));
-    const [head, ...rest] = s.of;
+    return this.compared(s.of, s.unread, s.op, { '': s.k }, meant);
+  }
+  private compared(of: Said['of'], unread: true | undefined, op: Op, right: Sum, meant: (name: string) => string): Claim {
+    const sum = (some: Said['of']): Sum => plus(...some.map(([c, n]) => times(c, { [meant(n)]: 1 })));
+    const rel = (left: Sum): Relation => ({ left, op, right });
+    if (!unread) return rel(sum(of));
+    const [head, ...rest] = of;
     const [x, others] = [sum([head!]), sum(rest)];
     // It is the one that is at least the other.
     const above = (a: Sum, b: Sum): Relation => ({ left: a, op: '>=', right: b });
     return { any: [{ all: [above(x, { '': 1 }), rel(plus(x, others))] }, { all: [above({ '': 1 }, x), rel(plus({ '': 1 }, others))] }] };
+  }
+
+  /** `name` is what `v` works out: said of it wherever it is read. */
+  private worked(g: Gathered, name: string, v: Value, meant: (name: string) => string): void {
+    g.claims.push(this.compared(v.is!, v.unread, '==', plus({ [name]: 1 }, { '': -(v.plus ?? 0) }), meant));
+    if (v.unread) g.unread = true;
+    for (const [, n] of v.is!) this.tie(g, meant(n));
   }
 
   /** All that holds of the one at `inside`, which is of `of`: `own` first, then each kind on its line. */
@@ -92,7 +107,7 @@ class World {
       const mine = own.values.get(name);
       const v: Value | undefined = mine !== undefined ? { n: mine } : line.map((k) => k.values.get(name)).find((x) => x !== undefined);
       if (v?.n !== undefined && !how.free) g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: { '': v.n } });
-      if (v?.is !== undefined) { g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: plus(...v.is.map(([c, n]) => times(c, { [meant(n)]: 1 })), { '': v.plus ?? 0 }) }); for (const [, n] of v.is) this.tie(g, meant(n)); }
+      if (v?.is !== undefined) this.worked(g, `${inside}.${name}`, v, meant);
     }
     for (const [name, part] of new Map([...line].reverse().flatMap((k) => [...k.parts]))) {
       // One it need not have is there where the value asked for is in it.
@@ -111,17 +126,32 @@ class World {
     g.claims.push(d.assumes === undefined ? requires : { any: [not(this.claim(d.assumes, meant)), requires] });
     for (const [, n] of [...d.requires.of, ...(d.assumes?.of ?? [])]) this.tie(g, meant(n));
   }
-  private tie(g: Gathered, name: string): void { const head = name.split('.')[0]!; if (this.parts.has(head)) g.things.add(head); }
+  private tie(g: Gathered, name: string): void {
+    const head = name.split('.')[0]!;
+    const v = this.made.get(head);
+    if (this.parts.has(head) || v !== undefined) g.things.add(head);
+  }
+  /** The values of parts that `name` is worked out from, itself where it is none. */
+  private from(name: string): string[] {
+    const [head, ...rest] = name.split('.');
+    const v = this.made.get(name);
+    if (v !== undefined) return v.is!.flatMap(([, n]) => this.from(n));
+    const part = this.parts.get(head!);
+    if (part === undefined || rest.length !== 1 || part.values.has(rest[0]!)) return [name];
+    const is = this.line(part.of).map((k) => k.values.get(rest[0]!)).find((x) => x !== undefined)?.is;
+    return is === undefined ? [name] : [name, ...is.flatMap(([, n]) => this.from(this.meant(head!, part.of, n)))];
+  }
 
   /** Has the value `p.a` one number, whatever else is? */
   private isNumber(name: string, free: boolean): boolean {
     const [head, ...rest] = name.split('.');
     if (name === 'top') return true;
+    if (this.made.has(name)) return this.made.get(name)!.is!.every(([, n]) => this.isNumber(n, free));
     const part = this.parts.get(head!);
     if (part === undefined || rest.length !== 1) return false;
     const v = part.values.has(rest[0]!) ? { n: 0 } : this.line(part.of).map((k) => k.values.get(rest[0]!)).find((x) => x !== undefined);
     if (v?.n !== undefined) return !free;
-    return (v as Value | undefined)?.is?.every(([, n]) => this.isNumber(n === 'top' ? n : `${head}.${n}`, free)) === true;
+    return (v as Value | undefined)?.is?.every(([, n]) => this.isNumber(this.meant(head!, part.of, n), free)) === true;
   }
 
   /** The ends of `path` in a part of the package, or in any one of a kind. `loose`: what is tied by a number alone is tied. */
@@ -131,11 +161,15 @@ class World {
     const inside = isPart ? thing : `any ${thing}`;
     const part = this.parts.get(thing);
     g.claims.push({ left: { top: 1 }, op: '==', right: { '': this.top } });
-    this.one(g, inside, part?.of ?? thing, part ?? { values: new Map(), below: new Map(), said: [] }, how, { path });
-    const done = new Set<string>(isPart ? [thing] : []);
-    const waiting: { s: Said | Demand; names: string[] }[] = [
-      ...this.across.map((s) => ({ s, names: s.of.map(([, n]) => n) })),
-      ...(how.requirements ? this.demands.filter((d) => d.on === undefined || d.by !== undefined).map((d) => ({ s: d, names: [...d.requires.of, ...(d.assumes?.of ?? [])].map(([, n]) => (n === 'top' ? n : d.by === undefined ? n : `${d.by}.${n}`)) })) : []),
+    if (this.made.has(thing)) this.worked(g, thing, this.made.get(thing)!, (n) => n);
+    else this.one(g, inside, part?.of ?? thing, part ?? { values: new Map(), below: new Map(), said: [] }, how, { path });
+    const done = new Set<string>(isPart || this.made.has(thing) ? [thing] : []);
+    // What a part says of what it refers to is said of that one, and of what that part has by it.
+    const elsewhere = [...this.parts].flatMap(([name, p]) => [...p.said, ...this.line(p.of).flatMap((k) => k.said)].map((s) => ({ s: { in: name }, names: s.of.flatMap(([, n]) => (n === 'top' ? [n] : this.from(this.meant(name, p.of, n)))) })));
+    const waiting: { s: Said | Demand | { in: string }; names: string[] }[] = [
+      ...elsewhere,
+      ...this.across.map((s) => ({ s, names: s.of.flatMap(([, n]) => [n, ...this.from(n)]) })),
+      ...(how.requirements ? this.demands.filter((d) => d.on === undefined || d.by !== undefined).map((d) => ({ s: d, names: [...d.requires.of, ...(d.assumes?.of ?? [])].map(([, n]) => (n === 'top' ? n : d.by === undefined ? n : `${d.by}.${n}`)).flatMap((n) => [n, ...this.from(n)]) })) : []),
     ];
     const taken = new Set<unknown>();
     for (let grew = true; grew; ) {
@@ -143,7 +177,8 @@ class World {
       for (const name of [...g.things]) {
         if (done.has(name)) continue;
         done.add(name);
-        this.one(g, name, this.parts.get(name)!.of, this.parts.get(name)!, how);
+        if (this.made.has(name)) this.worked(g, name, this.made.get(name)!, (n) => n);
+        else this.one(g, name, this.parts.get(name)!.of, this.parts.get(name)!, how);
         grew = true;
       }
       for (const w of waiting) {
@@ -155,18 +190,19 @@ class World {
         if (!loose && !firm && others.length > 0) continue;
         taken.add(w);
         grew = true;
-        if ('requires' in w.s) this.demand(g, w.s, (n) => (n === 'top' ? n : w.s && 'by' in w.s && w.s.by !== undefined ? `${w.s.by}.${n}` : n));
+        if ('in' in w.s) g.things.add(w.s.in);
+        else if ('requires' in w.s) this.demand(g, w.s, (n) => (n === 'top' ? n : 'by' in w.s && w.s.by !== undefined ? `${w.s.by}.${n}` : n));
         else { g.claims.push(this.claim(w.s, (n) => n)); if (w.s.unread) g.unread = true; for (const n of w.names) this.tie(g, n); }
       }
     }
     const all: Claim = { all: g.claims };
     const kind = part?.of ?? thing;
-    return { is: mayHold(all) ? rangeOf(this.meantBelow(inside, kind, path), all)! : 'none', unread: g.unread };
+    return { is: mayHold(all) ? rangeOf(this.made.has(thing) ? thing : this.meantBelow(inside, kind, path), all)! : 'none', unread: g.unread };
   }
   private meantBelow(inside: string, of: string, path: readonly string[]): string { return this.meant(inside, of, path.join('.')); }
 
   text(): string {
-    const value = (v: Value | undefined): string => (v === undefined ? '' : v.n !== undefined ? ` ${v.default ? 'default ' : ''}= ${real(v.n)}` : ` = ${sumText(v.is!, '')} + ${real(v.plus ?? 0)}`);
+    const value = (v: Value | undefined): string => (v === undefined ? '' : v.n !== undefined ? ` ${v.default ? 'default ' : ''}= ${real(v.n)}` : ` = ${leftText(v.is!, v.unread)} + ${real(v.plus ?? 0)}`);
     const said = (of: readonly Said[]): string => of.map((s) => ` assert constraint { ${textOf(s)} }`).join('');
     // What a part in a type has by default a part of that type may have otherwise.
     const given = (values: ReadonlyMap<string, number>, how = '='): string => [...values].map(([n, v]) => ` attribute :>> ${n} ${how} ${real(v)};`).join('');
@@ -175,9 +211,10 @@ class World {
       const inherited = new Set(this.line(k.general).flatMap((g) => [...g.values.keys()]));
       const attributes = [...k.values].map(([n, v]) => (inherited.has(n) ? ` attribute :>> ${n}${value(v)};` : ` attribute ${n} : Real${value(v)};`)).join('');
       const parts = [...k.parts].map(([n, p]) => ` part ${n} : ${p.of}${p.optional ? '[0..1]' : ''} {${given(p.values, 'default =')}${said(p.said)} }`).join('');
-      out.push(`part def ${k.name}${k.general === undefined ? '' : ` :> ${k.general}`} {${attributes}${parts}${[...k.refs].map(([n, to]) => ` ref part ${n} : D = ${to};`).join('')}${said(k.said)} }`);
+      out.push(`part def ${k.name}${k.general === undefined ? '' : ` :> ${k.general}`} {${attributes}${parts}${[...k.refs].map(([n, to]) => ` ref part ${n} : ${this.parts.get(to)?.of ?? 'D'} = ${to};`).join('')}${said(k.said)} }`);
     }
     for (const [name, p] of this.parts) out.push(`part ${name} : ${p.of} {${given(p.values)}${[...p.below].map(([n, values]) => ` part :>> ${n} {${given(values)} }`).join('')}${said(p.said)} }`);
+    for (const [name, v] of this.made) out.push(`attribute ${name} : Real${value(v)};`);
     for (const s of this.across) out.push(`assert constraint { ${textOf(s)} }`);
     for (const d of this.demands) {
       const before = d.on === undefined ? '' : 'x.';
@@ -237,10 +274,24 @@ export function drawThings(seed: number): DrawnThings {
   w.parts.set('w', usage('D', { values: d.chance(0.4) ? new Map([['u', limit()]]) : new Map() }));
   if (d.chance(0.25)) E.refs.set('q', 'w');
   if (d.chance(0.35)) w.across.push(said(['k.a', 'k.b', 'l.b', 'w.v', 'w.u']));
+  if (d.chance(0.35)) {
+    // One that refers to another, and works out a value from what that one has.
+    const to = d.of(['k', 'k', 'l']);
+    const M = kind('M');
+    M.refs.set('t', to);
+    M.values.set('h', { is: [[1, `t.${d.of(['a', 'b'])}`]], plus: limit(), ...(d.chance(0.2) ? { unread: true as const } : {}) }).set('i', d.chance(0.3) ? { is: [[2, 'h']], plus: limit() } : undefined);
+    if (d.chance(0.7)) M.said.push(said(['h', 'i']));
+    w.parts.set('m', usage('M'));
+  }
+  if (d.chance(0.35)) {
+    w.made.set('y', { is: [[1, d.of(['k.a', 'k.b', 'l.b', ...(w.parts.has('m') ? ['m.h'] : [])])], ...(d.chance(0.3) ? [[1, 'l.a'] as const] : [])], plus: limit(), ...(d.chance(0.15) ? { unread: true as const } : {}) });
+    if (d.chance(0.4)) w.made.set('z', { is: [[2, 'y']], plus: limit() });
+    if (d.chance(0.7)) w.across.push(said([...w.made.keys()]));
+  }
   const inside = (on: string): string[] => ({ D: ['u', 'v'], G: ['a', 'b'], E: ['a', 'b', 'c', ...(E.parts.has('e') && !E.parts.get('e')!.optional ? ['e.v'] : [])], F: ['a', 'b', 'c'], S: ['m', 'p.a', 'p.b'] })[on]!;
   for (let n = 1 + d.upTo(4); n > 0; n--) {
     const name = `r${n}`;
-    if (d.chance(0.15)) { w.demands.push({ name, requires: said(['k.a', 'k.b', 'l.a', 'w.v']) }); continue; }
+    if (d.chance(0.15)) { w.demands.push({ name, requires: said(['k.a', 'k.b', 'l.a', 'w.v', ...w.made.keys()]) }); continue; }
     const on = d.of(['D', 'G', 'E', 'E', 'F', 'S']);
     const by = d.chance(0.15) ? { D: 'w', G: 'k', E: d.of(['k', 'l']), F: 'l', S: undefined }[on] : undefined;
     w.demands.push({ name, on, ...(by === undefined ? {} : { by }), ...(d.chance(0.2) ? { assumes: { ...said(inside(on)) } } : {}), requires: said(inside(on)) });
@@ -253,9 +304,11 @@ export function drawThings(seed: number): DrawnThings {
   for (const thing of ['S', ...(w.parts.has('s') ? ['s', 's'] : [])]) for (const n of ['m', 'p.a', 'p.b']) at(thing, n);
   if (E.parts.has('e')) for (const thing of ['k', 'l', 'E']) for (const n of ['e.u', 'e.v', ...(E.refs.has('r') ? ['r.v'] : [])]) at(thing, n);
   if (E.refs.has('q')) at('k', 'q.v');
+  if (w.parts.has('m')) for (const n of ['h', 'i', 'h']) at('m', n);
   const asked: AskedEnd[] = [];
   for (let n = 0; n < 6; n++) {
-    const [thing, path, steps] = d.of(measures);
+    // What others work out from it is said of it too, and so more often asked for.
+    const [thing, path, steps] = d.of(d.chance(0.5) ? measures.filter(([t]) => !w.made.size && !w.parts.has('m') ? true : ['k', 'l', 'm'].includes(t)) : measures);
     const how = { requirements: d.chance(0.65), free: d.chance(0.4) };
     const [firm, loose] = [w.ends(thing, steps, how, false), w.ends(thing, steps, how, true)];
     const measure = w.parts.has(thing) && d.chance(0.5) ? `${thing}.${path}` : `${thing}::${steps.join('::')}`;

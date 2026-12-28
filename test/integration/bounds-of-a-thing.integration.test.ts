@@ -76,6 +76,13 @@ describe('of what cannot be made no value has an end', () => {
   }, 60_000);
   it('nor one of a part that contradicts itself, where any other of its type has one', () =>
     holds('part def Tank { attribute level : Real; attribute heat : Real default = 2.0; assert constraint { level <= 10.0 } } part broken : Tank { assert constraint { heat >= 5.0 } } part good : Tank;', ['broken.level', ['vacuous', 'vacuous']], ['good.level, P::Tank::level', ['none', 10]]), 60_000);
+  it('what a list refers to; which one a condition picks is not read', async () => {
+    const O = 'part def O { attribute v : Real default = 3.0; assert constraint { v >= 2.0 } }';
+    const f = (value: string): string => `part f { part o2 : O; part o3 : O; ref part r : O[*] = ${value}; attribute b : Real; assert constraint { b <= 10.0 } }`;
+    await holds(`${O} part o : O; ${f('(o, o2)')}`, ['f.b', ['none', 10]]);
+    await holds(`${O} part o : O { assert constraint { v <= 1.0 } } ${f('(o, o2)')}`, ['f.b', ['vacuous', 'vacuous']]);
+    await holds(`${O} ${f('if o2.v > 3.0 ? o2 else o3')}`, ['f.b', ['open', 'open']]);
+  }, 60_000);
   it('what it refers to', () =>
     holds('part def W { attribute v : Real = 1.0; assert constraint { v >= 2.0 } } part w : W; part f { ref part r : W = w; attribute b : Real; assert constraint { b >= 1.0 } } part g { attribute b : Real; assert constraint { b >= 1.0 } }', ['f.b', ['vacuous', 'vacuous']], ['g.b', [1, 'none']]), 60_000);
 });
@@ -107,6 +114,35 @@ describe('what has nothing to do with it takes no answer away', () => {
     const most = (name: string): string => `NumericalFunctions::max(${name}, 1.0)`;
     await holds(`${G} part k : G { attribute :>> a = 0.5; assert constraint { ${most('a')} <= 2.0 } }`, ['p.b', ['none', 4]]);
     for (const k of [`part k { ref part r : G = p; assert constraint { ${most('r.b')} <= 2.0 } }`, `part k { assert constraint { ${most('p.b')} <= 2.0 } }`, `part k { attribute c : Real = ${most('p.b')}; assert constraint { c <= 2.0 } }`]) await holds(`${G} ${k}`, ['p.b', ['open', 'open']]);
+  }, 60_000);
+  it('nor what is not read of another in the package, unless a name in it leads here', async () => {
+    const G = 'part def G { attribute a : Real; attribute b : Real; } part p : G { assert constraint { b <= 4.0 } }';
+    const most = (name: string): string => `NumericalFunctions::max(${name}, 1.0)`;
+    await holds(`${G} part k : G; part j { ref part r : G = p; } assert constraint { ${most('k.a')} <= 2.0 }`, ['p.b', ['none', 4]]);
+    for (const says of [
+      `part j { ref part r : G = p; } assert constraint { ${most('j.r.b')} <= 2.0 }`,
+      `part k { attribute c : Real = ${most('p.b')}; } assert constraint { ${most('k.c')} <= 2.0 }`,
+      `attribute t : Real = ${most('p.b')}; assert constraint { ${most('t')} <= 2.0 }`,
+      `part k : G; bind k.a = p.b; assert constraint { ${most('k.a')} <= 2.0 }`,
+      // Named by its type, in the package or in another part.
+      `assert constraint { ${most('G::b')} <= 2.0 }`,
+      `part k { assert constraint { ${most('G::b')} <= 2.0 } }`,
+      // Beside a value that is read.
+      `part k : G { assert constraint { b >= 3.0 } } assert constraint { ${most('p.b')} + k.b == 3.5 }`,
+    ]) await holds(`${G} ${says}`, ['p.b', ['open', 'open']]);
+    await holds('part def G { attribute a : Real; attribute b : Real; } part def E :> G { ref part q : G = w; assert constraint { a >= 6.0 } } part def S { attribute t : Real; part p : E; assert constraint { NumericalFunctions::max(p.b, t) <= 2.5 } } part s : S { part :>> p { attribute :>> a = 0.5; } } part w : G;', ['P::E::a', [6, 'none']]);
+  }, 60_000);
+  it('but a value worked out from this one, once something limits it', async () => {
+    const G = 'part def G { attribute a : Real; attribute b : Real; } part p : G { assert constraint { b <= 4.0 } }';
+    const made = `${G} attribute c : Real = p.b + 1.0; attribute d : Real = c + 1.0;`;
+    await holds(made, ['p.b', ['none', 4]]);
+    await holds(`${made} assert constraint { d <= 2.0 }`, ['p.b', ['none', 0]]);
+    // Not read on the way there: `p.b` is no name of k's scope, and a call is read nowhere.
+    for (const says of [
+      'part k { attribute c : Real = p.b + 1.0; } part m { attribute d : Real = k.c + 1.0; assert constraint { d <= 2.0 } }',
+      'part k { attribute c : Real = p.b + 1.0; } part m { attribute d : Real = k.c + 1.0; } assert constraint { m.d <= 2.0 }',
+      'attribute c : Real = NumericalFunctions::max(p.b, 1.0); attribute d : Real = c + 1.0; assert constraint { d <= 1.5 }',
+    ]) await holds(`${G} ${says}`, ['p.b', ['open', 'open']]);
   }, 60_000);
   it('but a relation of the package that ties two parts together makes each stand with the other', () =>
     holds('part p { attribute b : Real; assert constraint { b <= 10.0 } } part q { attribute a : Real; attribute c : Real; assert constraint { c >= 5.0 } assert constraint { c <= 3.0 } } assert constraint { p.b >= q.a }', ['p.b', ['vacuous', 'vacuous']]), 60_000);
