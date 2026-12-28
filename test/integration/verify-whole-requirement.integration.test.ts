@@ -239,7 +239,7 @@ describe('what a requirement gives itself is part of what it says', () => {
     expect((await refinementReport(model)).groups.map((g) => g.outcome)).toEqual(['not-refined']);
     expect((await faultTreeReport(model)).groups.map((g) => g.outcome)).toEqual(['top-event-open']);
   });
-  it('and one that is only a `default` leaves it open', async () => {
-    expect(await outcome(`${P3} requirement Top { subject s : S; attribute lim : Real default = 2.0; require constraint { s.c1.y >= lim } }`)).toBe('inconclusive');
+  it('and one that is a `default` is had as well: no part has another', async () => {
+    expect(await outcome(`${P3} requirement Top { subject s : S; attribute lim : Real default = 2.0; require constraint { s.c1.y >= lim } }`)).toBe('refined');
   });
 });

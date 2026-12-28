@@ -1005,6 +1005,11 @@ async function judgeTargetInner(
     };
   }
 
+  // A set not known to hold together has no baseline either, whatever obligation (3) comes to.
+  if (zero.open !== undefined) {
+    return { ...base, checks, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${zero.open}. No cut set is claimed and none is ruled out. ${target.census}` };
+  }
+
   // ── order 0: does the top event hold with every sub-contract honoured? ─────
   const baseline = await target.obligationThree(new Set(), solverOpts);
   checks += baseline.checks;

@@ -6373,7 +6373,7 @@ function isStructuredAttribute(model: Model, e: ElementRecord): boolean {
  * does one whose type is a library scalar's specialisation ({@link
  * isScalarTyped}).
  */
-function isStructuredByType(model: Model, e: ElementRecord): boolean {
+export function isStructuredByType(model: Model, e: ElementRecord): boolean {
   if (e.eClass !== 'AttributeUsage') return false;
   return (
     [e, ...redefinedClosure(model, e)].some((h) =>
