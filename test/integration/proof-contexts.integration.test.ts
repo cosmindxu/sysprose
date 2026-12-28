@@ -137,6 +137,18 @@ describe('what an inherited part asserts of its references is said of the parts 
     expect(bounds.map((b) => [b.outcome, b.value])).toEqual([['optimum', 10]]);
   }, 60_000);
 
+  // What is in slow is read before slow itself, and the interface by slow's ports all the same.
+  it.each<[string, string, number]>([
+    ['of the ports', wire('y.v == x.v'), 10],
+    ['of what it works out of them', wire('gap == 1.0').replace('assert', 'attribute gap : Real = y.v - x.v; assert'), 11],
+  ])('and so is what an inherited interface asserts %s, where slow is asked', async (_name, interfaces, end) => {
+    const model = await modelOf(`${interfaces} ${ports()} ${SLOW}`);
+    for (const sense of ['min', 'max'] as const) {
+      const { bounds } = await boundsReport(model, { measure: 'slow.i.v', sense });
+      expect(bounds.map((b) => [b.outcome, b.value]), sense).toEqual([['optimum', end]]);
+    }
+  }, 30_000);
+
   it('in a part of another', async () => {
     const of = await claims(`${boat()} part def Sys { part b : Boat; constraint lit { b.i.v >= 12.0 } constraint lat { b.i.v >= 10.0 } } part sys : Sys { part :>> b { ${TEN} } }`);
     expect(of).toEqual({ 'Sys::lit': 'proved', 'Sys::lit in sys': 'inconclusive', 'Sys::lat': 'proved', 'Sys::lat in sys': 'proved' });
