@@ -366,3 +366,31 @@ it('an assertion a part down in a usage is about the part it names, where the ty
   // And one of d is none of c.
   expect((await answers(m(' default = 1.0', '1.0', 'd.y == 1.0')))[0]).toBe('refined');
 });
+
+describe('a number that a formula or an assertion of the same part reads belongs to that, whether or not anything reads the formula', () => {
+  // c promises `y <= u` and `u < 2.0`, and d.y, which is 3.0, is to be c.y: with that number there is no such S.
+  const asked = (more: string, y = '3.0'): string => `part def C { attribute y : Real = ${y}; attribute u : Real; ${more} } part def S { part c : C; part d : C; assert constraint { c.y == d.y } }
+    ${requirement('r', 'C', need('x.u < 2.0'), need('x.y <= x.u'))} satisfy r by S::c; ${requirement('Top', 'S', need('x.d.u <= 4.0'))} satisfy Top by S;`;
+  it.each([
+    ['a formula nothing reads', 'attribute q : Real = 1.0 / y;'],
+    ['one that does not divide', 'attribute q : Real = y + 1.0;'],
+    ['a formula of two steps', 'attribute q : Real = y + 1.0; attribute w : Real = q + 1.0;'],
+    ['a formula that is read', 'attribute q : Real = y + 1.0; assert constraint { q >= 0.0 }'],
+    ['an assertion', 'assert constraint { y >= 0.0 }'],
+    ['a formula that is not read here', 'attribute q : Real = NumericalFunctions::max(y, 1.0);'],
+    ['an assertion that is not', 'assert constraint { NumericalFunctions::max(y, 1.0) >= 0.0 }'],
+  ])('so an answer without it is withheld, and names it: %s', async (_name, more) => {
+    const model = await load(asked(more));
+    const [r] = (await refinementReport(model)).groups;
+    const [t] = (await faultTreeReport(model)).groups;
+    expect([r!.outcome, t!.outcome]).toEqual(['inconclusive', 'inconclusive']);
+    expect(r!.obligations.map((o) => o.detail).join(' ')).toMatch(/y == 3/);
+    // One that leaves room for a counterexample is in nobody's way.
+    expect(await answers(asked(more, '1.0'))).toEqual(['not-refined', 'top-event-open']);
+  });
+  it('and one that none reads is of this design alone', async () => {
+    expect(await answers(asked(''))).toEqual(['not-refined', 'top-event-open']);
+    // Nor is it another part's formula that makes it one.
+    expect(await answers(asked('').replace('part d : C;', 'part d : C; part e { attribute q : Real = d.y + 1.0; }'))).toEqual(['not-refined', 'top-event-open']);
+  });
+});

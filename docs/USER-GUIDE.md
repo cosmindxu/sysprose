@@ -3604,8 +3604,10 @@ to prove what is owed, and a counterexample may give that feature another value:
 `examples/uav-power-budget.sysml` refines whether its design point draws 607 W or
 6 W. That is the difference between `refine` and `verify`, and it is why `--free`
 has no meaning here. One exception: a number that a formula or an assertion of
-the same part reads belongs to that formula. It is used, and the row lists it, as
-in `k == 2`. A number the system states for itself can still contradict a promise
+the same part reads belongs to that formula, whether or not anything reads the
+formula. It is used, and the row lists it, as in `k == 2`; or the row stays
+undecided and names it. Nor does an answer rest on a division by 0: the row then
+stays undecided and names the quotient. A number the system states for itself can still contradict a promise
 without a word in the row; `check` warns of it.
 
 What is read is how a value is worked out from others, what the system asserts,

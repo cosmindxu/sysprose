@@ -56,6 +56,8 @@ export interface Fact {
   refusal?: { reason: string; detail: string };
   /** Of one that is not read: what it is about, each with all that is below it; absent where that is not told, and it may be anything. */
   about?: readonly string[];
+  /** What its text names: `max(y, 1.0)` is worked out to be a number where y has one, and is a formula of y all the same. */
+  names?: readonly string[];
   /** Of one that is not read and joins two values: with nothing else said of the one, it says nothing of the other. */
   joins?: true;
   /** The words for one that is no value and no assert. */
@@ -397,11 +399,11 @@ export class FactIndex {
       (o.encodable !== true ? o.encodable : whole === undefined ? undefined : { reason: 'unread-definition', detail: `\`${whole.path}\` is there with all it has, and what that says of each is not read` });
     const holder = at.find((p) => !['AttributeUsage', 'PortUsage'].includes(p.chain.at(-1)?.eClass ?? ''))?.name;
     const fact: Fact = { row: o, vars, place: at[0]?.name ?? '', ...(holder === undefined || holder === at[0]?.name ? {} : { part: holder }), kind, soft, through: [...through] };
-    if (refusal === undefined) return fact;
     // Not all it names is among what it reads.
     const written = el === undefined ? undefined : writtenModel(this.model).get(o.instance?.baseId ?? o.element.id);
     const text = kind === 'value' ? written?.attrs.value : (written?.attrs.expression ?? o.expression);
     const names = el === undefined || typeof text !== 'string' ? undefined : this.namedIn(at, kind === 'value' ? el : { ...el, ownerId: owner.id }, text);
+    if (refusal === undefined) return names === undefined || names.length === 0 ? fact : { ...fact, names };
     return { ...fact, refusal, ...(names === undefined ? {} : { about: [...new Set([...vars.map((v) => v.qualifiedName), ...names])] }) };
   }
 
