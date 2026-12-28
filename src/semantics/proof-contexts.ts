@@ -196,8 +196,10 @@ export function askedElsewhere(model: Model, rows: readonly Obligation[], held: 
     const reader = contextOf(row);
     const instance = readIn(row);
     if (reader === undefined || instance === undefined) continue;
-    const around = isClause(row) ? (definitions.subjectInstance(reader)?.enclosing ?? definitions.framesAbove(instance)) : definitions.framesAbove(instance);
-    const frames = [{ instance, reader }, ...(around ?? [])].filter((f) => definitions.specialisersOf(f.reader).length > 0);
+    const around = (isClause(row) ? definitions.subjectInstance(reader)?.enclosing : undefined) ?? definitions.framesAbove(instance) ?? [];
+    // A variant is one of what its variation may be, and no part of it: what is said of the others is not said of anything in it.
+    const variations = new Set([reader, ...around.map((f) => f.reader)].map((id) => model.get(id)).flatMap((x) => (x?.attrs.isVariant === true ? [x.ownerId] : [])));
+    const frames = [{ instance, reader }, ...around].filter((f) => !variations.has(f.reader) && definitions.specialisersOf(f.reader).length > 0);
     if (frames.length === 0) continue;
     const on = joined.restsOn(row.vars, row.requirement === null ? [] : (premises.get(row.requirement.id) ?? []));
     if (on.length === 0) continue;

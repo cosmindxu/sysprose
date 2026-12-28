@@ -108,6 +108,19 @@ describe('and however far down that is given', () => {
   }, 30_000);
 });
 
+/** A variant is one of what its variation may be, and no part of it: each is asked, and not once more in each of the others. */
+describe('and of each variant once', () => {
+  const OF_BOAT = numbers('b == a');
+  const KINDS = 'variant part slow : Boat { attribute :>> a = 10.0; } variant part fine : Boat;';
+  it.each<[string, string, Record<string, string>]>([
+    ['of a part that varies', `part def Fleet { variation part one : Boat { ${KINDS} } } part fleet : Fleet;`, { 'Boat::lit in Fleet::one': 'inconclusive', 'Boat::lit in Fleet::one::slow': 'refuted', 'Boat::lit in Fleet::one::fine': 'proved' }],
+    ['of a definition that varies', `variation part def Kind :> Boat { ${KINDS} } part def Fleet { part one : Kind; } part fleet : Fleet;`, { 'Boat::lit in Kind': 'inconclusive', 'Boat::lit in Fleet::one': 'inconclusive', 'Boat::lit in Kind::slow': 'refuted', 'Boat::lit in Kind::fine': 'proved' }],
+    ['of a part in a variant', 'part def Hull; part def Fleet { variation part one : Hull { variant part slow : Hull { part b : Boat { attribute :>> a = 10.0; } } variant part fine : Hull { part b : Boat; } } } part fleet : Fleet;', { 'Boat::lit in Fleet::one::slow::b': 'refuted' }],
+  ])('%s', async (_name, body, says) => {
+    expect(await claims(`${OF_BOAT} ${body}`)).toEqual({ 'Boat::lit': 'proved', ...says });
+  }, 30_000);
+});
+
 /**
  * `part w : W { ref part :>> x = o; }` in Boat: the x of the w of a Boat is the o of that Boat. What W asserts of x is said of slow's
  * own o, which is 10, in slow, and was said of the 12 of Boat's.
