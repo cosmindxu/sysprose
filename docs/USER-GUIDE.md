@@ -3598,15 +3598,25 @@ line says so. The tool never says "the architecture satisfies its requirements",
 never says `refined` while an obligation is undecided, and never says `refined`
 when the antecedent of (3) or (4) is unsatisfiable.
 
-**A part's own number neither proves nor refutes a refinement.** It is a claim
-about *every* implementation the contracts admit, so `examples/uav-power-budget.sysml`
-refines whether its design point draws 607 W or 6 W. That is the difference
-between `refine` and `verify`, and it is why `--free` has no meaning here.
+**A refinement is asked of every part that keeps its promises, not of the one
+design in the file.** So a number a part gives a feature of its own is not used
+to prove what is owed, and a counterexample may give that feature another value:
+`examples/uav-power-budget.sysml` refines whether its design point draws 607 W or
+6 W. That is the difference between `refine` and `verify`, and it is why `--free`
+has no meaning here. One exception: a number that a formula or an assertion of
+the same part reads belongs to that formula. It is used, and the row lists it, as
+in `k == 2`. A number the system states for itself can still contradict a promise
+without a word in the row; `check` warns of it.
 
 What is read is how a value is worked out from others, what the system asserts,
-and the numbers of the requirements and of the packages. A number the system
-states for itself, or what a part asserts, can leave the answer undecided; the
-message names it.
+and the numbers of the requirements and of the packages, wherever they are read:
+in a requirement, a formula, an assertion, a binding or a flow. A number the
+system states for itself, or what a part asserts, can leave the answer undecided;
+the message names it. What a `satisfy` says in its own body is not read by
+`refine`, `contracts --compose` and `fault-tree`: the row stays undecided and
+says so. Give the number in the requirement usage instead. A counterexample is
+checked again against the clauses, equalities and facts the row lists, not
+against everything the file states.
 
 All the promises below the system are checked together first. Where they
 contradict each other, also further down, the row reads `vacuous` and names
