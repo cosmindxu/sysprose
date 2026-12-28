@@ -86,6 +86,13 @@ describe('what it works out is worked out of the ports of the one that has it', 
     expect(groups.map((g) => g.outcome)).toEqual(['consistent']);
   }, 60_000);
 
+  it('the whole of what it is worked out by', async () => {
+    const body = `interface def Low { end port x : O; end port y : I; attribute high : Boolean = y.v >= 5.0 or x.v >= 3.0; assert constraint { not high } }
+      part def E { port o : O; port i : I { attribute :>> v default = 2.0; } interface l : Low connect o to i; } part def F :> E { ${FOUR} constraint k { o.v < 3.0 } }`;
+    const { results } = await verifyModel(await load(body), { engine: 'smt' });
+    expect(results.map((r) => [r.clause.qualifiedName, r.claim])).toEqual([['P::F::k', 'proved']]);
+  }, 30_000);
+
   it.each([
     ['it is not told which port it is', `${G} part def F :> E { port j :>> i { attribute :>> v = 4.0; } port k :>> i { attribute :>> v = 3.0; } }`],
     ['a binding says it', `interface def By { end port x : O; end port y : I; attribute top : Real; bind top = y.v; assert constraint { top - x.v == 1.0 } }

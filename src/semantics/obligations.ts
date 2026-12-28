@@ -145,7 +145,7 @@ import { askedElsewhere } from './proof-contexts';
 import { NO_MARKERS, idScopeFor, lowerQualifiedLiterals, parseRelationBody, typedAssertRefusal } from './relations';
 import { getRequirementAttr } from './requirements';
 import { isNonNormativeStatement, writtenStatementKind } from './statement-kind';
-import { callsSomething, isAbsentValue, resultText } from './expression-tokens';
+import { callsSomething, isAbsentValue, operand, resultText } from './expression-tokens';
 import { expressionValueUnitOf, type DerivationMemo } from './units-eval';
 import { aboutOf, type About } from './unread-reach';
 
@@ -3287,7 +3287,7 @@ function besideValueRow(model: Model, source: ElementRecord, text: string, targe
   const frames = framesOf(path);
   if (!instances.some((i) => around.some((f) => isIn(i, f.instance)) && !frames.some((f) => isIn(i, f.instance)) && !theirs.some((own) => isIn(i, own)))) return undefined;
   const way = [...frames, { instance: path, reader: context.id }].map(({ instance, reader }, k) => ({ at: model.require(reader), name: k === 0 ? undefined : instance.slice(frames[k - 1]!.instance.length + 2) }));
-  const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${unit === undefined ? text : resultText({ attrs: { value: text, unit } })}` } };
+  const says = { ...source, id: target.id, attrs: { ...source.attrs, expression: `${exprRef(name)} == ${operand(unit === undefined ? text : resultText({ attrs: { value: text, unit } }))}` } };
   const [first] = frames;
   const row = inheritedAssertRow(model, says, way[0]!.at, first?.instance ?? path, path, first ? overNamesOf(model, way, says) : { why: 'what it is a part of is not told' }, memo);
   return { ...row, source: 'feature-value', instance: { baseId: source.id, contextId: context.id, featureId: target.id, path, symbol } };
