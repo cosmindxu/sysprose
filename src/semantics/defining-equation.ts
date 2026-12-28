@@ -2249,6 +2249,22 @@ export class DefiningEquations {
   }
 
   /**
+   * {@link referenceOtherwise} by what the names below the path read alone, as a subsetting usage itself is asked of ({@link
+   * subsettingsBeingListed}): `part hot :> boat { attribute n = 1; }` says something of its own, and nothing of the lamp.
+   */
+  namesOtherwise(f: ElementRecord): ReadOtherwise | undefined {
+    const path = typeof f.attrs.value === 'string' ? valuePathOf(f.attrs.value) : undefined;
+    if (path === undefined) return undefined;
+    const listing = subsettingsBeingListed(this.model);
+    SUBSETTINGS_LISTING.add(this.model);
+    try {
+      return this.pathOtherwise(f, path, 'reference', f);
+    } finally {
+      if (!listing) SUBSETTINGS_LISTING.delete(this.model);
+    }
+  }
+
+  /**
    * {@link referenceOtherwise} for the subject of a requirement usage a value
    * binds (`requirement q : RF { subject s = p1; }` in W): where an instance
    * of the element the value resolves in reads ANY name below the path
@@ -7839,16 +7855,16 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
  * ends of a binding one end of which is one or reads through one, the first link of each other name an asserted
  * relation reads beside one (as {@link spreadTaint}'s step: decision 14, an asserted equation defines what it
  * names), and the source of each of `narrowing` (the redefinitions and subsettings) whose target is one, each with
- * the source of what it reads through.
+ * the source of what it reads through. Without `ties`, no binding and no asserted relation is followed.
  */
-function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrowing: readonly ElementRecord[]): void {
+function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrowing: readonly ElementRecord[], ties = true): void {
   const users = model.all().filter((el) => el.attrs.isLibrary !== true);
   // A calculation's body reads like a value written beside it (`calc m1 { 10.0 - p1.load }` in W).
   const valueText = (el: ElementRecord): string | undefined =>
     typeof el.attrs.value === 'string' ? el.attrs.value : el.eClass === 'CalculationUsage' && typeof el.attrs.expression === 'string' ? el.attrs.expression : undefined;
   const valued = users.filter((el) => isUsage(el.eClass) && valueText(el) !== undefined && el.ownerId != null);
-  const bindings = users.filter((el) => isBindingConnector(el) && el.ownerId != null);
-  const asserted = users.filter((el) => isAsserted(el) && typeof el.attrs.expression === 'string' && el.ownerId != null);
+  const bindings = users.filter((el) => ties && isBindingConnector(el) && el.ownerId != null);
+  const asserted = users.filter((el) => ties && isAsserted(el) && typeof el.attrs.expression === 'string' && el.ownerId != null);
   const defs = sharedDefinitions(model);
   const endsOf = (b: ElementRecord): ElementRecord[] =>
     [b.source?.[0], b.target?.[0]].flatMap((id) => (id !== undefined ? (model.get(id) ?? []) : []));
@@ -8177,6 +8193,47 @@ function satisfierAnswer(
     subsettingAround(model, at ? context : rel?.ownerId != null ? model.get(rel.ownerId) : undefined, at);
   return b ? why.get(b.id) : undefined;
 }
+
+/**
+ * Why the reference `r` is not the same, with the same values, in all that has it: {@link equatedPartsRefusal} without what is so of a
+ * relation only. A binding or an asserted relation that ties a feature to one an instance has otherwise (`supply.voltage >= load.voltage`)
+ * says of the two that they hold together, and no less of the one that is what it is everywhere.
+ */
+export function referenceRefusal(model: Model, r: ElementRecord): string | undefined {
+  const every = satisfierTaint(model);
+  if (every.failed !== undefined) return every.failed;
+  const markedBy = (f: ElementRecord): ReadOtherwise | undefined => every.why.get(every.taint.get(f.id)?.source.id ?? '');
+  // On the way to what `r` names, a usage that another one is one of counts, whatever that other one says.
+  const onTheWay = featuresAlongValue(model, r.ownerId!, valuePathOf(String(r.attrs.value)) ?? '')?.links.map(markedBy);
+  const answer = every.why.get(referencesOtherwise(model, every).get(r.id)?.source.id ?? '') ?? onTheWay?.find((x) => x?.kind === 'subsetting');
+  return answer === undefined ? unreadRefusal(model, r.ownerId!, String(r.attrs.value)) : satisfierSentence(model, answer);
+}
+
+/**
+ * What {@link satisfierTaint} holds of a reference itself, and of what reads through one by its value ({@link referenceRefusal}). That another
+ * usage is one of this one and says something of its own (`part hot :> boat { … }`) is no mark here: it has all that this one has, so what it
+ * says is found by the names it reads ({@link DefiningEquations.namesOtherwise}). That this one is one of a usage an instance has otherwise
+ * is a mark: there it is said elsewhere.
+ */
+function referencesOtherwise(model: Model, every: SatisfiersOtherwise): ScopedTaint {
+  const hit = OF_REFERENCES.get(every);
+  if (hit !== undefined) return hit;
+  const defs = sharedDefinitions(model);
+  const elsewhere = ({ kind, redefined, bridge }: ReadOtherwise): boolean => kind === 'subsetting' && (redefined !== undefined || bridge !== undefined);
+  const oneOf = new Map([...every.taint].filter(([, { source }]) => elsewhere(every.why.get(source.id)!)));
+  const isMark = ([id, { source }]: [ElementId, TaintEntry]): boolean => {
+    const answer = every.why.get(source.id)!;
+    if (id !== source.id || answer.kind === 'subsetting') return id === source.id && elsewhere(answer);
+    if (answer.kind !== 'reference' || defs.namesOtherwise(source) !== undefined) return true;
+    return oneOf.size > 0 && defs.specialisersOf(answer.scope.id).some((x) => taintedAt(model, oneOf, x) !== undefined);
+  };
+  const taint = new Map([...every.taint].filter(isMark));
+  STATED_APART.set(taint, () => true);
+  if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')], false);
+  OF_REFERENCES.set(every, taint);
+  return taint;
+}
+const OF_REFERENCES = new WeakMap<SatisfiersOtherwise, ScopedTaint>();
 
 /** Does `expression`, read in the usage `contextId`, read nothing but features below ends that usage itself connects ({@link ./connected-ends})? */
 export function overEndsOf(model: Model, contextId: ElementId, expression: string): boolean {
