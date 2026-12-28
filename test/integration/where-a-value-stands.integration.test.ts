@@ -139,3 +139,13 @@ describe('where no system can be, nothing is said of one', () => {
     expect(await asked('x.y > 0.0', '3.0')).toEqual(['discharged']);
   });
 });
+
+describe.each([['no value', ''], ['a number', ' = 1.0'], ['a default', ' default = 1.0']])('a part that may be absent, with %s in the type', (_, value) => {
+  // What is owed holds by d alone, and k may be there or not. Asked of the system without k, nothing that reads k is left.
+  it('is left out with all that is said of it, and the answer ends', async () => {
+    const m = async (owed: string): Promise<string[]> => (await refinementReport(await load(`part def C { attribute y : Real; attribute x : Real${value}; } part def M { part k : C [0..1]; } part def S { part m : M; part ds : C[2]; part d : C[1] :> ds; }
+      ${requirement('mr', 'M', need('x.k.x >= 2.0'))} satisfy mr by S::m; ${requirement('r', 'C', need('x.y > 3.0'))} satisfy r by S::ds; ${requirement('Top', 'S', need(owed))} satisfy Top by S;`))).groups.map((g) => g.outcome);
+    expect(await m('x.d.y >= 2.0')).toEqual(['refined']);
+    expect(await m('x.d.y >= 4.0')).toEqual(['not-refined']);
+  }, 20_000);
+});

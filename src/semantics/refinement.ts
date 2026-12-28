@@ -1061,7 +1061,10 @@ function readWithin(model: Model, prepared: Prepared, d: Decomposition, made: re
   const isThere = (row: { vars: readonly ContractVariable[] }): boolean => row.vars.every((v) => there(v.qualifiedName));
   const rebase = inSystem(model, part, at);
   const own = [placed(model, prepared, d.system, d.promise, d.at, rebase), ...made.map((c) => placed(model, prepared, c.contract, c.promise, c.at, rebase))];
-  const contracts = own.map((c) => settledContract(model, prepared, c)).filter((c, i) => i === 0 || (there(c.at!.place) && clausesOf([c]).every((r) => isThere(r.row))));
+  const settled = own.map((c) => settledContract(model, prepared, c));
+  // What each reads by where it stands, where the type gives it a number too: only so is it told whether its part is there.
+  const byPlace = apartByPart(model, settled, [], 'all', (of) => prepared.facts.settledPart(of)).contracts;
+  const contracts = settled.filter((c, i) => i === 0 || (there(c.at!.place) && clausesOf([byPlace[i]!]).every((r) => isThere(r.row))));
   // The equalities of it, and of what holds it or else is read: those may join its values too.
   const wired = (stated: Stated, of: readonly EncodedContract[] = contracts): StatedGamma[] =>
     [...gammaIn(model, prepared.gamma.encoded, part, at, rebase, of, stated.joining), ...gammaAround(model, prepared, stated, at)].map((s) => ({ ...s, g: settledGamma(model, prepared, s.g) }));
@@ -1523,7 +1526,13 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
     const near = found.filter((g) => systemsOfNames(g.own).some((at) => stated.roots.has(at)));
     const led = new Set(reachableGamma(found.map((g) => g.own), [...asked, ...readNames(near.map((g) => g.own.row)), ...stated.facts.flatMap((f) => f.vars.map((v) => ({ name: v.qualifiedName })))].map((n) => n.name)));
     const gamma = found.filter((g) => led.has(g.own) || near.includes(g) || keepAll);
-    const elsewhere = readNames([...led].map((g) => g.row)).filter((n) => { const at = prepared.facts.systemOf(n.name); return (at !== undefined && at !== n.name && !stated.roots.has(at)) || prepared.facts.variantsOn(n.name).some((v) => !stated.variants.has(v)); });
+    // Names not asked for yet: with each round there are more of them, and the file has so many.
+    const askedFor = new Set(names.map((n) => n.name));
+    const elsewhere = readNames([...led].map((g) => g.row)).filter((n) => {
+      if (askedFor.has(n.name)) return false;
+      const at = prepared.facts.systemOf(n.name);
+      return (at !== undefined && at !== n.name && !stated.roots.has(at)) || prepared.facts.variantsOn(n.name).some((v) => !stated.variants.has(v));
+    });
     if (elsewhere.length > 0) {
       names = [...names, ...elsewhere];
       continue;
@@ -3878,10 +3887,10 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     ? await askBuilt(model, run, prepared, decomposition, read, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: 'the system assumption' })
     : undefined) ?? { outcome: zero, of: 'the sub-contracts, the connections and the system assumption', whole: false, doubt: null };
   // What the same is of a system without the parts it can be built without, where what it owes does not speak of them: what is proved
-  // there holds with them too, and a counterexample is one of it.
+  // there holds with them too, and a counterexample is one of it. Asked once: that system has none of them, and leaves out no more.
   const owedOf = (): boolean => missingParts(model, decomposition, { ...read, components: [], gamma: { ...groupGamma, rows: [] } }, [system]).length > 0;
   const ofThoseWithout = async (): Promise<RefinementGroup | undefined> => {
-    const less = owedOf() ? undefined : await judgeGroupInner({ ...input, without: true });
+    const less = input.without === true || owedOf() ? undefined : await judgeGroupInner({ ...input, without: true });
     checks += less?.checks ?? 0;
     return less;
   };
