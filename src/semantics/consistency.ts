@@ -1691,6 +1691,23 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     };
   }
 
+  if (engagement.unanswered !== undefined) {
+    const { contract, outcome: open } = engagement.unanswered;
+    return {
+      ...shape,
+      outcome: 'inconclusive',
+      checks,
+      code: open.status === 'unknown' ? 'verification/timeout' : 'verification/not-evaluable',
+      witness: outcome.witness,
+      witnessConfirmed: true,
+      detail:
+        `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)}, but whether ` +
+        `${contract.shortId || contract.qualifiedName} ever applies was not answered (${open.reason || open.status}` +
+        `${open.status === 'unknown' ? ` after ${open.timeoutMs} ms` : ''}). A set that holds only because a requirement in it never ` +
+        `applies is not consistent, so nothing is claimed. ${refusedSentence(refused)}`,
+    };
+  }
+
   // A SATISFYING POINT FOUND WITHOUT A RELATION THE SET REACHES IS NOT ONE.
   // UNSAT survives a dropped relation; SAT does not (module header): a
   // relation nothing asserted may exclude the very point found. `p.g <= 1.0`
@@ -1834,8 +1851,9 @@ function refusedReach(
  * exclusive modes pass — each mode is engaged at its own point, which is the
  * whole reason the conjunction reading is not the one asked.
  *
- * An UNKNOWN or a refused script is not an answer and is not reported as one:
- * only an `unsat` — the requirement demonstrably applies nowhere — is named.
+ * Only an `unsat` — the requirement demonstrably applies nowhere — is named. An
+ * UNKNOWN or a refused script is no answer, and the first of them is given back
+ * as `unanswered`: whether that requirement applies anywhere is then not known.
  * The cost is bounded by the number of conditional requirements, which is zero
  * on the ordinary unconditional set.
  */
@@ -1844,9 +1862,10 @@ async function checkEngagement(
   axioms: readonly Unit[],
   requirementUnits: readonly Unit[],
   conditional: ReadonlyArray<{ contract: Contract; premises: EncodedRow[] }>,
-): Promise<{ unengageable: UnengageableRequirement[]; engaged: Unit[]; checks: number }> {
+): Promise<{ unengageable: UnengageableRequirement[]; engaged: Unit[]; checks: number; unanswered?: { contract: Contract; outcome: CheckOutcome } }> {
   const unengageable: UnengageableRequirement[] = [];
   const engagedUnits: Unit[] = [];
+  let unanswered: { contract: Contract; outcome: CheckOutcome } | undefined;
   let checks = 0;
   for (const { contract, premises } of conditional) {
     // The antecedent, asserted on its own as a fact of this trial: `A ∧ ⋀(A⇒G)`.
@@ -1855,7 +1874,10 @@ async function checkEngagement(
     sentOver(input.rollup, input.model, [...axioms, ...requirementUnits, ...engaged], trial);
     const outcome = await input.backend.check(trial.text, { timeoutMs: input.timeoutMs });
     checks += 1;
-    if (outcome.status !== 'unsat') continue;
+    if (outcome.status !== 'unsat') {
+      if (outcome.status !== 'sat') unanswered ??= { contract, outcome };
+      continue;
+    }
     engagedUnits.push(...engaged);
     unengageable.push({
       id: contract.id,
@@ -1864,7 +1886,7 @@ async function checkEngagement(
       assumptions: premises.map((p) => p.row.expression),
     });
   }
-  return { unengageable, engaged: engagedUnits, checks };
+  return { unengageable, engaged: engagedUnits, checks, ...(unanswered && { unanswered }) };
 }
 
 /** `a conflicting subset`, and the one phrase that may say more. */

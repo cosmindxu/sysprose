@@ -1460,6 +1460,21 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
         ...bound('none', 'the proof and the point evaluation disagree, so nothing is claimed'),
       };
     }
+    if (alone.status !== 'sat' && !tautology) {
+      return {
+        ...base,
+        ...point,
+        outcome: alone.status === 'unknown' ? 'timeout' : 'not-evaluable',
+        axiomCensus: census(),
+        checks,
+        logic,
+        detail:
+          `the negation was unsat, but whether the relation is true whatever the model says was not answered ` +
+          `(${alone.reason || alone.status}${alone.status === 'unknown' ? ` after ${alone.timeoutMs} ms` : ''}). A pass that may say ` +
+          'nothing about the design is not counted as one, so this row stays undecided',
+        ...bound('none', 'the relation may be true of every model, so nothing is claimed'),
+      };
+    }
     return {
       ...base,
       ...point,
