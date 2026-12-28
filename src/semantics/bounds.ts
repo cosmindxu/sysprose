@@ -102,9 +102,11 @@ import {
   isCurrentWorklist,
   isFreedValueAxiom,
   obligationsOf,
+  featureOfValue,
   reachesAnything,
   reachOfRow,
   reachedBy,
+  redefinedLine,
   refusalReaches,
   unreadRowRefusal,
   valueNamed,
@@ -778,7 +780,12 @@ export function prepareBounds(
   ]);
   const features = new Set(reachedSet.features);
   features.add(measureId);
-  const relevant = refusedReach.filter((r) => refusalReaches(r.reach, { features, symbols: reachedSet.symbols }));
+  // A refused value `x == E` limits nothing E reads while no relation asked here reads x: one of a requirement may, and stand aside.
+  const readHere = new Set(
+    [...assertions.flatMap((a) => a.rows).flatMap((r) => r.row.vars.map((v) => v.featureId)), ...refusedReach.flatMap(({ reach, row }) => [...reach.features, ...(reach.extraDeps ?? [])].filter((id) => id !== featureOfValue(row.row)))].flatMap((id) => redefinedLine(model, id)),
+  );
+  const valueIsRead = (row: Obligation): boolean => { const x = featureOfValue(row); return x === undefined || redefinedLine(model, x).some((id) => readHere.has(id)); };
+  const relevant = refusedReach.filter((r) => refusalReaches(valueIsRead(r.row.row) ? r.reach : { features: r.reach.features, symbols: r.reach.symbols }, { features, symbols: reachedSet.symbols }));
   const relevantRefusals = once(relevant.map((r) => r.axiom));
   const variables = variablesOf(kept);
   const thing = thingOf(run.model, measureName);
