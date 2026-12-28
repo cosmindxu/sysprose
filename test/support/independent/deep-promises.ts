@@ -10,6 +10,7 @@
  *    with such a part is held to both readings, as one of them and as all;
  *  - a part with `[0..1]` may not be there, and nothing that names it says anything then;
  *  - a number of the package, joined to a value by a binding, a flow or an assertion, is that value's in every system;
+ *  - a part whose asserted quotient has no value, or not the one asserted, is in no system (`x / 0` has none, by the operators of KerML);
  *  - what C says of two of its features is so of each part of it: they are one value there, whatever is promised.
  *
  * What is asked is what the tool says it answers. Of what a system owes: whether a system can be built at all in which every other
@@ -71,6 +72,8 @@ export interface DeepModel {
   asserted: boolean;
   /** Is a value joined to a number of the package? */
   numbered: boolean;
+  /** Is there a part that cannot be, for a quotient that has no value? That there is no system is then rightly left open. */
+  divided: boolean;
 }
 
 const minimal = (sets: string[][]): string[][] => {
@@ -82,6 +85,18 @@ const minimal = (sets: string[][]): string[][] => {
 const join = (...steps: string[]): string => steps.filter((s) => s !== '').join('.');
 const within = (path: string, base: string): boolean => base === '' || path === base || path.startsWith(`${base}.`);
 const below = (path: string, base: string): boolean => path !== base && within(path, base);
+
+/** What a part says of its a and b, and whether there can be such a part. */
+const DIVIDED: readonly { text: string; can: boolean }[] = [
+  { text: 'attribute q : Real = b / a; assert constraint { q < 0.0 }', can: true },
+  { text: 'attribute q : Real = b / a; bind a = b; assert constraint { q < 0.0 }', can: false },
+  { text: 'attribute q : Real = b / a; bind a = b; assert constraint { q > 0.0 }', can: true },
+  { text: 'attribute q : Real = b / a; assert constraint { a == 0.0 }', can: true },
+  { text: 'attribute q : Real = b / a; assert constraint { a == 0.0 } assert constraint { q <= 1.0 }', can: false },
+  { text: 'assert constraint { a == 0.0 } assert constraint { b / a <= 1.0 }', can: false },
+  { text: 'assert constraint { a == 0.0 } assert constraint { a == 0.0 or b / a <= 1.0 }', can: true },
+  { text: 'attribute q : Real = if a == 0.0 ? 0.0 else b / a; assert constraint { a == 0.0 } assert constraint { q <= 1.0 }', can: true },
+];
 
 export function drawDeep(seed: number): DeepModel {
   const d = new Draw(seed * 6151 + 29);
@@ -235,6 +250,12 @@ export function drawDeep(seed: number): DeepModel {
     fixed.push({ at, place, k: numbers.of([1, 2, 2, 3]), text: way.replace('@', `${place}.y`) });
     ways.push(`${way.replace('@', `${place}.y`)} in ${at}, g = ${fixed[0]!.k}`);
   }
+  // A part of M or of S that nothing else speaks of, with a quotient: where it divides by 0 the quotient has no value, and what is
+  // asserted of it does not hold. By a draw of its own again.
+  const quotients = new Draw(seed * 67867967 + 31);
+  const apart = quotients.chance(0.25) ? { at: maybe === 'm' ? 'S' : quotients.of(['M', 'S', 'S']), ...quotients.of(DIVIDED) } : undefined;
+  if (apart !== undefined) ways.push(`${apart.text} in a part of ${apart.at}`);
+  const apartIn = (at: string): string => (apart?.at === at ? ' part z : Z;' : '');
   const fixedIn = (at: string): string => fixed.filter((f) => f.at === at).map((f) => ` ${f.text}`).join('');
   /** The name the value at `path` of an `of` is spoken of by. */
   const called = (of: string, path: string): string => {
@@ -252,8 +273,9 @@ export function drawDeep(seed: number): DeepModel {
   const text = [
     ...fixed.map((f) => `attribute g : Real = ${f.k}.0;`),
     `part def C { attribute y : Real${given}; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}${xOfType === undefined ? '' : `attribute z : Real; attribute x : Real${xOfType}; `}}`,
-    `part def M { ${body(ofM, 'M')} ${joins(inM)}${fixedIn('M')} }`,
-    `part def S { ${body(ofS, 'S')} ${joins(inS)}${fixedIn('S')} }`,
+    `part def M { ${body(ofM, 'M')} ${joins(inM)}${fixedIn('M')}${apartIn('M')} }`,
+    ...(apart === undefined ? [] : [`part def Z { attribute a : Real; attribute b : Real; ${apart.text} }`]),
+    `part def S { ${body(ofS, 'S')} ${joins(inS)}${fixedIn('S')}${apartIn('S')} }`,
     ...(special ? [`part def H :> S { ${joins(inH)} }`] : []),
     ...(usage ? ['part w : S;'] : []),
     ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume, c) : ''} ${clause('require', c.need, c)} }`),
@@ -285,7 +307,8 @@ export function drawDeep(seed: number): DeepModel {
     ];
     const given_ = fixed.flatMap((f) => (f.at === root || (f.at === 'S' && root !== 'M') ? [f] : f.at === 'M' ? parts.filter((p) => p.type === 'M').map((p) => ({ ...f, place: join(p.path, f.place) })) : []));
     const some = parts.some((p) => p.is !== undefined && 'oneOf' in p.is && !p.is.states);
-    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, given_, contract, at, all));
+    const cannot = apart !== undefined && !apart.can && (root !== 'M' || apart.at === 'M');
+    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, given_, contract, at, all)).map((t) => (cannot ? { ...t, can: false } : t));
   };
 
   /** `all`: a part of several that states no number is all of them. */
@@ -401,5 +424,5 @@ export function drawDeep(seed: number): DeepModel {
     const cutSets = minimal(sets);
     return { can, clash, holds: !cutSets.some((x) => x.length === 0), met, lacking, cutSets, named: minimal(named) };
   }
-  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true, numbered: fixed.length > 0 };
+  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true, numbered: fixed.length > 0, divided: apart?.can === false };
 }

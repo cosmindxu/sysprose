@@ -309,3 +309,46 @@ describe('a part of a system is asked about as it stands in that system', () => 
     expect((await answers(m('2.0')))[0]).not.toBe('vacuous');
   });
 });
+
+describe('a quotient is a value only where its divisor is not 0, in what stands beside the question too', () => {
+  // Nothing asked about reads d. With y = 0 the quotient of d has no value, and what is asserted of it does not hold.
+  const asked = (type: string, beside: string, system = ''): string => `part def C { attribute y : Real; attribute u : Real; ${type} } part def S { part c : C; part d : C { ${beside} } ${system} }
+    ${requirement('r', 'C', need('x.y >= 1.0'))} satisfy r by S::c; ${requirement('Top', 'S', need('x.c.y >= 0.5'))} satisfy Top by S;`;
+  it.each([
+    ['the quotient of two values that are one', 'attribute q : Real = u / y; bind y = u;', 'assert constraint { q < 0.0 }', ''],
+    ['a divisor that is 0', 'attribute q : Real = u / y;', 'assert constraint { y == 0.0 } assert constraint { q <= 1.0 }', ''],
+    ['a quotient within the assertion', '', 'assert constraint { y == 0.0 } assert constraint { u / y <= 1.0 }', ''],
+    ['a value worked out from the quotient', 'attribute q : Real = u / y; attribute w : Real = q + 1.0;', 'assert constraint { y == 0.0 } assert constraint { w <= 1.0 }', ''],
+    ['the quotient in the system', '', 'assert constraint { y == 0.0 }', 'attribute t : Real = d.u / d.y; assert constraint { t <= 1.0 }'],
+  ])('nothing is claimed with %s', async (_name, type, beside, system) => {
+    const model = await load(asked(type, beside, system));
+    const [r] = (await refinementReport(model)).groups;
+    const [t] = (await faultTreeReport(model)).groups;
+    expect([r!.outcome, t!.outcome]).toEqual(['inconclusive', 'inconclusive']);
+    expect(JSON.stringify(r)).toContain('divides by 0');
+    // The same with a system that breaks what is owed: no refutation either.
+    expect((await answers(asked(type, beside, system).replace('x.c.y >= 0.5', 'x.c.y >= 2.0')))[0]).toBe('inconclusive');
+  });
+  it.each([
+    ['a quotient nobody reads', 'attribute q : Real = u / y;', 'assert constraint { y == 0.0 }'],
+    ['one read only by a value nobody reads', 'attribute q : Real = u / y; attribute w : Real = q + 1.0;', 'assert constraint { y == 0.0 }'],
+    ['a condition that holds before it divides', '', 'assert constraint { y == 0.0 } assert constraint { y == 0.0 or u / y <= 1.0 }'],
+    ['an if whose other branch divides', '', 'assert constraint { y == 0.0 } assert constraint { (if y == 0.0 ? 0.0 else u / y) <= 1.0 }'],
+    ['a value whose other branch divides', 'attribute q : Real = if y == 0.0 ? 0.0 else u / y;', 'assert constraint { y == 0.0 } assert constraint { q <= 1.0 }'],
+    ['a divisor that may be another', 'attribute q : Real = u / y;', 'assert constraint { q < 0.0 }'],
+  ])('and a divisor of 0 is no contradiction with %s', async (_name, type, beside) => {
+    expect(await answers(asked(type, beside))).toEqual(['refined', 'cut-sets {r}']);
+    expect(await answers(asked(type, beside).replace('x.c.y >= 0.5', 'x.c.y >= 2.0'))).toEqual(['not-refined', 'top-event-open']);
+  });
+  it('`compose` discharges nothing by a part that has none', async () => {
+    const outcomes = async (y: string): Promise<string[]> => (await composeReport(await load(`part def C { attribute y : Real; attribute u : Real; } part def N { attribute g : Real; } part def S { part c : C; part d : C { assert constraint { y == ${y} } assert constraint { u / y <= 1.0 } } part n : N; bind n.g = c.y; }
+      ${requirement('r', 'C', need('x.y <= 1.0'))} satisfy r by S::c; ${requirement('Of', 'N', assume('x.g <= 3.0'), need('x.g <= 9.0'))} satisfy Of by S::n;`))).result!.rows.map((r) => r.outcome);
+    expect(await outcomes('0.0')).toEqual(['undecided']);
+    expect(await outcomes('1.0')).toEqual(['discharged']);
+  });
+  it('nor is one in what a promise assumes', async () => {
+    const m = `part def C { attribute y : Real; attribute u : Real; } part def S { part c : C; } ${requirement('r', 'C', need('x.u <= 1.0'))} satisfy r by S::c; ${requirement('z', 'C', need('x.y == 0.0'))} satisfy z by S::c;
+      ${requirement('a', 'C', assume('x.u / x.y >= 1.0'), need('x.u >= 5.0'))} satisfy a by S::c; ${requirement('Top', 'S', need('x.c.u <= 2.0'))} satisfy Top by S;`;
+    expect((await answers(m))[0]).not.toBe('vacuous');
+  });
+});

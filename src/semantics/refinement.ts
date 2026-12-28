@@ -2079,6 +2079,17 @@ async function askBuilt(model: Model, run: RunWith, prepared: Prepared, d: Decom
   return (await askAlike(model, run, prepared, d, whole ?? group, assume)) ?? answer;
 }
 
+/** `of` without the values worked out that no other of them, and none of `joins`, reads or gives. */
+function thatIsRead(of: readonly FactRow[], joins: readonly EncodedGamma[]): FactRow[] {
+  const joined = new Set(joins.flatMap((g) => readsOf(g.row)));
+  let left = [...of];
+  for (let was = -1; was !== left.length; ) {
+    was = left.length;
+    left = left.filter((f, i) => f.fact.kind !== 'value' || f.plain || f.gives.length === 0 || f.gives.some((x) => joined.has(x) || left.some((g, j) => j !== i && (readsOf(g.row).includes(x) || g.gives.includes(x)))));
+  }
+  return left;
+}
+
 /**
  * The answer where all the file fixes, with the equalities `gamma` and no promise, is not found to hold together; or what it states of
  * the system beside, about no value in question.
@@ -2096,9 +2107,13 @@ async function askFixed(model: Model, run: RunWith, facts: FactReading | undefin
   const once = (of: readonly FactRow[]): boolean => joins.length === 0 && of.every((f) => f.gives.length === 1) && new Set(of.flatMap((f) => f.gives)).size === of.length;
   for (const of of firm.length === fixed.length && firm.every((f) => fixed.includes(f)) ? [firm] : [firm, fixed]) {
     if (once(of)) continue;
-    const out = await askHeld(model, run, { assumed: [], premises: [], gamma: [] }, of, joins);
-    // Where a part of it may be absent, or has no value, the system can be.
+    const beside: Question = { assumed: [], premises: [], gamma: [] };
+    let out = await askHeld(model, run, beside, of, joins);
+    // A value that divides by 0 and that nothing reads may have none.
+    if (out.open !== undefined && of.some(divides)) out = await askHeld(model, run, beside, thatIsRead(of, joins), joins);
     if (out.outcome.status !== 'sat') return { outcome: out.outcome };
+    // Where a part of it may be absent the system can be.
+    if (out.open !== undefined && out.unless === undefined) return out;
   }
   return undefined;
 }
