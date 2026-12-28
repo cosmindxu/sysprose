@@ -306,7 +306,7 @@ headings.
       gives way, and s's L and p's load abstain. Read the agreed value through the copy. ME9's own,
       Q, Q2 and Q3 rows read T/T/T/? beside the two refused instance axioms of m2. MI1, MI1D and MI3
       (two different `=` values) are a contradiction, rightly read nowhere, with the `#clash` filed.
-      (4) An assert typed by a constraint definition is read by no surface. Its own row is filed
+      (4) An assert typed by a constraint definition WAS read by no surface (read since 2026-12-27; what follows is how it was). Its own row was filed
       nowhere, so a contradiction it makes with a value written with `=`, or with an untyped
       asserted equation over the same default (which keeps its reading), is silent. Where its
       definition's body holds an equation, every default it names gives way BY FEATURE in every
@@ -2566,8 +2566,13 @@ every reader, which is why comparing the readers never showed them.
 - [ ] **Links and interfaces** (a third search, 2026-12-26). Fixed: ports conjugated again, links of two instances, redefined
       connections, one instance by two names, one flow of several parts. Left: `variability` says nothing of a flow at a port nested in
       one typed both `PD` and `~PD`, which `check` and `icd` report; a demand above the capacity by less than a double can hold is `proved` where the
-      capacity is read through a feature (`capacity = bw`, `bw = 0.3`, demand 0.3000000000000000001). Not searched yet: fault trees,
-      requirement coverage, nested ports.
+      capacity is read through a feature (`capacity = bw`, `bw = 0.3`, demand 0.3000000000000000001). Fault trees, requirement
+      coverage and nested ports were searched on 2026-12-27 (`test/integration/one-of-several`, `independent-*`).
+- [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
+      require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
+      connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
+      "complete". `satisfy r by s.c`, where the type of s redefines `c`, links to the general's `c`. `impact` and the diagrams do not use
+      the reading of links the checks use.
 - [ ] **"Unreachable" in the row of a definition's machine, beside a usage that gives the value anew.** With `attribute g : Integer
       default := 0;` in `H`, a guard `g == 1` and `part h2 : H { attribute :>> g := 1; }`, the row of `H::st` calls `b` unreachable and
       the row in `h2` reaches it. The first should say that it holds for the default only.
@@ -2613,7 +2618,7 @@ Seven ideas from recent papers were tried on 30 of the faults we had ([`docs/05`
       written plainly, an `if` that is always true as its body. By hand they showed 25 of the 30; rename and wrap showed none. They were
       made knowing the faults, so expect less of them on others.
 - [ ] **4. The independent readings extended**: every construct written directly, inherited, by its type and by reference, since 15 of the
-      30 were right in the first way only. Then the areas not searched: fault trees, requirement coverage, nested ports.
+      30 were right in the first way only. Then the areas not searched: fault trees, requirement coverage, nested ports (done 2026-12-27).
 - [ ] **5. Our reading of state machines against Semantifyr's** published decisions on the unclear passages of the standard. Open among them: whether the guard of a state with states inside is asked before or after those are left (the letter of KerML 9.2.11.1 against the habit of UML); until then nothing is claimed where the two differ.
 
 Small, beside these: z3 against cvc5 in the CI (a disagreement is "cannot tell", cvc5 has had wrong answers too), and
