@@ -3,7 +3,8 @@
  * any one of a type. ./linear decides each exactly.
  *
  * Written from the standard alone. What a definition asserts holds of each of its instances, and of those of its specials (SysML
- * 7.6.3, KerML 7.3.2.3); a `default` stands until a special or a usage gives the feature another value (KerML 7.4.11); what a part
+ * 7.6.3, KerML 7.3.2.3); a `default` stands until a special or a usage gives the feature another value, and what a definition gives
+ * with `=` holds of each of its instances, beside another value a special or a usage gives (KerML 7.4.11); what a part
  * has is what its type has, with the parts in it, each by itself (7.6.3); a reference is the thing it is given (7.6.4). A
  * requirement holds where what it requires does or what it assumes does not (7.21.2), and one on a definition is asked of every one
  * of it, or of its special. `NumericalFunctions::max` is the greater of two (KerML 9.4).
@@ -90,6 +91,12 @@ class World {
     return { any: [{ all: [above(x, { '': 1 }), rel(plus(x, others))] }, { all: [above({ '': 1 }, x), rel(plus({ '': 1 }, others))] }] };
   }
 
+  /** The values that hold of `name` in one of `line`: its own or the nearest, and each further one that is no default. */
+  private given(line: readonly Kind[], name: string, mine: number | undefined): Value[] {
+    const all = [...(mine === undefined ? [] : [{ n: mine } as Value]), ...line.flatMap((k) => k.values.get(name) ?? [])];
+    return all.filter((v, i) => i === 0 || !v.default);
+  }
+
   /** `name` is what `v` works out: said of it wherever it is read. */
   private worked(g: Gathered, name: string, v: Value, meant: (name: string) => string): void {
     g.claims.push(this.compared(v.is!, v.unread, '==', plus({ [name]: 1 }, { '': -(v.plus ?? 0) }), meant));
@@ -105,9 +112,10 @@ class World {
     for (const s of [...own.said, ...line.flatMap((k) => k.said)]) say(s);
     for (const name of new Set(line.flatMap((k) => [...k.values.keys()]))) {
       const mine = own.values.get(name);
-      const v: Value | undefined = mine !== undefined ? { n: mine } : line.map((k) => k.values.get(name)).find((x) => x !== undefined);
-      if (v?.n !== undefined && !how.free) g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: { '': v.n } });
-      if (v?.is !== undefined) this.worked(g, `${inside}.${name}`, v, meant);
+      for (const v of this.given(line, name, mine)) {
+        if (v.n !== undefined && !how.free) g.claims.push({ left: { [`${inside}.${name}`]: 1 }, op: '==', right: { '': v.n } });
+        if (v.is !== undefined) this.worked(g, `${inside}.${name}`, v, meant);
+      }
     }
     for (const [name, part] of new Map([...line].reverse().flatMap((k) => [...k.parts]))) {
       // One it need not have is there where the value asked for is in it.
@@ -137,9 +145,8 @@ class World {
     const v = this.made.get(name);
     if (v !== undefined) return v.is!.flatMap(([, n]) => this.from(n));
     const part = this.parts.get(head!);
-    if (part === undefined || rest.length !== 1 || part.values.has(rest[0]!)) return [name];
-    const is = this.line(part.of).map((k) => k.values.get(rest[0]!)).find((x) => x !== undefined)?.is;
-    return is === undefined ? [name] : [name, ...is.flatMap(([, n]) => this.from(this.meant(head!, part.of, n)))];
+    if (part === undefined || rest.length !== 1) return [name];
+    return [name, ...this.given(this.line(part.of), rest[0]!, part.values.get(rest[0]!)).flatMap((v) => v.is ?? []).flatMap(([, n]) => this.from(this.meant(head!, part.of, n)))];
   }
 
   /** Has the value `p.a` one number, whatever else is? */
@@ -149,9 +156,7 @@ class World {
     if (this.made.has(name)) return this.made.get(name)!.is!.every(([, n]) => this.isNumber(n, free));
     const part = this.parts.get(head!);
     if (part === undefined || rest.length !== 1) return false;
-    const v = part.values.has(rest[0]!) ? { n: 0 } : this.line(part.of).map((k) => k.values.get(rest[0]!)).find((x) => x !== undefined);
-    if (v?.n !== undefined) return !free;
-    return (v as Value | undefined)?.is?.every(([, n]) => this.isNumber(this.meant(head!, part.of, n), free)) === true;
+    return this.given(this.line(part.of), rest[0]!, part.values.get(rest[0]!)).some((v) => (v.n !== undefined ? !free : v.is!.every(([, n]) => this.isNumber(this.meant(head!, part.of, n), free))));
   }
 
   /** The ends of `path` in a part of the package, or in any one of a kind. `loose`: what is tied by a number alone is tied. */
@@ -287,6 +292,17 @@ export function drawThings(seed: number): DrawnThings {
     w.made.set('y', { is: [[1, d.of(['k.a', 'k.b', 'l.b', ...(w.parts.has('m') ? ['m.h'] : [])])], ...(d.chance(0.3) ? [[1, 'l.a'] as const] : [])], plus: limit(), ...(d.chance(0.15) ? { unread: true as const } : {}) });
     if (d.chance(0.4)) w.made.set('z', { is: [[2, 'y']], plus: limit() });
     if (d.chance(0.7)) w.across.push(said([...w.made.keys()]));
+  }
+  if (E.values.get('c')?.is !== undefined) {
+    // Another value beside the one that is worked out. Drawn apart: the models of the seeds are otherwise what they were.
+    const more = new Draw(seed * 4999 + 3);
+    const n = more.upTo(17) / 2;
+    if (more.chance(0.6)) [
+      () => F.values.set('c', { n }),
+      () => F.values.set('c', { is: [[more.of([1, 2]), 'b']], plus: n }),
+      () => w.parts.get(more.of(['k', 'l']))!.values.set('c', n),
+      () => S.parts.get('p')!.values.set('c', n),
+    ][more.upTo(4)]!();
   }
   const inside = (on: string): string[] => ({ D: ['u', 'v'], G: ['a', 'b'], E: ['a', 'b', 'c', ...(E.parts.has('e') && !E.parts.get('e')!.optional ? ['e.v'] : [])], F: ['a', 'b', 'c'], S: ['m', 'p.a', 'p.b'] })[on]!;
   for (let n = 1 + d.upTo(4); n > 0; n--) {
