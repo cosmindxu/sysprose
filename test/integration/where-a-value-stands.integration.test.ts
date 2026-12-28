@@ -180,3 +180,110 @@ describe('what is written in a feature of an heir names the parts the heir has',
     expect((await refinementReport(m)).groups.map((g) => g.outcome)).not.toContain('refined');
   });
 });
+
+describe('what a `satisfy` says in its own body is not read, and nothing is claimed of what it says it of', () => {
+  const PARTS = 'part def C { attribute y : Real; } part def S { part c : C; part d : C; bind c.y = d.y; } part s0 : S;';
+  const LIMIT = (name: string, of: string, given: string): string => `requirement ${name} { subject x : ${of}; attribute lim : Real default = 5.0; require constraint { ${given} <= lim } }`;
+  const BODY = '{ attribute :>> lim = 3.0; }';
+  const outcomes = async (body: string): Promise<{ said: string[]; words: string }> => {
+    const m = await load(body);
+    const [r, t] = [(await refinementReport(m)).groups, (await faultTreeReport(m)).groups];
+    return { said: [...r.map((g) => g.outcome), ...t.map((g) => g.outcome)], words: [...r, ...t].map((g) => g.detail).join('\n') };
+  };
+  it.each([
+    ['of what the system owes', (b: string) => `${requirement('r', 'C', need('x.y <= 4.0'))} satisfy r by S::c; ${LIMIT('Top', 'S', 'x.c.y')} satisfy Top by s0${b}`],
+    ['of what a part promises', (b: string) => `${LIMIT('r', 'C', 'x.y')} satisfy r by S::c${b} ${requirement('Top', 'S', need('x.c.y <= 6.0'))} satisfy Top by s0;`],
+    ['written in the part', (b: string) => `${requirement('r', 'C', need('x.y <= 4.0'))} satisfy r by S::c; ${LIMIT('Top', 'S', 'x.c.y')} part s1 : S { satisfy Top${b} }`],
+  ])('%s', async (_name, asked) => {
+    const { said, words } = await outcomes(`${PARTS} ${asked(` ${BODY}`)}`);
+    expect(said).toEqual(['inconclusive', 'inconclusive']);
+    expect(words).toContain('the body of its `satisfy`');
+    // The limit it has elsewhere is not told as the one it has there.
+    expect(words).not.toContain('lim == 5');
+    for (const nothing of [';', ' { doc /* agreed */ }']) expect((await outcomes(`${PARTS} ${asked(nothing)}`)).said, nothing).toEqual(['refined', 'cut-sets']);
+  });
+  it('and what it may assume beside is not left out', async () => {
+    const { said } = await outcomes(`${PARTS} ${requirement('r', 'C', need('x.y <= 4.0'))} satisfy r by S::c; ${requirement('q', 'C', need('x.y <= 9.0'))} satisfy q by S::d { assume constraint { 1.0 >= 2.0 } } ${requirement('Top', 'S', need('x.c.y <= 6.0'))} satisfy Top by s0;`);
+    expect(said).toEqual(['inconclusive', 'inconclusive']);
+  });
+  it('nor is it a promise that gives what another part assumes', async () => {
+    const asked = async (b: string): Promise<[string, string][]> => {
+      const { result } = await composeReport(await load(`${PARTS} ${LIMIT('r', 'C', 'x.y')} satisfy r by S::c${b} ${requirement('q', 'C', assume('x.y <= 6.0'), need('x.y <= 9.0'))} satisfy q by S::d;`));
+      return result!.rows.map((r) => [r.outcome, r.detail]);
+    };
+    expect((await asked(';')).map(([o]) => o)).toEqual(['discharged']);
+    const [[outcome, detail]] = (await asked(` ${BODY}`)) as [[string, string]];
+    expect(outcome).toBe('undecided');
+    expect(detail).toContain('the body of its `satisfy`');
+  });
+});
+
+describe('a number of the package that only a joint reads', () => {
+  const g = (joint: string, inUsage = ''): string => `attribute g : Real = 3.0; part def C { attribute y : Real; } part def S { part c : C; part d : C; ${joint} } part s0 : S${inUsage === '' ? ';' : ` { ${inUsage} }`} ${requirement('r', 'C', need('x.y <= 9.0'))} satisfy r by S::d;`;
+  const owed = (most: string): string => `${requirement('Top', 'S', need(`x.c.y <= ${most}`))} satisfy Top by s0;`;
+  it.each([
+    ['a binding', 'bind c.y = g;', ''],
+    ['a binding, the other way round', 'bind g = c.y;', ''],
+    ['a flow', 'flow from g to c.y;', ''],
+    ['a binding in the usage', '', 'bind c.y = g;'],
+    ['an assertion', 'assert constraint { c.y == g }', ''],
+  ])('is that number: %s', async (_name, joint, inUsage) => {
+    expect(await answers(`${g(joint, inUsage)} ${owed('4.0')}`)).toEqual(['refined', 'no-cut-set']);
+    expect(await answers(`${g(joint, inUsage)} ${owed('2.0')}`)).toEqual(['not-refined', 'top-event-open']);
+  });
+  it('and `compose` reads it as well', async () => {
+    const asked = async (least: string): Promise<string[]> => {
+      const { result } = await composeReport(await load(`attribute g : Real = 9.0; part def A { attribute u : Real; } part def B { attribute v : Real; } part def S { part a : A; part b : B; bind a.u = b.v; bind b.v = g; }
+        ${requirement('pb', 'B', need('x.v >= 1.0'))} satisfy pb by S::b; ${requirement('ra', 'A', assume(`x.u >= ${least}`), need('x.u >= 0.0'))} satisfy ra by S::a;`));
+      return result!.rows.map((r) => r.outcome);
+    };
+    expect(await asked('5.0')).toEqual(['discharged']);
+    expect(await asked('10.0')).not.toContain('discharged');
+  });
+});
+
+it('where the values the model gives contradict each other, that is said, and not laid to what is promised', async () => {
+  const m = await load(`part def C { attribute u : Real; attribute k : Real = 2.0; attribute y : Real = u * k; } part def S { part c : C { attribute :>> k = 5.0; } } part s0 : S;
+    ${requirement('r', 'C', need('x.u <= 2.0'))} satisfy r by S::c; ${requirement('Top', 'S', need('x.c.y <= 4.0'))} satisfy Top by s0;`);
+  for (const g of [...(await refinementReport(m)).groups, ...(await faultTreeReport(m)).groups]) {
+    expect(g.outcome).toBe('vacuous');
+    expect(g.detail).toContain('what the model states of its own values, whatever is promised, cannot hold together');
+    expect(g.detail).not.toContain('the sub-contracts, the connections');
+  }
+});
+
+it('every clause of what is owed is asked of a usage, those too that say of it what they say of its type', async () => {
+  // c.y is 4.0 and `x.c.y <= 1.0` is owed: that clause reads the same for s1 as for S, and is owed of s1 all the same.
+  const m = async (most: string): Promise<string[]> => {
+    const loaded = await load(`part def C { attribute y : Real; } part def S0 { part c : C { attribute :>> y = 4.0; } part d : C; attribute t : Real; } part def S :> S0 { bind t = d.y; } part s1 : S;
+      ${requirement('r', 'C', need('x.y <= 3.0'))} satisfy r by S0::d; ${requirement('Top', 'S0', need('x.t <= 3.0'), need(`x.c.y <= ${most}`))} satisfy Top by S; satisfy Top by s1;`);
+    return [...(await refinementReport(loaded)).groups, ...(await faultTreeReport(loaded)).groups].map((g) => g.outcome);
+  };
+  expect(await m('1.0')).toEqual(['not-refined', 'not-refined', 'top-event-open', 'top-event-open']);
+});
+
+it('`compose` counts what a part asserts with the number of the package it reads, where a promise beside clashes with it', async () => {
+  // Each C has `z >= 1.0`, by LIM. With `z <= 0.0` promised of c there is no such c, and nothing is discharged by it.
+  const asked = async (most: string): Promise<string[]> => {
+    const { result } = await composeReport(await load(`attribute LIM : Real = 1.0; part def C { attribute y : Real; attribute z : Real; assert constraint { z >= LIM } } part def N { attribute g : Real; } part def S { part c : C; part n : N; bind n.g = c.y; }
+      ${requirement('r', 'C', need('x.y <= 0.0'))} satisfy r by S::c; ${requirement('q', 'C', need(`x.z <= ${most}`))} satisfy q by S::c; ${requirement('Of', 'N', assume('x.g <= 3.0'), need('x.g <= 9.0'))} satisfy Of by S::n;`));
+    return result!.rows.map((r) => r.outcome);
+  };
+  expect(await asked('0.0')).toEqual(['undecided']);
+  expect(await asked('2.0')).toEqual(['discharged']);
+});
+
+it('a default is there to be given anew, and is none of a part that has broken its promise', async () => {
+  // y is k, which is 2.0 unless c says otherwise, and c promises `y <= 3.0`. With that broken nothing keeps k.
+  expect(await answers(`part def C { attribute k : Real default = 2.0; attribute y : Real = k; } part def S { part c : C; } part s0 : S; ${requirement('r', 'C', need('x.y <= 3.0'))} satisfy r by S::c; ${requirement('Top', 'S', need('x.c.y <= 3.0'))} satisfy Top by s0;`)).toEqual(['refined', 'cut-sets {r}']);
+});
+
+it('two systems joined to one number of a package have nothing of each other', async () => {
+  // e.y is 5.0 and g, so there is no T as it is written. S has no part of it.
+  for (const g of ['attribute g : Real = 2.0;', 'attribute h : Real = 1.0; attribute g : Real = h + 1.0;']) {
+    const asked = (most: string): string => `${g} part def C { attribute y : Real; } part def S { part c : C; part d : C; bind c.y = g; } part def T { part e : C { attribute :>> y = 5.0; } bind e.y = g; } part t1 : T;
+      ${requirement('r', 'C', need('x.y <= 4.0'))} satisfy r by S::d; ${requirement('Top', 'S', need(`x.c.y + x.d.y <= ${most}`))} satisfy Top by S;`;
+    expect(await answers(asked('6.0')), g).toEqual(['refined', 'cut-sets {r}']);
+    expect(await answers(asked('5.0')), g).toEqual(['not-refined', 'top-event-open']);
+  }
+});

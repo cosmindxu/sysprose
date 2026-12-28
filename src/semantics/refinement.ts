@@ -815,8 +815,9 @@ function encodeContract(
     // Against the SOURCE clause count, not against `antecedent === null`: an
     // `assume` the worklist produced no row for at all is missing from `A` just
     // as surely as one a gate refused, and the difference is invisible here.
+    // And the body of a `satisfy`, which is not read, may assume more.
     hasRefusedAssumption:
-      assumptions.filter((a) => a.encoded).length !== contract.assumptions.length,
+      assumptions.filter((a) => a.encoded).length !== contract.assumptions.length || clauses.some((c) => c.row.encodable === UNREAD_BODY),
     vars,
     nonlinear: clauses.some((c) => c.encoded?.nonlinear === true),
     syntacticNonlinear: clauses.some((c) => c.encoded?.syntacticNonlinear === true),
@@ -883,12 +884,15 @@ function equalityRow(
  * decomposition that used one of them is a figure about the file rather than
  * about the answer, and this command's whole verdict turns on which equalities
  * were asserted.
+ *
+ * A name in `given` leads to nothing: it is one number, whatever else is joined to it.
  */
 function reachableGamma(
   gamma: readonly EncodedGamma[],
   seeds: readonly string[],
+  given: ReadonlySet<string> = new Set(),
 ): EncodedGamma[] {
-  const reached = new Set<string>(seeds);
+  const reached = new Set<string>(seeds.filter((s) => !given.has(s)));
   const kept: EncodedGamma[] = [];
   const taken = new Set<EncodedGamma>();
   let grew = true;
@@ -900,7 +904,7 @@ function reachableGamma(
       if (!reads.some((r) => reached.has(r))) continue;
       taken.add(g);
       kept.push(g);
-      for (const r of reads) reached.add(r);
+      for (const r of reads) if (!given.has(r)) reached.add(r);
       grew = true;
     }
   }
@@ -1527,17 +1531,26 @@ function readWithFacts(model: Model, prepared: Prepared, contracts: readonly Enc
     // Of the systems asked about, and what those lead to: a model may hold others.
     const found = [...first.values()].map((i) => ({ own: apart[i]!, as: every[i]! }));
     const near = found.filter((g) => systemsOfNames(g.own).some((at) => stated.roots.has(at)));
-    const led = new Set(reachableGamma(found.map((g) => g.own), [...asked, ...readNames(near.map((g) => g.own.row)), ...stated.facts.flatMap((f) => f.vars.map((v) => ({ name: v.qualifiedName })))].map((n) => n.name)));
+    // Two systems joined to one number of a package have nothing of each other: that they are joined to it says no more than the number.
+    const given = new Set<string>();
+    for (let size = -1; size !== given.size; ) {
+      size = given.size;
+      for (const f of stated.facts) if (f.kind === 'value' && f.place === '' && f.of !== undefined && f.refusal === undefined && f.vars.every((v) => v.qualifiedName === f.of || given.has(v.qualifiedName))) given.add(f.of);
+    }
+    const led = new Set(reachableGamma(found.map((g) => g.own), [...asked, ...readNames(near.map((g) => g.own.row)), ...stated.facts.flatMap((f) => f.vars.map((v) => ({ name: v.qualifiedName })))].map((n) => n.name), given));
     const gamma = found.filter((g) => led.has(g.own) || near.includes(g) || keepAll);
     // Names not asked for yet: with each round there are more of them, and the file has so many.
     const askedFor = new Set(names.map((n) => n.name));
     const elsewhere = readNames([...led].map((g) => g.row)).filter((n) => {
       if (askedFor.has(n.name)) return false;
       const at = prepared.facts.systemOf(n.name);
-      return (at !== undefined && at !== n.name && !stated.roots.has(at)) || prepared.facts.variantsOn(n.name).some((v) => !stated.variants.has(v));
+      // A feature of a package is its own root: what the package gives it is asked for too.
+      return (at !== undefined && !stated.roots.has(at)) || prepared.facts.variantsOn(n.name).some((v) => !stated.variants.has(v));
     });
     if (elsewhere.length > 0) {
-      names = [...names, ...elsewhere];
+      // Those of a package first: what a number leads to is not asked for.
+      const ofPackages = elsewhere.filter((n) => prepared.facts.systemOf(n.name) === n.name);
+      names = [...names, ...(ofPackages.length > 0 ? ofPackages : elsewhere)];
       continue;
     }
     const joined = gamma.map((g) => joinedWhole(model, prepared, g.own));
@@ -1630,6 +1643,12 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
   return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm, false)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
 }
+
+/** How far a witness was checked: against what was read here, and not against all the file states. */
+export const REREAD = 'checked again against the clauses, equalities and facts read here';
+
+/** What cannot hold together where a core is named, of all that was asked, `of`: where only the model's own statements are in it, these. */
+export const clashing = (core: readonly string[], of: string): string => (core.length > 0 && core.every((c) => c.startsWith('axiom:')) ? 'what the model states of its own values, whatever is promised,' : of);
 
 /** The one of `systems`, each a type or usage of a package, that the part `place` is or is in. */
 const systemOf = (systems: ReadonlySet<string>, place: string): string | undefined => {
@@ -3240,7 +3259,7 @@ function derivationDetail(
     (refused.length === 0
       ? '0 relations refused'
       : `${refused.length} relation(s) refused by a gate and not asserted (${refused
-          .map((r) => `${r.qualifiedName}: ${r.reason}`)
+          .map((r) => `${r.qualifiedName}: ${reasonOf(r)}`)
           .join('; ')})`) +
     '. Nothing here is about ordering or time'
   );
@@ -3318,6 +3337,25 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     }
     return whole.contract;
   });
+  // What a `satisfy` says in its own body is of the requirement as that part has it, and is not read: nor is the requirement, there.
+  const inRequirement = (id: ElementId): boolean => {
+    for (let e = model.get(id); e !== undefined; e = e.ownerId === null ? undefined : model.get(e.ownerId)) if (isRequirementElement(e)) return true;
+    return false;
+  };
+  const ofBody = (r: EncodedRow): EncodedRow => {
+    // Of a value the requirement has of its own nothing is known there, and the number it has elsewhere is not named for it.
+    const row: RelationRow = { ...r.row, vars: r.row.vars.filter((v) => !inRequirement(v.featureId)), encodable: UNREAD_BODY };
+    const from = ORIGIN.get(r.row);
+    if (from !== undefined) ORIGIN.set(row, from);
+    return encodeRow(row);
+  };
+  for (const s of model.ofKind('Satisfy')) {
+    if (!model.children(s.id).some((c) => !SAYS_NOTHING.has(c.eClass))) continue;
+    for (const c of contracts.filter((x) => s.target?.includes(x.id) === true)) for (const part of s.source ?? []) {
+      const key = satisfiedBy(c.id, part);
+      for (const k of [key, asPromised(key, s.id)]) rows.set(k, (rows.get(k) ?? rows.get(c.id) ?? []).map(ofBody));
+    }
+  }
   const instances = new Map<ElementId, string>();
   for (const s of model.ofKind('Satisfy')) {
     const instance = definitions.satisfaction(s.id) === undefined ? undefined : definitions.subjectInstance(s.id)?.instance;
@@ -3334,6 +3372,15 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     byType: usagesByType(model),
   };
 }
+
+/** What may stand in a body and says nothing of what the body is of. */
+const SAYS_NOTHING: ReadonlySet<string> = new Set(['Documentation', 'Comment', 'TextualRepresentation']);
+
+/** Why a requirement is not read where the body of its `satisfy` says something of it. */
+const UNREAD_BODY: Refusal = { reason: 'unread-definition', detail: 'what the body of its `satisfy` says is not read' };
+
+/** Is `c` promised or owed by a `satisfy` with such a body? */
+const saysMore = (c: EncodedContract): boolean => [...c.assumptions, ...c.guarantees].some((r) => r.row.encodable === UNREAD_BODY);
 
 /** The key {@link prepare} files a requirement read at the part that satisfies it under. */
 function satisfiedBy(requirementId: ElementId, partId: ElementId): string {
@@ -3834,8 +3881,9 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       code: REFINEMENT_UNDECIDED_CODE,
       detail:
         `no sub-contract of this decomposition contributes a normal form this lane may assert — ` +
-        `${components.filter((c) => c.hasRefusedAssumption).length} of ${components.length} had an ` +
+        `${components.filter((c) => c.hasRefusedAssumption && !saysMore(c)).length} of ${components.length} had an ` +
         `\`assume\` clause a gate refused, which is not a premise, ` +
+        `${components.some(saysMore) ? `${components.filter(saysMore).length} a \`satisfy\` with a body that is not read, ` : ''}` +
         `${components.filter((c) => c.hasRefusal && !c.hasRefusedAssumption).length} a \`require\` clause refused ` +
         `(${[...new Set(components.flatMap((c) => c.refused.map(reasonOf)))].join(', ') || 'none'}), and the rest state no guarantee ` +
         `this lane encodes. The antecedent of obligation (3) is therefore empty, and entailing a ` +
@@ -3917,7 +3965,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
       code: CONTRACT_SET_VACUOUS_CODE,
       vacuityCore: core,
       detail:
-        `vacuous: ${asked.of} cannot hold together ` +
+        `vacuous: ${clashing(core, asked.of)} cannot hold together ` +
         `(core ${core.length > 0 ? core.join(', ') : 'the solver named none'}) — ` +
         `${asked.whole ? 'there is no such system, and every refinement obligation over a part of it' : 'every refinement obligation over them'} holds for nothing, so none is claimed. ${census}`,
     };
@@ -3944,6 +3992,8 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
   const obligations: RefinementObligation[] = [];
   // Step (0)'s `sat`, re-read against the clauses it was answered without.
   const doubt = withoutRefused(zeroDoubt(model, rereadPoint(zero), components)) ?? asked.doubt;
+  // A counterexample is one of a system that can be: where a promise further down is not read, whether there is one is not told.
+  const beyond = (outcome: CheckOutcome, open: string | undefined): string | undefined => open ?? (outcome.status === 'sat' && asked.doubt !== null ? `a counterexample was found, and ${asked.doubt}` : undefined);
 
   // ── obligation (3): ⋀ nf(C′) ∧ γ ⊨ nf(C) ─────────────────────────────────
   {
@@ -3960,7 +4010,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         component: null,
         part: null,
         outcome,
-        open,
+        open: beyond(outcome, open),
         checks: checks - before,
         census,
         proved:
@@ -3995,7 +4045,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         part: component.part,
         outcome: 'undecided',
         code: REFINEMENT_UNDECIDED_CODE,
-        detail:
+        detail: saysMore(component) ? `${UNREAD_BODY.detail}, and it may say what this component assumes: nothing is claimed about it, and its promise was not used. ${census}` :
           `${component.contract.assumptions.length} \`assume\` clause(s) of this component were stated ` +
           `and ${component.assumptions.filter((a) => a.encoded).length} of them encoded, so \`A_U\` as ` +
           `built is not the assumption the file states: dropping a conjunct of \`A_U\` weakens the goal ` +
@@ -4042,7 +4092,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
         component: contractRef(component.contract),
         part: component.part,
         outcome,
-        open,
+        open: beyond(outcome, open),
         checks: checks - before,
         census,
         proved: `assumption of \`${name}\` discharged by its siblings and the connections (negation unsat), ${census}`,
@@ -4230,7 +4280,7 @@ function groupDetail(
     (refused.length === 0
       ? '0 relations refused'
       : `${refused.length} relation(s) refused by a gate and not asserted (${refused
-          .map((r) => `${r.qualifiedName}: ${r.reason}`)
+          .map((r) => `${r.qualifiedName}: ${reasonOf(r)}`)
           .join('; ')})`) +
     '. Nothing here is about ordering or time'
   );
@@ -4354,7 +4404,7 @@ function obligationRow(input: {
     code: input.code,
     detail:
       `${input.refuted}: witness ${witnessSentence(input.outcome.witness)} (stored magnitudes), ` +
-      `re-read in process. ${input.census}. Nothing here is about ordering or time`,
+      `${REREAD}. ${input.census}. Nothing here is about ordering or time`,
     witness: input.outcome.witness,
     witnessConfirmed: true,
   };
@@ -4700,7 +4750,7 @@ function guarded(o: RefinementObligation, g: ObligationGuard): RefinementObligat
       witnessConfirmed: false,
       detail:
         `a counterexample was found over a PARTIAL connection set: ` +
-        `${g.refusedGamma.map((r) => `${r.qualifiedName}: ${r.reason}`).join('; ')} ` +
+        `${g.refusedGamma.map((r) => `${r.qualifiedName}: ${reasonOf(r)}`).join('; ')} ` +
         `${g.refusedGamma.length === 1 ? 'was' : 'were'} refused by a gate and may exclude this point. A proof under ` +
         `a partial premise set would still be sound; a refutation is not, and \`--allow-inconclusive\` does not ` +
         `forgive it. ${g.census}`,
@@ -4825,7 +4875,7 @@ export interface InjectionTarget {
    * clause that does not re-read as holding at that point ({@link zeroDoubt})
    * — over which an obligation (3) that holds may hold vacuously.
    */
-  baseline(opts: SolverOptions): Promise<StepZero & { checks: number }>;
+  baseline(opts: SolverOptions): Promise<StepZero & { checks: number; /** What is not told of the whole it is part of, where a counterexample may be of none that can be. */ beyond?: string | null }>;
   /**
    * Obligation (3), with the guarantees of `dropped` — indexes into
    * {@link components} — removed from the premises.
@@ -4975,7 +5025,7 @@ function injectionTarget(
             detail:
               `${withheld.length} of ${components.length} sub-contract(s) ` +
               `(${withheld.map((c) => c.contract.qualifiedName).join(', ')}) had a clause a ` +
-              'gate refused, so their normal forms are not the file’s. Every fault ' +
+              `gate refused (${[...new Set(withheld.flatMap((c) => c.refused.map(reasonOf)))].join('; ')}), so their normal forms are not the file’s. Every fault ` +
               'set would then be judged against a premise set SMALLER than the model states — which ' +
               'invents cut sets and cannot rule one out — so nothing was enumerated',
           }
@@ -5096,7 +5146,7 @@ function injectionTarget(
       const asked = (zero.status === 'sat' && open === undefined) || without.length > 0 ? await askBuilt(model, ask, prepared, decomposition, read, without.length > 0, { name: `${decomposition.system.qualifiedName}::assume`, words: assumed }) : undefined;
       if (asked === undefined || (open !== undefined && without.length === 0)) return { outcome: zero, of, whole: false, doubt, checks, ...(open === undefined ? {} : { open }) };
       const instead = without.length > 0 && asked.outcome.status === 'sat' ? cannotBeWithout(clash!, of, without) : null;
-      return { ...asked, doubt: instead ?? doubt ?? asked.doubt, checks };
+      return { ...asked, doubt: instead ?? doubt ?? asked.doubt, beyond: asked.doubt, checks };
     },
     linkFaults,
     obligationThree: async (failed, opts, failedLinks) => {
@@ -5138,7 +5188,7 @@ function injectionTarget(
           witnessConfirmed: false,
           detail:
             `a counterexample was found over a PARTIAL connection set: ` +
-            `${refusedGamma.map((r) => `${r.qualifiedName}: ${r.reason}`).join('; ')} was refused by a gate and may ` +
+            `${refusedGamma.map((r) => `${r.qualifiedName}: ${reasonOf(r)}`).join('; ')} was refused by a gate and may ` +
             'exclude this point',
         };
       }
@@ -5207,7 +5257,7 @@ function injectedOutcome(
     ...shape,
     status: 'fails',
     code: null,
-    detail: `witness ${witnessSentence(outcome.witness)} (stored magnitudes), re-read in process`,
+    detail: `witness ${witnessSentence(outcome.witness)} (stored magnitudes), ${REREAD}`,
     witness: outcome.witness,
     witnessConfirmed: true,
   };
@@ -5683,6 +5733,10 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
         );
         continue;
       }
+      if (prepared.rows.get(satisfiedBy(binding.contract.id, instance.usage.id))?.some((r) => r.row.encodable === UNREAD_BODY) === true) {
+        interfaceRows.push(...interfaceRefusalRows(model, binding.contract, instance.usage, UNREAD_BODY.reason, UNREAD_BODY.detail));
+        continue;
+      }
       accepted += 1;
       interfaceInstances += 1;
       const encodedRows: EncodedRow[] = [];
@@ -5815,7 +5869,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
       const isOwn = (p: EncodedContract): boolean => sameContractAt(p, u) || samePart(p, u);
       // A contract no promise of which was read is in neither list, and may exclude the point as well.
       const unread = enc.filter((p) => !isOwn(p) && p.nf === null && p.guarantees.some((g) => g.encoded === undefined));
-      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal), ...(chain.length === 0 ? [] : unread)], reached);
+      const withheldReach = withheldIn([...withheld, ...chain.filter((c) => c.hasRefusal), ...unread.filter((p) => chain.length > 0 || saysMore(p))], reached);
       // What is promised beside in the systems of the providers, and in that of the consumer: nothing asked reads it, and where it cannot be kept there is no such
       // system, so that anything would be said of it.
       const providing = systemsOf(systems, [u, ...chain]);
@@ -6023,7 +6077,7 @@ async function composeOnce(model: Model, prepared: Prepared, opts: ComposeOption
         outcome: 'refuted',
         providers,
         reason: null,
-        detail: `refuted: the providers keep their promises and the equalities hold, and this assumption fails — witness ${witnessSentence(second.witness)} (stored magnitudes), re-read in process`,
+        detail: `refuted: the providers keep their promises and the equalities hold, and this assumption fails — witness ${witnessSentence(second.witness)} (stored magnitudes), ${REREAD}`,
         witness: second.witness,
         witnessConfirmed: true,
         checks: checks - before,
@@ -6049,11 +6103,13 @@ function refusedDetail(refused: readonly RefusedClause[], withheld: readonly Enc
     `${why}: ` +
     [
       ...refused.map((r) => `equality \`${r.expression}\` refused (${r.reason}: ${r.detail})`),
-      ...withheld.map((c) =>
-        c.hasRefusedAssumption
+      ...new Set(withheld.map((c) =>
+        saysMore(c)
+          ? `contract \`${c.contract.qualifiedName}\` left out: ${UNREAD_BODY.detail}`
+          : c.hasRefusedAssumption
           ? `contract \`${c.contract.qualifiedName}\` withheld, an \`assume\` clause of it was refused`
           : `a promise of contract \`${c.contract.qualifiedName}\` left out: ${c.refused.map((r) => `\`${r.expression}\` (${r.reason})`).join(', ')}`,
-      ),
+      )),
     ].join('; ')
   );
 }
