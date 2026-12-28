@@ -218,9 +218,13 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
   for (const s of ref.all((n) => n.ast.k === 'satisfy')) {
     const a = s.ast as Extract<Member, { k: 'satisfy' }>;
     const req = ref.lexical(a.req, s.owner!);
+    // The subject is bound to what satisfies the requirement, so that has to be of its type: `satisfy B by h;` over `subject t : H2` is no
+    // sound model where h is only an H. What it should come to is not said, and such a one is left out, counted neither way.
+    const subject = ref.subjectOf(req);
+    const fits = (n: Node): boolean => subject === undefined || ref.generals(subject).every((t) => t.ast.k === 'subject' || ref.isA(n, t));
     // A part that is one of those a `satisfy` is written in has it too.
-    if (a.by.length === 0) for (const part of [s.owner!, ...ref.all((n) => n !== s.owner && n.ast.k === 'part' && s.owner!.ast.k === 'part' && ref.isA(n, s.owner!))]) apps.push({ req, part: { node: part, static: true }, keys: [qname(part)] });
-    else { const part = ref.path(a.by, s.owner!, undefined); apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
+    if (a.by.length === 0) for (const part of [s.owner!, ...ref.all((n) => n !== s.owner && n.ast.k === 'part' && s.owner!.ast.k === 'part' && ref.isA(n, s.owner!))].filter(fits)) apps.push({ req, part: { node: part, static: true }, keys: [qname(part)] });
+    else { const part = ref.path(a.by, s.owner!, undefined); if (fits(part.node)) apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
   }
   const out: Ctx[] = [];
   const truthOf = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node; inst: Inst }[]): Told => {
@@ -281,7 +285,8 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
         let alone: { truth: Truth; noValue?: boolean };
         try { alone = truthOf(c, o, inst, []); } catch (e) { if (e instanceof NoSuchName) alone = { truth: '-' }; else throw e; }
         const everywhere = (t.truth === '-' || t.openAssume) && !t.why?.startsWith('name: ') ? over(c, o, inst, c.role === 'assume' ? [] : assumes) : undefined;
-        const [from, to] = [ref.subjectOf(o)?.name, ref.subjectOf(reqNode)?.name];
+        // One in another that has no subject of its own names that of the one around it, by the name that has where it is read.
+        const [from, to] = [(ref.subjectOf(o) ?? (nestedIn && ref.subjectOf(nestedIn)))?.name, (ref.subjectOf(reqNode) ?? (around && ref.subjectOf(around)))?.name];
         out.push({ owner: qname(o), expr: squashed(c.e), here: squashed(from !== undefined && to !== undefined ? renamed(c.e, from, to) : c.e), role: c.role, keys, generic, truth: t.truth, why: t.why, everywhere, alone: alone.truth, open: alone.truth === '-' ? (alone.noValue ? 'no value' : 'other') : undefined });
       };
       if (nestedIn) {
