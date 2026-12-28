@@ -2680,6 +2680,9 @@ every reader, which is why comparing the readers never showed them.
       they are read, and no message says so. Others that are reserved are accepted. One grammar serves both languages.
 - [ ] **Small faults of the reading** (2026-12-28): a `//` note inside a relation over several lines leaves it unread; `comment <c1> Note
       about A` is refused; two subjects, or a `satisfy` of what is no requirement, get no word.
+- [ ] **What a run cannot repeat** (2026-12-28): the solver's limit is time, so an undecided answer can depend on the PC, and
+      `consistency` and `bounds` have no `--timeout`. A record says neither the version of Node nor what the library held; and a
+      relation true of every model is recorded as `pass`, though the run that made the record ends with exit 2.
 - [ ] **The FMI export leaves out what a block inherits** (2026-12-28), with no message: `part def BigPump :> Pump { … }` exports only
       what it adds, and `part p : Pump;` nothing. Ports become one local number each. `interfaceFeatures` in
       src/interop/fmi/model-description.ts reads own children only. A value worked out from an input is exported as a parameter of its
