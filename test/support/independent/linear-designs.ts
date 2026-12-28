@@ -48,8 +48,8 @@ export interface DrawnDesigns {
   asked: readonly Asked[];
   /** Constraints written in `E`, that nothing asserts: each is asked of every thing that is one. */
   goals: readonly { name: string; is: Relation }[];
-  /** Values to ask the ends of: a feature of `E`, by its unknown. */
-  measures: readonly string[];
+  /** Values to ask the ends of: a feature of the place `of`, by its unknown. */
+  measures: readonly { of: string; path: string }[];
   /** The forms drawn, to count them. */
   forms: readonly string[];
 }
@@ -91,6 +91,8 @@ class Designs {
   private readonly defaults: string[] = [];
   /** What has no value in `E`, or one by default, by how a special gives it one. */
   private readonly open = new Map<string, (value: string) => string>();
+  /** The parts of `E` that a special may give another type. */
+  private readonly retyped = new Set<string>();
   private count = 0;
   private readonly inherited: boolean;
   private readonly specials: boolean;
@@ -132,8 +134,16 @@ class Designs {
       places.push(satisfied);
       this.asked.forEach((r, i) => { if (satisfied.kinds.includes(r.of) && d.chance(0.5)) { this.asked[i] = { ...r, by: 'p' }; this.out.push(`satisfy ${r.name} by p;`); } });
     }
-    const measures = [...new Set(this.terms.flatMap((t) => (/^\w+$/.test(t.text) ? [t.text] : [])))];
+    const own = [...new Set(this.terms.flatMap((t) => (/^\w+$/.test(t.text) ? [t.text] : [])))].map((path) => ({ of: 'E', path }));
+    const measures = this.specials ? this.ends(places) : own;
     return { text: this.out.join('\n'), places, asked: this.asked, goals: this.goals, measures, forms: this.forms };
+  }
+
+  /** One of the attributes and one of what is in a part or a port, of each thing that has them; but none in a part that a special gives another type, whose ends are open work. */
+  private ends(places: readonly Place[]): { of: string; path: string }[] {
+    const own = this.terms.flatMap((t) => (t.is[t.text] === 1 ? [t.text] : []));
+    const some = [own.filter((n) => !n.includes('.')), own.filter((n) => n.includes('.'))].flatMap((names) => (names.length === 0 ? [] : [this.d.of(names)]));
+    return places.flatMap((p) => some.filter((path) => p === places[0] || !this.retyped.has(path.split('.')[0]!)).map((path) => ({ of: p.name, path })));
   }
 
   /** Real features: open, given a number, or worked out from those before. */
@@ -167,7 +177,7 @@ class Designs {
     if (!this.specials || !this.d.chance(0.5)) return ';';
     const v = this.limit();
     this.given.push(rel({ [value]: 1 }, '==', v));
-    return ` { attribute :>> ${value.split('.')[1]} default = ${real(v)}; }`;
+    return ` { attribute :>> ${value.split('.').at(-1)} default = ${real(v)}; }`;
   }
 
   /** Parts with an amount each: two with a name, or several nothing tells apart; what their definition asserts holds of each. */
@@ -196,36 +206,64 @@ class Designs {
     }
   }
 
+  /** A port of `E`, or in a drawing of specials maybe one of a part of it, or of a part of that: what declares it, and the path to it. */
+  private port(p: 'o' | 'i'): { text: string; path: string } {
+    const { d } = this;
+    const [type, says] = [p.toUpperCase(), (v: string) => `port :>> ${p} { attribute :>> v = ${v}; }`];
+    const deep = this.specials ? d.of([0, 1, 1, 2]) : 0;
+    if (deep === 0) return { text: `port ${p} : ${type}${this.start(`${p}.v`, says)}`, path: p };
+    // `part ho : HO;` with the port in HO, or `part ko : KO;` with a `part h : HO;` in KO
+    const [in1, in2] = [`h${p}`, `k${p}`];
+    const path = deep === 1 ? `${in1}.${p}` : `${in2}.h.${p}`;
+    const given = (v: string): string => (deep === 1 ? this.inside(in1, `H${type}`, says(v)) : this.inside(in2, `K${type}`, this.inside(`${in2}.h`, `H${type}`, says(v))));
+    this.out.push(`part def H${type} { port ${p} : ${type}${this.start(`${path}.v`, given)} }`);
+    if (deep === 2) this.out.push(`part def K${type} { part h : H${type}; }`);
+    this.forms.push('a port in a part');
+    return { text: `part ${deep === 1 ? `${in1} : H${type}` : `${in2} : K${type}`};`, path };
+  }
+
+  /** What a special writes to say `says` of the part it inherits at `path`: there, by a type of its own, or by another part that is that one. */
+  private inside(path: string, type: string, says: string): string {
+    const [name, n] = [path.split('.').at(-1)!, ++this.count];
+    const how = this.d.upTo(5);
+    if (how >= 3) return `part :>> ${name} { ${says} }`;
+    if (how === 2) { this.forms.push('a part that another part is'); return `part j${n} [1] :> ${name} { ${says} }`; }
+    this.out.push(`part def T${n} :> ${type} { ${says} }`);
+    this.forms.push('a part of another type');
+    this.retyped.add(path.split('.')[0]!);
+    return `part :>> ${name} : T${n};`;
+  }
+
   /** Two ports and an interface between them that says how the one has its value from the other. */
   private interface(): void {
     const { d } = this;
     const loss = this.limit();
     const op = d.of(['==', '<=', '=='] as const);
     const own = d.chance(0.5);
-    const [o, i] = (['o', 'i'] as const).map((p) => `port ${p} : ${p.toUpperCase()}${this.start(`${p}.v`, (v) => `port :>> ${p} { attribute :>> v = ${v}; }`)}`) as [string, string];
-    if ((this.inherited || this.specials) && d.chance(0.5)) return this.byGap(`${o} ${i}`, loss, op, d.chance(0.5));
+    const [o, i] = [this.port('o'), this.port('i')];
+    const [x, y] = [`${o.path}.v`, `${i.path}.v`];
+    this.terms.push({ text: x, is: { [x]: 1 } }, { text: y, is: { [y]: 1 } });
+    this.forms.push('the ends of an interface');
+    if ((this.inherited || this.specials) && d.chance(0.5)) return this.byGap(o, i, loss, op, d.chance(0.5));
     this.out.push(
       'port def O { attribute v : Real; } port def I { attribute v : Real; }',
       `interface def L { end port x : O; end port y : I;${own ? ` attribute loss : Real = ${real(loss)};` : ''} assert constraint { y.v ${op} x.v + ${own ? 'loss' : real(loss)} } }`,
     );
-    this.body.push(`${o} ${i} interface l : L connect o to i;`);
-    this.facts.push(rel({ 'i.v': 1 }, op, own ? { 'o.v': 1, 'l.loss': 1 } : { 'o.v': 1, '': loss }));
+    this.body.push(`${o.text} ${i.text} interface l : L connect ${o.path} to ${i.path};`);
+    this.facts.push(rel({ [y]: 1 }, op, own ? { [x]: 1, 'l.loss': 1 } : { [x]: 1, '': loss }));
     if (own) this.given.push(rel({ 'l.loss': 1 }, '==', loss));
-    this.terms.push({ text: 'o.v', is: { 'o.v': 1 } }, { text: 'i.v', is: { 'i.v': 1 } });
-    this.forms.push('the ends of an interface');
   }
 
   /** The same by an attribute of the interface, or of a part that refers to the two ports. */
-  private byGap(ports: string, loss: number, op: '==' | '<=', part: boolean): void {
+  private byGap(o: { text: string; path: string }, i: { text: string; path: string }, loss: number, op: '==' | '<=', part: boolean): void {
     this.out.push(
       'port def O { attribute v : Real; } port def I { attribute v : Real; }',
       `${part ? 'part def L { ref port x : O; ref port y : I;' : 'interface def L { end port x : O; end port y : I;'} attribute gap : Real = y.v - x.v; assert constraint { gap ${op} ${real(loss)} } }`,
     );
-    this.body.push(`${ports} ${part ? 'part l : L { ref port :>> x = o; ref port :>> y = i; }' : 'interface l : L connect o to i;'}`);
-    const gap = { 'i.v': 1, 'o.v': -1 };
+    this.body.push(`${o.text} ${i.text} ${part ? `part l : L { ref port :>> x = ${o.path}; ref port :>> y = ${i.path}; }` : `interface l : L connect ${o.path} to ${i.path};`}`);
+    const gap = { [`${i.path}.v`]: 1, [`${o.path}.v`]: -1 };
     this.facts.push(rel(gap, op, loss));
-    this.terms.push({ text: 'o.v', is: { 'o.v': 1 } }, { text: 'i.v', is: { 'i.v': 1 } }, { text: 'l.gap', is: gap });
-    this.forms.push('the ends of an interface');
+    this.terms.push({ text: 'l.gap', is: gap });
     this.again = [part ? 'part :>> l;' : 'interface :>> l;'];
   }
 
@@ -282,7 +320,7 @@ class Designs {
     }
     for (const [a, given] of this.specials ? [...this.open] : []) {
       const start = its.findIndex((r) => r.left[a] === 1);
-      if (!d.chance(start < 0 ? 0.25 : 0.5)) continue;
+      if (!d.chance(a.split('.').length > 2 ? 0.6 : start < 0 ? 0.25 : 0.5)) continue;
       const v = this.limit();
       body.push(given(real(v)));
       its.splice(start < 0 ? its.length : start, 1, rel({ [a]: 1 }, '==', v));

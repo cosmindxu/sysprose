@@ -80,13 +80,13 @@ const shown = (e: End | undefined): string => (e === undefined ? 'no end' : `${e
 /** Between which ends each feature lies, the numbers as they stand and released, by the facts alone and with the requirements. */
 async function compareEnds(model: Model, drawn: ReadonlyMap<number, DrawnDesigns>, tally: Tally): Promise<void> {
   for (const [seed, d] of drawn) {
-    const place = d.places[0]!;
     // with a special or a part, a requirement on that is one of `E` only there
     const alone = d.places.length === 1;
-    for (const measure of d.measures) for (const freeAll of [false, true]) for (const withRequirements of alone ? [false, true] : [false]) {
-      const range = rangeOf(measure, withRequirements ? asked(place, d.asked, { given: !freeAll }) : placed(place, { given: !freeAll }));
+    for (const { of, path } of d.measures) for (const freeAll of [false, true]) for (const withRequirements of alone ? [false, true] : [false]) {
+      const place = d.places.find((p) => p.name === of)!;
+      const range = rangeOf(path, withRequirements ? asked(place, d.asked, { given: !freeAll }) : placed(place, { given: !freeAll }));
       const kind = `ends${freeAll ? ', released' : ''}${withRequirements ? ', with the requirements' : ''}`;
-      const name = `${packageOf(seed)}::E::${measure}`;
+      const name = `${packageOf(seed)}::${of}::${path.replaceAll('.', '::')}`;
       const report = await boundsReport(model, { measure: name, sense: 'both', freeAll, withRequirements });
       for (const b of report.bounds) {
         const definite = ['optimum', 'supremum', 'infimum', 'unbounded'].includes(b.outcome);
