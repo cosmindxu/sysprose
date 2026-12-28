@@ -3016,7 +3016,14 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
       // What a reference is given may be in a package, which is read after all these: it says less of each than its own reading.
       if (!/Package$/.test(model.get(d.reader)?.eClass ?? '')) hold(d.instance, d.reader);
       if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) { if (!isElsewhere(`${d.instance}::${name}`)) hold(`${d.instance}::${name}`, d.feature.id); }
-      else if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
+      else {
+        if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
+        // What its generals bind it to holds beside the value it has ({@link bindingRows}, which files the first where that is written).
+        const from = definitions.valueRef(d)?.target ?? d.feature;
+        const filed = d.feature.ownerId !== null && d.instance === definitions.instanceNameOf(d.feature.ownerId) ? contradictedBindingOf(model, d.feature)?.binding.id : undefined;
+        for (let binding = contradictedBindingOf(model, from)?.binding, left = 20; binding !== undefined && left > 0; binding = contradictedBindingOf(model, binding)?.binding, left--)
+          if (binding.id !== filed) file(instanceValueRow(model, d.feature, model.require(d.reader), d.instance, memo, symbol, binding));
+      }
     }
     hold(definitions.instanceNameOf(id), id);
   }
@@ -3122,6 +3129,7 @@ function instanceValueRow(
   path: string,
   memo: DerivationMemo,
   symbol: string,
+  overridden?: ElementRecord,
 ): Obligation | undefined {
   const definitions = sharedDefinitions(model);
   const name = definitions.nameOf(target);
@@ -3135,7 +3143,7 @@ function instanceValueRow(
   if (d !== undefined && definitions.clash(d.reader, d.feature) !== undefined) return undefined;
   const stand = defaultStandsIn(model, symbol);
   const read = d ? definitions.valueRef(d) : undefined;
-  const source = read?.target ?? (hasStatedValue(model, target) ? target : undefined) ?? stand;
+  const source = overridden ?? read?.target ?? (hasStatedValue(model, target) ? target : undefined) ?? stand;
   if (!source) return undefined;
   // A `default` that gives way at THIS instance (a held redefinition's
   // fall-through, `held-redef`): the binding that holds it fixes the instance

@@ -282,6 +282,24 @@ describe('what the solver does not say is never taken for a yes or a no', () => 
   }, 60_000);
 });
 
+it('what a general binds a value to holds too where a special states another', async () => {
+  // x is y + 1 of every G, and 3 of every E: y is 2.
+  const G = 'part def G { attribute x : Real = y + 1.0; attribute y : Real; assert constraint { y <= 4.0 } }';
+  const VALUE = 'attribute :>> x = 3.0;';
+  await holds(`${G} part def E :> G { ${VALUE} } part p : E; part q : G { ${VALUE} } part o : G; part def S { part e : E; } part s : S;`, ['p.y, P::E::y, q.y, s.e.y, P::S::e::y', [2, 2]], ['o.y, P::G::y', ['none', 4]], ['o.x', ['none', 5]]);
+  // In a part of a type, of a part, and by its name alone.
+  await holds(`${G} part def S { part g : G { ${VALUE} } } part s : S; part def T :> S; part t : T; part def R { part g : G; } part r : R { part :>> g { ${VALUE} } }`, ['s.g.y, t.g.y, P::S::g::y, P::T::g::y, r.g.y', [2, 2]], ['P::R::g::y', ['none', 4]]);
+  await holds(`${G} part def E :> G { attribute x : Real = 3.0; } part p : E;`, ['p.y, P::E::y', [2, 2]]);
+  await holds(`${G} part def E :> G { attribute z : Real; attribute :>> x = 2.0 * z; assert constraint { z <= 1.0 } } part p : E;`, ['p.y, P::E::y, p.z', ['none', 1]]);
+  // Released, the 3 is no limit any more, and the binding is. Kept, a relation over a value stated twice is not read.
+  await holds(`${G} part def E :> G { ${VALUE} assert constraint { x <= 2.0 } } part p : E;`, ['p.y', ['none', 1], { all: true }], ['p.y', ['open', 'open']]);
+  await holds(`${G} part def F :> G { ${VALUE} } part def E :> F { attribute :>> x; } part p : E; part q : F { attribute :>> x; }`, ['p.y, P::E::y, q.y', [2, 2]]);
+  await holds('part def G { attribute x : Real = y + 1.0; attribute y : Real; } part def F :> G { attribute :>> x = z * 2.0; attribute z : Real; } part def E :> F { attribute :>> x = 3.0; } part p : E; part q : F { attribute :>> x = 3.0; }', ['p.y, P::E::y, q.y', [2, 2]], ['p.z, q.z', [1.5, 1.5]]);
+  // Two numbers for one value, and a default, which gives way.
+  await holds('part def G { attribute x : Real = 2.0; attribute y : Real; assert constraint { y <= x } } part def E :> G { attribute :>> x = 3.0; } part p : E; part o : G;', ['p.y, P::E::y', ['vacuous', 'vacuous']], ['o.y', ['none', 2]]);
+  await holds(`${G.replace('= y', 'default = y')} part def E :> G { ${VALUE} } part p : E;`, ['p.y, P::E::y', ['none', 4]], ['p.x', [3, 3]]);
+}, 120_000);
+
 it('a part of the package that is given another has what that one has', async () => {
   const T0 = 'part def T0 { attribute load : Real default = 1.0; attribute free : Real; assert constraint { free <= load } }';
   await holds(`${T0} part def T1 { attribute L : Real default = 1.0; part a : T0; bind a.load = L; } part top : T1 { attribute :>> L = 50.0; } part pp : T0 = top.a; part o : T0;`, ['pp.load, P::pp::load, top.a.load', [50, 50]], ['pp.free', ['none', 50]], ['o.free', ['none', 1]]);

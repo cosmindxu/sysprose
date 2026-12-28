@@ -2618,13 +2618,17 @@ every reader, which is why comparing the readers never showed them.
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
-- [ ] **`consistency` finds a design where there is none, in two forms** (2026-12-28, published version too). (1) A value bound by the
+- [ ] **`consistency` finds a design where there is none, in three forms** (2026-12-28, published version too). (1) A value bound by the
       name of a type: `part def Supply { attribute level : Real; assert constraint { level <= 9.0 } }`, `part def Sink { attribute level
       : Real; bind level = Supply::level; }`, one part of each, and a requirement `k.level >= 10.0` on the sink: "consistent" at 10, and
       there is no such design. The binding is counted as refused, and is not seen to concern the sink. `bounds` reads it
       (`readByType`, src/semantics/asked-thing.ts). (2) A value typed by an enumeration of numbers: `enum def Size :> Real { enum small
       = 1.0; enum big = 2.0; }`, `attribute s : Size`, required `k.s >= 5.0`: "consistent" at 5. The literals are not read as the values
-      there are; `bounds` is undecided there and says so.
+      there are; `bounds` is undecided there and says so. (3) With `--with-values`, a binding that a special replaces by a value, one
+      part down: `part def G { attribute x : Real = y + 1.0; attribute y : Real; }`, `part def E :> G { attribute :>> x = 3.0; }`,
+      `part def S { part e : E; }`, and a requirement `u.e.y >= 3.0` on an S: "consistent" at y = 3, and y is 2 (asked of an E it is
+      "inconsistent", which is right). `bindingRows` files the general's binding for E and nobody for the e of S; `verify` is undecided
+      there, also where the promise holds. `bounds` files it (`instanceRelationRows` in src/semantics/obligations.ts, the `whole` loop).
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
@@ -2844,9 +2848,9 @@ Small additions that rest on what exists:
       cannot tell.
 - [ ] **A lost answer: a step that changes a feature of another part** (`perform a.lib.s1;`, `assign lib.x := 5;`) is not run, and what it
       changes is not told. To run it, values have to be kept by the feature and the part it is of.
-- [ ] **`bounds` is undecided where a general binds an expression** (`attribute x : Real = y + 1.0;`) and the special redefines x. A lost
-      answer, older than the release of 2026-12-27.
+- [ ] **`bounds` is undecided where a general binds an expression** (`attribute x : Real = y + 1.0;`) and the special gives x another
+      value: x has no end, nor what is limited by it; y has. A lost answer, older than the release of 2026-12-27.
 - [ ] **A hint names `A.p.c`, which is no path**, for a promise written through a part of a type: `A` is a type. Say `A::p` and its `c`.
-- [ ] **`bounds` gives a bound beside a contradiction elsewhere in the file.** By design a fact that shares no feature with the
-      measure is left out (`reachable` in `src/semantics/bounds.ts`), so the bound stands though no design meets the whole file. To
-      decide: say on the row that the facts of the file cannot hold together, or answer as `verify` does.
+- [x] **`bounds` gives a bound beside a contradiction elsewhere in the file.** DONE 2026-12-28, by the rule at the top of
+      src/semantics/asked-thing.ts: what contradicts itself in the thing asked, or in what it has to do with, leaves no end (`vacuous`),
+      though it shares no feature with the measure. In a part it has nothing to do with it takes no answer away, by design.
