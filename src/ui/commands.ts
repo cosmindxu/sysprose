@@ -11,6 +11,7 @@
 import { flushSync } from 'react-dom';
 import {
   applyTypedTextToSave,
+  readingFault,
   driveDirty,
   forcedRecomputePending,
   sayTypedTextOverChanges,
@@ -20,7 +21,6 @@ import {
   type AppState,
 } from './store';
 import type { ViewKind } from '@diagram/index';
-import type { ModelFormat } from '@persistence/index';
 
 /** A single invokable command. */
 export interface Command {
@@ -67,6 +67,10 @@ function driveUnsaved(store: AppState): boolean {
  * does, and keeps the browser copy as the model stood before. A text applied
  * over a field's change kept back from it is said too (`'over-changes'`), with
  * a Drive file too, after the Drive save's own notice (`sayTypedTextOverChanges`).
+ *
+ * A model that is only what could be read of a text with a syntax error (applied,
+ * or imported) is not stored in this browser: the copy there may be the good one.
+ * The strip says so, and how to go on (`readingFault`).
  */
 export function runSave(): Promise<void> {
   const kept = applyTypedTextToSave();
@@ -76,6 +80,10 @@ export function runSave(): Promise<void> {
     return store.driveSave({ alsoInBrowser: true }).then(() => {
       if (kept === 'over-changes') sayTypedTextOverChanges();
     });
+  }
+  if (readingFault() !== null) {
+    sayWhatTheBrowserKept(kept);
+    return Promise.resolve();
   }
   return store.saveProject().then(() => sayWhatTheBrowserKept(kept));
 }
@@ -89,14 +97,23 @@ export function runSave(): Promise<void> {
  * as it stands, and the strip under the toolbar says the typed text is not
  * in it (`sayWhatTheExportKept`) — unless the export wrote nothing: a model
  * the serializer refuses is named where the Text view shows it. A text applied
- * over a field's change is said too, as Save does. Returns the text exported
- * ('' for none).
+ * over a field's change is said too, as Save does, and so is a model that is
+ * only what could be read of a text with a syntax error. Returns the text
+ * exported ('' for none).
  */
 export function runExportSysml(): string {
   const kept = applyTypedTextToSave();
   const text = useAppStore.getState().exportModel('sysml');
   // A refusal returns '' and records why; an empty model's text is '' too.
   if (text !== '' || useAppStore.getState().serializeError === null) sayWhatTheExportKept(kept);
+  return text;
+}
+
+/** Export ▾ → Model JSON and OMG API JSON: the model as it stands, said when it is only the reading of a faulty text. */
+export function runExportJson(fmt: 'model-json' | 'api-json'): string {
+  const text = useAppStore.getState().exportModel(fmt);
+  const fault = readingFault();
+  if (text !== '' && fault !== null) sayWhatTheExportKept(fault);
   return text;
 }
 
@@ -153,7 +170,7 @@ export const COMMANDS: Command[] = [
     id: 'tb-export-json',
     label: 'Export JSON',
     run: () => {
-      useAppStore.getState().exportModel('model-json' as ModelFormat);
+      runExportJson('model-json');
     },
   },
   {
