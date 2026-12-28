@@ -13,6 +13,10 @@
  *  - WHAT IS SAID OF IT ELSEWHERE counts as well: a relation of a package, or of another part, over a value of it that is not one
  *    number. The other thing that relation names, and each it refers to, has to exist beside it then, so all that holds of that one
  *    counts too ({@link factsOf}).
+ *  - WHAT NAMES A TYPE'S VALUE from outside, `bind Bus::v = Pack::v;`, holds of the one thing of that type; of several it does not say
+ *    of which, and is not read ({@link readByType}).
+ *  - WHAT IS NOT READ is about this thing where it is said in it, in its types or in a requirement asked of it, or where it names it
+ *    ({@link Facts.concerns}). Then no end is given, unless it can be met whatever the rest says.
  *  - NOTHING ELSE counts: what two parts share is their type, which says the same of each, and a constant says nothing of who reads it.
  *    A part that cannot be made takes no answer from one it has nothing to do with.
  */
@@ -20,12 +24,12 @@ import { isDefinition, isUsage, type AttrValue, type ElementId, type ElementReco
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import type { Contract } from './contracts';
+import type { Contract, Refusal } from './contracts';
 import { clashSentence, sharedDefinitions, type Denotation } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
-import { readingBeside } from './path-values';
+import { readingBeside, STEP_KINDS } from './path-values';
 import { OF_WHICH } from './released-values';
 
 /** Where the value asked for is: in `root`, by `path` from it; at `root` itself where that is empty. */
@@ -160,8 +164,6 @@ export interface Statement {
 export interface Facts<S extends Statement> {
   /** What holds of the thing and of those it has to do with. */
   held: ReadonlySet<S>;
-  /** Every symbol that reads, and the one asked for. */
-  symbols: ReadonlySet<string>;
   /** Usages of a package it turns out to have to do with, that the reading does not hold whole yet. */
   more: ElementId[];
   /** May `statement`, which is not read and would reach `reach`, be about any of these? */
@@ -316,6 +318,27 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
   });
 }
 
+/** Why a relation that compares two things as wholes is not read. */
+export const OF_WHOLES: Refusal = {
+  reason: 'unread-definition',
+  detail: 'it compares things that have values of their own, and this tool does not read what that says of these values',
+};
+
+/**
+ * `rows` where a relation over whole things is not read: `plant.pump == cooling.pump` says that the flow of one is that of the other,
+ * and the solver would compare two numbers nothing else reads. That two parts are not one says nothing of their values.
+ */
+export function withoutWholes(model: Model, rows: readonly Obligation[]): readonly Obligation[] {
+  const known = new Map<ElementId, boolean>();
+  const isWhole = (id: ElementId): boolean => {
+    let hit = known.get(id);
+    if (hit === undefined) known.set(id, (hit = effectiveFeatures(model, id).some((f) => isWritten(f) && (f.eClass === 'AttributeUsage' || STEP_KINDS.has(f.eClass)))));
+    return hit;
+  };
+  const isDistinct = ({ node, vars }: Obligation): boolean => node?.kind === 'binary' && node.op === '!=' && vars.every((v) => STEP_KINDS.has(model.get(v.featureId)?.eClass ?? ''));
+  return rows.map((row) => ((row.source === 'assert' || row.source === 'require') && row.encodable === true && row.vars.some((v) => isWhole(v.featureId)) && !isDistinct(row) ? { ...row, encodable: OF_WHOLES } : row));
+}
+
 const symbolsIn = (rows: readonly Obligation[]): string[] => rows.flatMap((r) => r.vars.map((v) => v.qualifiedName));
 
 /**
@@ -461,5 +484,5 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
   });
   const absent = new Set([...roots].flatMap((id) => [...definitions.denote(id).values()]).filter((d) => isPart(d) && mayBeAbsent(d.feature)).map((d) => `${d.instance}::${definitions.nameOf(d.feature) ?? ''}::`).filter((within) => !r.at?.startsWith(within)));
   const conditional = ({ rows }: S): boolean => absent.size > 0 && [placeOf(model, rows[0]!) + '::', ...symbolsIn(rows)].some((name) => [...absent].some((within) => name.startsWith(within)));
-  return { held, symbols, more, concerns, conditional, twice };
+  return { held, more, concerns, conditional, twice };
 }

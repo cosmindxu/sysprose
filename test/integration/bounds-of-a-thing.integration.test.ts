@@ -120,6 +120,13 @@ describe('what is not read leaves open whether there is such a thing', () => {
   }, 60_000);
   it('a relation of its type', () =>
     holds('part def E { attribute a : Real; attribute b : Real; attribute c : Real = NumericalFunctions::max(a, 5.0); assert constraint { c <= 4.0 } assert constraint { b >= 1.0 } } part q { attribute b : Real; assert constraint { b >= 1.0 } }', ['P::E::b', ['open', 'open']], ['P::E::b', ['open', 'open'], { all: true }], ['q.b', [1, 'none']]), 60_000);
+  it('two things said to be equal, whose values are then equal too', async () => {
+    const pumps = 'part def Pump { attribute flow : Real; } part plant { part a : Pump; part b : Pump; assert constraint { a.flow <= 100.0 } assert constraint { b.flow <= 4.0 }';
+    await holds(`${pumps} assert constraint { a == b } } part other { attribute k : Real; assert constraint { k <= 3.0 } }`, ['plant.a.flow', ['open', 'open']], ['other.k', ['none', 3]]);
+    await holds(`${pumps} assert constraint { a != b } }`, ['plant.a.flow', ['none', 100]]);
+    await holds(`${pumps} } requirement r { subject p : plant; require constraint { p.a == p.b } }`, ['plant.a.flow', ['open', 'open'], REQ], ['plant.a.flow', ['none', 100]]);
+    await holds('attribute def Size { attribute x : Real; } part p { attribute s : Size; assert constraint { s.x <= 100.0 } } part q { attribute s : Size; assert constraint { s.x <= 4.0 } } assert constraint { p.s == q.s }', ['p.s.x', ['open', 'open']]);
+  }, 60_000);
   it('one the solver does not decide', async () => {
     const hard = (n: number): string => Array.from({ length: n }, (_, i) => `attribute v${i} : Real;`).join(' ');
     const model = await load(`part def E { attribute b : Real; assert constraint { b <= 10.0 } ${hard(3)} assert constraint { v0 ^ 3.0 + v1 ^ 3.0 + v2 ^ 3.0 == 42.0 and v0 * v1 * v2 == 7.0 and v0 ^ 5.0 == v1 ^ 4.0 + v2 ^ 2.0 + 1.0 and v0 > 0.0 } }`);

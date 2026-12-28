@@ -96,7 +96,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom } from './consistency';
-import { askedReading, factsOf, isThing, onTypes, placeNamed, readByType, type AskedReading, type Place, type Statement } from './asked-thing';
+import { askedReading, factsOf, isThing, OF_WHOLES, onTypes, placeNamed, readByType, withoutWholes, type AskedReading, type Place, type Statement } from './asked-thing';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
@@ -690,7 +690,7 @@ export function prepareBounds(
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
     const reading = run?.model ?? asked.model;
     const rows = reading === model && whole.length === 0 ? stated : reading === asked.model ? obligationsOf(reading, worklist) : run!.rows;
-    const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
+    const read = { ...asked, model: reading, rows: withoutWholes(reading, readByType({ ...asked, model: reading }, rows)), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
     if (prepared.more.length === 0) return prepared;
     others.push(...prepared.more);
@@ -798,7 +798,7 @@ function gather(
       const isIt = (x: ElementId): boolean => x === id || line.includes(x) || redefinedLine(read.model, x).includes(id);
       return !isIt(measureId) && !assertions.some((a) => a.rows.some(({ row }) => row.vars.some((x) => isIt(x.featureId)))) && !about.some((o) => o !== r && [...o.reach.features, ...(o.reach.extraDeps ?? [])].some(isIt));
     };
-    const isMet = ({ row }: EncodedRow): boolean => (featureOfValue(row) !== undefined && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone);
+    const isMet = ({ row }: EncodedRow): boolean => row.encodable !== OF_WHOLES && ((featureOfValue(row) !== undefined && !isValueRead(read.model, row, readHere)) || isMetByOne(read.model, row, alone));
     return facts.conditional(r.s) || (r.rows.length === 1 && isMet(r.rows[0]!)) ? [] : [{ ...r, near }];
   });
   const twice = facts.twice.map((t) => ({ near: reachedSet.symbols.has(t.symbol), axiom: { id: t.feature.id, qualifiedName: t.name, expression: '', reason: 'unread-definition' as const, detail: t.why } }));
