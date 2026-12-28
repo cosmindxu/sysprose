@@ -31,10 +31,13 @@ const COMPUTED: readonly Use[] = ['sure', 'asserted', 'start, computed'];
 const STATED: readonly Use[] = ['sure', 'asserted', 'plain', 'start, computed'];
 const ALL: readonly Use[] = [...STATED, 'start'];
 
-/** `failed`: the parts that keep no promise any more, and so nothing they say of themselves; `kept`: the promises still kept. */
+/**
+ * `kept`: the promises still kept; `failed`: the parts that broke one, and so have not the values they start from. What they assert and
+ * compute they keep to: they are of their type all the same.
+ */
 export function truthOf(s: System, kept: (p: System['promises'][number]) => boolean = () => true, failed: ReadonlySet<Part> = new Set(), assumes = true): Truth {
   const promised = s.promises.filter(kept).map((p) => p.holds);
-  const says = (x: Statement): boolean => x.use === 'sure' || x.of === undefined || !failed.has(x.of);
+  const says = (x: Statement): boolean => !x.use.startsWith('start') || x.of === undefined || !failed.has(x.of);
   // A number that a value computed beside it reads, or one of the system that anything it states reads, is a parameter of that where no
   // promise speaks of it: `u` in `q = v.m / u`.
   const spoken = new Set(s.promises.flatMap((p) => namesIn(p.holds)));
@@ -144,7 +147,11 @@ export async function compareSystems(seeds: Seeds): Promise<Compared> {
         const names = broken.map((p) => p.name);
         if (names.length > g.maxOrder) continue;
         const listed = said!.some((x) => x.length === names.length && x.every((e) => names.includes(e)));
-        if (!listed && (within(said!, names) || within(open!, names))) continue;
+        if (!listed && (within(said!, names) || within(open!, names))) {
+          const isOpen = open!.some((x) => x.length === names.length && x.every((e) => names.includes(e)));
+          if (isOpen && !s.stated.some((x) => UNREAD.test(x.form)) && truthOf(s, (p) => !broken.includes(p), new Set(broken.map((p) => p.of))).broken !== undefined) tally.bump(`fault tree: a set that cuts left open, seed ${seed}`);
+          continue;
+        }
         const without = (of: System): Truth => truthOf(of, (p) => !broken.includes(p), new Set(broken.map((p) => p.of)));
         const lost = without(isApart(s) && without(s).nothing ? inQuestion(s) : s);
         const kind = listed && lost.broken === undefined ? 'FALSE CUT SET' : !listed && !lost.proved ? 'CUT SET MISSED' : undefined;

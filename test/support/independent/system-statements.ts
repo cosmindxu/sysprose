@@ -259,6 +259,19 @@ export function drawSystem(seed: number): Drawn {
     }
   }
 
+  // Within the type itself, by a draw of its own, so that the rest of a seed is what it was: y and u joined, or asserted to be alike.
+  const within = new Draw(seed * 86028121 + 17);
+  if (within.chance(0.3)) {
+    const how = within.of(['bind', 'bind back', 'flow', 'assert', 'assert', 'assert, a step apart'] as const);
+    const step = how === 'assert, a step apart' ? 1 : 0;
+    inC.push({ bind: `bind u = ${Y};`, 'bind back': `bind ${Y} = u;`, flow: `flow from ${Y} to u;`, assert: `assert constraint { u == ${Y} }`, 'assert, a step apart': `assert constraint { u == ${Y} + 1.0 }` }[how]);
+    for (const x of ['c', 'd'] as const) {
+      const holds = is(val(`${x}.u`), '==', plus(val(`${x}.y`), num(step)));
+      if (how.startsWith('assert')) state('S0', 'asserted', 'asserted by the type of the parts, of two of its values', holds, undefined, x);
+      else state('S0', 'sure', `a binding within the type of the parts${how === 'flow' ? ', by a flow' : ''}`, holds);
+    }
+  }
+
   /* ── what is promised and owed ── */
   const limits = new Map<string, string>();
   /** A requirement `name` of a subject `x` of the type `type`; some of its numbers are attributes of its own. */
