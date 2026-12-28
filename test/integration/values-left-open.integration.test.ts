@@ -187,3 +187,13 @@ describe('a statement that is not read leaves open what it is about, and nothing
     expect(await most('P::Tank::other')).toEqual(['inconclusive']);
   }, 60_000);
 });
+
+describe('a requirement with an assumption the solver does not read', () => {
+  // n is 3, so R asks nothing of p, and 10 is right; 5 would be an answer to another question.
+  it('gives no limit to a bound, and the bound says so', async () => {
+    const m = await modelOf(`part def V { attribute n : Integer = 3; attribute x : Real; assert constraint { x <= 10.0 } } requirement def R { subject v : V; assume constraint { v.n % 2 == 0 } require constraint { v.x <= 5.0 } } part p : V; satisfy R by p;`);
+    const most = async (withRequirements: boolean) => (await boundsReport(m, { measure: 'P::V::x', sense: 'max', freeAll: false, withRequirements })).bounds.map((b) => [b.outcome, b.value]);
+    expect(await most(false)).toEqual([['optimum', 10]]);
+    expect(await most(true)).toEqual([['inconclusive', null]]);
+  }, 60_000);
+});

@@ -3905,6 +3905,10 @@ and an undecided order-1 check is exactly the state a "no single point of
 failure" sentence may never be written over. There is no `--allow-inconclusive`
 here to lower it.
 
+**What a part asserts still holds when its promise has failed.** `assert constraint { z == x }` is a fact about the
+part and not something it promises. It is not a promise the parts are checked for either, so where only such an
+assertion keeps the top requirement, the set is left undecided and the row names the assertion.
+
 **`--max-order N`, and the same number written in the model.** The order bound
 is the one part of this analysis that is an *assumption* — how many independent
 failures you consider credible at once — rather than something the contracts
