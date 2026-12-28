@@ -1713,7 +1713,7 @@ export class DefiningEquations {
       seen.add(step.f.id);
       const end = this.instanceStep(step.contextId, step.f, step.at);
       if (!end) return undefined;
-      if (end.feature.id === into.id) return end.bare ? undefined : { instance: end.instance, enclosing: end.enclosing };
+      if (end.feature.id === into.id || (end.feature.attrs.implicit === true && redefinedClosure(this.model, end.feature).some((g) => g.id === into.id))) return end.bare ? undefined : { instance: end.instance, enclosing: end.enclosing };
       // What it lands on stands for another feature in turn ({@link
       // subjectScope}): on from the instance that one is, read in its owner.
       const owner = end.enclosing[end.enclosing.length - 1];
@@ -1780,6 +1780,10 @@ export class DefiningEquations {
       const end = at.instance !== this.instanceNameOf(contextId) ? this.chainFrom(at.instance, at.enclosing, contextId, path, false, true) : undefined;
       if (end) return end;
     }
+    if (inContext === undefined && at && !equated && !satisfied && f.attrs.isRef === true && f.ownerId !== null) {
+      const beside = this.besideInstance(contextId, f.ownerId, at.enclosing, path);
+      if (beside) return beside;
+    }
     const seen = new Set<ElementId>();
     // A plain chain whose first name two places expose where it is written is refused there too, never read by the loader's pick.
     const refused = satisfied && outward === undefined && written !== undefined ? satisfierFirstAmbiguous(this.model, written) : false;
@@ -1791,6 +1795,33 @@ export class DefiningEquations {
       seen.add(cur);
       const end = this.chainFrom(this.instanceNameOf(cur), [], cur, path, true, true);
       if (end) return end;
+    }
+    return undefined;
+  }
+
+  /**
+   * What `path`, written in the usage `writtenIn` and naming a feature beside it, is in the instances that enclose the one read:
+   * the end `y` of E's `interface l : L connect o to i;`, read as `f.l.y` in an F that specialises E, is F's i and not E's. So
+   * it is in F's own `interface ll :>> l;` (`contextId`), which has no end of its own.
+   */
+  private besideInstance(contextId: ElementId, writtenIn: ElementId, frames: readonly InstanceFrame[], path: string): ReturnType<DefiningEquations['chainFrom']> {
+    if (contextId !== writtenIn && !generalizationsOf(this.model, contextId).some((g) => g.id === writtenIn)) return undefined;
+    const head = path.split('.')[0]!;
+    // Read where it is written, a usage stands in the element that has it.
+    const around = frames.length > 0 ? frames : this.model.ancestors(contextId).filter((a) => isUsage(a.eClass) || isDefinition(a.eClass)).map((a) => ({ instance: this.instanceNameOf(a.id), reader: a.id })).reverse();
+    for (let owner = this.model.get(writtenIn)?.ownerId; owner != null; owner = this.model.get(owner)?.ownerId) {
+      const named = this.byName(owner).get(head);
+      if (named === undefined) continue;
+      for (let i = around.length - 1; i >= 0; i--) {
+        const { reader, instance } = around[i]!;
+        const is = reader === owner || generalizationsOf(this.model, reader).some((g) => g.id === owner);
+        const here = is ? this.byName(reader).get(head) : undefined;
+        if (here === undefined) continue;
+        // One it has in place of the one named says what it is itself, unless it is only there for a connection's end to name.
+        if (here !== named && here.attrs.implicit !== true) return undefined;
+        return instance === this.instanceNameOf(owner) ? undefined : this.chainFrom(instance, around.slice(0, i), reader, path, false, true);
+      }
+      return undefined;
     }
     return undefined;
   }
@@ -1883,21 +1914,12 @@ export class DefiningEquations {
   framesAbove(inst: string): readonly InstanceFrame[] | undefined {
     const hit = this.above.get(inst);
     if (hit !== undefined) return hit ?? undefined;
-    if (!this.rootsByInstance) {
-      this.rootsByInstance = new Map();
-      for (const el of this.model.all()) {
-        if (el.attrs.isLibrary === true) continue;
-        const name = this.instanceNameOf(el.id);
-        const list = this.rootsByInstance.get(name);
-        if (list) list.push(el);
-        else this.rootsByInstance.set(name, [el]);
-      }
-    }
+    const roots = this.rootsOf();
     const segments = inst.split('::');
     let found: readonly InstanceFrame[] | null = null;
     for (let k = 1; k < segments.length && found === null; k++) {
       const path = segments.slice(k).join('.');
-      for (const root of this.rootsByInstance.get(segments.slice(0, k).join('::')) ?? []) {
+      for (const root of roots.get(segments.slice(0, k).join('::')) ?? []) {
         const end = this.chainInstance(root.id, path);
         if (end && end.instance === inst) {
           found = end.enclosing;
@@ -2740,6 +2762,26 @@ export class DefiningEquations {
     return out;
   }
 
+  /** The user's elements by the name of their own instance. */
+  private rootsOf(): ReadonlyMap<string, readonly ElementRecord[]> {
+    if (!this.rootsByInstance) {
+      this.rootsByInstance = new Map();
+      for (const el of this.model.all()) {
+        if (el.attrs.isLibrary === true) continue;
+        const name = this.instanceNameOf(el.id);
+        const list = this.rootsByInstance.get(name);
+        if (list) list.push(el);
+        else this.rootsByInstance.set(name, [el]);
+      }
+    }
+    return this.rootsByInstance;
+  }
+
+  /** Is `name` the name of a usage or a definition, and not of a package? */
+  private isInstanceName(name: string): boolean {
+    return (this.rootsOf().get(name) ?? []).some((e) => isUsage(e.eClass) || isDefinition(e.eClass));
+  }
+
   /** The re-rooting of {@link instanceReadings}: a name read by `el` (from its owner's scope, or its own) for `instance`. */
   private rebaseFor(el: ElementRecord, instance: string | undefined): (symbol: string, root: ElementId) => string {
     return (symbol, root) => {
@@ -2748,7 +2790,15 @@ export class DefiningEquations {
       const from = this.instanceNameOf(own ? root : el.id);
       const to = own ? instance : `${instance}::${effectiveNameOf(this.model, el) ?? el.declaredShortName ?? `«${el.eClass}»`}`;
       if (symbol === from) return to;
-      return symbol.startsWith(`${from}::`) ? `${to}${symbol.slice(from.length)}` : symbol;
+      if (symbol.startsWith(`${from}::`)) return `${to}${symbol.slice(from.length)}`;
+      // What it reads beside itself is of the same instance: the gap of E's l, read for F's l, is that of F's ports.
+      const [theirs, ours] = [from.split('::'), to.split('::')];
+      while (theirs.length > 1 && ours.length > 1 && theirs[theirs.length - 1] === ours[ours.length - 1]) {
+        theirs.pop();
+        ours.pop();
+      }
+      const around = theirs.join('::');
+      return around !== from && symbol.startsWith(`${around}::`) && this.isInstanceName(around) ? `${ours.join('::')}${symbol.slice(around.length)}` : symbol;
     };
   }
 
