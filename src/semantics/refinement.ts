@@ -534,6 +534,29 @@ function rowOf(o: Obligation): RelationRow {
   return row;
 }
 
+/**
+ * `row`, refused where a name in it is read through a thing given whole by a `default`: over `attribute w : V default = c.v;` the reading
+ * of `s.w.m` is `c.v.m`. That is what the system starts from and no promise, and a proof on it would not say so.
+ */
+function withoutDefaults(model: Model, row: RelationRow): RelationRow {
+  const o = ORIGIN.get(row);
+  const at = o?.instance?.contextId ?? model.get(row.baseId)?.ownerId;
+  if (at == null || row.encodable !== true || !row.vars.some((v) => v.path.includes('.'))) return row;
+  const denoted = sharedDefinitions(model).denote(at);
+  for (const v of row.vars) {
+    const steps = v.path.split('.');
+    for (let i = 1; i < steps.length; i++) {
+      const f = denoted.get(steps.slice(0, i).join('.'))?.feature;
+      const given = f === undefined || f.attrs.requirementRole === 'subject' ? undefined : [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
+      if (given === undefined || (given.attrs.defaultValue !== true && given.attrs.initialValue !== true)) continue;
+      const out: RelationRow = { ...row, encodable: { reason: 'unread-definition', detail: `\`${v.path}\` is read through \`${steps[i - 1]!} == ${String(given.attrs.value)}\`, which is only a value it starts from, and no promise` } };
+      if (o !== undefined) ORIGIN.set(out, o);
+      return out;
+    }
+  }
+  return row;
+}
+
 /** Is the row read for one instance, and not in a requirement, whose subject is any part of its type? */
 const ofInstance = (o: Obligation | undefined): boolean => o?.instance !== undefined && !isWholeRow(o);
 
@@ -1791,6 +1814,11 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   if (dividing.length > 0) {
     const anyhow = await run([...assertionsOf(wider), ...factAssertions(there), ...edgeAssertions(facts.gamma)], clauses, [...rowsIn(there), ...facts.gamma.map((g) => g.row)]);
     if (anyhow.status !== 'unsat') {
+      // A divisor the promises leave no other value than 0 makes them hold for nothing, and no counterexample ({@link askTogether}).
+      const can = async (of: Question): Promise<boolean> => (await ask({ ...of, denied: undefined }, there, facts.gamma)).outcome.status !== 'unsat';
+      if (!(await can(wider)) && (await can({ ...wider, assumed: [], premises: [] }))) {
+        return { ...plainly, open: `what is promised, asserted and computed holds together only where ${[...new Set(dividing.map(factNamed))].join(' or ')} divides by 0, and has no value` };
+      }
       for (const zero of dividing) {
         const rest = there.filter((f) => f !== zero);
         const by = new Set(zero.row.encoded!.sideConditions.flatMap((s) => s.variables));
@@ -3140,7 +3168,7 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
     // relation at all: neither is part of what a contract ASSUMES or PROMISES,
     // which is all normal form is built from.
     if (id === undefined || o.role === 'axiom' || o.source === 'none') continue;
-    const encoded = encodeRow(rowOf(o));
+    const encoded = encodeRow(withoutDefaults(model, rowOf(o)));
     for (const key of satisfied ? [id, asPromised(id, o.instance!.contextId)] : [id]) {
       const list = rows.get(key);
       if (list) list.push(encoded);
@@ -3152,7 +3180,7 @@ function prepare(model: Model, connectionsAsEqualities: boolean): Prepared {
   const contracts = contractsOf(model).map((c) => {
     const whole = wholeContract(model, c, memo);
     if (whole === undefined) return c;
-    const more = whole.rows.map((o) => encodeRow(rowOf(o)));
+    const more = whole.rows.map((o) => encodeRow(withoutDefaults(model, rowOf(o))));
     for (const key of [c.id, ...[...rows.keys()].filter((k) => k.startsWith(`${satisfiedBy(c.id, '' as ElementId)}`))]) {
       const list = rows.get(key) ?? [];
       rows.set(key, [...list.filter((r) => !more.some((m) => m.row.baseId === r.row.baseId)), ...more]);
