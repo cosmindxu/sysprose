@@ -3677,6 +3677,41 @@ export function reachOfRow(
   };
 }
 
+/** What relations read, for {@link reachWhereAsked}: the symbols, and the features with all these redefine. */
+export interface Reads {
+  symbols: ReadonlySet<string>;
+  features: ReadonlySet<ElementId>;
+}
+
+/** What the `asserted` relations read, and what the `refused` ones may read beside the values they give. */
+export function whatIsRead(model: Model, asserted: Iterable<Obligation>, refused: Iterable<Obligation> = []): Reads {
+  const symbols = new Set<string>();
+  const features = new Set<ElementId>();
+  for (const r of asserted) for (const v of r.vars) {
+    symbols.add(v.symbol ?? v.qualifiedName);
+    features.add(v.featureId);
+  }
+  const maybe = new Set<ElementId>();
+  for (const r of refused) for (const id of [...r.vars.map((v) => v.featureId), ...(r.unreadDeps ?? [])]) if (id !== featureOfValue(r)) maybe.add(id);
+  // One that is refused reads a feature by no symbol, so it may be that of any instance.
+  for (const id of maybe) for (const g of redefinedLine(model, id)) symbols.add(g);
+  for (const id of [...features, ...maybe]) for (const g of redefinedLine(model, id)) features.add(g);
+  return { symbols, features };
+}
+
+/**
+ * The `reach` of a refused row in one question, whose relations read `reads`: a value `x == E` limits nothing E reads where none of them
+ * reads x, or the x of that instance. The goal beside this one and a requirement that is not asked read other things.
+ */
+export function reachWhereAsked(model: Model, row: Obligation, reach: RefusalReach, reads: readonly Reads[]): RefusalReach {
+  const x = featureOfValue(row);
+  if (x === undefined || (reach.anything !== true && (reach.extraDeps ?? []).length === 0)) return reach;
+  const symbol = row.instance?.path !== undefined ? row.instance.symbol : undefined;
+  const line = redefinedLine(model, x);
+  const isRead = reads.some((r) => (symbol !== undefined && r.symbols.has(symbol)) || line.some((id) => (symbol === undefined ? r.features : r.symbols).has(id)));
+  return isRead ? reach : { features: reach.features, symbols: reach.symbols };
+}
+
 /**
  * What a set of asserted relations reads, as {@link refusalReaches} compares
  * it: every variable's feature, qualified name and symbol, and whatever

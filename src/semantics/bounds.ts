@@ -102,11 +102,11 @@ import {
   isCurrentWorklist,
   isFreedValueAxiom,
   obligationsOf,
-  featureOfValue,
   reachesAnything,
   reachOfRow,
   reachedBy,
-  redefinedLine,
+  reachWhereAsked,
+  whatIsRead,
   refusalReaches,
   unreadRowRefusal,
   valueNamed,
@@ -780,12 +780,9 @@ export function prepareBounds(
   ]);
   const features = new Set(reachedSet.features);
   features.add(measureId);
-  // A refused value `x == E` limits nothing E reads while no relation asked here reads x: one of a requirement may, and stand aside.
-  const readHere = new Set(
-    [...assertions.flatMap((a) => a.rows).flatMap((r) => r.row.vars.map((v) => v.featureId)), ...refusedReach.flatMap(({ reach, row }) => [...reach.features, ...(reach.extraDeps ?? [])].filter((id) => id !== featureOfValue(row.row)))].flatMap((id) => redefinedLine(model, id)),
-  );
-  const valueIsRead = (row: Obligation): boolean => { const x = featureOfValue(row); return x === undefined || redefinedLine(model, x).some((id) => readHere.has(id)); };
-  const relevant = refusedReach.filter((r) => refusalReaches(valueIsRead(r.row.row) ? r.reach : { features: r.reach.features, symbols: r.reach.symbols }, { features, symbols: reachedSet.symbols }));
+  // A value that only a requirement reads, and none is asked, is no limit here.
+  const readHere = [whatIsRead(model, assertions.flatMap((a) => a.rows.map((r) => r.row)), refusedReach.map((r) => r.row.row))];
+  const relevant = refusedReach.filter((r) => refusalReaches(reachWhereAsked(model, r.row.row, r.reach, readHere), { features, symbols: reachedSet.symbols }));
   const relevantRefusals = once(relevant.map((r) => r.axiom));
   const variables = variablesOf(kept);
   const thing = thingOf(run.model, measureName);
