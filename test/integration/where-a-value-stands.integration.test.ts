@@ -112,3 +112,25 @@ describe('what the system assumes is assumed of every system it is asked of', ()
     expect((await faultTreeReport(m)).groups.map((g) => g.outcome)).toEqual(Array.from({ length: count }, () => 'vacuous'));
   });
 });
+
+describe('where no system can be, nothing is said of one', () => {
+  it('and what a connection asserts counts with the numbers it leads to', async () => {
+    // c.y >= d.y = LIM = 1.0, and c.y <= 0.0 is promised. LIM is read by the assertion alone.
+    const m = (joined: string, most: string): string => `attribute LIM : Real = 1.0; part def C { attribute y : Real; } connection def F { end part a : C; end part b : C; assert constraint { a.y >= b.y } } part def S { part c : C; part d : C; assert constraint { d.y == LIM } ${joined} } ${requirement('r', 'C', need(`x.y <= ${most}`))} satisfy r by S::c; ${requirement('Top', 'S', need('x.c.y <= 2.5'))} satisfy Top by S;`;
+    for (const joined of ['connection i : F connect c to d;', 'assert constraint { c.y >= d.y }']) {
+      expect(await answers(m(joined, '0.0')), joined).toEqual(['vacuous', 'vacuous']);
+      expect(await answers(m(joined, '2.0')), joined).toEqual(['refined', 'cut-sets {r}']);
+    }
+  });
+  it('and a value that cannot be read is looked at where a promise beside the question reads it', async () => {
+    // q is y, in words the tool does not read: `y > q` cannot be kept. `y > 0.0` can, and says nothing of q.
+    const asked = async (kept: string, most: string): Promise<string[]> => {
+      const { result } = await composeReport(await load(`part def C { attribute y : Real; attribute q : Real = y as Real; } part def N { attribute g : Real; } part def S { part c : C; part d : C; part n : N; bind n.g = d.y; } part s1 : S;
+        ${requirement('A', 'C', need(kept))} satisfy A by S::c; ${requirement('B', 'C', need('x.y <= 2.0'))} satisfy B by S::d; ${requirement('Of', 'N', assume(`x.g <= ${most}`), need('x.g <= 9.0'))} satisfy Of by S::n;`));
+      return result!.rows.filter((r) => r.contract.qualifiedName.endsWith('::Of')).map((r) => r.outcome);
+    };
+    for (const most of ['1.0', '3.0']) expect(await asked('x.y > x.q', most), most).toEqual(['undecided']);
+    expect(await asked('x.y > 0.0', '1.0')).toEqual(['refuted']);
+    expect(await asked('x.y > 0.0', '3.0')).toEqual(['discharged']);
+  });
+});

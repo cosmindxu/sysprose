@@ -1587,18 +1587,24 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
   const every = rows.filter((r) => r.row.encoded !== undefined);
   const fixed = every.filter((r) => !r.fact.soft);
   const encoded = every.filter((r) => !isDesign(r.fact));
-  const sure = new Set(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))));
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const r of encoded) {
-      const f = r.fact;
-      if (sure.has(r) || f.soft || !r.plain || isChosen(f)) continue;
-      if ([...sure].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (partOf(s.fact) === partOf(f) || f.place === '' || of.isSystem(f.place)))) grew = sure.add(r) !== undefined;
+  /** `these` with the numbers they read: a formula or an assert counts with its parameters. */
+  const withNumbers = (these: readonly FactRow[]): Set<FactRow> => {
+    const out = new Set(these);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const r of encoded) {
+        const f = r.fact;
+        if (out.has(r) || f.soft || !r.plain || isChosen(f)) continue;
+        if ([...out].some((s) => s.fact.vars.some((v) => v.qualifiedName === f.of) && (partOf(s.fact) === partOf(f) || f.place === '' || of.isSystem(f.place)))) grew = out.add(r) !== undefined;
+      }
     }
-  }
+    return out;
+  };
+  const sure = withNumbers(encoded.filter(({ fact: f, plain }) => f.said === true || (!f.soft && !plain && (f.kind === 'value' || of.isSystem(f.place)))));
   const seeds = readNames(clausesOf(of.asked)).map((n) => n.name);
   const reachedSure = new Set(reachableGamma([...read.gamma, ...[...sure].map(asGamma)], seeds).flatMap((g) => g.fact ?? []));
   const known = encoded.filter((r) => !reachedSure.has(r));
+  const firm = known.filter((r) => !r.plain);
   const base = new Set(reachableGamma([...read.gamma, ...[...reachedSure].map(asGamma)], seeds));
   const all = new Set([...seeds, ...every.flatMap((r) => readsOf(r.row))]);
   const gamma = reachableGamma(read.gamma, [...all]).filter((g) => !base.has(g));
@@ -1610,7 +1616,7 @@ function sortFacts(model: Model, prepared: Prepared, read: WithFacts, of: { isSy
     unread.push({ plain: false, fact: { row: o, vars: o.vars, place: '', kind: 'assert', soft: false, through: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, row: { row, vars: [], refusal: { reason: 'unread-definition', detail: 'asserted in the requirement' } }, label: o.expression, gives: [], reads: undefined });
   }
   const rest = { facts: rowsOf(read.rest.facts).filter((r) => r.row.encoded !== undefined), gamma: read.rest.gamma };
-  return { sure: [...reachedSure], known, firm: known.filter((r) => !r.plain), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
+  return { sure: [...reachedSure], known, firm: firm.length === 0 ? [] : [...withNumbers(firm)].filter((r) => !reachedSure.has(r)), fixed: fixed.some((r) => r.plain) ? fixed : [], design: every.filter((r) => isDesign(r.fact)), unread, gamma, rest };
 }
 
 /** The one of `systems`, each a type or usage of a package, that the part `place` is or is in. */
@@ -1641,7 +1647,7 @@ function factsFor(prepared: Prepared, all: FactReading | undefined, gamma: reado
     sure,
     known,
     design,
-    firm: known.filter((f) => !f.plain),
+    firm: known.filter((f) => !f.plain || all.firm.includes(f)),
     fixed: fixed.some((f) => f.plain) ? fixed : [],
     unread: here.filter((f) => f.row.encoded === undefined && (f.fact.row.role !== 'axiom' || f.reads !== undefined || f.fact.place !== '' || asserted.has(f.fact.row))),
     gamma: edges.filter((g, i) => met.has(stated.length + i) && !joined.includes(g)),
@@ -1852,8 +1858,9 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   const first = await run([...assertionsOf(q), ...factAssertions(facts.sure)], clauses, rowsIn(facts.sure));
   const plainly: Asked = { outcome: first, confirm: confirms(q, rowsIn(facts.sure)) };
   const { unread } = facts;
-  // Of a system that may not be there is no proof, and no counterexample.
-  const doubt = mayContradict(q, facts, unread);
+  // Of a system that may not be there is no proof, and no counterexample: what is promised beside is kept in it too.
+  const wider: Question = { ...q, premises: [...q.premises, ...promised] };
+  const doubt = mayContradict(wider, facts, unread);
   if (first.status === 'unsat') {
     if (doubt.length > 0) return { ...plainly, open: `whether all that is stated can hold together is not known without ${unreadNamed(doubt)}` };
     const absent = facts.sure.filter((f) => rests(first, f)).flatMap((f) => absentOf(model, f)).sort();
@@ -1861,7 +1868,6 @@ async function askWith(model: Model, run: RunWith, facts: FactReading | undefine
   }
   if (first.status !== 'sat') return plainly;
   let known = facts.known;
-  const wider: Question = { ...q, premises: [...q.premises, ...promised] };
   /** `of` beside the facts `there`, none of which divides by 0 but those of `zero`, which do. */
   const ask = async (of: Question, there: readonly FactRow[], gamma: readonly EncodedGamma[], zero?: FactRow): Promise<Asked> => {
     const beside = [...rowsIn(there), ...gamma.map((g) => g.row)];
