@@ -148,6 +148,11 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
   return out;
 }
 
+/** What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. */
+export function subjectTypeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
+  return [f, ...redefinedClosure(model, f)].flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
+}
+
 /**
  * The one of `features` whose owner specialises the owner of every other — the
  * feature a type that inherits them all has for their name, as its effective

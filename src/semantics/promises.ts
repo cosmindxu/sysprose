@@ -30,7 +30,7 @@ import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { firstNameAmbiguous } from './defining-equation';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, goneAround, isRedefinedAway, redefinedBy, redefinedClosure, subjectTypeOf, variantGeneral } from './inheritance';
 import { otherNameOf } from './other-name';
 import { featureNamed, STEP_KINDS } from './path-values';
 
@@ -319,7 +319,7 @@ function read(model: Model): Promises {
     const openOfItself: ElementRecord[] = [];
     for (const s of unplaced) {
       const subject = effectiveFeatures(model, s.target![0]!).find((f) => f.attrs.requirementRole === 'subject');
-      const type = subject === undefined ? undefined : model.typesOf(subject.id)[0];
+      const type = subject === undefined ? undefined : subjectTypeOf(model, subject);
       if (type === undefined || [...all].some((el) => el !== root && conforms(model, el.id, type.id))) open.add(s);
       else if (conforms(model, root.id, type.id)) openOfItself.push(s);
     }

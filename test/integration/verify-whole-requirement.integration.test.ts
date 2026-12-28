@@ -37,6 +37,8 @@ const WRITTEN: [string, string][] = [
   ['two levels up and in the requirement', `requirement def D0 { ${S} ${G} } requirement def D1 :> D0; requirement R : D1 { ${A} }`],
   ['two levels up and one', `requirement def D0 { ${S} ${G} } requirement def D1 :> D0 { ${A} } requirement R : D1;`],
   ['under another name of the subject', `requirement def D { ${S} ${G} } requirement R : D { subject d : C :>> c; assume constraint { d.t >= 5.0 } }`],
+  ['in what it specialises, with its subject written again', `requirement def D { ${S} ${A} ${G} } requirement def R :> D { subject :>> c : C; }`],
+  ['in its definition, with its subject written again and no type', `requirement def D { ${S} ${A} ${G} } requirement R : D { subject :>> c; }`],
 ];
 const ONE = `requirement R { ${S} ${A} ${G} }`;
 const C = 'part def C { attribute m : Real default = 9.0; attribute t : Real default = 1.0; }';

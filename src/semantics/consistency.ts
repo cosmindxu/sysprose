@@ -102,7 +102,7 @@ import {
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
-import { generalizationsOf } from './inheritance';
+import { generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
@@ -1237,7 +1237,7 @@ function groupBySubject(
   contracts: readonly Contract[],
   subjectId: ElementId | undefined,
 ): SubjectGroup[] {
-  const narrow = subjectId === undefined ? undefined : subjectTypeOf(model, subjectId);
+  const narrow = subjectId === undefined ? undefined : typeNamed(model, subjectId);
   const typed = contracts.filter((c) => c.subject?.typeId != null);
   const untyped = contracts.filter((c) => c.subject?.typeId == null);
   const keys: string[] = [];
@@ -1314,12 +1314,11 @@ function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<Ele
  * through the usage's declared type is what makes the flag mean what it looks
  * like it means. A REF that is already a type is returned unchanged.
  */
-function subjectTypeOf(model: Model, subjectId: ElementId): ElementId {
+function typeNamed(model: Model, subjectId: ElementId): ElementId {
   const el = model.get(subjectId);
   if (!el) return subjectId;
   if (/Definition$/.test(el.eClass)) return subjectId;
-  const typed = model.typesOf(subjectId)[0];
-  return typed?.id ?? subjectId;
+  return subjectTypeOf(model, el)?.id ?? subjectId;
 }
 
 /* ──────────────────────────── one requirement set ────────────────────────── */

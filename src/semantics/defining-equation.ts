@@ -43,6 +43,7 @@ import {
   maskedByName,
   ownFeatures,
   redefinedClosure,
+  subjectTypeOf,
 } from './inheritance';
 import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
@@ -649,7 +650,7 @@ export class DefiningEquations {
         if (!requirement || !recorded) continue;
         const satisfier = writtenSatisfier(this.model, rel, recorded) ?? recorded;
         const subject = effectiveFeatures(this.model, requirement.id).find((f) => f.attrs.requirementRole === 'subject');
-        const type = subject ? this.model.typesOf(subject.id)[0] : undefined;
+        const type = subject ? subjectTypeOf(this.model, subject) : undefined;
         if (!type) continue;
         const conforms =
           satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
@@ -1657,7 +1658,7 @@ export class DefiningEquations {
    */
   private instanceBelow(instance: string, feat: ElementRecord, name: string, atRoot: boolean): string {
     if (atRoot && feat.attrs.requirementRole === 'subject') {
-      const type = this.model.typesOf(feat.id)[0];
+      const type = subjectTypeOf(this.model, feat);
       if (type && !this.saysOwn(feat)) return this.qualifiedNameOf(type.id);
     }
     return `${instance}::${name}`;
@@ -1996,7 +1997,7 @@ export class DefiningEquations {
   /** The type of the subject of the requirement `requirementId`, if it has one. */
   subjectTypeOf(requirementId: ElementId): ElementRecord | undefined {
     const subject = effectiveFeatures(this.model, requirementId).find((f) => f.attrs.requirementRole === 'subject');
-    return subject ? this.model.typesOf(subject.id)[0] : undefined;
+    return subject ? subjectTypeOf(this.model, subject) : undefined;
   }
 
   /**
