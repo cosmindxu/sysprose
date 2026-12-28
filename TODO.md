@@ -2618,6 +2618,17 @@ every reader, which is why comparing the readers never showed them.
       `part def Low :> T0 { assert constraint { load <= 4.0 } }`, `ref part :>> r : Low = p;`: p is a `Low` as well, and the most of
       `p.load` is 4. `bounds` says 100. To hold back every such reference made 42 right answers undecided; see `tellWhatIsUnread`
       in src/semantics/obligations.ts.
+- [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
+      release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
+      src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.
+- [ ] **The palette's Bind and Include lines are saved as a bare word** (`BindingConnector;`), and the relation is gone at the next load.
+      `connect` in src/ui/store.ts makes a kind the writer does not know; the other eleven lines are saved right. With the item above.
+- [ ] **A quoted name that holds `::` is read as a path**: with `'x::y'` beside `x::y`, `part s : 'x::y'` takes the wrong one, and `check`
+      judges with it. The quotes are gone after the mapper.
+- [ ] **The services take too much** (`serve`): a commit over REST may delete the standard library; an OSLC query that is not understood
+      answers nothing or everything where it should be refused, and counts the library.
+- [ ] **The Sequence view draws messages in the order of the text** where successions say another. **A run goes on past an `accept`** that
+      nobody sends to, and calls itself complete (`runActionFlow`).
 - [ ] **What the search of fault trees, coverage and nested ports left** (2026-12-27; the first three run again by hand). `requirement r {
       require nowhere; }` names nothing and no message says so. `objective { verify requirement q : R; }` gives q no row of its own. A
       connection written `connect r.p to b.p` beside `ref part r ::> a;` is not found by `where-used` of `a.p`, which says
