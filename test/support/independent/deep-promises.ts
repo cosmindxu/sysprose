@@ -1,6 +1,6 @@
 /**
- * Systems with promises at more than one level, and of several parts at once, drawn from a seed; with what may be said of each by a
- * search over every system of the kind.
+ * Systems with promises at more than one level, and of several parts at once, drawn from a seed; with what may be said of each: worked
+ * out by ./system-formulas over all real values, for each way its parts can be one of several, a variant, or not there.
  *
  * What the text says:
  *  - a promise (a requirement a part satisfies, SysML 7.21.4) made of a part of a type is one of that part in every system that has the
@@ -9,29 +9,28 @@
  *  - a subset that states no number inherits that of what it subsets (SysML 7.6.3), and is then all of it: whatever is said of a system
  *    with such a part is held to both readings, as one of them and as all;
  *  - a part with `[0..1]` may not be there, and nothing that names it says anything then;
+ *  - a number of the package, joined to a value by a binding, a flow or an assertion, is that value's in every system;
  *  - what C says of two of its features is so of each part of it: they are one value there, whatever is promised.
  *
  * What is asked is what the tool says it answers. Of what a system owes: whether a system can be built at all in which every other
  * part, at any depth, keeps what is promised of it, with all the wiring; and if so, whether the nearest promises below it, with the
- * wiring in it, leave no system that breaks what it owes, and none in which one of them assumes what is not so while the others keep
- * theirs. Which of these promises, broken together, let it break is read off every system that does ({@link Truth.cutSets}); a value
+ * wiring in it (and what two parts of it are joined to in turn outside), leave no system that breaks what it owes, and none in which one of them assumes what is not so while the others keep
+ * theirs. Which of these promises, broken together, let it break is worked out set by set ({@link Truth.cutSets}); a value
  * of `cs` that has a name the text speaks of counts by that name.
  *
  * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
 import { Draw } from './draw';
-
-const OPS: Record<string, (a: number, b: number) => boolean> = { '>=': (a, b) => a >= b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '<': (a, b) => a < b };
+import { all as every, any, is, not, num, plus, pointAt, val, type Formula, type Op } from './system-formulas';
 
 /** What a requirement says of the values at the places it names, from its subject: of each choice of one value a place. */
-interface Clause { at: string[]; /** The bounds of the values at a place. */ bounds: [string, number][]; text: (of: (place: string) => string) => string; holds: (values: readonly number[]) => boolean }
-const atom = (at: string, op: string, k: number): Clause => ({ at: [at], bounds: [[at, k]], text: (of) => `${of(at)} ${op} ${k}.0`, holds: ([v]) => OPS[op]!(v!, k) });
-const sum = (a: string, b: string, op: string, k: number): Clause => ({ at: [a, b], bounds: [], text: (of) => `${of(a)} + ${of(b)} ${op} ${k}.0`, holds: ([v, w]) => OPS[op]!(v! + w!, k) });
+interface Clause { at: string[]; text: (of: (place: string) => string) => string; said: (values: readonly string[]) => Formula }
+const atom = (at: string, op: string, k: number): Clause => ({ at: [at], text: (of) => `${of(at)} ${op} ${k}.0`, said: ([v]) => is(val(v!), op as Op, num(k)) });
+const sum = (a: string, b: string, op: string, k: number): Clause => ({ at: [a, b], text: (of) => `${of(a)} + ${of(b)} ${op} ${k}.0`, said: ([v, w]) => is(plus(val(v!), val(w!)), op as Op, num(k)) });
 const both = (word: 'and' | 'or', a: Clause, b: Clause): Clause => ({
   at: [...a.at, ...b.at],
-  bounds: [...a.bounds, ...b.bounds],
   text: (of) => `(${a.text(of)}) ${word} (${b.text(of)})`,
-  holds: (vs) => (word === 'and' ? a.holds(vs.slice(0, a.at.length)) && b.holds(vs.slice(a.at.length)) : a.holds(vs.slice(0, a.at.length)) || b.holds(vs.slice(a.at.length))),
+  said: (vs) => (word === 'and' ? every : any)(a.said(vs.slice(0, a.at.length)), b.said(vs.slice(a.at.length))),
 });
 
 interface Contract { name: string; of: 'C' | 'M' | 'S'; assume?: Clause; need: Clause }
@@ -41,11 +40,15 @@ interface Made { contract: Contract; holder: string; path: string }
 /** A part of a system: one value, the two of `[2]`, one of these, or the variants of one. */
 type Is = { var: string } | { several: [string, string] } | { oneOf: string; states: boolean } | { variantOf: string };
 interface Part { path: string; type: 'C' | 'M'; is?: Is; /** The parts it is there with, itself too, that may not be. */ if: string[] }
+/** A value of each M or S that is a number of the package. */
+interface Fixed { at: 'M' | 'S'; place: string; k: number; text: string }
 interface Equal { text: string; at: string; of: [string, string]; how: string }
 
 export interface Truth {
   /** Can a system be built with every promise but what it owes and what it is in owes? */
   can: boolean;
+  /** Do the numbers the text gives with `=` contradict each other by themselves? Then no system is as it says, whatever is promised. */
+  clash: boolean;
   /** Do the nearest promises leave none that breaks it? */
   holds: boolean;
   /** Is what each of the nearest assumes so wherever the others keep their promises? */
@@ -66,6 +69,8 @@ export interface DeepModel {
   loose: boolean;
   /** Does C only assert that its two names have one value? What that alone gives is no promise, and is rightly left open. */
   asserted: boolean;
+  /** Is a value joined to a number of the package? */
+  numbered: boolean;
 }
 
 const minimal = (sets: string[][]): string[][] => {
@@ -218,6 +223,19 @@ export function drawDeep(seed: number): DeepModel {
       ways.push(`${inBody.get(`${of} ${p.path}`)} in ${of}::${p.path}, of x${xOfType}`);
     }
   }
+  // A value of S, or of M, may be joined to a number of the package. By a draw of its own again.
+  const numbers = new Draw(seed * 15485863 + 41);
+  const fixed: Fixed[] = [];
+  if (numbers.chance(0.25)) {
+    const [of, at] = numbers.chance(0.75) ? [ofS, 'S' as const] : [ofM, 'M' as const];
+    const free = leaves(of).filter((p) => !/^(?:cs|ks|.*\.ks)$/.test(p) && !p.startsWith('v'));
+    const place = numbers.of(free);
+    const ways_ = ['bind @ = g;', 'bind g = @;', 'flow from g to @;', 'assert constraint { @ == g }'];
+    const way = isNamed(of, place) ? ways_[3]! : numbers.of(ways_);
+    fixed.push({ at, place, k: numbers.of([1, 2, 2, 3]), text: way.replace('@', `${place}.y`) });
+    ways.push(`${way.replace('@', `${place}.y`)} in ${at}, g = ${fixed[0]!.k}`);
+  }
+  const fixedIn = (at: string): string => fixed.filter((f) => f.at === at).map((f) => ` ${f.text}`).join('');
   /** The name the value at `path` of an `of` is spoken of by. */
   const called = (of: string, path: string): string => {
     const [first, ...rest] = path.split('.');
@@ -232,9 +250,10 @@ export function drawDeep(seed: number): DeepModel {
   };
   const joins = (es: readonly Equal[]): string => es.map((e) => e.text.replace(/(\w[\w.]*)\.y\b/g, (_, p: string) => `${p}.${called(e.at === 'M' ? 'M' : 'S', p)}`)).join(' ');
   const text = [
+    ...fixed.map((f) => `attribute g : Real = ${f.k}.0;`),
     `part def C { attribute y : Real${given}; ${alias === undefined ? '' : `attribute x : Real; ${alias} `}${xOfType === undefined ? '' : `attribute z : Real; attribute x : Real${xOfType}; `}}`,
-    `part def M { ${body(ofM, 'M')} ${joins(inM)} }`,
-    `part def S { ${body(ofS, 'S')} ${joins(inS)} }`,
+    `part def M { ${body(ofM, 'M')} ${joins(inM)}${fixedIn('M')} }`,
+    `part def S { ${body(ofS, 'S')} ${joins(inS)}${fixedIn('S')} }`,
     ...(special ? [`part def H :> S { ${joins(inH)} }`] : []),
     ...(usage ? ['part w : S;'] : []),
     ...contracts.map((c) => `requirement ${c.name} { subject x : ${c.of}; ${c.assume ? clause('assume', c.assume, c) : ''} ${clause('require', c.need, c)} }`),
@@ -264,121 +283,123 @@ export function drawDeep(seed: number): DeepModel {
       ...(root === 'M' ? [] : inS.map((e) => ({ base: '', of: e.of }))),
       ...(root === 'H' ? inH.map((e) => ({ base: '', of: e.of })) : []),
     ];
+    const given_ = fixed.flatMap((f) => (f.at === root || (f.at === 'S' && root !== 'M') ? [f] : f.at === 'M' ? parts.filter((p) => p.type === 'M').map((p) => ({ ...f, place: join(p.path, f.place) })) : []));
     const some = parts.some((p) => p.is !== undefined && 'oneOf' in p.is && !p.is.states);
-    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, contract, at, all));
+    return (some ? [false, true] : [false]).map((all) => search(parts, held, joined, given_, contract, at, all));
   };
 
   /** `all`: a part of several that states no number is all of them. */
-  function search(parts: readonly Part[], held: readonly { contract: Contract; path: string }[], joined: readonly { base: string; of: [string, string] }[], contract: Contract, at: string, all: boolean): Truth {
+  function search(parts: readonly Part[], held: readonly { contract: Contract; path: string }[], joined: readonly { base: string; of: [string, string] }[], given_: readonly { place: string; k: number }[], contract: Contract, at: string, all: boolean): Truth {
     const by = new Map(parts.map((p) => [p.path, p]));
-    type World = { v: Record<string, number>; one: Record<string, number>; none: Record<string, boolean> };
+    /** Which of the values of several a part is, and which part is not there. */
+    type Shape = { one: Record<string, number>; none: Record<string, boolean> };
     /** The values at a part, each with its number among those of several; `undefined` where it is not there. */
-    const valuesAt = (w: World, path: string): { value: number; which: number }[] | undefined => {
+    const valuesAt = (w: Shape, path: string): { value: string; which: number }[] | undefined => {
       const p = by.get(path)!;
       if (p.if.some((x) => w.none[x] === true)) return undefined;
-      const { is } = p;
-      if (is === undefined) return undefined;
-      if ('var' in is) return [{ value: w.v[is.var]!, which: 0 }];
-      if ('several' in is) return is.several.map((x, which) => ({ value: w.v[x]!, which }));
-      if ('variantOf' in is) return w.one[is.variantOf] === Number(path.at(-1)) - 1 ? valuesAt(w, is.variantOf) : undefined;
-      const of = valuesAt(w, is.oneOf);
-      return of === undefined || (all && !is.states) ? of : [of[w.one[path]!]!];
+      const { is: what } = p;
+      if (what === undefined) return undefined;
+      if ('var' in what) return [{ value: what.var, which: 0 }];
+      if ('several' in what) return what.several.map((value, which) => ({ value, which }));
+      if ('variantOf' in what) return w.one[what.variantOf] === Number(path.at(-1)) - 1 ? valuesAt(w, what.variantOf) : undefined;
+      const of = valuesAt(w, what.oneOf);
+      return of === undefined || (all && !what.states) ? of : [of[w.one[path]!]!];
     };
-    const choices = (w: World, c: Clause, base: string): number[][] | undefined => {
-      let out: number[][] = [[]];
+    const said = (w: Shape, c: Clause, base: string): Formula | undefined => {
+      let out: string[][] = [[]];
       for (const x of c.at) {
         const vs = valuesAt(w, join(base, x));
         if (vs === undefined) return undefined;
         out = out.flatMap((o) => vs.map((v_) => [...o, v_.value]));
       }
-      return out;
+      return every(...out.map((vs) => c.said(vs)));
     };
-    const holds = (w: World, c: Clause, base: string): boolean | undefined => choices(w, c, base)?.every((vs) => c.holds(vs));
-    /** Which of the values at its part break a promise of one, by their number. */
-    const breaks = (w: World, h: { contract: Contract; path: string }): number[] => {
-      if (h.contract.of !== 'C') return holds(w, h.contract.need, h.path) === false ? [0] : [];
-      return (valuesAt(w, h.path) ?? []).filter(({ value }) => (h.contract.assume === undefined || h.contract.assume.holds([value])) && !h.contract.need.holds([value])).map((x) => x.which);
+    /** What is so where a promise is kept: of each value at its part, by their number. */
+    const keeps = (w: Shape, h: { contract: Contract; path: string }): { which: number; kept: Formula }[] => {
+      const { need, assume, of } = h.contract;
+      if (of !== 'C') { const kept = said(w, need, h.path); return kept === undefined ? [] : [{ which: 0, kept }]; }
+      return (valuesAt(w, h.path) ?? []).map(({ value, which }) => ({ which, kept: assume === undefined ? need.said([value]) : any(not(assume.said([value])), need.said([value])) }));
     };
-    const fits = (w: World, e: { of: [string, string] }): boolean => {
-      const [a, b] = e.of.map((x) => valuesAt(w, x));
-      return a === undefined || b === undefined || a.every((x) => b.every((y) => x.value === y.value));
+    const allKept = (w: Shape, of: readonly { contract: Contract; path: string }[]): Formula[] => of.flatMap((h) => keeps(w, h).map((x) => x.kept));
+    const fits = (w: Shape, e: { of: [string, string] }): Formula => {
+      const [a, b] = e.of.map((x) => valuesAt(w, x) ?? []);
+      return every(...a!.flatMap((x) => b!.map((y) => is(val(x.value), '==', val(y.value)))));
     };
-    /** The parts anything here speaks of; of the others one value is as good as another. */
-    const spoken = new Set([
-      ...held.flatMap((h) => [...h.contract.need.at, ...(h.contract.assume?.at ?? [])].map((x) => join(h.path, x))), ...joined.flatMap((e) => e.of),
-    ].flatMap((path) => { const { is } = by.get(path)!; return [path, ...(is === undefined ? [] : 'oneOf' in is ? [is.oneOf] : 'variantOf' in is ? [is.variantOf] : [])]; }));
-    const varsAt = (path: string): string[] => {
-      const { is } = by.get(path)!;
-      return is === undefined ? [] : 'var' in is ? [is.var] : 'several' in is ? is.several : varsAt('oneOf' in is ? is.oneOf : is.variantOf);
-    };
-    /** Each bound of a value, or of one it is joined to, a little either side, and far beyond, once so far that it makes up for another: a quarter is less than any sum of two needs. */
-    const values = new Map<string, number[]>();
-    const joinedTo = (x: string, seen = new Set([x])): Set<string> => {
-      for (const e of joined) { const [a, b] = e.of.map(varsAt); for (const [from, to] of [[a!, b!], [b!, a!]]) if (from!.includes(x)) for (const y of to!) if (!seen.has(y)) joinedTo(y, seen.add(y)); }
-      return seen;
-    };
-    for (const x of new Set(parts.flatMap((p) => varsAt(p.path)))) {
-      const near_ = joinedTo(x);
-      const of = held.flatMap((h) => [h.contract.need, ...(h.contract.assume ? [h.contract.assume] : [])].flatMap((c) => c.bounds.filter(([at_]) => varsAt(join(h.path, at_)).some((y) => near_.has(y))).map(([, k]) => k)));
-      values.set(x, [...new Set([-50, 50, 200, ...of.flatMap((k) => [k - 0.25, k, k + 0.25])])]);
-    }
-    /** Every system of the parts `of`, by turns. */
-    const systems = (of: readonly Part[], look: (w: World) => boolean | void): void => {
-      const all_ = [...new Set(of.flatMap((p) => varsAt(p.path)))];
-      const vars = [...new Set(of.filter((p) => spoken.has(p.path)).flatMap((p) => varsAt(p.path)))];
-      const ones = [...new Set(of.flatMap((p) => (p.is === undefined ? [] : 'oneOf' in p.is ? [p.path] : 'variantOf' in p.is ? [p.is.variantOf] : [])))];
+    const isGiven = (w: Shape, f: { place: string; k: number }): Formula => every(...(valuesAt(w, f.place) ?? []).map((v_) => is(val(v_.value), '==', num(f.k))));
+    /** Every shape of the parts `of`. */
+    const shapes = (of: readonly Part[]): Shape[] => {
+      const ones = [...new Set(of.flatMap((p) => (p.is === undefined ? [] : 'oneOf' in p.is && !(all && !p.is.states) ? [p.path] : 'variantOf' in p.is ? [p.is.variantOf] : [])))];
       const maybes = [...new Set(of.flatMap((p) => p.if))];
-      const w: World = { v: Object.fromEntries(all_.map((x) => [x, 0])), one: {}, none: {} };
-      let done = false;
-      const value = (i: number): void => {
-        if (i === vars.length) { done = look(w) === true; return; }
-        for (const x of values.get(vars[i]!)!) { w.v[vars[i]!] = x; value(i + 1); if (done) return; }
-      };
-      const one = (i: number): void => {
-        if (i === ones.length) { value(0); return; }
-        for (const x of [0, 1]) { w.one[ones[i]!] = x; one(i + 1); if (done) return; }
-      };
-      const none = (i: number): void => {
-        if (i === maybes.length) { one(0); return; }
-        for (const x of [false, true]) { w.none[maybes[i]!] = x; none(i + 1); if (done) return; }
-      };
-      none(0);
+      const each = <T>(names: readonly string[], of_: readonly T[]): Record<string, T>[] => names.reduce<Record<string, T>[]>((out, x) => out.flatMap((o) => of_.map((v_) => ({ ...o, [x]: v_ }))), [{}]);
+      return each(maybes, [false, true]).flatMap((none) => each(ones, [0, 1]).map((one) => ({ one, none })));
     };
-    const assumed = (w: World): boolean => contract.assume === undefined || holds(w, contract.assume, at) === true;
+    const possible = (of: readonly Formula[]): boolean => pointAt(of) !== undefined;
 
     // A part of the question is there: a system without it owes nothing.
     const asked = by.get(at);
-    const there = (w: World): boolean => asked === undefined || asked.is === undefined || valuesAt(w, at) !== undefined;
-    let can = false;
+    const there = (w: Shape): boolean => asked === undefined || asked.is === undefined || valuesAt(w, at) !== undefined;
+    /** What the system assumes; `undefined` where that names a part that is not there. */
+    const assumed = (w: Shape): Formula | undefined => (contract.assume === undefined ? every() : said(w, contract.assume, at));
     const beside = held.filter((h) => !within(at, h.path));
-    systems(parts, (w) => (can = there(w) && (asked?.if ?? []).every((x) => w.none[x] !== true) && joined.every((e) => fits(w, e)) && assumed(w) && beside.every((h) => breaks(w, h).length === 0)));
+    const can = shapes(parts).some((w) => {
+      const a = assumed(w);
+      return a !== undefined && there(w) && (asked?.if ?? []).every((x) => w.none[x] !== true) && possible([...joined.map((e) => fits(w, e)), ...given_.map((f) => isGiven(w, f)), a, ...allKept(w, beside)]);
+    });
+
+    // What C, or a part in its own body, is given with `=`, beside the number of the package.
+    const ones = given_.length === 0 ? [] : parts.filter((p) => p.type === 'C' && (given === ' = 1.0' || (xOfType === ' = 1.0' && [...inBody.keys()].some((k_) => (k_.startsWith('S ') ? `S ${p.path}` : `M ${p.path.replace(/^[mn]\./, '')}`) === k_))));
+    const clash = ones.length > 0 && !shapes(parts).some((w) => possible([...joined.map((e) => fits(w, e)), ...given_.map((f) => isGiven(w, f)), ...ones.map((p) => isGiven(w, { place: p.path, k: 1 }))]));
 
     const under = held.filter((h) => below(h.path, at));
     const near = under.filter((h) => !under.some((o) => below(h.path, o.path)));
-    // What is written around it of two parts of it is so of every one of these too.
-    const wired = joined.filter((e) => within(e.base, at) || e.of.every((x) => below(x, at)));
+    // What is written around it of two parts of it is so of every one of these too; and so is what comes of that by a part outside that
+    // is there for certain: k is j where both are c.
+    const certain = (x: string): boolean => by.get(x)!.if.length === 0 && !(by.get(x)!.is !== undefined && 'variantOf' in by.get(x)!.is!);
+    const nextTo = (x: string): string[] => joined.flatMap((e) => (e.of[0] === x ? [e.of[1]] : e.of[1] === x ? [e.of[0]] : [])).flatMap((y) => [y, ...parts.filter((p) => p.is !== undefined && 'oneOf' in p.is && p.is.oneOf === y).map((p) => p.path)]);
+    const around = (x: string): Set<string> => {
+      const seen = new Set(nextTo(x).filter((y) => !within(y, at) && certain(y)));
+      for (const y of seen) for (const z of nextTo(y)) if (!within(z, at) && certain(z)) seen.add(z);
+      return seen;
+    };
+    const across = parts.filter((p) => below(p.path, at)).flatMap(({ path: x }) => {
+      const seen = around(x);
+      return [...new Set([...seen].flatMap(nextTo))].filter((y) => below(y, at) && y > x).map((y) => ({ base: '', of: [x, y] as [string, string] }));
+    });
+    const numbered = given_.flatMap((f) => (below(f.place, at) ? [f] : parts.filter((p) => below(p.path, at) && around(p.path).has(f.place)).map((p) => ({ place: p.path, k: f.k }))));
+    const wired = [...joined.filter((e) => within(e.base, at) || e.of.every((x) => below(x, at))), ...across];
     const isRead = (path: string): boolean =>
-      [...contract.need.at, ...(contract.assume?.at ?? [])].some((x) => join(at, x) === path) || near.some((h) => h.path === path || (h.contract.of !== 'C' && h.contract.need.at.some((x) => join(h.path, x) === path))) || wired.some((e) => e.of.includes(path));
+      [...contract.need.at, ...(contract.assume?.at ?? [])].some((x) => join(at, x) === path) || near.some((h) => h.path === path || (h.contract.of !== 'C' && h.contract.need.at.some((x) => join(h.path, x) === path))) || wired.some((e) => e.of.includes(path)) || numbered.some((f) => f.place === path);
     /** The parts with a name of their own that a value at `path` is, of those the text speaks of. */
-    const namesOf = (w: World, path: string, which: number, every: boolean): string[] => {
-      const names = parts.filter((p) => p.is !== undefined && (('oneOf' in p.is && p.is.oneOf === path && ((all && !p.is.states) || w.one[p.path] === which)) || ('variantOf' in p.is && p.is.variantOf === path && w.one[path] === Number(p.path.at(-1)) - 1)) && (every || isRead(p.path))).map((p) => p.path);
+    const namesOf = (w: Shape, path: string, which: number, any_: boolean): string[] => {
+      const names = parts.filter((p) => p.is !== undefined && (('oneOf' in p.is && p.is.oneOf === path && ((all && !p.is.states) || w.one[p.path] === which)) || ('variantOf' in p.is && p.is.variantOf === path && w.one[path] === Number(p.path.at(-1)) - 1)) && (any_ || isRead(p.path))).map((p) => p.path);
       return names.length > 0 ? names : [path];
     };
-    const [sets, named] = [new Map<string, string[]>(), new Map<string, string[]>()];
+    const [sets, named]: [string[][], string[][]] = [[], []];
     let [lacking, met] = [false, true];
-    systems(parts.filter((p) => within(p.path, at)), (w) => {
-      if (!there(w) || !wired.every((e) => fits(w, e)) || !assumed(w)) return;
-      const kept = holds(w, contract.need, at);
-      if (kept === undefined) lacking = true;
-      if (met && near.some((h) => h.contract.assume !== undefined && holds(w, h.contract.assume, h.path) === false && near.every((o) => o === h || breaks(w, o).length === 0))) met = false;
-      if (kept !== false) return;
-      for (const [into, every] of [[sets, false], [named, true]] as const) {
-        const broken = [...new Set(near.flatMap((h) => breaks(w, h).flatMap((which) => namesOf(w, h.path, which, every).map((x) => `${h.contract.name} on ${x}`))))].sort();
-        into.set(broken.join('|'), broken);
+    for (const w of shapes(parts.filter((p) => within(p.path, at)))) {
+      const a = assumed(w);
+      if (!there(w) || a === undefined) continue;
+      const base = [...wired.map((e) => fits(w, e)), ...numbered.map((f) => isGiven(w, f)), a];
+      const kept = said(w, contract.need, at);
+      if (kept === undefined) lacking ||= possible(base);
+      for (const h of near) {
+        const assumes = h.contract.assume === undefined ? undefined : said(w, h.contract.assume, h.path);
+        if (assumes !== undefined && met && possible([...base, not(assumes), ...allKept(w, near.filter((o) => o !== h))])) met = false;
       }
-    });
-    const cutSets = minimal([...sets.values()]);
-    return { can, holds: !cutSets.some((s) => s.length === 0), met, lacking, cutSets, named: minimal([...named.values()]) };
+      if (kept === undefined) continue;
+      // As many promises as can be are kept where what is owed is broken; the others are a set of the fewest. Then again, with one of each set found kept.
+      const promises = near.flatMap((h) => keeps(w, h).map((x) => ({ ...x, h })));
+      const breaking = [...base, not(kept)];
+      while (possible(breaking)) {
+        const holds: Formula[] = [];
+        const broken = promises.filter((x) => { const so = possible([...breaking, ...holds, x.kept]); if (so) holds.push(x.kept); return !so; });
+        for (const [into, any_] of [[sets, false], [named, true]] as const) into.push([...new Set(broken.flatMap((x) => namesOf(w, x.h.path, x.which, any_).map((n_) => `${x.h.contract.name} on ${n_}`)))].sort());
+        if (broken.length === 0) break;
+        breaking.push(any(...broken.map((x) => x.kept)));
+      }
+    }
+    const cutSets = minimal(sets);
+    return { can, clash, holds: !cutSets.some((x) => x.length === 0), met, lacking, cutSets, named: minimal(named) };
   }
-  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true };
+  return { text, ways, ask, loose: maybe !== undefined || v, asserted: alias?.startsWith('assert') === true, numbered: fixed.length > 0 };
 }

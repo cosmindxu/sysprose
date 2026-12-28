@@ -359,13 +359,19 @@ export class FactIndex {
       around.push({ prefix: `${effectiveQualifiedName(this.model, e.id)}::`, decl: e, at: at.slice(up) });
       if (isType(e)) break;
     }
+    // What the nearest of them that has a feature of that name has of a general of it, is its own: `d.v.m` in s1 is of s1's d, whoever says what d is.
+    const inherited = (name: string, head: string | undefined): (typeof around)[number] | undefined => {
+      const by = around.find((a) => effectiveFeatures(this.model, a.decl.id).some((f) => f.attrs.isLibrary !== true && effectiveNameOf(this.model, f) === head));
+      const general = by && this.kindsOf(by.decl).find((g) => name.startsWith(`${effectiveQualifiedName(this.model, g.id)}::`));
+      return general && { prefix: `${effectiveQualifiedName(this.model, general.id)}::`, decl: general, at: by.at };
+    };
     const through = new Set(at[0]?.chain.slice(1) ?? []);
     const vars = o.vars.map((v): ContractVariable => {
       const f = this.model.get(v.featureId);
       const frame = frames?.get(v.path);
       const name = frame === undefined || f === undefined ? v.qualifiedName : `${frame.instance}::${effectiveNameOf(this.model, f) ?? v.path.split('.').pop()!}`;
-      const from = around.find((a) => name.startsWith(a.prefix));
       const [head, ...below] = refSegments(v.path);
+      const from = around.find((a) => name.startsWith(a.prefix)) ?? inherited(name, head);
       let own = name;
       if (about !== undefined && head === effectiveNameOf(this.model, about)) {
         const to = this.walk(levelsOf(subject!), about, below, below.length === 0 ? undefined : v.featureId);
