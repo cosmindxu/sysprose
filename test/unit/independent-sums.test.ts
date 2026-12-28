@@ -1,6 +1,7 @@
 /** ../support/independent/system-formulas decides what random components and systems are held to: here it is held to a plain search over a grid. */
 import { expect, it } from 'vitest';
 import { admissible, counterexample, drawPromises } from '../support/independent/component-promises';
+import { drawDeep } from '../support/independent/deep-promises';
 import { Draw } from '../support/independent/draw';
 import { all, any, is, not, num, plus, pointAt, val, type Formula, type Op, type Point } from '../support/independent/system-formulas';
 
@@ -21,6 +22,13 @@ it('finds a value between two bounds that lie closer than a quarter', () => {
   const c = drawPromises(24163);
   expect(counterexample({ ...c, values: {}, promises: c.promises.slice(1) }, true)).toBeDefined();
   expect(admissible(c, true)).toBe(true);
+});
+
+it('works out by hand-checked systems which promises, broken together, break what is owed', () => {
+  // c.y > 2 and c.y >= 3, j.y = c.y, 2 * e1.y >= 2, and j.y + e1.y >= 4 is owed: 2.5 + 1 is too little, so the second alone breaks it.
+  expect(drawDeep(27029).ask('Top', 'S')!.map((t) => t.cutSets.map((s) => s.join()).sort())).toEqual(Array.from({ length: 2 }, () => ['mr on m', 'p2 on c']));
+  // k.y = c.y = j.y, with c outside of m: what k may not be, j may not be either.
+  expect(drawDeep(27085).ask('mr', 'S::m')!.map((t) => t.cutSets)).toEqual([[['p4 on m.j', 'p4 on m.k']]]);
 });
 
 it('gives a point where all holds, and none only where a grid has none either', () => {
