@@ -22,10 +22,11 @@ async function outcome(body: string, via: 'derive' | 'refine' = 'derive'): Promi
 }
 
 describe('two parts of one type in a derived requirement', () => {
-  for (const [name, value] of [['no value', ''], ['a default', ' default = 1.0'], ['a value', ' = 1.0'], ['an initial value', ' := 1.0']] as const)
+  // A value of theirs is no promise, and no counterexample is one of a car with these: neither is claimed.
+  for (const [name, value, two] of [['no value', '', 'not-refined'], ['a default', ' default = 1.0', 'inconclusive'], ['a value', ' = 1.0', 'inconclusive'], ['an initial value', ' := 1.0', 'inconclusive']] as const)
     it(`are two with ${name} in their type`, async () => {
-      expect(await outcome(`${wheel(value)} ${CAR} ${TOP} ${sum()} derive requirement Low from Top;`)).toBe('not-refined');
-      expect(await outcome(`${wheel(value)} ${CAR} ${TOP} ${sum()} refine requirement Top by Low;`, 'refine')).toBe('not-refined');
+      expect(await outcome(`${wheel(value)} ${CAR} ${TOP} ${sum()} derive requirement Low from Top;`)).toBe(two);
+      expect(await outcome(`${wheel(value)} ${CAR} ${TOP} ${sum()} refine requirement Top by Low;`, 'refine')).toBe(two);
       expect(await outcome(`${wheel(value)} ${CAR} ${TOP} ${of('Low', 'Car', BOTH, need('c.w1.m + c.w2.m <= 2.0'))} derive requirement Low from Top;`)).toBe('refined');
     });
 
@@ -36,7 +37,8 @@ describe('two parts of one type in a derived requirement', () => {
 
   it('are two where the first alone is promised something', async () => {
     const only = of('Low', 'Car', need('c.w1.m <= 2.0'));
-    expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${TOP} ${only} derive requirement Low from Top;`)).toBe('not-refined');
+    expect(await outcome(`${wheel('')} ${CAR} ${TOP} ${only} derive requirement Low from Top;`)).toBe('not-refined');
+    expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${TOP} ${only} derive requirement Low from Top;`)).toBe('inconclusive');
     expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${TOP} ${only} ${of('Low2', 'Car', need('c.w2.m <= 1.0'))} derive requirement Low from Top; derive requirement Low2 from Top;`)).toBe('refined');
   });
 
@@ -48,7 +50,8 @@ describe('two parts of one type in a derived requirement', () => {
   it('assume nothing of each other', async () => {
     const parent = of('Top', 'Car', 'assume constraint { c.w1.m <= 2.0 }', need('c.w1.m <= 3.0'));
     const child = of('Low', 'Car', 'assume constraint { c.w2.m <= 2.0 }', need('c.w1.m <= 3.0'));
-    expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${parent} ${child} derive requirement Low from Top;`)).toBe('not-refined');
+    expect(await outcome(`${wheel('')} ${CAR} ${parent} ${child} derive requirement Low from Top;`)).toBe('not-refined');
+    expect(await outcome(`${wheel(' default = 1.0')} ${CAR} ${parent} ${child} derive requirement Low from Top;`)).toBe('inconclusive');
   });
 });
 

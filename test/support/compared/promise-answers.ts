@@ -2,8 +2,8 @@
  * Refinement, fault trees and the composition of contracts, against the search of ../independent/component-promises.
  *
  * A definite "refined" is wrong where an implementation keeps every promise and every fact of the component and breaks what is
- * owed. "Not refined" is wrong where none keeps the promises alone and breaks it: the three reports read contracts and not
- * the component, so what only its facts rule out is counted and is no fault.
+ * owed. "Not refined" is wrong where none keeps every promise and every fact and breaks it: what only the facts rule out is no
+ * proof, and no refutation either.
  */
 import { composeReport, faultTreeReport, refinementReport } from '../../../src/api/verification';
 import { admissible, bodies, counterexample, drawPromises, drawStated, inherited, pointOf, type Promises, type Stated } from '../independent/component-promises';
@@ -25,8 +25,7 @@ export async function compareRefinement(seeds: Seeds, general = false): Promise<
     if (TRUE.has(outcome)) {
       if (against) tally.wrong(seed, 'FALSE PROOF', `${name} says ${outcome}; y=${against.y} u=${against.u} keeps every promise and fact and breaks what is owed`, c.text);
       else if (!admissible(c, true)) tally.bump(`${name}: ${outcome}, where no component keeps its promises and its facts`);
-    } else if (!counterexample(c, false, assumed)) tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}; no value of the grid keeps the promises and breaks what is owed`, c.text);
-    else if (!against) tally.bump(`${name}: ${outcome}, only by what the facts of the component rule out`);
+    } else if (!against) tally.wrong(seed, 'FALSE REFUTATION', `${name} says ${outcome}; no value of the grid keeps the promises and the facts and breaks what is owed`, c.text);
   };
   // the same question twice: the component within the system, and the two side by side
   for await (const { model, drawn } of loaded(seeds, 12, (seed) => { const c = drawPromises(seed); return { ...c, ...(general ? inherited(c, seed) : { text: bodies(c).one, asked: undefined }) }; }, tally)) {

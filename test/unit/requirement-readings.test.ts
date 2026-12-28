@@ -13,8 +13,8 @@ async function onE(body: string, withValues = false) {
   const g = (await consistencyReport(await load(body), { withValues })).groups.find((x) => x.subject?.typeQualifiedName === 'P::E')!;
   return { outcome: g.outcome, of: g.requirements.map((r) => r.qualifiedName.replace('P::', '')), core: g.core.map((m) => m.requirement?.qualifiedName.replace('P::', '')) };
 }
-const most = async (body: string, freeAll = false, free: string[] = []) =>
-  (await boundsReport(await load(body), { measure: 'P::E::m', sense: 'max', withRequirements: true, freeAll, free })).bounds.map((b) => [b.outcome, b.value])[0];
+const most = async (body: string, freeAll = false, free: string[] = [], measure = 'P::E::m') =>
+  (await boundsReport(await load(body), { measure, sense: 'max', withRequirements: true, freeAll, free })).bounds.map((b) => [b.outcome, b.value])[0];
 
 describe('a requirement in another', () => {
   const inner = 'requirement outer { subject e : E; requirement inner { require constraint { e.m >= 6.0 } } }';
@@ -52,6 +52,15 @@ describe('requirements that contradict each other', () => {
     expect((await most(`${both} requirement c { subject e : E; require constraint { e.m <= 4.0 } }`))![0]).toBe('vacuous');
     const other = 'part def F { attribute n : Real; } requirement a { subject e : F; require constraint { e.n >= 5.0 } } requirement b { subject e : F; require constraint { e.n <= 3.0 } }';
     expect(await most(`${other} requirement c { subject e : E; require constraint { e.m <= 4.0 } }`)).toEqual(['optimum', 4]);
+  }, 60_000);
+});
+
+describe('a requirement on another value that a relation not read concerns', () => {
+  const W = 'private import NumericalFunctions::sum; part def W { attribute w : Real; assert constraint { w >= 5.5 } } part def G { attribute m : Real; attribute n : Real; part ws : W[3]; assert constraint { sum(ws.w) + n <= 5.5 } }';
+  it('leaves open whether there is such a part, so the other value has no end', async () => {
+    const r = await most(`${W} requirement c { subject e : G; require constraint { e.m <= 4.0 } } requirement d { subject e : G; require constraint { e.n > 7.0 } }`, false, [], 'P::G::m');
+    expect(r![0]).toBe('inconclusive');
+    expect(await most(`${W} requirement c { subject e : G; require constraint { e.m <= 4.0 } }`, false, [], 'P::G::m')).toEqual(['optimum', 4]);
   }, 60_000);
 });
 

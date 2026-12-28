@@ -125,13 +125,11 @@ describe('a requirement in the requirement is asked of the part too', () => {
   it.each([
     ['with no subject of its own', 'requirement b { require constraint { c.m <= 5.0 } }'],
     ['of a definition with a subject by another name', 'requirement b : D;'],
-    ['with a subject by the same name', 'requirement b { subject c : C; require constraint { c.m <= 5.0 } }'],
     ['with its subject given', 'requirement b : D { subject k = c; }'],
     ['with a limit of its own', 'attribute lim : Real = 50.0; requirement b { attribute lim : Real = 5.0; require constraint { c.m <= lim } }'],
     ['with a limit given anew', 'requirement b : D { attribute :>> lim = 6.0; }'],
     ['with a limit that is worked out', 'requirement b { attribute half : Real = 2.0; attribute lim : Real = half * 2.0; require constraint { c.m <= lim } }'],
-    ['with a limit worked out from the part', 'requirement b { subject k : C; attribute lim : Real = k.n; require constraint { k.m <= lim } }'],
-    ['with a limit worked out from the part by the name it has around', 'requirement b { attribute lim : Real = c.n; require constraint { c.m <= lim } }'],
+    ['with a limit worked out from the part', 'requirement b { subject k : C = c; attribute lim : Real = k.n; require constraint { k.m <= lim } }'],
     ['where it assumes what holds', 'requirement b { assume constraint { c.n <= 6.0 } require constraint { c.m <= 5.0 } }'],
     ['in a requirement in it', 'requirement a { requirement b : D; }'],
     ['with no name', 'requirement : D;'],
@@ -143,10 +141,32 @@ describe('a requirement in the requirement is asked of the part too', () => {
     expect(rows.find((r) => r.claim === 'refuted')!.of).toMatch(/^P::R::.* in P::c1$/);
     expect(await checked(body)).toEqual(['satisfied', 'violated']);
   });
+  // SysML 7.21.2: the subject is that of the one around it "if a subject parameter is not explicitly declared".
+  it.each([
+    ['by the same name', 'requirement b { subject c : C; require constraint { c.m <= 5.0 } }'],
+    ['by another', 'requirement b { subject k : C; require constraint { k.m <= 5.0 } }'],
+  ])('and is left open where it declares a subject %s and does not say what it is', async (_name, inner) => {
+    const rows = await rowsOf(model(inner));
+    expect(rows.filter((r) => r.of === 'P::R::b in P::c1')).toEqual([]);
+    const [open, ...more] = rows.filter((r) => r.of === 'P::R::b in P::R');
+    expect([open!.claim, more.length]).toEqual(['inconclusive', 0]);
+    expect(open!.detail).toContain('the requirement `b` in it declares a subject of its own and does not say what it is');
+  });
   it('and is met where the part meets it', async () => {
     expect(await claims(model('requirement b : D { attribute :>> lim = 10.0; }'))).toEqual(['proved', 'proved']);
     expect(await claims(model('requirement b { assume constraint { c.n >= 6.0 } require constraint { c.m <= 5.0 } }'))).toEqual(['proved', 'proved']);
-    expect(await claims(model('requirement b { subject k : C; attribute lim : Real = 2.0 * k.n; require constraint { k.m <= lim } }'))).toEqual(['proved', 'proved']);
+    expect(await claims(model('requirement b { subject k : C = c; attribute lim : Real = 2.0 * k.n; require constraint { k.m <= lim } }'))).toEqual(['proved', 'proved']);
+  });
+  // The proof does not read `lim = c.n` where it is written, and takes what it is about for open (./obligations, tellWhatIsUnread).
+  it('and with a limit worked out from the part by the name it has around the check finds it, and no proof is claimed', async () => {
+    const body = model('requirement b { attribute lim : Real = c.n; require constraint { c.m <= lim } }');
+    expect((await at(body)).filter((r) => r.of === 'P::R::b in P::c1').map((r) => r.claim)).toEqual(['inconclusive']);
+    expect(await checked(body)).toEqual(['satisfied', 'violated']);
+  });
+  it('and a name in it is that of the package, though the part has one of that name', async () => {
+    const asked = (clause: string): Promise<string[]> => claims(model(`requirement b { require constraint { ${clause} } }`, 'attribute t : Real = 20.0; attribute u : Real = 1.0;').replace('c.m <= 50.0', 'c.m <= 50.0 * u'));
+    expect(await asked('c.m <= t * u')).toEqual(['proved', 'proved']);
+    expect(await asked('c.t == t * u')).toEqual(['proved', 'refuted']);
   });
   it('each time it is asked', async () => {
     const rows = await at(model('requirement b1 : D { attribute :>> lim = 10.0; } requirement b2 : D;'));
@@ -194,7 +214,7 @@ describe('a verification case of a requirement counts what one in it comes to', 
     ['where nothing else is required', `requirement def R { subject c : C; requirement b { require constraint { c.m <= 5.0 } } } requirement r : R; satisfy r by c1; ${of('r')}`, 'fail'],
     ['where that is met', `${R} requirement r : R; satisfy r by c2; ${of('r')}`, 'pass'],
     ['two deep', `requirement def R { subject c : C; require constraint { c.m <= 50.0 } requirement a { requirement b { require constraint { c.m <= 5.0 } } } } satisfy R by c1; ${of('R')}`, 'fail'],
-    ['with a subject of its own, and satisfied by nothing', `requirement def R { subject c : C; require constraint { c.m <= 50.0 } requirement b { subject k : C; require constraint { k.m <= 0.5 } } } ${of('R')}`, 'fail'],
+    ['with a subject of its own, which is that around it, and satisfied by nothing', `requirement def R { subject c : C; require constraint { c.m <= 50.0 } requirement b { subject k : C = c; require constraint { k.m <= 0.5 } } } ${of('R')}`, 'fail'],
     ['which is one it inherits', `requirement def Q { subject c : C; require constraint { c.m <= 5.0 } } requirement def R :> Q { require constraint { c.m <= 50.0 } } satisfy R by c1; ${of('R')}`, 'fail'],
     ['which is one it inherits, and satisfied by nothing', `requirement def Q { subject c : C; require constraint { c.m <= 0.5 } } requirement r : Q { require constraint { c.m <= 50.0 } } ${of('r')}`, 'fail'],
     ['which is not read', `requirement def D { subject k : C; require constraint { k.m <= 5.0 } } requirement other : D; requirement def R { subject c : C; require constraint { c.m <= 50.0 } ref requirement b :> other; } satisfy R by c2; ${of('R')}`, 'inconclusive'],
@@ -239,7 +259,7 @@ describe('what a requirement gives itself is part of what it says', () => {
     expect((await refinementReport(model)).groups.map((g) => g.outcome)).toEqual(['not-refined']);
     expect((await faultTreeReport(model)).groups.map((g) => g.outcome)).toEqual(['top-event-open']);
   });
-  it('and one that is only a `default` leaves it open', async () => {
-    expect(await outcome(`${P3} requirement Top { subject s : S; attribute lim : Real default = 2.0; require constraint { s.c1.y >= lim } }`)).toBe('inconclusive');
+  it('and one that is a `default` is had as well: no part has another', async () => {
+    expect(await outcome(`${P3} requirement Top { subject s : S; attribute lim : Real default = 2.0; require constraint { s.c1.y >= lim } }`)).toBe('refined');
   });
 });

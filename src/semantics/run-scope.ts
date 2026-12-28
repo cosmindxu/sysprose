@@ -138,6 +138,11 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
       else r = boundReading(model, f) ?? r;
     }
     if (r !== undefined && !('refused' in r) && f !== undefined && subsetElsewise(model, f, partOf(name), r)) r = { refused: 'contradiction' };
+    if (r !== undefined && !('refused' in r) && f !== undefined) {
+      kept.set(name, r); // where two rest on each other
+      const at = partOf(name);
+      if (at !== undefined && restsElsewise(model, f, at, at === contextId ? reading : (n) => runScope(model, at).reading(n))) r = { refused: 'contradiction' };
+    }
     if (r !== undefined && !('refused' in r) && id !== undefined && id === names.get(name)) {
       const check = checkedRead(model, contextId, name);
       const path = name.includes('.');
@@ -225,6 +230,24 @@ function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefine
       const v = valueDerivation(model, s.by.id, new Map());
       if (!('b' in r ? v.b === r.b : 'q' in r && v.q !== undefined && near(quantityIn(v.q, undefined)?.magnitude, quantityIn(r.q, undefined)?.magnitude))) return true;
     }
+  }
+  return false;
+}
+
+/**
+ * Does `f` rest on, or start from, another feature that has no one value in `at` for what subsets it there ({@link subsetElsewise})?
+ * `attribute g = m;` is not the default of m in `part h : H { attribute c :> m = 2; }`.
+ */
+function restsElsewise(model: Model, f: ElementRecord, at: ElementId, read: (name: string) => Reading | undefined): boolean {
+  const { subsets } = restsOf(model);
+  if (subsets.size === 0) return false;
+  const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
+  for (const id of new Set([...restsOn(model, f.id).on, ...(startsFrom(model, f.id) ?? [])])) {
+    const x = model.require(id);
+    const name = effectiveNameOf(model, x);
+    if (id === f.id || name === undefined || x.ownerId === null || !line.has(x.ownerId) || !(subsets.get(id) ?? []).some((s) => line.has(s.of))) continue;
+    const r = read(name);
+    if (r !== undefined && 'refused' in r && r.refused === 'contradiction') return true;
   }
   return false;
 }

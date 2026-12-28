@@ -143,6 +143,15 @@ describe('the row of a machine of a definition', () => {
     expect(r.map((p) => [p.machine.qualifiedName, p.claim])).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h2', 'fail']]);
     expect(r[0]!.detail).toContain(ONLY);
   });
+
+  it('nor is a part passed over where what the value is worked out from is given there by a feature that subsets it', async () => {
+    for (const g of ['= m', ':= m', '= m + 0']) {
+      const m = await load(`item def E; part def H { attribute m : Integer default = 0; attribute g : Integer ${g}; ${st('g == 1')} } part h1 : H { attribute c :> m = 2; }`);
+      const r = behaviourReport(m, { machineId: id(m, 'st'), pattern: 'pattern=absence, scope=globally, p=g == 2' }).properties;
+      expect(r.map((p) => [p.machine.qualifiedName, p.claim]), g).toEqual([['P::H::st', 'pass'], ['P::H::st in P::h1', 'inconclusive']]);
+      expect(r[0]!.detail, g).toContain(ONLY);
+    }
+  });
 });
 
 describe('a state definition whose every use begins later', () => {
