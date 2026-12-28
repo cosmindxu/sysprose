@@ -6,6 +6,8 @@
  * both, with what each says of it (KerML 7.3.2.3). A `default` is the value only where nothing else gives one (KerML 7.4.11), so of
  * a stated value and a default the stated one is the value; of two that differ and are of one kind neither is, and no answer is right.
  * What is said in one part of a type is said of that part alone.
+ *
+ * It must NEVER import from `src/semantics`, nor from anywhere in `src/` (`test/unit/independent-imports.test.ts` checks it).
  */
 import { Draw } from './draw';
 
