@@ -174,3 +174,27 @@ describe('a limit written inside a requirement is no value of the design, wherev
     expect((await onE('requirement top { subject e : E { attribute :>> m = 5.0; } require constraint { e.m <= 4.0 } }')).outcome).toBe('consistent');
   });
 });
+
+describe('a definition is asked, whatever is said beside it', () => {
+  const G = 'requirement def G { subject e : E; require constraint { e.m <= 4.0 } } requirement hi { subject e : E; require constraint { e.m >= 6.0 } }';
+  it.each([
+    ['by one whose subject gives its value and no type', 'part tank : E; requirement g : G { subject e = tank; }'],
+    ['by one whose subject has another name as well', 'part tank : E; requirement g : G { subject t = tank; }'],
+    ['where only an abstract one is of it', 'abstract requirement def A :> G;'],
+    ['through an abstract one', 'abstract requirement def A :> G; requirement g : A;'],
+  ])('%s', async (_, beside) => {
+    expect((await onE(`${G} ${beside}`)).outcome).toBe('inconsistent');
+  });
+});
+
+describe('a set with a requirement about one named thing', () => {
+  const HI = 'part tank : E; requirement hi { subject e : E; require constraint { e.m >= 6.0 } }';
+  const G = 'requirement def G { subject e : E; attribute top : Real default = 4.0; require constraint { e.m <= top } }';
+  it.each([
+    ['of a definition, with a limit that conflicts', `${G} requirement g : G { subject e = tank; attribute :>> top = 5.0; }`],
+    ['of a definition, with one that does not', `${G} requirement g : G { subject e = tank; attribute :>> top = 10.0; }`],
+    ['of none', 'requirement g { subject e : E = tank; require constraint { e.m <= 4.0 } }'],
+  ])('is not told consistent, nor inconsistent: %s', async (_, g) => {
+    expect((await onE(`${HI} ${g}`)).outcome).toBe('inconclusive');
+  });
+});

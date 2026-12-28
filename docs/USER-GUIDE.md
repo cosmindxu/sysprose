@@ -736,7 +736,7 @@ field's change over typed text), `930-987` (`inLibrary`, `userOwner`,
 `sdkIntoLibrary`: nothing added to the standard library), `3384-3415`
 (`createElement`: a new element), `3715-3783` (`reparent`, `reparentMany`: a
 move), `5620-5708` (`libraryNote`: the note that says so), `4141-4154`
-(`applyText`), `4614-4672` (`undo`, `redo`), `5736-5794`
+(`applyText`), `4614-4672` (`undo`, `redo`), `5836-5896`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
