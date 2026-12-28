@@ -42,7 +42,8 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const type = g.subject.typeQualifiedName ?? '';
       const [seed, pkg] = [seedOf(type), type.split('::')[0]!];
       const d = drawn.get(seed)!;
-      const place = d.places.find((p) => `${pkg}::${p.name}` === type)!;
+      const place = d.places.find((p) => `${pkg}::${p.name}` === type);
+      if (place === undefined) { tally.wrong(seed, 'A SET ABOUT WHAT IS NO TYPE', `the requirements on ${type}: ${g.outcome}`, d.text); continue; }
       const members = d.asked.filter((r) => place.kinds.includes(r.of));
       const parts = d.places.filter((p) => !p.name.startsWith('E') && !p.name.startsWith('F'));
       // the set asks for the part that is said to satisfy some of them too
@@ -101,12 +102,12 @@ async function compareEnds(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
 
 /** What is proved or refuted of each clause, under the assumptions of the requirement it is in, that one by itself. */
 async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns>, tally: Tally): Promise<void> {
-  const rows = (await verifyModel(model, { engine: 'smt' })).results.filter((r) => r.requirement !== undefined);
+  const rows = (await verifyModel(model, { engine: 'smt' })).results.filter((r) => r.requirement !== null);
   for (const [seed, d] of drawn) {
     const pkg = packageOf(seed);
     for (const r of d.asked.flatMap((one) => [one, ...one.within])) {
       // A definition is proved with its own limit, where the requirement gives another.
-      const heads = [r.name, ...(r.name.includes('::') || r.limits.length > 0 ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].map((n) => `${pkg}::${n}`);
+      const heads = [r.name, ...(r.name.includes('::') || r.limits.length > 0 ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].filter((n) => n !== r.wider).map((n) => `${pkg}::${n}`);
       const place = d.places.find((p) => p.name === r.of)!;
       for (const { text, is } of r.written) {
         const its = rows.filter((row) => { const [owner, at] = row.requirement!.qualifiedName.split(' in '); return squash(row.expression) === squash(text) && (at === undefined ? heads.includes(owner!) : heads.includes(at)); });
@@ -117,6 +118,28 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
           tally.definite(`a clause: ${row.claim}`);
           if ((row.claim === 'refuted') !== broken) tally.wrong(seed, broken ? 'PROVED, AND A DESIGN BREAKS IT' : 'REFUTED, AND EVERY DESIGN MEETS IT', `${row.requirement!.qualifiedName} \`${row.expression}\`: ${row.claim}`, d.text);
         }
+      }
+    }
+  }
+}
+
+/** What is said of a constraint of `E` in each thing that is one: by its row there, or, where it has none, by all the rows there are. */
+async function compareGoals(model: Model, drawn: ReadonlyMap<number, DrawnDesigns>, tally: Tally): Promise<void> {
+  if (![...drawn.values()].some((d) => d.goals.length > 0)) return;
+  for (const engine of ['smt', 'literal'] as const) {
+    const rows = (await verifyModel(model, { engine })).results.map((r) => ({ at: r.clause.qualifiedName, is: r.claim === 'refuted' ? 'broken' : ['proved', 'vacuous', 'holds-at-values'].includes(r.claim) ? 'met' : undefined }));
+    for (const [seed, d] of drawn) for (const g of d.goals) {
+      const of = `${packageOf(seed)}::E::${g.name}`;
+      const its = rows.filter((r) => r.at.split(' in ')[0] === of);
+      const all = its.length > 0 && its.every((r) => r.is === 'met') ? 'met' : undefined;
+      for (const p of d.places) {
+        const row = its.find((r) => r.at === (p.name === 'E' ? of : `${of} in ${packageOf(seed)}::${p.name}`));
+        const said = row === undefined ? all : row.is;
+        const kind = `a constraint, ${engine}${row === undefined ? ', with no row' : ''}`;
+        const broken = mayHold({ all: [...p.facts, ...p.given, not(g.is)] });
+        if (said === undefined) { tally.open(`${kind}: open, and it is ${broken ? 'not ' : ''}met by every design`); continue; }
+        tally.definite(`${kind}: ${said}`);
+        if ((said === 'broken') !== broken) tally.wrong(seed, `${broken ? 'MET, AND A DESIGN BREAKS IT' : 'BROKEN, AND EVERY DESIGN MEETS IT'}${row === undefined ? ', WITH NO ROW' : ''}`, `${of} of ${p.name}, ${engine}`, d.text);
       }
     }
   }
@@ -133,6 +156,7 @@ export async function compareDesigns(seeds: Seeds, size = 8, drawing = drawDesig
     await compareSets(model, drawn, tally);
     await compareEnds(model, drawn, tally);
     await compareRows(model, drawn, tally);
+    await compareGoals(model, drawn, tally);
   }
   return tally.result;
 }
