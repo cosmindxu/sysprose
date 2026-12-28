@@ -2975,7 +2975,8 @@ function instanceRelationRows(model: Model, rows: readonly Obligation[], memo: D
     for (const { d, name } of values.sort((a, b) => depth(b) - depth(a))) {
       if (isElsewhere(d.instance)) continue;
       const symbol = definitions.symbolOf(d);
-      hold(d.instance, d.reader);
+      // What a reference is given may be in a package, which is read after all these: it says less of each than its own reading.
+      if (!/Package$/.test(model.get(d.reader)?.eClass ?? '')) hold(d.instance, d.reader);
       if (name !== undefined && STEP_KINDS.has(d.feature.eClass)) { if (!isElsewhere(`${d.instance}::${name}`)) hold(`${d.instance}::${name}`, d.feature.id); }
       else if (symbol !== effectiveQualifiedName(model, d.feature.id)) pending.push({ featureId: d.feature.id, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } });
     }
@@ -3213,9 +3214,11 @@ function inheritedAssertRow(model: Model, el: ElementRecord, context: ElementRec
   const instance = { baseId: el.id, contextId: context.id, path, text };
   if ('text' in as) return { ...row, element, instance };
   // A name that names nothing where it is written is a fault of the text, not of this reading.
-  const written = readRelation(model, el, text, memo).encodable;
+  const read = readRelation(model, el, text, memo);
+  const written = read.encodable;
   const encodable: Encodable = written !== true && written.reason === 'unresolved-name' ? written : { reason: 'unread-definition', detail: `what \`${text}\` says in ${at} is not read: ${as.why}` };
-  return { ...row, element, instance, node: null, encodable, status: statusOf(encodable) };
+  // Its names are those of where it is written: around `at`, another thing may have one of them.
+  return { ...row, element, instance, node: null, vars: read.variables, sortPerVar: read.sortPerVar, encodable, status: statusOf(encodable) };
 }
 
 /**

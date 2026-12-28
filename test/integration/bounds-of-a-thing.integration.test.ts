@@ -132,6 +132,23 @@ describe('what has nothing to do with it takes no answer away', () => {
     ]) await holds(`${G} ${says}`, ['p.b', ['open', 'open']]);
     await holds('part def G { attribute a : Real; attribute b : Real; } part def E :> G { ref part q : G = w; assert constraint { a >= 6.0 } } part def S { attribute t : Real; part p : E; assert constraint { NumericalFunctions::max(p.b, t) <= 2.5 } } part s : S { part :>> p { attribute :>> a = 0.5; } } part w : G;', ['P::E::a', [6, 'none']]);
   }, 60_000);
+  it('a constant two parts read, unless what is said of it alone cannot be', async () => {
+    await holds('attribute top : Real = 4.5; part def D { attribute u : Real; attribute v : Real; assert constraint { u <= 5.5 } } part def G { attribute a : Real default = 5.5; attribute b : Real; assert constraint { b == 5.5 } } part k : G; part w : D { attribute :>> u = 8.0; } assert constraint { w.v + top == 4.0 } assert constraint { k.a + top >= 7.5 }',
+      ['k.b', [5.5, 5.5]], ['w.v', ['vacuous', 'vacuous']]);
+    await holds('attribute top : Real = 4.5; assert constraint { top <= 1.0 } part k { attribute b : Real; assert constraint { b <= top } } part l { attribute c : Real; assert constraint { c <= 1.0 } }', ['k.b', ['vacuous', 'vacuous']], ['l.c', ['none', 1]]);
+  }, 60_000);
+  it('nor is a constant unread in a part that is tied to it', () =>
+    holds('attribute top : Real = 5.0; part def D { attribute v : Real; assert constraint { v > 4.5 } } part def E { attribute a : Real; attribute b : Real; ref part q : D = w; assert constraint { b + top >= 0.5 } assert constraint { b < 4.0 } } part k : E; part l : E; part w : D; attribute y : Real = k.a + l.a; assert constraint { y <= 1.5 }',
+      ['k.q.v', [4.5, 'none']], ['l.b', [-4.5, 4]]), 60_000);
+  it('a requirement on another that is not read, though its values are of one type', () =>
+    holds('part def G { attribute a : Real default = 8.0; } part def F :> G { attribute c : Real; } part def S { part p : F; } part l : F { attribute :>> a = 5.5; assert constraint { c - a > 6.0 } } part s : S { part :>> p { attribute :>> a = 0.5; } } requirement r { subject x : S; require constraint { NumericalFunctions::max(x.p.a, 1.0) > 5.5 } }',
+      ['l.c', [11.5, 'none'], REQ], ['s.p.c', ['open', 'open'], REQ]), 60_000);
+  it('a value of another that has the name of a part tied to it', () =>
+    // m is tied to k, and S has an m that no s can have: i = 2 (k.b + 7.5) + 4.5 is at most 2.5.
+    holds(`attribute top : Real = 2.0; part def D { attribute v : Real; } part def G { attribute a : Real; attribute b : Real; } part def E :> G { attribute c : Real = a + 7.0; part e : D[0..1]; ref part q : D = w; } part def F :> E;
+      part def S { attribute m : Real; part p : E; assert constraint { m + top <= 7.5 } } part def M { attribute h : Real = t.b + 7.5; attribute i : Real = 2.0 * h + 4.5; ref part t : E = k; assert constraint { i <= 2.5 } }
+      part k : E; part l : F; part s : S; part w : D; part m : M; assert constraint { w.v - k.b >= 2.5 } requirement r { subject x : S; require constraint { x.m >= 7.5 } }`,
+      ['l.a', ['none', 'none'], { req: true, all: true }], ['k.b', ['none', -8.5], REQ], ['s.m', ['vacuous', 'vacuous'], REQ]), 60_000);
   it('but a value worked out from this one, once something limits it', async () => {
     const G = 'part def G { attribute a : Real; attribute b : Real; } part p : G { assert constraint { b <= 4.0 } }';
     const made = `${G} attribute c : Real = p.b + 1.0; attribute d : Real = c + 1.0;`;

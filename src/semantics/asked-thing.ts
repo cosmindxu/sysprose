@@ -29,7 +29,7 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
 import { clashSentence, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
-import { exprRef, type ExprNode } from './expr';
+import { exprRef, parseExpr, type ExprNode } from './expr';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
@@ -269,6 +269,7 @@ const namesIn = (path: string): string[] => refSegments(path.replace(/\.(?=(?:[^
 class Named {
   private readonly known = new Map<string, ElementRecord | undefined>();
   private readonly texts = new Map<Obligation, { at: ElementRecord[]; isAll: boolean }>();
+  private readonly steps = new Map<Obligation, ReadonlySet<string> | undefined>();
   constructor(private readonly model: Model) {}
   of(st: Statement): ElementRecord[] {
     const out = new Set<ElementRecord>();
@@ -319,6 +320,40 @@ class Named {
     const out = { at, isAll };
     this.texts.set(row, out);
     return out;
+  }
+  /**
+   * Does the text of `row` go by the feature `id`, `q` of `t.q.v`? A name that is not followed down to one value, and what is called
+   * beside the library, may: `t` as a whole is all that t has.
+   */
+  goesBy(row: Obligation, id: ElementId): boolean {
+    if (!this.steps.has(row)) this.steps.set(row, this.stepsOf(row));
+    const steps = this.steps.get(row);
+    return steps === undefined || redefinedLine(this.model, id).some((g) => this.model.has(g) && steps.has(effectiveNameOf(this.model, this.model.require(g)) ?? ''));
+  }
+  private stepsOf(row: Obligation): ReadonlySet<string> | undefined {
+    const scope = elementOf(this.model, row)?.ownerId ?? null;
+    const out = new Set<string>();
+    const isFollowed = (n: ExprNode): boolean => {
+      if (n.kind === 'ref') {
+        const steps = [...(n.qualifier === undefined ? [] : namesIn(n.qualifier)), ...n.path];
+        for (const step of steps) out.add(step);
+        let at = this.start(steps, scope);
+        const from = at === undefined ? -1 : steps.indexOf(effectiveNameOf(this.model, at) ?? '');
+        for (const step of from < 0 ? [] : steps.slice(from + 1)) at = at && effectiveFeatures(this.model, at.id).find((f) => effectiveNameOf(this.model, f) === step);
+        return from >= 0 && at?.eClass === 'AttributeUsage' && !isStructuredByType(this.model, at);
+      }
+      if (n.kind === 'call') return resolveFullName(this.model, n.name, scope)?.attrs.isLibrary === true && n.args.every(isFollowed);
+      if (n.kind === 'unary') return isFollowed(n.operand);
+      if (n.kind === 'binary') return [n.left, n.right].every(isFollowed);
+      if (n.kind === 'if') return [n.cond, n.then, n.else].every(isFollowed);
+      return n.kind === 'num';
+    };
+    // One that is refused may have its text alone.
+    try {
+      return isFollowed(row.node ?? parseExpr(row.expression)) ? out : undefined;
+    } catch {
+      return undefined;
+    }
   }
   private top(steps: readonly string[], scope: ElementId | null): ElementRecord | undefined {
     const el = this.start(steps, scope);
@@ -483,9 +518,9 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     } else if (isOfThing(place)) return true;
     const of = definedBy(rows[0]!);
     if (of !== undefined) return symbols.has(of) || isTwoNumbers(rows[0]!) || (isLimited(rows[0]!) && reads.some((s) => s !== of && !one.has(s) && (isOfThing(s) || (symbols.has(s) && !isShared(s)))));
-    // A number a type gives is read by the type's name, whoever has it: which one is meant, `k.a` or `E::a`, the text says.
-    const ofPackage = (s: string): boolean => tops.of(place) === undefined && !isType(tops.of(s) ?? model.require(r.roots[0]!));
-    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || ofPackage(s)))) || namesOne(st) || named.types(st).some((t) => kinds.has(t.id));
+    // A constant ties nobody to another who reads it. What is said of constants alone holds or does not for all who read one.
+    const ofConstants = tops.of(place) === undefined && reads.every((s) => one.has(s) && tops.of(s)?.eClass === 'AttributeUsage');
+    return reads.some((s) => isOfThing(s) || (symbols.has(s) && (!isShared(s) || ofConstants))) || namesOne(st) || named.types(st).some((t) => kinds.has(t.id));
   };
   /**
    * Is it said in another thing, in a type none of these is of, or by a requirement that is not asked of every one of a type? It is
@@ -523,7 +558,7 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     if (reach === undefined) return false;
     if (reach.symbols.some((s) => symbols.has(s) && !isShared(s))) return true;
     const by = leadingFrom(tops.of(placeOf(model, st.rows[0]!))!);
-    return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => roots.has(f) || by.has(f));
+    return [...reach.features, ...(reach.extraDeps ?? [])].some((f) => (roots.has(f) || by.has(f)) && st.rows.some((row) => named.goesBy(row, f)));
   };
   const held = new Set<S>();
   for (let grew = true; grew; ) {
@@ -566,7 +601,9 @@ export function factsOf<S extends Statement>(r: AskedReading, measure: string, s
     // An assertion with its body elsewhere is read for no instance.
     const holder = elementOf(model, row)?.ownerId;
     if (row.source === 'assert' && row.instance === undefined && row.expression === '' && holder != null && kinds.has(holder)) return true;
-    if (isSaidElsewhere(st)) return isAboutThese(st, reach);
+    // What a requirement asks of any one of a type it asks of these where it is read for them: as it is written it is of others.
+    const isOfAny = st.contract !== undefined && isMade && r.onEvery.has(st.contract.id) && st.rows.every((x) => x.instance === undefined);
+    if (isOfAny || isSaidElsewhere(st)) return isAboutThese(st, reach);
     // A value a type gives by what is not read has the type's name in each of it, though not one value.
     const of = featureOfValue(row);
     if (of !== undefined && isLimited(row) && (row.instance === undefined ? has.has(of) : kinds.has(row.instance.contextId))) return true;
