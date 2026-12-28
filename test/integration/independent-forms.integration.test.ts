@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { compareForms } from '../support/compared/form-answers';
 import { holdTo } from '../support/compared/held-to';
+import { compareUnreadLimits } from '../support/compared/unread-limit-answers';
 import { compareOpenParts } from '../support/compared/open-part-answers';
 import { drawEnds, drawGenerals } from '../support/independent/form-models';
 
@@ -35,4 +36,10 @@ it('every definite answer of a constraint with more than one general is the one 
 // Lost: what is asked of several parts under one name, and of an amount whose limit is on the sum, where the value the kind states is left open.
 it('every definite answer on parts whose stated value is left open is the one the text gives', async () => {
   await holdTo('forms', 40, compareOpenParts, { comparisons: 300, definite: 150 });
+}, 180_000);
+
+// The limit itself is not read, so only what it does not concern has to have an answer.
+it('no end and no design is given past a limit that is not read, whichever way it takes to the value', async () => {
+  const { tally } = await holdTo('forms', 40, compareUnreadLimits, { comparisons: 150, definite: 80 });
+  expect(tally['an end of another level: open'] ?? 0).toBe(0);
 }, 180_000);

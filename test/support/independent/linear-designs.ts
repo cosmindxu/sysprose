@@ -255,7 +255,7 @@ class Designs {
     const [within, written]: [Asked[], Written] = [[], []];
     const body: string[] = [];
     let head = `requirement r${n}`;
-    const shape = d.upTo(7);
+    const shape = d.upTo(9);
     const subject = `subject e : ${about};`;
     if (shape <= 1) {
       body.push(subject);
@@ -276,6 +276,33 @@ class Designs {
       this.out.push(`requirement def A${n} { ${subject} ${first} }`, `requirement def B${n} :> A${n} { ${second} }`);
       head += ` : B${n}`;
       this.forms.push('a special of a definition');
+    } else if (shape === 7) {
+      // a definition with a limit by default, that the requirement or a special of the definition may give another
+      const s = d.of(this.terms);
+      const [op, first, last] = [d.of(OPS), this.limit(), this.limit()];
+      const text = `${of('e', s)} ${op} top`;
+      const [bySpecial, byUsage] = [d.chance(0.4), d.chance(0.6)];
+      this.out.push(`${d.chance(0.3) ? 'abstract ' : ''}requirement def A${n} { ${subject} attribute top : Real default = ${real(first)}; ${d.chance(0.3) ? this.clause('assume', assumes) : ''} require constraint { ${text} } }`);
+      if (bySpecial) this.out.push(`requirement def B${n} :> A${n} { attribute :>> top default = ${real(byUsage ? this.limit() : last)}; }`);
+      head += ` : ${bySpecial ? 'B' : 'A'}${n}`;
+      if (byUsage) body.push(`attribute :>> top = ${real(last)};`);
+      const claim = rel(s.is, op, { [`r${n}.top`]: 1 });
+      limits.push(rel({ [`r${n}.top`]: 1 }, '==', bySpecial || byUsage ? last : first));
+      requires.push(claim);
+      if (byUsage) written.push({ text, is: claim });
+      this.forms.push('a definition with a limit by default');
+    } else if (shape === 8) {
+      // a limit with a structure, whose number its definition states or the requirement does
+      const s = d.of(this.terms);
+      const [op, k] = [d.of(OPS), this.limit()];
+      const [byDefault, restated] = [d.chance(0.5), d.chance(0.3)];
+      const other = byDefault && restated ? this.limit() : k;
+      this.out.push(`attribute def Lims${n} { attribute top : Real ${byDefault ? 'default ' : ''}= ${real(k)}; }`);
+      body.push(subject, `attribute l : Lims${n}${restated ? ` { attribute :>> top = ${real(other)}; }` : ''};`.replace('};', '}'), `require constraint { ${of('e', s)} ${op} l.top }`);
+      const claim = rel(s.is, op, { '': other });
+      requires.push(claim);
+      written.push({ text: `${of('e', s)} ${op} l.top`, is: claim });
+      this.forms.push('a limit with a structure');
     } else {
       // a requirement in it
       body.push(subject);
