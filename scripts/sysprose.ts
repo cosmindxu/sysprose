@@ -211,7 +211,7 @@ import {
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
 import { countedByName } from '../src/semantics/case-rows';
-import { requirementLinks } from '../src/semantics/requirement-links';
+import { derivationsUnread, requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
 import type { Diagnostic, TextRange } from '../src/validation/types';
@@ -1028,6 +1028,9 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
     .filter((c) => !rowList.some((r) => linked.has(`${r.id}|${c.id}`)))
     .map(label);
 
+  // A connection that may be a link and is not read as one is said: a list without it would look complete.
+  const unread = relKinds.includes('Derive') ? derivationsUnread(model).map((u) => ({ statement: qname(model, u.statement), why: u.why })) : [];
+
   const payload = {
     relation,
     relationshipKinds: [...relKinds],
@@ -1046,6 +1049,7 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
     libraryExcluded,
     implicitExcluded,
     unresolvedTypings,
+    ...(unread.length > 0 ? { unread } : {}),
     // `allocate` lists every pair and judges none of their kinds here: SysML v2 §7.15.1 / §8.4.11.1 prescribe no
     // kind-compatibility rule for an allocation, so the fence is said on the report rather than left to a note.
     ...(relation === 'allocate' ? { kindsJudged: false, kindsNote: ALLOCATE_KINDS_NOTE } : {}),
@@ -1063,6 +1067,7 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
       payload.links.map((l) => `${l.fromName} -> ${l.toName}`),
       'no links',
     ),
+    ...unread.map((u) => `  not read as a link: ${u.statement}: ${u.why}`),
     ...(unlinkedColumns.length > 0
       ? [`  nothing links to: ${unlinkedColumns.join(', ')}`]
       : []),
@@ -2600,9 +2605,9 @@ async function reportConsistency(
       : withValues
         ? '  asked at the model’s own values (`--with-values`): the answer is about this requirement set ' +
           'TOGETHER WITH the design point the file states, which is the weaker of the two questions'
-        : `  asked with every literal feature value released (${r.released.length} of them): a consistency ` +
-          'question about a requirement set is not answered by the values that happen to be in the file — ' +
-          '`--with-values` asks the other one',
+        : `  asked with every number the design states released (${r.released.length} of them), and the limits ` +
+          'of the requirements and the constants of packages as written: whether any design can meet a requirement ' +
+          'set is not answered by the values of the one in the file — `--with-values` asks that one',
     // THE READING, on the run as well as on every verdict line. "Consistent"
     // under `assume ⇒ require` and under `assume ∧ require` are different
     // claims about a model, and this is the one the shipped library states —

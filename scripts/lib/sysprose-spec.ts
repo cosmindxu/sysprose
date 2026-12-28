@@ -742,7 +742,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       {
         name: 'with-values',
         kind: 'boolean',
-        doc: 'Ask the weaker question: can the requirements hold together AT THE VALUES THE FILE STATES? By default every feature carrying a literal value is released and only the structural axioms are kept, because a consistency question about a requirement set must not be answered by the values that happen to be in the file. Every verdict line names the mode it was computed in',
+        doc: 'Ask the weaker question: can the requirements hold together AT THE VALUES THE FILE STATES? By default every number the design states is released, because a consistency question about a requirement set must not be answered by the values that happen to be in the file. What a requirement states as a limit and what a package states as a constant stay as written, and so does every equation. Every verdict line names the mode it was computed in',
       },
       {
         name: 'minimize',
@@ -836,7 +836,7 @@ export const COMMANDS: readonly CommandSpec[] = [
         list: true,
         metavar: 'F',
         fallback: 'none — every value the file states is an axiom of the bound',
-        doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every value the file STATES and keeps every equation that says how a quantity is COMPUTED, which is the same rule `consistency` releases under',
+        doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every number the design states and keeps every equation that says how a quantity is COMPUTED, every limit a requirement states and every constant of a package, which is the same rule `consistency` releases under; a limit named here is released',
       },
       {
         name: 'with-requirements',

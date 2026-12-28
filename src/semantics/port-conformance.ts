@@ -346,6 +346,17 @@ export function portItemsOf(model: Model, portId: ElementId): PortItem[] {
   return out;
 }
 
+/**
+ * The direction of the feature `id` as {@link portItemsOf} has it of the outermost port it is in (`b.q.i.x`: of q), and `undefined` where
+ * that is not decided. In no port it is as declared.
+ */
+export function directionSeen(model: Model, id: ElementId): Direction | undefined {
+  let port: ElementId | undefined;
+  for (let at = model.get(model.get(id)?.ownerId ?? ''); at !== undefined && isPortLike(model, at); at = model.get(at.ownerId ?? '')) port = at.id;
+  const item = port === undefined ? undefined : portItemsOf(model, port).find((f) => f.el.id === id);
+  return item === undefined ? effectiveDirection(model, id) : item.direction;
+}
+
 export interface PortMismatch {
   /** The port whose feature found no match: a nested one, where {@link path} leads into it. */
   port: ElementId;

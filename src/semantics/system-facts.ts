@@ -74,11 +74,15 @@ interface Tree {
   facts: Fact[];
   /** The parts that hold a binding or a flow. */
   joining: string[];
+  /** The parts something is stated of, or of one in them. */
+  parts: { name: string; part: ElementRecord }[];
 }
 
 export interface Stated extends Tree {
   /** The types and usages of a package it is stated from, by name. */
   roots: Map<string, ElementRecord>;
+  /** The variants gone into, by place. */
+  variants: ReadonlySet<string>;
 }
 
 const isPackage = (el: ElementRecord | undefined): boolean => el === undefined || el.eClass.endsWith('Package');
@@ -94,6 +98,8 @@ const PATH = new RegExp(String.raw`^\s*${NAME}(?:\s*\.\s*${NAME})*\s*$`, 'u');
 const PATHS = new RegExp(String.raw`(?<![\p{L}\p{N}_.:'])${NAME}(?:\s*(?:\.|::)\s*${NAME})*`, 'gu');
 /** The most parts of one system that are gone into. */
 const MOST = 5000;
+
+const keyOf = (f: Fact): string => [f.row.element.id, f.place, f.of ?? '', ...f.vars.map((v) => v.qualifiedName)].join('\n');
 
 export class FactIndex {
   private readonly asserts = new Map<ElementId, Obligation[]>();
@@ -488,23 +494,24 @@ export class FactIndex {
   }
 
   /** All that is stated of the type or usage `root` of a package, called `name`, and of what it has. */
-  private treeOf(name: string, root: ElementRecord): Tree {
-    const hit = this.trees.get(name);
+  private treeOf(name: string, root: ElementRecord, variants: ReadonlySet<string>): Tree {
+    const key = [name, ...[...variants].filter((v) => v.startsWith(`${name}::`)).sort()].join('\n');
+    const hit = this.trees.get(key);
     if (hit !== undefined) return hit;
-    const tree: Tree = { facts: [], joining: [] };
-    this.trees.set(name, tree);
+    const tree: Tree = { facts: [], joining: [], parts: [] };
+    this.trees.set(key, tree);
     const leads = this.leads();
     const seen = new Set<string>();
     const put = (facts: readonly Fact[]): void => {
       for (const f of facts) {
-        const key = [f.row.element.id, f.place, f.of ?? '', ...f.vars.map((v) => v.qualifiedName)].join('\n');
-        if (!seen.has(key)) tree.facts.push(f);
-        seen.add(key);
+        if (!seen.has(keyOf(f))) tree.facts.push(f);
+        seen.add(keyOf(f));
       }
     };
     let room = MOST;
     const visit = (at: Levels, as: ElementRecord, acts: boolean): void => {
       const here = at[0]!;
+      tree.parts.push({ name: here.name, part: as });
       room -= 1;
       if (this.kindsOf(as).some((g) => this.joining.has(g.id))) tree.joining.push(here.name);
       // What is asserted in an action holds while that is done, if it is.
@@ -512,10 +519,11 @@ export class FactIndex {
       if (isConnection(as)) put(this.openEnds(at, as));
       const called = new Map<string, number>();
       for (const f of effectiveFeatures(this.model, as.id)) {
-        if (f.attrs.isLibrary === true || f.attrs.isVariant === true || isRequirementElement(f) || isKindOf(f.eClass, 'ConstraintUsage')) continue;
+        if (f.attrs.isLibrary === true || isRequirementElement(f) || isKindOf(f.eClass, 'ConstraintUsage')) continue;
         const own = effectiveNameOf(this.model, f) ?? `«${f.eClass}»`;
         called.set(own, (called.get(own) ?? 0) + 1);
         const place: Place = { name: `${here.name}::${own}${called.get(own) === 1 ? '' : `#${called.get(own)}`}`, chain: [...here.chain, f] };
+        if (f.attrs.isVariant === true && !variants.has(place.name)) continue;
         const other = this.other(at, f);
         if (other === 'unread' && !(isConnection(as) && f.attrs.isEnd === true)) put([this.givenWhole(at, f, place)]);
         else if (other === undefined && !this.isWhole(f)) put(this.valueFacts(at, f, place.name));
@@ -578,17 +586,30 @@ export class FactIndex {
     return [this.unlisted(connection, here, '', said ?? `what ${open.map((e) => `\`${effectiveNameOf(this.model, e) ?? ''}\``).join(' and ')} is connected to is not read here`, [...open.map((e) => `${here.name}::${effectiveNameOf(this.model, e) ?? ''}`), ...sides], { called: `what \`${here.name}\` states over its ends` })];
   }
 
+  /** The places on the way the name `n` goes that are variants. */
+  variantsOn(n: string): string[] {
+    const r = this.rootOf(n);
+    if (r === undefined || r.steps.length < 2 || r.steps.some((x) => this.satisfied.has(x))) return [];
+    const way = this.walk([{ name: r.at, chain: [r.root] }], r.root, r.steps);
+    const names = way.name.split('::');
+    const from = names.length - way.chain.length + 1;
+    return way.chain.flatMap((e, i) => (e.attrs.isVariant === true ? [names.slice(0, from + i).join('::')] : []));
+  }
+
   /**
    * All that is stated in the systems the values `names` are in, and of what that reads in turn elsewhere; and the parts that hold a
    * binding or a flow.
    */
   stated(names: readonly ReadName[]): Stated {
-    const out: Stated = { facts: [], joining: [], roots: new Map() };
+    const variants = new Set<string>();
+    const out: Stated = { facts: [], joining: [], parts: [], roots: new Map(), variants };
     const seen = new Set<string>();
     const queue: ReadName[] = [...names];
+    const had = new Set<string>();
     const take = (facts: readonly Fact[]): void => {
       for (const f of facts) {
         out.facts.push(f);
+        had.add(keyOf(f));
         queue.push(...f.vars.map((v) => ({ name: v.qualifiedName, featureId: v.featureId })), ...(f.about ?? []).map((name) => ({ name, featureId: '' as ElementId })));
       }
     };
@@ -599,12 +620,16 @@ export class FactIndex {
       seen.add(key);
       const r = this.rootOf(n.name);
       if (r === undefined) continue;
-      if (r.steps.length > 0 && !out.roots.has(r.at)) {
+      // A system has a variant where something asked is of it: no other is gone into.
+      const more = this.variantsOn(n.name).filter((v) => !variants.has(v));
+      for (const v of more) variants.add(v);
+      if (r.steps.length > 0 && (!out.roots.has(r.at) || more.length > 0)) {
         out.roots.set(r.at, r.root);
-        const tree = this.treeOf(r.at, r.root);
-        out.joining.push(...tree.joining);
+        const tree = this.treeOf(r.at, r.root, variants);
+        out.parts.push(...tree.parts.filter((p) => !out.parts.some((o) => o.name === p.name)));
+        out.joining.push(...tree.joining.filter((j) => !out.joining.includes(j)));
         const ofNoPart = isRequirementElement(r.root) || standsOutright(this.model, r.root);
-        take(tree.facts.map((f) => (ofNoPart && f.kind === 'value' ? { ...f, said: true } : f)));
+        take(tree.facts.filter((f) => !had.has(keyOf(f))).map((f) => (ofNoPart && f.kind === 'value' ? { ...f, said: true } : f)));
       }
       // What a package gives, and what a requirement gives to a feature of its own: of no part of a system.
       const inRequirement = r.steps.some((s) => this.satisfied.has(s));

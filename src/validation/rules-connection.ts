@@ -49,7 +49,7 @@ import {
   declaredDirection,
   directedFeaturesOf,
   declaredDefinitions,
-  effectiveDirection,
+  directionSeen,
   endMismatches,
   payloadDefinition,
   definitionEndsFor,
@@ -364,7 +364,7 @@ export const interfaceEndConformance: ValidationRule = {
  * source and delivers it to an input feature of its target; §7.12.1: a
  * transfer between ports goes from `out` features to matching `in` features.
  * Directions are read through the conjugation of the ports the end is reached
- * through ({@link effectiveDirection}). A payload that does not resolve, or an
+ * through ({@link directionSeen}, the reading of `icd`): where that is not decided, nothing is said of it here. A payload that does not resolve, or an
  * untyped end, gives no finding.
  */
 export const flowEndCompatibility: ValidationRule = {
@@ -433,10 +433,10 @@ export const flowEndCompatibility: ValidationRule = {
         if (port.attrs.isEnd === true || (typeof chain === 'string' && refSegments(chain).length > 2) || el.ownerId === null) return false;
         return port.ownerId === el.ownerId || generalizationsOf(model, el.ownerId).some((g) => g.id === port.ownerId);
       };
-      if (src !== undefined && owned(src) && !ownPort(src, el.attrs.sourceChain) && effectiveDirection(model, src) === 'in') {
+      if (src !== undefined && owned(src) && !ownPort(src, el.attrs.sourceChain) && directionSeen(model, src) === 'in') {
         out.push(mk(`Flow "${name}" takes its payload from ${qualifiedLabel(model, model.get(src)!)}, an \`in\` feature of its port; a flow's source is an output (§7.12.1, §7.16).`, el.id));
       }
-      if (tgt !== undefined && owned(tgt) && !ownPort(tgt, el.attrs.targetChain) && effectiveDirection(model, tgt) === 'out') {
+      if (tgt !== undefined && owned(tgt) && !ownPort(tgt, el.attrs.targetChain) && directionSeen(model, tgt) === 'out') {
         out.push(mk(`Flow "${name}" delivers its payload to ${qualifiedLabel(model, model.get(tgt)!)}, an \`out\` feature of its port; a flow's target is an input (§7.12.1, §7.16).`, el.id));
       }
       // A directed feature OF an occurrence beside the flow (`from a.w`, `w` a feature of the part `a`), not through a
@@ -448,10 +448,10 @@ export const flowEndCompatibility: ValidationRule = {
         const occ = flowEndOccurrence(model, el, id);
         return occ !== undefined && occ.id !== id;
       };
-      if (besideFeature(src) && effectiveDirection(model, src) === 'in') {
+      if (besideFeature(src) && directionSeen(model, src) === 'in') {
         out.push(mk(`Flow "${name}" takes its payload from ${qualifiedLabel(model, model.get(src)!)}, an \`in\` feature; a flow receives its payload from an output feature of its source (SysML v2 §7.16).`, el.id));
       }
-      if (besideFeature(tgt) && effectiveDirection(model, tgt) === 'out') {
+      if (besideFeature(tgt) && directionSeen(model, tgt) === 'out') {
         out.push(mk(`Flow "${name}" delivers its payload to ${qualifiedLabel(model, model.get(tgt)!)}, an \`out\` feature; a flow delivers its payload to an input feature of its target (SysML v2 §7.16).`, el.id));
       }
     }

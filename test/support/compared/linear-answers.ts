@@ -11,13 +11,13 @@ import { drawDesigns, type Asked, type DrawnDesigns, type Place } from '../indep
 import { mayHold, not, rangeOf, type Claim, type End, type Relation } from '../independent/linear';
 import { Tally, loaded, packageOf, seedOf, squash, type Compared, type Seeds } from './compared';
 
-/** Which numbers stand: those of the design and those the requirements state as limits. */
-interface Stands { given: boolean; limits: boolean }
+/** Do the numbers the design gives itself stand? Those a requirement states, its limits, always do. */
+interface Stands { given: boolean }
 
-const requirement = (r: Asked, stands: Stands): Claim => ({ all: [...(stands.limits ? r.limits : []), { any: [not({ all: r.assumes }), { all: r.requires }] }] });
+const requirement = (r: Asked): Claim => ({ all: [...r.limits, { any: [not({ all: r.assumes }), { all: r.requires }] }] });
 const placed = (p: Place, stands: Stands): Claim => ({ all: [...p.facts, ...(stands.given ? p.given : [])] });
 /** What is asked of one thing: what it is, and the requirements on it. */
-const asked = (p: Place, of: readonly Asked[], stands: Stands): Claim => ({ all: [placed(p, stands), ...of.map((r) => requirement(r, stands))] });
+const asked = (p: Place, of: readonly Asked[], stands: Stands): Claim => ({ all: [placed(p, stands), ...of.map(requirement)] });
 
 /** `r4` for whatever of the text belongs to it: `P1::Cap4 in P1::r4::q4`, `P1::A4`. */
 const numberOf = (name: string): string | undefined => /^P\d+::[A-Za-z]+?(\d+)(::|$)/.exec(name)?.[1];
@@ -47,18 +47,17 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const parts = d.places.filter((p) => !p.name.startsWith('E') && !p.name.startsWith('F'));
       // the set asks for the part that is said to satisfy some of them too
       const all = (of: readonly Asked[], stands: Stands): Claim[] => [asked(place, of, stands), ...parts.map((p) => asked(p, of.filter((r) => r.by === p.name), stands))];
-      const answers = [true, false].map((limits) => all(members, { given: withValues, limits: withValues || limits }).every(mayHold));
-      if (g.outcome === 'inconclusive') { tally.open(`${kind}: open, and they ${answers[0] ? 'can' : 'cannot'}`); continue; }
-      if (answers[0] !== answers[1]) { tally.bump(`${kind}: only if a limit is another`); continue; }
+      const stands: Stands = { given: withValues };
+      const can = all(members, stands).every(mayHold);
+      if (g.outcome === 'inconclusive') { tally.open(`${kind}: open, and they ${can ? 'can' : 'cannot'}`); continue; }
       tally.definite(`${kind}: ${g.outcome}`);
       const where = `the requirements on ${type}${withValues ? ' at the values' : ''} (${g.requirements.map((q) => q.qualifiedName.replace(`${pkg}::`, '')).join(', ')})`;
-      const stands: Stands = { given: withValues, limits: withValues };
       if (g.outcome === 'consistent') {
-        if (!answers[0]) { tally.wrong(seed, 'CONSISTENT, AND THEY CANNOT ALL HOLD', where, d.text); continue; }
+        if (!can) { tally.wrong(seed, 'CONSISTENT, AND THEY CANNOT ALL HOLD', where, d.text); continue; }
         const point = g.witness.flatMap((w) => takes(pkg, place.name, w) ?? []);
         if (!mayHold({ all: [asked(place, members, stands), ...point] })) tally.wrong(seed, 'A WITNESS THAT DOES NOT MEET THE SET', `${where}: ${g.witness.map((w) => `${w.symbol} = ${w.value}`).join(', ')}`, d.text);
       } else {
-        if (answers[0]) { tally.wrong(seed, 'INCONSISTENT, AND THEY CAN ALL HOLD', `${where}: ${core(g)}`, d.text); continue; }
+        if (can) { tally.wrong(seed, 'INCONSISTENT, AND THEY CAN ALL HOLD', `${where}: ${core(g)}`, d.text); continue; }
         const some = named(members, g.core.flatMap((m) => (m.requirement === null ? [] : [m.requirement.qualifiedName, m.qualifiedName])));
         if (all(some, stands).every(mayHold)) tally.wrong(seed, 'A CONFLICT THAT IS NONE', `${where}: ${core(g)}`, d.text);
       }
@@ -84,19 +83,17 @@ async function compareEnds(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
     // with a special or a part, a requirement on that is one of `E` only there
     const alone = d.places.length === 1;
     for (const measure of d.measures) for (const freeAll of [false, true]) for (const withRequirements of alone ? [false, true] : [false]) {
-      const answers = [true, false].map((limits) => rangeOf(measure, withRequirements ? asked(place, d.asked, { given: !freeAll, limits: !freeAll || limits }) : placed(place, { given: !freeAll, limits: true })));
+      const range = rangeOf(measure, withRequirements ? asked(place, d.asked, { given: !freeAll }) : placed(place, { given: !freeAll }));
       const kind = `ends${freeAll ? ', released' : ''}${withRequirements ? ', with the requirements' : ''}`;
       const name = `${packageOf(seed)}::E::${measure}`;
       const report = await boundsReport(model, { measure: name, sense: 'both', freeAll, withRequirements });
       for (const b of report.bounds) {
-        const wants = answers.map((a) => (b.sense === 'max' ? a?.high : a?.low));
         const definite = ['optimum', 'supremum', 'infimum', 'unbounded'].includes(b.outcome);
         if (!definite) { tally.open(`${kind}: open`); continue; }
-        if (JSON.stringify(answers[0]) !== JSON.stringify(answers[1])) { tally.bump(`${kind}: only if a limit is another`); continue; }
         tally.definite(`${kind}: ${b.outcome}`);
-        const want = wants[0];
-        const right = answers[0] !== undefined && (want === undefined ? b.outcome === 'unbounded' : b.value !== null && Math.abs(b.value - want.at) < 1e-9 && (b.outcome === 'optimum') === want.taken);
-        if (!right) tally.wrong(seed, 'AN END THAT IS NONE', `${b.sense} of ${name}${freeAll ? ', every value released' : ''}${withRequirements ? ', with the requirements' : ''}: ${b.outcome} ${b.value ?? ''}, and it is ${answers[0] === undefined ? 'that no design is left' : shown(want)}`, d.text);
+        const want = b.sense === 'max' ? range?.high : range?.low;
+        const right = range !== undefined && (want === undefined ? b.outcome === 'unbounded' : b.value !== null && Math.abs(b.value - want.at) < 1e-9 && (b.outcome === 'optimum') === want.taken);
+        if (!right) tally.wrong(seed, 'AN END THAT IS NONE', `${b.sense} of ${name}${freeAll ? ', every value released' : ''}${withRequirements ? ', with the requirements' : ''}: ${b.outcome} ${b.value ?? ''}, and it is ${range === undefined ? 'that no design is left' : shown(want)}`, d.text);
       }
     }
   }

@@ -144,7 +144,7 @@ import {
 import type { PerformedAction } from '../execute';
 import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, openConfigs, parallelRefusal, transitionsOf, type ParCandidates } from './parallel';
 import { onlyWhile, outsideOf, redefinersOf } from './outside';
-import { assertsOf, valuedSubsets } from '../run-scope';
+import { assertsOf, startsFrom, valuedSubsets } from '../run-scope';
 import { ordersSpent, withinOrders } from './region-orders';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
 // One definition of "may this absence be stated", read by this file and by
@@ -4214,19 +4214,9 @@ function readBy(model: Model, machine: ElementRecord, asked: readonly string[]):
     const f = scope.denoted(n) ?? scope.feature(n) ?? scope.around(n);
     if (f !== undefined && isUsage(f.eClass)) for (const id of scope.rests(f).on) behind.add(id);
   }
-  for (const id of behind) for (const x of startsFrom(model, id)) behind.add(x);
+  // A start value (`:=`) is another one where what it is worked out from is given anew.
+  for (const id of behind) for (const x of startsFrom(model, id) ?? []) behind.add(x);
   return { names, behind };
-}
-
-/** What a start value (`:=`) is worked out from: once, and it is another value where one of these is given anew. */
-function startsFrom(model: Model, id: ElementId): ElementId[] {
-  const f = model.get(id);
-  if (f?.ownerId == null || f.attrs.initialValue !== true || typeof f.attrs.value !== 'string') return [];
-  const there = regionScope(model, f.ownerId);
-  return (quantityRefsIn(f.attrs.value) ?? []).flatMap((n) => {
-    const g = there.denoted(n) ?? there.around(n);
-    return g !== undefined && isUsage(g.eClass) ? [...there.rests(g).on] : [];
-  });
 }
 
 /** A feature that has the place of `of` in something, `was` the one of those the machine reads that it all began with. */
@@ -4257,7 +4247,7 @@ function standingFor(model: Model, machine: ElementRecord, behind: ReadonlySet<E
     for (const f of redefinersOf(model).get(id) ?? []) if (!all.has(f.id)) next(f);
     // What a value rests on has those of every part among it.
     for (const s of valuedSubsets(model, id)) if (!own.has(s.of) && !stands.has(s.by.id)) next(s.by, s.of);
-    if (stands.has(id)) for (const x of [...regionScope(model, of.ownerId ?? id).rests(of).on, ...startsFrom(model, id)]) all.add(x);
+    if (stands.has(id)) for (const x of [...regionScope(model, of.ownerId ?? id).rests(of).on, ...(startsFrom(model, id) ?? [])]) all.add(x);
   }
   return { stands, all, own };
 }

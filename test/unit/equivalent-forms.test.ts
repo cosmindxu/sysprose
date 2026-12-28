@@ -13,11 +13,8 @@ import { answersOf } from '../../scripts/lib/answers-of';
 import { compareForms, compareRewrites, type Area } from '../../scripts/lib/equivalent-forms';
 import { REWRITES } from '../../scripts/lib/rewrites';
 
-/**
- * `satisfy R by p`, with the assumption of R inherited and its guarantee its own, or the other way round, and `p` giving a
- * value that the assumption alone reads: `verify` says nothing of `p`, where it does with both in one definition (7.21.2).
- */
-const SILENT: Partial<Record<Area, string[]>> = { contracts: ['assumption inherited', 'guarantee inherited'] };
+/** Forms the tool says nothing of where it answers the others: none now. */
+const SILENT: Partial<Record<Area, string[]>> = {};
 
 /** Forms the tool leaves undecided in every case: right, and a comparison with them tests nothing. */
 const NEVER_DECIDED: Partial<Record<Area, string[]>> = {
