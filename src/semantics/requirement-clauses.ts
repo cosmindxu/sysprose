@@ -57,10 +57,10 @@ export function standsOutright(model: Model, el: ElementRecord): boolean {
   return owner === undefined || owner.eClass.endsWith('Package') || inRequirement(model, owner) || standsOutright(model, owner);
 }
 
-/** Is `el` a requirement, or anywhere in one? What a requirement speaks of is its own, but for its subject, which is what a design has. */
+/** Is `el` a requirement, or anywhere in one, or in what a `satisfy` says of one in its body? What a requirement speaks of is its own, but for its subject, which is what a design has. */
 function inRequirement(model: Model, el: ElementRecord): boolean {
   for (let o: ElementRecord | undefined = el; o !== undefined; o = o.ownerId === null ? undefined : model.get(o.ownerId)) {
-    if (isRequirementElement(o)) return true;
+    if (isRequirementElement(o) || o.eClass === 'Satisfy') return true;
     if (o.attrs.requirementRole === 'subject') return false;
   }
   return false;
