@@ -15,14 +15,17 @@ type End = number | 'none' | 'vacuous' | 'open';
 type Asked = { req?: true; all?: true; free?: string[] };
 const REQ: Asked = { req: true };
 
-const load = async (body: string): Promise<Model> => (await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!;
+const loadText = async (text: string): Promise<Model> => (await loadModelText(text)).model!;
+const load = (body: string): Promise<Model> => loadText(`package P { private import ScalarValues::*; ${body} }`);
 const report = (model: Model, measure: string, { req, all, free }: Asked = {}): Promise<BoundsReport> =>
   boundsReport(model, { measure, sense: 'both', ...(req === undefined ? {} : { withRequirements: true }), ...(all === undefined ? {} : { freeAll: true }), ...(free === undefined ? {} : { free }), timeoutMs: 5_000 });
 const endsOf = (r: BoundsReport): End[] => r.bounds.map((b) => (b.outcome === 'unbounded' ? 'none' : b.outcome === 'vacuous' ? 'vacuous' : b.outcome === 'inconclusive' ? 'open' : b.value!));
 
+type Question = [measures: string, ends: [End, End], how?: Asked];
+
 /** The least and the greatest value of each measure, over one model. */
-async function holds(body: string, ...asked: [measures: string, ends: [End, End], how?: Asked][]): Promise<void> {
-  const model = await load(body);
+const holds = async (body: string, ...asked: Question[]): Promise<void> => holdsOf(await load(body), asked);
+async function holdsOf(model: Model, asked: readonly Question[]): Promise<void> {
   for (const [measures, ends, how] of asked) for (const measure of measures.split(', ')) expect([measure, ...endsOf(await report(model, measure, how))], JSON.stringify(how)).toEqual([measure, ...ends]);
 }
 
@@ -101,7 +104,7 @@ describe('what has nothing to do with it takes no answer away', () => {
     await holds(`part def E { attribute a : Real; part def D { attribute d : Real; assert constraint { d <= 10.0 } } } ${APART}`, ['P::E::D::d', ['none', 10], REQ]);
   }, 60_000);
   it('a part it need not have', () =>
-    holds('part def D { attribute d : Real; } part def E { attribute b : Real; assert constraint { b <= 10.0 } part e : D[0..1]; } requirement r1 { subject x : E; require constraint { x.e.d >= 5.0 } } requirement r2 { subject x : E; require constraint { x.e.d <= 3.0 } }', ['P::E::b', ['none', 10], REQ], ['P::E::e::d', ['vacuous', 'vacuous'], REQ]), 60_000);
+    holds('part def D { attribute d : Real; } part def E { attribute b : Real; assert constraint { b <= 10.0 } part e : D[0..1]; } requirement r1 { subject x : D; require constraint { x.d >= 5.0 } } requirement r2 { subject x : D; require constraint { x.d <= 3.0 } }', ['P::E::b', ['none', 10], REQ], ['P::E::e::d', ['vacuous', 'vacuous'], REQ]), 60_000);
   it('a requirement whose subject is a part, for any other', () =>
     holds(`${E} part p : E; part q : E; requirement r1 { subject x : E = p; require constraint { x.a <= 4.0 } } requirement r2 { subject x : E = p; require constraint { x.a >= 5.0 } }`, ['p.b', ['vacuous', 'vacuous'], REQ], ['P::E::b, q.b', ['none', 10], REQ]), 60_000);
   it('nor what a reference or the end of an interface would have by its type alone', async () => {
@@ -593,4 +596,106 @@ describe('the reason a row gives is about the thing asked', () => {
     expect(await detail(S, 's.w.dia')).toContain('P::s::w::dia: unread-definition, `r` is `w`, and a binding of P::s gives its `dia` a value');
     await holds(S, ['s.w.dia', ['open', 'open']], ['s2.w.dia, P::W::dia', [1, 1]]);
   }, 60_000);
+});
+
+describe('a part that is in no package', () => {
+  const NONE = 'private import ScalarValues::*; part def E { attribute x : Real; assert constraint { x <= 10.0 } } part sys { part p : E { assert constraint { x >= 1.0 } } } part q : E { assert constraint { x <= 4.0 } }';
+  it('is asked what it says itself, however its name is written', async () => {
+    await holdsOf(await loadText(NONE), [['q.x, q::x', ['none', 4]], ['sys.p.x, sys::p::x, sys::p.x', [1, 10]], ['E::x', ['none', 10]]]);
+    await holdsOf(await loadText(`${NONE} attribute top : Real = 7.0; assert constraint { sys.p.x <= top } requirement r { subject e : E; require constraint { e.x >= 2.0 } } part 'my car' : E { assert constraint { x <= 3.0 } }`), [['sys.p.x', [2, 7], REQ], ['q.x', [2, 4], REQ], ["'my car'.x", [2, 3], REQ], ['top', [7, 7]], ['E::x', [2, 10], REQ]]);
+  }, 60_000);
+  it('with all that is said of it by a name at the root of the file', async () => {
+    const E1 = 'private import ScalarValues::*; part def E { attribute x : Real; attribute y : Real; assert constraint { y <= x } } part def S { part e : E; } part s : S; part q : E; part k : E; attribute z : Real = 4.0;';
+    await holdsOf(await loadText(`${E1} bind s.e.x = z; requirement r { subject e : E = q; require constraint { e.x <= 3.0 } } satisfy r by s.e; ref part seen : E = k; assert constraint { seen.x <= 2.0 }`), [['s.e.y', ['none', 4]], ['s.e.y', ['vacuous', 'vacuous'], REQ], ['q.y', ['none', 3], REQ], ['k.y, seen.y', ['none', 2]]]);
+    const { bounds, measure, vacuityCore, requirements } = await report(await loadText(`${E1} requirement r1 { subject e : E; require constraint { e.x >= 5.0 } } requirement r2 { subject e : E; require constraint { e.x <= 3.0 } }`), 's.e.y', REQ);
+    expect([measure?.qualifiedName, vacuityCore, requirements]).toEqual(['s::e::y', ['premise:r1 in s::e', 'premise:r2 in s::e'], ['r1', 'r2']]);
+    expect(JSON.stringify(bounds)).not.toContain('the_file');
+  }, 60_000);
+  it('beside those that are in one', async () =>
+    holdsOf(await loadText(`package P { ${NONE} } private import P::*; part q : E { assert constraint { x <= 2.0 } }`), [['P::q.x', ['none', 4]], ['q.x', ['none', 2]]]), 60_000);
+  it('and a name that names a part is never answered with what its type says', async () => {
+    const model = await load('part def E { attribute x : Real; assert constraint { x <= 10.0 } } part p : E;');
+    const x = [...model.all()].find((e) => e.declaredName === 'x')!;
+    const z3 = await loadZ3();
+    if (z3.absent) throw new Error(z3.reason);
+    const asked = (measureSpelling: string) => checkBounds(model, { backend: z3, measureId: x.id, measureSpelling, sense: 'max' });
+    expect((await asked('P::E::x')).bounds[0]).toMatchObject({ outcome: 'optimum', value: 10 });
+    expect((await asked('x')).bounds[0]).toMatchObject({ outcome: 'optimum', value: 10 });
+    expect((await asked('p.nowhere.x')).bounds[0]).toMatchObject({ outcome: 'inconclusive', value: null });
+  }, 60_000);
+});
+
+describe('a part that is one of several variants', () => {
+  const ENG = 'part def Eng { attribute pw : Real; assert constraint { pw >= 0.0 } }';
+  const VARIATION = `${ENG} part def Car { variation part eng : Eng { variant part small { assert constraint { pw <= 3.0 } } variant part big { assert constraint { pw <= 5.0 } } } attribute z : Real; assert constraint { z <= 1.0 } } part car : Car;`;
+  it('is open where they say something of their own, and the variation is named', async () => {
+    await holds(VARIATION, ['car.eng.pw, P::Car::eng::pw', ['open', 'open']], ['car.eng.small.pw', [0, 3]], ['car.eng.big.pw', [0, 5]], ['P::Eng::pw', [0, 'none']]);
+    expect((await report(await load(VARIATION), 'car.eng.pw')).bounds[1]!.detail).toContain('P::car::eng');
+    await holds(`${ENG} variation part eng : Eng { variant part small { assert constraint { pw <= 3.0 } } variant part big; } part one :> eng;`, ['eng.pw, one.pw', ['open', 'open']]);
+  }, 60_000);
+  it('so where their types say it, or what is asked of these', async () => {
+    const CHOICE = 'variation part def Choice :> Eng { variant part small : Small; variant part big : Big; } part car { part eng : Choice; } part van { part eng : Choice; attribute z : Real; assert constraint { z <= eng.pw } }';
+    await holds(`${ENG} part def Small :> Eng { assert constraint { pw <= 3.0 } } part def Big :> Eng { assert constraint { pw <= 5.0 } } ${CHOICE}`, ['car.eng.pw, P::Choice::pw, van.z', ['open', 'open']]);
+    await holds(`${ENG} part def Small :> Eng; part def Big :> Eng; ${CHOICE} requirement r { subject s : Small; require constraint { s.pw <= 3.0 } }`, ['car.eng.pw, P::Choice::pw', ['open', 'open'], REQ], ['car.eng.pw, P::Choice::pw', [0, 'none']]);
+    await holds(`${ENG} part def Core { attribute t : Real; assert constraint { t <= 1.0 } } part def Small :> Eng { part core : Core; bind core.t = pw; } part def Big :> Eng; ${CHOICE}`, ['car.eng.pw', ['open', 'open']]);
+  }, 60_000);
+  it('and not where they say nothing', () =>
+    holds(`${ENG} part car { variation part eng : Eng { variant part small; variant part big : Eng; } attribute z : Real; assert constraint { z <= 1.0 } }`, ['car.eng.pw', [0, 'none']], ['car.z', ['none', 1]]), 60_000);
+  it('one that cannot be leaves the others', () =>
+    holds('part def Eng { attribute cap : Real; assert constraint { cap >= 5.0 } } part car { variation part eng : Eng { variant part small : Eng { attribute :>> cap = 3.0; } variant part big : Eng { attribute :>> cap = 6.0; } } attribute z : Real; assert constraint { z <= 1.0 } }', ['car.eng.cap, car.z', ['open', 'open']], ['car.eng.small.cap', ['vacuous', 'vacuous']], ['car.eng.big.cap', [6, 6]]), 60_000);
+  it('what is said of the variation is said of the variant it is', async () => {
+    const SAID = (outside: string): string => `${ENG} part def Car { variation part eng : Eng { variant part small { assert constraint { pw <= 3.0 } } variant part big { assert constraint { pw <= 5.0 } } } ${outside} } part car : Car;`;
+    await holds(SAID('assert constraint { eng.pw >= 4.0 }'), ['car.eng.big.pw, car.eng.small.pw', ['open', 'open']]);
+    await holds(`${SAID('')} requirement r { subject e : Eng; require constraint { e.pw >= 4.0 } } requirement q { subject c : Car; require constraint { c.eng.pw >= 4.0 } }`, ['car.eng.big.pw', ['open', 'open'], REQ]);
+    await holds(`${SAID('')} requirement r { subject e : Eng; require constraint { e.pw >= 4.0 } }`, ['car.eng.big.pw', [4, 5], REQ]);
+  }, 60_000);
+});
+
+describe('a part that need not be there', () => {
+  const C = (z: string, more = ''): string => `part def O { attribute z : Real; ${z} } part def C { part opt : O [0..1]; attribute x : Real; attribute y : Real; assert constraint { x <= opt.z } assert constraint { y <= 2.0 } ${more} } part c : C;`;
+  const NOT = 'assert constraint { z <= 4.0 } assert constraint { z >= 5.0 }';
+  it('and is read by a relation of what it is in: an end is one with it and without it, or none is given', async () => {
+    await holds(C(NOT), ['c.x, c.y, P::C::x, P::C::y', ['open', 'open']], ['c.opt.z', ['vacuous', 'vacuous']]);
+    // What x is without it has no end.
+    await holds(C('assert constraint { z <= 4.0 }'), ['c.x, P::C::x', ['none', 'open']], ['c.y, P::C::y', ['none', 2]], ['c.opt.z', ['none', 4]]);
+    await holds(C('assert constraint { z <= 4.0 } assert constraint { z >= 2.0 }', 'assert constraint { x <= 1.0 }'), ['c.x', ['none', 1]]);
+    await holds(C(NOT, 'assert constraint { y >= 3.0 }'), ['c.x, c.y', ['vacuous', 'vacuous']]);
+    expect((await report(await load(C(NOT)), 'c.x')).bounds[1]!.detail).toContain('`P::c::opt`');
+  }, 120_000);
+  it('whoever says it: a requirement on what it is in, a relation of the package, one that is not read', async () => {
+    const D = (more: string): string => `part def O { attribute z : Real; ${NOT} } part def C { part opt : O [0..1]; attribute y : Real; assert constraint { y <= 2.0 } } part c : C; ${more}`;
+    await holds(D(''), ['c.y', ['none', 2]]);
+    await holds(D('requirement r { subject s : C; require constraint { s.opt.z >= 1.0 } }'), ['c.y', ['open', 'open'], REQ], ['c.y', ['none', 2]]);
+    // What is asked of E itself cannot be met by one that has such a part, and whether one without it meets it is not told.
+    await holds('part def D { attribute d : Real; } part def E { attribute b : Real; assert constraint { b <= 10.0 } part e : D[0..1]; } requirement r1 { subject x : E; require constraint { x.e.d >= 5.0 } } requirement r2 { subject x : E; require constraint { x.e.d <= 3.0 } }', ['P::E::b', ['open', 'open'], REQ], ['P::E::e::d', ['vacuous', 'vacuous'], REQ]);
+    await holds(D('requirement r { subject o : O; require constraint { o.z >= 1.0 } }'), ['c.y', ['none', 2], REQ]);
+    await holds(D('assert constraint { c.opt.z >= 1.0 }'), ['c.y', ['open', 'open']]);
+    await holds(D('assert constraint { NumericalFunctions::max(c.opt.z, 1.0) <= 0.5 }'), ['c.y', ['open', 'open']]);
+  }, 120_000);
+  it('one asked for in it is there, with all that holds of it', () =>
+    holds('part def O { attribute z : Real; attribute w : Real; assert constraint { z <= 3.0 } assert constraint { w >= 5.0 } assert constraint { w <= 4.0 } } part def C { part opt : O [0..1]; attribute y : Real; assert constraint { y <= 2.0 } } part c : C;', ['c.opt.z, P::C::opt::z', ['vacuous', 'vacuous']], ['c.y', ['none', 2]]), 60_000);
+});
+
+describe('what is asked of one and said of others', () => {
+  const PLANES = 'part def Plane { attribute m : Real; assert constraint { m <= 1000.0 } } part plane : Plane; part other : Plane;';
+  const HEAVY = 'requirement def Heavy { subject p : Plane; require constraint { p.m <= 90.0 } }';
+  it('a requirement definition is asked of those its requirements name, where each names one', async () => {
+    await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; }`, ['plane.m, P::Plane::m', ['none', 1000], REQ], ['other.m', ['none', 90], REQ]);
+    // One that names none asks it of each, and so it is where a part is said to satisfy the definition.
+    await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; } requirement each : Heavy;`, ['plane.m, other.m', ['none', 90], REQ]);
+    await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; } satisfy Heavy by plane;`, ['plane.m, other.m', ['none', 90], REQ]);
+    await holds(`${PLANES} ${HEAVY} satisfy Heavy by other;`, ['plane.m, other.m', ['none', 90], REQ]);
+  }, 60_000);
+  it('a binding that names a type, asked of one more of it: whether it holds of the others too is not told', async () => {
+    const D = 'part def D { attribute u : Real; assert constraint { u == 0.0 } } part def E { attribute x : Real; } part p : E; bind D::u = E::x;';
+    await holds(`${D} part w : D;`, ['P::D::u, P::E::x, p.x, w.u', [0, 0]]);
+    await holds(`${D} part w : D { assert constraint { u >= 4.0 } }`, ['P::D::u', ['open', 'open']], ['p.x, w.u, P::E::x', ['vacuous', 'vacuous']]);
+    expect((await report(await load(`${D} part w : D { assert constraint { u >= 4.0 } }`), 'P::D::u')).bounds[1]!.detail).toContain('`P::w`');
+  }, 60_000);
+  it('a usage of a usage has the values it has by it, though they are not read', async () => {
+    const model = await load('part def E { attribute x : Real; } part base : E { assert constraint { x <= 3.0 } } part one :> base { assert constraint { x >= 1.0 } }');
+    for (const measure of ['P::one::x', 'one.x']) expect([measure, ...endsOf(await report(model, measure))]).toEqual([measure, 'open', 'open']);
+  }, 60_000);
+  it('an initial value is one the value may leave', () =>
+    holds('part def E { attribute x : Real := 4.0; attribute y : Real; assert constraint { x <= 10.0 } assert constraint { y <= x } } part p : E;', ['p.x, p.y, P::E::x', ['open', 'open']]), 60_000);
 });

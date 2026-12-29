@@ -2503,7 +2503,7 @@ that load lose something on a save, all through a file of theirs with a syntax e
       proved by `verify`. `refine`, `compose` and `fault-tree` leave it undecided and say so (2026-12-28).
 - [ ] **A `satisfy` by a part that is not of the subject's type is neither judged nor mentioned.** The standard states no rule on the type.
 - [ ] **"Proved" is said over an initial value (`:=`) the model's own behaviour changes.** The load names it; the row of `verify`, its record
-      and the exit code do not.
+      and the exit code do not. `bounds` gives no end over such a value.
 - [ ] **The old name of a feature a redefinition renames is still read inside**, where an outer feature may have that name now.
 - [ ] **A plain `constraint` that is false is "violated" and "refuted"**, though the standard does not assert it. The guide says so; the
       list of deviations in docs/CONFORMANCE.md does not.
@@ -2649,6 +2649,15 @@ every reader, which is why comparing the readers never showed them.
       `bounds` says that b is at most 10. With `y = g.w + 1.0` it says `vacuous`. What is not read brings no other part in
       (`factsAbout` in src/semantics/asked-thing.ts), and a relation that one value alone can meet is set aside (`isMetByOne` in
       src/semantics/bounds.ts). To bring in each part such a relation names will leave right answers undecided; count these first.
+- [ ] **`bounds` gives no end for a thing with a part of multiplicity `[0]`** (2026-12-29, published version too): `part def C { part no : Bad
+      [0]; attribute x : Real; assert constraint { x <= 6.0 } }`, where a Bad cannot be: x is at most 6, for there is no such part. The
+      answer is undecided, and its reason is an odd sentence on `'no, of which the multiplicity 0 leaves none'` (`withholdAbsent` in
+      src/semantics/path-values.ts gives the part that text as a value, and `factsAbout` takes it for a reference it cannot follow).
+- [ ] **`bounds` reads a variation as one thing, and leaves it open where its variants say something of their own** (2026-12-29): with one
+      reading for each variant the ends would be the widest of theirs, and a value beside it (`car.z`) would keep its own.
+- [ ] **A name at the root of a file, in no package, is not read in the relations there** (2026-12-29): with `part p : E;` and `attribute
+      top : Real = 7.0;` in no package, `assert constraint { p.x <= top }` is `unresolved-name` in `verify`. `bounds` reads such a file as
+      if it stood in one package (`inOnePackage` in src/semantics/bounds.ts), which the other commands could do as well.
 - [ ] **Save keeps the old name in every `import` after a package is renamed or an element moved** (2026-12-28; first of the next
       release). The saved file does not load as it was, or takes another definition of the same name. `importedName` in
       src/text/serializer.ts is the text it was read with; an alias follows the rename, an import does not.

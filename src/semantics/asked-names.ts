@@ -6,9 +6,9 @@ import { isDefinition, type ElementId, type ElementRecord, type Model } from '@c
 import { refSegments } from '@core/names';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import { isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
+import { isAsserted, isStructuredByType, type Denotation, type sharedDefinitions } from './defining-equation';
 import { exprRef, keySegment, parseExpr, refText, type ExprNode } from './expr';
-import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, namedByVariant, variantGeneral } from './inheritance';
 import { featureOfValue, redefinedLine, type Obligation } from './obligations';
 import { STEP_KINDS } from './path-values';
 import type { Statement } from './asked-thing';
@@ -353,4 +353,25 @@ export function defaultsBound(model: Model, held: readonly Obligation[]): (Secon
       row, symbol: v.qualifiedName, feature: model.require(v.featureId), name: v.qualifiedName, why: `\`${v.path}\` has a default, and a binding gives it another value: which one it has is not read`,
     }));
   });
+}
+
+/** What says nothing by itself of the values it is among: a feature, a definition, what it does, what it is a kind of, a note. */
+const SAYS_NOTHING = /^((Attribute|Part|Item|Port|Reference|Occurrence|Enumeration|Metadata|\w*(Action|State|Case|View|Viewpoint|Rendering|Transition|Calculation))Usage|\w*(Definition|Typing|Specialization|Subclassification|Subsetting|Redefinition|Conjugation|Documentation|Comment|Representation|Membership|Import))$/;
+
+/**
+ * The variants `part` may be, where it is a variation and is made none of them; and does one say more than the variation: itself, by its
+ * type or by what is in it, or does a requirement ask it of its type (`subjects`)? What value one gives is left unread before that
+ * ({@link ./path-values}).
+ */
+export function variantsOfOne(model: Model, definitions: ReturnType<typeof sharedDefinitions>, part: ElementRecord, subjects: ReadonlySet<ElementId>): { variants: ElementRecord[]; saysMore: boolean } {
+  const line = (id: ElementId): ElementRecord[] => [model.require(id), ...generalizationsOf(model, id)].filter((g) => g.attrs.isLibrary !== true);
+  const kinds = line(part.id);
+  const isChosen = (g: ElementRecord): boolean => kinds.some((k) => variantGeneral(model, k.id).includes(g));
+  const variants = kinds.filter((g) => g.attrs.isVariation === true && g.eClass !== 'EnumerationDefinition' && !isChosen(g)).flatMap((g) => model.children(g.id).filter((v) => v.attrs.isVariant === true));
+  const names = new Set(variants.map((v) => keySegment(effectiveNameOf(model, v) ?? '')));
+  const has = (el: ElementRecord): Map<ElementId, ElementRecord> =>
+    new Map([el, ...namedByVariant(model, el)].flatMap((x) => [x.id, ...[...definitions.denote(x.id)].flatMap(([path, d]) => (names.has(/^(?:'(?:\\.|[^'\\])*'|[^.]+)/.exec(path)?.[0] ?? '') ? [] : [d.feature.id]))]).flatMap(line).map((g) => [g.id, g] as const));
+  const all = variants.length === 0 ? undefined : has(part);
+  const says = (g: ElementRecord): boolean => subjects.has(g.id) || model.children(g.id).some((c) => isAsserted(c) || !SAYS_NOTHING.test(c.eClass));
+  return { variants, saysMore: variants.some((v) => [...has(v).values()].some((g) => !all!.has(g.id) && says(g))) };
 }

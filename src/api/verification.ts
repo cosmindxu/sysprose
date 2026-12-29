@@ -134,6 +134,7 @@ import {
 import { FAULT_HYPOTHESIS_QUALIFIED_NAME } from '../semantics/verification-vocabulary';
 import {
   checkBounds,
+  inOnePackage,
   namedByType,
   prepareBounds,
   AXIOMS_ONLY_NOTE,
@@ -2972,6 +2973,15 @@ export interface BoundsReport {
  * exists.
  */
 export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
+  const packaged = inOnePackage(model);
+  if (packaged !== undefined) {
+    try {
+      const report = await boundsReport(packaged.model, { ...opts, measure: packaged.within(opts.measure), ...(opts.free === undefined ? {} : { free: [...opts.free].map(packaged.within) }) });
+      return { ...packaged.without(report), modelVersion: modelVersionOf(model, opts.sourceText) };
+    } catch (e) {
+      throw e instanceof VerifyOptionError ? new VerifyOptionError(packaged.without(e.message)) : e;
+    }
+  }
   const reading = pathValuesNested(model);
   return withWritten(reading, await boundsRead(reading, opts));
 }
