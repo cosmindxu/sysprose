@@ -16,6 +16,7 @@ import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-
 import { said, withWritten } from '@semantics/written-text';
 import { withheldChecksSteps } from '@semantics/withheld';
 import { drain, isStatementLabel, type Steps } from '@core/index';
+import { takenForAnother } from '@semantics/requirement-clauses';
 import {
   type AttrValue,
   type ElementId,
@@ -61,6 +62,7 @@ import {
 } from '../semantics/index';
 import { dimEqual, dimToString } from '../semantics/units';
 import { evaluate, parseExpr, type ExprNode } from '../semantics/expr';
+import { asKept } from '../semantics/numbers-put-in';
 import {
   dimensionClaimDetail,
   dimensionalFacets,
@@ -764,6 +766,40 @@ const requirementSubject: ValidationRule = {
   },
 };
 
+/** `requirement r { subject a : A; subject b : B; }`: there is one subject at most (SysML v2 §8.3.21.8, §8.3.21.9, §8.3.22.2). */
+const oneSubject: ValidationRule = {
+  id: 'one-subject',
+  description: 'A requirement or a case declares more than one subject.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    const own = new Map<ElementId, ElementRecord[]>();
+    for (const el of model.all()) {
+      if (el.attrs.requirementRole === 'subject' && el.ownerId !== null && !isLibraryElement(el)) own.set(el.ownerId, [...(own.get(el.ownerId) ?? []), el]);
+    }
+    return [...own].flatMap(([id, subjects]) =>
+      subjects.length < 2
+        ? []
+        : [mk(`${label(model, model.require(id))} declares ${subjects.length} subjects (${subjects.map((s) => `\`${effectiveNameOf(model, s) ?? 'one with no name'}\``).join(', ')}), and it may have one.`, subjects[1]!.id)],
+    );
+  },
+};
+
+/** `satisfy p by a;` where p is a part: only a requirement can be satisfied (SysML v2 §8.3.21.10). */
+const satisfiesNoRequirement: ValidationRule = {
+  id: 'satisfy-no-requirement',
+  description: 'A satisfy statement names something that is not a requirement.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    return model.ofKind('Satisfy').flatMap((el) => {
+      const named = model.get((el.target ?? [])[0] ?? '');
+      if (isLibraryElement(el) || named === undefined || isKindOf(named.eClass, 'RequirementUsage') || isKindOf(named.eClass, 'RequirementDefinition')) return [];
+      return [mk(`\`${label(model, named)}\` is no requirement, so nothing is satisfied by this statement.`, el.id)];
+    });
+  },
+};
+
 /** True when {@link requirementSubject} names this element: the missing subject is its own to mend. */
 function lacksSubject(model: Model, el: ElementRecord): boolean {
   // A subrequirement takes its container's subject (§7.21.2), so where the container is without one, that is said once.
@@ -1148,6 +1184,15 @@ function regionChildOf(model: Model, ownerId: ElementId, id: ElementId): Element
   return cur?.id === ownerId ? child : undefined;
 }
 
+/**
+ * The relationships that say something of what they are written in. Any other may stand at the root of a file (`satisfy r by a;`,
+ * `connect a.o to b.i;`, an import), which is a namespace (§8.2.2.5.1) and here no element.
+ */
+const OF_ITS_SPECIFIC: ReadonlySet<string> = new Set([
+  ...['Specialization', 'Subclassification', 'FeatureTyping', 'Subsetting', 'Redefinition', 'ReferenceSubsetting', 'CrossSubsetting', 'Conjugation'],
+  ...['TransitionFeature', 'Verify', 'Expose', 'FeatureValue', 'ResultExpressionMembership', 'VariantMembership'],
+]);
+
 /** (11) A relationship element with no owner. */
 const orphanRelationship: ValidationRule = {
   id: 'orphan-relationship',
@@ -1158,9 +1203,7 @@ const orphanRelationship: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.all()) {
       if (isLibraryElement(el)) continue;
-      // An import at the head of a file is the root namespace's (KerML §8.2.3.5.4), which is no element.
-      if (el.eClass === 'NamespaceImport' || el.eClass === 'MembershipImport') continue;
-      if (isRelationship(el.eClass) && el.ownerId === null) {
+      if (el.ownerId === null && OF_ITS_SPECIFIC.has(el.eClass)) {
         out.push(mk(`Orphan «${el.eClass}» relationship is not owned.`, el.id));
       }
     }
@@ -1521,6 +1564,26 @@ const connectorEndNotFeature: ValidationRule = {
 
 /* ───────────────────────── semantic rules (KerML) ──────────────────────── */
 
+/** Is the value of `el` a number too large or too small for this tool to keep (`1e400`)? */
+const isNotKept = (el: ElementRecord): boolean =>
+  typeof el.attrs.value === 'number' && asKept(asString(el.attrs.valueText)?.replace(/^\s*[-+]\s*/, '') ?? String(Math.abs(el.attrs.value))) === undefined;
+
+/** `attribute x : Real = 1e400;`: the number is right as it is written, but nothing is worked out from it. */
+const numberNotKept: ValidationRule = {
+  id: 'number-not-kept',
+  description: 'A number too large or too small for this tool to calculate with.',
+  severity: 'info',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    return model
+      .ofKind('AttributeUsage', 'AttributeDefinition', 'EnumerationUsage')
+      .filter((el) => !isLibraryElement(el) && isNotKept(el))
+      .map((el) =>
+        mk(`The number ${asString(el.attrs.valueText) ?? ''} of ${label(model, el)} is too ${Math.abs(Number(el.attrs.value)) > 1 ? 'large' : 'small'} for this tool to calculate with. It is kept in the file, and nothing is worked out from it.`, el.id),
+      );
+  },
+};
+
 /**
  * (13) An attribute's stored literal value is inconsistent with its declared
  * numeric/Boolean/String type family (e.g. `count : Integer = 3.5`, or a String
@@ -1536,7 +1599,7 @@ const valueTypeMismatch: ValidationRule = {
     const out: Diagnostic[] = [];
     for (const el of model.ofKind('AttributeUsage', 'AttributeDefinition', 'EnumerationUsage')) {
       if (isLibraryElement(el)) continue;
-      if (valueConformsToType(model, el.id) !== 'mismatch') continue;
+      if (valueConformsToType(model, el.id) !== 'mismatch' || isNotKept(el)) continue;
       out.push(
         mk(
           `Value ${JSON.stringify(el.attrs.value)} of ${label(model, el)} is inconsistent with its declared type "${
@@ -1670,9 +1733,18 @@ const redefinitionNotInherited: ValidationRule = {
       if (ownerId === null || ownerId === target.ownerId) continue; // own sibling: rule 14b
       const owner = model.get(ownerId);
       if (owner === undefined || !(isUsage(owner.eClass) || owner.eClass.endsWith('Definition'))) continue;
-      if ([...generalizationsOf(model, ownerId), ...borrowedGenerals(model, ownerId)].some((g) => g.id === target.ownerId)) continue;
       const ownerName = owner.declaredName ?? owner.declaredShortName ?? label(model, owner);
       const targetOwner = model.get(target.ownerId);
+      if ([...generalizationsOf(model, ownerId), ...borrowedGenerals(model, ownerId)].some((g) => g.id === target.ownerId)) {
+        if (target.attrs.visibility !== 'private' || model.require(redefiningId).attrs.implicit === true) continue;
+        out.push(
+          mk(
+            `Redefinition of "${target.declaredName ?? target.declaredShortName ?? redefinedId}" in ${ownerName} names a private feature of ${targetOwner?.declaredName ?? 'another element'}, which ${ownerName} does not inherit: a feature redefines only a feature its owner inherits. It is read here as if it were inherited; write \`protected\` there, or give ${ownerName} a feature of its own.`,
+            redefiningId,
+          ),
+        );
+        continue;
+      }
       out.push(
         mk(
           `Redefinition of "${target.declaredName ?? target.declaredShortName ?? redefinedId}" in ${ownerName} names a feature of ${targetOwner?.declaredName ?? 'another element'}, which ${ownerName} does not specialise: a feature redefines only a feature its owner inherits.`,
@@ -1728,14 +1800,10 @@ export function unevaluatedConstraintFinding(
  * and not for that subject, and nothing else says so.
  */
 function requirementsNotTaken(model: Model): { clause: string; message: string }[] {
-  return model.ofKind('ConstraintUsage').flatMap((c) => {
-    if (c.attrs.refers !== true || (c.attrs.requirementRole !== 'require' && c.attrs.requirementRole !== 'assume')) return [];
-    if (isLibraryElement(c) || c.attrs.implicit === true || c.ownerId === null || isNonNormativeStatement(model, c.ownerId)) return [];
-    const subject = model.children(c.id).find((s) => s.attrs.requirementRole === 'subject' && typeof s.attrs.value === 'string');
-    if (subject === undefined) return [];
-    const name = c.declaredName ?? 'it';
-    return [{ clause: c.id, message: `Constraint could not be evaluated: \`${label(model, model.get(c.ownerId)!)}\` takes in \`${name}\` for a subject of its own, \`${String(subject.attrs.value)}\`, and this tool judges \`${name}\` where it is written alone.` }];
-  });
+  return takenForAnother(model).map(({ clause, by, name, subject }) => ({
+    clause: clause.id,
+    message: `Constraint could not be evaluated: \`${label(model, by)}\` takes in \`${name}\` for a subject of its own, \`${subject}\`, and this tool judges \`${name}\` where it is written alone.`,
+  }));
 }
 
 /** What the constraints of the model last swept came to, at the revision it was swept at. */
@@ -2768,6 +2836,9 @@ export const RULES: ValidationRule[] = [
   requirementReworded,
   nameLooksAlike,
   satisfySubjectType,
+  numberNotKept,
+  oneSubject,
+  satisfiesNoRequirement,
 ];
 
 /** Rule lookup by id. */

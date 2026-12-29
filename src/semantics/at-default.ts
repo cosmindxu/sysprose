@@ -63,15 +63,17 @@ export class DefaultsRestedOn {
   ) {}
 
   of(row: Obligation): readonly { feature: ElementId; said: AtDefault }[] {
-    const varied = this.typesOf(row).flatMap((t) => this.variedIn(t));
+    const varied = this.typesOf(row).flatMap((t) => this.variedIn(t).map(([, v]) => [t, v] as const));
     // The rows of the same relation in other places: a part of a part that a binding gives another value has one, and is no special.
     const asked = this.rows.filter((r) => r.role === 'obligation' && r !== row && r.instance !== undefined && (r.instance.baseId === row.element.id || r.instance.baseId === row.instance?.baseId));
     if (varied.length === 0 && (asked.length === 0 || row.instance !== undefined)) return [];
     const kept = footprintOf(this.model, row, { rows: this.rows, free: this.free });
     const read = new Set(this.rows.filter((r) => r.source === 'feature-value' && kept.has(r.element.id)).map((r) => valueRowOf(r)));
     const once = new Map<ElementId, Varied>();
-    for (const [, v] of varied) {
-      if (!read.has(v.feature.id)) continue;
+    for (const [type, all] of varied) {
+      if (!read.has(all.feature.id)) continue;
+      const v = all.alone ? all : { ...all, otherwise: all.otherwise.filter((o) => this.readsItOtherwise(row, type, o.places, kept)) };
+      if (v.otherwise.length === 0) continue;
       const other = once.get(v.feature.id);
       once.set(v.feature.id, other === undefined ? v : { ...v, otherwise: [...other.otherwise, ...v.otherwise.filter((o) => !other.otherwise.some((p) => p.by === o.by && p.places[0] === o.places[0]))] });
     }
@@ -104,6 +106,21 @@ export class DefaultsRestedOn {
     return [...sharedDefinitions(this.model).denote(owner)].some(([name, d]) => d.feature.id === f.id && defaultGivesWayIn(this.model, f, [at, ...name.split('.').slice(0, -1)].join('::')));
   }
 
+  /**
+   * Does the requirement of this row read anything otherwise in one of `places`, which specialise `type`? Of two parts of one type that
+   * have one default, it is about the one it reads. What is joined to it by an assertion or a binding is not followed: `true` there.
+   */
+  private readsItOtherwise(row: Obligation, type: ElementRecord, places: readonly ElementRecord[], kept: ReadonlySet<ElementId>): boolean {
+    if (row.requirement === null || row.instance !== undefined) return true;
+    if (this.rows.some((r) => r.role === 'axiom' && r.source !== 'feature-value' && kept.has(r.element.id))) return true;
+    const isWrittenIn = this.model.ancestors(row.element.id).some((a) => a.id === type.id);
+    const subject = isWrittenIn ? undefined : this.subjectNameOf(row);
+    if (!isWrittenIn && subject === undefined) return true;
+    const names = this.saidBeside(row).flatMap((r) => r.vars.flatMap((v) => (subject === undefined ? [v.path] : v.path.startsWith(`${subject}.`) ? [v.path.slice(subject.length + 1)] : [])));
+    const apart = sharedDefinitions(this.model).readingsApart(type.id, [...new Set(names)]);
+    return places.some((p) => apart.has(p.id));
+  }
+
   /** What a row is about, where that is something others specialise; nothing where it is about one part. */
   private typesOf(row: Obligation): ElementRecord[] {
     const defs = sharedDefinitions(this.model);
@@ -122,12 +139,19 @@ export class DefaultsRestedOn {
 
   /** Does the requirement of this row name its subject at all? One that reads a certain part by name is about that part. */
   private readsItsSubject(row: Obligation): boolean {
+    const name = this.subjectNameOf(row);
+    return name === undefined || this.saidBeside(row).some((r) => r.vars.some((v) => v.path === name || v.path.startsWith(`${name}.`)));
+  }
+
+  private subjectNameOf(row: Obligation): string | undefined {
+    const subject = sharedDefinitions(this.model).features(row.requirement!.id).find((f) => f.attrs.requirementRole === 'subject');
+    return subject === undefined ? undefined : effectiveNameOf(this.model, subject);
+  }
+
+  /** The row, and the other relations of its requirement. */
+  private saidBeside(row: Obligation): Obligation[] {
     const id = row.requirement!.id;
-    const subject = sharedDefinitions(this.model).features(id).find((f) => f.attrs.requirementRole === 'subject');
-    const name = subject === undefined ? undefined : effectiveNameOf(this.model, subject);
-    if (name === undefined) return true;
-    const said = this.rows.filter((r) => r.element.id === row.element.id || r.requirement?.id === id || this.model.ancestors(r.element.id).some((a) => a.id === id));
-    return said.some((r) => r.vars.some((v) => v.path === name || v.path.startsWith(`${name}.`)));
+    return this.rows.filter((r) => r.element.id === row.element.id || r.requirement?.id === id || this.model.ancestors(r.element.id).some((a) => a.id === id));
   }
 
   /** Is this `satisfy`'s part one with the defaults as they stand, and without a row of its own? */

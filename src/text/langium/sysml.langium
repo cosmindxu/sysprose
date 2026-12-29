@@ -74,17 +74,17 @@ Member:
 // hidden. See ML_COMMENT / SL_COMMENT / ML_NOTE below.
 
 DocComment infers Doc:
-    'doc' (name=Name)? ('locale' locale=STRING)? body=ML_COMMENT ';'?;
+    'doc' ('<' shortName=Name '>')? (name=Name)? ('locale' locale=STRING)? body=ML_COMMENT ';'?;
 
 Comment infers Comment:
-    'comment' (name=Name)?
+    'comment' ('<' shortName=Name '>')? (name=Name)?
     ('about' about+=QualifiedName (',' about+=QualifiedName)*)?
     ('locale' locale=STRING)?
     body=ML_COMMENT ';'?;
 
 // A free-standing `/* … */`, or a textual representation `rep`/`language`.
 TextualRep infers TextualRep:
-      ('rep' (name=Name)?)? 'language' language=STRING body=ML_COMMENT ';'?
+      ('rep' ('<' shortName=Name '>')? (name=Name)?)? 'language' language=STRING body=ML_COMMENT ';'?
     | 'locale' locale=STRING body=ML_COMMENT
     | body=ML_COMMENT;
 

@@ -52,12 +52,12 @@
  * Memberships, Imports & name resolution).
  */
 
-import { globalName, isStatementLabel } from '@core/index';
+import { globalName, isStatementLabel, qualifiedSegments } from '@core/index';
 import { type ElementId, type ElementRecord, type Model, isRelationship, isUsage } from '@core/index';
 import { findLibraryType } from '@core/index';
 import { keywordFeatures } from './bind';
 import { generalizationsWithImplicit } from './featuring';
-import { redefinedClosure } from './inheritance';
+import { isReplacedIn, redefinedClosure } from './inheritance';
 
 /* ─────────────────────────── memoisation caches ─────────────────────────── */
 
@@ -329,6 +329,8 @@ export function resolveInherited(
   scopeId: ElementId,
   name: string,
   visited: Set<string> = new Set<string>(),
+  /** The feature the name is asked for: what it redefines itself is what it means by that name. */
+  asker?: ElementId,
 ): ElementRecord | undefined {
   // `t.effect` is the effect a transition is written with (`do send …`, `do action { … }`; Actions::TransitionAction::effect).
   if (name === 'effect' && model.get(scopeId)?.eClass === 'TransitionUsage') {
@@ -337,7 +339,8 @@ export function resolveInherited(
   }
   for (const general of generalizationsWithImplicit(model, scopeId)) {
     const hit = resolveOwned(model, general.id, name, /* publicOnly */ true) ?? resolveRestated(model, general.id, name, true);
-    if (hit) return hit;
+    // With `part def S :> S0 { part c2 :>> c; }` an S has no `c` (KerML 7.3.4.5): the name is looked for further on, and further out.
+    if (hit && !isReplacedIn(model, scopeId, hit, asker)) return hit;
   }
   // What a general type imports with `public import` or `protected import` is inherited with its own members (KerML
   // Type::nonPrivateMemberships over Namespace::membershipsOfVisibility, §8.3.3.1.10): `part def D { public import Q::C; }`
@@ -492,8 +495,8 @@ function resolveViaImports(
       // The imported MEMBERSHIP's name: `import P1::C;` with `alias C for A` makes `C` visible, not `A` (KerML
       // §7.4.12: a membership import imports the membership, under its member name). The binder resolves the
       // import's target through the alias, so the written path's last segment is the name it exposes.
-      const written = typeof rel.attrs.importedName === 'string' ? rel.attrs.importedName.split('::').pop()?.trim() : undefined;
-      const writtenName = written === undefined || written === '' || written.startsWith('*') ? undefined : written.replace(/^'(.*)'$/, '$1');
+      const written = typeof rel.attrs.importedName === 'string' ? qualifiedSegments(rel.attrs.importedName).pop() : undefined;
+      const writtenName = written === undefined || written.startsWith('*') ? undefined : written;
       const exposedName = aliasNameOf(rel) ?? writtenName ?? target.declaredName ?? target.declaredShortName;
       if (exposedName === name || (aliasNameOf(rel) === undefined && writtenName === undefined && target.declaredShortName === name)) return target;
     }
@@ -556,7 +559,7 @@ export function resolveSegment(
   insider: ReadonlySet<ElementId>,
 ): ElementRecord | undefined {
   return from.attrs.isLibrary === true || insider.has(from.id)
-    ? resolveName(model, from.id, seg, allowNonPublicImports)
+    ? resolveMember(model, from.id, seg, allowNonPublicImports)
     : resolveExportedMember(model, from.id, seg, allowNonPublicImports);
 }
 
@@ -652,15 +655,20 @@ export function resolveName(
   // enclosing owner) or a library namespace (whose converted imports do not all
   // carry their visibility word; see resolveExportedMember).
   if (query.includes('::')) {
-    const segs = query.split('::').map((s) => s.trim()).filter(Boolean);
+    const segs = qualifiedSegments(query);
     if (segs.length === 0) return undefined;
     const ours = new Set<ElementId>();
     for (let s: ElementId | null = scopeId; s !== null && !ours.has(s); s = model.get(s)?.ownerId ?? null) ours.add(s);
-    let cur: ElementRecord | undefined = resolveName(model, scopeId, segs[0], allowNonPublicImports);
+    let cur: ElementRecord | undefined = resolveMember(model, scopeId, segs[0], allowNonPublicImports);
     for (let i = 1; i < segs.length && cur; i++) cur = resolveSegment(model, cur, segs[i], allowNonPublicImports, ours);
     return cur;
   }
 
+  return resolveMember(model, scopeId, query, allowNonPublicImports);
+}
+
+/** {@link resolveName} for one name as the model holds it, without quotes: `x::y`, written `'x::y'`, is one name and no path. */
+export function resolveMember(model: Model, scopeId: ElementId | null, query: string, allowNonPublicImports = false): ElementRecord | undefined {
   const cache = cacheFor(allowNonPublicImports ? permissiveNameCache : nameCache, model);
   const key = `${scopeId ?? ' root'} ${query}`;
   if (cache.has(key)) return cache.get(key);
@@ -704,10 +712,10 @@ export function resolveQualifiedNameFull(
   const cache = cacheFor(qnameCache, model);
   if (cache.has(query)) return cache.get(query);
 
-  const segs = (globalName(query) ?? query).split('::').map((s) => s.trim()).filter(Boolean);
+  const segs = qualifiedSegments(globalName(query) ?? query);
   let cur: ElementRecord | undefined;
   if (segs.length > 0) {
-    cur = resolveName(model, null, segs[0]);
+    cur = resolveMember(model, null, segs[0]);
     // The name is anchored at the roots, so every later hop enters a namespace from outside (a library one excepted,
     // see resolveSegment): this walk must not read what a non-public import withholds.
     for (let i = 1; i < segs.length && cur; i++) cur = resolveSegment(model, cur, segs[i], false, new Set());

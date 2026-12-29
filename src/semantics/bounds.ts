@@ -85,7 +85,7 @@
  */
 
 import { twoValuesIn } from './evaluate-model';
-import { isUsage, type ElementId, type Model } from '@core/index';
+import { type ElementId, type Model } from '@core/index';
 import {
   contractsOf,
   sortOf,
@@ -98,7 +98,7 @@ import {
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
 import { askedByName, type AskedByName } from './asked-of';
 import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
-import { isType, namesIn, spelledName } from './asked-names';
+import { namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
 import { releasedRows } from './released-values';
@@ -670,26 +670,6 @@ const isOfTwo = (model: Model, { source, node, vars }: Obligation): boolean =>
 /** A statement of the reading, encoded. */
 interface Said extends Statement {
   encoded: EncodedRow[];
-}
-
-/**
- * `model` with all of it in one package, where it has something in none: a name at the root of a file is a name like any other, and the
- * relations are not read by one there. `within` is a name as it is in the package, and `without` an answer as it is in the file.
- */
-export function inOnePackage(model: Model): { model: Model; within: (name: string) => string; without: <T>(of: T) => T } | undefined {
-  const top = model.roots().filter((el) => el.attrs.isLibrary !== true);
-  if (!top.some((el) => isUsage(el.eClass) || isType(el))) return undefined;
-  const copy = model.clone();
-  const taken = new Set(model.all().map((el) => el.declaredName));
-  let name = 'the_file';
-  while (taken.has(name)) name += '_';
-  const { id } = copy.create('Package', { declaredName: name });
-  for (const el of top) copy.reparent(el.id, id);
-  return {
-    model: copy,
-    within: (of) => (top.some((el) => el.declaredName === namesIn(of)[0]) ? `${name}::${of}` : of),
-    without: (of) => inStrings(of, (x) => x.split(`${name}::`).join('').split(name).join('the file')),
-  };
 }
 
 /**
