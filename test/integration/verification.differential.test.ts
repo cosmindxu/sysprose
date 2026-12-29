@@ -9138,6 +9138,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
         constraint tb { b.L == 60.0 }
       }`, {
       'C6B::P::ck': ['?/?/?/?', '?'],
+      'C6B::P::ck in C6B::a': ['-/?/-/T', 'T'],
       'C6B::P::ck in C6B::b': ['T/T/T/T', 'T'],
       'C6B::a::ea': ['T/-/T/-', 'T'],
       'C6B::b::eb': ['T/-/T/-', 'T'],
@@ -9286,6 +9287,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'LD::P2::ea in LD::p2': ['?/-/?/-', null],
       'LD::P::ck': ['?/?/t/?', '?'],
       'LD::P::ck in LD::P2': ['T/T/T/T', 'T'],
+      'LD::P::ck in LD::p2': ['-/?/-/T', 'T'],
       'LD::tb': ['?/?/t/?', '?'],
     }),
     ...reversed('pin-site-nest', `package LN {
@@ -9351,6 +9353,7 @@ describe('per-instance readings: four surfaces, one verdict', () => {
       'X8::Q::qc': ['?/?/t/?', '?'],
       'X8::Q::qc in X8::Q2': ['T/T/T/T', 'T'],
       'X8::Q::ql': ['?/?/t/?', '?'],
+      'X8::Q::ql in X8::Q2': ['-/?/-/T', 'T'],
       'X8::t': ['?/?/t/?', '?'],
     }),
     // P's asserted `K == 50.0` re-read by name in P2, which declares K anew without `:>>` (G8C; KerML calls the
