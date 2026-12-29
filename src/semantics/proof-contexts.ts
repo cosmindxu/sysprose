@@ -201,7 +201,7 @@ export function askedElsewhere(model: Model, rows: readonly Obligation[], held: 
     const enclosing = subject?.enclosing.length === 0 ? definitions.framesAbove(subject.instance) : subject?.enclosing;
     const around = enclosing ?? definitions.framesAbove(instance) ?? [];
     // A variant is one of what its variation may be, and no part of it: what is said of the others is not said of anything in it.
-    const variations = new Set([reader, ...around.map((f) => f.reader)].map((id) => model.get(id)).flatMap((x) => (x?.attrs.isVariant === true ? [x.ownerId] : [])));
+    const variations = new Set([reader, ...(subject === undefined ? [] : [subject.bound.id]), ...around.map((f) => f.reader)].map((id) => model.get(id)).flatMap((x) => (x?.attrs.isVariant === true ? [x.ownerId] : [])));
     const frames = [{ instance, reader }, ...around].filter((f) => !variations.has(f.reader) && definitions.specialisersOf(f.reader).length > 0);
     if (frames.length === 0) continue;
     const on = joined.restsOn(row.vars, row.requirement === null ? [] : (premises.get(row.requirement.id) ?? []));
