@@ -1941,7 +1941,7 @@ export type StateStep = string | TimedStep;
 export interface RunStateOptions {
   /** Initial value-store bindings (feature name → value), applied last. */
   store?: Map<string, unknown> | Record<string, unknown>;
-  /** Bound on automatic completion-transition chasing per step. Default 64. */
+  /** The most steps without an event one after the other. By default as many as the machine takes to come to rest; one that goes on for ever is cut off after 64. */
   maxCompletion?: number;
   /**
    * The declaration-order tie-break, resolved the way a recorded run resolved
@@ -2058,6 +2058,9 @@ export interface StateRunResult {
 /** The most transitions that need no event a run takes one after the other, where its caller gives no other bound. */
 export const MAX_COMPLETION = 64;
 
+/** The most it takes where it does not come to rest within {@link MAX_COMPLETION}: as many as the walk of `reach` has configurations. */
+const LONGEST_CHASE = 10_000;
+
 /** What a surface says of a run whose chase was cut off ({@link StateRunResult.completionBudgetHit}), beside the values it shows. */
 export function cutOffSentence(maxCompletion: number = MAX_COMPLETION): string {
   return `the machine still had a transition to take with no event after ${maxCompletion} of them one after the other, so the run was cut off there: the states and values are those it was cut off at, not those it comes to rest with`;
@@ -2088,7 +2091,11 @@ export function runStateMachine(
 ): StateRunResult {
   model = pathValuesNested(model);
   try {
-    return runStateMachineChecked(model, stateId, triggers, opts);
+    const run = runStateMachineChecked(model, stateId, triggers, opts);
+    if (opts.maxCompletion !== undefined || run.completionBudgetHit !== true) return run;
+    // More steps without an event than are usual: to their end, where they have one. A run that goes round shows its first ones.
+    const whole = runStateMachineChecked(model, stateId, triggers, { ...opts, maxCompletion: LONGEST_CHASE });
+    return whole.completionBudgetHit === true ? run : whole;
   } catch (e) {
     // An effect met mid-run that cannot be applied (`EffectNotApplied`): the run is refused whole, with its reason.
     if (!(e instanceof EffectNotApplied)) throw e;

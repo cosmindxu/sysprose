@@ -188,8 +188,8 @@ describe('a parallel machine root: what the interpreter does', () => {
 
   it('completion is per region: complete only when every region stands at a final state', async () => {
     const src = root(
-      'state r1 { entry; then a1; state a1; state final; transition t first a1 accept e then final; }' +
-        'state r2 { entry; then b1; state b1; state final; transition u first b1 accept f then final; }',
+      'state r1 { entry; then a1; state a1; transition t first a1 accept e then done; }' +
+        'state r2 { entry; then b1; state b1; transition u first b1 accept f then done; }',
     );
     const model = await load(src);
     const id = find(model, 'P::M').id;

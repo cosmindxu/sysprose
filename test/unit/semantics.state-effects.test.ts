@@ -266,6 +266,8 @@ describe("the machine's own entry, do and exit", () => {
   const all = async (body: string, events: string[], at = 'P::M'): Promise<any> => {
     const { model } = await load(`package P { ${PRE} ${body} }`);
     const id = find(model, at).id;
+    // A final state one can leave: the text has no word for it, a model of the API has.
+    for (const x of model.all()) if (x.declaredName === 'ending') x.attrs.kind = 'final';
     const run = runStateMachine(model, id, events);
     const walk = exploreMachine(model, id);
     return {
@@ -320,7 +322,7 @@ describe("the machine's own entry, do and exit", () => {
     const T = 'transition first a accept E then b; transition first b accept F then done;';
     for (const [body, why] of [
       [`entry; then a; do assign n := 5; ${AB} ${T}`, 'nothing says when'],
-      ['entry; then a; exit assign n := 5; state a; state final; transition first a accept E then final; transition first final accept F then a;', 'goes on after'],
+      ['entry; then a; exit assign n := 5; state a; state ending; transition first a accept E then ending; transition first ending accept F then a;', 'goes on after'],
     ] as const) {
       const r = await all(`state def M { attribute n : Integer := 1; ${body} }`, ['E']);
       expect(r.refused[0], body).toContain(why);
@@ -334,7 +336,7 @@ describe("the machine's own entry, do and exit", () => {
 
   it('a change is seen as the feature it names, whatever a step inside calls its own', async () => {
     const G = 'state a; state b; state c; transition first a accept E if n > 3 then b; transition first a accept E if n <= 3 then c;';
-    const END = 'state final; state a; transition first a accept E then final; transition first final accept F then a;';
+    const END = 'state ending; state a; transition first a accept E then ending; transition first ending accept F then a;';
     for (const [body, why] of [
       [`entry; then a; do action w { action s1 { out n : Integer; } assign n := 9; } ${G}`, 'nothing says when'],
       [`action s1 { out n : Integer; } entry; then a; do action w { perform s1; assign n := 9; } ${G}`, 'nothing says when'],

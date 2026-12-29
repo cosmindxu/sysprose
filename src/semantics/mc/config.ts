@@ -1603,11 +1603,14 @@ export function isHistoryComposite(model: Model, stateId: ElementId): boolean {
   return model.children(stateId).some(isHistoryPseudostate);
 }
 
-/** A final/complete state (a region completes when its leaf is final). */
+/**
+ * A final/complete state (a region completes when its leaf is final): one marked so. A name marks nothing: SysML has no word for a
+ * final state, a state named `final` is one like another, and a region ends by `then done` (§7.18.3).
+ */
 export function isFinalState(model: Model, stateId: ElementId): boolean {
   const s = model.get(stateId);
   if (!s) return false;
-  return s.attrs.kind === 'final' || s.attrs.isFinal === true || s.declaredName === 'final';
+  return s.attrs.kind === 'final' || s.attrs.isFinal === true;
 }
 
 /**
@@ -1663,8 +1666,9 @@ export function regionShapes(p: ParConfig): RegionShape[] {
  * Has the state at `level` of the active stack COMPLETED, for a trigger-less transition out of it (SysML v2 Part 1
  * §9.2.11.2.1: a transition without an accepter follows the completion of its source's performance, after its
  * middle — the do action AND the substates)? A simple state (the leaf) completes after its entry/do. A composite
- * (a state with an active substate below it on the stack) completes only when its active leaf is a final state
- * (`then done`), recursively; a parallel leaf only through the parallel state's own rule, and a composite holding an
+ * (a state with an active substate below it on the stack) completes only when its OWN region has come to its end
+ * (`then done`): where a composite inside it ends, that one is complete, and it stands in it, as in a simple state
+ * inside it that is complete and that nothing leaves ({@link regionsAllFinal} asks the same of a region); a parallel leaf only through the parallel state's own rule, and a composite holding an
  * active parallel state has no final leaf, so it does not complete until the parallel state exits. The parallel state
  * itself (the leaf with `cfg.par`) completes when every region is final.
  */
@@ -1672,7 +1676,10 @@ export function stateCompleted(model: Model, cfg: MachineConfig, level: number):
   const top = cfg.stack.length - 1;
   // Only a SUBSTATE holds a composite open: a node under the state that is not a state (an action `then s::work`
   // enters) is a subaction of its middle that this reading does not wait on — the state completes as it always did.
-  if (level < top) return model.get(cfg.stack[level + 1])?.eClass !== 'StateUsage' || endsContainer(model, cfg.stack[top]);
+  if (level < top) {
+    const inside = cfg.stack[level + 1]!;
+    return level + 1 === top && endsContainer(model, inside) ? true : model.get(inside)?.eClass !== 'StateUsage';
+  }
   return cfg.par === undefined || regionsAllFinal(model, regionShapes(cfg.par));
 }
 

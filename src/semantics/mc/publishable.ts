@@ -1235,3 +1235,7 @@ export const WITNESS_CLAIMS: readonly WitnessClaim[] = [
  * it, which is what makes a bounded run publishable as a decided one.
  */
 export const BOUND_FAMILY: readonly string[] = ['seenWhole', 'decreasingOk', 'searchComplete'];
+
+/** Why a state, a transition or a run is neither claimed nor denied that takes an event in a chase without an end. */
+export const EVENT_IN_A_CHASE =
+  'only by an event taken while steps without one go round for ever: run to completion takes none there, and SysML does not say so (§7.18.2)';

@@ -650,6 +650,8 @@ export function reachMarks(
         put(d.id, 'not-decided');
       }
     }
+    // And those only an event taken in a chase without an end leads to: neither reached nor unreachable.
+    for (const s of m.states.undecided) put(s.id, 'not-decided');
 
     // 4. `withheld` — the leaf of a `deadlocksWithheld` row.
     for (const d of m.deadlocksWithheld) put(d.leaf.id, 'withheld');
@@ -666,6 +668,7 @@ export function reachMarks(
     // The edge marks (S7): a dead transition, or a guard the walk could not
     // decide, on the transition itself.
     for (const t of m.transitions.dead) putEdge(t.id, 'dead');
+    for (const t of m.transitions.undecided) putEdge(t.id, 'undecided');
     for (const g of m.undeterminedGuards) putEdge(g.transition.id, 'undecided');
   }
 

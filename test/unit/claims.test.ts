@@ -865,7 +865,7 @@ describe('the sentences the model-checking lane ships pass the guard', () => {
     // A terminating machine's reach summary, and a cover property's
     // check-behaviour summary, as the palette composes them.
     const term = parseModel(
-      'package P { state def M { state a; state b; state final; transition a then b; transition b then final; } }',
+      'package P { state def M { state a; state b; transition a then b; transition b then done; } }',
     ).model;
     const r = reachReport(term);
     const reach = reachResult(r, term, {

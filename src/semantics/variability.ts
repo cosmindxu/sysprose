@@ -105,6 +105,7 @@ import { assertedOfFeatures, assertedOutside, isAssertion, type Asserted, type P
 import { generalizationsOf, redefinedClosure } from './inheritance';
 import { isKindOf } from './metaclasses';
 import { reachReport, stateMachinesIn } from './mc/explore';
+import { EVENT_IN_A_CHASE } from './mc/publishable';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
 import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
@@ -2940,6 +2941,7 @@ function behaviourOf(model: Model, owner: ElementRecord, f: Formula, ownerName: 
     if (!mr) return { conclusive: false, why: 'the machine was not read by the walk', unreachable: [], dead: [] };
     if (mr.unsupported.length > 0) return { conclusive: false, why: 'the walk refuses a construct in it', unreachable: [], dead: [] };
     if (!mr.exhaustive) return { conclusive: false, why: mr.boundHit === 'orders' ? `not every order of its regions was followed: ${mr.ordersUnread}` : mr.boundHit !== 'none' ? `the walk hit its ${mr.boundHit} bound` : 'the walk could not decide every guard', unreachable: [], dead: [] };
+    if (mr.states.undecided.length + mr.transitions.undecided.length > 0) return { conclusive: false, why: `a state or transition is reached ${EVENT_IN_A_CHASE}`, unreachable: [], dead: [] };
     return { conclusive: true, unreachable: mr.states.unreachable.map((s) => s.name), dead: mr.transitions.dead.map((t) => t.name || t.qualifiedName) };
   };
   const walk = (m: ElementRecord): Walked => walkIn(model, m);
