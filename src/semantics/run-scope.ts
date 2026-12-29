@@ -234,15 +234,28 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
  */
 function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefined, r: Reading): boolean {
   if (at === undefined) return false;
+  const above = new Set([f.id, ...redefinedClosure(model, f).map((g) => g.id)]);
+  return subsetIn(model, at).some(({ by, place }) => {
+    if (![...place].some((x) => above.has(x))) return false;
+    const v = valueDerivation(model, by.id, new Map());
+    return !('b' in r ? v.b === r.b : 'q' in r && v.q !== undefined && near(quantityIn(v.q, undefined)?.magnitude, quantityIn(r.q, undefined)?.magnitude));
+  });
+}
+
+/**
+ * What subsets a feature of the part `at`, with the features in whose `place` that one stands: itself and all it redefines. A definition
+ * in between may have redefined what the part subsets, and a value written above it is still one of the feature in its place.
+ */
+function subsetIn(model: Model, at: ElementId): { by: ElementRecord; place: ReadonlySet<ElementId> }[] {
+  const { subsets } = restsOf(model);
+  if (subsets.size === 0) return [];
   const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
-  for (const g of [f, ...redefinedClosure(model, f)]) {
-    for (const s of valuedSubsets(model, g.id)) {
-      if (!line.has(s.of)) continue;
-      const v = valueDerivation(model, s.by.id, new Map());
-      if (!('b' in r ? v.b === r.b : 'q' in r && v.q !== undefined && near(quantityIn(v.q, undefined)?.magnitude, quantityIn(r.q, undefined)?.magnitude))) return true;
-    }
-  }
-  return false;
+  return [...subsets].flatMap(([to, all]) => {
+    const here = all.filter((s) => line.has(s.of));
+    if (here.length === 0) return [];
+    const place = new Set([to, ...redefinedClosure(model, model.require(to)).map((g) => g.id)]);
+    return here.map(({ by }) => ({ by, place }));
+  });
 }
 
 /**
@@ -250,13 +263,13 @@ function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefine
  * `attribute g = m;` is not the default of m in `part h : H { attribute c :> m = 2; }`.
  */
 function restsElsewise(model: Model, f: ElementRecord, at: ElementId, read: (name: string) => Reading | undefined): boolean {
-  const { subsets } = restsOf(model);
-  if (subsets.size === 0) return false;
+  const subset = subsetIn(model, at);
+  if (subset.length === 0) return false;
   const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
   for (const id of new Set([...restsOn(model, f.id).on, ...(startsFrom(model, f.id) ?? [])])) {
     const x = model.require(id);
     const name = effectiveNameOf(model, x);
-    if (id === f.id || name === undefined || x.ownerId === null || !line.has(x.ownerId) || !(subsets.get(id) ?? []).some((s) => line.has(s.of))) continue;
+    if (id === f.id || name === undefined || x.ownerId === null || !line.has(x.ownerId) || !subset.some((s) => s.place.has(id))) continue;
     const r = read(name);
     if (r !== undefined && 'refused' in r && r.refused === 'contradiction') return true;
   }
