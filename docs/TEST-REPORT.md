@@ -41,15 +41,15 @@ The figures of each release, wrong answers and share answered among them, are in
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
 | **Date** | 2026-12-29 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **11124 passed / 0 failed / 0 skipped** across **295 files** |
+| **Vitest checks** | **11132 passed / 0 failed / 0 skipped** across **295 files** |
 | &nbsp;&nbsp;— unit | 7354 passed across 202 files |
-| &nbsp;&nbsp;— integration | 3060 passed across 76 files |
+| &nbsp;&nbsp;— integration | 3068 passed across 76 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 55 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
 | &nbsp;&nbsp;— campaign (L6–L8) | 574 passed across 5 files |
 | **E2E scenarios** | **245 passed / 0 failed / 0 flaky / 0 skipped** across **86 spec files** |
-| **Grand total** | **11369 automated checks passed / 0 failed** |
+| **Grand total** | **11377 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -1014,8 +1014,8 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **11369 green automated
-checks** (**11124** unit/integration/conformance/server/interop/campaign across **295 files**,
+SysML v2 standard family — all six read **Covered** — with **11377 green automated
+checks** (**11132** unit/integration/conformance/server/interop/campaign across **295 files**,
 **0 skips**, + **245 E2E** across **86 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
@@ -1034,7 +1034,7 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (11124 passed /
+*End of report. Counts and verdicts derived from a live `vitest run` (11132 passed /
 0 skipped across 295 files) and Playwright (245/245 across 86 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
