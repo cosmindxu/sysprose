@@ -43,7 +43,7 @@ export function keywordsAsNames(text: string): KeywordAsName[] {
     const next = tokens[i + 1]?.[0] ?? '';
     const isDeclared = DECLARING.has(before) && !(KINDS.has(word) && OF_ANY_KIND.has(before)) && whole(AFTER_A_NAME, next) && word !== NOT_IN_A_DECLARATION;
     const isStep = before === '.' || before === '::';
-    const isRead = (whole(BEFORE_A_REFERENCE, before) && whole(AFTER_A_REFERENCE, next)) || (/^[{;]$/.test(before) && whole(COMPARED, next));
+    const isRead = (whole(BEFORE_A_REFERENCE, before) && whole(AFTER_A_REFERENCE, next)) || (/^[{;]$/.test(before) && whole(COMPARED, next) && next !== '='); // `class = 1;` gives a feature of that name a value
     // `metadata def <derive>`: a short name may be one. `initial.x` starts at one.
     if (!isDeclared && !isStep && (!isRead || (before === '<' && next === '>') || word === NOT_IN_A_DECLARATION)) return [];
     return [{ word, offset: t.index }];

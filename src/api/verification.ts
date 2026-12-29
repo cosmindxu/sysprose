@@ -37,7 +37,7 @@
  * answer the same kind of question.
  */
 
-import { askedOf } from '@semantics/dots-in-names';
+import { askedOf, namesBack, placedIn } from '@semantics/reading-names';
 import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -2974,7 +2974,13 @@ export interface BoundsReport {
  */
 export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
   const reading = pathValuesNested(model);
-  return withWritten(reading, await boundsRead(reading, askedOf(reading, opts)));
+  const asked = askedOf(reading, opts);
+  const placed = { ...asked, measure: placedIn(reading, asked.measure), ...(asked.free === undefined ? {} : { free: [...asked.free].map((name) => placedIn(reading, name)) }) };
+  try {
+    return withWritten(reading, await boundsRead(reading, placed));
+  } catch (e) {
+    throw e instanceof VerifyOptionError ? new VerifyOptionError(namesBack(reading, e.message)) : e;
+  }
 }
 
 async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {

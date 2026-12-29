@@ -4,7 +4,7 @@
  */
 
 import { drain, type Model, type Steps } from '@core/index';
-import { dotsBack, hasDots } from '@semantics/dots-in-names';
+import { namesBack, hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested } from '@semantics/path-values';
 import type { Diagnostic } from './types';
 import { SEVERITY_ORDER } from './types';
@@ -55,7 +55,7 @@ export function* validateSteps(model: Model, opts: ValidateOptions = {}): Steps<
     for (const d of r.steps ? yield* r.steps(model) : r.run(model)) found.push(d); // not push(...): a rule may return very many
     yield;
   }
-  const diagnostics = (hasDots(model) ? dotsBack(pathValuesNested(model), found) : found).filter((d) => {
+  const diagnostics = (hasOtherNames(model) ? namesBack(pathValuesNested(model), found) : found).filter((d) => {
     if (!d.elementId) return true;
     return model.get(d.elementId)?.attrs.implicit !== true;
   });

@@ -48,7 +48,7 @@
  * given, and nothing writes to a file. The tool tells, the agent edits.
  */
 
-import { askedOf, dotsBack, hasDots } from '@semantics/dots-in-names';
+import { askedOf, namesBack, hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten } from '@semantics/written-text';
 import { putInTexts } from '@semantics/calculation-calls';
@@ -1101,9 +1101,9 @@ export async function propertyCheck(
   clause: string,
   opts: PropertyOptions = {},
 ): Promise<PropertyCheckReport> {
-  if (hasDots(model)) {
+  if (hasOtherNames(model)) {
     const reading = pathValuesNested(model);
-    return dotsBack(reading, await propertyCheck(reading, requirementId, askedOf(reading, clause), opts));
+    return namesBack(reading, await propertyCheck(reading, requirementId, askedOf(reading, clause), opts));
   }
   model = pathValuesNested(model);
   const contract = contractOf(model, requirementId);

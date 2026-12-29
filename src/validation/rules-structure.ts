@@ -206,7 +206,7 @@ function qualifiedLabel(model: Model, el: ElementRecord): string {
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);
     parts.unshift(cur.declaredName ?? cur.declaredShortName ?? `«${cur.eClass}»`);
-    cur = model.namedOwner(cur);
+    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.join('::');
 }

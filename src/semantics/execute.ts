@@ -25,8 +25,8 @@
  */
 
 import { unquoteName } from '@core/index';
-import { hasDots } from './dots-in-names';
-import { pathValuesNested, withDots } from './path-values';
+import { hasOtherNames } from './reading-names';
+import { pathValuesNested, inItsNames } from './path-values';
 import {
   type ElementId,
   type ElementRecord,
@@ -248,7 +248,7 @@ export function runActionFlow(
   actionId: ElementId,
   opts: RunActionOptions = {},
 ): ExecutionTrace {
-  if (hasDots(model)) return withDots(model, runActionFlow, actionId, opts);
+  if (hasOtherNames(model)) return inItsNames(model, runActionFlow, actionId, opts);
   model = pathValuesNested(model);
   const action = model.get(actionId);
   const valueStore = new Map<string, unknown>();
@@ -2080,7 +2080,7 @@ export function runStateMachine(
   triggers: StateStep[] = [],
   opts: RunStateOptions = {},
 ): StateRunResult {
-  if (hasDots(model)) return withDots(model, runStateMachine, stateId, triggers, opts);
+  if (hasOtherNames(model)) return inItsNames(model, runStateMachine, stateId, triggers, opts);
   model = pathValuesNested(model);
   try {
     return runStateMachineChecked(model, stateId, triggers, opts);
@@ -3259,7 +3259,7 @@ export interface ModelExecution {
  * consolidated `{ values, traces, constraints }`.
  */
 export function executeModel(model: Model): ModelExecution {
-  if (hasDots(model)) return withDots(model, executeModel);
+  if (hasOtherNames(model)) return inItsNames(model, executeModel);
   model = pathValuesNested(model);
   // Values: full connector/binding propagation overlaid with expression eval.
   const values = propagateValues(model);
@@ -3365,7 +3365,7 @@ export function executeBehavior(
   id: ElementId,
   opts: ExecuteBehaviorOptions = {},
 ): BehaviorExecution {
-  if (hasDots(model)) return withDots(model, executeBehavior, id, opts);
+  if (hasOtherNames(model)) return inItsNames(model, executeBehavior, id, opts);
   model = pathValuesNested(model);
   const el = model.get(id);
   if (!el) {

@@ -3565,7 +3565,7 @@ class Mapper {
     const made = node.kind === 'send' && node.sendPayload?.$type === 'ConstructorExpr' ? node.sendPayload : undefined;
     // `assign counter.count := 0;` (§7.17.9) and `terminate a.b;` (§7.17.10): the same, the path kept as the name.
     const sentPath = (node.kind === 'send' || node.kind === 'assign' || node.kind === 'terminate') && node.name !== undefined && node.chain.length > 0
-      ? [node.name, ...node.chain].join((node.$cstNode?.text ?? '').includes('::') ? '::' : '.') : undefined;
+      ? writtenPath(node, [node.name, ...node.chain]) : undefined;
     // `exhibit A::B :> C;` (SysML v2 §7.18.4): an exhibit state usage with no name; the qualified name after `exhibit` is its
     // exhibited state, read as the reference subsetting `::> A::B` (as `exhibit state x references A::B;`), then the written ones.
     const exhibitedChain = node.kind === 'exhibit' && node.chain && node.chain.length > 0 ? writtenPath(node, [node.name!, ...node.chain]) : undefined;
@@ -5297,6 +5297,8 @@ function endedByTheNext(node: AstNode, next: AstNode | undefined, source: string
   if (next?.$cstNode === undefined) return false;
   const head = source.slice(node.$cstNode!.offset, node.$cstNode!.end);
   const then = /^\w*/.exec(source.slice(next.$cstNode.offset))![0];
+  // Both are told on their own: `parallel` is of a state alone, and an `entry` that nothing ends is beyond the grammar.
+  if (then === 'parallel' || head.trim() === 'entry') return true;
   if (/^(?:(?:public|private|protected)\s+)?accept\b/.test(head)) return then === 'then';
   if (/^(?:then\s+)?(?:#?[\w:.]+\s+)*?action\b/.test(head)) return /^(?:send|accept|assign|if|while|loop|for|terminate)$/.test(then);
   return /^frame$/.test(head.trim()) && then === 'concern';

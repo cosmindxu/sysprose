@@ -82,7 +82,7 @@ function read(text: string, why: string[], isGiven: boolean): string {
   tokens.forEach((t, i) => {
     if (i <= skip) return;
     const kept = t.is === 'number' ? asKept(t.text) : null;
-    const isSaid = kept === undefined && isGiven && Number(t.text) === Infinity && tokens.slice(i + 1).every((x) => x.is === 'space') && /^:?=$/.test(tokens.slice(0, i).filter((x) => x.is !== 'space').at(-1)?.text ?? '=');
+    const isSaid = kept === undefined && isGiven && Number(t.text) === Infinity && tokens.slice(i + 1).every((x) => x.is === 'space') && /(?:^|=)-?$/.test(tokens.slice(0, i).filter((x) => x.is !== 'space').map((x) => x.text).join(''));
     if (kept === undefined && !isSaid) why.push(`\`${t.text.length > 40 ? `${t.text.slice(0, 38)}…` : t.text}\` is not read: this tool keeps a number between ${SMALLEST.toPrecision(3)} and ${Number.MAX_VALUE.toPrecision(3)}, with up to ${KEPT * MOST_PARTS} digits`);
     if (kept === null || kept === undefined) {
       out.push(t.text);

@@ -297,8 +297,8 @@ export class Model {
 
   roots(): ElementRecord[] {
     const top = (this.childrenIndex.get(null) ?? []).map((id) => this.elements.get(id)!).filter(Boolean);
-    // A reading may have the file as an element (semantics/file-read): what is in it stands at the root.
-    return top.some(isFile) ? top.flatMap((el) => (isFile(el) ? this.children(el.id) : [el])) : top;
+    // A reading may have the file as an element (semantics/file-read): what is in it stands at the root as well.
+    return top.some(isFile) ? top.flatMap((el) => (isFile(el) ? [el, ...this.children(el.id)] : [el])) : top;
   }
 
   rootIds(): ElementId[] {
@@ -393,12 +393,6 @@ export class Model {
     return found;
   }
 
-  /** The owner whose name stands before that of `el`: none at the root of a file. */
-  namedOwner(el: ElementRecord): ElementRecord | undefined {
-    const owner = el.ownerId === null ? undefined : this.elements.get(el.ownerId);
-    return owner !== undefined && isFile(owner) ? undefined : owner;
-  }
-
   /** Fully-qualified name of an element (`Root::Owner::name`); a name that holds `::` stands in quotes, for it is no path. */
   qualifiedName(id: ElementId): string {
     const el = this.elements.get(id);
@@ -409,7 +403,7 @@ export class Model {
     while (cur && !visited.has(cur.id)) {
       visited.add(cur.id); // cycle-safe on malformed containment
       parts.unshift(asSegment(cur.declaredName ?? cur.declaredShortName ?? `«${cur.eClass}»`));
-      cur = this.namedOwner(cur);
+      cur = cur.ownerId === null ? undefined : this.elements.get(cur.ownerId);
     }
     return parts.join('::');
   }

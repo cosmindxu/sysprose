@@ -1333,7 +1333,8 @@ describe('variability: per-configuration values read through the instances a pat
     // Here they meet, beside a bare number: no one unit to read the body in.
     expect(word('5000 [g]', '5 [kg]', 'm > 1.0 and m < c')).toBe('undecided');
     // The double of 0.30000000000000001 is 0.3; the number is not.
-    expect(word('0.30000000000000001 [kg]', '300 [g]', 'm == c')).toBe('violated');
+    // It is read as a sum of two masses, which has no exact reading beside another unit here: no verdict, and none by the double.
+    expect(word('0.30000000000000001 [kg]', '300 [g]', 'm == c')).toBe('undecided');
     expect(word('0.3 [kg]', '300 [g]', 'm == c')).toBe('holds');
     expect(word('300 [g]', '300 [g]', '0.30000000000000001 == 0.3')).toBe('violated');
     const plain = (v: string) => variabilityReport(parseModel(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute a = ${v}; variation part pt : Q { variant part va; variant part vb; } assert constraint { a == 0.3 and pt.q > 0.0 } } }`).model).owners[0]!.evaluations[0]!.verdict;

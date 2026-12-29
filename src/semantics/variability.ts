@@ -2169,7 +2169,7 @@ function displacedConstraints(
     const tokens = new Set(text.split(/[^A-Za-z0-9_]+/));
     if (![...names].some((n) => tokens.has(n))) continue;
     const name = c.declaredName ?? '<anonymous>';
-    const chain = model.ancestors(c.id); // immediate owner first
+    const chain = model.ancestors(c.id).filter((a) => a.attrs.isFile !== true); // immediate owner first
     const cfg = chain.find((e) => cfgIds.has(e.id));
     if (cfg !== undefined) {
       out.push({

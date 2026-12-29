@@ -22,8 +22,8 @@
  * exportFmu} packages it into the `.fmu` zip.
  */
 
-import { hasDots } from '@semantics/dots-in-names';
-import { pathValuesNested, withDots } from '@semantics/path-values';
+import { hasOtherNames } from '@semantics/reading-names';
+import { pathValuesNested, inItsNames } from '@semantics/path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { propagateValues } from '@semantics/connectors';
 import { readsContradictedDefinition } from '@semantics/defining-equation';
@@ -225,7 +225,7 @@ function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
  * Build the FMI variables for a block, assigning sequential value references.
  */
 export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] {
-  if (hasDots(model)) return withDots(model, fmiVariablesOf, blockId);
+  if (hasOtherNames(model)) return inItsNames(model, fmiVariablesOf, blockId);
   model = pathValuesNested(model);
   const out: FmiVariable[] = [];
   const memo: DerivationMemo = new Map();
@@ -323,7 +323,7 @@ export function fmiModelDescription(
   blockId: ElementId,
   opts: FmiExportOptions = {},
 ): FmiModelDescription {
-  if (hasDots(model)) return withDots(model, fmiModelDescription, blockId, opts);
+  if (hasOtherNames(model)) return inItsNames(model, fmiModelDescription, blockId, opts);
   model = pathValuesNested(model);
   const block = model.get(blockId);
   const modelName = block?.declaredName?.trim() || model.qualifiedName(blockId) || 'Model';

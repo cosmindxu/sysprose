@@ -1334,15 +1334,19 @@ function worseUnknown(l: QEval, r: QEval): QEval {
 /** The operators whose result may be too small to be kept, and is zero then though no operand is. */
 const MAY_VANISH: ReadonlySet<QBinOp> = new Set(['*', '/', '^']);
 
-/** Apply an arithmetic/comparison operator to two evaluated operands: a result the storage does not hold (`1e300 * 1e300`) is none. */
+/** Apply an arithmetic/comparison operator to two evaluated operands: what is worked out from a result the storage does not hold (`1e300 * 1e300`) is none. */
 function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
+  if (isPast(l) && isPast(r)) return unknownQ('beyond-storage', 'large');
   const out = combined(op, l, r, tol);
   if (isQUnknown(out) || !('q' in out) || isQUnknown(l) || !('q' in l)) return out;
   const { magnitude, exact } = out.q;
-  if (!Number.isFinite(magnitude)) return Number.isNaN(magnitude) ? out : unknownQ('beyond-storage', 'large');
+  if (Number.isNaN(magnitude)) return out;
+  // Past the largest number it is still more than any that is kept, and no more is known of it.
+  if (!Number.isFinite(magnitude)) return isPast(l) || isPast(r) ? unknownQ('beyond-storage', 'large') : out;
   const base = siValue(l.q);
   return magnitude === 0 && exact?.num !== 0n && MAY_VANISH.has(op) && base !== undefined && base !== 0 && !isZero(r) ? unknownQ('beyond-storage', 'small') : out;
 }
+const isPast = (x: QEval): boolean => 'q' in x && Math.abs(x.q.magnitude) === Infinity;
 const isZero = (r: QEval): boolean => 'q' in r && siValue(r.q) === 0;
 
 function combined(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {

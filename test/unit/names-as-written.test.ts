@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
 import { verifyModel } from '../../src/api/verification';
 import { runStateMachine } from '../../src/semantics/execute';
+import { reachReport } from '../../src/semantics/mc/explore';
 import { serializeUserModelSignals } from '../../src/text/health';
 import { loadModelText } from '../../src/text/load';
 import { validate } from '../../src/validation';
@@ -165,4 +166,16 @@ describe('a name with a dot, a colon or a space in it', () => {
     expect(rows).toContain("P::'R::1'::c");
     expect(rows).not.toMatch(/[\u2024\ua789]/);
   });
+});
+
+it('what an action changes by a path is that feature, however its names and the new value are written', async () => {
+  for (const [part, feature, value] of [['h', 'g', 'Q::one'], ['h 1', 'g 1', '1'], ['h.1', 'g.1', '1'], ['h::1', 'g::1', '1']]) {
+    const { model } = await load(`item def E; package Q { attribute one : Integer = 1; } part def H { attribute '${feature}' : Integer := 0;
+      exhibit state st { entry; then a; state a; state b; transition t first a accept E if '${feature}' == 1 then b; } }
+      part o { part '${part}' : H; perform action far { assign '${part}'.'${feature}' := ${value}; } }`);
+    const { machines } = reachReport(model);
+    // Something beside the machine may change what the guard reads, so nothing is out of reach.
+    expect([machines.length, ...machines.flatMap((m) => m.states.unreachable)], part).toEqual([1]);
+    expect(serializeUserModelSignals(model).text).toMatch(/assign '?h[ .:1]*'?\.'?g/);
+  }
 });

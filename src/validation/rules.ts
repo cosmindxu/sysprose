@@ -151,7 +151,7 @@ function label(model: Model, el: ElementRecord): string {
   while (cur && !visited.has(cur.id)) {
     visited.add(cur.id);
     parts.unshift(cur.declaredName ?? cur.declaredShortName ?? `«${cur.eClass}»`);
-    cur = model.namedOwner(cur);
+    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.length ? parts.join('::') : `«${el.eClass}» ${el.id}`;
 }

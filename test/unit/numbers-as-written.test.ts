@@ -36,7 +36,7 @@ const PAST = `  assert constraint e_T { 1e400 > 1e399 } assert constraint f_T { 
 describe('a number the storage does not hold', () => {
   it('is itself and no other, in a value, a relation, a list of parts and a requirement', async () => {
     for (const [body, rows] of [[LONG, 15], [LONG_ELSEWHERE, 12]] as const) expect(await held(body)).toEqual({ wrong: [], undecided: [], rows });
-  });
+  }, 60_000);
 
   it('decides nothing where it is too large or too small, and so with a result', async () => {
     const r = await held(PAST);

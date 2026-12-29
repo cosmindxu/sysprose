@@ -1427,7 +1427,10 @@ describe('a machine read through its general equals the machine written out whol
       if (bad === 'body') redefs.push(`state :>> ${x.baseStates[0]} { entry action e0; }`);
       if (bad === 'attr') redefs.push('attribute :>> n = 7;');
       if (bad === 'named') redefs.push(`state rr :>> ${x.baseStates[0]};`, `transition tr first rr then ${x.baseStates[1]};`);
-      const own = [...redefs, ownBody(x)].join('\n');
+      // A state that another redefines under a name of its own is called by that name here, and no longer by the old one (KerML 7.3.4.5).
+      const here = (s: string): string => (redefs.some((r) => r.startsWith(`state :>> ${s}`)) ? s : /^state (\w+) /.exec(redefs.find((r) => r.endsWith(`:>> ${s};`)) ?? '')?.[1] ?? s);
+      const ownHere = ownBody({ ...x, ownSteps: x.ownSteps.map((t) => ({ ...t, from: here(t.from), to: here(t.to) })) });
+      const own = [...redefs.map((r) => r.replace(/then (\w+);/, (_, to: string) => `then ${here(to)};`)), ownHere].join('\n');
       const baseText = `state def Base {\n${baseBody(x)}\n}`;
       const specText = typed
         ? `part def H { exhibit state m : Base {\n${own}\n} }`

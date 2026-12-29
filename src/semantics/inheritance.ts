@@ -380,7 +380,7 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
   while (cur && !visited.has(cur.id)) {
     visited.add(cur.id);
     parts.unshift(asSegment(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? `«${cur.eClass}»`));
-    cur = model.namedOwner(cur);
+    cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.join('::');
 }
