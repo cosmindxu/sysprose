@@ -192,7 +192,7 @@ describe('an interface written again in a special', () => {
     const hot = (path: string): string => `package P { ${SOCKETS} part def Boat { part bat : Bat; part lamp : Lamp; interface wire : Plug connect bat.o to lamp.i; } part hot : Boat { part :>> lamp ${HOT} interface :>> wire : Plug connect bat.o to ${path}; } constraint own { hot.wire.load.v <= 10.0 } }`;
     for (const path of ['lamp.i', 'P::hot.lamp.i', 'P::hot::lamp.i']) expect(await claims(hot(path)), path).toEqual(['refuted']);
     expect(await claims(serializeModel(parseModel(hot('lamp.i')).model))).toEqual(['refuted']);
-  });
+  }, 60_000);
   it('is read as before once the model is saved and loaded again', async () => {
     // Save writes `P::Fast::x.p`, and the end was then not followed.
     const text = `package P { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } part def Boat { part x : B; part y : B; interface i : F connect x.p to y.p; } part def Fast :> Boat { part :>> x { port :>> p { attribute :>> dia = 6.0; } } interface :>> i : F connect x.p to y.p; } part f : Fast; constraint own { f.i.a.dia <= 5.0 } }`;

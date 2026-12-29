@@ -767,4 +767,9 @@ describe('one thing beside another that cannot be', () => {
     const LENDS = (also: string): string => `part def D { attribute v : Real; } part def F { attribute a : Real; attribute b : Real; assert constraint { a <= 1.5 } ${also} } part l : F { attribute :>> b = 1.5; } part w : D; part z : D; assert constraint { l.b + w.v <= 1.5 } assert constraint { z.v <= 7.0 }`;
     return Promise.all([holds(LENDS('assert constraint { a >= 5.0 }'), ['w.v', ['open', 'open']], ['z.v', ['none', 7]]), holds(LENDS(''), ['w.v', ['none', 0]]), holds(LENDS('assert constraint { a % 2.0 == 0.0 }'), ['w.v', ['none', 0]])]);
   }, 60_000);
+  // What the package says of k cannot hold. An S reads `top`, which it says too, and nothing of k: S was then said to be impossible.
+  it('what cannot hold of another says nothing of this one, though both read one constant', () =>
+    holds(`part k { attribute a : Real = 3.0; attribute c : Real; } attribute top : Real = 3.0; attribute y : Real = k.a + 5.0; assert constraint { y + top < 1.0 }
+      part def S { attribute m : Real; attribute n : Real; assert constraint { m <= 7.5 } assert constraint { n <= top } } part s : S;`,
+    ['P::S::m, s.m, s.n', ['open', 'open']], ['k.a', ['vacuous', 'vacuous']]), 60_000);
 });

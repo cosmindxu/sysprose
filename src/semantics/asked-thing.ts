@@ -238,6 +238,12 @@ export interface Facts<S extends Statement> {
   read: ElementId[];
   /** Is the value of that name one of these things'? */
   isOfThing(symbol: string): boolean;
+  /** Is it a number of another thing the model has, and neither of the one asked about nor of a type or a package? What is read of it brings it in here. */
+  isOfOther(symbol: string): boolean;
+  /** Is it one number that is no thing's: of a package itself, or of a requirement? */
+  isConstant(symbol: string): boolean;
+  /** Is it a limit a package asserts of numbers the one asked about does not read? One value with another is what each has, whoever reads it. */
+  isApart(row: Obligation): boolean;
   /** May `statement`, which is not read and would reach `reach`, be about any of these? */
   concerns: (statement: S, reach: RefusalReach) => boolean;
   /** The parts these need not have (`part e : D[0..1]`, or one of several variants), and the one asked for is not in, that `statement` is about. */
@@ -539,6 +545,10 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const isConstant = (name: string): boolean => {
     const top = one.has(name) ? tops.of(name) : undefined;
     return top !== undefined && !isType(top) && (!isThing(top) || (top.eClass === 'AttributeUsage' && effectiveQualifiedName(model, top.id) === name));
+  };
+  const isOfOther = (name: string): boolean => {
+    const top = tops.of(name);
+    return top !== undefined && isThing(top) && !(near?.isOfThing ?? isOfThing)(name) && !isConstant(name);
   };
   const isAsked = (context: ElementId | undefined): boolean => context !== undefined && roots.has(r.asked.get(context) ?? '');
   const names = new Map<Statement, ElementRecord[]>();
@@ -861,8 +871,20 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (reads.includes(undefined) || ([...of, ...reads].some(isInside) && ![...of, ...reads].every(isInside))) readAbsent.add(within);
     }
   }
+  // What the thing reads, and what gives a constant it reads its value: `n <= c`, and `c == g.w` said by a package.
+  const isOwn = near?.isOfThing ?? isOfThing;
+  const readByIt = new Set([...held].flatMap((st) => symbolsIn(st.rows)).filter(isOwn));
+  for (let before = -1; before !== readByIt.size; ) {
+    before = readByIt.size;
+    for (const st of held) {
+      const reads = symbolsIn(st.rows);
+      if (reads.some(isOwn) || reads.some((x) => readByIt.has(x) && isGiven(st.rows[0]!, x))) for (const x of reads) readByIt.add(x);
+    }
+  }
+  const readsOther = [...readByIt].some(isOfOther);
+  const isApart = (row: Obligation): boolean => !readsOther && row.source === 'assert' && isOfNone(row) && !row.vars.some((v) => isGiven(row, v.qualifiedName));
   const others = symbolsIn(rows).filter((s) => one.has(s) && !isOfThing(s));
   const readsNumbers = near === undefined && others.some((s) => !isConstant(s) || [...statements, ...unread.map((u) => u.s)].some((st) => isGiven(st.rows[0]!, s)));
   if (near !== undefined) for (const t of near.silent) if (!silent.some((x) => x.symbol === t.symbol && x.why === t.why)) silent.push(t);
-  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, concerns, absent: absentOf, isIn: (name) => [...absent].some((within) => isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
+  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, isOfOther, isConstant, isApart, concerns, absent: absentOf, isIn: (name) => [...absent].some((within) => isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
 }
