@@ -34,6 +34,7 @@
  *    the assertion violated. So is a binding the check reports violated — a
  *    `bind` whose two ends the model gives values that differ — over the values
  *    it joins (D1): a binding holds in every instance, as an assertion does.
+ *    And so is a value written with `=` that something of the type states anew.
  *
  * WHY IT WRAPS `checkConstraints` RATHER THAN RE-EVALUATING. The numeric
  * surface a person already sees in the app is `checkConstraints`, and the
@@ -383,6 +384,10 @@ interface ContradictedRead {
    * Q's `bind p.load = L`, and the contexts it is violated in where only a context changes what it joins.
    */
   bindings: NamedBinding[];
+  /** The values written with `=` that another one contradicts, each as the check says it: `slow::v = 10.0 contradicts Boat::v = 12.0, …`. */
+  values: string[];
+  /** Those of which the check does not work out whether they differ. */
+  open: string[];
   /** The paths the relation itself reads that those asserts' contradiction reaches. */
   paths: string[];
   /** The assumptions it stands on that read a path that contradiction reaches, each with those paths. */
@@ -517,7 +522,12 @@ function contradictionsOf(
     else at.generic = true;
     violatedBinds.set(base, at);
   }
-  if (violatedAnywhere.size === 0 && apartSets.length === 0 && violatedBinds.size === 0) return none;
+  // The values a redefinition, or a second general, states anew over one written with `=` (`contradictions` of ../evaluate-model), by
+  // the axiom row that carries the other value there. Where only an evaluation could compare the two they may meet, or not.
+  const twice = new Map<ElementId, { said: string; differ: boolean }>();
+  for (const c of raw)
+    if ((c.conflict === 'binding' || c.conflict === 'clash') && c.result !== 'satisfied') twice.set(c.id, { said: c.message.replace(/^(Constraint violated|Could not evaluate): /, ''), differ: c.result === 'violated' });
+  if (violatedAnywhere.size === 0 && apartSets.length === 0 && violatedBinds.size === 0 && twice.size === 0) return none;
 
   const symbolOf = (v: ContractVariable): string => v.symbol ?? v.qualifiedName;
   const parent = new Map<string, string>();
@@ -539,6 +549,8 @@ function contradictionsOf(
   const baseOf = (row: Obligation): ElementId => row.instance?.baseId ?? row.element.id;
   const seeds: Obligation[] = [];
   const setOf = new Map<Obligation, ContradictedDefinition>();
+  /** The seeds that are the other value of a feature that has two, with the sentence of the check. */
+  const valueOf = new Map<Obligation, { said: string; differ: boolean }>();
   /** The seeds that are a violated binding's own row (the connector, whichever reading of it). */
   const bindingSeeds = new Set<Obligation>();
   /** The violated bindings the worklist files a row of that reads a feature. */
@@ -570,6 +582,12 @@ function contradictionsOf(
       if (!f) return;
       for (const g of [f, ...redefinedClosure(model, f)]) union(symbols[k]!, model.qualifiedName(g.id));
     });
+    const said = row.source !== 'feature-value' || row.instance === undefined ? undefined : (twice.get(row.element.id) ?? twice.get(row.instance.featureId as ElementId));
+    if (said !== undefined && symbols.length > 0) {
+      seeds.push(row);
+      valueOf.set(row, said);
+      continue;
+    }
     if (row.source === 'bind') {
       if (violatedBinds.has(baseOf(row)) && symbols.length > 0) {
         placedBinds.add(baseOf(row));
@@ -661,7 +679,9 @@ function contradictionsOf(
       const hit = seeds.filter((a) => asserts.has(a));
       const sets = [...new Set(hit.flatMap((a) => setOf.get(a) ?? []))];
       return {
-        asserts: namedOnce(model, hit.filter((a) => !setOf.has(a) && !bindingSeeds.has(a))),
+        asserts: namedOnce(model, hit.filter((a) => !setOf.has(a) && !bindingSeeds.has(a) && !valueOf.has(a))),
+        values: [...new Set(hit.flatMap((a) => (valueOf.get(a)?.differ === true ? [valueOf.get(a)!.said] : [])))],
+        open: [...new Set(hit.flatMap((a) => (valueOf.get(a)?.differ === false ? [valueOf.get(a)!.said] : [])))],
         sets,
         bindings: [...new Set(hit.filter((a) => bindingSeeds.has(a)).map(baseOf))].map((base) => bindingNamed(model, base, violatedBinds.get(base))),
         paths,
@@ -828,11 +848,13 @@ function namedAsserts(asserts: readonly ContradictingAssert[]): string {
  * `what` is the kind of contradiction it names: an assertion held false, a pair of asserted equations, or a
  * binding (an assertion beside it is the one it names first).
  */
-const contradictedTail = (holds: boolean, what: 'assert' | 'pair' | 'binding' = 'assert'): string =>
+const contradictedTail = (holds: boolean, what: 'assert' | 'pair' | 'binding' | 'value' = 'assert'): string =>
   `The relation ${holds ? 'holds' : 'is false'} at these values, but a point the model contradicts is no point ` +
   'at which a pass or a failure is unconditional: ' +
   (what === 'pair'
     ? 'reconcile the asserted equations, which the check reports giving the feature two values'
+    : what === 'value'
+      ? 'state the first value with `default`, or give the two the same value'
     : what === 'binding'
       ? 'reconcile the binding, which the check reports violated, with the values it joins'
       : 'reconcile the assertion, which the check reports violated, with the value it contradicts');
@@ -851,15 +873,17 @@ function contradictedDetail(model: Model, read: ContradictedRead, holds: boolean
     ...read.sets.map((set) => `${contradictedDefinitionNaming(model, set)} and give it two values that differ`),
     ...(read.asserts.length > 0 ? [`the asserted ${namedAsserts(read.asserts)}`] : []),
     ...(read.bindings.length > 0 ? [namedBindings(read.bindings)] : []),
+    ...read.values.slice(0, 3),
   ].join('; ');
   // What reads the value: the assertion, or, where only a binding contradicts it, the binding that joins it.
+  const byValue = read.asserts.length === 0 && read.sets.length === 0 && read.bindings.length === 0;
   const byBinding = read.asserts.length === 0 && read.sets.length === 0 && read.bindings.length > 0;
-  const [reader, readsIn] = byBinding ? ['binding joins', 'joins'] : ['assertion reads', 'reads'];
+  const [reader, readsIn] = byValue ? ['value written with `=` is of', 'is of'] : byBinding ? ['binding joins', 'joins'] : ['assertion reads', 'reads'];
   return (
     `not judged at the model's values: the model contradicts itself there — ${what}, ` +
     `and ${reads}, which that contradiction reaches: the ${reader} it, or ${readsIn} it in another instance ` +
     "this tool reads as one value with it, or the model's values, bindings and assertions tie it to one the " +
-    `${reader}. ${contradictedTail(holds, read.asserts.length > 0 ? 'assert' : read.sets.length > 0 ? 'pair' : 'binding')}`
+    `${reader}. ${contradictedTail(holds, read.asserts.length > 0 ? 'assert' : read.sets.length > 0 ? 'pair' : byValue ? 'value' : 'binding')}`
   );
 }
 
@@ -1011,7 +1035,8 @@ function judgeOne(
       return { ...base, outcome: 'contradicted', detail: unplacedDetail(model, contradicted.unplaced, holds) };
     }
     const against = contradicted.reach(row, premises);
-    if (against !== undefined) return { ...base, outcome: 'contradicted', detail: contradictedDetail(model, against, holds) };
+    if (against !== undefined && against.asserts.length + against.sets.length + against.bindings.length + against.values.length > 0) return { ...base, outcome: 'contradicted', detail: contradictedDetail(model, against, holds) };
+    if (against !== undefined) return { ...base, outcome: 'not-evaluable', detail: `not judged at the model's values: the model states a value of what this relation reads twice, and may contradict itself: ${against.open[0]}` };
     const [unread, ...more] = contradicted.unread;
     if (unread !== undefined) {
       return {

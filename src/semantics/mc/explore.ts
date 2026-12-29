@@ -163,6 +163,7 @@ import {
   walkIsExact,
   type Exactness,
   type FailedClause,
+  EVENT_IN_A_CHASE,
 } from './publishable';
 // The component arithmetic, over the relation the walk retained. It answers
 // what it is asked about the graph it is given; whether the answer may be
@@ -4594,7 +4595,7 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
-  const said = answered(machines, answerOfMachine);
+  const said = answered(machines, (m) => answerOfMachine(m, EVENT_IN_A_CHASE));
   const named = answered(
     notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
     answerOfMachineNotWalked,
