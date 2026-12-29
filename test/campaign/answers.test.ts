@@ -130,6 +130,28 @@ describe('one answer in every row', () => {
     expect(code).toBe(counts.no > 0 ? 1 : counts.undecided > 0 && !UNDECIDED_IS_NO_EXIT.has(name) ? 2 : 0);
   }, 60_000);
 
+  it('`reach` leaves a machine undecided of which a state is reached only while steps without an event go round for ever', async () => {
+    const machine = (more: string): string => P(`attribute def go; attribute def e; state def M { state s0; state a; state b; state c; ${more} transition t0 first s0 accept go then a; transition ab first a then b; transition ba first b then a; transition ac first a accept e then c; }`);
+    const [m] = (await ask(['reach'], machine(''))).body.reach.machines;
+    expect(m.states.undecided.map((s: Payload) => s.name)).toEqual(['c']);
+    expect(m.answer).toBe('undecided');
+    expect(m.whyUndecided.reason).toContain('`P::M::c`: reached only by an event taken while steps without one go round for ever');
+    // One that nothing leads to is not reached, whatever is open beside it.
+    const [n] = (await ask(['reach'], machine('state d;'))).body.reach.machines;
+    expect([n.states.unreachable.map((s: Payload) => s.name), n.answer]).toEqual([['d'], 'no']);
+  }, 60_000);
+
+  // The small engine has 50, the big one 150: the constraint is over values, so the selections leave both configurations.
+  it.each([
+    ['holds in each configuration', 'assert constraint { eng.p >= 10.0 }', 'yes'],
+    ['takes one configuration out', 'assert constraint { eng.p >= 100.0 }', 'yes'],
+    ['fails in each configuration', 'assert constraint { eng.p >= 200.0 }', 'no'],
+    ['takes one out, and a second one the other', 'assert constraint { eng.p >= 100.0 } assert constraint { eng.p <= 60.0 }', 'no'],
+  ])('`variability`: a constraint over the values of the variants that %s', async (_name, asserted, answer) => {
+    const { body } = await ask(['variability'], P(`part def E { attribute p : Real; } abstract part car { variation part eng : E { variant part small : E { :>> p = 50.0; } variant part big : E { :>> p = 150.0; } } ${asserted} }`));
+    expect(body.variability.owners.map((o: Payload) => o.answer)).toEqual([answer]);
+  }, 60_000);
+
   it('a verification case has one too, and what `--allow-inconclusive` forgives stays undecided', async () => {
     const { body } = await ask(['verify'], VALUES);
     whole(reportOf(body).cases.cases);
