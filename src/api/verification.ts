@@ -57,6 +57,7 @@ import {
   type Refusal,
 } from '../semantics/contracts';
 import { releasedRows } from '../semantics/released-values';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
@@ -165,7 +166,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
-import { askedRows } from '../semantics/asked-of';
+import { askedReading, askedRows } from '../semantics/asked-of';
 import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
@@ -599,11 +600,12 @@ export interface ObligationReport {
  * their model is out of reach.
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
-  const reading = satisfiedReading(model);
+  const reading = askedReading(model);
   return withWritten(reading, obligationsRead(reading, opts));
 }
 
-function obligationsRead(model: Model, opts: ObligationOptions = {}): ObligationReport {
+function obligationsRead(model: Model, given: ObligationOptions = {}): ObligationReport {
+  const opts = { places: true, ...given };
   const scoped = inScope(model, opts.scopeId);
   const obligations = sayingTheTag(model, worklistOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
@@ -1536,8 +1538,47 @@ function freeableSentence(rows: readonly Obligation[]): string {
  * loaded, and that is a dynamic import. Everything after that answer is pure.
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
-  const reading = satisfiedReading(model);
+  const reading = askedReading(model);
   return withWritten(reading, await verifyReading(reading, opts));
+}
+
+/** `r` with no word, for the reason `why`. */
+function undecidedBy(r: ObligationVerdict, why: string): ObligationVerdict {
+  return { ...r, claim: 'inconclusive', verdict: 'inconclusive', discharged: false, tautology: false, code: 'verification/not-evaluable', core: [], detail: `${why}. This is a limit of this tool, not a defect in the relation` };
+}
+
+const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
+
+/**
+ * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}) and is
+ * undecided in. Where it is decided nowhere and has an undecided line, that one says of how many places it is so as well.
+ */
+function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
+  const places = new Map(rows.flatMap((r) => (r.ofPlace === true ? [[r.element.id, r] as const] : [])));
+  if (places.size === 0) return [...results];
+  const relations = new Map(rows.map((r) => [r.element.id, r.instance?.baseId ?? r.element.id]));
+  const relationOf = (r: ObligationVerdict): ElementId => relations.get(r.clause.id) ?? r.clause.id;
+  const isOpen = (r: ObligationVerdict): boolean => places.has(r.clause.id) && !isDecided(r);
+  const open = new Map<ElementId, ObligationVerdict[]>();
+  for (const r of results) if (isOpen(r)) open.set(relationOf(r), [...(open.get(relationOf(r)) ?? []), r]);
+  const decided = new Set(results.filter(isDecided).map(relationOf));
+  /** The relations with an undecided line of another kind, which says of how many places that is so as well. */
+  const lined = new Set(results.filter((r) => !isDecided(r) && !isOpen(r)).map(relationOf));
+  const names = (them: readonly ObligationVerdict[]): string =>
+    them.slice(0, 5).map((r) => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4)).join(', ') + (them.length > 5 ? ', …' : '');
+  const said = new Set<ElementId>();
+  return results.flatMap((r) => {
+    const relation = relationOf(r);
+    const them = open.get(relation) ?? [];
+    if (them.length === 0) return [r];
+    if (isOpen(r)) {
+      if ((!decided.has(relation) && lined.has(relation)) || them[0] !== r) return [];
+      return [them.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${them.length - 1} more place${them.length > 2 ? 's' : ''} that say${them.length > 2 ? '' : 's'} something of ${them.length > 2 ? 'their' : 'its'} own: ${names(them.slice(1))}` }];
+    }
+    if (decided.has(relation) || said.has(relation)) return [r];
+    said.add(relation);
+    return [{ ...r, detail: `${r.detail}. It is undecided too in ${them.length} place${them.length > 1 ? 's' : ''} that say${them.length > 1 ? '' : 's'} something of ${them.length > 1 ? 'their' : 'its'} own: ${names(them)}` }];
+  });
 }
 
 async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
@@ -1555,7 +1596,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     );
   }
 
-  const scope = opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {};
+  const scope = { places: true, ...(opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}) };
   const stated = sayingTheTag(model, worklistOf(model, scope));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1626,6 +1667,25 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     })
   ).map((r) => (rows === stated || !asStated.has(r.clause.id) ? r : { ...r, obligationDigest: obligationDigest(asStated.get(r.clause.id)!) }));
 
+  // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
+  const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const over = async (reading: Model): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']> }> => {
+      const { model: released, rows: filed, free } = releasedRows(reading, worklistOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+      const its = released === reading ? filed : askedRows(released, filed);
+      const words = await judge({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
+      return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])) };
+    };
+    const { rows: all, claims } = await over(equal);
+    const askedOf = (r: ObligationVerdict): FlowsAsked => ({ all, rows: all.filter((x) => x.element.id === r.clause.id) });
+    const changed = judged.filter((r) => r.claim !== 'inconclusive' && claims.get(r.clause.id) !== r.claim);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = (await over(reading)).claims;
+      return (r) => again.get(r.clause.id) === r.claim;
+    }));
+    for (const [i, r] of judged.entries()) if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
+  }
+
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
   // A case's verdict stands on obligations that stand on the model's own
   // axioms, so filtering the worklist before judging would decide `--case` under
@@ -1665,7 +1725,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
   });
-  const results =
+  const results = inOneLine(rows,
     opts.caseId === undefined
       ? judged
       : (() => {
@@ -1673,7 +1733,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
             cases.cases.flatMap((c) => c.obligations.map((o) => o.clause.id)),
           );
           return judged.filter((r) => kept.has(r.clause.id));
-        })();
+        })());
 
   const tautologies = results.filter((r) => r.tautology).length;
   const discharged = results.filter((r) => r.discharged && !r.tautology).length;

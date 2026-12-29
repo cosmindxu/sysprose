@@ -217,6 +217,7 @@ import {
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
 import { countedByName } from '../src/semantics/case-rows';
+import { flowsCounted } from '../src/semantics/value-flows';
 import { derivationsUnread, requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
@@ -1564,7 +1565,7 @@ async function reportContractsCompose(model: Model, name: string, args: ParsedAr
   } else {
     const r = c.result;
     lines.push(
-      `  ${r.rows.length} assumption(s) over ${r.contracts} part-bound contract(s), ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'} and ${r.itemFlows} item flow(s): ` +
+      `  ${r.rows.length} assumption(s) over ${r.contracts} part-bound contract(s), ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'} and ${flowsCounted(r.itemFlows)}: ` +
         `${c.discharged} discharged, ${c.refuted} refuted, ${c.open} open, ${c.undecided} undecided` +
         (r.interfaceContracts !== undefined
           ? `; ${r.interfaceContracts} interface contract(s), ${r.interfaceInstances ?? 0} usage instance(s), ${r.uninstantiated ?? 0} uninstantiated`
@@ -2857,7 +2858,7 @@ async function reportRefinement(
     ...(decompositions > 0
       ? [
           `  γ, the connection assertion: ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'}, ` +
-            `${r.itemFlows} item flow(s)` +
+            `${flowsCounted(r.itemFlows)}` +
             (r.connectionsAsEqualities
               ? `, ${r.connectionEqualities} connection equalit${r.connectionEqualities === 1 ? 'y' : 'ies'} — ` +
                 '`--connections-as-equalities` read bare `connect` edges as value equalities, which is the ' +
@@ -3268,7 +3269,7 @@ async function reportFaultTree(
     ...(r.groups.length > 0
       ? [
           `  γ, the connection assertion: ${r.bindEqualities} bind equalit${r.bindEqualities === 1 ? 'y' : 'ies'}, ` +
-            `${r.itemFlows} item flow(s); ${r.notEncoded} connection(s) NOT encoded — a connection is not ` +
+            `${flowsCounted(r.itemFlows)}; ${r.notEncoded} connection(s) NOT encoded — a connection is not ` +
             'an equality; bind the attributes if they are one quantity',
         ]
       : []),

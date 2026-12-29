@@ -36,8 +36,8 @@
  */
 
 import type { AtDefault } from '../semantics/at-default';
-import { askedRows } from '@semantics/asked-of';
-import { satisfiedReading, writtenModel } from '@semantics/path-values';
+import { writtenModel } from '@semantics/path-values';
+import { askedReading, askedRows } from '@semantics/asked-of';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
 import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
@@ -1082,7 +1082,7 @@ export function scopedStaleness(
     };
   }
   // Over the values it released, as the run that wrote it read them.
-  const run = releasedRows(satisfiedReading(model), rows, free);
+  const run = releasedRows(askedReading(model), rows, free, { worklist: { places: true } });
   const now = proofScopeOf(model, run.rows.find((r) => r.element.id === obligation.element.id) ?? obligation, { rows: run.rows, free: run.free, asked: free });
   // THE FOOTPRINT IS COMPARED AS A MULTISET OF (name, digest) PAIRS, not through
   // a map keyed by name. Two axiom rows can share one qualified name — an
@@ -1509,7 +1509,7 @@ export function instanceReadingOf(
   const reading = row.requirement.qualifiedName.slice(prefix.length);
   if (reading === '') return undefined;
   // The context is one of the reading: `satisfy r;` in a part has its satisfier there only.
-  const named = sharedDefinitions(satisfiedReading(model)).satisfaction(row.instance!.contextId)?.requirement;
+  const named = sharedDefinitions(askedReading(model)).satisfaction(row.instance!.contextId)?.requirement;
   if (
     named !== undefined &&
     named.id !== requirementId &&
@@ -2298,8 +2298,8 @@ export interface ModelReadings {
 
 /** The worklist as `verify` asks it, each requirement of who it is asked of. */
 export function askedWorklist(model: Model): readonly Obligation[] {
-  const reading = satisfiedReading(model);
-  return askedRows(reading, obligationsOf(reading));
+  const reading = askedReading(model);
+  return askedRows(reading, obligationsOf(reading, { places: true }));
 }
 
 /**

@@ -49,7 +49,7 @@ import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
 import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
-import { evaluateDecided } from './exact';
+import { evaluateDecided, lowest } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
 import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
@@ -617,9 +617,9 @@ export class DefiningEquations {
   features(contextId: ElementId): readonly ElementRecord[] {
     let hit = this.effective.get(contextId);
     if (!hit) {
-      // A `satisfy R by x` is a context with R's features ({@link satisfaction}).
+      // A `satisfy R by x` is a context with R's features ({@link satisfaction}), and with what it says of them in its own body.
       const satisfied = this.satisfaction(contextId);
-      hit = effectiveFeatures(this.model, satisfied ? satisfied.requirement.id : contextId);
+      hit = satisfied ? effectiveFeatures(this.model, satisfied.requirement.id, ownFeatures(this.model, contextId)) : effectiveFeatures(this.model, contextId);
       this.effective.set(contextId, hit);
     }
     return hit;
@@ -864,7 +864,14 @@ export class DefiningEquations {
   instanceNameOf(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}`;
+    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}${this.usageNumberOf(contextId, satisfied)}`;
+  }
+
+  /** What tells the usage of a requirement that `satisfy r by p { … }` says more of from the others p has of r: `#2`, or nothing where there is one. */
+  private usageNumberOf(satisfyId: ElementId, { requirement, satisfier }: { requirement: ElementRecord; satisfier: ElementRecord }): string {
+    if (ownFeatures(this.model, satisfyId).length === 0) return '';
+    const same = [...this.satisfying!].filter(([, s]) => s.requirement === requirement && s.satisfier === satisfier).map(([id]) => id);
+    return same.length > 1 ? `#${same.indexOf(satisfyId) + 1}` : '';
   }
 
   /**
@@ -1420,9 +1427,10 @@ export class DefiningEquations {
     const written = new Map<string, ElementRecord[]>();
     const out = { admitted, refused, written };
     this.lexical.set(contextId, out);
-    // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h.
+    // A `satisfy r by h` is a context with r's features: r's names are answered where r writes them, never by h. What it says in its
+    // own body is written there, and names what is around it.
     const satisfied = this.satisfaction(contextId);
-    if (satisfied) {
+    if (satisfied && ownFeatures(this.model, contextId).length === 0) {
       const theirs = this.lexicalNames(satisfied.requirement.id);
       this.lexical.set(contextId, theirs);
       return theirs;
@@ -1432,7 +1440,8 @@ export class DefiningEquations {
     const own = this.byName(contextId);
     // A name two renamed redefinitions share answers nothing here, and no owner's attribute answers it either.
     const shared = this.sharedAliases(contextId);
-    const writers = [context, ...generalizationsOf(this.model, contextId).filter((t) => t.attrs.isLibrary !== true)];
+    const asks = satisfied ? [satisfied.requirement, ...generalizationsOf(this.model, satisfied.requirement.id)] : generalizationsOf(this.model, contextId);
+    const writers = [context, ...asks.filter((t) => t.attrs.isLibrary !== true)];
     for (const w of writers) {
       for (const [n, at] of this.namesWritten(w.id)) if (!own.has(n) && !shared.has(n)) written.set(n, [...(written.get(n) ?? []), ...at]);
     }
@@ -4079,7 +4088,10 @@ export class DefiningEquations {
   contextName(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    return this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
+    const by = this.subjectInstance(contextId)?.instance ?? this.qualifiedNameOf(satisfied.satisfier.id);
+    // One that says more in its body asks that of the same part, beside what others ask of it.
+    if (ownFeatures(this.model, contextId).length === 0) return by;
+    return `${by} (${this.qualifiedNameOf(contextId).split('::').at(-1)!.replace(/[«»]/g, '')})`;
   }
 
   /**
@@ -18142,6 +18154,14 @@ export function constantOf(f: ElementRecord): Constant | undefined {
   const body = parseRelationBody(v.trim());
   if (!body || (body.hadUnit && !body.resolved)) return undefined;
   return exactConstant(body.node, body.literals);
+}
+
+/** The constant the value of `f` is, one text for one value in whatever unit it is written: `1000.0 [g]` is `1.0 [kg]`. */
+export function constantText(f: ElementRecord): string | undefined {
+  const c = constantOf(f);
+  if (c === undefined) return undefined;
+  const { num, den } = lowest(c.si);
+  return `${num}/${den} ${JSON.stringify(c.dimension ?? null)}`;
 }
 
 /**

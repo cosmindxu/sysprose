@@ -14,6 +14,7 @@
 import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
+import { withheldChecks } from '@semantics/withheld';
 import { drain, isStatementLabel, type Steps } from '@core/index';
 import {
   type AttrValue,
@@ -128,7 +129,7 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
-import { satisfiedByStrangers } from '../semantics/asked-of';
+import { askedReading, satisfiedByStrangers } from '../semantics/asked-of';
 import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { answerOfConstraint } from '../semantics/answer';
@@ -1753,7 +1754,7 @@ const constraintViolation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1818,7 +1819,7 @@ const targetBySpecialisation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1891,7 +1892,7 @@ const constraintByInstance: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = pathValuesNested(asWritten);
+    const model = askedReading(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const check of yield* takeSweep(model)) {
@@ -1933,7 +1934,7 @@ function atWritten(reading: Model, found: Diagnostic[]): Diagnostic[] {
 const lastSweep = new WeakMap<Model, { rev: number; checks: Sweep; left: number }>();
 function* sweepConstraints(model: Model): Steps<Sweep> {
   const { rev } = model;
-  const checks = withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
+  const checks = withWritten(model, asAsked(model, withheldChecks(model, yield* checkConstraintsSteps(model))));
   // Of the revision it began at, not the one it ends at: a model that moved meanwhile is not given this sweep as its own.
   lastSweep.set(model, { rev, checks, left: 2 });
   return checks;
@@ -1945,7 +1946,7 @@ function* takeSweep(model: Model): Steps<Sweep> {
     if (hit.left <= 0) lastSweep.delete(model);
     return hit.checks;
   }
-  return withWritten(model, asAsked(model, yield* checkConstraintsSteps(model)));
+  return withWritten(model, asAsked(model, withheldChecks(model, yield* checkConstraintsSteps(model))));
 }
 
 /**

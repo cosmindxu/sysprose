@@ -106,6 +106,8 @@ import { releasedRows } from './released-values';
 import { generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
+import { listedNumberRows } from './listed-numbers';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -132,6 +134,7 @@ import {
 import { rereadPoint, type CheckOutcome, type WitnessValue, type Z3Backend } from './smt/z3-bridge';
 import {
   attachClasses,
+  classesOf,
   classifyRow,
   ClassRollup,
   pinnedSymbolsOf,
@@ -710,21 +713,24 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
-  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName)) return false;
+  // `= Size::big`, one of an enumeration, says which number it is as `= 2.0` does.
+  const isLiteral = (f: ElementId): boolean => model.get(f)?.eClass === 'EnumerationUsage';
+  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName || isLiteral(v.featureId))) return false;
   const id = row.instance?.baseId ?? row.element.id;
   const about = aboutOf(model, id);
-  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id);
+  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id || isLiteral(f));
 }
 
 /**
- * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states and a constant of a
- * package are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
+ * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states, a constant of a
+ * package and a number of an enumeration are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
  * released was "consistent" whatever it demands. `consistency` and `bounds --free all` release by this one rule.
  */
 export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
   if (!isLiteralValueAxiom(model, row)) return false;
   const el = model.get(row.instance?.baseId ?? row.element.id);
-  return el === undefined || !standsOutright(model, el);
+  // One of an enumeration is the number it is: `enum big = 2.0;`.
+  return el === undefined || (el.eClass !== 'EnumerationUsage' && !standsOutright(model, el));
 }
 
 const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
@@ -842,7 +848,8 @@ function prepare(model: Model, withValues: boolean): Prepared {
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
   const { model: reading, rows: filed, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
-  const rows = askedRows(reading, filed);
+  const asked = askedRows(reading, filed);
+  const rows = [...asked, ...listedNumberRows(reading, asked)];
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
   const encoded = new Map<Obligation, EncodedRow>();
@@ -1169,6 +1176,34 @@ export async function checkConsistency(
     }));
     checks += judged.checks;
     out.push(judged);
+  }
+
+  // A set that holds, or does not, only while a flow has carried nothing: the same is asked with it as an equality.
+  const equal = out.some((g) => g.outcome !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
+    const others = await checkConsistency(equal, opts);
+    checks += others.checks;
+    const outcomes = new Map(others.groups.map((g) => [keyOf(g), g.outcome]));
+    let all: readonly Obligation[] | undefined;
+    const askedOf = (g: ConsistencyGroup): FlowsAsked => {
+      all ??= obligationsOf(equal);
+      const its = new Set(g.requirements.map((r) => r.id));
+      return { all, rows: all.filter((r) => its.has(r.instance?.requirementId ?? r.requirement?.id ?? '')) };
+    };
+    const changed = out.filter((g) => g.outcome !== 'inconclusive' && outcomes.get(keyOf(g)) !== g.outcome);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = await checkConsistency(reading, opts);
+      checks += again.checks;
+      const its = new Map(again.groups.map((g) => [keyOf(g), g.outcome]));
+      return (g) => its.get(keyOf(g)) === g.outcome;
+    }));
+    for (const [i, g] of out.entries()) {
+      if (!other.has(g)) continue;
+      const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${flowSentence(model, askedOf(g))}. ${refusedSentence(g.refused)}` };
+      const classes = classesOf(g);
+      out[i] = classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
+    }
   }
 
   const refused = [...axiomsRefused];
