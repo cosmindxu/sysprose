@@ -2649,13 +2649,15 @@ every reader, which is why comparing the readers never showed them.
       `absence` of it passes: the walk ends where the interpreter's budget does and is told exhaustive, where `simulate` says "cut off".
 - [ ] **A state whose name is `final` is read as an end**, said nowhere; and a composite with no end of its own is taken as ended when a
       composite inside it is (src/semantics/mc/config.ts).
-- [ ] **Speed on large models** (2026-12-28): `land` in src/semantics/path-values.ts walks every redefinition once per connected end (15 % of
-      `check` at 800 parts), and `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this release.
+- [ ] **Speed on large models** (2026-12-28): `verify` grows with the square of the size (200 parts 38 s, 400 parts 137 s), as before this
+      release. `cleanSubsetting` in src/semantics/defining-equation.ts goes over the whole model for each part that is one of another.
 - [ ] **More than half of `check` on 800 plain parts goes into one question** (2026-12-28): `mostSpecificRedefining` in
       src/semantics/bind.ts walks every redefinition of a feature, once per part, asked by the comparison with the saved text. 0.2, 1.2
       and 14.4 s at 200, 400 and 800 parts, as before this release. And `verify` asks each question over all that the model states, not
       over what it rests on.
-- [ ] **Small answers left undecided** (2026-12-28): a connection made in a definition and valued in a special of it has no row; a `sum`
+- [ ] **Small answers left undecided** (2026-12-28): a connection made in a definition and valued in a special of it has no row; its ends
+      have no value anywhere once one usage or special changes what they are connected to, also in the usages that change nothing (to
+      read an end once for each thing that has it, by the walk that reads `ref port z : Socket = lamp.in1;` right in each); a `sum`
       over a list of which a special redefines one place, `part :>> t[2]`; one value not read in another definition takes their proofs
       from rows that do not read it.
 - [ ] **Not every reader of `satisfy` asks src/semantics/requirement-links.ts**: 28 places in 17 files look at the edges themselves. No
@@ -2713,6 +2715,11 @@ every reader, which is why comparing the readers never showed them.
       it. To answer nothing there changes what files load with a warning, and what Save writes.
 - [ ] **`refine`, `fault-tree` and `compose` read promises, bindings and flows, and no assert of a type and no derived value.** With
       `attribute t : Real = c.y + d.y;`, `s.t >= 4.0` is "not refined" by two promises of `y >= 2.0`; with `bind t = …` it is refined.
+- [ ] **A port has the number of its own type where something else says what it is** (2026-12-29, published version too). A lamp's `port in1`
+      has 9 V by default, and in a boat b it is 24 V: by `part spare :> lamp { port :>> in1 { attribute :>> voltage = 24 [V]; } }`, by `bind
+      lamp.in1 = spare.in1;`, or in b alone, asked through a reference in a part of the definition (`part inner { ref port z : Socket =
+      lamp.in1; }`, `b.inner.z`). Every reader of values says 9 V; `check` says undecided. The ends of a connection are asked
+      `referenceRefusal` (src/semantics/defining-equation.ts) by the reading and have no value there. Ports and references are not asked.
 - [x] **Keep the comparisons as tests.** `test/integration/independent-*` hold the tool to readers written from the standard alone, over
       random models; what they find and is not fixed yet is in `test/support/compared/known-faults.ts`.
 
