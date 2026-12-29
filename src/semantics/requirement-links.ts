@@ -10,6 +10,7 @@
  *    objective from it, by its type or by specialising it.
  *  - a derivation connection (§9.6), `#derivation connection { end #original ::> a; end #derive ::> b; }`: b is derived from a.
  *    Where it is not told which end is which ({@link connectedAtPlaces}), it is no link, and {@link derivationsUnread} says why.
+ *  - `#refinement dependency from p to a;` (§9.3.2.2.3): p refines a.
  *
  * Any other link is an edge, read as it is: its source is the related element and its target the requirement.
  * `satisfy r by S::c;` of an S that has redefined c away is none: it names no part ({@link goneFrom}).
@@ -47,6 +48,7 @@ function linksOfKind(model: Model, kind: string): Links {
       return kind === 'Satisfy' ? satisfiedByHolder(model, e) : kind === 'Verify' ? verifiedByCase(model, e) : [];
     });
     if (kind === 'Derive') said.push(...derivationConnections(model));
+    if (kind === 'Refine') said.push(...refinements(model));
     const seen = new Set<string>();
     const all = said.filter((l) => { const key = JSON.stringify([l.by, l.requirement, l.statement]); return !seen.has(key) && seen.add(key); });
     const to = new Map<ElementId, RequirementLink[]>();
@@ -84,6 +86,10 @@ function satisfiedByHolder(model: Model, held: ElementRecord): RequirementLink[]
   const special = model.all().filter((d) => isDefinition(d.eClass) && d.attrs.isLibrary !== true && generalizationsOf(model, d.id).some((g) => g.id === held.ownerId));
   return [...said, ...special.flatMap((d) => edgeLinks({ ...held, source: [d.id] }, held.id))];
 }
+
+/** `#refinement dependency from p to a;`: p is the more precise one (§9.3.2.2.3). */
+const refinements = (model: Model): RequirementLink[] =>
+  model.ofKind('Dependency').filter((d) => d.attrs.isLibrary !== true && hasKeyword(model, d.id, 'ModelingMetadata::Refinement')).flatMap((d) => edgeLinks(d, d.id));
 
 const isCase = (e: ElementRecord): boolean => /^VerificationCase(?:Usage|Definition)$/.test(e.eClass) && e.attrs.isLibrary !== true;
 

@@ -11,7 +11,7 @@ import { validate } from '@validation/index';
 import { buildDiagram } from '@diagram/build';
 import { requirementLinks } from '@semantics/requirement-links';
 import { variabilityReport } from '../../src/semantics/variability';
-import { verifyModel } from '../../src/api/verification';
+import { refinementReport, verifyModel } from '../../src/api/verification';
 
 const load = async (body: string) => (await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!;
 
@@ -89,5 +89,20 @@ describe('`satisfy r by s.c` is of the c that s has', () => {
     const m = await load(`part def C { attribute y : Real; } part def S0 { part c : C; } ${written} requirement r; satisfy r by s.c;`);
     const [link] = requirementLinks(m, 'Satisfy');
     expect(m.children(link!.by).some((a) => a.attrs.value === 9)).toBe(true);
+  });
+});
+
+describe('`#refinement dependency from p to a;` (§9.3.2.2.3: p is the more precise of the two)', () => {
+  const model = (from: string) =>
+    `private import ModelingMetadata::*; part def C { attribute y : Real; } requirement a { subject c : C; require constraint { c.y <= 5.0 } }
+     requirement p { subject c : C; require constraint { c.y <= 4.0 } } requirement q { subject c : C; require constraint { c.y <= 6.0 } } ${from}`;
+  it('is a link', async () => {
+    const m = await load(model('#refinement dependency from p to a;'));
+    expect(requirementLinks(m, 'Refine').map((l) => [m.qualifiedName(l.by), m.qualifiedName(l.requirement)])).toEqual([['P::p', 'P::a']]);
+    expect(requirementLinks(await load(model('dependency from p to a;')), 'Refine')).toEqual([]);
+  });
+  it.each([['p', 'refined'], ['q', 'not-refined']])('from %s it is %s', async (from, outcome) => {
+    const report = await refinementReport(await load(model(`#refinement dependency from ${from} to a;`)), { via: 'refine' });
+    expect(report.groups.map((g) => g.outcome)).toEqual([outcome]);
   });
 });

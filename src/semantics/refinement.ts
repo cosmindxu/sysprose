@@ -149,7 +149,7 @@ import { type DerivationMemo } from './units-eval';
 import { bodySays, goneFrom, isOfKind, pathNames, placeName, promisesIn, type HeldPromise, type WrittenPromise } from './promises';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
 import { featureNamed, STEP_KINDS } from './path-values';
-import { isRequirementElement } from './requirement-clauses';
+import { clausesSaidBy, isRequirementElement } from './requirement-clauses';
 import { isWholeRow, wholeContract } from './whole-contract';
 import { asOne, doubted, featureAt, isOf, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variantsRead, variationsIn, type Missing, type Several } from './whole-system';
 import { FactIndex, meeting, type Fact, type ReadName, type Says, type Stated } from './system-facts';
@@ -3290,7 +3290,7 @@ async function judgeDerivationInner(input: DerivationInput): Promise<RefinementG
     obligations,
     outcome,
     code: groupCodeOf(outcome, obligations),
-    detail: derivationDetail(outcome, obligations, derivation, premises.length, census, refused),
+    detail: derivationDetail(outcome, obligations, derivation, premises.length, census, refused) + textAlone(model, outcome, derivation.parent.id),
   };
 }
 
@@ -4194,7 +4194,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<RefinementGroup> {
     obligations,
     outcome,
     code: groupCodeOf(outcome, obligations),
-    detail: groupDetail(outcome, obligations, premises.length, census, refused),
+    detail: groupDetail(outcome, obligations, premises.length, census, refused) + textAlone(model, outcome, system.contract.id),
   };
 }
 
@@ -4314,6 +4314,21 @@ function groupCodeOf(
   if (outcome === 'refined') return null;
   const wanted = outcome === 'not-refined' ? 'refuted' : 'undecided';
   return obligations.find((o) => o.outcome === wanted)?.code ?? REFINEMENT_UNDECIDED_CODE;
+}
+
+/** What is said beside "refined" of the requirements in `id` that are text alone: part of what is owed (§7.21.2), and nothing here reads it. */
+function textAlone(model: Model, outcome: RefinementOutcome, id: ElementId): string {
+  if (outcome !== 'refined' || !model.has(id)) return '';
+  const found = new Map<ElementId, string>();
+  const seen = new Set([id]);
+  for (const at of seen) {
+    for (const f of effectiveFeatures(model, at)) {
+      if (!isUsage(f.eClass) || !isRequirementElement(f) || f.attrs.isLibrary === true || seen.has(f.id)) continue;
+      seen.add(f.id);
+      if (clausesSaidBy(model, f).length === 0) found.set(f.id, effectiveQualifiedName(model, f.id));
+    }
+  }
+  return found.size === 0 ? '' : `. Not read, as no constraint says it: ${[...found.values()].join(', ')}`;
 }
 
 /** The group's sentence, which always carries the γ census and the refused count. */

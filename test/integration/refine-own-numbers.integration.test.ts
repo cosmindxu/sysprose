@@ -88,3 +88,11 @@ describe('what the body of a `satisfy` says is not read, wherever it stands', ()
   });
   it('and beside it', async () => expect(await outcomes(model('', `satisfy low by C ${BODY}`))).toEqual(['inconclusive']));
 });
+
+it('a requirement in a requirement that is text alone is named beside "refined"', async () => {
+  const text = (inner: string) => `part def C { attribute y : Real; } part def S { part c : C; } part s0 : S; requirement rc { subject c : C; require constraint { c.y <= 4.0 } } satisfy rc by S::c;
+    requirement rs { subject x : S; require constraint { x.c.y <= 5.0 } ${inner} } satisfy rs by s0;`;
+  const said = async (inner: string) => (await refinementReport(await load(text(inner)))).groups.map((g) => [g.outcome, /Not read, .*/.exec(g.detail)?.[0]]);
+  expect(await said('requirement inner { doc /* shall be blue */ }')).toEqual([['refined', 'Not read, as no constraint says it: P::rs::inner']]);
+  expect(await said('requirement inner { require constraint { x.c.y <= 6.0 } }')).toEqual([['refined', undefined]]);
+});
