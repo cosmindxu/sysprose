@@ -230,6 +230,11 @@ class Names {
 
   /* What the text says are one thing */
 
+  /** Is `f` an attribute that has no features of its own? */
+  private isNumber(f: ElementRecord): boolean {
+    return f.eClass === 'AttributeUsage' && effectiveFeatures(this.model, f.id).every((g) => g.attrs.isLibrary === true);
+  }
+
   private findLinks(): void {
     const { model } = this;
     const bound = new Set<ElementId>();
@@ -243,7 +248,7 @@ class Names {
     for (const r of model.all()) {
       if (!isFeature(r) || r.ownerId === null || typeof r.attrs.value !== 'string' || unreadHere(r) !== undefined) continue;
       // One that has features of its own is what its value names, as a part is.
-      const isPlain = r.eClass === 'AttributeUsage' && r.attrs.isRef !== true && effectiveFeatures(model, r.id).every((f) => f.attrs.isLibrary === true);
+      const isPlain = r.attrs.isRef !== true && this.isNumber(r);
       // An attribute's value is read where it is written. What is said of it by a binding is said of what it names as well.
       if (isPlain ? r.attrs.defaultValue === true || !this.line(r).some((g) => bound.has(g.id)) : r.eClass !== 'AttributeUsage' && !isNamed(r)) continue;
       const path = namesOf(r.attrs.value.trim());
@@ -251,7 +256,10 @@ class Names {
       // One that names a variant selects it: who reads configurations reads that (./variability).
       const full = QUALIFIED.exec(bare(r.attrs.value));
       if (right?.at(-1)!.attrs.isVariant === true || (full !== null && full[2] === '' && selectsVariant(model, r, full[1]!))) continue;
-      if (right !== undefined && right.at(-1) !== r) this.links.push({ kind: 'is', by: r, left: [r], right });
+      // A part is no number: what one has that is given a number is told by nobody.
+      const isGivenNumber = STEP_KINDS.has(r.eClass) && right !== undefined && this.isNumber(right.at(-1)!);
+      if (isGivenNumber) this.notFollowed.push({ by: r, why: `\`${effectiveNameOf(model, r) ?? 'it'}\` is given \`${r.attrs.value.trim()}\`, which is an attribute, and this tool does not read what it is by that` });
+      else if (right !== undefined && right.at(-1) !== r) this.links.push({ kind: 'is', by: r, left: [r], right });
       else if (!isPlain) {
         for (const one of namedIn(model, r, r.attrs.value)) this.links.push({ kind: 'may be', by: r, left: [r], right: one });
         this.notFollowed.push({ by: r, why: `\`${effectiveNameOf(model, r) ?? 'it'}\` is what \`${r.attrs.value.trim()}\` gives, and this tool does not read which one that is` });

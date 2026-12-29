@@ -12,6 +12,7 @@ import { boundsReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { propagateValues } from '../../src/semantics/connectors';
 import { evaluateFeatureValue } from '../../src/semantics/evaluate-model';
+import { runStateMachine } from '../../src/semantics/execute';
 import { checkConstraintsNumeric, solve } from '../../src/semantics/solver';
 import { loadModelText } from '../../src/text/load';
 import { compareNames } from '../support/compared/name-answers';
@@ -55,11 +56,19 @@ describe('a reference whose value is no plain name', () => {
     ['one of two by a condition', `${PUMPS} ref part r : Pump = if true ? left else right;`, { 'r.flow': open, 'left.flow': 3 }],
     ['the first of one', `${PUMPS} ref part r : Pump = left#(1);`, { 'r.flow': open }],
     ['what a calculation gives', `${PUMPS} calc def Pick { in part a : Pump; return part p : Pump = a; } ref part r : Pump = Pick(left);`, { 'r.flow': open }],
+    ['a number, which no part is', `part def W { attribute dia : Real default = 1.0; } part w : W; ref part six : W = w.dia;`, { 'six.dia': open, 'w.dia': 1 }],
     ['of a port', `${PORTS} ref port z : Sock = (lamp.in1); ref port y : Sock = if true ? lamp.in1 else lamp.in1;`, { 'z.v': 3, 'y.v': open }],
     ['in the parts of a definition', `${PUMPS} part def Plant { ref part r : Pump = (left); ref part q : Pump = if true ? left else right; attribute t : Real = q.flow; } part a : Plant; part def P2 :> Plant; part b : P2;`, { 'a.r.flow': 3, 'b.r.flow': 3, 'b.q.flow': open, 'b.t': open }],
     ['whose value a binding or its own body gives', `${PUMPS} attribute g : Real = 4.0; part def W { part w : Pump; part u : Pump; } part a : W { ref part r : Pump = if true ? w else u; bind r.flow = g; } part b : W { ref part r : Pump = if true ? w else u { attribute :>> flow = 5.0; } }`,
       { 'a.w.flow': open, 'b.w.flow': open, 'b.u.flow': open, 'b.r.flow': 5 }],
   ]);
+
+  it('and a run goes by no number of a part that is given one', async () => {
+    const model = await load(`package M { private import ScalarValues::*; part def W { attribute dia : Real default = 1.0; } part def Boat { part w : W; ref part six : W = w.dia; } part b : Boat;
+      part asks { state st { entry; then s; state s; state yes; state no; transition first s accept go if b.six.dia == 1.0 then yes; transition first s accept go if b.six.dia != 1.0 then no; } } }`);
+    const st = model.all().find((e) => model.qualifiedName(e.id) === 'M::asks::st')!.id;
+    expect(runStateMachine(model, st, ['go']).visited.map((id) => model.get(id)?.declaredName)).toEqual(['s']);
+  }, 60_000);
 
   it('says of which reference it does not know what it is', async () => {
     const { rows, why } = await read(`${PUMPS} part s { ref part r : Pump = if true ? left else right; constraint k { r.flow == 1.0 } }`);
