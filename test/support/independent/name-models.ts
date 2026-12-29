@@ -219,7 +219,8 @@ export function drawNames(seed: number): NameModel | undefined {
       if (is === 'doubt') continue;
       asks.push({ path: `${at}${name}.${a.path}`, through: a.through, ...(is === undefined ? {} : { is }) });
       if (boat !== one || !d.chance(0.5)) continue;
-      const [n, op] = [is !== undefined && d.chance(0.6) ? is : number(), d.of(['==', '<=', '>='] as const)];
+      // No equation over a value that nobody gives: the solver would solve the model for it.
+      const [n, op] = [is !== undefined && d.chance(0.6) ? is : number(), is === undefined ? d.of(['<=', '>='] as const) : d.of(['==', '<=', '>='] as const)];
       const text = `${a.path} ${op} ${n.toFixed(1)}`;
       checks.push(`constraint q${inside.length} { ${text} }`);
       inside.push({ name: `${isInFleet ? 'f::' : ''}b2::q${inside.length}`, text, ...(is === undefined ? {} : { holds: op === '==' ? is === n : op === '<=' ? is <= n : is >= n }) });

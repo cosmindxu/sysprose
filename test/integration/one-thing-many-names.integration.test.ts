@@ -130,6 +130,15 @@ describe('a port, where something else than its type says what it has', () => {
   ]);
 });
 
+describe('a connection written again in one boat', () => {
+  each([
+    ['has the values of that boat, where it is another boat that has a second name for its lamp', `port def Socket { attribute v : Real; } interface def Plug { end supply : Socket; end load : Socket; }
+      part def Battery { port out1 : Socket { attribute :>> v default = 12.0; } } part def Lamp { port in1 : Socket { attribute :>> v default = 9.0; } }
+      part def Boat { part battery : Battery; part lamp : Lamp; interface w : Plug connect battery.out1 to lamp.in1; } part other : Boat { part spare :> lamp { port :>> in1 { attribute :>> v = 24.0; } } }
+      part b : Boat { interface :>> w : Plug connect battery.out1 to lamp.in1; }`, { 'b.w.load.v': 9, 'b.lamp.in1.v': 9, 'other.w.load.v': open }],
+  ]);
+});
+
 describe('two things of one name', () => {
   each([
     ['the nearest is meant, or the one of the path', `part def Lamp { attribute v : Real default = 9.0; } part lamp : Lamp { attribute :>> v = 24.0; }
@@ -161,6 +170,12 @@ describe('a relation over two defaults that a binding joins and that differ', ()
     expect([row.result, row.reason, row.imposed]).toEqual(['unknown', expect.stringContaining('joins defaults that differ'), undefined]);
   }, 30_000);
 });
+
+it.each(['6.0', '2.0 * amp'])('a relation over a value that a binding joins to another one is not judged at either: %s', async (value) => {
+  const model = await load(`package M { private import ScalarValues::*; part def Lamp { attribute v : Real default = 12.0; } part def Boat { attribute amp : Real default = 3.0; attribute g : Real = 1.0; part lamp : Lamp { attribute :>> v = ${value}; } }
+    part b : Boat { bind lamp.v = g; constraint k { lamp.v <= 10.0 } } }`);
+  expect(checkConstraintsNumeric(model).map((c) => [c.conflict, c.result])).toEqual([[undefined, 'unknown'], ['bind', 'violated']]);
+}, 30_000);
 
 describe('a binding that another package writes', () => {
   const P = 'package P { private import ScalarValues::*; part def T { attribute L : Real = 1.0; } part top : T; assert constraint c { top.L < 5.0 } }';

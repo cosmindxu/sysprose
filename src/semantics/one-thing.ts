@@ -175,7 +175,7 @@ class Names {
   private readonly specials = new Map<ElementId, ElementRecord[]>();
   private readonly things = new Map<string, Thing>();
   private readonly held: Held[] = [];
-  private readonly again: Place[] = [];
+  private readonly again: { place: Place; names: Place; link: Link }[] = [];
   private readonly notFollowed: Changes['notFollowed'] = [];
   /** The places that bindings of attributes alone join: whoever reads a value follows those. */
   private readonly joined = new Map<string, string>();
@@ -199,7 +199,8 @@ class Names {
       for (const owner of new Set(this.links.map((l) => l.by.ownerId!))) this.joinIn(owner);
       this.compareAll();
     }
-    return this.held.length + this.again.length + this.notFollowed.length === 0 ? undefined : { held: this.held, again: this.again, notFollowed: this.notFollowed };
+    const again = this.again.filter((x) => this.isAnother(x)).map((x) => x.place);
+    return this.held.length + again.length + this.notFollowed.length === 0 ? undefined : { held: this.held, again, notFollowed: this.notFollowed };
   }
 
   /* What the text says are one thing */
@@ -367,7 +368,7 @@ class Names {
           this.join(this.keyOf(left), this.keyOf(right));
         }
         this.unite(this.thingAt(left), this.thingAt(right), link);
-        if (link.kind === 'is' && !this.isElsewhere(left) && this.isReadElsewhere(at, left, right, link)) this.again.push(left);
+        if (link.kind === 'is' && !this.isElsewhere(left) && this.isReadElsewhere(at, left, right, link)) this.again.push({ place: left, names: right, link });
       }
     }
   }
@@ -382,6 +383,14 @@ class Names {
     if (left.way.at(-1) !== by || by.attrs.isRef !== true || at.way.length === 0 || right.root !== at.root || at.way.every((f, i) => right.way[i] === f)) return false;
     const [outer] = usagesDownTo(this.model, by.id);
     return outer !== at.root && outer?.ownerId !== at.root.id;
+  }
+
+  /** Is what the reference at `place` names another feature than where the text writes it, or one of which something is held back there? */
+  private isAnother({ place, names, link }: { place: Place; names: Place; link: Link }): boolean {
+    if (this.isCopy(place.way.at(-1)) || link.right.some((f, i) => names.way.at(i - link.right.length) !== f)) return true;
+    const path = this.namesTo(names);
+    const generals = new Set([names.root.id, ...generalizationsOf(this.model, names.root.id).map((g) => g.id)]);
+    return this.held.some((h) => generals.has(h.from) && path.every((n, i) => i >= h.path.length || h.path[i] === n));
   }
 
   /** Is `f` the empty copy of a reference that names something? */
@@ -594,7 +603,10 @@ class Names {
     const all = [...t.places.values()].flatMap((place): Stated[] => {
       const by = statedBy(model, place.way.at(-1) ?? place.root);
       if (by === undefined || (isNamed(by) && typeof by.attrs.value === 'string') || [...t.links].some((l) => l.kind === 'is' && l.by === by)) return [];
-      return [{ place, by }, ...(by.attrs.heldBack === undefined ? [] : this.writtenUnder(by).map((g) => ({ place, by: g })))];
+      const under = (): Stated[] => this.writtenUnder(by).map((g) => ({ place, by: g }));
+      // What the reading says of an end or a variation in place of a value is no statement of the text.
+      if (by.attrs.ofVariation !== undefined && unreadHere(by) !== undefined) return under();
+      return [{ place, by }, ...(by.attrs.heldBack === undefined ? [] : under())];
     });
     const holder = (p: Place): Thing => this.find(this.things.get(this.keyOf(p, p.way.length - 1))!);
     const isOver = (a: Stated, b: Stated): boolean => a.by !== b.by && redefinedClosure(model, a.by).includes(b.by) && holder(a.place) === holder(b.place);
