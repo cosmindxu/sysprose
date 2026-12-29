@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadModelText } from '@text/load';
 import { checkText } from '@text/check';
 import { simulationReport } from '../../src/api/analytics';
+import { simulateStateMachine } from '../../src/semantics/simulate';
 
 const D = 'state def D { entry; then a; state a; state b; transition t first a accept go then b; }';
 const run = async (body: string): Promise<{ message: string; values: string[] }> => {
@@ -27,5 +28,13 @@ describe('what is said beside a run', () => {
       (await checkText(`package P { private import ScalarValues::*; action def F { action s1 { out o : Integer; } } action ac : F { action :>> s1 { ${step} } } }`, { fileName: 'm.sysml' })).diagnostics.map((d) => d.code ?? '');
     expect(await codes('assign o := 5;')).not.toContain('validation/inherited-name-conflict');
     expect(await codes('attribute o : Integer;')).toContain('validation/inherited-name-conflict');
+  });
+});
+
+describe('the end of a machine', () => {
+  it('has the name it is written with, where a simulation says what is active', async () => {
+    const { model } = await loadModelText('package P { item def stop; state def M { entry; then a; state a; transition first a accept stop then done; } }', { fileName: 'm.sysml' });
+    const run = simulateStateMachine(model!, model!.all().find((e) => e.declaredName === 'M')!.id, [{ event: 'stop' }]);
+    expect(run.samples.map((s) => s.activeStateNames)).toEqual([['a'], ['done']]);
   });
 });

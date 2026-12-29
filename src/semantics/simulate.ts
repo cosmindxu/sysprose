@@ -501,7 +501,9 @@ export function discoverTriggers(model: Model, behaviorId: ElementId): string[] 
 /** The name of a state, the one it redefines giving it where it states none. */
 const stateName = (model: Model, id: ElementId): string => {
   const s = model.get(id);
-  return s === undefined ? '' : (effectiveNameOf(model, s) ?? '');
+  if (s === undefined) return '';
+  // The end has the name it is written with (`then done`).
+  return effectiveNameOf(model, s) ?? (s.eClass === 'DoneNode' ? 'done' : '');
 };
 
 /** Sum the discrete time advances of a driving script. */

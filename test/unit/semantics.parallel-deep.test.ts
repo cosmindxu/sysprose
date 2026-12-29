@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { loadModelText } from '@text/load';
 import { runStateMachine } from '../../src/semantics/execute';
 import { exploreMachine } from '../../src/semantics/mc/explore';
+import { showPlain } from '../../src/semantics/run-number';
 import { MAX_COMPLETION, activeLeavesOf, activeStatesOf, seedStore, type MachineConfig, type StepInput } from '../../src/semantics/mc/config';
 import { advanceConfig, candidatesOf, openConfig, parallelRefusal } from '../../src/semantics/mc/parallel';
 
@@ -96,7 +97,7 @@ function drive(model: any, machineId: string, events: string[]): { leaves: strin
     }
   }
   const q = (s: string): string => model.qualifiedName(s);
-  return { leaves: activeLeavesOf(cfg).map(q), states: activeStatesOf(cfg).map(q), store: Object.fromEntries(cfg.store) };
+  return { leaves: activeLeavesOf(cfg).map(q), states: activeStatesOf(cfg).map(q), store: Object.fromEntries(showPlain(new Map(cfg.store))) };
 }
 
 describe('a parallel state inside a parallel state: the explorer and the interpreter agree', () => {

@@ -255,10 +255,12 @@ describe('one relation, every surface', () => {
   });
 
   it('what a step assigns is no value of the model: no fact of a proof, and no second feature of its name', async () => {
-    // Read as facts, `got == 0` and `got == 1` made every proof of the file void; and s was 9 in the action, 1 beside it.
-    const steps = 'action ac { attribute got : Integer := 0; constraint c1 { got < 0.5 } constraint c2 { s < 5.0 } first start; then assign got := 1; then assign s := 9.0; then assign got := 2; then done; }';
-    const got = await askGoals(`part def H { attribute s : Real := 1.0; ${steps} } requirement k { subject h : H; require constraint { h.s < 5.0 } }`);
-    expect(got).toEqual({ check: ['satisfied', 'satisfied', 'satisfied'], smt: ['proved', 'proved', 'proved'], literal: ['holds-at-values', 'holds-at-values', 'holds-at-values'], consistency: ['consistent'] });
+    // Read as facts, `got == 0` and `got == 1` made every proof of the file void; and s was 9 in the action, 1 beside it. What the
+    // action changes keeps no proof over the value it starts with (KerML 7.4.11: `:=` is that value at the start alone).
+    const steps = 'action ac { attribute got : Integer := 0; constraint c1 { got < 0.5 } constraint c2 { s < 5.0 } constraint c3 { t < 5.0 } first start; then assign got := 1; then assign s := 9.0; then assign got := 2; then done; }';
+    const got = await askGoals(`part def H { attribute s : Real := 1.0; attribute t : Real := 1.0; ${steps} } requirement k { subject h : H; require constraint { h.s < 5.0 } }`);
+    const [no, met] = ['inconclusive', 'satisfied'];
+    expect(got).toEqual({ check: [met, met, met, met], smt: [no, no, 'proved', no], literal: [no, no, 'holds-at-values', no], consistency: ['consistent'] });
   });
 
   it('the command line prints the numbers and verdicts of the reports', () => {
