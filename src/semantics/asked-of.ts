@@ -453,7 +453,9 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
 /** The reading `model` with what is asked of every one of a type asked of each part that has a value of its own ({@link askedRows} files no other). */
 export function askedOfEach(model: Model): Model {
   const more: ElementRecord[] = [];
-  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
+  // What a reference is given is a part of its own, and is asked as that.
+  const isGiven = (u: ElementRecord): boolean => u.attrs.isRef === true && u.attrs.value !== undefined;
+  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && !isGiven(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
   const contracts = contractsOf(model);
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);

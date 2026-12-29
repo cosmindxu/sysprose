@@ -1550,34 +1550,44 @@ function undecidedBy(r: ObligationVerdict, why: string): ObligationVerdict {
 const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
 
 /**
- * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}) and is
- * undecided in. Where it is decided nowhere and has an undecided line, that one says of how many places it is so as well.
+ * `results` with one line for all the places a relation is asked in for what they say of their own ({@link Obligation.ofPlace}), or
+ * for being of the type a requirement is about ({@link askedReading}), and is undecided in. Where it is decided nowhere and has an
+ * undecided line, that one says of how many places it is so as well.
  */
-function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
-  const places = new Map(rows.flatMap((r) => (r.ofPlace === true ? [[r.element.id, r] as const] : [])));
+function inOneLine(model: Model, rows: readonly Obligation[], results: readonly ObligationVerdict[]): ObligationVerdict[] {
+  const every = new Set(model.ofKind('Satisfy').filter((s) => s.attrs.ofEvery === true).map((s) => s.id));
+  const named = new Set([...every].map((id) => sharedDefinitions(model).instanceNameOf(id)));
+  const isOfEvery = ({ instance }: Obligation): boolean => instance !== undefined && (every.has(instance.contextId) || named.has(instance.path ?? ''));
+  const places = new Set(rows.filter((r) => r.ofPlace === true || isOfEvery(r)).map((r) => r.element.id));
   if (places.size === 0) return [...results];
   const relations = new Map(rows.map((r) => [r.element.id, r.instance?.baseId ?? r.element.id]));
   const relationOf = (r: ObligationVerdict): ElementId => relations.get(r.clause.id) ?? r.clause.id;
   const isOpen = (r: ObligationVerdict): boolean => places.has(r.clause.id) && !isDecided(r);
-  const open = new Map<ElementId, ObligationVerdict[]>();
-  for (const r of results) if (isOpen(r)) open.set(relationOf(r), [...(open.get(relationOf(r)) ?? []), r]);
+  const placeOf = (r: ObligationVerdict): string => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4).replace(/::«satisfy [^»]*»$/, '');
+  const open = new Map<ElementId, Map<string, ObligationVerdict>>();
+  for (const r of results) {
+    if (!isOpen(r)) continue;
+    const them = open.get(relationOf(r)) ?? new Map<string, ObligationVerdict>();
+    open.set(relationOf(r), them);
+    if (!them.has(placeOf(r))) them.set(placeOf(r), r);
+  }
   const decided = new Set(results.filter(isDecided).map(relationOf));
-  /** The relations with an undecided line of another kind, which says of how many places that is so as well. */
   const lined = new Set(results.filter((r) => !isDecided(r) && !isOpen(r)).map(relationOf));
-  const names = (them: readonly ObligationVerdict[]): string =>
-    them.slice(0, 5).map((r) => r.clause.qualifiedName.slice(r.clause.qualifiedName.lastIndexOf(' in ') + 4)).join(', ') + (them.length > 5 ? ', …' : '');
+  const placesSaid = (names: readonly string[], more = ''): string =>
+    `${names.length}${more} place${names.length > 1 ? 's' : ''} where something may be given otherwise: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''}`;
   const said = new Set<ElementId>();
   return results.flatMap((r) => {
     const relation = relationOf(r);
-    const them = open.get(relation) ?? [];
-    if (them.length === 0) return [r];
+    const them = open.get(relation);
+    if (them === undefined) return [r];
+    const names = [...them.keys()];
     if (isOpen(r)) {
-      if ((!decided.has(relation) && lined.has(relation)) || them[0] !== r) return [];
-      return [them.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${them.length - 1} more place${them.length > 2 ? 's' : ''} that say${them.length > 2 ? '' : 's'} something of ${them.length > 2 ? 'their' : 'its'} own: ${names(them.slice(1))}` }];
+      if ((!decided.has(relation) && lined.has(relation)) || them.get(names[0]!) !== r) return [];
+      return [names.length === 1 ? r : { ...r, detail: `${r.detail}. It is undecided in ${placesSaid(names.slice(1), ' more')}` }];
     }
     if (decided.has(relation) || said.has(relation)) return [r];
     said.add(relation);
-    return [{ ...r, detail: `${r.detail}. It is undecided too in ${them.length} place${them.length > 1 ? 's' : ''} that say${them.length > 1 ? '' : 's'} something of ${them.length > 1 ? 'their' : 'its'} own: ${names(them)}` }];
+    return [{ ...r, detail: `${r.detail}. It is undecided too in ${placesSaid(names)}` }];
   });
 }
 
@@ -1725,7 +1735,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
   });
-  const results = inOneLine(rows,
+  const results = inOneLine(model, rows,
     opts.caseId === undefined
       ? judged
       : (() => {

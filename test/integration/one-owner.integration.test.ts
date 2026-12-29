@@ -113,13 +113,13 @@ describe('a place that says its own is asked, or the report says that it is not'
     expect(Object.keys(await asked(body)).filter((k) => k.startsWith('G in'))).toHaveLength(1);
     const { detail } = await told(body, 'G::«ConstraintUsage» in a (g)');
     expect(detail).toContain('P::a (g) says `P::a::level` of its own');
-    expect(detail).toContain('It is undecided in 2 more places that say something of their own: P::b (g), P::c (g)');
+    expect(detail).toContain('It is undecided in 2 more places where something may be given otherwise: P::b (g), P::c (g)');
   }, 60_000);
 
   it('a requirement satisfied by a thing of another type', async () => {
     const other = 'part def V { attribute m : Real default = 5.0; } part def X { attribute m : Real default = 50.0; } requirement r { subject v : V; require constraint { v.m <= 10.0 } } part x : X; satisfy r by x;';
     expect(await asked(other)).toEqual({ 'r in x': 'inconclusive' });
-    expect((await told(other, 'r::«ConstraintUsage» in x')).detail).toContain('`x`, which is said to satisfy it, is none');
+    expect((await told(other, 'r::«ConstraintUsage» in x')).detail).toContain('`x`, which is said to satisfy it, is not declared as one');
   }, 60_000);
 
   it('so many places in one run, and past them one line with the number', async () => {

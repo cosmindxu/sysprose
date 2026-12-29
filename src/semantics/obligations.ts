@@ -2300,10 +2300,11 @@ function rowsElsewhere(
   const out = new Map<string, Obligation>();
   const filed = new Map(rows.map((r) => [r.element.id, r]));
   const symbols = (r: Obligation): string => r.vars.map((v) => v.symbol ?? v.qualifiedName).join(' ');
-  const add = (r: Obligation, as?: string, many = false): void => {
+  const isOfEvery = (r: Obligation | undefined): boolean => r?.instance !== undefined && model.get(r.instance.contextId)?.attrs.ofEvery === true;
+  const add = (r: Obligation, as?: string, many = false, from?: Obligation): void => {
     if (filed.has(r.element.id) || out.has(r.element.id)) return;
     const alike = as === undefined ? {} : symbols(filed.get(as)!) === symbols(r) ? { sameAs: as } : { readAs: as };
-    out.set(r.element.id, { ...r, ...(as === undefined ? {} : { instance: { ...r.instance!, ...alike } }), ...(ofPlace && !many && r.role === 'obligation' ? { ofPlace: true } : {}) });
+    out.set(r.element.id, { ...r, ...(as === undefined ? {} : { instance: { ...r.instance!, ...alike } }), ...((ofPlace || isOfEvery(from)) && !many && r.role === 'obligation' ? { ofPlace: true } : {}) });
   };
   /** The row that reads what `f` itself names as `context` does. */
   const asIn = (f: FiledRelation, context: ElementRecord): string | undefined => {
@@ -2333,7 +2334,7 @@ function rowsElsewhere(
       detail: why?.detail ?? `${where} gives ${name === undefined ? 'something' : `\`${name}\``} otherwise, which a proof of this relation may rest on, and it is not read there`,
     };
     const element = { ...row.element, id: `${row.element.id}@${context.id}`, qualifiedName: `${row.element.qualifiedName} in ${where}` };
-    add({ ...row, element, node: null, vars: [], sortPerVar: {}, encodable, status: statusOf(encodable), instance: { ...row.instance, baseId: row.instance?.baseId ?? row.element.id, contextId: context.id } }, undefined, why?.many);
+    add({ ...row, element, node: null, vars: [], sortPerVar: {}, encodable, status: statusOf(encodable), instance: { ...row.instance, baseId: row.instance?.baseId ?? row.element.id, contextId: context.id } }, undefined, why?.many, row);
   }
   return [...out.values()];
 }

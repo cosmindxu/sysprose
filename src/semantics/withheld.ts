@@ -4,9 +4,9 @@
  * number. The account of the worklist finds these ({@link ./account}, rule A3); `verify` leaves them undecided, and so does a check.
  * And where a flow carries a value to one that is read, a word may be right before it does and wrong after ({@link ./value-flows}).
  */
-import type { Model } from '@core/index';
-import { misread } from './account';
-import { checkConstraints, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
+import { drain, type Model, type Steps } from '@core/index';
+import { misreadSteps } from './account';
+import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { obligationsOf, type Obligation } from './obligations';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 
@@ -15,9 +15,13 @@ const isDecided = (c: Pick<ConstraintCheck, 'result'>): boolean => c.result !== 
 
 /** The checks of a sweep over the reading `model`, each undecided that rests on something another statement takes the place of, or on when a flow carries its value. */
 export function withheldChecks(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
+  return drain(withheldChecksSteps(model, checks));
+}
+/** The same in steps, for a page that goes on meanwhile. */
+export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   if (!checks.some((c) => c.conflict === undefined && (isDecided(c) || (c.instances ?? []).some(isDecided)))) return checks;
   try {
-    return withheld(model, checks);
+    return yield* withheld(model, checks);
   } catch (e) {
     // What is broken is still said; that something holds is not, where this was not looked at.
     const why = `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
@@ -26,12 +30,16 @@ export function withheldChecks(model: Model, checks: ConstraintCheck[]): Constra
   }
 }
 
-function withheld(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
-  const why = misread(model, obligationsOf(model, {}, true), true);
+function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
+  yield;
+  const rows = obligationsOf(model, {}, true);
+  yield;
+  const why = yield* misreadSteps(model, rows, true);
+  yield;
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);
   if (equal === undefined) return its;
-  const others = checksByRow(checkConstraints(equal));
+  const others = checksByRow(yield* checkConstraintsSteps(equal));
   let all: readonly Obligation[] | undefined;
   const differs = (id: string, c: Pick<ConstraintCheck, 'result'>): string | undefined => {
     if (others.get(id)?.result === c.result) return undefined;

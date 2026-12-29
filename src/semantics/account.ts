@@ -17,7 +17,7 @@
  * (./withheld). `A1` and `A4` are told by scripts/account.ts alone, and change no answer.
  */
 import type { ElementId, ElementRecord, Model } from '@core/index';
-import { isDefinition, isRelationship, isUsage, refSegments } from '@core/index';
+import { drain, isDefinition, isRelationship, isUsage, refSegments, type Steps } from '@core/index';
 import { resolveFullName } from './bind';
 import { holdsOne } from './calculation-kinds';
 import type { Contract } from './contracts';
@@ -845,7 +845,11 @@ export interface Flag {
  * asked, and, for a check of the values as they stand, of what is asserted too: `asserted`.
  */
 export function misread(reading: Model, rows: readonly Obligation[], asserted = false): ReadonlyMap<string, string> {
-  return new Map(accountOf(reading, rows, asserted).flags.flatMap((f) => (f.rule === 'A3' ? (f.rows ?? []).map((id) => [id, f.why] as const) : [])));
+  return drain(misreadSteps(reading, rows, asserted));
+}
+/** The same in steps, for a page that goes on meanwhile. */
+export function* misreadSteps(reading: Model, rows: readonly Obligation[], asserted = false): Steps<ReadonlyMap<string, string>> {
+  return new Map((yield* accountSteps(reading, rows, asserted)).flags.flatMap((f) => (f.rule === 'A3' ? (f.rows ?? []).map((id) => [id, f.why] as const) : [])));
 }
 
 /** One relation, asked in one place. */
@@ -988,6 +992,9 @@ function statedIn(reading: Model): Model {
 
 /** The account of `rows`, the worklist of a reading of a model. `asserted`: what is asserted is asked as well. */
 export function accountOf(reading: Model, rows: readonly Obligation[], asserted = false): Account {
+  return drain(accountSteps(reading, rows, asserted));
+}
+function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: boolean): Steps<Account> {
   const model = statedIn(reading);
   const things = thingsOf(model);
   const statements = statementsOf(model);
@@ -1007,6 +1014,7 @@ export function accountOf(reading: Model, rows: readonly Obligation[], asserted 
   const flags: Flag[] = [];
   const cut: ElementId[] = [];
   for (const [goal, its] of byGoal) {
+    yield;
     const el = model.get(goal);
     const owner = el?.ownerId == null ? undefined : model.get(el.ownerId);
     if (el === undefined || owner === undefined) continue;
