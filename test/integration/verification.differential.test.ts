@@ -62,6 +62,7 @@ import {
   verifyModel,
   type ObligationVerdict,
 } from '@api/index';
+import { ModelApi } from '@api/sdk';
 import {
   checkConstraints,
   checksByRow,
@@ -69,7 +70,6 @@ import {
 } from '@semantics/evaluate-model';
 import { headFixersDifferAt, headStandsAgainstAt, headTwoValuesAt, relationNamesOf, unfixedDefaultsDifferAt } from '@semantics/defining-equation';
 import { conjunctAxiomOf, obligationsOf, type Obligation } from '@semantics/obligations';
-import { pathValuesNested } from '@semantics/path-values';
 import { checkConstraintsNumeric, solveFeasible } from '@semantics/solver';
 import { resolveFreeFeatures } from '@semantics/engines/smt';
 import {
@@ -2364,7 +2364,7 @@ describe('a numeral past 15 significant digits is the number written, on every c
       const row = r.by(goal);
       expect([row.claim, r.exitCode], `${goal}: ${row.detail}`).toEqual([claim, exitCode]);
       const model = await contextModel(text, `LD${i}`);
-      const check = checkConstraints(pathValuesNested(model)).find((c) => (c.written ?? c.expression).replace(/\s+/g, ' ').trim() === goal);
+      const check = new ModelApi(model).checkConstraints().find((c) => (c.written ?? c.expression).replace(/\s+/g, ' ').trim() === goal);
       if (claim === 'proved') expect(check?.result, goal).toBe('satisfied');
       if (claim === 'refuted') expect(check?.result, goal).toBe('violated');
       const c = await consistencyReport(model, { withValues: true, sourceText: text });
