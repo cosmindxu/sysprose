@@ -729,3 +729,26 @@ describe('a value whose place is not found', () => {
     expect(bounds.map((b) => b.outcome)).toEqual(['inconclusive', 'inconclusive']);
   }, 20_000);
 });
+
+describe('a requirement that says which thing it is about', () => {
+  const PLANE = 'part def Plane { attribute m : Real; assert constraint { m <= 1000.0 } }';
+  const HEAVY = 'requirement def Heavy { subject p : Plane; require constraint { p.m <= 90.0 } }';
+  const [LIGHT_ENDS, FREE_ENDS, OPEN]: [End, End][] = [['none', 90], ['none', 1000], ['open', 'open']];
+  it('in a type, by a part of it: what is in one of that type is open, and nothing else', async () => {
+    const YARD = `${PLANE} part def Yard { part pl : Plane; requirement local { subject p : Plane = pl; require constraint { p.m <= 90.0 } } } part yard : Yard; part plane : Plane; part def Shed { part pl : Plane; } part shed : Shed;`;
+    await holds(YARD, ['yard.pl.m, P::Yard::pl::m', OPEN, REQ], ['plane.m, shed.pl.m', FREE_ENDS, REQ], ['yard.pl.m', FREE_ENDS]);
+    expect((await report(await load(YARD), 'yard.pl.m', REQ)).bounds[1]!.detail).toContain('`local` says it is about `pl`');
+    await holds(`${PLANE} ${HEAVY} part def Yard { part pl : Plane; requirement local : Heavy { subject p = pl; } } part yard : Yard; part plane : Plane;`, ['yard.pl.m', OPEN, REQ], ['plane.m', FREE_ENDS, REQ]);
+  }, 60_000);
+  it('in a type, by a part that is given: that one is open', () =>
+    holds(`${PLANE} part def Yard { ref part pl : Plane; requirement local { subject p : Plane = pl; require constraint { p.m <= 90.0 } } } part plane : Plane; part yard : Yard { ref part :>> pl = plane; }`, ['plane.m', OPEN, REQ]), 60_000);
+  it('in a type, and it asserts: it is a fact whether requirements are asked or not', () =>
+    holds(`${PLANE} part def Yard { part pl : Plane; requirement local { subject p : Plane = pl; assert constraint { p.m <= 90.0 } } } part yard : Yard;`, ['yard.pl.m', OPEN]), 60_000);
+  it('in a part, it is read', () =>
+    holds(`${PLANE} ${HEAVY} part yard { part pl : Plane; part spare : Plane; requirement local : Heavy { subject p = pl; } }`, ['yard.pl.m', LIGHT_ENDS, REQ], ['yard.spare.m', FREE_ENDS, REQ]), 60_000);
+  it('and another is said to satisfy it: that one is open', async () => {
+    const TWO = (by: string): string => `${PLANE} part plane : Plane; part other : Plane; part third : Plane; ${HEAVY} requirement h : Heavy { subject p = other; } satisfy h by ${by};`;
+    await holds(TWO('plane'), ['plane.m', OPEN, REQ], ['other.m', LIGHT_ENDS, REQ], ['third.m', FREE_ENDS, REQ], ['plane.m', FREE_ENDS]);
+    await holds(TWO('other'), ['other.m', LIGHT_ENDS, REQ], ['plane.m', FREE_ENDS, REQ]);
+  }, 60_000);
+});

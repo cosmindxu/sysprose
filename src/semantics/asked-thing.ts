@@ -54,7 +54,7 @@ import { conforms } from './conformance';
 import { sortOf, type Contract } from './contracts';
 import { clashSentence, isAsserted, isStructuredByType, sharedDefinitions, type Denotation } from './defining-equation';
 import { refText, type ExprNode } from './expr';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from './inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, subjectTypeOf } from './inheritance';
 import { featureOfValue, isGivenElsewhere, reachesAnything, redefinedLine, type Obligation, type RefusalReach } from './obligations';
 import { readingBeside, STEP_KINDS } from './path-values';
 import { defaultsBound, elementOf, endByType, isPackage, isPlainName, isType, Named, namesIn, pathOf, secondNames, spelled, stepsOf, subjectOf, variantsOfOne } from './asked-names';
@@ -762,6 +762,39 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   });
   for (const [name, feature] of lists) if ((r.at ?? measure).startsWith(`${name}::`) || [...held].some((st) => st.rows.some((row) => featureOfValue(row) !== feature.id && named.mentions(row, feature.id)))) unfollowed.set(name, feature);
   for (const [name, feature] of unfollowed) if (isOfTied(name)) silent.push({ symbol: name, feature, name, why: `this tool does not read which thing \`${String(feature.attrs.value)}\` is, and what holds of that one holds here` });
+  // A requirement that says which thing it is about where that is not read, or about another than the one that is said to satisfy it.
+  const everything = [...statements, ...unread.map(({ s: st }) => st)];
+  const isAskedHere = (id: ElementId): boolean => {
+    const above = new Set([id, ...generalizationsOf(model, id).map((g) => g.id)]);
+    return everything.some(({ contract }) => contract !== undefined && above.has(contract.id)) || assertsOfSubject(model, id);
+  };
+  const parts = [...roots].flatMap((id) => [{ name: definitions.instanceNameOf(id), feature: model.require(id), kind: id }, ...[...definitions.denote(id).values()].map((d) => ({ name: `${d.instance}::${definitions.nameOf(d.feature) ?? ''}`, feature: d.feature, kind: d.feature.id }))]);
+  /** `subject p = pl;` is of the type the general requirement's is. */
+  const typeOfSubject = (subject: ElementRecord, requirement: ElementId): ElementRecord | undefined =>
+    subjectTypeOf(model, subject) ?? generalizationsOf(model, requirement).flatMap((g) => model.children(g.id)).filter((c) => c.attrs.requirementRole === 'subject').map((c) => subjectTypeOf(model, c)).find((t) => t !== undefined);
+  const sayOpen = (which: (typeof parts)[number][], why: string): void => { for (const { name, feature } of which) if (isOfTied(name)) silent.push({ symbol: name, feature, name, why }); };
+  for (const { s: st } of unread) {
+    const subject = featureOfValue(st.rows[0]!) === undefined ? undefined : elementOf(model, st.rows[0]!);
+    const requirement = subject?.attrs.requirementRole === 'subject' ? subject.ownerId : undefined;
+    const type = subject === undefined || requirement == null ? undefined : typeOfSubject(subject, requirement);
+    if (type === undefined || !isAskedHere(requirement!)) continue;
+    // It is read where it is a thing the model has, and not where it is found in a type: `pl` there is that of no yard.
+    const about = named.start(namesIn(String(subject!.attrs.value)), requirement!);
+    const whose = about && tops.of(definitions.instanceNameOf(about.id));
+    if (whose !== undefined && !isType(whose)) continue;
+    const top = tops.of(placeOf(model, st.rows[0]!));
+    // Said in a type, it is about what is in one of that type, or what that is given.
+    const isGivenOne = (id: ElementId): boolean => { const all = definitions.denote(id); return [...all.keys()].some((path) => isGivenElsewhere(model, all, path)); };
+    if (top !== undefined && isType(top) && !kinds.has(top.id) && !holdersOf(top).some((el) => isGivenOne(el.id))) continue;
+    sayOpen(parts.filter((x) => conforms(model, x.kind, type.id)), `\`${effectiveNameOf(model, model.require(requirement!)) ?? 'a requirement'}\` says it is about \`${String(subject!.attrs.value)}\`, which is not read there, and may be about this one`);
+  }
+  for (const e of model.all()) {
+    const requirement = e.eClass !== 'Satisfy' || e.attrs.asked === true ? undefined : e.target?.[0];
+    if (requirement === undefined || !model.has(requirement) || !aboutOneNamed(model, requirement) || !isAskedHere(requirement)) continue;
+    const [by, about] = [e.source?.[0], definitions.subjectInstance(requirement)];
+    if (by === undefined || !model.has(by) || (by === about?.bound.id && e.attrs.sourceChain === undefined)) continue;
+    sayOpen(parts.filter((x) => redefinedLine(model, x.feature.id).includes(by)), `it is said to satisfy \`${effectiveNameOf(model, model.require(requirement)) ?? 'a requirement'}\`, which says it is about another`);
+  }
   // One of an enumeration of numbers is one of those, and which ones there are is not read: the number that is given is, where one is.
   const bound = defaultsBound(model, [...held].flatMap((st) => st.rows));
   for (const st of held) if (bound.some(({ row }) => st.rows.includes(row))) held.delete(st);
