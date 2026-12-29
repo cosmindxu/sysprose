@@ -1726,10 +1726,15 @@ export function checkConstraints(model: Model): ConstraintCheck[] {
   return drain(checkConstraintsSteps(model));
 }
 
-/** `checks` of a reading, each row of an instance at an element that the written model has ({@link writtenElement}): `readAs` says which part of it. */
+/** `checks` of a reading, each row of an instance at elements that the written model has ({@link writtenElement}): `context` says which part of it. */
 export function inWrittenContexts(reading: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
-  const isOfReading = (i: SpecialisationInstance): boolean => writtenElement(reading, i.contextId) !== i.contextId;
-  return checks.map((c) => (c.instances?.some(isOfReading) === true ? { ...c, instances: c.instances.map((i) => (isOfReading(i) ? { ...i, contextId: writtenElement(reading, i.contextId) } : i)) } : c));
+  const at = (i: SpecialisationInstance): SpecialisationInstance => {
+    const [contextId, featureId] = [writtenElement(reading, i.contextId), writtenElement(reading, i.featureId)];
+    const anchorId = i.anchorId === undefined ? undefined : writtenElement(reading, i.anchorId);
+    if (contextId === i.contextId && featureId === i.featureId && anchorId === i.anchorId) return i;
+    return { ...i, contextId, featureId, ...(anchorId === undefined ? {} : { anchorId }) };
+  };
+  return checks.map((c) => (c.instances?.some((i) => at(i) !== i) === true ? { ...c, instances: c.instances.map(at) } : c));
 }
 
 /**

@@ -6,6 +6,7 @@
  * each path was worked out by hand. `open` marks what the tool does not work out: there no reader may give any number.
  */
 import { describe, expect, it } from 'vitest';
+import { constraintReport } from '../../src/api/analytics';
 import { ModelApi } from '../../src/api/sdk';
 import { boundsReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
@@ -228,6 +229,8 @@ describe('a part that is written again for the reading alone', () => {
     const checked = new ModelApi(model).checkConstraints().flatMap((c) => c.instances ?? []);
     const solved = checkConstraintsNumeric(model).flatMap((c) => (c.context === undefined ? [] : [c.context]));
     expect(checked.map((i) => [i.contextId, i.result])).toEqual([[w, 'unknown']]);
+    const reported = constraintReport(model).constraints.flatMap((c) => c.instances ?? []);
+    expect(reported.map((i) => [i.contextId, model.has(i.featureId)])).toEqual([[w, true]]);
     expect(solved.map((c) => [c.contextId, c.path])).toEqual([[w, 'M::w::sub']]);
   }, 60_000);
 });

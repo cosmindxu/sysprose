@@ -33,6 +33,7 @@ import {
   itemFlowsOf,
   checkConstraintsSteps,
   checkConstraintsNumericSteps,
+  inWrittenContexts,
   isNonNormativeStatement,
   refusedStepSentence,
   cutOffSentence,
@@ -2441,7 +2442,7 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
   // Problems panel by the other door.
   const read = pathValuesNested(model);
   yield;
-  const checks = asAsked(read, yield* checkConstraintsSteps(read)).filter((c) => {
+  const checks = inWrittenContexts(read, asAsked(read, yield* checkConstraintsSteps(read))).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });
