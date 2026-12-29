@@ -44,6 +44,7 @@ import { connectorEndChainsOf, connectorEndsOf, payloadOf } from '../semantics/c
 import { generalizationsOf } from '../semantics/inheritance';
 import {
   conjugateDirection,
+  conjugatedAround,
   conjugationConflict,
   conjugationOf,
   declaredDirection,
@@ -270,7 +271,10 @@ export const connectionCompatibility: ValidationRule = {
             out.push(mk(`Connection "${name}" joins ports with nested ports that are not opposite in direction: ${f} of ${where} meets \`${first.other!.direction} ${[...first.path, first.other!.name].join('.')}\` on ${qualifiedLabel(model, otherPort)}${others}. By the letter of the standard they fit, because a nested port has no direction (SysML v2 §8.4.8.1); usually it is a mistake all the same.`, el.id));
             continue;
           }
-          out.push({ ...mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.`, el.id), ...(stated && !flows ? { severity: 'info' as const } : {}) });
+          // `connect a.p.n to b.q.n` with `q : ~P`: the `~` is one of q, and n has no direction it could turn.
+          const around = first.reason === 'direction' && !delegated ? ends.map((e) => conjugatedAround(model, e)).find((x) => x !== undefined) : undefined;
+          const note = around === undefined ? '' : ` The \`~\` of ${qualifiedLabel(model, around)} turns its own directed features and not those of a port in it (§7.12.3); write \`~\` on the inner port to turn them.`;
+          out.push({ ...mk(`Connection "${name}" joins ports that do not conform (SysML v2 §7.12.1): ${why}${more}.${note}`, el.id), ...(stated && !flows ? { severity: 'info' as const } : {}) });
         }
         // §7.12.1 matches features by definition and direction; how many each carries is no part of it, and is said.
         if (shown.length === 0) {
