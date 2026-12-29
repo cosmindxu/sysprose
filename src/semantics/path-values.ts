@@ -83,6 +83,22 @@ export function pathValuesNested(model: Model): Model {
   return reading;
 }
 
+/**
+ * {@link pathValuesNested} for the commands that ask a requirement of who is said to satisfy it ({@link ./asked-of}): what a definition is
+ * said to satisfy is asked of each thing that is one, at its own values. What a system is made of is read by its types, and not so.
+ */
+export function satisfiedReading(model: Model): Model {
+  const from = pathValuesNested(model);
+  const hit = satisfieds.get(from);
+  if (hit !== undefined && hit.rev === from.rev) return hit.reading;
+  const byType = satisfiesByType(from);
+  const reading = byType.length === 0 ? from : readingFrom(from, (copy) => { for (const s of byType) satisfyByUsages(copy, s.id, s.source![0]!); });
+  satisfieds.set(from, { rev: from.rev, reading });
+  if (reading !== from) satisfieds.set(reading, { rev: reading.rev, reading });
+  return reading;
+}
+const satisfieds = new WeakMap<Model, { rev: number; reading: Model }>();
+
 /** {@link pathValuesNested} for a reader that selects the variants itself: a variation keeps what its type says of it. */
 export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
@@ -289,15 +305,13 @@ interface PathValue {
 function read(model: Model): Model {
   const paths = pathValuesOf(model);
   const held = satisfiesHeld(model);
-  const byType = satisfiesByType(model);
   const renamed = subjectsRenamed(model);
   const absent = [...model.all()].filter(isAbsent);
-  if (paths.length === 0 && held.length + byType.length === 0 && renamed.length === 0 && absent.length === 0) return model;
+  if (paths.length === 0 && held.length === 0 && renamed.length === 0 && absent.length === 0) return model;
   const copy = model.clone();
   for (const [own, general] of renamed) copy.create('Redefinition', { id: `${own}::subject::${general}`, ownerId: own, source: [own], target: [general] });
   for (const s of held) copy.update(s.id, { source: [s.ownerId!] });
   for (const s of held) satisfyByHolder(copy, s.id, s.ownerId!);
-  for (const s of byType) satisfyByUsages(copy, s.id, s.source![0]!);
   const nested: { p: PathValue; owner: ElementId; at: ElementId }[] = [];
   // One that finds no way yet is tried again after the others: `:>> e.w` past an e whose definition still has its own `:>> f.w`,
   // and with it two features w.

@@ -235,12 +235,13 @@ describe('one relation, every surface', () => {
     const nested = (v: string): string => `part :>> engine { attribute :>> mass = ${v}; }`;
     const [a, b] = await Promise.all([path, nested].map((f) => askInstances(body(f('100 [kg]'), f('300000 [g]')), body(f('101 [kg]'), f('300000 [g]')))));
     expect(a).toEqual(b);
-    expect(a!.claims).toEqual(['P::R inconclusive', 'P::R in P::car proved', 'P::R in P::van refuted']);
+    // Of the two that are said to satisfy it, and of no Vehicle by itself.
+    expect(a!.claims).toEqual(['P::R in P::car proved', 'P::R in P::van refuted']);
     expect(a!.readings).toEqual(['P::R in P::van', 'P::r in P::car']);
-    expect(a!.carried).toEqual(['-', 'P::r in P::car', 'P::R in P::van']);
+    expect(a!.carried).toEqual(['P::r in P::car', 'P::R in P::van']);
     expect(a!.status).toEqual(['P::R fail', 'P::r pass']);
-    expect(a!.same).toEqual([false, false, false]);
-    expect(a!.after[1]).toBe(true);
+    expect(a!.same).toEqual([false, false]);
+    expect(a!.after[0]).toBe(true);
   }, 60_000);
 
   it.each(WAYS.filter((w) => /^x [<>=]/.test(w.relation)))('a clause may name a feature given its value so: $name', async (way) => {

@@ -148,9 +148,16 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
   return out;
 }
 
-/** What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. */
+/**
+ * What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. The subject of a
+ * requirement redefines that of what the requirement is of, whatever its name and without a word on it (SysML, SubjectMembership):
+ * `requirement r : R { subject = w; }` is about what R is about.
+ */
 export function subjectTypeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
-  return [f, ...redefinedClosure(model, f)].flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
+  const typeIn = (of: readonly ElementRecord[]): ElementRecord | undefined => of.flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
+  const own = typeIn([f, ...redefinedClosure(model, f)]);
+  if (own !== undefined || f.ownerId === null || f.attrs.requirementRole !== 'subject') return own;
+  return typeIn(generalizationsOf(model, f.ownerId).flatMap((g) => (g.attrs.isLibrary === true ? [] : model.children(g.id).filter((c) => c.attrs.requirementRole === 'subject'))));
 }
 
 /**

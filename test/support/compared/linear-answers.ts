@@ -37,6 +37,7 @@ function takes(pkg: string, place: string, w: { symbol: string; value: unknown; 
 async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns>, tally: Tally): Promise<void> {
   for (const withValues of [false, true]) {
     const kind = `together${withValues ? ', at the values' : ''}`;
+    const inSet = new Set<string>();
     for (const g of (await consistencyReport(model, { withValues })).groups) {
       if (g.subject === null) { ownSet(g, drawn, kind, tally); continue; }
       const type = g.subject.typeQualifiedName ?? '';
@@ -44,10 +45,16 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const d = drawn.get(seed)!;
       const place = d.places.find((p) => `${pkg}::${p.name}` === type);
       if (place === undefined) { tally.wrong(seed, 'A SET ABOUT WHAT IS NO TYPE', `the requirements on ${type}: ${g.outcome}`, d.text); continue; }
-      const members = d.asked.filter((r) => place.kinds.includes(r.of));
+      // One that a part of a nearer type is said to satisfy is asked with what is asked of that type.
+      const listed = new Set(g.requirements.map((q) => q.qualifiedName));
+      const members = d.asked.filter((r) => place.kinds.includes(r.of) && (r.by === undefined || listed.has(`${pkg}::${r.name}`)));
+      for (const r of members) if (r.by !== undefined) inSet.add(`${pkg}::${r.name}`);
       const parts = d.places.filter((p) => !p.name.startsWith('E') && !p.name.startsWith('F'));
-      // the set asks for the part that is said to satisfy some of them too
-      const all = (of: readonly Asked[], stands: Stands): Claim[] => [asked(place, of, stands), ...parts.map((p) => asked(p, of.filter((r) => r.by === p.name), stands))];
+      // One that a part is said to satisfy is asked of that part alone (SysML 7.21.4), and one that nobody is, of each.
+      const of = (p: Place, some: readonly Asked[]): Asked[] => some.filter((r) => r.by === undefined || r.by === p.name);
+      // At the values each part has its own, and what is asked of each is asked at these.
+      const things = [place, ...parts.filter((p) => members.some((r) => r.by === p.name || (withValues && r.by === undefined && p.kinds.includes(r.of))))];
+      const all = (some: readonly Asked[], stands: Stands): Claim[] => things.map((p) => asked(p, of(p, some), stands));
       const stands: Stands = { given: withValues };
       const can = all(members, stands).every(mayHold);
       if (g.outcome === 'inconclusive') { tally.open(`${kind}: open, and they ${can ? 'can' : 'cannot'}`); continue; }
@@ -55,14 +62,14 @@ async function compareSets(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
       const where = `the requirements on ${type}${withValues ? ' at the values' : ''} (${g.requirements.map((q) => q.qualifiedName.replace(`${pkg}::`, '')).join(', ')})`;
       if (g.outcome === 'consistent') {
         if (!can) { tally.wrong(seed, 'CONSISTENT, AND THEY CANNOT ALL HOLD', where, d.text); continue; }
-        const point = g.witness.flatMap((w) => takes(pkg, place.name, w) ?? []);
-        if (!mayHold({ all: [asked(place, members, stands), ...point] })) tally.wrong(seed, 'A WITNESS THAT DOES NOT MEET THE SET', `${where}: ${g.witness.map((w) => `${w.symbol} = ${w.value}`).join(', ')}`, d.text);
+        if (!things.every((p) => mayHold({ all: [asked(p, of(p, members), stands), ...g.witness.flatMap((w) => takes(pkg, p.name, w) ?? [])] }))) tally.wrong(seed, 'A WITNESS THAT DOES NOT MEET THE SET', `${where}: ${g.witness.map((w) => `${w.symbol} = ${w.value}`).join(', ')}`, d.text);
       } else {
         if (can) { tally.wrong(seed, 'INCONSISTENT, AND THEY CAN ALL HOLD', `${where}: ${core(g)}`, d.text); continue; }
         const some = named(members, g.core.flatMap((m) => (m.requirement === null ? [] : [m.requirement.qualifiedName, m.qualifiedName])));
         if (all(some, stands).every(mayHold)) tally.wrong(seed, 'A CONFLICT THAT IS NONE', `${where}: ${core(g)}`, d.text);
       }
     }
+    for (const [seed, d] of drawn) for (const r of d.asked) if (r.by !== undefined && !inSet.has(`${packageOf(seed)}::${r.name}`)) tally.wrong(seed, 'A REQUIREMENT IN NO SET', `${r.name}, which ${r.by} is said to satisfy`, d.text);
   }
 }
 const core = (g: ConsistencyReportGroup): string => g.core.map((m) => `${m.qualifiedName} \`${m.expression}\``).join(', ');
@@ -108,9 +115,10 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
     for (const r of d.asked.flatMap((one) => [one, ...one.within])) {
       // A definition is proved with its own limit, where the requirement gives another.
       const heads = [r.name, ...(r.name.includes('::') || r.limits.length > 0 ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].filter((n) => n !== r.wider).map((n) => `${pkg}::${n}`);
-      const place = d.places.find((p) => p.name === r.of)!;
+      const by = r.by ?? d.asked.find((x) => x.within.includes(r))?.by;
+      const place = d.places.find((p) => p.name === (by ?? r.of))!;
       for (const { text, is } of r.written) {
-        const its = rows.filter((row) => { const [owner, at] = row.requirement!.qualifiedName.split(' in '); return squash(row.expression) === squash(text) && (at === undefined ? heads.includes(owner!) : heads.includes(at)); });
+        const its = rows.filter((row) => { const [owner, at] = row.requirement!.qualifiedName.split(' in '); return squash(row.expression) === squash(text) && (at === undefined ? heads.includes(owner!) : heads.includes(at) || (at === `${pkg}::${by}` && heads.includes(owner!))); });
         if (its.length === 0) { tally.open('a clause: no row'); continue; }
         const broken = mayHold({ all: [...place.facts, ...place.given, ...r.limits, ...r.assumes, not(is)] });
         for (const row of its) {

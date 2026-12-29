@@ -40,7 +40,7 @@ describe('a part has its own values, and its type those of any one', () => {
   it('a requirement on the type is asked at the value the part gives', () =>
     holds(`${VEHICLE} ${LIGHT} part car : Vehicle { attribute :>> mass = 1500.0; }`, ['car.load, P::car::load, P::car.load', ['none', 500], REQ], ['P::Vehicle::load', ['none', 1000], REQ], ['car.load', ['none', 'none'], { req: true, all: true }]), 60_000);
   it('so where the part is said to satisfy it, and through what the type works out', () =>
-    holds('part def Vehicle { attribute mass : Real default = 1000.0; attribute load : Real; attribute total : Real = mass + load; } requirement light { subject v : Vehicle; require constraint { v.total <= 2000.0 } } part car : Vehicle { attribute :>> mass = 1500.0; } part van : Vehicle { attribute :>> mass = 1200.0; } satisfy light by van;', ['car.load', ['none', 500], REQ], ['van.load', ['none', 800], REQ], ['P::Vehicle::load', ['none', 1000], REQ]), 60_000);
+    holds('part def Vehicle { attribute mass : Real default = 1000.0; attribute load : Real; attribute total : Real = mass + load; } requirement light { subject v : Vehicle; require constraint { v.total <= 2000.0 } } part car : Vehicle { attribute :>> mass = 1500.0; } part van : Vehicle { attribute :>> mass = 1200.0; } satisfy light by van;', ['car.load', ['none', 'none'], REQ], ['van.load', ['none', 800], REQ], ['P::Vehicle::load', ['none', 'none'], REQ]), 60_000);
   it('a special that replaces the default of its general has its own', () =>
     holds('part def Truck { attribute mass : Real; attribute capacity : Real default = 3000.0; } part def HeavyTruck :> Truck { attribute :>> capacity = 8000.0; } requirement loaded { subject t : Truck; require constraint { t.mass <= t.capacity } } requirement ballast { subject t : HeavyTruck; require constraint { t.mass >= 5000.0 } } part big : HeavyTruck;', ['P::HeavyTruck::mass, big.mass', [5000, 8000], REQ], ['P::Truck::mass', ['none', 3000], REQ]), 60_000);
   it('a requirement on a general reaches what the special says of the same value', () =>
@@ -337,14 +337,14 @@ describe('a binding that names a value by its type', () => {
   it('leaves what is asked of one of a type as it is, where it joins the parts of a rig', async () => {
     const RIG = 'part def Supply { attribute level : Real = 12.0; } part def Sink { attribute level : Real = 12.0; } part def Rig { part supply : Supply; part sink : Sink; bind Supply::level = Sink::level; } requirement def Top { subject sys : Rig; require constraint { sys.sink.level >= 1.0 } }';
     await holds(`${RIG} requirement def Good { subject k : Sink; require constraint { k.level >= 2.0 } } satisfy Top by Rig; satisfy Good by Rig::sink;`, ['P::Sink::level', [12, 12], REQ]);
-    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Sink::level', ['vacuous', 'vacuous'], REQ], ['P::Sink::level', [12, 12]]);
+    await holds(`${RIG} requirement def Bad { subject k : Sink; require constraint { k.level <= 5.0 } } satisfy Top by Rig; satisfy Bad by Rig::sink;`, ['P::Rig::sink::level', ['open', 'open'], REQ], ['P::Sink::level', [12, 12], REQ], ['P::Rig::sink::level', [12, 12]]);
   }, 60_000);
 });
 
 describe('what a requirement asserts of its subject', () => {
   const R = 'requirement def R { subject x : A; assert constraint { x.m <= 20.0 } require constraint { x.m <= 25.0 } }';
   it('is a fact of each it is asked of, whether requirements are asked or not', async () => {
-    await holds(`part def A { attribute m : Real; } part a : A; ${R} satisfy R by a;`, ['a.m, P::A::m', ['none', 20]], ['a.m, P::A::m', ['none', 20], REQ]);
+    await holds(`part def A { attribute m : Real; } part a : A; part b : A; ${R} satisfy R by a;`, ['a.m', ['none', 20]], ['b.m, P::A::m', ['none', 'none']], ['a.m', ['none', 20], REQ], ['b.m, P::A::m', ['none', 'none'], REQ]);
     await holds(`part def A { attribute m : Real; attribute k : Real; assert constraint { k <= 1.0 } } part a : A { assert constraint { m >= 21.0 } } part b : A; ${R}`, ['a.k', ['vacuous', 'vacuous']], ['b.k', ['none', 1]]);
     await holds('part def A { attribute m : Real; } part def S { part a : A; attribute c : Real; assert constraint { c == a.m + 1.0 } } part s : S; requirement def G { subject x : A; assert constraint { x.m <= 20.0 } } requirement def R :> G { subject x : A; require constraint { x.m <= 25.0 } }', ['s.c', ['none', 21]]);
   }, 60_000);
@@ -535,9 +535,9 @@ describe('a number it reads of another is what that one has, or nothing', () => 
     // By a value that is limited itself, no sum can be met.
     await holds(`part def D { attribute w : Real; attribute u : Real; assert constraint { u >= 100.0 } assert constraint { NumericalFunctions::max(w, 1.0) + u <= 5.0 } } part g : D { attribute :>> w = 3.0; } ${H}`, OPEN);
   }, 120_000);
-  it('but nothing else of g, and nobody who reads it as well', async () => {
+  it('or it is open, where there can be no such g, or that is not known; and who else reads it is no matter', async () => {
     for (const says of ['a >= 2.0 } assert constraint { a <= 1.0', 'NumericalFunctions::max(a, 1.0) <= 0.5']) {
-      await holds(`part def D { attribute w : Real; attribute a : Real; assert constraint { ${says} } } part g : D { attribute :>> w = 3.0; } part g2 : D { attribute :>> w = 4.0; } attribute total : Real = g.w + g2.w; ${H} part h2 { attribute x : Real; assert constraint { x <= total } }`, THREE, ['h2.x', ['none', 7]]);
+      await holds(`part def D { attribute w : Real; attribute a : Real; assert constraint { ${says} } } part g : D { attribute :>> w = 3.0; } part g2 : D { attribute :>> w = 4.0; } attribute total : Real = g.w + g2.w; ${H} part h2 { attribute x : Real; assert constraint { x <= total } }`, ['h.x, h2.x', ['open', 'open']], ['g.w', says.startsWith('a') ? ['vacuous', 'vacuous'] : ['open', 'open']]);
     }
     await holds(`part def D { attribute w : Real = 3.0; attribute u : Real; assert constraint { w == u } } part g : D; part g2 : D { attribute :>> u = 9.0; } ${H} part h2 { attribute x : Real; assert constraint { x <= g2.w } }`, THREE, ['h2.x', ['vacuous', 'vacuous']]);
     const E1 = 'part def D { attribute w : Real; attribute b : Real; assert constraint { b <= 10.0 } } part g : D { attribute :>> w = 3.0; }';
@@ -692,10 +692,10 @@ describe('what is asked of one and said of others', () => {
   const HEAVY = 'requirement def Heavy { subject p : Plane; require constraint { p.m <= 90.0 } }';
   it('a requirement definition is asked of those its requirements name, where each names one', async () => {
     await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; }`, ['plane.m, P::Plane::m', ['none', 1000], REQ], ['other.m', ['none', 90], REQ]);
-    // One that names none asks it of each, and so it is where a part is said to satisfy the definition.
+    // One that names none asks it of each, and one that a part is said to satisfy, of that part.
     await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; } requirement each : Heavy;`, ['plane.m, other.m', ['none', 90], REQ]);
     await holds(`${PLANES} ${HEAVY} requirement heavy : Heavy { subject p = other; } satisfy Heavy by plane;`, ['plane.m, other.m', ['none', 90], REQ]);
-    await holds(`${PLANES} ${HEAVY} satisfy Heavy by other;`, ['plane.m, other.m', ['none', 90], REQ]);
+    await holds(`${PLANES} ${HEAVY} satisfy Heavy by other;`, ['plane.m, P::Plane::m', ['none', 1000], REQ], ['other.m', ['none', 90], REQ]);
   }, 60_000);
   it('a binding that names a type, asked of one more of it: whether it holds of the others too is not told', async () => {
     const D = 'part def D { attribute u : Real; assert constraint { u == 0.0 } } part def E { attribute x : Real; } part p : E; bind D::u = E::x;';
@@ -722,33 +722,32 @@ describe('a value whose place is not found', () => {
   // The number is that of a thing, and that thing was asked for in each round and never taken in: the search had no end.
   it.each([
     ['of a link with no name', 'part def Bat { port o; } part def Lamp { port i; } part bat : Bat; part lamp : Lamp; connect bat.o to lamp.i { attribute loss : Real = 0.5; }', 'loss'],
-    ['of a part with a short name alone', 'part <engine> { attribute mass : Real = 5.0; }', 'mass'],
     ['of a part given another type further down', 'part def P { attribute a default = 11.0; } part def P2 :> P { attribute :>> a default = 13.0; } part def H { part p : P; } part def H1 :> H { part :>> p { attribute q :>> a = 16.0; } } part def U { part w : H1 { part :>> p : P2; } attribute k = 5.0; bind k = w.p.a; } part u : U { attribute :>> k = 7.0; }', 'u.k'],
   ])('is open, and the search ends: %s', async (_, body, measure) => {
     const { bounds } = await report(await load(body), measure);
     expect(bounds.map((b) => b.outcome)).toEqual(['inconclusive', 'inconclusive']);
   }, 20_000);
+  it('while that of a part with a short name alone is found', () => holds('part <engine> { attribute mass : Real = 5.0; }', ['mass', [5, 5]]), 20_000);
 });
 
 describe('a requirement that says which thing it is about', () => {
   const PLANE = 'part def Plane { attribute m : Real; assert constraint { m <= 1000.0 } }';
   const HEAVY = 'requirement def Heavy { subject p : Plane; require constraint { p.m <= 90.0 } }';
   const [LIGHT_ENDS, FREE_ENDS, OPEN]: [End, End][] = [['none', 90], ['none', 1000], ['open', 'open']];
-  it('in a type, by a part of it: what is in one of that type is open, and nothing else', async () => {
+  it('in a type, by a part of it: it is asked of that part of each, and of nothing else', async () => {
     const YARD = `${PLANE} part def Yard { part pl : Plane; requirement local { subject p : Plane = pl; require constraint { p.m <= 90.0 } } } part yard : Yard; part plane : Plane; part def Shed { part pl : Plane; } part shed : Shed;`;
-    await holds(YARD, ['yard.pl.m, P::Yard::pl::m', OPEN, REQ], ['plane.m, shed.pl.m', FREE_ENDS, REQ], ['yard.pl.m', FREE_ENDS]);
-    expect((await report(await load(YARD), 'yard.pl.m', REQ)).bounds[1]!.detail).toContain('`local` says it is about `pl`');
-    await holds(`${PLANE} ${HEAVY} part def Yard { part pl : Plane; requirement local : Heavy { subject p = pl; } } part yard : Yard; part plane : Plane;`, ['yard.pl.m', OPEN, REQ], ['plane.m', FREE_ENDS, REQ]);
+    await holds(YARD, ['yard.pl.m, P::Yard::pl::m', LIGHT_ENDS, REQ], ['plane.m, shed.pl.m', FREE_ENDS, REQ], ['yard.pl.m', FREE_ENDS]);
+    await holds(`${PLANE} ${HEAVY} part def Yard { part pl : Plane; requirement local : Heavy { subject p = pl; } } part yard : Yard; part plane : Plane;`, ['yard.pl.m', LIGHT_ENDS, REQ], ['plane.m', FREE_ENDS, REQ]);
   }, 60_000);
-  it('in a type, with no type written: it is of the type of what it names, or may be each', async () => {
+  it('in a type, with no type written: it is of the type of what it names', async () => {
     const YARD = (named: string): string => `${PLANE} part def Hall { part pl : Plane; } part def Yard { part pl : Plane; part hall : Hall; attribute n : Real; assert constraint { n <= 5.0 } requirement local { subject p = ${named}; require constraint { p.m <= 90.0 } } } part yard : Yard; part plane : Plane;`;
-    await holds(YARD('pl'), ['yard.pl.m, P::Yard::pl::m, yard.n', OPEN, REQ], ['yard.n', ['none', 5]], ['plane.m', FREE_ENDS, REQ]);
-    await holds(YARD('hall.pl'), ['yard.hall.pl.m', OPEN, REQ], ['plane.m', FREE_ENDS, REQ]);
+    await holds(YARD('pl'), ['yard.pl.m, P::Yard::pl::m', LIGHT_ENDS, REQ], ['yard.n', ['none', 5], REQ], ['yard.hall.pl.m', FREE_ENDS, REQ], ['plane.m', FREE_ENDS, REQ]);
+    await holds(YARD('hall.pl'), ['yard.hall.pl.m', LIGHT_ENDS, REQ], ['yard.pl.m, plane.m', FREE_ENDS, REQ]);
   }, 60_000);
   it('in a type, by a part that is given: that one is open', () =>
     holds(`${PLANE} part def Yard { ref part pl : Plane; requirement local { subject p : Plane = pl; require constraint { p.m <= 90.0 } } } part plane : Plane; part yard : Yard { ref part :>> pl = plane; }`, ['plane.m', OPEN, REQ]), 60_000);
   it('in a type, and it asserts: it is a fact whether requirements are asked or not', () =>
-    holds(`${PLANE} part def Yard { part pl : Plane; requirement local { subject p : Plane = pl; assert constraint { p.m <= 90.0 } } } part yard : Yard;`, ['yard.pl.m', OPEN]), 60_000);
+    holds(`${PLANE} part def Yard { part pl : Plane; requirement local { subject p : Plane = pl; assert constraint { p.m <= 90.0 } } } part yard : Yard;`, ['yard.pl.m', LIGHT_ENDS]), 60_000);
   it('in a part, it is read', () =>
     holds(`${PLANE} ${HEAVY} part yard { part pl : Plane; part spare : Plane; requirement local : Heavy { subject p = pl; } }`, ['yard.pl.m', LIGHT_ENDS, REQ], ['yard.spare.m', FREE_ENDS, REQ]), 60_000);
   it('and another is said to satisfy it: that one is open', async () => {
@@ -845,7 +844,7 @@ describe('a requirement that names the one it is about, and has what it asks fro
     ['is given as another', 'part sys { ref part r : D = w; ref part t : D = r; } requirement a : R { subject q : D = sys.t; }'],
   ])('named by a reference that %s', (_title, says) => holds(`${W(';')} ${R('require')} ${says}`, ['w.u', ['none', 3.5], REQ], ['w2.u', ['none', 'none'], REQ]), 60_000);
   it('and that is bound to it: that one is open', () => holds(`${W(';')} ${R('require')} part sys { ref part r : D; bind r = w; } requirement a : R { subject q : D = sys.r; }`, ['w.u', ['open', 'open'], REQ]), 60_000);
-  it('or it is not told, where the subject is not read', () => holds(`${W(';')} ${R('require')} requirement a : R { subject = w; }`, ['w.u', ['open', 'open'], REQ]), 60_000);
+  it('and so where the subject has no name', () => holds(`${W(';')} ${R('require')} requirement a : R { subject = w; }`, ['w.u', ['none', 3.5], REQ], ['w2.u', ['none', 'none'], REQ]), 60_000);
   // An equation in the type makes u one number, read by a name of the type; whose it is tells the reference it is read by.
   it.each([
     ['a requirement', 'requirement a { subject q : D = w; assert constraint { q.u <= 3.5 } }'],

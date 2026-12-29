@@ -651,9 +651,10 @@ export class DefiningEquations {
         const satisfier = writtenSatisfier(this.model, rel, recorded) ?? recorded;
         const subject = effectiveFeatures(this.model, requirement.id).find((f) => f.attrs.requirementRole === 'subject');
         const type = subject ? subjectTypeOf(this.model, subject) : undefined;
-        if (!type) continue;
+        // One put there for a question is asked of what the requirement itself names, whatever that is: `subject p = pl;` gives no type.
+        if (!type && rel.attrs.asked !== true) continue;
         const conforms =
-          satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
+          type === undefined || satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
         if (conforms) out.set(rel.id, { requirement, satisfier });
       }
       this.satisfying = out;
@@ -18003,18 +18004,25 @@ export interface BindingConflict {
  * that is not `decided`.
  */
 export function contradictedBindingOf(model: Model, f: ElementRecord): BindingConflict | undefined {
-  const v = f.attrs.value;
+  return bindingsBeside(model, f)[0];
+}
+
+/**
+ * Every such binding, the nearest first: one value that redefines two features stands beside each of theirs. `from` is the feature
+ * the value of `f` is written in, where that is one `f` redefines.
+ */
+export function bindingsBeside(model: Model, f: ElementRecord, from = f): BindingConflict[] {
+  const v = from.attrs.value;
   // What a reading says of a value it leaves out (`setNoOne` in ./path-values) is no second value of the file.
-  if (v === undefined || v === null || f.attrs.noOne === true) return undefined;
-  for (const g of overriddenBy(model, f)) {
+  if (v === undefined || v === null || from.attrs.noOne === true) return [];
+  return overriddenBy(model, f).flatMap((g): BindingConflict[] => {
     const w = g.attrs.value;
     // The standard library's own values are its modelling, not a design's
     // bindings: a redefinition of one is read as the library means it.
-    if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) continue;
-    const compared = compareWrittenValues(f, g);
-    if (compared !== 'same') return { binding: g, decided: compared === 'differs' };
-  }
-  return undefined;
+    if (w === undefined || w === null || g.attrs.defaultValue === true || g.attrs.isLibrary === true) return [];
+    const compared = g === from ? 'same' : compareWrittenValues(from, g);
+    return compared === 'same' ? [] : [{ binding: g, decided: compared === 'differs' }];
+  });
 }
 
 /**
@@ -18065,7 +18073,7 @@ export function compareWrittenValues(a: ElementRecord, b: ElementRecord): Writte
 }
 
 /** An exact constant: its value in SI, and its dimension — `undefined` for a bare number. */
-interface Constant {
+export interface Constant {
   si: Rational;
   dimension: Dimension | undefined;
 }
@@ -18106,7 +18114,7 @@ function compareConstants(a: Constant, b: Constant): WrittenComparison {
  * or a value expression that reads no name, over `+ - * /` and `[unit]`
  * literals — or `undefined`.
  */
-function constantOf(f: ElementRecord): Constant | undefined {
+export function constantOf(f: ElementRecord): Constant | undefined {
   const v = f.attrs.value;
   if (typeof v === 'number') {
     const m = magnitudeOf(f);

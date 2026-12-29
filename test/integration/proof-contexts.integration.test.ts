@@ -93,7 +93,7 @@ describe('and however far down that is given', () => {
     ['in a part of a system', `${BA} ${boat()} part def Sys { part b : Boat; } part slow : Sys { part :>> b { ${DOWN} } }`, { ...MET, 'Boat::lit in slow::b': 'inconclusive' }],
     ['by a part that refers to the ports', `${BA} part def R { ref port x : S; ref port y : S; assert constraint { y.v == x.v } } part def Boat { part ba : Ba; part la : La; part w : R { ref port :>> x = ba.o; ref port :>> y = la.i; } constraint lit { la.i.v >= 12.0 } } part slow : Boat { ${DOWN} }`, OPEN],
     ['of a relation in the part it is joined to', `${BA} part def Boat { part ba : Ba; part la : La { constraint lit { i.v >= 12.0 } } interface w : W connect ba.o to la.i; } part slow : Boat { ${DOWN} }`, { 'Boat::la::lit': 'proved', 'Boat::la::lit in slow::la': 'inconclusive' }],
-    ['of what slow is said to satisfy', `${BA} ${boat('ba.o', '')} requirement lit { subject b : Boat; require constraint { b.la.i.v >= 12.0 } } part slow : Boat { ${DOWN} } satisfy lit by slow;`, { 'lit::k': 'proved', 'lit::k in slow': 'inconclusive' }],
+    ['of what slow is said to satisfy', `${BA} ${boat('ba.o', '')} requirement lit { subject b : Boat; require constraint { b.la.i.v >= 12.0 } } part slow : Boat { ${DOWN} } satisfy lit by slow;`, { 'lit::k in slow': 'inconclusive' }],
   ])('%s', async (_name, body, says) => {
     expect(await claims(body)).toEqual(says);
   }, 30_000);

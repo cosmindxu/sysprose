@@ -124,6 +124,7 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
+import { satisfiedByStrangers } from '../semantics/asked-of';
 import { obligationsOf, type Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { impactClosure } from '../api/analytics';
@@ -1542,6 +1543,17 @@ const valueTypeMismatch: ValidationRule = {
   },
 };
 
+/** `satisfy r by pump;` where r is about a tank: the subject is bound to what is named (SysML, SatisfyRequirementUsage), so that has to be of its type. */
+const satisfySubjectType: ValidationRule = {
+  id: 'satisfy-subject-type',
+  description: 'A `satisfy` names something that is not declared as what the requirement is about.',
+  severity: 'warning',
+  run(model) {
+    const mk = diagBuilder(this.id, this.severity);
+    return satisfiedByStrangers(model).map(({ satisfy, why }) => mk(`${why}.`, satisfy.id));
+  },
+};
+
 /**
  * (14) A Redefinition whose redefining feature's declared type does NOT conform
  * to (specialize) the redefined feature's declared type — the KerML rule that a
@@ -2702,6 +2714,7 @@ export const RULES: ValidationRule[] = [
   timesliceSnapshotPlacement,
   referentialFeatures,
   requirementReworded,
+  satisfySubjectType,
 ];
 
 /** Rule lookup by id. */

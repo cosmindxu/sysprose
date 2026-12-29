@@ -2556,7 +2556,8 @@ describe('a relation nothing asserted stands a requirement set down, never a wid
     satisfy R by p; }`;
     const run = async (t: string) =>
       boundsReport(await contextModel(t, 'BW'), {
-        measure: 'BW::P::x',
+        // The part that is said to satisfy it.
+        measure: 'BW::p::x',
         sense: 'max',
         freeAll: true,
         withRequirements: true,
