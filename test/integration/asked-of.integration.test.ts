@@ -262,6 +262,16 @@ describe('`check` tells of a `satisfy` by something the requirement is not about
   it.each([['tank'], ['Tank'], ['h.x'], ['special'], ['Special'], ['h.own']])('and not by %s', async (by) => {
     expect(await found(`${TANK} part def Special :> Tank; part special : Special; part h { ref part x = tank; part own : Tank; } satisfy r by ${by};`)).toEqual([]);
   });
+  // A hazard in words, satisfied by the function that meets it: no command judges it, so nothing is left undecided.
+  it('where the requirement asks something that can be judged, by itself, by its definition or by one in it', async () => {
+    const WORDS = 'part def Tank; part def Pump; part pump : Pump; requirement def W { doc /* It shall not leak. */ subject t : Tank; }';
+    const ASKS = 'require constraint { 1.0 <= 5.0 }';
+    expect(await found(`${WORDS} requirement r : W; satisfy r by pump;`)).toEqual([]);
+    expect(await found(`${WORDS} requirement r : W { requirement in1 { doc /* Nor drip. */ } } satisfy r by pump;`)).toEqual([]);
+    expect(await found(`${WORDS} requirement r : W { ${ASKS} } satisfy r by pump;`)).toHaveLength(1);
+    expect(await found(`${WORDS} requirement def V :> W { ${ASKS} } requirement r : V; satisfy r by pump;`)).toHaveLength(1);
+    expect(await found(`${WORDS} requirement r : W { requirement in1 { ${ASKS} } } satisfy r by pump;`)).toHaveLength(1);
+  });
 });
 
 describe('what is asserted is a fact of those that say it', () => {
