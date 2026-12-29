@@ -7,6 +7,7 @@
  * goal, by the part it is asked of. `sets` is the answer for the requirements on a type together, with the values released and at them.
  */
 import { describe, expect, it } from 'vitest';
+import { attachEvidence, evidenceStatus } from '../../src/api/evidence';
 import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { loadModelText } from '../../src/text/load';
@@ -281,4 +282,29 @@ describe('what is asserted is a fact of those that say it', () => {
     expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } ${HIGH}`)).toEqual(['consistent']);
     expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } part u : Used; ${HIGH}`)).toEqual(['inconsistent']);
   }, 60_000);
+});
+
+describe('a set of requirements that is asked of several', () => {
+  // It gave the numbers of what is asked of any D, with a v of p's that p's own requirement forbids.
+  it('is met by a design in which each has its own numbers', async () => {
+    const m = await load(`${D} part p : D; part q : D; requirement r1 { subject d : D; require constraint { d.m <= 4.5 } } requirement r2 { subject d : D; require constraint { d.m >= 1.0 } } requirement r3 { subject d : D; require constraint { d.m >= 2.0 } } satisfy r2 by p; satisfy r3 by q;`);
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(m, { withValues })).groups;
+      expect(group!.outcome).toBe('consistent');
+      const of = (name: string): number[] => group!.witness.filter((w) => w.symbol === `${name}::m`).map((w) => Number(w.value));
+      expect(of('P::p').map((v) => v >= 1 && v <= 4.5)).toEqual([true]);
+      expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
+    }
+  });
+});
+
+describe('the evidence a run writes', () => {
+  // The record of the part that is of another type was refused: it was "produced against a different file", and the requirement was `pass`.
+  it('is taken back by the model it was written of, and what is not told of one part is not told', async () => {
+    const m = await load('part def Tank { attribute level : Real = 1.0; } part def Pump { attribute level : Real = 9.0; } part pump : Pump; part tank : Tank; requirement r { subject t : Tank; require constraint { t.level <= 5.0 } } satisfy r by pump; satisfy r by tank;');
+    const { records } = await verifyModel(m, { engine: 'smt' });
+    expect(attachEvidence(m, records)).toMatchObject({ attached: 2, skipped: [] });
+    expect(attachEvidence(m, records)).toMatchObject({ attached: 0, unchanged: 2 });
+    expect(evidenceStatus(m).rows.map((r) => [r.qualifiedName, r.verdict])).toEqual([['P::r', 'inconclusive']]);
+  });
 });

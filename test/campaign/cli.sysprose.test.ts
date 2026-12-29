@@ -4527,7 +4527,7 @@ package P {
       const both = join(dir4, 'both.sysml');
       writeFileSync(both, massShape('verify LoadReq by VC; verify massR by VC;'));
       const counted = await run(['verify', both, '--engine', 'literal']);
-      expect(counted.stdout).toContain('fail: 1 of 3 obligation(s) refuted');
+      expect(counted.stdout).toContain('fail: 1 of 2 obligation(s) refuted');
       const recordsBoth = join(dir4, 'both.json');
       await run(['verify', both, '--engine', 'literal', '--record', recordsBoth]);
       const attachedBoth = await run(['evidence-attach', both, '--from', recordsBoth, '--out', both]);
