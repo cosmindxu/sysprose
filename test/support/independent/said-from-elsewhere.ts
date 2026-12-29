@@ -9,7 +9,8 @@
  * an asserted constraint holds whoever writes it (7.20.2). Where a relation names a value by its type from outside, the standard has no
  * instance for it to be read in: with one thing of that type in the model it can be said of no other; with several it is NOT TOLD of
  * which, and an end is right only where it is the same whichever it is ({@link AskedEnd.is} is empty otherwise). Asked of any one of the
- * type, it is said of that one.
+ * type, it is said of that one; whether a binding holds of the others of the type as well is NOT TOLD, so that no end is right where one
+ * of these cannot be.
  *
  * Nothing in this folder may import from `src/`: what is held to the tool must not be worked out by the tool.
  */
@@ -264,7 +265,11 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
   };
   /** Told where each of several gives the same. */
   const ends = (thing: string, type: string, value: string, requirements: boolean): Pick<AskedEnd, 'is' | 'unread'> => {
-    const each = Array.from({ length: things.length ** 2 }, (_, nth) => endsWith(nth, thing, type, value, requirements));
+    const all = (name: string, of: string, v: string): ReturnType<typeof endsWith>[] => Array.from({ length: things.length ** 2 }, (_, nth) => endsWith(nth, name, of, v, requirements));
+    const each = all(thing, type, value);
+    // By the types a binding names from outside; the first of one that is written in it is each one's own.
+    const named = statements.flatMap(({ joins }) => (joins === undefined ? [] : [joins.right[0], ...(joins.within ? [] : [joins.left[0]])])).filter((t) => thing.startsWith('any ') && isA(type, t));
+    if (each[0]!.is !== 'none' && things.some((t) => named.some((of) => isA(t.type, of)) && all(t.name, t.type, types[t.type]!.values[0]!).some((e) => e.is === 'none'))) return { is: [], unread: true };
     return { is: new Set(each.map((e) => JSON.stringify(e.is))).size === 1 ? [each[0]!.is] : [], unread: each.some((e) => e.unread || JSON.stringify(e.is) !== JSON.stringify(each[0]!.is)) };
   };
 

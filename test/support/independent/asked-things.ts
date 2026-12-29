@@ -24,10 +24,18 @@ export interface AskedEnd {
   free: boolean;
   /** The ends it may have, or `none` where there can be no such thing. One, or two where the text ties it to another only by a number. */
   is: readonly ({ low?: End; high?: End } | 'none')[];
+  /** The ends of these that the text does not tell. */
+  untold?: readonly ('min' | 'max')[];
   /** Something this tool does not read is among what holds. */
   unread: boolean;
 }
-export interface DrawnThings { text: string; asked: readonly AskedEnd[] }
+export interface DrawnThings {
+  text: string;
+  asked: readonly AskedEnd[];
+  /** It stands in no package, and so in a text of its own (`group`). */
+  isBare?: true;
+  group?: string;
+}
 
 /** `2.0 * e.a + b <= 4.5`; `unread`: the greater of the first of them and 1. */
 interface Said { of: readonly (readonly [number, string])[]; op: Op; k: number; unread?: true }
