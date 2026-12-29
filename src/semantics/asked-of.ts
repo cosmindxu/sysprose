@@ -460,10 +460,8 @@ export function askedOfEach(model: Model): Model {
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
   const isHeld = (id: ElementId): boolean => inOthers.has(id) || model.ancestors(id).some((a) => isRequirement(a.eClass));
-  // A definition asks nothing by itself where the model has requirements of it: these are asked.
-  const isAskedByIts = new Set(contracts.filter((c) => model.get(c.id)?.eClass === 'RequirementUsage').flatMap((c) => generalizationsOf(model, c.id).map((g) => g.id)));
   for (const c of onTypes(model, contracts)) {
-    if (isHeld(c.id) || isAskedByIts.has(c.id)) continue;
+    if (isHeld(c.id)) continue;
     for (const u of parts) if (conforms(model, u.id, c.subject!.typeId!)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);

@@ -175,9 +175,9 @@ describe('what is asked of every one of a type is asked of each part that has a 
 
   it('and of a definition what its requirements ask, each of its own', async () => {
     const both = `${BOAT.replace('requirement lit', 'requirement def Lit')} ${SLOW} part fast : Boat { attribute :>> v = 20.0; }`;
-    // Only of fast: slow is asked nothing.
-    for (const named of ['requirement lit : Lit; satisfy lit by fast;', 'requirement whole { subject b : Boat; requirement lit : Lit; } satisfy whole by fast;'])
-      expect(await asked(`${both} ${named}`)).not.toHaveProperty('Lit in slow');
+    // Only of fast, or of those that sail: slow is asked nothing.
+    for (const named of ['part def Sail :> Boat; part it : Sail { attribute :>> v = 15.0; } requirement lit : Lit { subject b : Sail; }', 'requirement lit : Lit; satisfy lit by fast;', 'requirement whole { subject b : Boat; requirement lit : Lit; } satisfy whole by fast;'])
+      expect(Object.keys(await asked(`${both} ${named}`))).not.toContain('Lit in slow');
     for (const every of ['', 'requirement lit : Lit;', 'requirement whole { subject b : Boat; requirement lit : Lit; }'])
       expect(await asked(`${both} ${every}`)).toMatchObject({ Lit: 'holds-at-default', 'Lit in slow': 'refuted', 'Lit in fast': 'proved' });
   }, 60_000);
