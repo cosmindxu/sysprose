@@ -64,8 +64,9 @@ interface Told {
 }
 
 /**
- * A part h that reads a number of a part g, a constant, or what is worked out from these; and what the package, g, its type and other
- * parts say of that number. It is what h reads only where all of that can hold: a value with two numbers is none.
+ * A part h that reads a number of a part g, a constant, what is worked out from these, or a value of a part q that has no number of
+ * its own, or one an equation in its type gives; and what the package, g, its type and other parts say of that number. It is what h
+ * reads only where all of that can hold: a value with two numbers is none.
  */
 function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
   const half = (): number => d.upTo(17) / 2;
@@ -84,7 +85,8 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
   if (d.chance(0.4)) { const n = like(w); inside.q!.push(`attribute :>> w = ${num(n)};`); is('q.w', n); }
   // Of every N.
   if (d.chance(0.35)) {
-    const [byM, op, n] = [d.chance(0.5), d.of(OPS), half()];
+    const byM = d.chance(0.5);
+    const [op, n] = [d.of<Op>(byM ? ['==', ...OPS] : OPS), half()];
     inside.N!.push(byM ? `assert constraint { w == m * 2.0 } assert constraint { m ${op} ${real(n)} }` : `assert constraint { w ${op} ${real(n)} }`);
     for (const t of ['g', 'q']) {
       if (byM) say([`${t}.w`, `${t}.m`], { [`${t}.w`]: 1 }, '==', { [`${t}.m`]: 2 });
@@ -123,7 +125,7 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
       }
     }
   }
-  const read = d.of(['g.w', 'g.w', 'c', 'y']);
+  const read = d.of(['g.w', 'g.w', 'c', 'y', 'q.w', 'q.w']);
   if (read === 'y') { lines.push('attribute y : Real = g.w * 2.0 + c;'); say(['y', 'g.w', 'c'], { y: 1 }, '==', { 'g.w': 2, c: 1 }); }
   const op = d.of(OPS);
   const byRequirement = d.chance(0.3);

@@ -552,6 +552,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     const isIt = (side: ExprNode): boolean => side.kind === 'ref' && row.vars.some((v) => v.qualifiedName === name && v.path === refText(side));
     return isOneValue(row) || (row.source === 'assert' && isOfNone(row) && node?.kind === 'binary' && node.op === '==' && (isIt(node.left) || isIt(node.right)));
   };
+  const isOfType = (name: string): boolean => { const top = tops.of(name); return top !== undefined && isType(top); };
   /** Whose value `v` is: of a thing, or of any one of a type. A symbol a type's things share is that of the one named, or of where it is said. */
   const holderOf = (row: Obligation, v: Obligation['vars'][number]): ElementRecord | undefined => {
     const top = tops.of(v.qualifiedName);
@@ -646,7 +647,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
         if (holder === undefined || near!.roots.has(holder.id) || isType(holder)) continue;
         tied.add(s);
         tiedFeatures.add(v.featureId);
-        if (one.has(s)) joined = join(effectiveQualifiedName(model, holder.id)) || joined;
+        // One by an equation has a symbol of the type, which names nobody by itself.
+        if (one.has(s) || isOfType(s)) joined = join(effectiveQualifiedName(model, holder.id)) || joined;
       }
     }
     return joined;
@@ -673,6 +675,13 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       // So it does where a value is named by its type ({@link readByType}).
       for (const s of symbolsIn(st.rows)) if (!one.has(s) && named.types(st).includes(tops.of(s)!)) joined = joinNamed(st, tops.of(s)!) || joined;
       for (const type of named.types(st)) if (isAskedOf(type)) joinNamed(st, type);
+      // `q.w`, which an equation in the type of q gives one value, has a symbol of that type: whose it is tells the name.
+      for (const row of st.rows) {
+        for (const v of row.vars) {
+          const holder = one.has(v.qualifiedName) || !isOfType(v.qualifiedName) ? undefined : holderOf(row, v);
+          if (holder !== undefined && isThing(holder)) joined = join(effectiveQualifiedName(model, holder.id)) || joined;
+        }
+      }
       for (const s of symbolsIn(st.rows)) symbols.add(s);
       if (isMadeOfThese(st)) make(st);
       grew = true;

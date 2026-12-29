@@ -482,6 +482,17 @@ describe('a number it reads of another is what that one has, or nothing', () => 
     await holds(`part def D { attribute w : Real = 5.0; } part g : D { attribute :>> w = 3.0; } ${H}`, ['h.x', ['open', 'open']]);
     await holds(`${G} requirement q { subject d : D; require constraint { d.w >= 5.0 } } ${H}`, ['h.x', ['vacuous', 'vacuous'], REQ], THREE);
   }, 120_000);
+  it('a number an equation in its type gives it is that of the part named', async () => {
+    const N = 'part def N { attribute w : Real; attribute m : Real; assert constraint { w == m * 2.0 } assert constraint { m == 7.5 } } part q : N;';
+    const h = (max: string): string => `part h { attribute x : Real; assert constraint { x <= ${max} } }`;
+    await holds(`${N} ${h('q.w')}`, ['h.x', ['none', 15]]);
+    await holds(`${N} part q2 : N { assert constraint { w <= 3.0 } } ${h('q.w')}`, ['h.x', ['none', 15]]);
+    await holds(`${N} part q2 : N { assert constraint { w <= 3.0 } } ${h('q2.w')}`, NO);
+    // Where a package says it of a constant, the constant is that or nothing.
+    await holds(`${N} attribute c : Real = 15.0; assert constraint { c == q.w } ${h('c')}`, ['h.x', ['none', 15]]);
+    await holds(`${N} attribute c : Real = 0.5; assert constraint { c == q.w } ${h('c')}`, NO);
+    await holds(`${N} attribute c : Real = 15.0; assert constraint { c == q.w } requirement r { subject s : N; require constraint { s.w <= 5.5 } } ${h('c')}`, ['h.x', ['vacuous', 'vacuous'], REQ], ['h.x', ['none', 15]]);
+  }, 120_000);
   it('by a chain of values, open or not', async () => {
     const chain = (z: string): string => `${G} part q : D; attribute z : Real = ${z}; bind g.w = q.w; bind q.w = z; ${H}`;
     await holds(chain('5.0'), NO);
