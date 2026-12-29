@@ -8,7 +8,7 @@
  *     never the other way: what is asked of a part says nothing of another of its type.
  *  3. One that several satisfy is asked of each of them.
  *  4. One that nothing is named for is asked of every one of its subject's type; one that says which its subject is, `subject d = w`, of
- *     that one. What a definition says is asked by the requirements of it.
+ *     that one. What a definition says is asked by the requirements of it; one that has none is asked itself, as a requirement is.
  *  5. Where it is not told, it is undecided, with the reason: what is named is not found, or is not of the subject's type, or is named
  *     `a::c`, which is a's c and by the letter that of every one of a's type.
  *
@@ -20,7 +20,7 @@ import { isPackage, isPlainName, isType, Named, namesIn, pathOf, spelled, stepsO
 import { assertedBy, isThing, onTypes, whereNamed } from './asked-thing';
 import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import { contractsOf, contractsSteps, type Contract } from './contracts';
+import { contractsOf, contractsSteps, statedClauses, type Contract } from './contracts';
 import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import { exprRef } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
@@ -69,11 +69,18 @@ const typeOfSubject = (model: Model, requirement: ElementId): ElementRecord | un
 const reasonNotOfType = (model: Model, requirement: ElementId, part: string, type: ElementRecord): string =>
   `\`${nameOf(model, requirement)}\` is about a \`${type.declaredName ?? ''}\`, and \`${part}\`, which is said to satisfy it, is not declared as one: what it asks of \`${part}\` is not told`;
 
-/** Each `satisfy` that names something its requirement is not about, `satisfy r by pump;` where r is about a tank, with the sentence on it. */
+/** Does it ask something by a constraint, its own, inherited or in a requirement in it? One in words alone is judged by no command. */
+const asksByConstraint = (model: Model, requirement: ElementId, seen: Set<ElementId> = new Set()): boolean =>
+  !seen.has(requirement) && (seen.add(requirement), statedClauses(model, requirement).some((c) => c.eClass === 'ConstraintUsage' || asksByConstraint(model, c.id, seen)));
+
+/**
+ * Each `satisfy` that names something its requirement is not about, `satisfy r by pump;` where r is about a tank, with the sentence on
+ * it: where the requirement asks something that is left undecided for it.
+ */
 export function satisfiedByStrangers(model: Model): { satisfy: ElementRecord; why: string }[] {
   return [...satisfyNaming(model)].flatMap(([requirement, all]) => {
     const type = typeOfSubject(model, requirement);
-    return type === undefined ? [] : all.flatMap((satisfy) => {
+    return type === undefined || !asksByConstraint(model, requirement) ? [] : all.flatMap((satisfy) => {
       const named = model.get(satisfy.source?.[0] ?? '');
       // A reference is what it is given.
       const at = named?.attrs.value === undefined ? undefined : whereNamed(model, wordsOf(model, satisfy), satisfy.ownerId);
@@ -543,6 +550,8 @@ const asked = new WeakMap<Model, { rev: number; reading: Model }>();
  * has a value of its own ({@link askedOfEach}).
  */
 export function askedReading(model: Model): Model {
+  const made = asked.get(model);
+  if (made !== undefined && made.rev === model.rev) return made.reading;
   const from = satisfiedReading(model);
   const hit = asked.get(from);
   if (hit !== undefined && hit.rev === from.rev) return hit.reading;

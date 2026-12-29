@@ -153,6 +153,13 @@ const CASES: readonly Case[] = [
     sets: { 'P::D': ['consistent', 'inconsistent'] },
   },
   {
+    says: 'a definition that has no requirement of it is asked itself, of every one',
+    model: `${D3} part w : D { attribute :>> m = 7.0; } part w2 : D { attribute :>> m = 2.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } }`,
+    bounds: { 'w.m': NEVER, 'w2.m': [2, 2], 'P::D::m': [3, 3] },
+    verify: { 'P::R': 'holds-at-default', 'P::R in P::w': 'refuted', 'P::R in P::w2': 'proved' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
     says: 'a subject that is given by name, beside one of every one',
     model: `${D9} part w : D { attribute :>> m = 3.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } } requirement r : R { subject d = w; } requirement s { subject d : D; require constraint { d.m >= 2.0 } }`,
     bounds: { 'w.m': [3, 3], 'P::D::m': [9, 9] },
@@ -255,6 +262,16 @@ describe('`check` tells of a `satisfy` by something the requirement is not about
   it.each([['tank'], ['Tank'], ['h.x'], ['special'], ['Special'], ['h.own']])('and not by %s', async (by) => {
     expect(await found(`${TANK} part def Special :> Tank; part special : Special; part h { ref part x = tank; part own : Tank; } satisfy r by ${by};`)).toEqual([]);
   });
+  // A hazard in words, satisfied by the function that meets it: no command judges it, so nothing is left undecided.
+  it('where the requirement asks something that can be judged, by itself, by its definition or by one in it', async () => {
+    const WORDS = 'part def Tank; part def Pump; part pump : Pump; requirement def W { doc /* It shall not leak. */ subject t : Tank; }';
+    const ASKS = 'require constraint { 1.0 <= 5.0 }';
+    expect(await found(`${WORDS} requirement r : W; satisfy r by pump;`)).toEqual([]);
+    expect(await found(`${WORDS} requirement r : W { requirement in1 { doc /* Nor drip. */ } } satisfy r by pump;`)).toEqual([]);
+    expect(await found(`${WORDS} requirement r : W { ${ASKS} } satisfy r by pump;`)).toHaveLength(1);
+    expect(await found(`${WORDS} requirement def V :> W { ${ASKS} } requirement r : V; satisfy r by pump;`)).toHaveLength(1);
+    expect(await found(`${WORDS} requirement r : W { requirement in1 { ${ASKS} } } satisfy r by pump;`)).toHaveLength(1);
+  });
 });
 
 describe('what is asserted is a fact of those that say it', () => {
@@ -296,6 +313,25 @@ describe('a set of requirements that is asked of several', () => {
       expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
     }
   });
+});
+
+describe('what is not read of a requirement is not left out where it is asked of a part', () => {
+  const F = 'part def F { attribute a : Real; attribute b : Real; } part p : F; part q : F;';
+  const UNREAD = 'constraint { e.a.foo(3) == e.b }';
+  const TWO = `require constraint { e.a >= 5.5 } require ${UNREAD}`;
+  it.each([
+    ['beside one asked of every one', `requirement r { subject e : F; ${TWO} } satisfy r by p; requirement s { subject e : F; require constraint { e.b <= 9.0 } }`],
+    // Without what it assumes it would be asked where the text does not ask it, and contradict what every one is asked.
+    ['as what is assumed', `requirement r { subject e : F; assume ${UNREAD} require constraint { e.a >= 5.5 } } satisfy r by p; requirement s { subject e : F; require constraint { e.a <= 1.0 } }`],
+    ['by its definition', `requirement def R { subject e : F; ${TWO} } requirement r : R; satisfy r by p; requirement s { subject e : F; require constraint { e.b <= 9.0 } } satisfy s by q;`],
+    ['by the definition of one about a named part', `requirement def R { subject e : F; ${TWO} } requirement r : R { subject e = p; } requirement s { subject e : F; require constraint { e.b <= 9.0 } } satisfy s by q;`],
+  ])('%s', async (_name, says) => {
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(await load(`${F} ${says}`), { withValues })).groups;
+      expect(group!.outcome).toBe('inconclusive');
+      expect(group!.refused.map((r) => r.expression)).toContain('e.a.foo(3) == e.b');
+    }
+  }, 60_000);
 });
 
 describe('the evidence a run writes', () => {

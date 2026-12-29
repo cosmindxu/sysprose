@@ -1613,10 +1613,10 @@ const valueTypeMismatch: ValidationRule = {
   },
 };
 
-/** `satisfy r by pump;` where r is about a tank: the subject is bound to what is named (SysML, SatisfyRequirementUsage), so that has to be of its type. */
+/** `satisfy r by pump;` where r is about a tank: the subject is bound to what is named (SysML, SatisfyRequirementUsage), so that has to be of its type. Told where the requirement asks something by a constraint: that is left undecided. */
 const satisfySubjectType: ValidationRule = {
   id: 'satisfy-subject-type',
-  description: 'A `satisfy` names something that is not declared as what the requirement is about.',
+  description: 'A `satisfy` names something that is not declared as what the requirement is about, so what it asks is left undecided.',
   severity: 'warning',
   run(model) {
     const mk = diagBuilder(this.id, this.severity);
