@@ -2861,6 +2861,15 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **`consistency --with-values` asks the type of the subject, not the part that is said to satisfy the requirements**: it says the set
       "cannot be satisfied" by the numbers of `Boat`, though the one part named in the `satisfy` meets each. The design is to be asked of
       each part a requirement is promised by, as `verify` does.
+- [ ] **`solveFeasible` of the package for programs calls a constraint violated that holds** (2026-12-29, published version too): a default
+      that gives way in one part, by a binding there, is dropped for every part of the type. Every command says it right. It is to be
+      asked at each place.
+- [ ] **`bounds` takes 80 seconds and more for two parts that refer to each other** (2026-12-29, published version slower): where the types A
+      and B each refer to the other, each level of A's b's a is read again. It ends, undecided.
+- [ ] **Words of `variability` and `refine`**: `variability` says a constraint over an interface is not read and treated as absent, and then
+      decides it for each configuration; `refine` calls the part written `part :>> boat { … }` `P::f::«PartUsage»`.
+- [ ] **Tests that pass with the feature taken out** (2026-12-29): of the tests on ends in specials 128 of 215 do, since they ask only that
+      nothing is claimed. Each such model gets a twin that has to be decided.
 - [ ] **Five decisions in the code no test needs**: `proof-contexts.ts` (what a bind tells, the premises followed, the names on the way, the
       answer where no name is found) and `connected-ends.ts` (an owner with no special). Turned around, no answer changed in some hundred
       models. Each gets a model that needs it, or goes.
