@@ -796,6 +796,31 @@ describe('a value of several things, named by their type', () => {
     ['the package', 'assert constraint { NumericalFunctions::max(w2.u, 1.0) == 3.5 }'],
   ])('and what is not read of one of a type counts for all that the type binds to one value: said by %s', (_title, says) =>
     holds(`part def E { attribute x : Real; assert constraint { x >= 7.0 } } part p : E; part def D { attribute u : Real; bind u = E::x; } part w2 : D; ${says}`, ['P::D::u, w2.u, p.x', ['open', 'open'], REQ]), 60_000);
+  // Every way of giving x here, in the type and in each of the things: with the x that each has, or none where no one number is told.
+  it('has no end that is not that of each, however it is given', async () => {
+    const types: [string, number | undefined][] = [
+      ['attribute x : Real;', undefined], ['attribute x : Real = 3.0;', 3], ['attribute x : Real default = 3.0;', 3], ['attribute x : Real; assert constraint { x == 3.0 }', 3],
+      ['attribute y : Real = 1.5; attribute x : Real = y * 2.0;', 3], ['attribute y : Real; assert constraint { y == 1.5 } attribute x : Real = y * 2.0;', 3], ['attribute y : Real; attribute x : Real = y * 2.0;', undefined],
+    ];
+    const own: [string, number | undefined][] = [['', undefined], ['attribute :>> x = 3.0;', 3], ['attribute :>> x = 7.0;', 7], ['assert constraint { x == 7.0 }', 7]];
+    const wrong: string[] = [];
+    for (const [type, t] of types) {
+      for (const [i, [one, a]] of own.entries()) {
+        for (const [two, b] of [[undefined, undefined] as const, ...own.slice(i)]) {
+          for (const by of ['E', 'F']) {
+            const isDefault = type.includes('default');
+            // Two numbers are none, and nothing is held to be there then.
+            const of = (mine: number | undefined): number | undefined | 'none' => (mine === undefined ? t : t === undefined || t === mine || (isDefault && !one.includes('assert') && !(two ?? '').includes('assert')) ? mine : 'none');
+            const each = [of(a), ...(two === undefined ? [] : [of(b)])];
+            if (each.includes('none')) continue;
+            const text = `${D} part w : D; part def E { ${type} } part def F :> E; part p : ${by} { ${one} } ${two === undefined ? '' : `part p2 : ${by} { ${two} }`} bind D::u = ${by}::x;`;
+            for (const end of endsOf(await report(await load(text), 'w.u'))) if (end !== 'open' && (end === 'none' ? !each.includes(undefined) : each.some((x) => x !== end))) wrong.push(`${String(end)} where each has ${each.join(', ')}: ${text}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 300_000);
   it('and where there is only one of them', () => holds(`${D} part w : D; ${E('; assert constraint { x == y * 2.0 } assert constraint { y == 1.0 }')} bind D::u = E::x;`, ['w.u, P::D::u', [2, 2]]), 60_000);
 });
 it('what a package works out from a number of one is nothing that one needs', async () => {
@@ -803,3 +828,23 @@ it('what a package works out from a number of one is nothing that one needs', as
     assert constraint { c == q.w * 2.0 } part def H { attribute v : Real; assert constraint { v <= y } } part h : H;`;
   await holds(of('5.0'), ['g.w', ['open', 'open']]); // q cannot be, and g has nothing to do with it.
 }, 60_000);
+
+describe('a requirement that names the one it is about, and has what it asks from a definition', () => {
+  const W = (u = ''): string => `part def D { attribute u : Real${u} } part w : D; part w2 : D;`;
+  const R = (says: string): string => `requirement def R { subject q : D; ${says} constraint { q.u <= 3.5 } }`;
+  // What R says was asked of nobody, and w.u had no end.
+  it.each(['subject q : D = w;', 'subject q = w;', 'subject :>> q = w;', 'subject other : D = w;'])('asks it of that one, and of no other: %s', (subject) =>
+    holds(`${W(';')} ${R('require')} requirement a : R { ${subject} }`, ['w.u', ['none', 3.5], REQ], ['w2.u', ['none', 'none'], REQ], ['w.u', ['none', 'none']]), 60_000);
+  it('with the limit each gives', () => holds(`${W(';')} requirement def R { subject q : D; attribute top : Real; require constraint { q.u <= top } }
+    requirement a : R { subject q : D = w; attribute :>> top = 2.0; } requirement b : R { subject q : D = w2; attribute :>> top = 6.0; }`, ['w.u', ['none', 2], REQ], ['w2.u', ['none', 6], REQ]), 60_000);
+  it('and what it asserts holds, asked or not', () => holds(`${W(';')} ${R('assert')} requirement a : R { subject q : D = w; }`, ['w.u', ['none', 3.5]], ['w2.u', ['none', 'none']]), 60_000);
+  it('or it is not told, where the subject is not read', () => holds(`${W(';')} ${R('require')} requirement a : R { subject = w; }`, ['w.u', ['open', 'open'], REQ]), 60_000);
+  // An equation in the type makes u one number, read by a name of the type; whose it is tells the reference it is read by.
+  it.each([
+    ['a requirement', 'requirement a { subject q : D = w; assert constraint { q.u <= 3.5 } }'],
+    ['one with a definition', `${R('assert')} requirement a : R { subject q : D = w; }`],
+    ['a part with a reference', 'part z { ref part b : D = w; assert constraint { b.u <= 3.5 } }'],
+  ])('and so where an equation gives the value: %s', (_title, says) => holds(`${W('; assert constraint { u == 5.0 }')} ${says}`, ['w.u', ['vacuous', 'vacuous']], ['w2.u', [5, 5]]), 60_000);
+});
+it('two values of a constant are no matter of a thing from which the package works out something with it', () =>
+  holds('part g { attribute w : Real = 3.5; } attribute c : Real = 5.5; attribute z : Real = 3.5; bind c = z; attribute y : Real = g.w * 2.0 + c; part h { attribute v : Real; assert constraint { v <= y } }', ['g.w', ['open', 'open']]), 60_000);

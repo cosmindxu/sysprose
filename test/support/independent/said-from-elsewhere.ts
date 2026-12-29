@@ -204,6 +204,12 @@ export function drawSaidFromElsewhere(seed: number): DrawnThings {
         const bound = d.chance(0.3) && ofType(type).length > 0 ? d.of(ofType(type)) : undefined;
         statements.push({ text: `requirement def A${n} { subject q : ${type}; assert constraint { ${textOf(s, 'q.')} } }`, type, each: true, said: s, ...(s.unread ? { unread: true as const } : {}) });
         if (bound !== undefined) statements[statements.length - 1] = { text: `requirement a${n} { subject q : ${type} = ${bound.name}; assert constraint { ${textOf(s, 'q.')} } }`, thing: bound.name, said: s, ...(s.unread ? { unread: true as const } : {}) };
+        // The same said by a definition, of which the one that names the thing is: drawn apart, so that the rest stays what it was.
+        const apart = new Draw(seed * 3571 + n);
+        if (bound !== undefined && apart.chance(0.5)) {
+          const isAsked = apart.chance(0.5);
+          Object.assign(statements[statements.length - 1]!, { text: `requirement def A${n} { subject q : ${type}; ${isAsked ? 'require' : 'assert'} constraint { ${textOf(s, 'q.')} } } requirement a${n} : A${n} { subject ${apart.of([`q : ${type}`, ':>> q'])} = ${bound.name}; }`, ...(isAsked ? { required: true } : {}) });
+        }
         break;
       }
       case 4: statements.push(unread ? by(`requirement o${n} { attribute a : Real = ${one.name}.${v}; ${clause} }`, 0) : by(`requirement o${n} { attribute a : Real = ${one.name}.${v} + ${real(more)}; ${clause} }`, more)); break;

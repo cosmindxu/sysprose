@@ -96,7 +96,7 @@ import {
   type RefusalReason,
 } from './contracts';
 import { isDesignValueAxiom, isLiteralValueAxiom, limitsHeld } from './consistency';
-import { askedReading, assertsOfSubject, factsOf, isThing, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
+import { askedReading, assertsOfSubject, factsOf, isThing, onNamed, onTypes, placeNamed, readByType, valueNamed, type AskedReading, type Place, type Silent, type Statement } from './asked-thing';
 import { isType, namesIn, spelledName } from './asked-names';
 import { requirementReadings } from './requirement-readings';
 import { equatedPartsMeasureRefusal, sharedDefinitions } from './defining-equation';
@@ -751,10 +751,11 @@ export function prepareBounds(
   const contracts = contractsOf(model);
   // What a requirement asserts of its subject is a fact, whether requirements are asked or not.
   const onEvery = onTypes(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
+  const bound = onNamed(model, contracts).filter((c) => opts.withRequirements === true || assertsOfSubject(model, c.id));
   const others: ElementId[] = [];
   let numbersOf: ElementId[] = [];
   for (;;) {
-    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), onEvery: new Set() } : askedReading(model, place.root, others, numbersOf, onEvery);
+    const asked: AskedReading = place === undefined ? { model, roots: [], read: new Set(), asked: new Map(), askedOf: new Set(), onEvery: new Set() } : askedReading(model, place.root, others, numbersOf, onEvery, bound);
     const whole = asked.roots.filter((id) => isThing(asked.model.require(id)));
     const worklist = { whole, measured: opts.measureId };
     const run = names.size === 0 ? undefined : releasedRows(asked.model, [...stated], names, { ids: literals, worklist });
@@ -911,7 +912,17 @@ function gather(
       // these axioms may hold one alone, the other being of the part it is bound to (`f.u` beside `:>> e.u = 2 [kg]; bind e.u = f.u`).
       (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
     const readsNone = (is: (symbol: string) => boolean) => (a: Assertion): boolean => a.rows.every((r) => r.row.vars.every((x) => !is(x.qualifiedName)));
-    const ofConstants = assertions.filter(readsNone((x) => !facts.isOfNobody(x)));
+    // Of constants it does not read, by itself or by another, it is no matter that they cannot hold; of those tied to one it reads it is.
+    const amongConstants = assertions.filter(readsNone((x) => !facts.isOfNobody(x)));
+    const tied = new Set<string>();
+    for (let size = -1; size !== tied.size; ) {
+      size = tied.size;
+      for (const a of amongConstants) {
+        const names = a.rows.flatMap((r) => r.row.vars.map((v) => v.qualifiedName));
+        if (names.some((x) => tied.has(x) || facts.isRead(x))) for (const x of names) tied.add(x);
+      }
+    }
+    const ofConstants = amongConstants.filter(readsNone((x) => !tied.has(x)));
     const withOthers = assertions.filter(readsNone((x) => !facts.isOfNobody(x) && (!facts.isOfOther(x) || facts.isNeeded(x))));
     return {
       measure,
