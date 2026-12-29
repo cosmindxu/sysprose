@@ -5301,6 +5301,8 @@ export interface ReadOptions {
    * derived mass). An operand's own value fault is left to that operand's row.
    */
   binding?: boolean;
+  /** The body has a `[unit]` this tool does not know: its number is no bare one, and that is said elsewhere. */
+  unknownUnit?: boolean;
 }
 
 /**
@@ -5341,10 +5343,6 @@ export function readRefusalOf(
   const amounts = foreignNames(model, nameToId, markers, memo);
   const foreign = foreignUnitFault(node, (n) => (skip.has(n) ? 'number' : amounts(n)));
   if (foreign !== undefined) return { reason: 'unit', detail: foreign };
-  const mixed = opts.binding || markers.size > 0
-    ? undefined
-    : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : storedAs(model, nameToId.get(n), n, memo)));
-  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
   const refused = operands ? operandRefusal(model, node, nameToId, markers, memo, skip, chains) : undefined;
   if (refused) {
     return {
@@ -5353,6 +5351,11 @@ export function readRefusalOf(
       byDefinition: refused.byDefinition,
     };
   }
+  // After the operands: why a name has no value at all says more than what stands beside it.
+  const mixed = opts.binding || opts.unknownUnit || markers.size > 0
+    ? undefined
+    : mixedUnitsFault(node, (n) => (skip.has(n) ? undefined : storedAs(model, nameToId.get(n), n, memo)));
+  if (mixed !== undefined) return { reason: 'unit', detail: mixed };
   // An IDENTITY (`attribute t2 = t1`) states that two points are one, and
   // converts across the scale as a binding does ({@link relationRefused}).
   const offset = identity ? undefined : absoluteOperandFault(model, node, nameToId, markers, memo, skip);

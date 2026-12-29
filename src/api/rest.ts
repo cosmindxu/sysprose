@@ -13,9 +13,10 @@
  * Element (read AT a commit) plus commit diffs and queries — while remaining
  * **backward-compatible** with the original single-model routes:
  *   - `SysmlApiServer(model)` seeds a default project (`main` branch + initial
- *     commit) from `model`; that same live `model` still backs the legacy
- *     `GET /elements/:id`, `POST /queries`, `GET /analytics/*` and
- *     `GET /projects/:id/elements` routes (the "HEAD of the default project").
+ *     commit) from `model`. The older routes `GET /elements/:id`, `POST /queries`
+ *     and `GET /analytics/*` answer from the head of the default project, and
+ *     `GET /projects/:id/elements` from that of the project it names: `model`
+ *     itself until a first commit is made, the committed model after it.
  *   - The default project resolves under both its repository id and the legacy
  *     alias `project-default`.
  *
@@ -25,11 +26,13 @@
  * counter-based (from {@link ProjectRepository}) — never Date.now/Math.random.
  */
 
-import type { ChangeEvent, ElementRecord, Model } from '@core/index';
+import { Model, type ChangeEvent, type ElementRecord } from '@core/index';
+import { DIRECT_SUPERTYPES } from '@semantics/metaclasses';
 import { followRedefinitionRemovals, settleRedefinitionsAfter } from '@text/serializer';
 import { validateRequestBody, type RequestBodyKind } from './request-schemas';
+import { QueryRefused } from './linear-pattern';
 import { ModelApi, type OmgElementJSON } from './sdk';
-import { evaluateQuery, modelCommitId, type Query, type QueryResult } from './query';
+import { evaluateQuery, modelCommitId, type Query } from './query';
 import { modelMetrics, constraintReport, executionReport, unitReport, analysisReport } from './analytics';
 import {
   ProjectRepository,
@@ -70,20 +73,41 @@ interface StoredQuery {
 }
 
 export class SysmlApiServer {
-  readonly api: ModelApi;
   readonly repo: ProjectRepository;
   private readonly defaultProjectId: string;
+  /** The commit the server started with: until there is another, `model` itself is the head. */
+  private readonly firstCommitId: string | undefined;
+  /** The model of the head last asked for, read from its commit once and not for each request. */
+  private headRead: { commitId: string; api: ModelApi } | undefined;
+  private readonly startApi: ModelApi;
 
   /** Persisted named queries, keyed by counter-based id (deterministic). */
   private readonly storedQueries = new Map<string, StoredQuery>();
   private queryCounter = 0;
 
   constructor(public readonly model: Model) {
-    this.api = new ModelApi(model);
+    this.startApi = new ModelApi(model);
     this.repo = new ProjectRepository();
     const rootName = model.roots()[0]?.declaredName ?? 'Untitled';
     const project = this.repo.createProject(rootName, model);
     this.defaultProjectId = project.id;
+    this.firstCommitId = this.repo.getBranch(project.defaultBranchId)?.headCommitId;
+  }
+
+  /** The model at the head of the default project; an empty one where the project was deleted. */
+  headModel(): Model {
+    return this.headApi(this.defaultProjectId).model;
+  }
+
+  private headApi(projectId: string): ModelApi {
+    const project = this.repo.getProject(projectId);
+    const commitId = project && this.repo.getBranch(project.defaultBranchId)?.headCommitId;
+    if (commitId !== undefined && commitId === this.firstCommitId) return this.startApi;
+    const key = commitId ?? '';
+    if (this.headRead?.commitId !== key) {
+      this.headRead = { commitId: key, api: new ModelApi(commitId ? this.repo.getModelAtCommit(commitId) : new Model()) };
+    }
+    return this.headRead.api;
   }
 
   /* ───────────────────────────── Dispatch ───────────────────────────────── */
@@ -101,11 +125,11 @@ export class SysmlApiServer {
     // GET /analytics/{metrics|constraints}
     if (seg[0] === 'analytics' && seg.length === 2) {
       if (verb !== 'GET') return methodNotAllowed();
-      if (seg[1] === 'metrics') return ok(modelMetrics(this.model));
-      if (seg[1] === 'constraints') return ok(constraintReport(this.model));
-      if (seg[1] === 'execution') return ok(executionReport(this.model));
-      if (seg[1] === 'units') return ok(unitReport(this.model));
-      if (seg[1] === 'analysis') return ok(analysisReport(this.model));
+      if (seg[1] === 'metrics') return ok(modelMetrics(this.headModel()));
+      if (seg[1] === 'constraints') return ok(constraintReport(this.headModel()));
+      if (seg[1] === 'execution') return ok(executionReport(this.headModel()));
+      if (seg[1] === 'units') return ok(unitReport(this.headModel()));
+      if (seg[1] === 'analysis') return ok(analysisReport(this.headModel()));
       return notFound(`Unknown analytics route: /${seg.join('/')}`);
     }
 
@@ -114,7 +138,7 @@ export class SysmlApiServer {
       if (verb !== 'POST') return methodNotAllowed();
       const bad = bodyError('query', body);
       if (bad) return bad;
-      return ok(this.runQuery(this.model, body));
+      return this.runQuery(this.headModel(), body);
     }
 
     // GET /elements/:id — OMG element JSON from the default HEAD (legacy).
@@ -179,10 +203,10 @@ export class SysmlApiServer {
 
     const sub = seg[2];
 
-    // /projects/:id/elements — legacy shortcut: HEAD of the default project.
+    // /projects/:id/elements — legacy shortcut: the head of the project's default branch.
     if (sub === 'elements' && seg.length === 3) {
       if (verb !== 'GET') return methodNotAllowed();
-      return ok(this.listElements(params));
+      return ok(this.listElements(projectId, params));
     }
 
     if (sub === 'branches') return this.routeBranches(verb, seg, params, projectId, body);
@@ -261,6 +285,7 @@ export class SysmlApiServer {
         const b = body as { name?: string; commit?: string; commitId?: string } | undefined;
         const commitId = b?.commit ?? b?.commitId;
         if (!b?.name || !commitId) return methodNotAllowed();
+        if (this.repo.listTags(projectId).some((t) => t.name === b.name)) return conflict({ error: `There is a tag named ${b.name} already: delete it first` });
         try {
           return created(this.tagJSON(this.repo.createTag(projectId, b.name, commitId)));
         } catch (e) {
@@ -344,7 +369,7 @@ export class SysmlApiServer {
       const project = this.repo.getProject(projectId)!;
       const head = this.repo.getBranch(project.defaultBranchId)?.headCommitId;
       if (!head) return notFound(`No head commit for project: ${projectId}`);
-      return ok(this.runQuery(this.repo.getModelAtCommit(head), sq.query));
+      return this.runQuery(this.repo.getModelAtCommit(head), sq.query);
     }
 
     return notFound(`Unknown queries route: /${seg.join('/')}`);
@@ -421,7 +446,7 @@ export class SysmlApiServer {
     if (csub === 'elements') {
       if (seg.length === 5) {
         if (verb !== 'GET') return methodNotAllowed();
-        return ok(this.listElementsAtCommit(commitId, params, body));
+        return refusable(() => ok(this.listElementsAtCommit(commitId, params, body)));
       }
       if (seg.length === 6) {
         if (verb !== 'GET') return methodNotAllowed();
@@ -446,7 +471,7 @@ export class SysmlApiServer {
       if (verb !== 'POST') return methodNotAllowed();
       const bad = bodyError('query', body);
       if (bad) return bad;
-      return ok(this.runQuery(this.repo.getModelAtCommit(commitId), body));
+      return this.runQuery(this.repo.getModelAtCommit(commitId), body);
     }
 
     // /projects/:id/commits/:cid/diff/:baseCid
@@ -496,7 +521,9 @@ export class SysmlApiServer {
       const unsubscribe = working.subscribe((batch) => events.push(...batch));
       try {
         working.transaction(() => {
-          for (const change of b.changes ?? []) applyChange(working, change);
+          const changes = new CommitChanges(working);
+          for (const change of b.changes ?? []) changes.apply(change);
+          changes.finish();
         });
       } finally {
         unsubscribe();
@@ -514,6 +541,7 @@ export class SysmlApiServer {
           currentHead: e.currentHead,
         });
       }
+      if (e instanceof ChangeRefused) return refused(e.message);
       return notFound(errMsg(e));
     }
   }
@@ -567,19 +595,20 @@ export class SysmlApiServer {
   }
 
   private getElement(id: string): ApiResponse {
-    const json = this.api.toElementJSON(id);
+    const json = this.headApi(this.defaultProjectId).toElementJSON(id);
     if (!json) return notFound(`No such element: ${id}`);
     return ok(json);
   }
 
-  private listElements(params: Record<string, string>): ElementsPage {
-    const all = filterElementRecords(this.model.all(), params);
+  private listElements(projectId: string, params: Record<string, string>): ElementsPage {
+    const api = this.headApi(projectId);
+    const all = filterElementRecords(api.model.all(), params);
     const { window, total, meta } = paginate(all, params);
     return {
-      commitId: modelCommitId(this.model),
+      commitId: modelCommitId(api.model),
       total,
       ...meta,
-      elements: window.map((el) => this.api.toElementJSON(el.id)!),
+      elements: window.map((el) => api.toElementJSON(el.id)!),
     };
   }
 
@@ -679,8 +708,8 @@ export class SysmlApiServer {
     };
   }
 
-  private runQuery(model: Model, body: unknown): QueryResult {
-    return evaluateQuery(model, (body ?? {}) as Query);
+  private runQuery(model: Model, body: unknown): ApiResponse {
+    return refusable(() => ok(evaluateQuery(model, (body ?? {}) as Query)));
   }
 
   /* ───────────────────────────────── Internal ───────────────────────────── */
@@ -729,35 +758,84 @@ function refIds(refs: Array<string | { '@id': string }> | undefined): string[] |
   return refs.map((r) => (typeof r === 'string' ? r : r['@id']));
 }
 
-function applyChange(model: Model, change: CommitChange): void {
-  const op = change.operation ?? (change.identifier ? 'update' : 'create');
-  if (op === 'delete') {
-    if (change.identifier) model.remove(change.identifier);
-    return;
+/** A change that is not made, with the reason; the commit it stands in is not made either. */
+class ChangeRefused extends Error {}
+
+const METACLASSES: ReadonlySet<string> = new Set(['Element', ...Object.keys(DIRECT_SUPERTYPES)]);
+
+/** The changes of one commit, applied to the working copy. The standard library in it is read and not written. */
+class CommitChanges {
+  private readonly made = new Set<string>();
+  private readonly gone = new Set<string>();
+  private readonly tied = new Set<string>();
+
+  constructor(private readonly model: Model) {}
+
+  /** An element of the library the model came with: a client that uploads a library of its own may go on with it. */
+  private keepOut(id: string | null | undefined, what: string): void {
+    if (id != null && !this.made.has(id) && this.model.get(id)?.attrs.isLibrary === true) {
+      throw new ChangeRefused(`${this.model.qualifiedName(id)} belongs to the standard library: a commit does not ${what} it`);
+    }
   }
-  const el = change.element ?? {};
-  if (op === 'create') {
-    model.create(el['@type'] ?? 'Element', {
-      id: el.identifier ?? change.identifier,
+
+  apply(change: CommitChange): void {
+    const op = change.operation ?? (change.identifier ? 'update' : 'create');
+    const el = change.element ?? {};
+    if (op === 'delete') {
+      const id = change.identifier;
+      if (!id) throw new ChangeRefused('a delete names no `identifier`');
+      if (this.gone.has(id)) return; // it went with what it stood in
+      if (!this.model.get(id)) throw new Error(`No such element: ${id}`);
+      this.keepOut(id, 'delete');
+      for (const r of this.model.remove(id)) this.gone.add(r);
+      return;
+    }
+    if (op === 'create') {
+      const type = el['@type'];
+      if (type === undefined || !METACLASSES.has(type)) throw new ChangeRefused(`${type === undefined ? 'an element to create names no `@type`' : `there is no metaclass ${type}`}`);
+      const ownerId = el.ownerId ?? el.owner?.['@id'] ?? null;
+      this.keepOut(ownerId, 'write into');
+      const made = this.model.create(type, {
+        id: el.identifier ?? change.identifier,
+        declaredName: el.declaredName,
+        declaredShortName: el.declaredShortName,
+        ownerId,
+        attrs: el.attrs,
+        source: refIds(el.source),
+        target: refIds(el.target),
+      });
+      this.made.add(made.id);
+      this.gone.delete(made.id);
+      this.tied.add(made.id);
+      return;
+    }
+    // update
+    const id = change.identifier ?? el.identifier;
+    if (!id) throw new ChangeRefused('an update names no `identifier`');
+    const now = this.model.get(id);
+    if (!now) throw new Error(`No such element: ${id}`);
+    this.keepOut(id, 'change');
+    const owner = el.ownerId !== undefined ? el.ownerId : el.owner?.['@id'];
+    if (owner !== undefined && owner !== now.ownerId) throw new ChangeRefused(`an update does not move an element (${id}): delete it and create it where it belongs`);
+    if (el['@type'] !== undefined && el['@type'] !== now.eClass) throw new ChangeRefused(`an update does not make another kind of element of ${id}: delete it and create it`);
+    this.model.update(id, {
       declaredName: el.declaredName,
       declaredShortName: el.declaredShortName,
-      ownerId: el.ownerId ?? el.owner?.['@id'] ?? null,
       attrs: el.attrs,
       source: refIds(el.source),
       target: refIds(el.target),
     });
-    return;
+    if (el.source !== undefined || el.target !== undefined) this.tied.add(id);
   }
-  // update
-  const id = change.identifier ?? el.identifier;
-  if (!id) throw new Error('update change requires an identifier');
-  model.update(id, {
-    declaredName: el.declaredName,
-    declaredShortName: el.declaredShortName,
-    attrs: el.attrs,
-    source: refIds(el.source),
-    target: refIds(el.target),
-  });
+
+  /** Once all are in, for a relationship may be written before the element it leads to. */
+  finish(): void {
+    for (const id of this.tied) {
+      const el = this.model.get(id);
+      const missing = [...(el?.source ?? []), ...(el?.target ?? [])].find((end) => !this.model.get(end));
+      if (missing !== undefined) throw new ChangeRefused(`${el!.eClass} ${id} leads to ${JSON.stringify(missing)}, which is no element of the model`);
+    }
+  }
 }
 
 /* ───────────────────────────────── Helpers ──────────────────────────────── */
@@ -901,6 +979,20 @@ function methodNotAllowed(): ApiResponse {
 }
 function badRequest(errors: string[]): ApiResponse {
   return { status: 400, body: { error: 'Invalid request body', details: errors } };
+}
+
+/** What was asked is not done, and why. */
+function refused(message: string): ApiResponse {
+  return { status: 400, body: { error: message } };
+}
+/** The answer of `run`, or the reason its query was not worked out. */
+function refusable(run: () => ApiResponse): ApiResponse {
+  try {
+    return run();
+  } catch (e) {
+    if (e instanceof QueryRefused) return refused(e.message);
+    throw e;
+  }
 }
 
 /**

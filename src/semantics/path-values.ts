@@ -35,6 +35,7 @@ import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, ta
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { ownUnitsPutIn } from './own-units';
 import { listsPutIn } from './written-lists';
 
 export { isAbsentValue };
@@ -88,9 +89,9 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  // The ends first: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
+  // A unit the model declares first, in the place it is written in, for a text may be put in elsewhere. Then the ends: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
   // those of the place it is put in.
-  const ends = connectedEndsPutIn(read(model));
+  const ends = connectedEndsPutIn(read(ownUnitsPutIn(model)));
   const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);

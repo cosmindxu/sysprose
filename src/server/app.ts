@@ -93,7 +93,7 @@ export function createServer(opts: CreateServerOptions = {}): Express {
   const apiToken = opts.token ?? process.env.SYSML_API_TOKEN ?? '';
 
   const api = new SysmlApiServer(model);
-  const oslc = new OslcServer(model);
+  const oslc = new OslcServer(() => api.headModel());
   const openApiDoc = buildOpenApiDocument(basePath);
 
   // Per-server, per-project write queues (see the `basePath` handler). Scoped to

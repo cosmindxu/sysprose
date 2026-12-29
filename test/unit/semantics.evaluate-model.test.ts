@@ -1654,10 +1654,8 @@ describe('checkConstraints — `==` and `!=` read a bare literal exactly as the 
     expect(judged('neClash')).toEqual(judged('geClash'));
   });
 
-  it('still refuses an equality on an offset scale, whatever the other side', async () => {
-    // The guard on the rule above: `t == 20.0` on a °C value is the offset
-    // refusal it always was (the solver lane's gate reads it as offset
-    // arithmetic too), not the bare-literal contract an ordering reads it by.
+  it('refuses a comparison with a bare number on an offset scale, whatever the operator', async () => {
+    // The equality is refused as arithmetic on such a scale, the ordering because 20.0 names neither °C nor K.
     const { model: m } = await loadModelText(`package T {
       attribute t : ISQ::TemperatureValue = 20.0 [°C];
       constraint eq { t == 20.0 }
@@ -1665,7 +1663,8 @@ describe('checkConstraints — `==` and `!=` read a bare literal exactly as the 
     }`);
     expect(checkOf(m!, 'T::eq').result).toBe('unknown');
     expect(checkOf(m!, 'T::eq').message).toMatch(/is on an offset temperature scale/);
-    expect(checkOf(m!, 'T::ge').result).toBe('satisfied');
+    expect(checkOf(m!, 'T::ge').result).toBe('unknown');
+    expect(checkOf(m!, 'T::ge').message).toMatch(/a bare number stands beside `t`/);
   });
 });
 

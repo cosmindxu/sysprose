@@ -54,6 +54,7 @@ const APP_CONCERN: Readonly<Record<string, (d: Pick<Diagnostic, 'severity'>) => 
   solve: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   simulate: (d) => (d.severity === 'error' ? 'tool' : 'design'),
   'fmi-import': () => 'tool',
+  'fmi-export': () => 'tool',
 };
 
 /** Codes of the load that say what this tool does not read, or how it reads it, of a text the language may well allow. */

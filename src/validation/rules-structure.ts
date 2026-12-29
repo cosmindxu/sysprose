@@ -49,8 +49,9 @@ import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
+import { textReferencesTo } from '../semantics/text-references';
 import type { Diagnostic, ValidationRule } from './types';
 
 /** A feature's declared type element (a name in `attrs.type`/`typeRef`, else its FeatureTyping), `undefined` when absent or unresolved. */
@@ -1939,6 +1940,14 @@ export const assignmentToConstant: ValidationRule = {
   },
 };
 
+/** The definitions `el` is typed by itself, not those above them: a special that is not abstract may stand for itself. */
+const definitionsAbove = (model: Model, el: ElementRecord): ElementRecord[] =>
+  model
+    .edgesFrom(el.id)
+    .filter((e) => e.eClass === 'FeatureTyping' && e.attrs.implicit !== true)
+    .flatMap((e) => (e.target ?? []).map((t) => model.get(t)))
+    .filter((d): d is ElementRecord => d !== undefined);
+
 /** Modifiers the parser keeps and Save writes back, and no check or analysis reads — each said, never dropped. */
 const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
   ['isPortion', 'portion', 'a portion of an occurrence (§7.9.2)'],
@@ -2026,6 +2035,15 @@ export const modifierNotRead: ValidationRule = {
       // An abstract usage: its values are values of features that subset it (§7.6.3). A variation is abstract already, and a
       // connector may leave out its ends for it (`connector-endpoints`).
       if (el.attrs.isAbstract === true && el.attrs.isVariation !== true) say('abstract', 'its values are those of features that subset it, §7.6.3', 'the checks read it as they read one that is not');
+      else if (['PartUsage', 'ItemUsage', 'PortUsage'].includes(el.eClass)) {
+        const of = definitionsAbove(model, el).find((d) => d.attrs.isAbstract === true && d.attrs.isVariation !== true && isUserElement(d));
+        const at = of === undefined ? [] : effectiveFeatures(model, el.id).filter((f) => f.attrs.defaultValue === true && isUserElement(f) && textReferencesTo(model, f.id).references.length > 0);
+        if (of !== undefined && at.length > 0) {
+          const names = at.map((f) => `\`${effectiveNameOf(model, f)}\``);
+          const named = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+          out.push({ id: `modifier-not-read#${n++}`, ruleId: 'modifier-not-read', severity: 'info', message: `${qualifiedLabel(model, of)} is written \`abstract\`, so what ${qualifiedLabel(model, el)} stands for is of a special of it (KerML §7.3.2); the checks read ${named} at the default given there, which a special may replace.`, elementId: el.id });
+        }
+      }
       const words = Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [];
       if (words.includes('ordered')) say('ordered', 'its values have an order, §7.6.3', 'no check or analysis reads the order');
       if (words.includes('nonunique')) say('nonunique', 'a value may occur more than once, §7.6.3', 'it is checked against the feature it subsets and on an individual, and every count takes its values as distinct');

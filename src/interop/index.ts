@@ -22,6 +22,7 @@ export {
   unzipStored,
   crc32,
   parseModelDescription,
+  notImported,
   importFmiBlock,
   importFmiXml,
   readModelDescriptionFromFmu,

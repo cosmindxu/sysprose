@@ -249,9 +249,11 @@ export class CoSimMaster {
  */
 export function sysmlBlockInstance(model: Model, blockId: ElementId): Fmi3Instance {
   model = pathValuesNested(model);
-  const variables = fmiVariablesOf(model, blockId).filter(
-    (v) => v.type === 'Float64' || v.type === 'Int64',
-  );
+  // The solve is of the equations in the block, so what it inherits is not among the variables here. A value worked out from
+  // others is one the caller may set, as before.
+  const variables = fmiVariablesOf(model, blockId)
+    .filter((v) => (v.type === 'Float64' || v.type === 'Int64') && model.get(v.featureId)?.ownerId === blockId)
+    .map((v): FmiVariable => (v.initial === 'approx' ? { ...v, causality: 'parameter', variability: 'fixed', initial: undefined } : v));
   const byVr = new Map(variables.map((v) => [v.valueReference, v]));
   const inputs = new Map<ElementId, number>(); // featureId → held value
   const given = new Set<ElementId>(); // the features the caller has set since the start

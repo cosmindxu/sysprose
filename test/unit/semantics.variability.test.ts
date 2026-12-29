@@ -1328,8 +1328,10 @@ describe('variability: per-configuration values read through the instances a pat
     const word = (m: string, c: string, relation: string) =>
       variabilityReport(parseModel(`package P { part def Q { attribute q = 1.0; } part def Fam { attribute m : ISQ::MassValue = ${m}; attribute c : ISQ::MassValue = ${c};
         variation part pt : Q { variant part va; variant part vb; } assert constraint { (${relation}) and pt.q > 0.0 } } }`).model).owners[0]!.evaluations[0]!.verdict;
-    expect(word('5000 [g]', '5 [kg]', 'm < 6000.0 and c < 12.0')).toBe('holds');
-    expect(word('5000 [g]', '5 [kg]', 'm < 4000.0 or c > 12.0')).toBe('violated');
+    expect(word('5000 [g]', '5 [kg]', 'm < 6000.0 [g] and c < 12.0 [kg]')).toBe('holds');
+    expect(word('5000 [g]', '5 [kg]', 'm < 4000.0 [g] or c > 12.0 [kg]')).toBe('violated');
+    // A bare number beside grams says no one mass.
+    expect(word('5000 [g]', '5 [kg]', 'm < 6000.0 and c < 12.0')).toBe('undecided');
     // Here they meet, beside a bare number: no one unit to read the body in.
     expect(word('5000 [g]', '5 [kg]', 'm > 1.0 and m < c')).toBe('undecided');
     // The double of 0.30000000000000001 is 0.3; the number is not.

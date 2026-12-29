@@ -98,6 +98,7 @@ import {
   compareRationals,
   decideComparison,
   divideRationals,
+  errorAfter,
   multiplyRationals,
   negateRational,
   powerRational,
@@ -107,6 +108,7 @@ import {
   statedRational,
   subtractRationals,
   tieSentence,
+  withinTolerance,
   writtenRational,
   type ComparisonOperator,
   type DecideOptions,
@@ -176,6 +178,8 @@ export interface Quantity {
    * reading exists: a fractional power, a value a solver produced.
    */
   exact?: Rational;
+  /** How far {@link magnitude}, in coherent SI, may be from the number it stands for (`errorAfter` of ./exact), where that is not exact. */
+  error?: number;
 }
 
 /** {@link Quantity.convertedFrom}: the first unit converted out of, and the power left of each kind. */
@@ -1250,7 +1254,7 @@ function applyUnit(inner: QEval, unit: string): QEval {
   }
   // A plain number takes the unit as it is: its exact reading is the
   // magnitude's, now in that unit.
-  const q: Quantity = exactQ({ magnitude: inner.q.magnitude, dimension: u.dimension, unit }, inner.q.exact);
+  const q: Quantity = exactQ({ magnitude: inner.q.magnitude, dimension: u.dimension, unit }, inner.q.exact, inner.q.error && inner.q.error * Math.abs(u.factorToSI));
   if (u.offsetSI) q.absolute = true;
   return { q };
 }
@@ -1362,7 +1366,7 @@ function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
       if (sb === 0) return unknownQ('division-by-zero');
       const exact = both(a, b, remainderRational);
       const magnitude = exact === undefined ? remainderOf(sa, sb) : rationalValue(exact);
-      return { q: exactQ({ magnitude, dimension: a.dimension, ...convertedOf(sumPower, a, b) }, exact) };
+      return { q: exactQ({ magnitude, dimension: a.dimension, ...convertedOf(sumPower, a, b) }, exact, errorAfter('%', sa, sb, magnitude, a.error, b.error)) };
     }
     case '^': {
       if (a.absolute || b.absolute) return unknownQ('offset', a.absolute ? a.unit : b.unit);
@@ -1387,7 +1391,7 @@ function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
       // A dimensionless base stays dimensionless whatever the exponent — one
       // the every-path reading does not know (NaN) included.
       const dimension = dimEqual(a.dimension, DIMENSIONLESS) ? DIMENSIONLESS : powDim(a.dimension, exp);
-      return { q: exactQ({ magnitude: sa ** exp, dimension, ...convertedOf(power, a, b) }, both(a, b, powerRational)) };
+      return { q: exactQ({ magnitude: sa ** exp, dimension, ...convertedOf(power, a, b) }, both(a, b, powerRational), errorAfter('^', sa, exp, sa ** exp, a.error, b.error)) };
     }
     case '<':
     case '<=':
@@ -1461,6 +1465,7 @@ function combineProduct(a: Quantity, b: Quantity, divide: boolean): QEval {
         ...convertedOf(divide ? (pa, pb) => pa - pb : (pa, pb) => pa + pb, a, b),
       },
       both(a, b, divide ? divideRationals : multiplyRationals),
+      errorAfter(divide ? '/' : '*', sa, sb, divide ? sa / sb : sa * sb, a.error, b.error),
     ),
   };
 }
@@ -1514,6 +1519,7 @@ function combineAddition(op: '+' | '-', a: Quantity, b: Quantity): QEval {
     q: exactQ(
       { magnitude: op === '+' ? sa + sb : sa - sb, dimension: a.dimension, ...convertedOf(sumPower, a, b) },
       both(a, b, op === '+' ? addRationals : subtractRationals),
+      errorAfter(op, sa, sb, op === '+' ? sa + sb : sa - sb, a.error, b.error),
     ),
   };
 }
@@ -1551,9 +1557,9 @@ function compareQ(op: '<' | '<=' | '>' | '>=', a: Quantity, b: Quantity, tol: De
  * tolerance is the solve's, not the evaluators'.
  */
 function decidedQ(op: ComparisonOperator, x: number, y: number, a: Quantity, b: Quantity, tol: DecideOptions): QEval {
-  const decided = decideComparison(op, x, y, siExact(a), siExact(b), tol);
+  const decided = decideComparison(op, x, y, siExact(a), siExact(b), { ...tol, error: (a.error ?? 0) + (b.error ?? 0) });
   if (decided !== undefined) return { b: decided };
-  return unknownQ('tie', `${x} vs ${y}`, tol.searched === true ? tieSentence({ x, y, solved: true }) : undefined);
+  return unknownQ('tie', `${x} vs ${y}`, tol.searched === true ? tieSentence({ x, y, solved: true }) : withinTolerance(x, y) ? undefined : tieSentence({ x, y }));
 }
 
 /**
@@ -1564,12 +1570,14 @@ export function siExact(q: Quantity): Rational | undefined {
   return q.exact === undefined ? undefined : siRational(q.exact, q.unit);
 }
 
-/** `q` with its exact reading, when there is one — and none carried over from a quantity it was copied from. */
-function exactQ(q: Quantity, exact: Rational | undefined): Quantity {
+/** `q` with its exact reading, when there is one — and none carried over from a quantity it was copied from — else with its error. */
+function exactQ(q: Quantity, exact: Rational | undefined, error?: number): Quantity {
   if (exact === undefined) {
     if (q.exact !== undefined) delete q.exact;
+    if (error !== undefined) q.error = error;
     return q;
   }
+  delete q.error;
   q.exact = exact;
   return q;
 }
