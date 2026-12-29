@@ -67,6 +67,7 @@
  * the tests call them directly.
  */
 
+import { answerCounts } from '../semantics/answer';
 import { machineHolding } from '@semantics/mc/explore';
 import { create } from 'zustand';
 import * as Y from 'yjs';
@@ -2042,6 +2043,7 @@ export function flushRecompute(): void {
 const NO_EVIDENCE_REPORT: EvidenceStatusReport = {
   graph: '',
   rows: [],
+  answers: answerCounts('evidence-status', []),
   current: 0,
   stale: 0,
   unrecorded: 0,

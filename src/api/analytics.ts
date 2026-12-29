@@ -70,6 +70,8 @@ import { valuesOf } from '@semantics/link-instances';
 import { pathValuesNested } from '@semantics/path-values';
 import { linksToRequirement, requirementLinks } from '@semantics/requirement-links';
 import { withWritten } from '@semantics/written-text';
+import { answerCounts, answered, answerOfConstraint, answerOfCoverage, answerOfPort, withAnswers, type AnswerCounts, type Answered } from '@semantics/answer';
+import { answerOfCheck, asAsked, notAskedRows } from '@semantics/constraint-standing';
 import { afterDuration, dwellTicks, machineRegion, regionTransitions } from '@semantics/mc/config';
 import { stateMachinesIn } from '@semantics/mc/explore';
 import { declaredFacetsOf, dimensionalFacets, evaluateQuantity, valueDerivation, type DerivationMemo, type Quantity } from '@semantics/units-eval';
@@ -277,7 +279,9 @@ export interface RequirementStatus {
 
 /** Per-requirement satisfaction plus an overall coverage ratio. */
 export interface SatisfactionReport {
-  requirements: RequirementStatus[];
+  requirements: (RequirementStatus & Answered)[];
+  /** Of the links, not of whether a requirement holds. */
+  answers: AnswerCounts;
   total: number;
   satisfied: number;
   /** satisfied / total (0 when there are no requirements). */
@@ -346,7 +350,7 @@ export function requirementSatisfaction(model: Model): SatisfactionReport {
   });
   const satisfied = requirements.filter((r) => r.satisfied).length;
   return {
-    requirements,
+    ...withAnswers('requirements', 'requirements', requirements, answerOfCoverage),
     total: requirements.length,
     satisfied,
     coverage: requirements.length === 0 ? 0 : satisfied / requirements.length,
@@ -1311,6 +1315,9 @@ export interface ConnectivityReport {
    * reach are not counted as connected. Listed so the headline is not read as covering them.
    */
   naryUnread: ElementRef[];
+  /** Every declared port, and whether some connection joins it in some place: `no` for those of {@link unconnectedPorts}. */
+  ports: (ElementRef & Answered)[];
+  answers: AnswerCounts;
   portCount: number;
   connectionCount: number;
   connectedPortCount: number;
@@ -1837,7 +1844,14 @@ export function connectivityReport(model: Model): ConnectivityReport {
   ).length;
 
   const candidates = [...portCandidates, ...connectionCandidates];
+  const naryUnread = naryConnections(model).map((c) => ref(model, c));
+  const unreconciled = new Set(unreconciledPorts.map((p) => p.id));
+  const portAnswer = (p: ElementRef): Answered =>
+    unreconciled.has(p.id)
+      ? answerOfPort(false, 'a connection joins the port where it is declared, and none is found in any place it is used')
+      : answerOfPort(joinedPortIds.has(p.id), naryUnread.length === 0 ? undefined : 'no connection of two ends joins it, and one of three or more ends is not read');
   return {
+    ...withAnswers('connectivity', 'ports', ports.map((p) => ref(model, p)), portAnswer),
     portCount: ports.length,
     connectionCount: connections.length,
     connectedPortCount: ports.filter((p) => joinedPortIds.has(p.id)).length,
@@ -1846,7 +1860,7 @@ export function connectivityReport(model: Model): ConnectivityReport {
     unreconciledPorts,
     sharedOccurrences,
     connections: endpoints,
-    naryUnread: naryConnections(model).map((c) => ref(model, c)),
+    naryUnread,
     libraryExcluded: candidates.filter(isLibrary).length,
     implicitExcluded: candidates.filter((e) => !isLibrary(e) && !isUserElement(model, e)).length,
     implicitResolved,
@@ -2358,7 +2372,7 @@ export function signatureCensus(
 /* ───────────────────────── Constraint report ────────────────────────────── */
 
 /** One evaluated constraint/requirement, plus a navigable element reference. */
-export interface ConstraintReportEntry extends ConstraintCheck {
+export interface ConstraintReportEntry extends ConstraintCheck, Answered {
   element: ElementRef;
 }
 
@@ -2369,6 +2383,7 @@ export interface ConstraintReport {
   violated: number;
   unknown: number;
   constraints: ConstraintReportEntry[];
+  answers: AnswerCounts;
 }
 
 /**
@@ -2391,7 +2406,7 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
   // Problems panel by the other door.
   const read = pathValuesNested(model);
   yield;
-  const checks = (yield* checkConstraintsSteps(read)).filter((c) => {
+  const checks = asAsked(read, yield* checkConstraintsSteps(read)).filter((c) => {
     const el = model.get(c.id);
     return el?.attrs.isLibrary !== true && !isNonNormativeStatement(model, c.id);
   });
@@ -2410,9 +2425,10 @@ export function* constraintReportSteps(model: Model): Steps<ConstraintReport> {
       element: el
         ? ref(model, el)
         : { id: c.id, eClass: '«unknown»', qualifiedName: '' },
+      ...answerOfCheck(c),
     });
   }
-  return withWritten(read, { total: checks.length, satisfied, violated, unknown, constraints });
+  return withWritten(read, { total: checks.length, satisfied, violated, unknown, constraints, answers: answerCounts('check', constraints) });
 }
 
 /* ─────────────────────────── Dimensional analysis ───────────────────────── */
@@ -2608,9 +2624,9 @@ export interface AnalysisReport {
    */
   feasible: boolean;
   /** The numerically-violated equality/inequality constraints. */
-  violations: AnalysisViolation[];
+  violations: (AnalysisViolation & Answered)[];
   /** The relations neither engine could judge (never silently dropped). */
-  unknowns: AnalysisUnknown[];
+  unknowns: (AnalysisUnknown & Answered)[];
   /**
    * The features the equations leave free — no value states them and no
    * relation fixes them: no value is reported for them, and a relation over
@@ -2655,8 +2671,9 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
   // Numeric feasibility: violated equalities/inequalities at the solved values.
   yield;
   const numeric = yield* checkConstraintsNumericSteps(model);
-  const violations: AnalysisViolation[] = [];
-  const unknowns: AnalysisUnknown[] = [];
+  const violations: (AnalysisViolation & Answered)[] = [];
+  const unknowns: (AnalysisUnknown & Answered)[] = [];
+  const notAsked = notAskedRows(model, numeric.some((c) => c.result === 'violated'));
   for (const c of numeric) {
     yield;
     const element = numericRef(model, c);
@@ -2669,6 +2686,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
         ...(c.slackUnit ? { unit: c.slackUnit } : {}),
         ...(c.context ? { context: c.context } : {}),
         ...(c.anchorId !== undefined ? { anchorId: c.anchorId } : {}),
+        ...answerOfConstraint(notAsked.has(c.id) ? 'unknown' : 'violated', notAsked.get(c.id) ?? ''),
       });
     } else if (c.result === 'unknown') {
       unknowns.push({
@@ -2679,6 +2697,7 @@ function* analysisOf(model: Model): Steps<AnalysisReport> {
         ...(c.context ? { context: c.context } : {}),
         ...(c.anchorId !== undefined ? { anchorId: c.anchorId } : {}),
         ...(c.cause !== undefined ? { cause: c.cause } : {}),
+        ...answerOfConstraint('unknown', c.reason ?? 'a value it reads is not known'),
       });
     }
   }
@@ -3009,11 +3028,16 @@ export function executionReport(model: Model): ExecutionReport {
 }
 
 /** A time-stepped simulation of one state machine (JSON-serialisable). */
+/** A trace whose constraint readings carry their answer. */
+export type AnsweredTrace = Omit<SimTrace, 'samples'> & { samples: (Omit<SimTrace['samples'][number], 'constraints'> & { constraints: (SimTrace['samples'][number]['constraints'][number] & Answered)[] })[] };
+
 export interface SimulationReport {
   /** Whether a state machine was found and simulated. False where the machine is one this interpreter does not run. */
   ran: boolean;
   /** The simulated behavior and its time-series. Present where a machine was found; one that did not start says why in its samples. */
-  trace?: SimTrace;
+  trace?: AnsweredTrace;
+  /** Of each constraint at each step. */
+  answers: AnswerCounts;
   /** What was simulated, or why nothing was. */
   message: string;
 }
@@ -3059,10 +3083,13 @@ function machineToSimulate(model: Model, asked: string | undefined): { id: Eleme
  * `simulationSession`/`simulate` instead.
  */
 export function simulationReport(model: Model, machine?: ElementId | string): SimulationReport {
-  return withWritten(pathValuesNested(model), simulationOf(model, machine));
+  const { trace, ...rest } = simulationOf(model, machine);
+  const samples = trace?.samples.map((s) => ({ ...s, constraints: answered(s.constraints, (c) => answerOfConstraint(c.status, 'a value it reads is not known at this step')) }));
+  const answers = answerCounts('simulate', (samples ?? []).flatMap((s) => s.constraints));
+  return withWritten(pathValuesNested(model), { ...rest, ...(trace !== undefined ? { trace: { ...trace, samples: samples! } } : {}), answers });
 }
 
-function simulationOf(model: Model, machine?: ElementId | string): SimulationReport {
+function simulationOf(model: Model, machine?: ElementId | string): Omit<SimulationReport, 'answers' | 'trace'> & { trace?: SimTrace } {
   const found = machineToSimulate(model, machine);
   if ('why' in found) return { ran: false, message: found.why };
   const targetId = found.id;

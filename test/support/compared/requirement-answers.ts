@@ -25,7 +25,7 @@ interface Said {
 }
 
 const word = (raw: string): Said['truth'] =>
-  (/^(satisfied|holds|proved|holds-at-values)$/.test(raw) ? 'T' : /^(violated|refuted)$/.test(raw) ? 'F' : /^vacuous/.test(raw) ? 'V' : '-');
+  (/^(satisfied|holds|proved|holds-at-values|holds-at-default)$/.test(raw) ? 'T' : /^(violated|refuted)$/.test(raw) ? 'F' : /^vacuous/.test(raw) ? 'V' : '-');
 
 /** Every answer over the text, and the redefinitions the check says contradict a bound value, by qualified name. */
 async function ask(model: Model): Promise<{ said: Said[]; contradicted: string[] }> {

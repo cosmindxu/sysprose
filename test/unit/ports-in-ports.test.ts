@@ -1,4 +1,5 @@
 /** `icd`, `exchange-allocation` and `function-port-allocation`: a port carries what the ports in it carry (SysML §7.12.1). */
+import { answerCounts } from '@semantics/answer';
 import { describe, expect, it } from 'vitest';
 import { icdLines, icdReport } from '../../src/semantics/icd';
 import { loadModelText } from '../../src/text/load';
@@ -53,7 +54,7 @@ describe('a flow by a port in a port', () => {
 
 it('the lines say what is not decided', async () => {
   const { row } = await joined(`${OUT} port def O { port i : I; }`, 'O', '~O');
-  const lines = icdLines({ rows: [row], unallocated: [], verdict: { uncarried: 0, unallocated: 0, exitCode: 0 } }, 'm');
+  const lines = icdLines({ rows: [row], unallocated: [], answers: answerCounts('icd', [row]), verdict: { uncarried: 0, unallocated: 0, exitCode: 0 } }, 'm');
   expect(lines.filter((l) => l.trimStart().startsWith('?')).length).toBe(2);
 });
 

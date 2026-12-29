@@ -82,6 +82,7 @@
  * product-search conjunct it passes in.
  */
 
+import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
 import { pathValuesNested } from '../path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -630,7 +631,8 @@ export interface BehaviourReport {
   machine: (StateRef & { eClass: string }) | null;
   /** Where the walk starts when the text names no start, which every verdict below rests on (`MachineReach.startNote`). */
   startNote?: string;
-  properties: readonly PropertyVerdict[];
+  properties: readonly (PropertyVerdict & Answered)[];
+  answers: AnswerCounts;
   /** The reading every verdict holds under (plan §3.8). */
   profile: readonly ProfileField[];
   counts: {
@@ -4226,7 +4228,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   return {
     machine,
     ...(machineEl !== undefined && machine !== null ? noEntryNote(model, machineEl) : {}),
-    properties: rows,
+    ...withAnswers('check-behaviour', 'properties', rows, answerOfProperty),
     profile: SEMANTIC_PROFILE,
     counts,
     strictVacuity,

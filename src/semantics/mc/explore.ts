@@ -92,6 +92,7 @@
  * which bounds.
  */
 
+import { answerCounts, answered, answerOfMachine, answerOfMachineNotWalked, type AnswerCounts, type Answered } from '../answer';
 import { pathValuesNested } from '../path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -3615,9 +3616,11 @@ export interface ExactnessCensus {
 
 /** What `reach` publishes. */
 export interface ReachReport {
-  machines: readonly MachineReach[];
+  machines: readonly (MachineReach & Answered)[];
+  /** How many machines, walked or not, answer yes, no and undecided. */
+  answers: AnswerCounts;
   /** The machines that have all their steps from others: named, not walked ({@link machinesNotWalked}). */
-  notWalked: readonly { machine: StateRef; why: string }[];
+  notWalked: readonly ({ machine: StateRef; why: string } & Answered)[];
   /** The reading every figure holds under (plan §3.8). */
   profile: readonly ProfileField[];
   totals: {
@@ -4538,9 +4541,15 @@ export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport 
       hint: 'Nothing is claimed of it. Write the states and transitions in the machine itself to have it walked.',
     });
 
+  const said = answered(machines, answerOfMachine);
+  const named = answered(
+    notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    answerOfMachineNotWalked,
+  );
   return {
-    machines,
-    notWalked: notWalked.map(({ machine, why }) => ({ machine: { id: machine.id, name: machine.declaredName ?? machine.id, qualifiedName: model.qualifiedName(machine.id) }, why })),
+    machines: said,
+    notWalked: named,
+    answers: answerCounts('reach', [...said, ...named]),
     profile: SEMANTIC_PROFILE,
     totals: {
       machines: machines.length,

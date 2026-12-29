@@ -114,7 +114,7 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
         if (its.length === 0) { tally.open('a clause: no row'); continue; }
         const broken = mayHold({ all: [...place.facts, ...place.given, ...r.limits, ...r.assumes, not(is)] });
         for (const row of its) {
-          if (row.claim !== 'proved' && row.claim !== 'vacuous' && row.claim !== 'refuted') { tally.open(`a clause: open, and it is ${broken ? 'not ' : ''}met by every design`); continue; }
+          if (row.claim !== 'proved' && row.claim !== 'holds-at-default' && row.claim !== 'vacuous' && row.claim !== 'refuted') { tally.open(`a clause: open, and it is ${broken ? 'not ' : ''}met by every design`); continue; }
           tally.definite(`a clause: ${row.claim}`);
           if ((row.claim === 'refuted') !== broken) tally.wrong(seed, broken ? 'PROVED, AND A DESIGN BREAKS IT' : 'REFUTED, AND EVERY DESIGN MEETS IT', `${row.requirement!.qualifiedName} \`${row.expression}\`: ${row.claim}`, d.text);
         }
@@ -127,7 +127,7 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
 async function compareGoals(model: Model, drawn: ReadonlyMap<number, DrawnDesigns>, tally: Tally): Promise<void> {
   if (![...drawn.values()].some((d) => d.goals.length > 0)) return;
   for (const engine of ['smt', 'literal'] as const) {
-    const rows = (await verifyModel(model, { engine })).results.map((r) => ({ at: r.clause.qualifiedName, is: r.claim === 'refuted' ? 'broken' : ['proved', 'vacuous', 'holds-at-values'].includes(r.claim) ? 'met' : undefined }));
+    const rows = (await verifyModel(model, { engine })).results.map((r) => ({ at: r.clause.qualifiedName, is: r.claim === 'refuted' ? 'broken' : ['proved', 'vacuous', 'holds-at-values', 'holds-at-default'].includes(r.claim) ? 'met' : undefined }));
     for (const [seed, d] of drawn) for (const g of d.goals) {
       const of = `${packageOf(seed)}::E::${g.name}`;
       const its = rows.filter((r) => r.at.split(' in ')[0] === of);

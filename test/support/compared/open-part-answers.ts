@@ -25,7 +25,7 @@ export async function compareOpenParts(seeds: Seeds): Promise<Compared> {
     const { results } = await verifyModel(model, { engine: 'smt', free: [...drawn.keys()].map((s) => `${packageOf(s)}::W::m`) });
     for (const r of results.filter((x) => x.clause.qualifiedName.endsWith('::Car::claim'))) {
       const [seed, d] = of(r.clause.qualifiedName);
-      judge(seed, d, 'verify', yes(r.claim, ['proved'], ['refuted']), so(d.follows));
+      judge(seed, d, 'verify', yes(r.claim, ['proved', 'holds-at-default'], ['refuted']), so(d.follows));
     }
     for (const g of (await consistencyReport(model, {})).groups) {
       const asked = g.requirements.map((q) => q.qualifiedName);

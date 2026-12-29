@@ -625,3 +625,7 @@ export type {
   MergeResult,
   ElementRelationships,
 } from './versioning';
+
+// One answer for every result: yes, no or undecided, and how it was found
+export { QUESTIONS, answerCounts, withheldAnswers } from '../semantics/answer';
+export type { Answer, AnswerBy, AnswerCounts, Answered, AnsweredCommand } from '../semantics/answer';

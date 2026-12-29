@@ -1808,6 +1808,11 @@ export function holdsBackVerdicts(d: { severity: string; code?: string }): boole
   return d.severity === 'error' || (d.code !== undefined && HOLDS_BACK.has(d.code));
 }
 
+/** Is this finding about a statement that is legal, not read, and that a verdict would have to take into account? */
+export function notReadByAnyVerdict(d: { code?: string }): boolean {
+  return d.code !== undefined && HOLDS_BACK.has(d.code);
+}
+
 /**
  * Render a code's hint, substituting `{found}` and `{expected}`.
  * Unfilled placeholders are dropped rather than shown to the reader.

@@ -53,7 +53,7 @@ const NAMES = 'private import SI::*; private import ISQ::*; private import Scala
 /** The verdict words of the surfaces, as one. */
 function truthOf(word: unknown): Truth {
   const w = String(word);
-  return /^(satisfied|holds|proved|holds-at-values|true|pass)$/.test(w) ? 'T' : /^(violated|refuted|false|fail)$/.test(w) ? 'F' : '-';
+  return /^(satisfied|holds|proved|holds-at-values|holds-at-default|true|pass)$/.test(w) ? 'T' : /^(violated|refuted|false|fail)$/.test(w) ? 'F' : '-';
 }
 
 /** Of two outcomes that exclude one another, the one reached. */
@@ -394,7 +394,7 @@ export async function askAllApplied(bodies: readonly string[]): Promise<Record<s
   const literal = await verifyModel(m, { engine: 'literal' });
   const carrying = m.clone();
   attachEvidence(carrying, smt.records);
-  const claim = (c: string): Truth => either(c === 'proved' || c === 'holds-at-values', c === 'refuted');
+  const claim = (c: string): Truth => either(c === 'proved' || c.startsWith('holds-at-'), c === 'refuted');
   const checks = new ModelApi(m).checkConstraints().filter(required);
   const solver = checkConstraintsNumeric(m).filter(required);
   const { rows } = evidenceStatus(carrying);

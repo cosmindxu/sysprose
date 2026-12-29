@@ -69,7 +69,7 @@ function witnessOf(witness: Witness): Map<string, Val> {
 
 /** What is wrong with one row of the solver, if anything. */
 function faultOf(world: World, r: Reading, row: ObligationVerdict, drawn: Drawn, released: boolean, tally: Tally): [kind: string, detail: string] | undefined {
-  if (row.claim === 'proved') {
+  if (row.claim === 'proved' || row.claim === 'holds-at-default') {
     if (r.axioms.length > 0 && r.open.length > 0 && drawn.contradictory && !world.find(r, () => true)) return ['PROVED FROM A CONTRADICTION', ''];
     const against = world.find(r, (p) => p.assumes === true && p.goal === false);
     return against && ['FALSE PROOF', `counterexample ${showPoint(against)}`];
@@ -103,7 +103,7 @@ function faultOf(world: World, r: Reading, row: ObligationVerdict, drawn: Drawn,
   return meets && ['REFUTED BUT A DESIGN MEETS IT', showPoint(meets)];
 }
 
-const isDefinite = (row: ObligationVerdict): boolean => ['proved', 'refuted', 'vacuous', 'holds-at-values'].includes(row.claim) || row.code === 'verification/inconsistent-axioms';
+const isDefinite = (row: ObligationVerdict): boolean => ['proved', 'refuted', 'vacuous', 'holds-at-values', 'holds-at-default'].includes(row.claim) || row.code === 'verification/inconsistent-axioms';
 
 export async function compareProofs(seeds: Seeds, drawing: (seed: number) => Drawn | undefined = draw): Promise<Compared> {
   const tally = new Tally('proofs');
@@ -126,7 +126,7 @@ export async function compareProofs(seeds: Seeds, drawing: (seed: number) => Dra
         const fault = readable(() => {
           if (run !== 'literal') return { fault: faultOf(known.world, r, row, d, run === 'released', tally) };
           // at the values: definite only where the clause has one answer whatever the open features are
-          const against = row.claim === 'holds-at-values' ? known.world.find(r, (p) => p.goal === false && p.assumes !== false)
+          const against = row.claim === 'holds-at-values' || row.claim === 'holds-at-default' ? known.world.find(r, (p) => p.goal === false && p.assumes !== false)
             : row.claim === 'refuted' ? known.world.find(r, (p) => p.goal === true || p.assumes === false) : undefined;
           return { fault: against && ([row.claim === 'refuted' ? 'FALSE REFUTATION' : 'FALSE PROOF', `at ${showPoint(against)}`] as [string, string]) };
         });
