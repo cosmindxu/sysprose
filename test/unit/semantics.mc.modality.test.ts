@@ -621,6 +621,7 @@ describe('the field is required and `null` on every claim but `fail`', () => {
       pattern: 'pattern=absence, scope=globally, p=state degradedB',
     });
     expect(Object.keys(report).sort()).toEqual([
+      'answers', // the verdicts as yes, no and undecided
       'counts',
       'coverRequired',
       'diagnostics',

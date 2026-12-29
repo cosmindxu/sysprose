@@ -97,6 +97,7 @@
  * FALSE-OPTIONAL (AO15): an optional point that is selected in EVERY valid
  * configuration where it is active, and active in at least one.
  */
+import { answerCounts, answered, answerOfConfiguration, answerOfEvaluation, answerOfEvaluationIn, answerOfFamily, type AnswerCounts, type Answered } from './answer';
 import { familyReading } from './path-values';
 import { withWritten } from './written-text';
 import { unquoteName, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -2660,9 +2661,28 @@ export function familyConfigurations(model: Model, variantIds: string[]): { kept
   return null;
 }
 
-export function variabilityReport(model: Model): VariabilityReport {
+/** An owner with the answer of the family, of each configuration and of each constraint and requirement in them. */
+export type AnsweredOwner = Omit<OwnerReport, 'configurations' | 'evaluations'> & {
+  configurations: (ConfigurationReport & Answered)[];
+  evaluations: (FamilyEvaluation & Answered)[];
+} & Answered;
+
+export type AnsweredVariabilityReport = Omit<VariabilityReport, 'owners'> & { owners: AnsweredOwner[]; answers: AnswerCounts };
+
+export function variabilityReport(model: Model): AnsweredVariabilityReport {
   const reading = familyReading(model);
-  return withWritten(reading, variabilityRead(reading));
+  const report = variabilityRead(reading);
+  const owners = report.owners.map((o) => ({
+    ...o,
+    configurations: answered(
+      o.configurations.map((c) => (c.evaluated === undefined ? c : { ...c, evaluated: answered(c.evaluated, answerOfEvaluationIn) })),
+      answerOfConfiguration,
+    ),
+    evaluations: answered(o.evaluations.map((e) => ({ ...e, items: answered(e.items, answerOfEvaluationIn) })), answerOfEvaluation),
+    ...answerOfFamily(o),
+  }));
+  const rows = owners.flatMap((o) => [o, ...o.configurations, ...o.evaluations]);
+  return withWritten(reading, { ...report, owners, answers: answerCounts('variability', rows) });
 }
 
 function variabilityRead(model: Model): VariabilityReport {

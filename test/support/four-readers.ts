@@ -7,7 +7,7 @@ import { checkConstraintsNumeric } from '../../src/semantics/solver';
 import { loadModelText } from '../../src/text/load';
 
 export type Truth = 'T' | 'F' | '-';
-const truthOf = (word: string): Truth => (/^(satisfied|proved|holds-at-values|holds)$/.test(word) ? 'T' : /^(violated|refuted)$/.test(word) ? 'F' : '-');
+const truthOf = (word: string): Truth => (/^(satisfied|proved|holds-at-values|holds-at-default|holds)$/.test(word) ? 'T' : /^(violated|refuted)$/.test(word) ? 'F' : '-');
 
 export interface Read {
   /** By the constraint and the usage it is read in, `F::low in assy::i`: what each reader says, `check numeric smt literal`. */

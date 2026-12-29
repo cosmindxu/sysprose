@@ -3248,11 +3248,11 @@ describe('a redefinition is the feature in its context, and a value written with
     part plain : P; }`;
     for (const engine of ['literal', 'smt'] as const) {
       const r = await verifyByClause(text, { engine });
-      expect(r.by('R19::P::cLoad').claim, engine).toBe(engine === 'smt' ? 'proved' : 'holds-at-values');
+      expect(r.by('R19::P::cLoad').claim, engine).toBe('holds-at-default');
       expect(r.by('R19::P::cLoad in R19::p').claim, engine).toBe('refuted');
       // p's m2 is p's own, −40.
       expect(r.by('R19::P::cM2 in R19::p').claim, engine).toBe('refuted');
-      expect(r.by('R19::P::cM2').claim, engine).toBe(engine === 'smt' ? 'proved' : 'holds-at-values');
+      expect(r.by('R19::P::cM2').claim, engine).toBe('holds-at-default');
       // `plain` changes nothing either relation reads: no reading of its own.
       expect(r.clauses.filter((c) => c.includes('plain')), engine).toEqual([]);
       expect(r.exitCode, engine).toBe(1);
@@ -3366,7 +3366,7 @@ describe('a redefinition is the feature in its context, and a value written with
     expect(c.instances?.map((i) => [i.context, i.result])).toEqual([['q', 'violated']]);
     const inQ = (await verifyModel(mc, { sourceText: h2c, engine: 'smt' })).results;
     expect(inQ.map((r) => [r.expression.trim(), r.claim])).toEqual([
-      ['p.m2 >= 0.0', 'proved'],
+      ['p.m2 >= 0.0', 'holds-at-default'],
       ['p.m2 >= 0.0', 'refuted'],
     ]);
     // P's own constraint read in Q's p is now read per instance (F7): Q's own
@@ -3378,8 +3378,8 @@ describe('a redefinition is the feature in its context, and a value written with
     part q : Q { attribute :>> L = 50.0; } }`;
     const inP = (await verifyModel(await contextModel(h2p, 'H2P'), { sourceText: h2p, engine: 'smt' })).results;
     expect(inP.map((r) => [r.clause.qualifiedName, r.claim])).toEqual([
-      ['H2P::P::c', 'proved'],
-      ['H2P::P::c in H2P::Q::p (H2P::Q\u0027s own)', 'proved'],
+      ['H2P::P::c', 'holds-at-default'],
+      ['H2P::P::c in H2P::Q::p (H2P::Q\u0027s own)', 'holds-at-default'],
       ['H2P::P::c in H2P::q::p', 'refuted'],
     ]);
   });
@@ -22249,7 +22249,7 @@ describe('a fact is carried over its own symbols, and a value read only where it
     // P's own constraint over such a value is read in p too — violated there, beside P's verdict.
     const H4 = `package H4 { ${E} ${P('attribute m2 : ScalarValues::Real = 10.0 - e.load; constraint cM2 { m2 >= 0.0 }')} ${REDEF} }`;
     const r4 = await verifyByClause(H4, { engine: 'smt' });
-    expect(r4.by('H4::P::cM2').claim).toBe('proved');
+    expect(r4.by('H4::P::cM2').claim).toBe('holds-at-default');
     expect(r4.by('H4::P::cM2 in H4::p').claim).toBe('refuted');
   });
 

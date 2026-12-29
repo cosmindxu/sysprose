@@ -26,6 +26,7 @@
 
 import { hasOtherNames } from './reading-names';
 import { pathValuesNested, relationReading, inItsNames } from './path-values';
+import { answerCounts, answered, answerOfInterface, answerOfUnallocated, type AnswerCounts, type Answered } from './answer';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { endsInheritedFrom, payloadOf } from './connectors';
 import { redefinedClosure } from './inheritance';
@@ -91,8 +92,10 @@ export interface IcdRow {
 
 export interface IcdReport {
   owner?: string;
-  rows: IcdRow[];
-  unallocated: { flow: string; message: string }[];
+  rows: (IcdRow & Answered)[];
+  unallocated: ({ flow: string; message: string } & Answered)[];
+  /** Of the connections and of the exchanges no connection carries. */
+  answers: AnswerCounts;
   verdict: { uncarried: number; unallocated: number; exitCode: 0 | 1 | 2 };
 }
 
@@ -260,7 +263,9 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
     .map((d) => ({ flow: q(model, d.elementId), message: d.message }));
   const uncarried = rows.filter((r) => r.status === 'UNCARRIED').length;
   const exitCode = rows.length === 0 && unallocated.length === 0 ? 2 : uncarried > 0 || unallocated.length > 0 ? 1 : 0;
-  return { ...(owner ? { owner: q(model, owner) } : {}), rows, unallocated, verdict: { uncarried, unallocated: unallocated.length, exitCode } };
+  const said = answered(rows, answerOfInterface);
+  const uncarriedFlows = answered(unallocated, answerOfUnallocated);
+  return { ...(owner ? { owner: q(model, owner) } : {}), rows: said, unallocated: uncarriedFlows, answers: answerCounts('icd', [...said, ...uncarriedFlows]), verdict: { uncarried, unallocated: unallocated.length, exitCode } };
 }
 
 /** ` : D`, ` : ~D`, or both types where they contradict. */

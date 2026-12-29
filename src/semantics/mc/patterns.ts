@@ -84,6 +84,7 @@
 
 import { hasOtherNames } from '../reading-names';
 import { pathValuesNested, inItsNames } from '../path-values';
+import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -633,7 +634,8 @@ export interface BehaviourReport {
   machine: (StateRef & { eClass: string }) | null;
   /** Where the walk starts when the text names no start, which every verdict below rests on (`MachineReach.startNote`). */
   startNote?: string;
-  properties: readonly PropertyVerdict[];
+  properties: readonly (PropertyVerdict & Answered)[];
+  answers: AnswerCounts;
   /** The reading every verdict holds under (plan §3.8). */
   profile: readonly ProfileField[];
   counts: {
@@ -4325,7 +4327,7 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   return {
     machine,
     ...(machineEl !== undefined && machine !== null ? noEntryNote(model, machineEl) : {}),
-    properties: rows,
+    ...withAnswers('check-behaviour', 'properties', rows, answerOfProperty),
     profile: SEMANTIC_PROFILE,
     counts,
     strictVacuity,

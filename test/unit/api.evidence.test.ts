@@ -492,7 +492,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined],
+      ['sysprose-evidence/1', 'holds-at-default', undefined],
       ['sysprose-evidence/2', 'refuted', { requirement: 'H::LoadReq', reading: 'H::p1' }],
       ['sysprose-evidence/2', 'holds-at-values', { requirement: 'H::LoadReq', reading: 'H::p2' }],
     ]);
@@ -612,7 +612,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 
@@ -642,7 +642,7 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     );
     const { records } = await verifyModel(model, { engine: 'literal' });
     expect(records.map((r) => [r.schema, r.claim, r.instance, r.obligation.requirement])).toEqual([
-      ['sysprose-evidence/1', 'holds-at-values', undefined, 'H::LoadReq'],
+      ['sysprose-evidence/1', 'holds-at-default', undefined, 'H::LoadReq'],
       [
         'sysprose-evidence/2',
         'refuted',
