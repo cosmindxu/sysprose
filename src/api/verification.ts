@@ -584,7 +584,8 @@ export function obligationsReport(model: Model, opts: ObligationOptions = {}): O
   return withWritten(reading, obligationsRead(reading, opts));
 }
 
-function obligationsRead(model: Model, opts: ObligationOptions = {}): ObligationReport {
+function obligationsRead(model: Model, given: ObligationOptions = {}): ObligationReport {
+  const opts = { places: true, ...given };
   const scoped = inScope(model, opts.scopeId);
   const obligations = sayingTheTag(model, obligationsOf(model, opts));
   // The histogram is over the WHOLE worklist in scope, never over the narrowed
@@ -1551,7 +1552,7 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
     );
   }
 
-  const scope = opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {};
+  const scope = { places: true, ...(opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}) };
   const stated = sayingTheTag(model, obligationsOf(model, scope));
   const modelVersion = modelVersionOf(model, opts.sourceText);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;

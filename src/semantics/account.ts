@@ -734,6 +734,7 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
     }
   }
   withoutNames(things.model, names, said);
+  withoutTheSameNumber(said, either);
   return { facts, via, givenWay, either, past, premises, about, names, said };
 }
 
@@ -759,6 +760,16 @@ function withoutNames(model: Model, names: readonly string[], said: Map<string, 
   const mates = new Map<string, Set<string>>();
   for (const [key, its] of said) for (const s of its) if (s.id === '') for (const to of s.to) { const all = new Set([...(mates.get(key) ?? [key]), ...(mates.get(to) ?? [to])]); for (const k of all) mates.set(k, all); }
   for (const [key, all] of mates) if (![...all].some((k) => said.get(k)?.some((s) => s.id !== ''))) said.set(key, []);
+}
+
+/** Takes out of `said` what makes two features one, `bind a.v = b.v;`, where each is given as the same number: it says no more. */
+function withoutTheSameNumber(said: Map<string, Said[]>, either: ReadonlySet<ElementId>): void {
+  const numbers = new Map<string, string>();
+  for (const [key, its] of said) for (const { id, value, to } of its) if (value !== undefined && to.length === 1 && isPlainNumber(value) && !either.has(id) && value.attrs.defaultValue !== true && value.attrs.initialValue !== true) numbers.set(key, numberOf(value));
+  for (const [key, its] of said) {
+    const number = numbers.get(key);
+    if (number !== undefined) said.set(key, its.filter((s) => s.id === '' || s.value !== undefined || s.to.length !== 2 || !s.to.every((to) => numbers.get(to) === number)));
+  }
 }
 
 /** The number the value `v` is, with its unit. */

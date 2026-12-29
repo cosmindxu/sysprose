@@ -2239,7 +2239,7 @@ const staleEvidence: ValidationRule = {
     // `--engine literal`, or by a build older than the scope field, never pays
     // for it — and neither does a file with no evidence, which returned above.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model), { places: true }));
     const out: Diagnostic[] = [];
     for (const holder of holders) {
       // ONE RECORD PER OBLIGATION, and only the live one. A requirement may
@@ -2331,7 +2331,7 @@ const requirementReworded: ValidationRule = {
     const diag = diagBuilder(this.id, this.severity);
     // Built once, and only where the words of some record have changed.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model), { places: true }));
     return evidenceHolders(model).flatMap((holder) => {
       const records = reworded(model, holder, worklist);
       if (records.length === 0) return [];

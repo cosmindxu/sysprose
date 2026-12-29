@@ -122,10 +122,10 @@ describe('a place that says its own is asked, or the report says that it is not'
 
   it('so many places in one run, and past them one line with the number', async () => {
     const reading = pathValuesNested(await load(`${TANKS} ${[1, 2, 3, 4, 5].map((i) => tank(`p${i}`, 70 + i)).join(' ')}`));
-    const places = (max?: number): string[] => obligationsOf(reading, max === undefined ? {} : { maxInstanceGoals: max }).filter((r) => r.role === 'obligation' && r.element.qualifiedName.includes(' in ')).map((r) => r.element.qualifiedName.replace(/.* in /, ''));
+    const places = (max?: number): string[] => obligationsOf(reading, { places: true, ...(max === undefined ? {} : { maxInstanceGoals: max }) }).filter((r) => r.role === 'obligation' && r.element.qualifiedName.includes(' in ')).map((r) => r.element.qualifiedName.replace(/.* in /, ''));
     expect(places()).toHaveLength(5);
     expect(places(2)).toEqual(['P::p1 (g)', 'P::p2 (g)', '3 more places']);
-    const last = obligationsOf(reading, { maxInstanceGoals: 2 }).find((r) => r.element.qualifiedName.endsWith('3 more places'))!;
+    const last = obligationsOf(reading, { maxInstanceGoals: 2, places: true }).find((r) => r.element.qualifiedName.endsWith('3 more places'))!;
     expect(last.encodable).toMatchObject({ detail: expect.stringMatching(/^3 places not asked: P::p3 \(g\), P::p4 \(g\), P::p5 \(g\)\. /) });
   }, 60_000);
 });

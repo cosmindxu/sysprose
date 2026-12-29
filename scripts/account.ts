@@ -26,7 +26,7 @@ export async function reportOfAccount(text: string): Promise<ReportOfAccount> {
   const { model } = await loadModelText(text);
   if (model === null || model === undefined) throw new Error('the text does not load');
   const reading = pathValuesNested(model);
-  const rows = obligationsOf(reading);
+  const rows = obligationsOf(reading, { places: true });
   const account = accountOf(reading, rows);
   const contracts = contractsOf(reading);
   const { members, rowsOf } = requirementReadings(reading, contracts, rows);

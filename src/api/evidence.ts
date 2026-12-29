@@ -791,7 +791,7 @@ export function proofScopeOf(
   obligation: Obligation,
   opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; asked?: ReadonlySet<string>; pass?: ProofScopePass } = {},
 ): ProofScope {
-  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
+  const rows = opts.rows ?? obligationsOf(pathValuesNested(model), { places: true });
   const free = opts.free ?? new Set<string>();
   const pass = opts.pass;
   const digest = (row: Obligation): ScopeAxiom => {
@@ -1033,7 +1033,7 @@ export function scopedStaleness(
       sentence: '',
     };
   }
-  const rows = opts.rows ?? obligationsOf(pathValuesNested(model));
+  const rows = opts.rows ?? obligationsOf(pathValuesNested(model), { places: true });
   // The RESOLVED set the scope was computed under, off the scope itself — see
   // {@link ProofScope.free} for why `flags.free` is the wrong source.
   const free = new Set<string>(recorded.free);
@@ -1079,7 +1079,7 @@ export function scopedStaleness(
     };
   }
   // Over the values it released, as the run that wrote it read them.
-  const run = releasedRows(pathValuesNested(model), rows, free);
+  const run = releasedRows(pathValuesNested(model), rows, free, { worklist: { places: true } });
   const now = proofScopeOf(model, run.rows.find((r) => r.element.id === obligation.element.id) ?? obligation, { rows: run.rows, free: run.free, asked: free });
   // THE FOOTPRINT IS COMPARED AS A MULTISET OF (name, digest) PAIRS, not through
   // a map keyed by name. Two axiom rows can share one qualified name — an
@@ -1215,7 +1215,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
   const out: EvidenceScopeCensusRow[] = [];
   for (const holder of holders) {
     for (const record of liveEvidence(holder.records)) {
-      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(pathValuesNested(model));
+      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(pathValuesNested(model), { places: true });
       const s = scopedStaleness(record, model, { graph, ...(rows ? { rows } : {}) });
       out.push({
         requirement: holder.qualifiedName,
@@ -1842,7 +1842,7 @@ const VERDICT_RANK: Record<EvidenceVerdict, number> = { fail: 2, inconclusive: 1
 function movedReadings(
   model: Model,
   holders: readonly { id: ElementId; records: readonly EvidenceRecord[] }[],
-  rows: () => readonly Obligation[] = () => obligationsOf(pathValuesNested(model)),
+  rows: () => readonly Obligation[] = () => obligationsOf(pathValuesNested(model), { places: true }),
 ): Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }> {
   const out = new Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }>();
   for (const holder of holders) {
@@ -2303,7 +2303,7 @@ export interface ModelReadings {
 export function modelReadings(model: Model): ModelReadings {
   let byRequirement: Map<ElementId, Set<string>> | undefined;
   let worklist: readonly Obligation[] | undefined;
-  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(pathValuesNested(model)));
+  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(pathValuesNested(model), { places: true }));
   const read = (): ReadonlyMap<ElementId, ReadonlySet<string>> => {
     if (byRequirement === undefined) {
       byRequirement = new Map();

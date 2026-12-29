@@ -16,6 +16,17 @@ const isDecided = (c: Pick<ConstraintCheck, 'result'>): boolean => c.result !== 
 /** The checks of a sweep over the reading `model`, each undecided that rests on something another statement takes the place of, or on when a flow carries its value. */
 export function withheldChecks(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
   if (!checks.some((c) => c.conflict === undefined && (isDecided(c) || (c.instances ?? []).some(isDecided)))) return checks;
+  try {
+    return withheld(model, checks);
+  } catch (e) {
+    // What is broken is still said; that something holds is not, where this was not looked at.
+    const why = `what may stand in the place of what this reads was not looked at (${e instanceof Error ? e.name : 'an error'}): a failure of this tool, reported, not dropped`;
+    const holds = (c: Pick<ConstraintCheck, 'result'>): string | undefined => (c.result === 'satisfied' ? why : undefined);
+    return left(model, checks, holds, (_, i) => holds(i));
+  }
+}
+
+function withheld(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
   const why = misread(model, obligationsOf(model, {}, true), true);
   const its = why.size === 0 ? checks : left(model, checks, (c) => why.get(c.id), (c, i) => why.get(checkRowId(c, i)) ?? (i.elementId === undefined ? undefined : why.get(`${c.id}@${i.elementId}`)));
   const equal = flowsAsEqualities(model);

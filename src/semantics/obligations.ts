@@ -66,7 +66,7 @@
  * arguments.
  */
 
-import { type ElementId, type ElementRecord, type Model, isRequirement, isUsage } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isDefinition, isRequirement, isUsage } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
   cacheReadings,
@@ -495,6 +495,11 @@ export interface ObligationOptions {
   whole?: readonly ElementId[];
   /** A feature asked for, read by no relation it may be: a parameter's value is a row then. */
   measured?: ElementId;
+  /**
+   * Each relation is asked as well where a place says something of its own that it may rest on ({@link ./account}, rule A2). `verify`,
+   * the records of its proofs and `consistency` ask so; who takes a requirement for a fact, or reads one system, does not.
+   */
+  places?: boolean;
 }
 
 /** The metaclasses whose `attrs.expression` carries a relation body. */
@@ -948,7 +953,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
   // What is asked of an instance may be asked of another in turn, by what holds there.
   let held = instanceRelationRows(model, out, memo, opts.whole ?? []);
-  const placeBudget = { left: goalBudget.max, max: goalBudget.max };
+  const placeBudget = { left: opts.places === true ? goalBudget.max : -1, max: goalBudget.max };
   for (;;) {
     const more = rowsElsewhere(model, out, held, read, byId, memo, placeBudget);
     if (more.length === 0) break;
@@ -1037,7 +1042,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     withhold(out, misread(model, whole));
   }
   if (opts.missing) return out.filter((o) => o.status === 'no-formal-clause' || o.status === 'not-encodable');
-  if (opts.scopeId === undefined && !opts.fromKeywords && opts.maxInstanceGoals === undefined) {
+  if (opts.scopeId === undefined && !opts.fromKeywords && opts.maxInstanceGoals === undefined && opts.places !== true) {
     DEFAULT_WORKLISTS.set(out, { model, rev: model.rev });
   }
   return out;
@@ -1114,6 +1119,8 @@ export function refusedByName(model: Model, { vars, node }: Pick<Obligation, 'va
 }
 
 const isConstraintUsage = (model: Model, id: ElementId): boolean => { const f = model.get(id); return f !== undefined && f.attrs.isLibrary !== true && isConstraint(f); };
+
+const isInDefinition = (model: Model, id: ElementId): boolean => { for (let e = model.get(id); e !== undefined; e = e.ownerId === null ? undefined : model.get(e.ownerId)) if (isDefinition(e.eClass)) return true; return false; };
 
 /** Is `id` typed by an enumeration whose literals are names alone, with no features of their own? */
 function isOneOfEnumeration(model: Model, id: ElementId): boolean {
@@ -3617,7 +3624,8 @@ function instanceBindRow(
   } else {
     const own = left ?? right;
     const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
-    if (own === undefined || one === undefined) return undefined;
+    // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already.
+    if (own === undefined || one === undefined || (!byType && !isInDefinition(model, one))) return undefined;
     const spelled = spelledIn(definitions, context.id, own);
     const id = definitions.scope(context.id, 'all').get(spelled);
     if (id === undefined) return undefined;
