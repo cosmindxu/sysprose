@@ -57,31 +57,23 @@ export function valueConformsToType(model: Model, featureId: ElementId): 'ok' | 
   const raw = el.attrs.value;
   if (raw === undefined || raw === null) return 'unknown';
 
+  return literalIsOf(typeName, raw);
+}
+
+/** Is the literal `raw` one of the scalar type `name` of the standard library, `-3` of `Natural`? `'unknown'` for another type, or what is no literal. */
+export function literalIsOf(name: string, raw: unknown): 'ok' | 'mismatch' | 'unknown' {
   const lit = interpretLiteral(raw);
   if (lit.kind === 'unknown') return 'unknown';
-
-  if (NUMERIC_FAMILIES.has(typeName)) {
-    if (lit.kind !== 'number') return 'mismatch';
-    return numericFamilyOk(typeName as NumericFamily, lit.value) ? 'ok' : 'mismatch';
-  }
-  if (typeName === 'Boolean') {
-    return lit.kind === 'boolean' ? 'ok' : 'mismatch';
-  }
-  if (typeName === 'String') {
-    return lit.kind === 'string' ? 'ok' : 'mismatch';
-  }
-  return 'unknown';
+  if (NUMERIC_FAMILIES.has(name)) return lit.kind === 'number' && numericFamilyOk(name as NumericFamily, lit.value) ? 'ok' : 'mismatch';
+  return name === 'Boolean' || name === 'String' ? (lit.kind === name.toLowerCase() ? 'ok' : 'mismatch') : 'unknown';
 }
 
 /** `enum def E :> Level { enum b = "x"; }`: a value of E is a Level, and Level is a Real (§7.8.2). */
 function enumeratedValueConforms(model: Model, el: ElementRecord): 'ok' | 'mismatch' | 'unknown' {
   const def = el.eClass === 'EnumerationUsage' && el.ownerId !== null ? model.get(el.ownerId) : undefined;
   if (def?.eClass !== 'EnumerationDefinition' || el.attrs.value === undefined) return 'unknown';
-  const lit = interpretLiteral(el.attrs.value);
   const family = generalizationsOf(model, def.id).map((g) => g.declaredName ?? '').find((n) => NUMERIC_FAMILIES.has(n) || n === 'Boolean' || n === 'String');
-  if (lit.kind === 'unknown' || family === undefined) return 'unknown';
-  if (NUMERIC_FAMILIES.has(family)) return lit.kind === 'number' && numericFamilyOk(family as NumericFamily, lit.value) ? 'ok' : 'mismatch';
-  return lit.kind === family.toLowerCase() ? 'ok' : 'mismatch';
+  return family === undefined ? 'unknown' : literalIsOf(family, el.attrs.value);
 }
 
 /** Resolve the declared type name of a feature: `attrs.type` or a typing target. */

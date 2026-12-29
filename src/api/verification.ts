@@ -40,7 +40,7 @@
 import { falseAtAbstractDefault } from '../semantics/constraint-standing';
 import { checkConstraints } from '../semantics/evaluate-model';
 import { atDefaultSentence, DefaultsRestedOn, valueRowOf, type AtDefault } from '../semantics/at-default';
-import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
+import { everyValueReading, pathValuesNested, satisfiedReading, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -693,11 +693,6 @@ export function underTagSentence(t: ClausesUnderTag): string {
     : `${has}${t.tagged.qualifiedName} around it is tagged \`#${t.kind}\``;
 }
 
-/**
- * The worklist, with the sentence of each requirement whose clause a tag leaves out saying so. The row itself is as filed:
- * nothing is encoded, and the run is as undecided as before. The rows are changed in place, because what reuses a
- * worklist knows it by its identity.
- */
 /** The worklist of `model`, each requirement asked of who it is asked of ({@link askedRows}). */
 function worklistOf(model: Model, opts: ObligationOptions): Obligation[] {
   const rows = obligationsOf(model, opts);
@@ -716,6 +711,11 @@ function worklistOf(model: Model, opts: ObligationOptions): Obligation[] {
   return asked.filter((r) => listed.has(r.element.id) || (isInstead(r) && (opts.missing !== true || r.encodable !== true)));
 }
 
+/**
+ * The worklist, with the sentence of each requirement whose clause a tag leaves out saying so. The row itself is as filed:
+ * nothing is encoded, and the run is as undecided as before. The rows are changed in place, because what reuses a
+ * worklist knows it by its identity.
+ */
 function sayingTheTag(model: Model, rows: Obligation[]): Obligation[] {
   if (!rows.some((r) => r.status === 'no-formal-clause')) return rows;
   const left = clausesUnderTag(model);
@@ -2459,7 +2459,7 @@ export interface ConsistencyReport {
  * cannot disagree about whether a solver exists.
  */
 export async function consistencyReport(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
-  const reading = pathValuesNested(model);
+  const reading = satisfiedReading(model);
   return withWritten(reading, await consistencyRead(reading, opts));
 }
 
@@ -3141,7 +3141,7 @@ export async function boundsReport(model: Model, opts: BoundsReportOptions): Pro
       throw e instanceof VerifyOptionError ? new VerifyOptionError(packaged.without(e.message)) : e;
     }
   }
-  const reading = pathValuesNested(model);
+  const reading = satisfiedReading(model);
   return withWritten(reading, await boundsRead(reading, opts));
 }
 

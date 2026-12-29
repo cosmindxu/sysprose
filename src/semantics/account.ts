@@ -973,14 +973,14 @@ function thingsOf(model: Model): Things {
 
 const stated = new WeakMap<Model, { rev: number; model: Model }>();
 /**
- * What is written in the model of `reading`, and beside it what the reading asks of each part of a type ({@link ./asked-of}): that is a
- * `satisfy` nobody wrote, and a place like one that is.
+ * What is written in the model of `reading`, and beside it what the reading asks of each part of a type or of a holder ({@link
+ * ./asked-of}): that is a `satisfy` nobody wrote, and a place like one that is.
  */
 function statedIn(reading: Model): Model {
   const hit = stated.get(reading);
   if (hit?.rev === reading.rev) return hit.model;
   const written = writtenModel(reading);
-  const asked = reading.ofKind('Satisfy').filter((s) => s.attrs.ofEvery === true && [s.ownerId, ...(s.source ?? []), ...(s.target ?? [])].every((id) => id !== null && written.has(id)));
+  const asked = reading.ofKind('Satisfy').filter((s) => !written.has(s.id) && [s.ownerId, ...(s.source ?? []), ...(s.target ?? [])].every((id) => id !== null && written.has(id)));
   const model = asked.length === 0 ? written : written.readingWith(new Map(), new Map(), asked);
   stated.set(reading, { rev: reading.rev, model });
   return model;

@@ -473,7 +473,8 @@ describe('a sentence changed under recorded evidence is a finding of its own', (
     );
     expect(await found(file)).toEqual([]);
     expect(await found(edit(file, 'this one', 'that one'))).toEqual([`warning ${REWORDED} one`]);
-    expect(await found(edit(file, 'no more than 50', 'no more than 40'))).toEqual([`warning ${REWORDED} L`, `warning ${REWORDED} one`]);
+    // Of L by itself nothing is asked, and nothing recorded.
+    expect(await found(edit(file, 'no more than 50', 'no more than 40'))).toEqual([`warning ${REWORDED} one`]);
   }, 60_000);
 
   it('is answered when the words went back to what they were, and were recorded then', async () => {

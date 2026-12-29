@@ -1524,7 +1524,8 @@ function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup 
   const place = (id: ElementId): number => { const i = members.findIndex((c) => c.id === id); return i < 0 ? members.length : i; };
   const shared = {
     requirements: [...requirements.values()].sort((a, b) => place(a.id) - place(b.id)),
-    refused: distinctRefusals(all.flatMap((g) => g.refused)),
+    // One relation that is refused is one, however many it is asked of.
+    refused: [...new Map(distinctRefusals(all.flatMap((g) => g.refused)).map((r) => [`${r.id.split('@')[0]} ${r.reason}`, r] as const).reverse()).values()].reverse(),
     noFormalClause: [...requirements.values()].filter((r) => r.asserted + r.refused === 0).length,
     unengageable: [...new Map(all.flatMap((g) => g.unengageable).map((u) => [u.id, u])).values()],
     checks: all.reduce((n, g) => n + g.checks, 0),

@@ -4407,8 +4407,7 @@ package P {
   }, 300_000);
 
   it('a case over a requirement refuted in one instance writes `fail`, and every re-attach keeps it (EV-1)', async () => {
-    // E's h5 probe. `LoadReq` holds on its own row and in p2, and is refuted in
-    // p1. The record layer wrote `fail`; the CASE layer then judged `VC` on the
+    // E's h5 probe. `LoadReq` holds in p2, and is refuted in p1. The record layer wrote `fail`; the CASE layer then judged `VC` on the
     // requirement's own row alone — the per-instance records name
     // `LoadReq in p1`, which is no element, and were dropped — and printed
     // `H::LoadReq — verdict fail → pass from H::VC`, on every re-attach again.
@@ -4439,7 +4438,7 @@ package P {
       const caseRecords = join(dir, 'h5.case.json');
       const narrowed = await run(['verify', model, '--engine', 'smt', '--case', 'H::VC', '--record', caseRecords]);
       expect(narrowed.code, '--case keeps the refuted reading').toBe(1);
-      expect(JSON.parse(readFileSync(caseRecords, 'utf8'))).toHaveLength(3);
+      expect(JSON.parse(readFileSync(caseRecords, 'utf8'))).toHaveLength(2);
       const written = JSON.parse(readFileSync(records, 'utf8')) as Array<{
         schema: string;
         claim: string;
@@ -4470,7 +4469,7 @@ package P {
       expect(`${again.stdout}${again.stderr}`).not.toContain('the file says');
       const status = await run(['evidence-status', model]);
       expect(status.stdout).toContain('claim `refuted`, verdict `fail`');
-      expect(status.stdout).toContain('the weakest of 3 obligations');
+      expect(status.stdout).toContain('the weakest of 2 obligations');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { loadModelText } from '../../src/text/load';
+import { validate } from '../../src/validation/validate';
 
 type End = number | 'none' | 'vacuous' | 'open';
 type Set = 'consistent' | 'inconsistent' | 'inconclusive';
@@ -207,4 +208,77 @@ describe('a requirement is asked of the part that is said to satisfy it, by ever
       if (Object.values(found).every(([, at]) => at === 'consistent')) expect(Object.values(ends).some((e) => e.includes('vacuous'))).toBe(false);
     }, 60_000);
   }
+});
+
+describe('a requirement that says which its subject is, however it says it', () => {
+  const D = 'part def D { attribute m : Real; } part w : D; part w2 : D; requirement def R { subject d : D; require constraint { d.m <= 5.0 } }';
+  const ends = async (body: string, ...measures: string[]): Promise<End[][]> => {
+    const model = await load(body);
+    const out: End[][] = [];
+    for (const measure of measures) out.push((await boundsReport(model, { measure, sense: 'both', withRequirements: true, timeoutMs: 5_000 })).bounds.map(endOf));
+    return out;
+  };
+  it.each([
+    ['with no name', 'requirement a : R { subject = w; }'],
+    ['with a name and a type', 'requirement a : R { subject q : D = w; }'],
+    ['by an alias', 'alias ww for w; requirement a : R { subject q = ww; }'],
+    ['in brackets', 'requirement a : R { subject q = (w); }'],
+    ['inside another requirement', 'requirement g { requirement a : R { subject q = w; } }'],
+  ])('%s', async (_, text) => {
+    expect(await ends(`${D} ${text}`, 'w.m', 'w2.m')).toEqual([UPTO5, FREE]);
+  }, 60_000);
+  it('with a limit of its own and no type', async () => {
+    expect(await ends('part def D { attribute m : Real; } part w : D; part w2 : D; requirement a { subject q = w; require constraint { q.m <= 5.0 } }', 'w.m', 'w2.m')).toEqual([UPTO5, FREE]);
+  }, 60_000);
+  it('in a type, of a part of it: that part of each', async () => {
+    const S = (text: string, given = D): string => `${given} part def H { part d : D; } part def S { part d1 : D; part d2 : D; part h : H; ${text} } part s : S;`;
+    expect(await ends(S('requirement a : R { subject q = d1; }'), 's.d1.m', 's.d2.m', 'P::S::d1::m', 'w.m')).toEqual([UPTO5, FREE, UPTO5, FREE]);
+    expect(await ends(S('requirement a { subject q = d1; require constraint { q.m <= 5.0 } }', 'part def D { attribute m : Real; }'), 's.d1.m', 's.d2.m')).toEqual([UPTO5, FREE]);
+    expect(await ends(S('requirement a : R { subject q = h.d; }'), 's.h.d.m', 's.d2.m')).toEqual([UPTO5, FREE]);
+    // Nothing is of the type, so nobody asks it.
+    expect(await ends(`${D} part def Y { ref part r : D = w; requirement a : R { subject q = r; } }`, 'w.m')).toEqual([FREE]);
+  }, 60_000);
+  it('and where an equation gives the value', async () => {
+    expect(await ends('part def D { attribute m : Real; attribute n : Real; assert constraint { m == n + 1.0 } } part w : D; requirement a { subject q = w; require constraint { q.m <= 5.0 } }', 'w.m', 'w.n')).toEqual([UPTO5, ['none', 4]]);
+  }, 60_000);
+});
+
+describe('`check` tells of a `satisfy` by something the requirement is not about', () => {
+  const TANK = 'part def Tank { attribute level : Real = 1.0; } part def Pump { attribute level : Real = 9.0; } part pump : Pump; part tank : Tank; requirement r { subject t : Tank; require constraint { t.level <= 5.0 } }';
+  const found = async (body: string): Promise<string[]> => validate(await load(body)).filter((d) => d.ruleId === 'satisfy-subject-type').map((d) => `${d.severity}: ${d.message}`);
+  it('of another type, by a reference too', async () => {
+    expect(await found(`${TANK} satisfy r by pump;`)).toEqual(['warning: `r` is about a `Tank`, and `pump`, which is said to satisfy it, is not declared as one: what it asks of `pump` is not told.']);
+    expect(await found(`${TANK} part h { ref part x = pump; } satisfy r by h.x;`)).toHaveLength(1);
+    expect(await found(`${TANK} satisfy r by Pump;`)).toHaveLength(1);
+  });
+  it.each([['tank'], ['Tank'], ['h.x'], ['special'], ['Special'], ['h.own']])('and not by %s', async (by) => {
+    expect(await found(`${TANK} part def Special :> Tank; part special : Special; part h { ref part x = tank; part own : Tank; } satisfy r by ${by};`)).toEqual([]);
+  });
+});
+
+describe('what is asserted is a fact of those that say it', () => {
+  const claims = async (body: string): Promise<string[]> => (await verifyModel(await load(body), { engine: 'smt' })).results.filter((r) => r.requirement?.qualifiedName.startsWith('P::q') === true).map((r) => claimOf(r.claim));
+  const SETS = async (body: string): Promise<string[]> => (await consistencyReport(await load(body), {})).groups.map((g) => g.outcome);
+  const SAYS = 'requirement r { subject d : D; assert constraint { d.m <= 5.0 } }';
+  const ASKS = 'requirement q { subject d : D; require constraint { d.m <= 6.0 } }';
+  it('by a requirement, of what that is asked of', async () => {
+    expect(await claims(`${D} part w : D; ${SAYS} satisfy r by w; ${ASKS} satisfy q by w;`)).toEqual(['proved']);
+    expect(await claims(`${D} ${SAYS} ${ASKS}`)).toEqual(['proved']);
+    for (const by of ['satisfy q by w2;', 'satisfy q by w; satisfy q by w2;', '']) expect([by, await claims(`${D} part w : D; part w2 : D; ${SAYS} satisfy r by w; ${ASKS} ${by}`)]).toEqual([by, ['inconclusive']]);
+  }, 60_000);
+  it('so that two parts, each with its own, contradict each other in nothing', async () => {
+    const BOTH = (by: string): string => `${D} part w : D; part w2 : D; requirement r { subject d : D; assert constraint { d.m <= 5.0 } require constraint { d.m >= 1.0 } } satisfy r by w; requirement q { subject d : D; require constraint { d.m >= 6.0 } } satisfy q by ${by};`;
+    expect(await SETS(BOTH('w2'))).toEqual(['consistent']);
+    expect(await SETS(BOTH('w'))).toEqual(['inconsistent']);
+  }, 60_000);
+  it('by a type, where the model has one of it', async () => {
+    const M = (used: string): string => `attribute m : Real; part def Used { assert constraint { m <= 5.0 } } ${used} requirement q { require constraint { m <= 6.0 } }`;
+    expect(await claims(M('part u : Used;'))).toEqual(['proved']);
+    expect(await claims(M('part def A { part u : Used; } part a : A;'))).toEqual(['proved']);
+    expect(await claims(M(''))).toEqual(['inconclusive']);
+    expect(await claims(M('part u : Used [0..1];'))).toEqual(['inconclusive']);
+    const HIGH = `part def D; requirement q { subject d : D; require constraint { m >= 6.0 } }`;
+    expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } ${HIGH}`)).toEqual(['consistent']);
+    expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } part u : Used; ${HIGH}`)).toEqual(['inconsistent']);
+  }, 60_000);
 });

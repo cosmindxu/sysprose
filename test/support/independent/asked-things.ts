@@ -7,7 +7,8 @@
  * with `=` holds of each of its instances, beside another value a special or a usage gives (KerML 7.4.11); what a part
  * has is what its type has, with the parts in it, each by itself (7.6.3); a reference is the thing it is given (7.6.4). A
  * requirement holds where what it requires does or what it assumes does not (7.21.2), and one on a definition is asked of every one
- * of it, or of its special. `NumericalFunctions::max` is the greater of two (KerML 9.4).
+ * of it, or of its special; one that names a part, or that a `satisfy` names one for, of that part alone, to which its subject is bound
+ * (7.21.4). `NumericalFunctions::max` is the greater of two (KerML 9.4).
  *
  * A VALUE OF ONE THING has an end where that thing can be: with all that holds of it and of the parts in it, of what it refers to, and
  * of each other that a relation of the package ties to it. What can be said of another thing alone is no matter of this one.
@@ -44,7 +45,8 @@ interface Value { n?: number; is?: readonly (readonly [number, string])[]; plus?
 interface Kind { name: string; general?: string; values: Map<string, Value | undefined>; said: Said[]; parts: Map<string, Part>; refs: Map<string, string> }
 /** A usage: of a kind, with values it gives itself and those it gives a part in it. */
 interface Part { of: string; optional?: true; values: Map<string, number>; below: Map<string, Map<string, number>>; said: Said[] }
-interface Demand { name: string; on?: string; by?: string; assumes?: Said; requires: Said }
+/** `by`: the one it is asked of, named by its subject, `subject x : E = k;`, or by a `satisfy r by k;` of its own. */
+interface Demand { name: string; on?: string; by?: string; isSatisfied?: true; assumes?: Said; requires: Said }
 
 const OPS: readonly Op[] = ['<=', '>=', '<=', '>=', '<', '>', '=='];
 const real = (n: number): string => (n < 0 ? `(${n.toFixed(1)})` : n.toFixed(1));
@@ -233,7 +235,7 @@ class World {
     for (const s of this.across) out.push(`assert constraint { ${textOf(s)} }`);
     for (const d of this.demands) {
       const before = d.on === undefined ? '' : 'x.';
-      out.push(`requirement ${d.name} {${d.on === undefined ? '' : ` subject x : ${d.on}${d.by === undefined ? '' : ` = ${d.by}`};`}${d.assumes === undefined ? '' : ` assume constraint { ${textOf(d.assumes, before)} }`} require constraint { ${textOf(d.requires, before)} } }`);
+      out.push(`requirement ${d.name} {${d.on === undefined ? '' : ` subject x : ${d.on}${d.by === undefined || d.isSatisfied ? '' : ` = ${d.by}`};`}${d.assumes === undefined ? '' : ` assume constraint { ${textOf(d.assumes, before)} }`} require constraint { ${textOf(d.requires, before)} } }${d.isSatisfied ? ` satisfy ${d.name} by ${d.by!};` : ''}`);
     }
     return out.join('\n');
   }
@@ -321,6 +323,14 @@ export function drawThings(seed: number): DrawnThings {
     const on = d.of(['D', 'G', 'E', 'E', 'F', 'S']);
     const by = d.chance(0.15) ? { D: 'w', G: 'k', E: d.of(['k', 'l']), F: 'l', S: undefined }[on] : undefined;
     w.demands.push({ name, on, ...(by === undefined ? {} : { by }), ...(d.chance(0.2) ? { assumes: { ...said(inside(on)) } } : {}), requires: said(inside(on)) });
+  }
+
+  // Some that name their subject are said to be satisfied by it instead, and some that name none by one. Drawn apart, as above.
+  const by = new Draw(seed * 7919 + 5);
+  const OF: Readonly<Record<string, readonly string[]>> = { D: ['w'], G: ['k', 'l'], E: ['k', 'l'], F: ['l'], S: [] };
+  for (const [i, r] of w.demands.entries()) {
+    const of = r.on === undefined ? [] : [...OF[r.on]!, ...(w.parts.has('s') ? (r.on === 'S' ? ['s'] : r.on === 'D' ? [] : r.on === 'F' && w.kinds.get('S')!.parts.get('p')!.of !== 'F' ? [] : ['s.p']) : [])];
+    if (of.length > 0 && by.chance(r.by === undefined ? 0.35 : 0.5)) w.demands[i] = { ...r, by: r.by ?? by.of(of), isSatisfied: true };
   }
 
   const measures: [string, string, string[]][] = [];

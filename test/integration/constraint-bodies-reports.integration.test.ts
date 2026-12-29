@@ -76,7 +76,7 @@ describe('the same model with its constraints written by hand', () => {
   it('has the same evidence in each instance', async () => {
     const body = (clause: string, one: string): string => `${DEFS} part def V { attribute m : MassValue; } part a : V { attribute :>> m = ${one}; } part b : V { attribute :>> m = 6000 [g]; } requirement def R { subject v : V; ${clause} } requirement r : R; satisfy r by a; satisfy R by b;`;
     const got = await same(ways('require', 'v.m', '(5 [kg])'), (clause) => askInstances(body(clause, '4 [kg]'), body(clause, '4.5 [kg]')));
-    expect(got.claims).toEqual(['P::R inconclusive', 'P::R in P::a proved', 'P::R in P::b refuted']);
+    expect(got.claims).toEqual(['P::R in P::a proved', 'P::R in P::b refuted']);
   }, 60_000);
 
   it('adds up a list as the sum written out', async () => {

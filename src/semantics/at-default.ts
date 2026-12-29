@@ -17,7 +17,7 @@ import { isDefinition, type ElementId, type ElementRecord, type Model } from '@c
 import { compareWrittenValues, defaultGivesWayIn, defaultGivesWaySomewhere, hasStatedValue, sharedDefinitions } from './defining-equation';
 import { footprintOf, type Obligation } from './obligations';
 import { effectiveNameOf } from './inheritance';
-import { unreadHere } from './path-values';
+import { unreadHere, writtenModel } from './path-values';
 import { linksToRequirement } from './requirement-links';
 
 /** One place that has another value than the default: the value it states, or `null` where a binding, an `assert` or a path gives it. */
@@ -116,7 +116,7 @@ export class DefaultsRestedOn {
     // And the type of its subject, where nothing says which one of that type it is about.
     const id = row.requirement?.id;
     const type = id === undefined ? undefined : defs.subjectTypeOf(id);
-    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => this.model.get(l.statement)?.attrs.ofEvery !== true && this.readsAsWritten(type, l))) types.push(type);
+    if (type && defs.subjectInstance(id!) === undefined && this.readsItsSubject(row) && !linksToRequirement(this.model, id!, SATISFY).some((l) => writtenModel(this.model).has(l.statement) && this.readsAsWritten(type, l))) types.push(type);
     return types;
   }
 
