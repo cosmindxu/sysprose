@@ -2834,6 +2834,12 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **A nightly list of statements an answer does not depend on**, for a person to read, not a test that fails: change one value of a
       model so that the answer has to change, and list each statement whose change nobody notices. The first search found a serious fault
       in 96 models; of what it flagged a third was one, so a list of those already looked at belongs to it.
+- [ ] **`consistency --with-values` asks the type of the subject, not the part that is said to satisfy the requirements**: it says the set
+      "cannot be satisfied" by the numbers of `Boat`, though the one part named in the `satisfy` meets each. The design is to be asked of
+      each part a requirement is promised by, as `verify` does.
+- [ ] **Five decisions in the code no test needs**: `proof-contexts.ts` (what a bind tells, the premises followed, the names on the way, the
+      answer where no name is found) and `connected-ends.ts` (an owner with no special). Turned around, no answer changed in some hundred
+      models. Each gets a model that needs it, or goes.
 
 ## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
 

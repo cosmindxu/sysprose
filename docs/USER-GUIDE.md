@@ -2963,8 +2963,8 @@ message says so, mostly as "the end `a` of … is not read":
 If the relation also reads a value that nobody gives, the message names that value first: "`w.load.voltage` has no value here; besides, the
 end `load` of … is not read". Give the port a value in any case. Where a usage with that connection gives one, nothing is said to be missing.
 
-A default of a port that is connected gives way: where a definition binds or asserts something over a port that has only a default,
-its value is undecided unless an instance states it.
+A default of a port that is connected stands, as any other. Where an interface asserts something else of it, `check` reports that
+assertion as violated, and `verify` proves nothing from values that contradict each other.
 
 Two sources that disagree about one feature leave it undecided too, and the message names both: a binding over a reference
 (`ref part r : Wheel = left; bind r.radius = g;`) against the default that `left` has, a value the reference states itself
