@@ -1,9 +1,10 @@
 /**
- * The formulas of the OMG example models a reader can answer from what their text says, judged by hand on 2026-12-26.
+ * The formulas of the OMG example models a reader can answer from what their text says, judged by hand on 2026-12-26 and 2026-12-29.
  *
- * All 67 formulas that `verify` lists over the example files were read. One is here when every feature it reads comes, through
+ * All 84 formulas that `verify` lists over the example files were read, 17 of them on the later day: `verify` had come to list what a
+ * group of requirements, or one that is satisfied, holds within it. One is here when every feature it reads comes, through
  * the values and connections the text writes, to a number the text gives, in the place of the row or in a part the text says
- * satisfies the requirement. The other 60 read at least one feature with no value anywhere, most of them a mass or a fuel
+ * satisfies the requirement. The other 77 read at least one feature with no value anywhere, most of them a mass or a fuel
  * economy that stands for a result to come. Two people may differ by one or two: each row says what the answer rests on.
  */
 export interface Answerable {

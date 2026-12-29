@@ -1,5 +1,6 @@
 /**
- * The worklist of a run that releases values (`--free`, and `consistency`, which releases every one the file states).
+ * The worklist of a run that releases values (`--free`, and `consistency`, which releases every one the design states: a limit in a
+ * requirement and a constant of a package stand).
  *
  * A value is one number in every instance of its feature, so the worklist reads it by one name wherever it is read. Released,
  * it is no longer one number: H's x, that of a special `H2 :> H` and that of each part of either are as many values as those
@@ -11,13 +12,16 @@
  * `bind Bus::voltage = Pack::voltage;` in a rack names the features of the types for those of its parts: what the one Bus of
  * the model has. While there is one, that value stays one value under the type's name; where there are more, the relation does
  * not say of which it holds, and is not read.
+ *
+ * What says one thing of several items for the one value the model states of them, `4 * w.mass` for the sum of four masses, is not
+ * read either once that value is released ({@link readingWithout}).
  */
 import { isDefinition, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { conforms } from './conformance';
 import { effectiveQualifiedName, redefinedClosure } from './inheritance';
 import type { Refusal } from './contracts';
 import { obligationsOf, type Obligation, type ObligationOptions } from './obligations';
-import { boundReading, isOne, releasedReading, STEP_KINDS } from './path-values';
+import { boundReading, isOne, readingWithout, releasedReading, STEP_KINDS } from './path-values';
 
 export interface ReleasedRows {
   /** The model without the values released: what `rows` is the worklist of. */
@@ -40,9 +44,15 @@ export function releasedRows(
   if (names.size === 0 && (opts.ids === undefined || opts.ids.size === 0)) return { model, rows, free: names };
   const released = new Set<ElementId>(opts.ids ?? []);
   for (const el of model.all()) if (el.attrs.isLibrary !== true && names.has(effectiveQualifiedName(model, el.id))) released.add(el.id);
-  if (released.size === 0) return { model, rows, free: names };
+  // The value of one instance is released by its symbol, which no element has.
+  const open = new Set(released);
+  for (const { vars } of rows) for (const v of vars) if (names.has(v.qualifiedName) && !open.has(v.featureId)) for (const g of [v.featureId, ...redefinedClosure(model, model.require(v.featureId)).map((f) => f.id)]) open.add(g);
+  if (released.size === 0) {
+    const reading = readingWithout(model, (id) => open.has(id));
+    return { model: reading, rows: reading === model ? rows : obligationsOf(reading, opts.worklist ?? {}), free: names };
+  }
   const bound = new Map([...released].flatMap((id) => { const g = boundAbove(model, id, released); return g === undefined ? [] : [[id, g] as const]; }));
-  const key = `${[...released].sort().join('\n')}\n\n${[...names].sort().join('\n')}\n\n${opts.worklist?.scopeId ?? ''}\n\n${(opts.worklist?.reads ?? []).join('\n')}`;
+  const key = `${[...released].sort().join('\n')}\n\n${[...names].sort().join('\n')}\n\n${opts.worklist?.scopeId ?? ''}\n\n${(opts.worklist?.whole ?? []).join('\n')}`;
   const hit = last.get(rows);
   if (hit !== undefined && hit.rev === model.rev && hit.key === key) return hit.of;
   if (bound.size > 0) {
@@ -57,14 +67,15 @@ export function releasedRows(
   // A value the relations name by its type stays where there is one of that type. The worklist at hand names it as the released
   // one does, so this is settled before that one is made: to make it is what a run spends its time on.
   const stays = (list: readonly Obligation[]): ElementId[] => [...new Set([...namedByType(model, list, released).values()].flat())].filter((id) => isInstantiatedOnce(model, model.get(id)!.ownerId!));
-  for (const id of stays(rows)) released.delete(id);
-  let reading = released.size === 0 ? model : releasedReading(model, released);
-  let again: readonly Obligation[] = released.size === 0 ? rows : obligationsOf(reading, opts.worklist ?? {});
+  for (const id of stays(rows)) [released, open].forEach((s) => s.delete(id));
+  const from = readingWithout(model, (id) => open.has(id));
+  let reading = released.size === 0 ? from : releasedReading(from, released);
+  let again: readonly Obligation[] = reading === model ? rows : obligationsOf(reading, opts.worklist ?? {});
   const more = stays(again);
   if (more.length > 0) {
     for (const id of more) released.delete(id);
-    reading = released.size === 0 ? model : releasedReading(model, released);
-    again = released.size === 0 ? rows : obligationsOf(reading, opts.worklist ?? {});
+    reading = released.size === 0 ? from : releasedReading(from, released);
+    again = reading === model ? rows : obligationsOf(reading, opts.worklist ?? {});
   }
   const byType = namedByType(model, again, released);
   if ([...byType.values()].flat().some((id) => released.has(id))) again = again.map((r) => ((byType.get(r.element.id) ?? []).some((id) => released.has(id)) && r.encodable === true ? { ...r, encodable: OF_WHICH } : r));
@@ -94,9 +105,10 @@ export function releasedRows(
 const boundAbove = (model: Model, id: ElementId, released: ReadonlySet<ElementId>): ElementRecord | undefined =>
   redefinedClosure(model, model.require(id)).find((g) => g.attrs.value !== undefined && g.attrs.defaultValue !== true && g.attrs.initialValue !== true && !released.has(g.id));
 
-const OF_WHICH: Refusal = {
+/** Why a relation that names a feature by its type is not read where there are several of that type, each with a value of its own. */
+export const OF_WHICH: Refusal = {
   reason: 'unread-definition',
-  detail: 'the relation names a feature of a type from outside it, and the model has more than one of that type: released, the value is each one’s own, and the relation does not say of which it holds',
+  detail: 'the relation names a feature of a type from outside it, and the model has more than one of that type: the value is each one’s own, and the relation does not say of which it holds',
 };
 
 /** The features of `released` that an axiom written outside their type names by the type (`Bus::voltage`), by the axiom. */
@@ -122,7 +134,7 @@ function namedByType(model: Model, rows: readonly Obligation[], released: Readon
 function isInstantiatedOnce(model: Model, id: ElementId, on: readonly ElementId[] = []): boolean {
   const el = model.get(id);
   if (el === undefined || on.includes(id)) return false;
-  const others = [...model.all()].filter((e) => e.id !== id && e.attrs.isLibrary !== true && e.attrs.implicit !== true && e.attrs.requirementRole === undefined && (isDefinition(e.eClass) || STEP_KINDS.has(e.eClass)) && conforms(model, e.id, id));
+  const others = [...model.all()].filter((e) => e.id !== id && e.attrs.isLibrary !== true && e.attrs.implicit !== true && e.attrs.asked !== true && e.attrs.requirementRole === undefined && (isDefinition(e.eClass) || STEP_KINDS.has(e.eClass)) && conforms(model, e.id, id));
   if (isDefinition(el.eClass)) return others.length === 0 || (others.length === 1 && !isDefinition(others[0]!.eClass) && isInstantiatedOnce(model, others[0]!.id, [...on, id]));
   if (!STEP_KINDS.has(el.eClass)) return true;
   return others.length === 0 && isOne(model, el) && model.ancestors(id).every((a) => isInstantiatedOnce(model, a.id, [...on, id]));

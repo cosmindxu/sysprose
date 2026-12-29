@@ -57,7 +57,7 @@
  */
 
 import { pathValuesNested } from './path-values';
-import { unreadCall } from './calculation-calls';
+import { shownOf, unreadCall } from './calculation-calls';
 import { drain, type ElementId, type ElementRecord, type Model, type Steps, isUsage, refSegments } from '@core/index';
 import {
   addRationals,
@@ -79,6 +79,7 @@ import {
   anchorFor,
   checkConstraints,
   checkConstraintsSteps,
+  checkRowId,
   checksByRow,
   evaluateFeatureValue,
   readRefusalOf,
@@ -89,6 +90,7 @@ import {
   twoValuesIn,
 } from './evaluate-model';
 import {
+  carriedEnd,
   assertConjuncts,
   baseIdOf,
   conjunctOf,
@@ -130,15 +132,16 @@ import {
   typedAssertHeldAt,
   typedAssertHolding,
   typedAssertNames,
-  typedAssertReads,
   typedAssertsHoldOnly,
   typedAssertsName,
-  typedConstraintRelation,
   writesStandingDefault,
   usageOwnedRefusal,
   type InstanceAbstention,
   type InstanceReading,
+  pathBelow,
 } from './defining-equation';
+import { resolveFullName } from './bind';
+import { headOf, namesOf, partsOf } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { isNonNormativeStatement } from './statement-kind';
 import {
@@ -643,7 +646,24 @@ function relationReads(model: Model, el: ElementRecord, instance?: string): Elem
   if (!node) return [];
   const scope = relationScope(model, el);
   const keyed = keyedNames(model, el, node, scope, instance);
-  return relationVarsOf(node, keyed?.nameToId ?? scope);
+  return [...new Set([...relationVarsOf(node, keyed?.nameToId ?? scope), ...outerReads(model, el, raw)])];
+}
+
+/** The variables `el` reads by a name of a scope around its owner, or by a qualified one: each as it is read where it is declared. */
+function outerReads(model: Model, el: ElementRecord, raw: string): ElementId[] {
+  const { ownerId } = el;
+  if (ownerId == null) return [];
+  const around = new Set<ElementId | null>(model.ancestors(ownerId).map((a) => a.id));
+  const own = new Set<ElementId | null>([ownerId, ...generalizationsOf(model, ownerId).map((g) => g.id)]);
+  return [...namesOf(raw)].flatMap((name) => {
+    const [head, rest] = headOf(name);
+    const e = resolveFullName(model, head, ownerId);
+    if (e === undefined || e.attrs.isLibrary === true || !isUsage(e.eClass) || own.has(e.ownerId) || !(head.includes('::') || around.has(e.ownerId))) return [];
+    const at: ElementRecord = { ...el, ownerId: e.ownerId, attrs: { expression: partsOf(head).at(-1)! + rest } };
+    const node = parseRelationBody(String(at.attrs.expression))?.node;
+    const scope = relationScope(model, at);
+    return node === undefined ? [] : relationVarsOf(node, keyedNames(model, at, node, scope)?.nameToId ?? scope);
+  });
 }
 
 /** A string literal in a relation body (a backslash escapes the next character): double-quoted, a single quote opens a NAME. */
@@ -695,6 +715,15 @@ function valueRefused(model: Model, el: ElementRecord, memo: DerivationMemo): bo
 }
 
 /**
+ * Is a value written for `el` that this lane makes neither an equation nor a number of, whatever its form is? The model says
+ * what `el` is, so it is no freedom of the design: `total = sum((a, b))` was solved from a check `total == most`.
+ */
+function writtenAndUnread(model: Model, el: ElementRecord, memo: DerivationMemo): boolean {
+  const raw = el.attrs.value;
+  return typeof raw === 'string' && raw.trim() !== '' && numericSeedOf(model, el, memo) === undefined;
+}
+
+/**
  * {@link gatherConstraints}, and the features whose OWN value the solver lane
  * cannot read: a feature value (or a calculation's value body) a gate refuses
  * — for its shape, or for what it reads ({@link readRefusalOf}, {@link
@@ -743,12 +772,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
       // An asserted conjunction is read as its conjuncts, each the assert it
       // would be written alone ({@link assertConjuncts}); its own row is judged whole.
       const parts = assertConjuncts(model, el);
-      // TY1: a typed constraint usage states its definition's body with the values its parameters are given, by
-      // position — an asserted one is an axiom, a plain one a check (its body is gathered as a design equation, as
-      // any plain equality is). A refused pairing files no equation.
-      const typed = parts.length > 0 ? undefined : typedConstraintRelation(model, el);
-      const typedRel = typed !== undefined && !('refused' in typed) ? { ...el, attrs: { ...el.attrs, expression: typed.text } } : undefined;
-      for (const rel of parts.length > 1 ? parts.map((p) => conjunctRecord(p)) : [typedRel ?? el]) {
+      for (const rel of parts.length > 1 ? parts.map((p) => conjunctRecord(p)) : [el]) {
         // A calculation's value body refused is a value nothing reads; so is
         // what a refused asserted equation is the definition of.
         const eq = relationEquation(model, rel, memo, false, () => {
@@ -792,7 +816,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
       // nothing here reads the equation that does. Free, a plain `p.load ==
       // 5.0` was solved as a design equation over CD13's L, and Q's `p.m2 >=
       // 0.0` decided at that 5 where L is 50.
-      if (typedAssertNames(model, el) && !typedAssertReads(model, el)) {
+      if (typedAssertNames(model, el)) {
         unreadable.add(el.id);
         continue;
       }
@@ -807,6 +831,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
         assignmentEquation(model, el, memo, () => unreadable.add(el.id)) ??
         redefinedValueEquation(model, el, memo, () => unreadable.add(el.id));
       if (eq) eqs.push(eq);
+      else if (writtenAndUnread(model, el, memo)) unreadable.add(el.id);
     }
   }
 
@@ -819,8 +844,8 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
     if (!isBindingEdge(el)) continue;
     if (!inScope(el)) continue;
     yield;
-    const s = carriedEnd(model, el.source?.[0]);
-    const t = carriedEnd(model, el.target?.[0]);
+    const s = carriedEnd(model, el.source?.[0], el.ownerId);
+    const t = carriedEnd(model, el.target?.[0], el.ownerId);
     if (s === undefined || t === undefined) continue;
     // An end below a scope the page leaves unread (`order`, `twins`, `redefinition`) joins nothing the check follows: the
     // binding is read by no surface, and an end that states no value is read by none either. Nor is one that would carry a
@@ -835,6 +860,7 @@ function* gatherSystemSteps(model: Model, scopeId?: ElementId): Steps<GatheredSy
     eqs.push(bindingEquation(model, el.id, s, t, memo));
     bound.push([s, t]);
   }
+  for (const id of joinedToUnknown(model)) if (inScope(model.require(id))) unreadable.add(id);
   // A feature bound to one whose value cannot be read has that value, and so
   // none this lane reads either — never a free variable at the solve's
   // starting point (`bind w = q.len` to a copy whose `(k * 2.0) [km]` read in
@@ -1389,6 +1415,26 @@ function assignmentEquation(
   return eq;
 }
 
+const JOINED_TO_UNKNOWN = new WeakMap<Model, { rev: number; ids: ReadonlySet<ElementId> }>();
+
+/**
+ * The features with no value that a binding joins to one this tool does not find (`bind g = i.one.m`, where i is a flow). Each
+ * has a value that is not known here, and is not free for a constraint to be made to hold with.
+ */
+function joinedToUnknown(model: Model): ReadonlySet<ElementId> {
+  const hit = JOINED_TO_UNKNOWN.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.ids;
+  const ids = new Set<ElementId>();
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || !isBindingEdge(el)) continue;
+    const ends = [el.source?.[0], el.target?.[0]].map((id) => (id === undefined ? undefined : model.get(id)));
+    if (ends[0] !== undefined && ends[1] !== undefined) continue;
+    for (const f of ends) if (f !== undefined && !hasStatedValue(model, f)) ids.add(f.id);
+  }
+  JOINED_TO_UNKNOWN.set(model, { rev: model.rev, ids });
+  return ids;
+}
+
 /**
  * The bindings with an end below a scope the page leaves unread (`order`, `twins`, `redefinition`:
  * {@link DefiningEquations.withheldBelow}), and the ends they are written with. No surface follows such a binding (no
@@ -1702,7 +1748,7 @@ function valueEquation(
     onRefused?.();
     return undefined;
   }
-  const nameToId = mergedScope(model, context.id, feature.id, s);
+  const nameToId = mergedScope(model, context.id, feature.id, s, source.ownerId ?? undefined);
   nameToId.set(name, feature.id);
   const identity = body.node.kind === 'ref' && !body.hadUnit;
   const lhs: ExprNode = { kind: 'ref', path: [name] };
@@ -1843,12 +1889,7 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       if (instance === definitions.instanceNameOf(holder.id)) continue;
       for (const c of model.children(holder.id)) {
         if (c.attrs.isLibrary === true) continue;
-        // TY1: an asserted usage typed by a constraint definition states the definition's body with the values its
-        // parameters are given, by position — the instance's axiom, as its own written body would be (`e : Eq` over
-        // `in a = L` makes q's L 50, so a package row over `q.L` reads it, {@link typedConstraintRelation}).
-        const written = typeof c.attrs.expression === 'string' && c.attrs.expression.trim() !== '' ? c.attrs.expression : undefined;
-        const typed = written === undefined && isAsserted(c) ? typedConstraintRelation(model, c) : undefined;
-        const body = written ?? (typed !== undefined && !('refused' in typed) ? typed.text : undefined);
+        const body = typeof c.attrs.expression === 'string' && c.attrs.expression.trim() !== '' ? c.attrs.expression : undefined;
         if (isAsserted(c) && body !== undefined) {
           // A general's body as the reader spells it: Q's `p.x` is q's `pp.x` over `part pp :>> p` ({@link respelledIn}).
           const raw = holder.id === reader.id ? body : respelledIn(model, definitions, reader.id, holder.id, body);
@@ -1907,9 +1948,11 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       const source = (d ? definitions.valueRef(d)?.target : undefined) ?? (hasStatedValue(model, feature) ? feature : undefined);
       // What an assert typed by an equation's definition may define, here too:
       // no freedom, solved from nothing ({@link typedAssertNames}).
-      if (typedAssertHolding(model, source ?? feature) !== undefined && !typedAssertReads(model, source ?? feature)) system.unreadable.add(key);
+      if (typedAssertHolding(model, source ?? feature) !== undefined) system.unreadable.add(key);
       // Nor a feature a binding into a scope the page leaves unread joins: no value of its own, none it reads through that.
       if (!hasStatedValue(model, feature) && withheldBindings(model).ends.has(feature.id)) system.unreadable.add(key);
+      // Nor one a binding joins to a feature that is not found.
+      if (!hasStatedValue(model, feature) && [feature, ...redefinedClosure(model, feature)].some((g) => joinedToUnknown(model).has(g.id))) system.unreadable.add(key);
       // Nor a value written that such a binding joins to a scope the page leaves unread ({@link DefiningEquations.seedJoinedToUnread}).
       if (definitions.seedJoinedToUnread(feature) !== undefined) system.unreadable.add(key);
       // A `default` that gives way at THIS instance (`held-redef`): no value
@@ -1923,7 +1966,7 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
           eq.defines = [key];
           system.eqs.push(eq);
           enqueue(eq);
-        }
+        } else if (writtenAndUnread(model, source, memo)) system.unreadable.add(key);
       }
       // A `default` a binding holds per FEATURE, which this instance's own
       // component reads as its value (F8, {@link defaultStandsIn}): the
@@ -2001,7 +2044,7 @@ function instanceBindingEquation(
       const spelled = spelledIn(definitions, at.id, path);
       return [spelled, scope.get(spelled)];
     }
-    return [`__${k === 0 ? 'l' : 'r'}`, carriedEnd(model, (k === 0 ? edge.source : edge.target)?.[0])];
+    return [`__${k === 0 ? 'l' : 'r'}`, carriedEnd(model, (k === 0 ? edge.source : edge.target)?.[0], null)];
   };
   const [left, a] = end(0);
   const [right, b] = end(1);
@@ -2034,37 +2077,6 @@ function instanceBindingEquation(
   if (ends !== undefined) eq.head = true;
   system.eqs.push(eq);
   return eq;
-}
-
-/**
- * The feature a binding end is read as: the end itself, or — for a
- * redefinition that states nothing, the implicit copy `bind w = p.load`
- * creates of P's `load` — the feature whose value it reads
- * (`DefiningEquations.carrier`), as every other surface reads it. Bound to
- * the copy, the binding met a variable nothing solved: 1, at the solve's
- * starting point, and `w >= 2.0` was violated here while the SMT engine
- * proved it; given the copy's value instead, the copy had no unit, and P's
- * `len default = 2.0 [km]` bound `wr` to 2 m.
- */
-function carriedEnd(model: Model, id: ElementId | undefined): ElementId | undefined {
-  const end = id !== undefined ? model.get(id) : undefined;
-  if (!end || end.ownerId == null) return id;
-  return sharedDefinitions(model).carrier(end.ownerId, end).id;
-}
-
-/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
-function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
-  const segments: string[] = [];
-  const seen = new Set<ElementId>();
-  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
-    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
-    if (seen.has(cur.id)) return undefined;
-    seen.add(cur.id);
-    const name = effectiveNameOf(model, cur);
-    if (name === undefined) return undefined;
-    segments.unshift(name);
-  }
-  return undefined;
 }
 
 /**
@@ -6985,7 +6997,7 @@ export function* checkConstraintsNumericSteps(model: Model, opts: SolveOptions =
   for (const r of rows) {
     yield;
     const call = r.result === 'unknown' ? unreadCall(model, r.id) : undefined;
-    const said = call === undefined ? r : { ...r, reason: call };
+    const said = call === undefined ? r : { ...r, raw: shownOf(model, r.id, r.raw), reason: call };
     out.push(opts.fixed !== undefined ? said : withoutTwoValues(model, said));
   }
   return out;
@@ -7097,26 +7109,15 @@ function* numericRowsSteps(
     // `violated` row here as a warning in the same Problems panel.
     if (isNonNormativeStatement(model, original.id)) continue;
     yield;
-    let el = original;
+    const el = original;
     const written = original.attrs.expression;
     if (typeof written !== 'string' || written.trim() === '') {
-      // An assert or a plain constraint typed by a constraint definition and no body of its own: TY1 judges the
-      // definition's body with the values its parameters are given, by position, as the check surface does.
-      const typed = typedConstraintRelation(model, original);
-      if (typed !== undefined) {
-        if ('refused' in typed) {
-          out.push({ id: original.id, name: original.declaredName ?? '', raw: '', kind: 'boolean', result: 'unknown', slack: null, amount: 0, reason: typed.refused });
-          continue;
-        }
-        el = { ...original, attrs: { ...original.attrs, expression: typed.text } };
-      } else {
-        // An assert typed by a constraint definition and no body of its own: its own row abstains (A4).
-        const unread = typedAssertRefusal(model, original);
-        if (unread !== undefined) {
-          out.push({ id: original.id, name: original.declaredName ?? '', raw: '', kind: 'boolean', result: 'unknown', slack: null, amount: 0, reason: unread });
-        }
-        continue;
+      // Its body is written elsewhere, and this model is no reading that has it put in.
+      const unread = typedAssertRefusal(model, original);
+      if (unread !== undefined) {
+        out.push({ id: original.id, name: original.declaredName ?? '', raw: '', kind: 'boolean', result: 'unknown', slack: null, amount: 0, reason: unread });
       }
+      continue;
     }
     const raw = el.attrs.expression as string;
 
@@ -7969,19 +7970,20 @@ function contextRows(model: Model, checks: readonly ConstraintCheck[]): NumericC
     }
     const instances = (c.instances ?? []).filter((i) => i.detail !== undefined);
     if (instances.length === 0) continue;
-    const node = parseRelationBody(c.expression)?.node;
-    const op = node?.kind === 'binary' && isInequalityOp(node.op) ? node.op : undefined;
-    const kind: NumericConstraintResult['kind'] = op
-      ? 'inequality'
-      : node?.kind === 'binary' && (node.op === '==' || node.op === '=')
-        ? 'equality'
-        : 'boolean';
     const name = model.get(c.id)?.declaredName ?? '';
     for (const i of instances) {
+      const raw = i.expression ?? c.expression;
+      const node = parseRelationBody(raw)?.node;
+      const op = node?.kind === 'binary' && isInequalityOp(node.op) ? node.op : undefined;
+      const kind: NumericConstraintResult['kind'] = op
+        ? 'inequality'
+        : node?.kind === 'binary' && (node.op === '==' || node.op === '=')
+          ? 'equality'
+          : 'boolean';
       out.push({
-        id: i.instance !== undefined ? `${c.id}@${i.instance}` : `${c.id}@${i.contextId}`,
+        id: checkRowId(c, i),
         name,
-        raw: c.expression,
+        raw,
         kind,
         ...(op ? { op: op as ComparisonOp } : {}),
         result: i.result,

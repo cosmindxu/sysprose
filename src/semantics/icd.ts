@@ -17,16 +17,18 @@
  *  - UNUSED      the row carries items, nothing is allocated to it, and its
  *                scope (nearest package) allocates flows elsewhere;
  *  - UNJUDGED    nothing is allocated to it and its scope allocates no flows:
- *                the layer does not model the exchange allocation.
+ *                the layer does not model the exchange allocation; or the standard
+ *                leaves open which way the item of its flow goes (`undecided`).
+ * The items are those of the two ports and of the ports in them (`i.x`).
  * The footer lists crossing flows allocated to no connection
  * (`exchange-unallocated`).
  */
 
-import { pathValuesNested } from './path-values';
+import { pathValuesNested, relationReading } from './path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { endsInheritedFrom, payloadOf } from './connectors';
 import { redefinedClosure } from './inheritance';
-import { declaredDefinitions, conjugationConflict, directedFeaturesOf, portConjugated } from './port-conformance';
+import { declaredDefinitions, conjugationConflict, portConjugated, portItemsOf } from './port-conformance';
 import {
   ALLOCATION_KINDS,
   buildIndex,
@@ -38,6 +40,7 @@ import {
   FLOW_KINDS,
   label,
   LINK_KINDS,
+  openDirection,
   scopeOf,
 } from '../validation/rules-allocation';
 
@@ -81,6 +84,8 @@ export interface IcdRow {
   allocatedTo: string[];
   status: IcdStatus;
   findings: string[];
+  /** What cannot be said of the row, and why; absent where there is nothing. */
+  undecided?: string[];
 }
 
 export interface IcdReport {
@@ -117,10 +122,11 @@ function endOf(model: Model, endId: ElementId | undefined): IcdEnd {
 }
 
 export function icdReport(model: Model, owner?: ElementId): IcdReport {
-  model = pathValuesNested(model);
+  model = relationReading(pathValuesNested(model));
   const inScope = (el: ElementRecord) => el.attrs.isLibrary !== true && (owner === undefined || within(model, el, owner));
   const findingsByAlloc = new Map<ElementId, string>();
-  for (const d of exchangeAllocation.run(model)) if (d.elementId) findingsByAlloc.set(d.elementId, d.message);
+  const undecidedByAlloc = new Map<ElementId, string>();
+  for (const d of exchangeAllocation.run(model)) if (d.elementId) (d.severity === 'info' ? undecidedByAlloc : findingsByAlloc).set(d.elementId, d.message);
 
   // A flow allocated to several connections: number them along the path, from the source's component.
   const pathFlows = new Map<ElementId, ElementId[]>();
@@ -158,6 +164,7 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
   const carries = new Map<ElementId, string[]>();
   const allocatedTo = new Map<ElementId, string[]>();
   const findings = new Map<ElementId, string[]>();
+  const undecided = new Map<ElementId, string[]>();
   const allocScopes = new Set<ElementId | undefined>();
   for (const al of model.all()) {
     if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
@@ -167,6 +174,8 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
     const push = <T>(m: Map<ElementId, T[]>, v: T) => m.set(to.id, [...(m.get(to.id) ?? []), v]);
     const msg = findingsByAlloc.get(al.id);
     if (msg) push(findings, msg);
+    const open = undecidedByAlloc.get(al.id);
+    if (open) push(undecided, open);
     if (FLOW_KINDS.has(from.eClass)) {
       allocScopes.add(scopeOf(model, al));
       const payload = payloadOf(from);
@@ -191,11 +200,13 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
     if (a === undefined || b === undefined) continue;
     const ends: [IcdEnd, IcdEnd] = [endOf(model, a), endOf(model, b)];
     const items: IcdItem[] = [];
+    const openItems = new Set<string>();
     const seen = new Set<string>();
     [a, b].forEach((p, i) => {
       if (model.get(p)?.eClass !== 'PortUsage') return;
-      for (const f of directedFeaturesOf(model, p)) {
-        if (f.contradicts) continue; // which way it goes is not known
+      for (const f of portItemsOf(model, p)) {
+        if (f.open === 'readings') openItems.add(f.name);
+        if (f.direction === undefined) continue; // which way it goes is not known
         const dirs: ('A->B' | 'B->A')[] =
           f.direction === 'inout' ? ['A->B', 'B->A'] : (f.direction === 'out') === (i === 0) ? ['A->B'] : ['B->A'];
         for (const direction of dirs) {
@@ -215,14 +226,18 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
     const flows = onIt(flowsOf);
     const car = onIt(carries);
     const found = onIt(findings);
+    const open = onIt(undecided);
+    const unsaid = [...open, ...[...openItems].map((name) => `item ${name}: ${openDirection(name)}`)];
     const status: IcdStatus =
       found.length > 0
         ? 'UNCARRIED'
-        : flows.length > 0 || car.length > 0
-          ? 'CONSISTENT'
-          : items.length > 0 && allocScopes.has(scopeOf(model, c))
-            ? 'UNUSED'
-            : 'UNJUDGED';
+        : open.length > 0
+          ? 'UNJUDGED'
+          : flows.length > 0 || car.length > 0
+            ? 'CONSISTENT'
+            : items.length + openItems.size > 0 && allocScopes.has(scopeOf(model, c))
+              ? 'UNUSED'
+              : 'UNJUDGED';
     rows.push({
       connection: q(model, c.id),
       kind: c.eClass,
@@ -233,6 +248,7 @@ export function icdReport(model: Model, owner?: ElementId): IcdReport {
       allocatedTo: allocatedTo.get(c.id) ?? [],
       status,
       findings: found,
+      ...(unsaid.length > 0 ? { undecided: unsaid } : {}),
     });
   }
 
@@ -263,6 +279,7 @@ export function icdLines(r: IcdReport, name: string): string[] {
     for (const f of w.flows) out.push(`      flow ${f.flow}${f.item ? ` (${f.item})` : ''}${f.hop ? ` (hop ${f.hop.index} of ${f.hop.of})` : ''}: ${f.sender ?? '?'} -> ${f.receiver ?? '?'}`);
     for (const c of w.carries) out.push(`      carries ${c}`);
     for (const m of w.findings) out.push(`      ! ${m}`);
+    for (const m of w.undecided ?? []) out.push(`      ? ${m}`);
   }
   for (const u of r.unallocated) out.push(`  UNALLOCATED ${u.flow}: ${u.message}`);
   return out;

@@ -17,6 +17,11 @@
  * differential oracle — available here because a test runs in Node even though
  * the module under test may not.
  */
+import { toolVersion } from '../../src/api/evidence';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -52,6 +57,7 @@ import { obligationsOf } from '@semantics/obligations';
 import { validate } from '@validation/index';
 import { serializeElement } from '@text/index';
 import { loadModelText } from '@text/load';
+import { serializeUserModelSignals } from '@text/health';
 import type { Model } from '@core/index';
 
 /** The oracle: Node's own SHA-256 over the same UTF-8 bytes. */
@@ -999,6 +1005,52 @@ describe('the model digest ignores what a verification run wrote', () => {
   }, 60_000);
 });
 
+describe('the model digest keeps the order that is read by place', () => {
+  const PLUG = 'port def D { attribute d : Real; } part def W { port n : D { attribute :>> d = 8.0; } } part def H { port s : D { attribute :>> d = 12.0; } } part w : W; part h : H;';
+  const digest = async (body: string): Promise<string> =>
+    modelVersionOf((await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!).graph;
+  // Each pair says the same words in another order, and another thing: `Less(5.0, 3.0)` is 2 or -2, the first end is 8 or 12.
+  it.each([
+    ['the parameters of a calculation', 'calc def Less { in a : Real; in b : Real; return : Real = a - b; }', 'calc def Less { in b : Real; in a : Real; return : Real = a - b; }'],
+    ['the parameters of a constraint', 'constraint def Under { in a : Real; in b : Real; a <= b }', 'constraint def Under { in b : Real; in a : Real; a <= b }'],
+    ['the ends of an interface', `${PLUG} interface def J { end nut : D; end bolt : D; } interface i : J connect w.n to h.s;`, `${PLUG} interface def J { end bolt : D; end nut : D; } interface i : J connect w.n to h.s;`],
+    ['the values of redefinitions with no name', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; }', 'part def C { attribute x : Real; attribute y : Real; } part c : C { attribute :>> x = 1.0; attribute :>> y = 2.0; }'],
+    ['the types of redefinitions with no name', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : D; part :>> y : E; }', 'part def D; part def E; part def C { part x; part y; } part c : C { part :>> x : E; part :>> y : D; }'],
+    ['values further down', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 1.0; } part :>> y { attribute :>> v = 2.0; } }', 'part def D { attribute v : Real; } part def C { part x : D; part y : D; } part c : C { part :>> x { attribute :>> v = 2.0; } part :>> y { attribute :>> v = 1.0; } }'],
+    ['a redefinition of one of two that have no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute :>> x = 4.0; }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute :>> y = 4.0; }'],
+    ['a binding of one of two that have no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute g : Real = 3.0; bind x = g; }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part c : D { attribute g : Real = 3.0; bind y = g; }'],
+    ['a redefinition of one in a part with no name', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part def S { part a : D; part b : D; } part def T :> S { part :>> a; part :>> b; } part t : T { part :>> a { attribute :>> x = 4.0; } }', 'part def C { attribute x : Real; attribute y : Real; } part def D :> C { attribute :>> x default = 1.0; attribute :>> y default = 2.0; } part def S { part a : D; part b : D; } part def T :> S { part :>> a; part :>> b; } part t : T { part :>> b { attribute :>> x = 4.0; } }'],
+    ['the steps of an action that have no name', 'part p { attribute x : Real; action a { first start; then assign x := 1.0; then assign x := 2.0; then done; } }', 'part p { attribute x : Real; action a { first start; then assign x := 2.0; then assign x := 1.0; then done; } }'],
+  ])('%s', async (_, one, other) => {
+    expect(await digest(one)).not.toBe(await digest(other));
+    expect(await digest(one)).toBe(await digest(one));
+  });
+  it('and not the order of redefinitions and constraints with no name', async () => {
+    const c = 'part def C { attribute x : Real; attribute y : Real; }';
+    expect(await digest(`${c} part c : C { attribute :>> x = 2.0; attribute :>> y = 1.0; assert constraint { x <= 3.0 } assert constraint { y <= 3.0 } }`)).toBe(
+      await digest(`${c} part c : C { assert constraint { y <= 3.0 } attribute :>> y = 1.0; assert constraint { x <= 3.0 } attribute :>> x = 2.0; }`),
+    );
+  });
+  // Save writes the ends of a link in full, `P::s0.a.p`, where the text says `a.p`: attaching a record is a save.
+  it.each([
+    ['connect', 'connect a.p to b.p;'],
+    ['bind', 'bind a.x = b.x;'],
+    ['flow', 'flow from a.p.m to b.p.m;'],
+    ['alias', 'alias z for a; connect z.p to b.p;'],
+    ['binding of an attribute of its own', 'attribute :>> own = 1.0; attribute w : Real; bind w = own;'],
+  ])('and is the same after a save, also of a %s between parts with no name of their own', async (_, link) => {
+    const body = `port def Q { attribute m : Real; } part def C { attribute x : Real; port p : Q; } part def S { attribute own : Real; part a : C; part b : C; } part s0 : S { part :>> a { attribute :>> x = 2.0; } part :>> b; ${link} }`;
+    const { model } = await loadModelText(`package P { private import ScalarValues::*; ${body} }`);
+    const again = await loadModelText(serializeUserModelSignals(model!).text);
+    expect(modelVersionOf(again.model!).graph).toBe(modelVersionOf(model!).graph);
+  });
+  it('and not the order of what is read by name', async () => {
+    expect(await digest('port def D { in attribute a : Real; out attribute b : Real; } part def A; part def B;')).toBe(
+      await digest('part def B; part def A; port def D { out attribute b : Real; in attribute a : Real; }'),
+    );
+  });
+});
+
 describe('evidenceStatus — current, stale, unrecorded, overstated', () => {
   it('reports a fresh attach as current, and names the tool that produced it', async () => {
     const model = await parse(SUBJECT);
@@ -1329,4 +1381,23 @@ describe('proofScopeOf — what a proof stood on, from the model alone', () => {
       obligationDigest(b.row),
     );
   }, 60_000);
+});
+
+describe('the version a record names', () => {
+  it('is that of the tool, wherever it is called from', () => {
+    const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    const other = mkdtempSync(join(tmpdir(), 'another-repository-'));
+    const was = process.cwd();
+    try {
+      git(other, 'init', '-q');
+      git(other, '-c', 'user.name=a', '-c', 'user.email=a@example.org', 'commit', '-q', '--allow-empty', '-m', 'a');
+      const own = toolVersion().git;
+      process.chdir(other);
+      expect(toolVersion().git).toBe(own);
+      expect(toolVersion().git).not.toBe(git(other, 'rev-parse', 'HEAD'));
+    } finally {
+      process.chdir(was);
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
 });

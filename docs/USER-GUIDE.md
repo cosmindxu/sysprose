@@ -154,7 +154,7 @@ examples/uav-isr.sysml: 113 element(s) — 82 node(s), 31 relationship(s), 1 roo
     ...
 ```
 
-**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:527-669`,
+**Source of truth:** `src/ui/App.tsx:164-287`, `src/ui/panels/Toolbar.tsx:526-668`,
 `src/core/factory.ts:194` (the boot sample), `scripts/sysprose.ts`.
 
 ---
@@ -516,11 +516,11 @@ Regroup's preview never touches the model. **Apply** does, in one undoable step.
 **Source of truth:** `src/diagram/build.ts:9-22`, `src/diagram/matrix.ts`,
 `grid.ts`, `sequence.ts`, `geometry3d.ts`, `graph-analysis.ts`, `planning.ts`,
 `regroup.ts`, `requirements-table.ts`, `contracts-table.ts`; `src/ui/panels/Toolbar.tsx:54-80`
-(the grouping); `src/ui/store.ts:336-349` (`diagramRootId`, the diagram
-scope), `1590-1764` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
-saved project keeps them), `3076-3093` (`pinNodePositions`: the move itself), `2668-2727`
+(the grouping); `src/ui/store.ts:342-355` (`diagramRootId`, the diagram
+scope), `1603-1777` (`carryPins`, `pinsOf`: boxes moved by hand, and how a
+saved project keeps them), `3096-3113` (`pinNodePositions`: the move itself), `2685-2745`
 (`applyParsed`, the body of `applyText`: an apply of text carries them over by qualified name),
-`4740-4782` (`openText`: a file opened as text starts afresh).
+`4779-4821` (`openText`: a file opened as text starts afresh).
 
 ---
 
@@ -700,7 +700,10 @@ terminal lists them in, which depends on where the element stands.
 >
 > 1. **A syntax error does not cancel the apply.** Error recovery produces a
 >    partial reading, and that partial reading becomes your model. The parse
->    errors appear in Problems and in the strip under the editor.
+>    errors appear in Problems and in the strip under the editor, and stay
+>    there through Validate, Check, Solve and Simulate, until the model changes.
+>    **Save** does not store such a reading in this browser, edited or not
+>    ([§8](#8-what-is-kept-and-what-is-not)).
 > 2. **One undo restores exactly what you had** — one snapshot is pushed first,
 >    and that is the whole safety net. A second edit and it is gone.
 > 3. **Editing the model discards unapplied text edits.** A local model edit
@@ -724,16 +727,16 @@ undoing New, Open, Import or an apply of text also puts back the boxes moved by
 hand on the model it restores (*Arranging by hand*,
 [§4](#4-the-views-and-what-each-one-answers)). Copy is not undoable; paste is.
 
-**Source of truth:** `src/ui/store.ts:1819-1998` (`RECOMPUTE_DEBOUNCE_MS`,
-`flushRecompute`: the recompute cycle), `2344-2575` (`recomputeSteps`, `flushRecomputeImpl`:
-the steps of a recompute), `2266-2317` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
-redefinitions settled in its one undo step, a removal followed), `2584-2769` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
+**Source of truth:** `src/ui/store.ts:1832-2011` (`RECOMPUTE_DEBOUNCE_MS`,
+`flushRecompute`: the recompute cycle), `2361-2592` (`recomputeSteps`, `flushRecomputeImpl`:
+the steps of a recompute), `2279-2333` (`watchModel`, `beginEdit`, `settleEdit`: an edit's
+redefinitions settled in its one undo step, a removal followed), `2601-2787` (`afterMutation`, `afterSdkEdit`: an edit, and an SDK
 edit, each listing the model in the order its text gives it; `typedTextFirst`, `applyParsed`: a
-field's change over typed text), `925-982` (`inLibrary`, `userOwner`,
-`sdkIntoLibrary`: nothing added to the standard library), `3371-3402`
-(`createElement`: a new element), `3694-3762` (`reparent`, `reparentMany`: a
-move), `5521-5582` (`libraryNote`: the note that says so), `4119-4132`
-(`applyText`), `4590-4644` (`undo`, `redo`), `5610-5668`
+field's change over typed text), `938-995` (`inLibrary`, `userOwner`,
+`sdkIntoLibrary`: nothing added to the standard library), `3392-3423`
+(`createElement`: a new element), `3723-3791` (`reparent`, `reparentMany`: a
+move), `5631-5719` (`libraryNote`: the note that says so), `4149-4162`
+(`applyText`), `4625-4683` (`undo`, `redo`), `5847-5907`
 (`refreshAfterLibraryLoad`: the post-apply refresh);
 `src/core/model.ts` (`adoptSerialOrder`: the order the text gives),
 `src/collab/model-doc.ts` (`bindModelToDoc`: a room, and a peer that joins it);
@@ -749,7 +752,6 @@ guarantee, as a test).
 
 | Button | What it runs | What you get |
 |---|---|---|
-| **Validate** | the rule engine (85 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Validate** | the rule engine (85 rules) over the model | naming, typing, multiplicity, containment and traceability findings |
 | **Check** | the same findings, minus the rule engine's own constraint rows, plus one row per constraint in the model | satisfied / violated / could-not-evaluate, per constraint, navigable to the constraint |
 | **Simulate** | one batch run of an action flow or state machine | a step-by-step trace: steps, edges fired, loop iterations, whether it completed |
@@ -1071,6 +1073,13 @@ counts the library, `elements` the re-derived copies, the rest both. And
 `orphans` is an inventory, not a verdict: the two "unused" definitions are the
 mission behaviour and the flight modes, which nothing in the model references
 yet — that is a fact about the model, not a defect in it.
+
+A link counts however the standard lets you write it. A requirement is satisfied by `satisfy r by p;`, by
+`satisfy r;` written in the part itself, and by `satisfy requirement y : R by p;`. It is verified by
+`verify r;` in a verification case or in its `objective`. It is derived where a `#derivation connection` names
+it at a `#derive` end and another at the `#original` end. A requirement is *with a clause* where it has an
+`assume` or a `require`, of its own or inherited, in any form, whether or not the tool can read it. One that
+has words alone is *text only*.
 
 Two of the subcommands are about what a statement is *for* rather than what it
 constrains. `requirements --kind prose` (or `prompt`, or `requirement`) narrows
@@ -1851,14 +1860,20 @@ instance writes, or an assert of p2's type (T1's `assert constraint tc { load <=
 under `part p2 : T1 :> p1;`) — and a subsetting usage that says something of its own
 where an instance reads what it subsets otherwise (`part p2 :> p1 { attribute :>> load =
 2.0; }`: every w's p2 has two loads) leave the model's axioms unread there, and the SMT
-engine decides no row of the file (`verification/not-evaluable`, in a sentence that names
+engine decides no row they are about (`verification/not-evaluable`, in a sentence that names
 the assert or the usage; never forgiven): a proof from axioms that may contradict each
-other is void. The other three surfaces read each row as before.
+other is void. They are about the usage, the feature it subsets, the element each of the
+two is a feature of, every instance of that element, and what the assert reads; a row that
+stands in one of these, or reads a value of one, alone or through an asserted equation, is
+not decided. A row about another part is decided as if they were not there. The other three
+surfaces read each row as before.
 An end of a connection the model connects to features (`connection cn : C connect
-w.p1 to t;`) is the feature it connects, which may state what the end's type does not
-(w's `part :>> p1 { attribute :>> load = 50.0; }`): `cn.a.load` is *could not be
-evaluated*, in a sentence that names the connection and the end, whatever the
-connected feature states.
+w.p1 to t;`) is the feature it connects, which may state what the end's type does not:
+with w's `part :>> p1 { attribute :>> load = 50.0; }`, `cn.a.load` is 50, and a relation
+C writes over its ends is read in each connection of it ([the ends of an
+interface](#a-value-through-a-connection-the-ends-of-an-interface)). Where the text does
+not say which one feature an end is, `cn.a.load` is *could not be evaluated*, in a
+sentence that names the connection, the end and the reason.
 A
 value the partner of a binding derives (Q's `L = 2.0 * K`) is read for the bound
 feature only where every instance it stands for reads the partner alike — not
@@ -2244,55 +2259,8 @@ relation. A bound on an Integer is carried alike, and a pair
 on one meets where it leaves a single whole number (`load >= 4.5` with `L <= 5.5`); a conjunction of bounds is read as
 its conjuncts. A bound in a unit, or on an `UnlimitedNatural` that no integral literal pins, is not carried, and the row says so. An
 assert typed by a constraint definition (`assert constraint e : Eq { in a = L; }` over `constraint
-def Eq { in a; a == 50.0 }`) is read by the check and the numeric surface where every parameter of the usage
-redefines the definition's parameter at its position — by `:>>` or by carrying its name — and is given a value:
-the check judges the substituted equation (here `L == 50.0`) and reports it satisfied or violated (`e : Eq, with
-a = L`), and the numeric surface reads it alike. `verify` and `obligations` still carry no reading of it: its own
-obligation is `unread-definition` (*`e` is typed by the constraint definition `Eq`, whose body the check and the
-numeric surface read with the parameters' values; the proof lane files no relation of it*), and the literal and SMT engines judge no relation of it as an assertion, since
-it may contradict a value the model writes with `=`; reading it as an obligation is TY2's half. Where a parameter's
-name and its position disagree, no surface reads the usage, and the row says so.
-Where the definition's body holds an equation — alone, or in a conjunction (`a
-== 50.0 and a >= 0.0`) — a feature the substituted equation names but no reading carries stays unread: every feature a
-name in it reads — each value it gives a parameter, bare or dotted (`in a =
-p.load`), and each feature it binds one to (`bind a = L;`), resolved where the
-assert is written, in a definition, a usage or a package — or in a constraint
-usage the assert specialises (`assert constraint ea :> e0;` over `constraint e0 :
-Eq { in a = p.load; }`) — and each name the body, or a value the definition gives
-a parameter, reads: one that is no parameter, and one read through a parameter as
-what the parameter is given (`x.load` over `in x = p`, or `bind x = p`, is p's
-load; where the rest of the name is nothing of p's, every feature below p) — with
-what that feature redefines and what redefines it. This is a limit of the
-tool, not a rule — no assertion replaces a `default` — and it holds where a reading does not carry the
-substituted equation: a `default` named by an assert written in a usage is not read in the definition's own
-rows (an assert written in `part q : Q` leaves Q's own
-rows *could not be evaluated* too), a feature the definition inherits is not carried the equation its
-instances read (*L is not read: its
-`default = 1.0` is named by `assert constraint e : Eq` in Q, whose equation this
-tool reads in each instance of Q, and this reading does not carry it to `L`*), one with no value is no design freedom to
-the numeric surface, which solves no relation over it as a design equation, and
-a relation over either is *could not be evaluated*. A value written
-with `=` is read as written. Where it holds none (an inequality), the default stands, as
-beside an untyped inequality; and a feature with no value that such an assert
-constrains (`assert constraint ca : Cd { in x = L; }` over `x >= 0.0 and x <= 100.0`) is
-no design freedom, as one an untyped inequality constrains is not: a lone plain `p.L == 200.0` is
-not imposed over it, and is *unknown* on the numeric surface (*… an assert constrains it in a form
-the numeric solve does not read (ca, a typed assert) …*), where it was "satisfied by construction"
-past the definition's bound. So it is where the assert gives the parameter by `bind x = L`, through a constraint usage it
-specialises (`assert constraint ea :> e0`) or as a name the definition's body reads (`x <= limit`): the feature is held in
-the instance the assert's value is read in, and below it — the usage the assert is written in, the instance the value
-names where it is written (`in x = p.load` reads the value in p, and so does `in x = p.load + 1.0`; a value a usage the
-assert specialises writes is read where that usage writes it), or the usage a binding's end is read in (a dotted
-`bind x = p.L` places p's L, not the instance the assert sits in) — and not in a sibling instance that reads the same
-feature otherwise, where a plain relation over it is read as it is with no assert at all. Where the reading cannot be
-placed — a value whose path runs through a part a definition holds, which stands for every instance of the definition
-(`in x = p.q.L` over `part def W { part q : Q; }` with `part p : W` and `part p2 : W` reads W's `q`) — the sibling that
-reads it the same way is held too. An assert whose value no instance reading places is held in every instance (one
-written in a definition, whose value is read there for every instance of it); so is a name only the definition's body
-reads that no value gives it (`x <= other.cap`): the definition reads it for every instance of the assert. One written
-in a definition whose value names an instance (`assert constraint ca : Cd { in x = other.L; }` over P's `other`) is
-placed on that instance and below it, so the definition's own `L`, which no instance reads through that assert, is a
-design freedom again. An equation that
+def Eq { in a; a == 50.0 }`) is the relation it states with your values in it, here `L == 50.0`, and
+all that is said here of an assert holds of it (*A rule with a name: constraints with parameters*). An equation that
 names a feature by its path, `assert constraint { p.x == 3.0 }` over `part p :
 P` whose P declares `x` with no value, gives p's x that value, and P's `y = x *
 2.0` is 6 in p; not where a binding gives p's x a value (the assert is checked
@@ -2334,7 +2302,8 @@ read in q1: every reading of the pair — J, K, q1's p's x, the assert's own row
 assertion replaces: the assert holds in that instance too, and this tool does
 not read it there, so the model may contradict itself unreported …*), and
 `verify` exits 2.
-A plain `constraint nl : Eq { in a = L; }`, with no `assert`, is read as a check by the check and the numeric surface where every parameter redefines the definition's parameter at its position and is given a value: the check reports it satisfied or violated (`nl : Eq, with a = L`) and the numeric surface reads it alike. `verify` and `obligations` still file its own row `unread-definition` (*`nl` is typed by the constraint definition `Eq`, whose body the check and the numeric surface read with the parameters' values; the proof lane files no relation of it*, `verification/not-evaluable`, which `--allow-inconclusive` does not forgive), and it holds no other row back, since nothing is asserted. A requirement set that holds one reads *inconclusive* on `consistency` (exit 2), since the proof lane carries no relation it did not read.
+A plain `constraint nl : Eq { in a = L; }`, with no `assert`, is checked as `constraint nl { L == 50.0 }` is. It asserts
+nothing, so no other row rests on it.
 
 **Two asserted equations that disagree.** A feature declared without a value
 that two asserted equations define with two different values — `assert
@@ -2584,7 +2553,8 @@ W[0];`) reads nothing: there is no w.
 
 The status column says what is **stored**, never what is true. `open` means
 nothing has been shown yet; `no formal clause` means the requirement states no
-`require` or `assume` clause — prose, as a rule; `not encodable` means a gate
+formula to check: it is prose, as a rule, or its clause holds none, and then the
+sentence names the clause or where it is inherited from; `not encodable` means a gate
 refused the relation and names which. An `assert constraint` written in a
 requirement, or in the definition it is typed by (`requirement def R { subject
 s : P; assert constraint ca { s.L == 50.0 } }`), is no clause of it: it is a
@@ -2837,6 +2807,172 @@ Functions of the standard library are not read this way.
 **Source of truth:** `src/semantics/calculation-calls.ts`, `test/unit/semantics.calc-calls.test.ts`,
 `test/integration/calc-calls.integration.test.ts`.
 
+### A rule with a name: constraints with parameters
+
+A rule you need in several places can be written once, as a constraint definition with parameters, and used where it applies:
+
+```sysml
+package Brake {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  constraint def Fits { in inner : LengthValue; in outer : LengthValue; inner < outer }
+  part def Disc { attribute diameter : LengthValue = 320 [mm]; }
+  part def Wheel { attribute rim : LengthValue = 400 [mm]; }
+  part car {
+    part disc : Disc; part wheel : Wheel;
+    constraint fits : Fits { in inner = disc.diameter; in outer = wheel.rim; }
+    constraint swapped : Fits { in inner = wheel.rim; in outer = disc.diameter; }
+  }
+}
+```
+
+Such a constraint is read as the definition's relation with your values in it. Every check, proof and report treats it like the
+same relation written there by hand: as a plain `constraint`, as an `assert`, or as the `require` or `assume` of a requirement. A
+parameter gets its value from `in inner = …`, from a `bind`, or from a `default` in the definition; `in cap = P::cap` gives the
+parameter `cap` the `cap` of the package. The other way to write it, a call in a body (`constraint c { Fits(a, b) }`), is not read:
+such a constraint stays undecided. The file keeps the constraint
+as you wrote it; a report shows the relation beside it:
+
+```
+Constraint violated: Fits { in inner = wheel.rim; in outer = disc.diameter; }, read as wheel.rim < disc.diameter
+```
+
+An `assert` does not replace a `default`. Where the two disagree, the `default` stands and the assert is reported as violated, as it
+is for a relation written by hand.
+
+A constraint that cannot be read safely is left undecided by every check, and the message says why:
+
+| The message says | What to do |
+|---|---|
+| `wheel.hub` has no value | Give the feature a value. |
+| `fits.outer` has no value | Give the parameter, or a `default` for it in the definition. |
+| `outer` is a LengthValue and `2` is a plain number | Write the unit: `in outer = 2 [mm]`. |
+| parameter `outer` is its 1st, and KerML binds it to Fits's 1st parameter `inner` | Write the parameters in the order of the definition. |
+| `mass` is given by itself | Inside the braces, `mass` is the parameter. Write the path of the feature: `in mass = vehicle::mass`. |
+| it has two bodies, and both hold | Leave the relation to the definition, or write a second constraint. |
+
+`assert not constraint n : Fits { … }` is not read, and a warning says so.
+
+**Source of truth:** `src/semantics/constraint-bodies.ts`, `test/unit/semantics.constraint-bodies.test.ts`,
+`test/integration/constraint-bodies-reports.integration.test.ts`.
+
+### A formula over several parts: `sum` and lists
+
+`sum` adds up a list, and `->forAll` asks the same of each of its items:
+
+```sysml
+package Cart {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  private import NumericalFunctions::sum; private import ControlFunctions::forAll;
+  part def Wheel { attribute mass : MassValue = 10 [kg]; }
+  part def Body { attribute mass : MassValue = 60 [kg]; }
+  part cart {
+    part body : Body; part wheels : Wheel[4];
+    constraint light { sum((body.mass, wheels.mass)) <= 100 [kg] }
+    constraint each { wheels->forAll { in w : Wheel; w.mass <= 5 [kg] } }
+  }
+}
+```
+
+An item of the list is a value, a formula, or a feature. A feature that stands for several parts counts once for each of them, so
+the four wheels above weigh 40 kg, and `light` holds with exactly 100 kg. Two equal values in a list are both counted. The report
+shows what was read:
+
+```
+Constraint violated: wheels->forAll { in w : Wheel; w.mass <= 5 [kg] }, read as wheels.mass <= 5 [kg]
+```
+
+The number of parts has to be fixed, and the parts have to be alike. Where the model leaves either open, the constraint is
+undecided, and the message says why:
+
+| The message says | What to do |
+|---|---|
+| `wheels` has no fixed count, such as `[4]` | Write how many there are, instead of `[*]` or `[1..*]`. |
+| there may be no `spare` | Its multiplicity is `[0..1]`: write `[1]`, or leave it out of the list. |
+| `left` is one of `wheels` and says something of its own, so they need not be alike | List the parts one by one: `sum((left.mass, right.mass))`. |
+| `seats.mass` has no value | Give the feature a value. |
+| the name is not imported here | Add `private import NumericalFunctions::sum;`, or `ControlFunctions::forAll`. |
+
+The parts are alike only as long as the value stated for them stands. So `verify --free`, `consistency` and `refine`, which ask about
+other values too, leave such a constraint undecided. Other functions of the standard library over a list, such as `max` and `size`,
+are not read.
+
+**Source of truth:** `src/semantics/written-lists.ts`, `test/unit/semantics.written-lists.test.ts`.
+
+### A value through a connection: the ends of an interface
+
+A relation in an interface or connection definition speaks of its ends. In each connection, an end is the feature it is connected to:
+
+```sysml
+package Power {
+  private import ScalarValues::*; private import ISQ::*; private import SI::*;
+  port def Socket { attribute voltage : ElectricPotentialValue; }
+  interface def Plug { end supply : Socket; end load : Socket; constraint enough { supply.voltage >= load.voltage } }
+  part def Battery { port out1 : Socket { attribute :>> voltage = 12 [V]; } }
+  part def Pump { port in1 : Socket { attribute :>> voltage = 24 [V]; } }
+  part def Lamp { port in1 : Socket { attribute :>> voltage = 12 [V]; } }
+  part boat {
+    part battery : Battery; part pump : Pump; part lamp : Lamp;
+    interface toPump : Plug connect battery.out1 to pump.in1;
+    interface toLamp : Plug connect battery.out1 to lamp.in1;
+  }
+}
+```
+
+So the relation is checked once for each interface, with the values of the ports it joins:
+
+```
+boat::toPump::supply.voltage = 12, boat::toPump::load.voltage = 24 misses Plug::enough (supply.voltage >= load.voltage)
+boat::toLamp::supply.voltage = 12, boat::toLamp::load.voltage = 12 meets Plug::enough (supply.voltage >= load.voltage)
+```
+
+The definition itself connects nothing. Its own row is read with the values the
+types of its ends state, and stays undecided where they state none, as here.
+
+This is read of interfaces, connections, flows, allocations, and of bindings and successions with a definition; ends may be given by
+place or by name (`connect supply ::> battery.out1 to load ::> pump.in1`), or in the body (`end :>> supply ::> battery.out1;`). What
+an inherited interface asserts holds of the special's own ports too: with `part def Fast :> Boat`, `verify`, `bounds` and `consistency`
+read what an interface in `Boat` asserts over the ports that a `Fast` has. So is what the interface works out of its ends
+(`attribute gap = supply.voltage - load.voltage;`), and what an inherited part says of a reference given by a name
+(`ref part :>> x = o;`): it is about the ports, and the `o`, of the special. A reference given by any other text is not followed.
+
+Where `connect ba.o to la.i` meets a list, `part la : La[2]`, it joins one of the two and leaves open which: a number stated for all
+of them is read, anything else the interface says of that end is undecided. Write one part for each connection, or the value in the
+definition of the parts. Undecided too is what is said of `ba` where `part b1 :> ba { … }`
+says that `b1` is that part as well and gives it a value of its own.
+
+`check` reads an end once, where the interface is written, and so does everything that shows or uses a value. So where a usage or a
+special changes what an end is connected to, that end has no value and a relation over it is undecided, in the definition and in all that
+has it. With `part def Boat { … interface w : Plug connect battery.out1 to lamp.in1; }` and a `part hot : Boat` whose lamp has 24 V, that
+is so of `w.load.voltage` in every `Boat`. The port itself has its value (`hot.lamp.in1.voltage`), and so has the end in `hot` once `hot`
+writes the interface again: `interface :>> w : Plug connect battery.out1 to lamp.in1;`.
+
+Where an end is not the same in all that has it, or the text leaves open what it is, no relation that reads it is decided, and the
+message says so, mostly as "the end `a` of … is not read":
+
+| The message says | What to write |
+|---|---|
+| names 1 of its 2 ends | connect each end the relation reads |
+| its multiplicity leaves open whether there is such a connection | a count that is not `[0..1]` or `[*]` |
+| the ends are written in another order than its definition has them | the definition's order |
+| the end states values of its own beside those of what it is connected to | the value at the port that is connected |
+| own values only, never in each instance of it | the interface again in the usage or special the message names, or the port itself in place of the end (as for a flow or an allocation) |
+| a variation decides what it is connected to | the relation over the port itself (`lamp.in1.voltage <= 20 [V]`), in the definition that has the variation: [`variability`](#variability-which-configurations-a-family-admits) decides it for each variant. It reads nothing through an end |
+| ends are written both beside it and in its body | one of the two |
+
+If the relation also reads a value that nobody gives, the message names that value first: "`w.load.voltage` has no value here; besides, the
+end `load` of … is not read". Give the port a value in any case. Where a usage with that connection gives one, nothing is said to be missing.
+
+A default of a port that is connected stands, as any other. Where an interface asserts something else of it, `check` reports that
+assertion as violated, and `verify` proves nothing from values that contradict each other.
+
+Two sources that disagree about one feature leave it undecided too, and the message names both: a binding over a reference
+(`ref part r : Wheel = left; bind r.radius = g;`) against the default that `left` has, a value the reference states itself
+(`= left { :>> radius = 5; }`) against that of `left`, and two definitions of one part
+(`part y : A1, A2`) that give one of its features different values. State the value at the part itself.
+
+**Source of truth:** `src/semantics/connected-ends.ts` (what an end is, and why one is not read),
+`src/semantics/inherited-assertions.ts` (what holds of a special's own ports).
+
 ### Whether it holds, and the two words that are not the same
 
 `verify` is the one subcommand that reaches a **verdict**, and it is the one
@@ -2850,6 +2986,9 @@ read over what parsed, and none of them is a verdict on the model.
 `evidence-status` judges nothing, but its stale/current/overstated lines read the
 same way, so over a degraded load it opens with a `degraded` line of its own
 (its exit stays 1, the reporting contract's).
+
+What is proved of a `part def` is asked again of each special and each part that gives another value to something the proof rests on,
+however deep it stands. It has a row of its own, `Boat::lit in slow`: what was proved of `Boat` is no answer for it.
 
 The summary line leads with the **inconclusive** count, on purpose: it is the
 figure that decides the exit code, and a line that opened with the green number
@@ -3198,10 +3337,12 @@ $ echo $?
 0
 ```
 
-**By default the numbers in your file do not get to answer.** Every feature that
-carries a literal value is **released**, and only the structural axioms —
-`assert constraint` bodies, `bind` equalities and the defining equations of
-derived features — are kept. A requirement set is inconsistent when *nothing* can
+**By default the numbers of your design do not get to answer.** Every number the
+design states is **released**. Kept are the structural axioms — `assert
+constraint` bodies, `bind` equalities and the defining equations of derived
+features — and two kinds of number that are not the design's to choose: **a
+limit a requirement states** (`attribute top : Real = 4.0;` in a requirement)
+and **a constant of a package**. A requirement set is inconsistent when *nothing* can
 satisfy it, and answering that with whatever `mtow` happens to be today would be
 a question about one design point rather than about the requirements. The report
 says which values it let go and how many. `--with-values` re-pins them and asks
@@ -3218,6 +3359,19 @@ against `assume { mode == ferry }` is **not** a conflict, because no single
 design point is ever required to meet both guarantees. Read as a conjunction
 they would be reported as contradictory, which is a false alarm on one of the
 commonest patterns in systems engineering.
+
+**A requirement is asked with all it says.** What a requirement inside another
+requires belongs to the outer one, under the outer one's assumptions, and is not
+counted as a requirement of its own. What a requirement definition without a
+subject says is asked in each requirement that has a subject and is typed by it.
+A requirement inside another that speaks of a different subject is not read into
+the outer one: it is asked about its own subject, and the outer set is
+`inconclusive`, with the reason.
+
+**A requirement definition that is used is asked through its requirements.** It
+is not counted beside them, because a requirement of it may replace a limit it
+states only as a default. An abstract one is not asked for itself either. One
+that nobody uses, or that a `satisfy` names, is asked as it is written.
 
 The price of that reading is paid rather than hidden. A set of implications is
 satisfiable by falsifying every antecedent, so each requirement that carries
@@ -3286,7 +3440,9 @@ where every such relation is the set's own and outside the fragment (as
 violation `verify` refutes), and `verification/not-evaluable` otherwise. A requirement that states no relation **at all**
 is counted apart, on the same line: no gate refused it, and folding the two
 together would report a file of prose requirements as one whose relations this
-tool turned down.
+tool turned down. One that is prose is counted apart from one that has a clause
+and no relation of its own; where that clause is inherited and not part of the
+question, its line says so.
 
 **A requirement set with nothing to check is never green.** A subject whose
 requirements are all prose, or all outside the encodable fragment, comes back
@@ -3438,7 +3594,7 @@ two codes. Both are errors and no flag forgives one.
 alike at 1 — both mean a decided negative about the model — but `verify`'s
 paragraph is written in terms of *values*: "with every feature at its model
 value", "a relation not evaluable at the model's values", "a refutation obtained
-under `--free`". A refinement obligation reads no value and there is no `--free`
+under `--free`". A refinement is not asked at the values of the parts, and there is no `--free`
 here, so quoting that paragraph under `refine` would publish three promises it
 cannot keep. `refine --help` and the [command reference](CLI-REFERENCE.md) print
 the contract this command actually implements: **0** every decomposition shown to
@@ -3464,10 +3620,37 @@ line says so. The tool never says "the architecture satisfies its requirements",
 never says `refined` while an obligation is undecided, and never says `refined`
 when the antecedent of (3) or (4) is unsatisfiable.
 
-**A refinement obligation does not read the values in your file.** It is a claim
-about *every* implementation the contracts admit, so `examples/uav-power-budget.sysml`
-refines whether its design point draws 607 W or 6 W. That is the difference
-between `refine` and `verify`, and it is why `--free` has no meaning here.
+**A refinement is asked of every part that keeps its promises, not of the one
+design in the file.** So a number a part gives a feature of its own is not used
+to prove what is owed, and a counterexample may give that feature another value:
+`examples/uav-power-budget.sysml` refines whether its design point draws 607 W or
+6 W. That is the difference between `refine` and `verify`, and it is why `--free`
+has no meaning here. One exception: a number that a formula or an assertion of
+the same part reads belongs to that formula, whether or not anything reads the
+formula. It is used, and the row lists it, as in `k == 2`; or the row stays
+undecided and names it. Nor does an answer rest on a division by 0: the row then
+stays undecided and names the quotient. A number the system states for itself can still contradict a promise
+without a word in the row; `check` warns of it.
+
+What is read is how a value is worked out from others, what the system asserts,
+and the numbers of the requirements and of the packages, wherever they are read:
+in a requirement, a formula, an assertion, a binding or a flow. A number the
+system states for itself, or what a part asserts, can leave the answer undecided;
+the message names it. What a `satisfy` says in its own body is not read by
+`refine`, `contracts --compose` and `fault-tree`: the row stays undecided and
+says so. Give the number in the requirement usage instead. A counterexample is
+checked again against the clauses, equalities and facts the row lists, not
+against everything the file states.
+
+All the promises below the system are checked together first. Where they
+contradict each other, also further down, the row reads `vacuous` and names
+them. A part of a system is asked about as it stands in that system: where
+the system cannot be built with all that is promised, joined and asserted in it,
+the row of each of its parts reads `vacuous` too. The exception is a number the
+system states for itself, as said above. A named part of several (`part c1 :> cs;`) keeps what is promised of each
+of them, and without a number it may be all of them: write `[1]` where it is
+one, or the answer can stay open. `trace --relation derive` names the
+connections it did not read.
 
 **`--via` names the family of edges, and there are three of them.**
 `composition` is the question above. `derive` and `refine` ask the same question
@@ -3568,6 +3751,16 @@ $ echo $?
 0
 ```
 
+If the requirements on that part contradict each other, no such part can be built,
+and no end is given for any value of it (`verification/inconsistent-axioms`), also
+where the contradiction is about another value. A contradiction on a different
+part leaves the answer alone. Where one of those requirements, or a relation that concerns them,
+could not be read, it is not known whether such a part can be built, and the answer is undecided and names it.
+
+Two of these relations are not read and are named so: two whole parts said to be equal or to be one
+(`plant.pump == cooling.pump`), and a constraint asserted through its name inside another (`{ levelOk and heatOk }`). As
+the name of a whole part stands for all that is in it, no end is given for a value in either part.
+
 The parenthesis is not noise. **The bound is reported in the magnitude the model
 STORES, with the unit the feature declares beside it** — `payload` is `6 [kg]
 (6 in coherent SI)` — and `mtow` declares no unit literal at all (its value is
@@ -3577,10 +3770,31 @@ you want named on the row is one the file should declare a unit for.
 
 **`--free` decides what may move.** With nothing released every value the file
 states is an axiom, so the bound *is* the value in the file. Release a feature
-and the bound ranges over it; `--free all` releases every value the file
-**states** and keeps every equation that says how a quantity is **computed** —
-the same rule `consistency` releases under, so the two commands cannot answer
+and the bound ranges over it; `--free all` releases every number the design
+**states** and keeps every equation that says how a quantity is **computed**,
+every limit a requirement states (also one that stands in an `attribute def` its limits are typed by) and every
+constant of a package (name one in `--free` to release it) — the same rule `consistency` releases under, so the two commands cannot answer
 over different design spaces.
+
+**The question is about one thing.** Name the part whose value you ask for:
+`plane.wing.mass`, or `Plane.wing.mass` for any one plane of that type of which
+nothing else is said. `::` and `.` mean the same here. What counts is what its
+types, the thing itself and its parts say, the requirements asked of it, and what is said of its
+value elsewhere, by a connection for example. A requirement whose subject is a
+type is asked of every part of that type, also where a `satisfy` names only one
+of them. A limit that another part states for itself does not count. There is no end, and the row says so, where the thing, a part in it or
+something it refers to cannot exist as described. A part that may be absent
+counts only when it is asked for itself. The range of a type counts too: a
+`Natural` is not negative.
+
+Some ends are left undecided, and the row names what they depend on: a part that
+is one of several variants, where the variants say something of their own (ask
+for the value inside one variant); a part that may be absent, where a relation
+reads it and the ends would not be the same without it; a value a binding ties
+to that of a type (`bind D::u = …`), where not every part of that type can
+exist; what a requirement is about, where that is not read (`subject p = pl`
+in a type), or where it names one thing and another is said to satisfy it; and
+a value that is only a start (`:=`).
 
 **Exact, or honest about not being exact.** Four answers, and they are not the
 same sentence:
@@ -3600,12 +3814,11 @@ bound as the optimum is the one sentence this command may never write.
 **A refused axiom is a missing axiom, and the row says so instead of a number.**
 A relation a gate could not encode was not asserted, and dropping one **widens**
 the design space — so the bound over what is left is looser than the model's,
-never tighter. When such a refusal shares a symbol with what the objective can
-reach, the row is `verification/not-evaluable` at exit **2** rather than a
-bound: a file whose only ceiling on a quantity is a relation the encoder refused
-would otherwise read *unbounded above*. A refusal in an unrelated corner of the
-file cannot move the answer and is listed rather than acted on — the same reach
-test `verify` applies before it publishes a refutation.
+never tighter. When such a refusal may concern the thing asked, the row is
+`verification/not-evaluable` at exit **2** rather than a bound, and so it is
+where the solver does not answer one of the checks: a file whose only ceiling on a quantity is a relation the encoder refused
+would otherwise read *unbounded above*. A refusal in a part the thing has nothing to
+do with cannot move the answer and is listed rather than acted on.
 
 **An optimum is checked before it is believed.** z3's optimiser has open faults, on
 scripts of Integers alone too, so no `optimum` stands on its word: two plain checks,
@@ -3665,13 +3878,11 @@ own `load` where no relation reads top's a's — is `verification/not-evaluable`
 at exit **2**, in a sentence that names the binding, before any solver runs. A measure read
 through one it does read — a plain end, a part valued with another (`part pp
 : T0 = top.a`), a reference in a definition read in an instance — is bounded
-at what it stands for. Nor is a measure bounded where an instance's own binding
-joins the path to a `default` and its type's asserted equation over that path is
-not read there (Q's `p.x == 50.0` over q1's `bind p.x = K` and `K default =
-9.0`, for `--measure q1.p.x`): the default stands, the assert holds in that
-instance too, and this tool does not read it there, so the model may contradict
-itself unreported — `verification/not-evaluable` at exit **2**, in a sentence
-that names the assert.
+at what it stands for. Where an
+instance's own binding joins the path to a `default` and its type asserts
+another value of that path (Q's `p.x == 50.0` over q1's `bind p.x = K` and `K
+default = 9.0`, for `--measure q1.p.x`), the default stands and so does the
+assert: the answer is **vacuous**, and the core names both.
 
 **The point z3 stopped at is re-read before the number is published.** Every
 design point this lane prints goes back through the tool's own evaluator first
@@ -3747,6 +3958,10 @@ makes the run exit 2**, whatever else it found: the enumeration is incomplete,
 and an undecided order-1 check is exactly the state a "no single point of
 failure" sentence may never be written over. There is no `--allow-inconclusive`
 here to lower it.
+
+**What a part asserts still holds when its promise has failed.** `assert constraint { z == x }` is a fact about the
+part and not something it promises. It is not a promise the parts are checked for either, so where only such an
+assertion keeps the top requirement, the set is left undecided and the row names the assertion.
 
 **`--max-order N`, and the same number written in the model.** The order bound
 is the one part of this analysis that is an *assumption* — how many independent
@@ -4092,8 +4307,9 @@ Bare `current` appears only on a record that carries no scope, where it means
 what it has always meant — the model still hashes to what the record names.
 
 **What the digest can and cannot say.** It is taken over the whole user model —
-every element you wrote, canonicalised so that reformatting, reordering and
-reparsing leave it alone, and so that what a verification run itself wrote is
+every element you wrote, canonicalised so that reformatting, reparsing and
+another order of what is read by name leave it alone (the order of parameters,
+of ends and of steps with no name says something, and moves it), and so that what a verification run itself wrote is
 excluded (or every record would be stale the instant it was attached). So the
 comparison knows **that** something moved and can never know **what**: it never
 saw the earlier model, only its hash. Naming the requirement's slice is the
@@ -4152,6 +4368,15 @@ definition's adds nothing. A redefinition of a value bound with `=` makes the mo
 is not walked, and `verification/behaviour-unsupported-construct` names both values. `check-behaviour` does the same
 for each property, adding a row `M in P::d1` where the instance's verdict differs from the definition's. The diagram
 marks stay the definition's.
+
+The definition's own row holds for the values written there. Where a part gives one of them anew, by a redefinition, a binding, a
+subset with a value, a value worked out from one of these, or an assert, the row says so and names the part. A part that is not walked
+is named as well (`notWalked` in `--json`).
+
+**When a value begins.** The values of a state, of a step and of one pass of a loop are there anew each time it begins, and `:=` takes
+the value the other feature has at that moment. So a machine that starts later, inside a state or an action, does not simply start from
+the values written in the file: where they may have changed before, its guards are undecided and the report says why. The same goes for a
+machine that may be entered again after a change. States given by a definition in which something moves are not walked.
 
 ```console
 $ npm run sysprose -- reach examples/uav-isr.sysml
@@ -5288,8 +5513,11 @@ unconstrained. An end the check cannot locate through a feature of the flow's ow
 scope is reported by `validation/flow-definition-unread` (info) and is not judged.
 
 **Allocation forms.** An `allocation def` and a typed `allocation a : D allocate
-x to y;` (§7.15.2) are read and saved, with the ends of the definition they name;
-no check reads the definition itself, and an info says so. The trace report
+x to y;` (§7.15.2) are read and saved, with the ends of the definition they name.
+A constraint written in the definition is checked for each such allocation, with
+the values of what it allocates. An allocation that names its ends in its body,
+or has more than two, is saved as written, and an info says so: the allocation
+checks do not follow it, and such a constraint stays undecided. The trace report
 reads every allocation between two elements, `allocate x to y` included. It also
 lists arbitrary allocation pairs, but only its flow-to-link/interface,
 link-to-link, and function-parameter-to-port checks judge pair kinds. SysML v2
@@ -5361,7 +5589,11 @@ receiving function), the connections allocated to it (a physical link carries th
 | `CONSISTENT` | something is allocated to the row and its ports carry it the right way |
 | `UNCARRIED` | a flow is allocated to it that its ports or its components cannot carry (the `exchange-allocation` finding, quoted on the row) |
 | `UNUSED` | it carries items, nothing is allocated to it, and its package allocates flows elsewhere |
-| `UNJUDGED` | nothing is allocated to it and its package allocates no flows: that layer does not model the exchange allocation |
+| `UNJUDGED` | nothing is allocated to it and its package allocates no flows: that layer does not model the exchange allocation; or the standard leaves open which way the item of its flow goes |
+
+The items of a port inside a port are listed with their path (`bus.cmd`). Where a `~` stands on a port that holds another one, SysML v2
+can be read as turning the inner port or not. The two readings give opposite directions, so the row prints a line that starts with
+`?` and says that the direction is not decided. Write the `~` on the inner port to say what you mean.
 
 The footer lists each crossing flow allocated to no connection (the `exchange-unallocated`
 finding). Exit **1** when any row is `UNCARRIED` or a crossing flow is unallocated; **2** for a
@@ -5440,6 +5672,9 @@ action of the action. What comes after that action goes on. The steps after the 
 not complete; of a step beside it that nothing puts before it, the run says that it cannot tell, and
 it tells no value that such a step may have changed or that was worked out from one. A `terminate` that names what it
 ends stops the run.
+
+A run that stops at a guard it cannot evaluate, or at a trigger, shows no value that a later step may change. A loop is not run where
+its condition or its range names a feature and the body has another one of the same name: the text does not make clear which is asked.
 
 A run keeps values by the names of the action it is of. A performed step that changes a feature of another part (`perform a.lib.s1;`)
 and an assignment to a path (`assign lib.x := 5;`) are therefore not run: the run is not complete, and it tells no value of what they
@@ -5717,7 +5952,9 @@ any of these at the language level:
   definition) needs the same-named nested port on the other end, compared the
   same way with the conjugation of each port along the path composed (§7.12.3);
   the finding names the path (`sub.x`). A nested port with nothing in it is not
-  required.
+  required. By the letter of the standard a nested port has no direction
+  (§8.4.8.1), so two that both send fit each other; it is reported all the same,
+  because it usually is a mistake, and the finding says so.
 - **`interface-end-conformance`.** `interface i : MeshInterface connect a.x to
   b.y` relates `a.x` through the definition's first end and `b.y` through its
   second (KerML §7.4.6). A port of another definition there, or one conjugated
@@ -6087,14 +6324,20 @@ makes many edits makes them in one `commit(fn)`, which lists the model once
 for the elements it adds; each `reparent` lists it at its own call, inside a
 `commit(fn)` too.
 
-**Source of truth:** `src/ui/store.ts:3887-3984` (`runValidation`,
-`solveParametric`: the four buttons), `2577-2769` (`afterSdkEdit`: an SDK edit),
-`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/App.tsx:47-95`
+**Source of truth:** `src/ui/store.ts:3916-4014` (`runValidation`,
+`solveParametric`: the four buttons), `2594-2787` (`afterSdkEdit`: an SDK edit),
+`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/App.tsx:47-95`
 (`window.sysml`), `scripts/sysprose.ts`, `scripts/sysml-check.ts`.
 
 ---
 
 ### Well written, or well designed
+
+The summary line of `npm run check` begins with **OK** only where no constraint is violated and none was left unjudged. Otherwise it says
+what came of them: `loads, but 2 constraints violated, 1 not judged`. A constraint of a definition that states no value is
+`judged only where a value is given`: look at the rows of the parts, and give the others one. A violated constraint is a warning, so the exit code is still 0;
+with `--strict` it is 1, and the line begins with `FAILED`. Each constraint counts once there, however many parts it is read in, by
+the worst it comes to.
 
 Two questions that a list of errors and warnings runs together. A state no transition leaves is legal SysML and may be a
 fault of the design; a part typed by a name nothing declares is a fault of the text, whatever the design. Each finding is
@@ -6237,7 +6480,8 @@ last of them is the one that deliberately does not.
   and are *counted*, beside the library and re-derived exclusions.
 - **The requirement rules skip them.** `requirement-subject` asks what a
   requirement constrains, which is a fair question for a rule and a meaningless
-  one for a paragraph, so it passes over prose and prompts.
+  one for a paragraph, so it passes over prose and prompts. A file gets one such
+  finding, with the names of all its requirements that have no subject.
   `constraint-violation` exempts only what you explicitly tagged: a plain
   `constraint c { … }` has no statement kind, and it is still checked exactly as
   it was.
@@ -6375,7 +6619,7 @@ not there.
 **Source of truth:** `src/semantics/statement-kind.ts` (the vocabulary, the
 keyword, what can carry one), `src/api/analytics.ts` (`promptsFor`, and the
 `nonNormativeExcluded` figure in `requirementSatisfaction`),
-`src/validation/rules.ts:742-756`, `1705-1735` (the two rules that ask),
+`src/validation/rules.ts:744-757`, `1706-1736` (the two rules that ask),
 `scripts/sysprose.ts` (`requirements --kind`, `prompts`),
 `test/unit/semantics.statement-kind.test.ts`.
 
@@ -6434,6 +6678,18 @@ toolbar says so.
 
 The next save that holds the text takes the note down; **×** hides it.
 
+**A model that is only a partial reading is not stored in this browser**, so a
+good copy saved before stays. It is one after **Apply text → model** over a
+syntax error, or the import of a SysML file with one. The strip says *Not saved in
+this browser: the model is only what could be read of a text with a syntax error
+at line N. Undo, or apply a text without one, then save again. A copy saved
+before is as it was.* An edit does not change that. After an edit the Text view
+holds the model's own text; apply it if the partial reading is the model you
+want. **Export ▾** writes its file and says *Exported, but the model is only what
+could be read of a text with a syntax error at line N.* An attached Google Drive
+file gets the text as typed; after an edit it gets the partial reading, and the
+strip says so.
+
 A third note is about text that *was* applied. When a field's change (a
 Properties box, a rename, a Requirements table cell) went into the model while
 your typed text stood — it stays, as above, when the element is not in the text
@@ -6479,8 +6735,9 @@ touched nothing is never asked; Undo back to the saved model reads saved
 again. An import is not a save. Boxes moved by hand count too: they differ
 from the ones the last **Save**, **Open ▾** or **New** left (a commit in the Versions tab, a branch switch or a save to Google Drive does not hold them, and leaves them unsaved); an apply of text renews every element, so after one the boxes read as moved until the next **Save** (Undo of the apply reads saved). A merge that meets conflicts (**manual**) loads nothing, and
 asks nothing. **Save and continue** is disabled while text
-typed in the Text view has a syntax error — this browser keeps models, not
-text: fix it, or discard it. A command given while the browser is still
+typed in the Text view has a syntax error, or the model is only what could be
+read of such a text — this browser keeps models, not text: fix it, or discard
+it. A command given while the browser is still
 storing a **Save** waits for it; if the browser refuses the save (its storage
 full, or blocked for the site), the command waits, and the question says so.
 With a Google Drive file attached, the question is about that file's unsaved
@@ -6522,17 +6779,17 @@ JSON exports write the model as it stands, without text not yet applied, and
 carry the merged library too, as a saved project does.
 
 **Source of truth:** `src/persistence/store.ts:88-135`, `src/branding.ts:48`,
-`src/ui/store.ts:849-867` (`persistScenarios`: the Regroup scenarios kept in
-this browser), `4136-4235` (`newProject`, `listProjects`: New, Save, Open and
-what they mark saved), `4492-4561` (`commitVersion`, `switchBranch`: a commit,
-and a branch head loaded), `5404-5414` (`mergeLoads`: a merge that loads),
-`5416-5582` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
-a save or an export, or kept back and said so), `src/ui/commands.ts:40-113`
+`src/ui/store.ts:862-880` (`persistScenarios`: the Regroup scenarios kept in
+this browser), `4166-4265` (`newProject`, `listProjects`: New, Save, Open and
+what they mark saved), `4527-4609` (`commitVersion`, `switchBranch`: a commit,
+and a branch head loaded), `5520-5530` (`mergeLoads`: a merge that loads),
+`5532-5730` (`applyTypedTextToSave`, `sayWhatWasKept`: typed text applied before
+a save or an export, or kept back and said so), `src/ui/commands.ts:40-130`
 (Save, and Export ▾ →
 SysML), `src/ui/store.drive.ts:429-473` (what reads unsaved), `510-548` (`leaveUnsaved`,
-`leaveBeforeUnload`: the tab's question), `1437-1505` (the question), `src/api/versioning.ts:481-494`,
+`leaveBeforeUnload`: the tab's question), `1456-1524` (the question), `src/api/versioning.ts:481-494`,
 `src/ui/panels/DriveStrip.tsx`, `src/ui/App.tsx:182-192` (the page's listener),
-`src/ui/store.ts:5394-5402` (`askBeforeLeaving`),
+`src/ui/store.ts:5510-5518` (`askBeforeLeaving`),
 `src/persistence/io.ts:45-86`, `test/e2e/persistence-reload.spec.ts`,
 `test/e2e/import-export.spec.ts`, `test/e2e/toolbar-lifecycle.spec.ts`.
 
@@ -6713,8 +6970,8 @@ first, as Save does — one Undo step — unless it has a syntax error or a
 collaboration room is connected ([§8](#8-what-is-kept-and-what-is-not)). It
 names the file after the project, so save it under the name the command uses.
 
-**Source of truth:** `src/ui/store.drive.ts:568-656` (every sentence the
-feature says), `1241-1255` (the content check), `src/persistence/drive/`,
+**Source of truth:** `src/ui/store.drive.ts:568-662` (every sentence the
+feature says), `1255-1269` (the content check), `src/persistence/drive/`,
 `src/ui/panels/DriveMenu.tsx`, `src/ui/panels/DriveStrip.tsx`,
 `test/e2e/drive.spec.ts` (against faked Google services).
 
@@ -6792,11 +7049,11 @@ is a sentence it will refuse to print rather than a corner it will cut.
 | **A vacuous requirement is not a pass** | And that is a declared disagreement with the specification, recorded in [`CONFORMANCE.md`](CONFORMANCE.md) §8 with the clause number beside it. |
 | **The verdict facet is this tool's tag** | `verdict = "pass"` is an unbound string on a metadata usage, not the specification's enumeration on its own metaclass. Another tool is entitled to ignore it, and what a foreign *textual* parser makes of the bytes is untested; the API/JSON round trip is the one that has been probed. |
 
-**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:243`
-(`UNDO_LIMIT`: undo is bounded), `1819-1849` (`RECOMPUTE_DEBOUNCE_MS`: the
-derived surfaces lag), `5755-5878` (`mergeLibrary`, `loadStandardLibraryAsync`:
+**Source of truth:** `src/library/std/manifest.json`, `src/ui/store.ts:244`
+(`UNDO_LIMIT`: undo is bounded), `1832-1862` (`RECOMPUTE_DEBOUNCE_MS`: the
+derived surfaces lag), `5898-6024` (`mergeLibrary`, `loadStandardLibraryAsync`:
 the library merge), `src/ui/panels/Toolbar.tsx:92-107`, `277-317`,
-`src/api/analytics.ts:2488-2495` (`feasible`), `src/ui/commands.ts:207-319`.
+`src/api/analytics.ts:2602-2609` (`feasible`), `src/ui/commands.ts:224-336`.
 
 ---
 
@@ -6829,9 +7086,9 @@ quietly go stale.
 |---|---|---|
 | New | Clears the model to an empty `NewModel` package. With work no save holds, the strip under the toolbar asks first ([§8](#8-what-is-kept-and-what-is-not)) — about an attached Google Drive file's unsaved changes instead, when one is attached ([§8.1](#81-google-drive-optional)). One undo restores. The standard library stays loaded. | `tb-new` |
 | Open ▾ | Lists saved projects; picking one replaces the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first | `tb-open` |
-| Save | Writes the model into browser storage under the current project name. No dialog. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
+| Save | Writes the model into browser storage under the current project name. No dialog. Text typed in the Text view and not applied is applied first; over a syntax error, or in a collaboration room, the model is saved as it stands — and, with no Drive file attached, the strip under the toolbar says so. A model that is only a partial reading of a text with a syntax error is not stored, and the strip says so ([§8](#8-what-is-kept-and-what-is-not)). With a Google Drive file attached that has unsaved changes it saves to that file too, as **Drive ▾ → Save to Drive** does — which may ask the strip's rewrite question or show a conflict | `tb-save` |
 | Import | Opens a `.sysml` / `.json` / `.txt` file and **replaces** the model; with work no save holds — or unsaved changes to an attached Drive file — the strip asks first, once the file is chosen. The imported model is not saved | `tb-import` |
-| The question before a model is replaced | With no Google Drive file attached, on every deployment: before New, Open ▾, Import, a branch switch or a merge that resolves (Versions tab) or joining a room replaces a model with work no save holds, the strip under the toolbar reads *`<project>` has unsaved changes* (`data-status="guard"`, announced as an alert) — **Save and continue** saves the project in this browser, text typed in the Text view applied first (disabled while that text has a syntax error), then goes on; **Discard and continue** (**Join without saving**, before a room join); **Keep editing**. When the browser refuses the save, the command waits and the row says so | `guard-save`, `guard-discard`, `guard-keep` |
+| The question before a model is replaced | With no Google Drive file attached, on every deployment: before New, Open ▾, Import, a branch switch or a merge that resolves (Versions tab) or joining a room replaces a model with work no save holds, the strip under the toolbar reads *`<project>` has unsaved changes* (`data-status="guard"`, announced as an alert) — **Save and continue** saves the project in this browser, text typed in the Text view applied first (disabled while that text has a syntax error, or the model is only the reading of one), then goes on; **Discard and continue** (**Join without saving**, before a room join); **Keep editing**. When the browser refuses the save, the command waits and the row says so | `guard-save`, `guard-discard`, `guard-keep` |
 | Import FMI | Adds a block read from an FMI 3.0 `modelDescription.xml` (adds, does not replace) | `tb-import-fmi` |
 | Export ▾ | The export menu | `tb-export` |
 | Export → SysML (.sysml) | The model as textual notation, text typed in the Text view applied first | `tb-export-sysml` |
@@ -7001,5 +7258,5 @@ over the field's change, which one Undo brings back.
 
 There is no `Ctrl+N`; **New** is a button only.
 
-**Source of truth:** `src/ui/commands.ts:40-113`, `207-442`, `src/ui/App.tsx:144-149`,
+**Source of truth:** `src/ui/commands.ts:40-130`, `224-459`, `src/ui/App.tsx:144-149`,
 `src/ui/panels/RequirementsTable.tsx:575-651` (the reference picker).

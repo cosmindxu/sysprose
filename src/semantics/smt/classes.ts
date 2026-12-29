@@ -763,6 +763,8 @@ function isLiteralEquality(node: ExprNode | null): boolean {
 /** The reading of a row, or `null` when it has no formal clause. */
 export function readingOf(row: ClassifiableRow, kind?: RowKind): ReadingId | null {
   if ((row.unread?.length ?? 0) > 0) return 'own-symbol';
+  // An edge of γ is one by whichever name its ends are read: `bind Bus::voltage = Supply::voltage;` of the one bus there is.
+  if (kind === 'gamma' && row.source === undefined && row.instance === undefined) return 'bind-equality';
   if (row.instance?.path !== undefined || row.vars.some((v) => v.instance !== undefined)) return 'per-instance';
   if (row.instance !== undefined) return 'inherited-context';
   if (row.source === undefined) return kind === 'gamma' ? 'bind-equality' : 'requirement-clause';

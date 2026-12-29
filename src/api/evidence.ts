@@ -42,7 +42,11 @@ import { FULL_LIBRARY_MANIFEST_COUNT } from '../library/full-library';
 import { type ExprNode } from '../semantics/expr';
 import { type ContractRef, type ContractVariable } from '../semantics/contracts';
 import { sharedDefinitions } from '../semantics/defining-equation';
-import { generalizationsOf } from '../semantics/inheritance';
+import { countedByName } from '../semantics/case-rows';
+import { resolveFullName } from '../semantics/bind';
+import { headText } from '../semantics/calculation-kinds';
+import { refOf } from '../semantics/expression-tokens';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../semantics/inheritance';
 import { releasedRows } from '../semantics/released-values';
 import {
   axiomsOf,
@@ -210,7 +214,9 @@ function inNode(): boolean {
  * `cwd` is a parameter rather than an assumption so the absence path is
  * TESTABLE: run it in a directory that is not a git working tree and the `git`
  * field must be gone. An absence that cannot be exercised is an absence that
- * rots into a fabricated commit id.
+ * rots into a fabricated commit id. Without it the commit is that of the
+ * repository THIS FILE is kept in, wherever the command is called from: a model
+ * is checked from inside its own repository, whose commit is not the tool's.
  */
 export function toolVersion(cwd?: string): ToolVersion {
   const base: ToolVersion = { name: PRODUCT_SLUG, version: PRODUCT_VERSION };
@@ -220,13 +226,14 @@ export function toolVersion(cwd?: string): ToolVersion {
     const cp = proc.getBuiltinModule('node:child_process') as {
       execFileSync: (f: string, a: string[], o: Record<string, unknown>) => string;
     };
-    const sha = cp
-      .execFileSync('git', ['rev-parse', 'HEAD'], {
-        cwd: cwd ?? process.cwd(),
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      })
-      .trim();
+    const here = import.meta.url;
+    if (cwd === undefined && !here.startsWith('file:')) return base;
+    const url = proc.getBuiltinModule('node:url') as { fileURLToPath: (u: string | URL) => string };
+    const git = (...args: string[]): string =>
+      cp.execFileSync('git', args, { cwd: cwd ?? url.fileURLToPath(new URL('.', here)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    // Installed in a project, it lies in that project's repository and is no file of it.
+    if (cwd === undefined) git('ls-files', '--error-unmatch', '--', url.fileURLToPath(here));
+    const sha = git('rev-parse', 'HEAD');
     return /^[0-9a-f]{40}$/.test(sha) ? { ...base, git: sha } : base;
   } catch {
     return base;
@@ -247,7 +254,8 @@ export function toolVersion(cwd?: string): ToolVersion {
  * run a different design.
  *
  * What it does NOT ignore: anything the author wrote. Change a literal, rename
- * a feature, add a clause, and the digest moves — which is what the stale-record
+ * a feature, add a clause, let two parameters or two ends change places
+ * ({@link placeRead}), and the digest moves — which is what the stale-record
  * rule of the plan's §3.10 is built on.
  */
 export function modelVersionOf(model: Model, sourceText?: string): ModelVersion {
@@ -295,7 +303,7 @@ export function canonicalElements(model: Model): string[] {
     (el) => isUserElement(model, el) && !isEvidenceArtefact(model, el),
   );
   return snapshot.elements
-    .map((el) => [model.qualifiedName(el.id), canonicalJson(canonicalElement(model, el))] as const)
+    .map((el) => [effectiveQualifiedName(model, el.id), canonicalJson(canonicalElement(model, el))] as const)
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
     .map(([, json]) => json);
 }
@@ -423,16 +431,89 @@ function isRequirementMetadata(el: ElementRecord): boolean {
   );
 }
 
+/** What has features and no order among them: its directed features are read by name alone. */
+const READ_BY_NAME = /^(Part|Item|Port|ConjugatedPort|Occurrence|Attribute)(Definition|Usage)$/;
+
+/**
+ * Which parameter or which end of its owner `el` is, where there are several: a call gives its arguments and a
+ * connection its ends by place, so two orders say two things. The same of steps with no name. `undefined` for all that is
+ * read by name.
+ */
+function placeRead(model: Model, el: ElementRecord): number | undefined {
+  const isEnd = el.attrs.isEnd === true;
+  // Steps that bear one name (none of their own: an assignment is stored under what it sets) are told apart by where they stand.
+  if (el.ownerId !== null && /Action(Usage|Definition)$/.test(el.eClass)) {
+    const steps = model.children(el.ownerId).filter((c) => c.declaredName === el.declaredName && c.eClass === el.eClass);
+    if (steps.length > 1) return steps.findIndex((c) => c.id === el.id);
+  }
+  if (el.ownerId === null || (!isEnd && el.attrs.direction === undefined)) return undefined;
+  const owner = model.get(el.ownerId);
+  if (owner === undefined || READ_BY_NAME.test(owner.eClass)) return undefined;
+  const beside = model.children(owner.id).filter((c) => (isEnd ? c.attrs.isEnd === true : c.attrs.direction !== undefined && c.attrs.isEnd !== true));
+  return beside.length > 1 ? beside.findIndex((c) => c.id === el.id) : undefined;
+}
+
+/**
+ * Whether `el` has no name at all and stands beside another of its kind with none, as two `assert constraint { … }` do: the two
+ * and all in them bear the same names, so each is told with what it holds ({@link heldBy}). `attribute :>> x = 2.0;` has a
+ * name, that of what it redefines.
+ */
+function namelessBeside(model: Model, el: ElementRecord): boolean {
+  const nameless = (c: ElementRecord): boolean => effectiveNameOf(model, c) === undefined;
+  return nameless(el) && el.ownerId !== null && model.children(el.ownerId).some((c) => c.id !== el.id && c.eClass === el.eClass && nameless(c));
+}
+
+/** All that stands in `el`, each with what stands in it, in no order but that of its text. */
+function heldBy(model: Model, el: ElementRecord): string[] {
+  return model
+    .children(el.id)
+    .filter((c) => isUserElement(model, c) && !isEvidenceArtefact(model, c))
+    .map((c) => canonicalJson({ ...canonicalElement(model, c), holds: heldBy(model, c) }))
+    .sort();
+}
+
+/**
+ * The attributes of `el`, the ends of a link by the place they name. `a.p`, `P::s0.a.p` and, by an alias of a, `z.p` are one
+ * end of one link, and Save writes the second for each.
+ */
+function chainsByPlace(model: Model, el: ElementRecord): Record<string, unknown> {
+  const { sourceChain, targetChain } = el.attrs;
+  if (typeof sourceChain !== 'string' && typeof targetChain !== 'string') return el.attrs;
+  const place = (chain: unknown): unknown => {
+    const ref = typeof chain === 'string' ? refOf(chain) : undefined;
+    const head = ref === undefined ? undefined : resolveFullName(model, headText(ref), el.ownerId);
+    if (ref === undefined || head === undefined) return chain;
+    // What the owner has of its type, it has at a place of its own.
+    const around = new Set<ElementId | null>([null]);
+    for (let o = el.ownerId; o !== null && !around.has(o); o = model.get(o)?.ownerId ?? null) around.add(o);
+    const own = ref.qualifier !== undefined || around.has(head.ownerId) || el.ownerId === null;
+    const at = own ? effectiveQualifiedName(model, head.id) : `${effectiveQualifiedName(model, el.ownerId!)}::${effectiveNameOf(model, head)}`;
+    return [at, ...ref.path.slice(1)].join('::');
+  };
+  const attrs: Record<string, unknown> = { ...el.attrs };
+  for (const [key, end] of [['sourceChain', el.source?.[0]], ['targetChain', el.target?.[0]]] as const) {
+    const at = place(attrs[key]);
+    // An end that is where its name says needs no way to it.
+    if (at === undefined || (end !== undefined && at === effectiveQualifiedName(model, end))) delete attrs[key];
+    else attrs[key] = at;
+  }
+  return attrs;
+}
+
 /** One element with every id it carries replaced by the name a person would write. */
 function canonicalElement(model: Model, el: ElementRecord): Record<string, unknown> {
-  const name = (id: ElementId): string => model.qualifiedName(id) || `«unresolved:${el.eClass}»`;
+  const name = (id: ElementId): string => effectiveQualifiedName(model, id) || `«unresolved:${el.eClass}»`;
+  const place = placeRead(model, el);
+  const holds = namelessBeside(model, el) ? heldBy(model, el) : [];
   return {
     eClass: el.eClass,
-    qualifiedName: model.qualifiedName(el.id),
+    qualifiedName: effectiveQualifiedName(model, el.id),
     ...(el.declaredName !== undefined ? { declaredName: el.declaredName } : {}),
     ...(el.declaredShortName !== undefined ? { declaredShortName: el.declaredShortName } : {}),
     owner: el.ownerId === null ? null : name(el.ownerId),
-    attrs: canonicalAttrs(model, el.attrs),
+    attrs: canonicalAttrs(model, chainsByPlace(model, el)),
+    ...(place !== undefined ? { place } : {}),
+    ...(holds.length > 0 ? { holds } : {}),
     ...(el.source ? { source: el.source.map(name) } : {}),
     ...(el.target ? { target: el.target.map(name) } : {}),
   };
@@ -451,7 +532,7 @@ function canonicalAttrs(model: Model, attrs: Record<string, unknown>): Record<st
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') {
       const el = model.get(v);
-      return el ? `#${model.qualifiedName(v)}` : v;
+      return el ? `#${effectiveQualifiedName(model, v)}` : v;
     }
     if (Array.isArray(v)) return v.map(walk);
     if (v !== null && typeof v === 'object') {
@@ -1760,7 +1841,8 @@ const VERDICT_RANK: Record<EvidenceVerdict, number> = { fail: 2, inconclusive: 1
  */
 function movedReadings(
   model: Model,
-  holders: Iterable<{ id: ElementId; records: readonly EvidenceRecord[] }>,
+  holders: readonly { id: ElementId; records: readonly EvidenceRecord[] }[],
+  rows: () => readonly Obligation[] = () => obligationsOf(pathValuesNested(model)),
 ): Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }> {
   const out = new Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }>();
   for (const holder of holders) {
@@ -1775,6 +1857,20 @@ function movedReadings(
       known.records.push(...moved);
       known.from.add(holder.id);
       out.set(g.id, known);
+    }
+  }
+  // A requirement that has records answers for all that it says, a clause it inherits or one of a requirement in it too.
+  const having = new Set([...holders.filter((h) => h.records.length > 0 && isRequirement(model.get(h.id)?.eClass ?? '')).map((h) => h.id), ...out.keys()]);
+  const counted = countedByName(model, rows, having);
+  for (const holder of holders) {
+    for (const r of holder.records) {
+      for (const id of counted(r.obligation.requirement, r.obligation.clause)) {
+        const known = out.get(id) ?? { records: [], from: new Set<ElementId>() };
+        if (id === holder.id || known.records.includes(r)) continue;
+        known.records.push(r);
+        known.from.add(holder.id);
+        out.set(id, known);
+      }
     }
   }
   return out;
@@ -2041,7 +2137,7 @@ export function attachEvidence(
   // that is not discharged, whichever order the clauses were written in.
   // A definition whose reading moved onto a usage this attach touched is a
   // target too, and answers for the moved records as well (movedReadings).
-  const moved = movedReadings(model, evidenceHolders(model));
+  const moved = movedReadings(model, evidenceHolders(model), readings.rows);
   for (const [definition, { from }] of moved) {
     if ([...from].some((id) => facetTargets.has(id))) facetTargets.add(definition);
   }
@@ -2190,7 +2286,11 @@ function readingRefusal(
 }
 
 /** The readings of a model, by the requirement that carries each ({@link modelReadings}). */
-export type ModelReadings = () => ReadonlyMap<ElementId, ReadonlySet<string>>;
+export interface ModelReadings {
+  (): ReadonlyMap<ElementId, ReadonlySet<string>>;
+  /** The rows they are of. */
+  rows(): readonly Obligation[];
+}
 
 /**
  * Every reading this model reads each requirement in, by requirement id — the
@@ -2202,10 +2302,12 @@ export type ModelReadings = () => ReadonlyMap<ElementId, ReadonlySet<string>>;
  */
 export function modelReadings(model: Model): ModelReadings {
   let byRequirement: Map<ElementId, Set<string>> | undefined;
-  return () => {
+  let worklist: readonly Obligation[] | undefined;
+  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(pathValuesNested(model)));
+  const read = (): ReadonlyMap<ElementId, ReadonlySet<string>> => {
     if (byRequirement === undefined) {
       byRequirement = new Map();
-      for (const row of obligationsOf(pathValuesNested(model))) {
+      for (const row of rows()) {
         const found = instanceReadingOf(model, row);
         if (found === undefined) continue;
         const known = byRequirement.get(found.requirementId);
@@ -2215,6 +2317,7 @@ export function modelReadings(model: Model): ModelReadings {
     }
     return byRequirement;
   };
+  return Object.assign(read, { rows });
 }
 
 /**
@@ -2510,7 +2613,7 @@ export function evidenceStatus(model: Model): EvidenceStatusReport {
   const graph = modelVersionOf(model).graph;
   const holders = new Map(evidenceHolders(model).map((h) => [h.id, h]));
   const rows: EvidenceStatusRow[] = [];
-  const moved = movedReadings(model, holders.values());
+  const moved = movedReadings(model, [...holders.values()]);
 
   for (const el of model.all()) {
     if (!isUserElement(model, el)) continue;

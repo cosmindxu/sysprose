@@ -262,6 +262,103 @@ describe('`requirements` counts links, and says that it decided nothing', () => 
   });
 });
 
+describe('a clause is a clause however it is written, read or not (SysML 7.21.1)', () => {
+  const GIVEN = `${PART} constraint def Limit { in x : ScalarValues::Real; x <= 30.0 } constraint def Open { in x : ScalarValues::Real; } constraint lim { d.m <= 30.0 }
+    #prose requirement other { doc /* only words */ } #prose requirement def Note { subject e : D; require constraint c { e.m <= 1.0 } }`;
+  const TYPED = 'requirement def Base { subject e : D; require constraint c : Limit { in x = e.m; } }';
+  const forms = async (body: string): Promise<number[]> => {
+    const f = requirementForms(await load(`package P { ${GIVEN} ${body} }`));
+    return [f.withClause, f.textOnly, f.empty];
+  };
+
+  it.each([
+    ['typed by a definition', 'requirement r { subject e : D; require constraint c : Limit { in x = e.m; } }'],
+    ['typed, with no name and no values', 'requirement r { require constraint : Limit; }'],
+    ['typed by one without a formula', 'requirement r { subject e : D; require constraint c : Open { in x = e.m; } }'],
+    ['assumed', 'requirement r { subject e : D; assume constraint c : Limit { in x = e.m; } }'],
+    ['named', 'requirement r { require lim; }'],
+    ['named, and assumed', 'requirement r { assume lim; }'],
+    ['named, with a body', 'requirement r { require lim { doc /* why */ } }'],
+    ['the name of a requirement', 'requirement r { require other; }'],
+    ['a name that is not found', 'requirement r { require nowhere; }'],
+    ['a special of a constraint', 'requirement r { require constraint :> lim; }'],
+    ['with nothing in it', 'requirement r { require constraint c; }'],
+    ['with words in it', 'requirement r { require constraint { doc /* light */ } }'],
+    ['negated', 'requirement r { subject e : D; require not constraint c : Limit { in x = e.m; } }'],
+    ['beside a text', 'requirement r { doc /* light */ require lim; }'],
+  ])('%s', async (_, body) => expect(await forms(body)).toEqual([1, 0, 0]));
+
+  it('is inherited so too: from a definition, two up, from a usage, and redefined', async () => {
+    expect(await forms(`${TYPED} requirement def Mid :> Base; requirement r : Base; requirement s : Mid; requirement t :> r;`)).toEqual([5, 0, 0]);
+    expect(await forms('requirement def Named { require lim; } requirement r : Named { doc /* light */ }')).toEqual([2, 0, 0]);
+    expect(await forms(`${TYPED} requirement r : Base { require constraint :>> c : Limit { in x = 1.0; } } requirement s : Base { constraint :>> c { e.m <= 20.0 } }`)).toEqual([3, 0, 0]);
+  });
+
+  it('and so is a requirement in it, as one it names is, and a concern it frames (SysML 8.3.21.5)', async () => {
+    const both = ['requirement a { doc /* light */ } requirement b { doc /* red */ } requirement all { doc /* both */ require a; require b; }', 'requirement all { doc /* both */ requirement a { doc /* light */ } requirement b { doc /* red */ } }'];
+    for (const body of both) expect(await forms(body)).toEqual([1, 2, 0]);
+    expect(await forms('requirement def G { requirement a { doc /* light */ } } requirement r : G;')).toEqual([2, 1, 0]);
+    expect(await forms('concern worry { doc /* noise */ } requirement r { frame worry; } requirement s { frame concern mine { doc /* smell */ } }')).toEqual([2, 0, 0]);
+  });
+
+  it('but not one it only refers to or is given, nor a variant, nor a `#prose` one', async () => {
+    expect(await forms('requirement def G; requirement r { ref requirement a : G; } requirement s { in requirement a : G; } requirement t { #prose requirement a { doc /* light */ } } variation requirement v { variant requirement a { doc /* light */ } }')).toEqual([0, 1, 7]);
+  });
+
+  it('while another constraint in a requirement is none, nor is what a `#prose` requirement says', async () => {
+    expect(await forms('requirement r { constraint c : Limit; } requirement s { doc /* light */ assert constraint c : Limit { in x = d.m; } }')).toEqual([0, 1, 1]);
+    expect(await forms('requirement r : Note; requirement s : Note { doc /* light */ }')).toEqual([0, 1, 1]);
+  });
+
+  // The same three requirements, by type, by name and by inheritance, and by hand.
+  const LINKS = 'satisfy byType by d; satisfy byName by d;';
+  const BY_REFERENCE = `package P { ${GIVEN} ${TYPED} requirement byType { subject e : D; require constraint c : Limit { in x = e.m; } } requirement byName { require lim; } requirement heir : Base; ${LINKS} }`;
+  const BY_HAND = `package P { ${GIVEN} requirement def Base { subject e : D; require constraint c { e.m <= 30.0 } } requirement byType { subject e : D; require constraint c { e.m <= 30.0 } } requirement byName { require constraint { d.m <= 30.0 } } requirement heir : Base; ${LINKS} }`;
+
+  it('every report gives the count of the same model written by hand', async () => {
+    for (const command of ['requirements', 'trace']) {
+      const flags = command === 'trace' ? ['--relation', 'satisfy'] : [];
+      expect((await cli(command, BY_REFERENCE, ...flags)).out).toBe((await cli(command, BY_HAND, ...flags)).out);
+    }
+    // The payload without the ids, which each load gives anew.
+    const payload = async (text: string): Promise<unknown> => JSON.parse(JSON.stringify(JSON.parse((await cli('requirements', text, '--json')).out).requirements, (k, v) => (k === 'id' ? undefined : v)));
+    expect(await payload(BY_REFERENCE)).toEqual(await payload(BY_HAND));
+    expect(await payload(BY_REFERENCE)).toMatchObject({ total: 4, withClause: 4, textOnly: 0, empty: 0 });
+    expect((await cli('requirements', BY_REFERENCE)).out).toContain('0 text only, 4 with a clause; none decided here');
+    const spec = CHECKS.find((c) => c.id === 'requirements')!;
+    expect((await spec.run!({ model: await load(BY_REFERENCE) } as CheckContext)).summary).toContain('0 text only, 4 with a clause; none decided here');
+  });
+
+  it('and no report calls a requirement prose for a clause that holds no formula', async () => {
+    const text = `package P { ${GIVEN} requirement r { require other; } requirement s { doc /* light */ } }`;
+    const listed = (await cli('contracts', text)).out;
+    expect(listed).toContain('no formal clause: `require other` holds no formula here, so there is nothing to encode');
+    expect(listed.match(/no formal clause: prose only, nothing to encode/g)).toHaveLength(1);
+    expect((await cli('contracts', `package P { ${GIVEN} ${TYPED} requirement r : Base { constraint :>> c { e.m <= 20.0 } } }`)).out)
+      .toContain('no formal clause: its `e.m <= 20.0` redefines a clause it inherits, and is judged as a constraint');
+    expect((await cli('contracts', `package P { ${GIVEN} requirement r { requirement a { require lim; } requirement b { doc /* red */ } } }`)).out)
+      .toContain('no formal clause: `a` and `b` in it are judged by themselves, so there is nothing to encode');
+    const asked = (await cli('consistency', text)).out;
+    expect(asked).toContain('P::r  0 relation(s) asserted, 0 refused — `require other` holds no formula here, so there is nothing to encode');
+    expect(asked).toContain('P::s  0 relation(s) asserted, 0 refused — prose only, nothing to encode');
+  }, 60_000);
+
+  it('and `consistency` says of an inherited clause where it is, and whether this question has it', async () => {
+    const text = `package P { ${GIVEN} requirement def High { subject e : D; require constraint { e.m >= 5.0 } } requirement high : High;
+      requirement def Cap { attribute a : ScalarValues::Real; require constraint { a <= 9.0 } } requirement low : Cap { subject e : D; attribute :>> a = e.m; }
+      requirement named { subject e : D; require other; } requirement words { doc /* light */ subject e : D; } }`;
+    const { out } = await cli('consistency', text);
+    expect(out).toContain('  1 requirement(s) carry prose and no relation — no gate refused them\n');
+    expect(out).toContain('  1 requirement(s) have a clause and no relation of their own — see the line of each\n');
+    // `High` is asked by the one that is of it.
+    expect(out).toContain('P::high  1 relation(s) asserted, 0 refused\n');
+    expect(out).not.toMatch(/^ *P::High /m);
+    // Of what `Cap` says something nothing tells: `low` says it, so it is asked there.
+    expect(out).toContain('P::low  1 relation(s) asserted, 0 refused\n');
+    expect(out).toContain('"words" carries prose and no relation, so it was not part of the question.');
+  }, 60_000);
+});
+
 describe('an attached record is reported as recorded, not as run again', () => {
   const LIGHT = `package P { ${PART} requirement def Light { doc /* no more than 25 */ subject d : D; require constraint { d.m <= 25.0 } } }`;
 

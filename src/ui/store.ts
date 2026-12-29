@@ -105,6 +105,7 @@ import {
   replacedParseDiagnostic,
   retractResolvedSpecializationWarnings,
   serializeUserModelSignals,
+  typedValueAttrs,
   followRedefinitionRemovals,
   settleRedefinitionsAfter,
   resolveConnectorFeatureChains,
@@ -262,8 +263,13 @@ export interface CollabState {
   self: { name: string; color: string };
   /** Remote peers currently present in the room (excludes self). */
   peers: CollabPeer[];
-  /** The room a link asks to join (`?room=`), until the user answers: joining shares the model, so a link does not do it. */
-  invite?: { room: string; url: string } | null;
+  /**
+   * A room to join at a relay a link named, until the user answers: joining shares the model, so a link does not do it. The
+   * link named the room as well (`?room=`), or the user did, with the `secret` they typed.
+   */
+  invite?: { room: string; url: string; secret?: string } | null;
+  /** The relay the user agreed to join, of those that are not on this computer. */
+  agreed?: string;
   /** The relay turned the last connection away: its secret is missing or another one. */
   refused?: boolean;
 }
@@ -593,7 +599,11 @@ export interface AppState extends DriveActions {
    */
   createElement(eClass: string, ownerId?: ElementId | null, name?: string, opts?: { field?: boolean }): ElementId;
   updateElement(id: ElementId, patch: Partial<Omit<ElementRecord, 'id' | 'ownerId'>>): void;
-  setAttr(id: ElementId, key: string, value: AttrValue): void;
+  /**
+   * Set one attribute. A `value` given as text is stored as the parser reads it, its unit apart; where the text says
+   * no unit the element's own stays, or `unit` in its place (the Value box, which may have shown another).
+   */
+  setAttr(id: ElementId, key: string, value: AttrValue, opts?: { unit?: string }): void;
   /**
    * Type a usage by name, as the text `part x : Name` would: the name is
    * resolved the way a loaded model's is (the element's scopes, then the
@@ -724,7 +734,10 @@ export interface AppState extends DriveActions {
    * `ws://localhost:1234`). Idempotent — reconnecting first tears down any prior
    * session.
    */
-  /** Join `room`; `token` is the relay's secret, which may also stand in the room's name (`my-room?token=…`). */
+  /**
+   * Join `room`; `token` is the relay's secret, which may also stand in the room's name (`my-room?token=…`). With no `url`, a
+   * relay elsewhere that only a link named is asked about first ({@link CollabState.invite}): it gets the model and the secret.
+   */
   connectCollab(room: string, url?: string, token?: string): void;
   /** Leave the current room and tear down the doc/binding/transport. */
   disconnectCollab(): void;
@@ -2270,6 +2283,9 @@ export const useAppStore = create<AppState>((set, get) => {
     editWatch = {
       model,
       unsubscribe: model.subscribe((events) => {
+        // The model replaced whole is no longer the reading of the text before; the command that replaces it with
+        // another such reading, or puts one back, says so after ({@link readWithFaults}).
+        if (events.some((ev) => ev.type === 'reset')) faultyReading = null;
         if (settling) return;
         if (!editOpen) {
           // An edit that is no command: a raw call on the model on screen (`window.sysml.model.update`), a script that
@@ -2336,6 +2352,7 @@ export const useAppStore = create<AppState>((set, get) => {
       opts.pins || opts.name
         ? withPins(user, opts.pins ? get().diagramPins : undefined, get().projectName)
         : user;
+    keepReadingOf(snap, model);
     const next = [...undoStack, snap];
     if (next.length > UNDO_LIMIT) next.splice(0, next.length - UNDO_LIMIT);
     set({ undoStack: next, redoStack: [] });
@@ -2525,7 +2542,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const step = job.steps.next();
         if (step.done) {
           analysis = null;
-          set({ diagnostics: step.value, analysisRunning: null });
+          set({ diagnostics: [...standingParseRows(model), ...step.value], analysisRunning: null });
           return;
         }
         if (job.gaveWay < GIVES_WAY && taskEnds(step.value, performance.now() - started)) {
@@ -2718,6 +2735,7 @@ export const useAppStore = create<AppState>((set, get) => {
         resolveConnectorFeatureChains(model);
       }),
     );
+    readWithFaults(model, result.diagnostics, result);
     const pins = pinnedBefore ? carryPins(diagramPins, pinnedBefore, userElementsByName(model)) : {};
     const parseDiags = result.diagnostics.map(parseDiagToDiagnostic);
     const validationDiags = safeValidate(model);
@@ -2875,6 +2893,8 @@ export const useAppStore = create<AppState>((set, get) => {
       lastAppliedText,
       typedTextFaulted,
       applyTypedTextToSave,
+      readingFault,
+      sayReadingInDrive,
       typedOverChanges,
       sayTypedTextOverChanges,
       sayWhatTheBrowserKept,
@@ -3223,6 +3243,7 @@ export const useAppStore = create<AppState>((set, get) => {
         cancelRecompute();
         const snapshot = get().undoStack[get().undoStack.length - 1];
         withCommandMutation(() => model.resetPreserving(snapshot, isLibraryEl));
+        faultyReading = readingOfSnapshot.get(snapshot) ?? null;
         set((s) => ({
           undoStack: s.undoStack.slice(0, -1),
           redoStack: redoBefore,
@@ -3471,7 +3492,7 @@ export const useAppStore = create<AppState>((set, get) => {
       afterMutation(typed === 'kept');
     },
 
-    setAttr(id, key, value) {
+    setAttr(id, key, value, opts) {
       const { model } = get();
       const el = model.get(id);
       if (!el) return;
@@ -3487,13 +3508,21 @@ export const useAppStore = create<AppState>((set, get) => {
         console.error('setAttr refused', UNWRITABLE_NOTE_BODY_REFUSAL);
         return;
       }
-      // Not a change (a value's source lexeme aside): nothing to apply, nor to undo.
-      if (el.attrs[key] === value && (key !== 'value' || el.attrs.valueText === undefined)) return;
+      // A value typed is the element its text reads as (`3000 [kg]`: 3000, and its unit apart); a value given
+      // otherwise invalidates the parser's source lexeme for the one before.
+      const unit = opts?.unit ?? el.attrs.unit;
+      const attrs: Record<string, AttrValue | undefined> =
+        key !== 'value'
+          ? { [key]: value }
+          : typeof value === 'string'
+            ? typedValueAttrs(value, typeof unit === 'string' ? unit : undefined)
+            : { value, valueText: undefined };
+      // Not a change: nothing to apply, nor to undo.
+      if (Object.keys(attrs).every((k) => el.attrs[k] === attrs[k])) return;
       const typed = typedTextFirst([id]);
-      if (typed === 'applied') return get().setAttr(id, key, value);
+      if (typed === 'applied') return get().setAttr(id, key, value, opts);
       pushUndo();
-      // A hand-edited value invalidates the parser's source lexeme for it.
-      model.setAttrs(id, key === 'value' ? { value, valueText: undefined } : { [key]: value });
+      model.setAttrs(id, attrs);
       afterMutation(typed === 'kept');
     },
 
@@ -3931,6 +3960,7 @@ export const useAppStore = create<AppState>((set, get) => {
         console.error('simulate failed', err);
         set({
           diagnostics: [
+            ...standingParseRows(model),
             { id: 'simulate#err', ruleId: 'simulate', severity: 'error', message: 'Simulation failed.' },
           ],
         });
@@ -3969,7 +3999,7 @@ export const useAppStore = create<AppState>((set, get) => {
           },
         ];
       }
-      set({ diagnostics: diags });
+      set({ diagnostics: [...standingParseRows(model), ...diags] });
     },
 
     /**
@@ -4251,6 +4281,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // text's own order already (`Model.adoptSerialOrder`).
         if (fmt !== 'sysml') model.adoptSerialOrder({ whole: true });
       });
+      if (fmt === 'sysml') readWithFaults(model, result.diagnostics ?? [], null);
       const parseDiags = (result.diagnostics ?? []).map(parseDiagToDiagnostic);
       set((s) => ({
         diagnostics: [...parseDiags, ...safeValidate(model)],
@@ -4275,6 +4306,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // Not a real FMI modelDescription — don't silently create a junk block.
         set({
           diagnostics: [
+            ...standingParseRows(get().model),
             {
               id: 'fmi-import#invalid',
               ruleId: 'fmi-import',
@@ -4341,10 +4373,13 @@ export const useAppStore = create<AppState>((set, get) => {
       const trimmed = roomName(room).trim();
       if (!trimmed) return;
       const secret = token?.trim() || (new URLSearchParams(room.split('?')[1] ?? '').get('token') ?? '');
-      set((s) => ({ collab: { ...s.collab, invite: null, refused: false } }));
-
       const { model, collab } = get();
       const useUrl = (url && url.trim()) || collab.url || 'ws://localhost:1234';
+      if (!url?.trim() && useUrl !== collab.agreed && relayOf(useUrl) !== null && !/^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(relayOf(useUrl)!)) {
+        set((s) => ({ collab: { ...s.collab, invite: { room: trimmed, url: useUrl, ...(secret ? { secret } : {}) } } }));
+        return;
+      }
+      set((s) => ({ collab: { ...s.collab, invite: null, refused: false, agreed: useUrl } }));
       const self = collab.self;
 
       let doc: Y.Doc;
@@ -4499,8 +4534,14 @@ export const useAppStore = create<AppState>((set, get) => {
       const repo = api.repository;
       const branchId = get().currentBranchId || api.branchId;
       const count = repo.listCommits(api.projectId, branchId).length;
-      repo.commit(api.projectId, branchId, get().model, description ?? `Snapshot ${count}`);
+      const commit = repo.commit(api.projectId, branchId, get().model, description ?? `Snapshot ${count}`);
       get().refreshVersions();
+      // Of a text with a syntax error the commit holds what could be read, and not the rest: nothing is held by it.
+      const reading = readingOf(get().model);
+      if (reading !== null) {
+        readingOfCommit.set(commit.id, reading);
+        return;
+      }
       // The commit holds the model for this session, as a save does: a branch
       // switch, or New, loses nothing switching back to this branch restores.
       // Not the tab, though: the repository goes with it (`savedInVersions`).
@@ -4542,6 +4583,8 @@ export const useAppStore = create<AppState>((set, get) => {
         // A commit lists the model as it stood when it was made (`Model.adoptSerialOrder`).
         model.adoptSerialOrder({ whole: true });
       });
+      const reading = readingOfCommit.get(branch.headCommitId);
+      faultyReading = reading === undefined ? null : { ...reading, model, parse: null, modelRev: model.rev, roots: userRootIds(model) };
       set((s) => ({
         currentBranchId: branchId,
         diagnostics: safeValidate(model),
@@ -4554,7 +4597,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
       // The branch head holds the text it loaded: nothing unsaved there. The boxes
       // stay as they were, and unsaved: a branch head holds none.
-      versionsHold();
+      if (faultyReading === null) versionsHold();
       void get().rebuildDiagram();
       get().refreshVersions();
       void loadStandardLibraryAsync();
@@ -4602,7 +4645,9 @@ export const useAppStore = create<AppState>((set, get) => {
         pins || name !== undefined
           ? withPins(user, pins ? get().diagramPins : undefined, name === undefined ? undefined : get().projectName)
           : user;
+      keepReadingOf(current, model);
       withCommandMutation(() => model.resetPreserving(snapshot, isLibraryEl));
+      faultyReading = readingOfSnapshot.get(snapshot) ?? null; // what the model put back was
       set((s) => ({
         undoStack: undoStack.slice(0, -1),
         redoStack: [...redoStack, current].slice(-UNDO_LIMIT),
@@ -4629,7 +4674,9 @@ export const useAppStore = create<AppState>((set, get) => {
         pins || name !== undefined
           ? withPins(user, pins ? get().diagramPins : undefined, name === undefined ? undefined : get().projectName)
           : user;
+      keepReadingOf(current, model);
       withCommandMutation(() => model.resetPreserving(snapshot, isLibraryEl));
+      faultyReading = readingOfSnapshot.get(snapshot) ?? null; // what the model put back was
       set((s) => ({
         redoStack: redoStack.slice(0, -1),
         undoStack: [...undoStack, current].slice(-UNDO_LIMIT),
@@ -5326,6 +5373,75 @@ export interface TypedTextFault {
   column: number;
 }
 
+/**
+ * The model on screen is what the parser could read of a text with a syntax error: an apply or an import made it so,
+ * and each says in the guide that it takes the partial reading. Edits leave it one — what was edited is still that
+ * reading. It ends where the model is replaced whole (`reset`): a text without errors applied, New, Open, a branch
+ * switch, the Undo of the apply; and Undo and Redo of any step put back what the model they bring was
+ * ({@link readingOfSnapshot}). Over such a model:
+ * - Validate, Check, Solve and Simulate keep the parse rows beside their own ({@link standingParseRows});
+ * - Save in this browser stores nothing, as the copy there may be the good one, and Export writes the file: the strip
+ *   says why, or of what ({@link readingFault}).
+ */
+interface FaultyReading {
+  readonly model: Model;
+  /** The parse rows as published with it. */
+  readonly rows: readonly Diagnostic[];
+  /** The parse, for the rows the library answers later ({@link parseRowsOf}); null for an import, whose rows all stay. */
+  readonly parse: ParseResult | null;
+  /** The model's revision as read: the parse rows are about that model, and its text, alone. */
+  modelRev: number;
+  /** The top elements read: a model that holds none of them any more is not this reading (a room's peer replaced it). */
+  readonly roots: readonly ElementId[];
+  readonly line: number;
+}
+
+let faultyReading: FaultyReading | null = null;
+
+/** The faulty reading an Undo or Redo snapshot holds, for the step that puts it back. */
+const readingOfSnapshot = new WeakMap<object, FaultyReading>();
+
+/** The faulty reading a commit of this session holds, for the branch switch that puts it back. */
+const readingOfCommit = new Map<string, FaultyReading>();
+
+/** `model` was just made from a text whose parse found `found`: note it when a syntax error is among them. */
+function readWithFaults(model: Model, found: readonly ParseDiagnostic[], parse: ParseResult | null): void {
+  const line = found.find((d) => d.severity === 'error')?.line;
+  faultyReading =
+    line === undefined
+      ? null
+      : { model, rows: found.map(parseDiagToDiagnostic), parse, modelRev: model.rev, roots: userRootIds(model), line };
+}
+
+/** The faulty reading `model` is, or null. */
+function readingOf(model: Model): FaultyReading | null {
+  const r = faultyReading;
+  return r !== null && r.model === model && (r.roots.length === 0 || r.roots.some((id) => model.has(id))) ? r : null;
+}
+
+/** Note what `model` is beside `snapshot`, which was just taken of it. */
+function keepReadingOf(snapshot: object, model: Model): void {
+  const reading = readingOf(model);
+  if (reading !== null) readingOfSnapshot.set(snapshot, reading);
+}
+
+/**
+ * The parse rows an analysis keeps: those of the text the model on screen was read from with a syntax error, for as
+ * long as the model is that reading unchanged. After an edit the Text view holds the model's own text, which has other
+ * lines, and the rows go, as they always did ({@link recomputeSteps}); Save and Export go on saying it.
+ */
+function standingParseRows(model: Model): Diagnostic[] {
+  const reading = readingOf(model);
+  if (reading === null || reading.modelRev !== model.rev) return [];
+  return reading.parse ? parseRowsOf(reading.parse, model) : [...reading.rows];
+}
+
+/** The line of the first syntax error of the text the model on screen was read from, or null: it is no such reading. */
+export function readingFault(): { readLine: number } | null {
+  const reading = readingOf(useAppStore.getState().model);
+  return reading === null ? null : { readLine: reading.line };
+}
+
 /** The text {@link typedTextFault} parsed last, and its first syntax error: one parse per text. */
 let typedFault: { text: string; fault: TypedTextFault | null } | null = null;
 
@@ -5424,9 +5540,10 @@ export type TypedTextKept = TypedTextFault | 'room';
  * What a save or an export has to say about the typed text it met: why it was
  * kept back ({@link TypedTextKept}), or `'over-changes'`: it was applied, over
  * field changes made in the app since the typing began, which the apply drops
- * (see {@link applyTypedTextToSave}).
+ * (see {@link applyTypedTextToSave}). Or that the model itself is what could be read of a text with a syntax error at
+ * `readLine` ({@link readingFault}): this browser then stores nothing.
  */
-export type TypedTextNote = TypedTextKept | 'over-changes';
+export type TypedTextNote = TypedTextKept | 'over-changes' | { readLine: number };
 
 /**
  * Before a save in this browser — Save and Ctrl/Cmd+S (in the Text view's
@@ -5461,6 +5578,10 @@ export type TypedTextNote = TypedTextKept | 'over-changes';
  * open one as it was: the name stays — and an export still names its file
  * after the open project.
  *
+ * A model that is what could be read of a text with a syntax error ({@link readingFault}) — no typed text without one
+ * took its place — is said before anything else: it is not the model of any text, and a save in this browser must not
+ * put it over a good copy.
+ *
  * A recompute a local model edit forced goes first: it replaces the text
  * buffer whatever was typed there — that is what an edit does to text nobody
  * applied — so applying the buffer before it would put the older text back
@@ -5470,10 +5591,10 @@ export type TypedTextNote = TypedTextKept | 'over-changes';
  */
 export function applyTypedTextToSave(opts: { replacing?: boolean } = {}): TypedTextNote | null {
   if (forcedRecomputePending()) flushRecompute();
-  if (!typedTextUnapplied()) return null;
+  if (!typedTextUnapplied()) return readingFault();
   const fault = typedTextFault();
-  if (fault !== null) return fault;
-  if (collabRuntime !== null && opts.replacing !== true) return 'room';
+  if (fault !== null) return readingFault() ?? fault;
+  if (collabRuntime !== null && opts.replacing !== true) return readingFault() ?? 'room';
   const over = fieldOverTyped;
   const { projectName, applyText } = useAppStore.getState();
   applyText();
@@ -5545,6 +5666,9 @@ function keptBackMessage(kept: TypedTextNote, by: 'save' | 'export'): string {
   if (kept === 'over-changes') {
     return by === 'save' ? DRIVE_MESSAGES.typedTextOverChanges : DRIVE_MESSAGES.typedTextExportedOverChanges;
   }
+  if (typeof kept === 'object' && 'readLine' in kept) {
+    return by === 'save' ? DRIVE_MESSAGES.readingNotSaved(kept.readLine) : DRIVE_MESSAGES.readingExported(kept.readLine);
+  }
   if (by === 'save') return kept === 'room' ? DRIVE_MESSAGES.typedTextInRoom : DRIVE_MESSAGES.typedTextKeptBack(kept.line);
   return kept === 'room' ? DRIVE_MESSAGES.typedTextNotExportedInRoom : DRIVE_MESSAGES.typedTextNotExported(kept.line);
 }
@@ -5572,6 +5696,9 @@ function sayWhatWasKept(kept: TypedTextNote | null, by: 'save' | 'export'): void
     keptBackNote = { notice, by };
     heldExportNote = null;
     useAppStore.setState((s) => ({ drive: { ...s.drive, notice } }));
+  } else if (kept !== null && by === 'save' && typeof kept === 'object' && 'readLine' in kept) {
+    // Nothing was stored: said beside a notice of another kind, never left out.
+    addToNotice(keptBackMessage(kept, 'save'));
   } else if (kept !== null && by === 'export') {
     // A notice of another kind stands (a Drive error, `<name> closed`): the
     // file lacks the typed text all the same, so the note waits for the strip.
@@ -5579,6 +5706,27 @@ function sayWhatWasKept(kept: TypedTextNote | null, by: 'save' | 'export'): void
   } else if (kept === null && standing?.by === by) {
     useAppStore.setState((s) => ({ drive: { ...s.drive, notice: null } }));
   }
+}
+
+/** Add `message` to the notice standing, once. */
+function addToNotice(message: string): void {
+  const { notice } = useAppStore.getState().drive;
+  if (notice === null || notice.message.includes(message)) return;
+  useAppStore.setState((s) => ({ drive: { ...s.drive, notice: { ...notice, message: `${notice.message} ${message}` } } }));
+}
+
+/**
+ * After a save to Google Drive of a model edited since it was read from a text with a syntax error: the file holds the
+ * reading, not that text (before an edit it holds the text as typed, and nothing is to say).
+ */
+export function sayReadingInDrive(): void {
+  const fault = readingFault();
+  if (fault === null || lastAppliedText() !== null) return;
+  const message = DRIVE_MESSAGES.readingInDrive(fault.readLine);
+  if (useAppStore.getState().drive.notice !== null) return addToNotice(message);
+  const notice: DriveNotice = { kind: 'info', message, retryable: false };
+  keptBackNote = { notice, by: 'save' };
+  useAppStore.setState((s) => ({ drive: { ...s.drive, notice } }));
 }
 
 /**
@@ -5684,11 +5832,15 @@ function forgetParseResult(): void {
  * (an import, a loaded project) the rows are carried over as before.
  */
 function retainedParseRows(current: Diagnostic[], model: Model): Diagnostic[] {
-  if (!lastParse) return current.filter((d) => d.ruleId === 'parse');
-  const kept = new Map(retractResolvedSpecializationWarnings(model, lastParse).map((d) => [replacedParseDiagnostic.get(d) ?? d, d]));
+  return lastParse ? parseRowsOf(lastParse, model) : current.filter((d) => d.ruleId === 'parse');
+}
+
+/** The rows of `parse` that still hold of `model`, the parse's own warnings the library has since answered taken back. */
+function parseRowsOf(parse: ParseResult, model: Model): Diagnostic[] {
+  const kept = new Map(retractResolvedSpecializationWarnings(model, parse).map((d) => [replacedParseDiagnostic.get(d) ?? d, d]));
   // Widen with the ORIGINAL index so a retracted row does not renumber the ids
   // the Problems panel is keyed on.
-  return lastParse.diagnostics
+  return parse.diagnostics
     .flatMap((d, i) => (kept.has(d) ? [parseDiagToDiagnostic(kept.get(d)!, i)] : []));
 }
 
@@ -5725,7 +5877,9 @@ function refreshAfterLibraryLoad(): void {
     // Nor is text typed since the apply replaced: keystrokes made while the
     // library merged — right after a Save that applied the text, say — are
     // neither in the model nor anywhere else. It stays, "not yet applied".
-    const faulted = parseRows.some((d) => d.ruleId === 'parse' && d.severity === 'error');
+    //
+    // An import's text is not in the Text view, which holds the model's own.
+    const faulted = lastParse !== null && parseRows.some((d) => d.ruleId === 'parse' && d.severity === 'error');
     const typed = s.textDirty && s.textBuffer !== lastAppliedText();
     const text: Partial<AppState> = faulted ? { textDirty: true } : typed ? {} : textView(model, s.textBuffer);
     // The merge is the library's step, not the user's: a model that read
@@ -5779,6 +5933,9 @@ function mergeLibrary(model: Model, merge: () => void): void {
   }
   if (lastApplied !== null && lastApplied.model === model && lastApplied.modelRev === from) {
     lastApplied = { ...lastApplied, modelRev: model.rev };
+  }
+  if (faultyReading !== null && faultyReading.model === model && faultyReading.modelRev === from) {
+    faultyReading.modelRev = model.rev;
   }
   if (typedFrom !== null && typedFrom.model === model && typedFrom.modelRev === from) {
     typedFrom = { ...typedFrom, modelRev: model.rev };

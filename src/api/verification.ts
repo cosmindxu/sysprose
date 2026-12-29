@@ -37,7 +37,7 @@
  * answer the same kind of question.
  */
 
-import { pathValuesNested, writtenModel } from '@semantics/path-values';
+import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
@@ -45,6 +45,7 @@ import { collapsedText } from '../text/visible-text';
 import {
   clauseInheritanceCensus,
   contractsOf,
+  noFormulaSentence,
   isUserModelElement,
   type ClauseInheritanceCensus,
   type Contract,
@@ -133,6 +134,8 @@ import {
 import { FAULT_HYPOTHESIS_QUALIFIED_NAME } from '../semantics/verification-vocabulary';
 import {
   checkBounds,
+  inOnePackage,
+  namedByType,
   prepareBounds,
   AXIOMS_ONLY_NOTE,
   BOUNDS_CODES,
@@ -143,6 +146,7 @@ import {
   type BoundsSense,
   type MeasureRef,
 } from '../semantics/bounds';
+import { placeNamed, valueNamed } from '../semantics/asked-thing';
 import {
   METHOD_NOT_PERFORMED_CODE,
   VERDICT_CHANGED_CODE,
@@ -151,6 +155,7 @@ import {
   type VerificationCaseReport,
   type VerificationCaseVerdict,
 } from '../semantics/verify';
+import { countedFor } from '../semantics/case-rows';
 import {
   CLAIMED_WITHOUT_EVIDENCE_CODE,
   VERDICT_OVERSTATES_EVIDENCE_CODE,
@@ -1593,22 +1598,27 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // each reading under the requirement it reads, as `evidence-attach` does;
   // `results` and the records keep the reading's own name.
   const instances = instanceFacets(model, rows);
+  // And a clause of a requirement another says too is a row of that one ({@link countedFor}).
+  const counted = countedFor(model, () => rows);
   const cases = runVerificationCases(model, {
     judged: judged.flatMap((r) => {
+      if (r.requirement === null) return [r];
       const reading = instances.get(r.clause.id);
-      if (reading === undefined || r.requirement === null) return [r];
-      const filed = (requirementId: ElementId, qualifiedName: string): ObligationVerdict & { reading: string } => ({
+      const filed = (requirementId: ElementId, qualifiedName: string): ObligationVerdict & { reading?: string } => ({
         ...r,
         requirement: { ...r.requirement!, id: requirementId, qualifiedName },
-        reading: reading.facet.reading,
+        ...(reading !== undefined ? { reading: reading.facet.reading } : {}),
       });
-      // A reading re-targeted to a usage is also a row of the definition it reads.
-      return [
-        filed(reading.requirementId, reading.facet.requirement),
-        ...(reading.definition
-          ? [filed(reading.definition.requirementId, reading.definition.requirement)]
-          : []),
-      ];
+      const own =
+        reading === undefined
+          ? [r]
+          : [
+              filed(reading.requirementId, reading.facet.requirement),
+              // A reading re-targeted to a usage is also a row of the definition it reads.
+              ...(reading.definition ? [filed(reading.definition.requirementId, reading.definition.requirement)] : []),
+            ];
+      const more = (counted.get(r.clause.id) ?? []).filter((id) => !own.some((o) => o.requirement!.id === id));
+      return [...own, ...more.map((id) => filed(id, model.qualifiedName(id)))];
     }),
     ...(opts.caseId !== undefined ? { caseId: opts.caseId } : {}),
     toolAbsent,
@@ -2211,6 +2221,8 @@ export interface ConsistencyReportGroup extends ConsistencyGroup {
   requirements: (ConsistencyRequirement & {
     /** Present when nothing of the requirement was asserted because a tag leaves its clause out. */
     clausesUnderTag?: ClausesUnderTag;
+    /** Present when the requirement has a clause and no relation of its own: where its clauses are, or that they hold no formula. */
+    noFormula?: string;
   })[];
   core: (CoreMember & {
     /**
@@ -2224,11 +2236,22 @@ export interface ConsistencyReportGroup extends ConsistencyGroup {
 /** {@link ConsistencyReportGroup} for each group of a run. */
 function reportGroups(model: Model, groups: readonly ConsistencyGroup[]): ConsistencyReportGroup[] {
   const left = clausesUnderTag(model);
+  const inherited = new Map(contractsOf(model).map((c) => [c.id, c.clausesInheritedFrom]));
+  // Clauses it inherits are filed on their owner, which is asked about here only where it stands on this subject too.
+  const onOwner = (g: ConsistencyGroup, id: ElementId): string | undefined => {
+    const owners = inherited.get(id) ?? [];
+    if (owners.length === 0) return undefined;
+    const here = owners.filter((o) => g.requirements.some((q) => q.id === o.id)).length;
+    return `its clauses are on ${owners.map((o) => `\`${o.qualifiedName}\``).join(' and ')}, and are ${here === owners.length ? 'counted there' : `not ${here > 0 ? 'all ' : ''}part of this question`}`;
+  };
   return groups.map((g) => ({
     ...g,
     requirements: g.requirements.map((q) => {
-      const t = q.asserted + q.refused === 0 ? left.get(q.id) : undefined;
-      return t === undefined ? q : { ...q, clausesUnderTag: t };
+      if (q.asserted + q.refused > 0) return q;
+      const t = left.get(q.id);
+      if (t !== undefined) return { ...q, clausesUnderTag: t };
+      const noFormula = onOwner(g, q.id) ?? noFormulaSentence(model, q.id);
+      return noFormula === undefined ? q : { ...q, noFormula };
     }),
     core: g.core.map((m) => (m.requirement === null ? m : { ...m, statement: requirementStatement(model, m.requirement.id).trim() })),
   }));
@@ -2490,13 +2513,15 @@ function consistencyFindings(
       const t = requirement.clausesUnderTag;
       out.push({
         severity: 'info',
-        message: `"${requirement.declaredName ?? requirement.qualifiedName}" ${t ? underTagSentence(t) : 'carries prose and no relation'}, so it was not part of the question.`,
+        message: `"${requirement.declaredName ?? requirement.qualifiedName}" ${t ? `${underTagSentence(t)}, so it was not part of the question` : requirement.noFormula !== undefined ? `has a clause and no relation of its own: ${requirement.noFormula}` : 'carries prose and no relation, so it was not part of the question'}.`,
         elementId: requirement.id,
         elementName: requirement.qualifiedName,
         code: 'verification/unsupported-construct',
         hint: t
           ? `Remove the \`#${t.kind}\` tag if the requirement binds, and its clause is part of the question.`
-          : 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
+          : requirement.noFormula !== undefined
+            ? 'No gate refused it: what it requires is said elsewhere, or not as a formula. The sentence says whether that was part of the question.'
+            : 'No gate refused it — the file simply does not say, formally, what it requires. Add a `require constraint { … }` clause, or read the count beside the verdict as how many of the requirements on this subject the answer is not about.',
       });
     }
   }
@@ -2625,7 +2650,7 @@ export interface RefinementReport {
  * the three commands cannot disagree about whether a solver exists.
  */
 export async function refinementReport(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await refinementRead(reading, opts));
 }
 
@@ -2948,6 +2973,15 @@ export interface BoundsReport {
  * exists.
  */
 export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
+  const packaged = inOnePackage(model);
+  if (packaged !== undefined) {
+    try {
+      const report = await boundsReport(packaged.model, { ...opts, measure: packaged.within(opts.measure), ...(opts.free === undefined ? {} : { free: [...opts.free].map(packaged.within) }) });
+      return { ...packaged.without(report), modelVersion: modelVersionOf(model, opts.sourceText) };
+    } catch (e) {
+      throw e instanceof VerifyOptionError ? new VerifyOptionError(packaged.without(e.message)) : e;
+    }
+  }
   const reading = pathValuesNested(model);
   return withWritten(reading, await boundsRead(reading, opts));
 }
@@ -2968,7 +3002,10 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
   // for, and one that named two things would bound whichever the model walk
   // reached first.
   const measure = resolveFreeFeatures(model, [opts.measure], rows, { measure: true });
-  if (measure.unresolved.length > 0 || measure.ambiguous.length > 0) {
+  // `P::w::dia`, a value w has by its type, and `P::r::dia`, one of what the reference r is given, are the values `w.dia` and `r.dia` name.
+  const placed = measure.features.size === 0 ? (placeNamed(model, opts.measure)?.feature ?? valueNamed(model, opts.measure)) : undefined;
+  const isPlaced = placed?.eClass === 'AttributeUsage' || placed?.eClass === 'ReferenceUsage';
+  if ((measure.unresolved.length > 0 && !isPlaced) || measure.ambiguous.length > 0) {
     throw new VerifyOptionError(
       measure.ambiguous.length > 0
         ? `--measure \`${opts.measure}\` names ${measure.ambiguous[0].candidates.length} elements of ` +
@@ -2987,7 +3024,8 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     measure.features.values().next().value ??
     measure.unread
       .map((u) => model.all().find((el) => model.qualifiedName(el.id) === u.qualifiedName)?.id)
-      .find((id): id is ElementId => id !== undefined);
+      .find((id): id is ElementId => id !== undefined) ??
+    placed?.id;
   if (measureId === undefined) {
     throw new VerifyOptionError(
       `--measure names nothing in this model: \`${opts.measure}\`. Readable here: ${freeableSentence(rows)}`,
@@ -3035,7 +3073,7 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
     // the axioms admit, and the value in the file is one of them rather than
     // the tightest. The CENSUS is still taken, so an absent solver cannot read
     // as a model with nothing to bound.
-    const prepared = prepareBounds(model, {
+    const read = prepareBounds(model, {
       measureId,
       ...(measureSymbol !== undefined ? { measureSymbol } : {}),
       measureSpelling: opts.measure,
@@ -3045,6 +3083,8 @@ async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<Boun
       rows,
       rowsRev,
     });
+    const { measure: asked, requirements } = read.named === undefined ? read : namedByType({ measure: read.measure, requirements: read.requirements }, read.named);
+    const prepared = { ...read, measure: asked, requirements };
     const detail =
       `no solver ran, so nothing was bounded: solver absent — ${load.reason}. ` +
       `The question would have been asked over ${prepared.assertions.length} assertion(s) — ` +
@@ -3322,7 +3362,7 @@ export interface FaultTreeReport {
  * exists.
  */
 export async function faultTreeReport(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await faultTreeRead(reading, opts));
 }
 
@@ -3724,7 +3764,7 @@ export interface ComposeReport {
 }
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
-  const reading = pathValuesNested(model);
+  const reading = everyValueReading(pathValuesNested(model));
   return withWritten(reading, await composeRead(reading, opts));
 }
 

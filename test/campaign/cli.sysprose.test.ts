@@ -3761,7 +3761,7 @@ package P {
     expect(r.code).toBe(2);
     expect(r.stdout).toContain('verification/tool-absent');
     expect(r.stdout).toContain('no solver ran');
-    expect(r.stdout).toContain('BoundsUav::AirVehicle::mtow');
+    expect(r.stdout).toContain('BoundsUav::uav::mtow');
     expect(r.stdout, 'a bound was printed with no solver').not.toContain('exactly');
   }, 240_000);
 

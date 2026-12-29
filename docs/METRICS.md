@@ -19,7 +19,49 @@ The two pages are files: open them in a browser from a copy of the repository.
 | Release | Date | 1. Wrong for each 1,000 definite answers | 2. OMG formulas answered | 3. OMG files loaded and saved without loss | 4. Known wrong answers, in items | 5. Load; longest task after an edit | 6. Use by others | 7. Language elements decided / partial / refused / unmeasured |
 |---|---|---|---|---|---|---|---|---|
 | `c1f66425` | 2026-12-26 | 7.2 (40 of 5,571; seeds 20000 to 20199) | 1 of 67, where 7 could be | 252 of 252 | 4 | 1,428 ms; 407 ms (load average 8 to 9 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
-| the third, the commit that adds this row | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
+| `9bcc351a` | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
+| the fourth, the commit that adds this row | 2026-12-29 | 0.05 (2 of 40,133, both one lost answer; seeds 20000 to 20199), and 0 of 12,914 over new models (seeds 400001 to 400060) | 4 of 84, where 7 could be | 252 of 252 | 73 | 839 ms; 73 ms (load average 3 to 5 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
+
+Notes on the fourth release (2026-12-29):
+
+- *What is new.* Values are read through the ends of an interface, constraints with parameters, and sums over several parts.
+- *Metric 1.* The row is not directly comparable with the last one: ten areas are new, and the models of the older ones hold
+  more kinds of statement. While the release was made, reviews by reading and by hand found wrong answers that the models of
+  that day did not draw, some of them in the release before too. The areas were then widened to draw most of them. Two parts
+  of one name at different levels are still not drawn; a fault of that kind was found by hand and put right. The last counts of
+  new models found wrong answers of `bounds` in a few models, and those are put right; three rules of the comparison were too strict
+  or too lax and are corrected, with the reason beside them. For one model of the row (seed 20119) the tool gives no value where
+  one can be worked out. The program lists that among the disagreements; it is a lost answer and no wrong one, and is an item of
+  the open list. The new models (seeds 400001 to 400060) are of all nineteen areas; at seed 400023 the comparison read a right
+  refutation as a wrong one, and that is the third of its rules corrected.
+- *Metric 2.* `verify` now lists 17 more formulas, those inside a group of requirements or inside one that is satisfied. All 17
+  were read, and none can be answered from what the text says. The three new answers are values through the ends of an interface.
+- *Metric 4.* 73 items, where the last row had 7. That is what was found, not what was added: reviews of the whole tool, part by
+  part, listed the faults they met, and those left open are in the release before too. Many are lost or unclear answers, not wrong ones, and
+  the count does not tell them apart. What was new in this release and wrong was put right before it.
+- *Metric 5.* The load is shorter; the pause after an edit is as it was.
+- *Metric 7.* As in the last row; the elements were not measured again.
+- *Answers that can change with this release.* A model that got a definite answer before may now be undecided, or the other way:
+  - A plain number beside a quantity with a unit is undecided.
+  - An assertion does not replace a default: the default stands, and the assertion is reported as violated.
+  - `consistency` and `bounds` release the design's own values only, not what requirements and packages state, and they read
+    whole requirements.
+  - `bounds` answers for the one thing that is named. It gives no end where that thing may not exist, is of a variant, has no
+    name, or where the subject of a requirement cannot be told.
+  - `bounds` asks a requirement that names what it is about (`subject q : D = w;`) of that one only, also where the name is a reference
+    to it. Where the name is not followed (an alias, a requirement inside another), no end is given.
+  - A value that is only a start (`:=`) is no fixed value.
+  - One part of several, without `[1]`, may be all of them, and an answer can stay open.
+  - A name that an import or an alias gives is read as what it is there. A part of the same name further out was read instead.
+  - A name in a guard or a requirement written in one package and used in another is what it is where it is written.
+  - `bounds` does not read a value named by its type (`E::x`) where the model has several of that type, unless it is given with `=`.
+  - What is proved of a definition is asked again of each part and special that has something of it otherwise.
+  - An end of an interface has no value where a part or a special changes what it is connected to.
+  - `refine` does not use a part's own number, unless a formula of that part reads it.
+  - A verification case over an inherited clause that is not read is inconclusive, not passed.
+  - The last line of `check` says OK only where nothing is violated or left unjudged. Exit codes are as before.
+  - Evidence recorded with the release before is stale once.
+  - A link that names a relay for shared editing asks before it joins.
 
 Notes on the third release (2026-12-27):
 
@@ -30,7 +72,9 @@ Notes on the third release (2026-12-27):
   the searches and reviews for this release found, some of them also in the release before, and one is an open question of how
   the standard is to be read, which the count takes in.
 - *Metric 5.* The check after an edit now runs in short steps, so the page is held for less.
-- *Metrics 2 and 7.* Not worked on in this release.
+- *Metric 7.* One element went from partial to refused: a fault in what is said of operators the tool does not read is gone, and
+  they are now plainly refused.
+- *Metric 2.* Not worked on in this release.
 
 Notes on `c1f66425`:
 
@@ -50,17 +94,22 @@ A definite answer is one that says true, false, "nothing to show", a value, a bo
 
 Small models are drawn at random. A second reader, written from the text of the standard and sharing no code with the tool,
 works out what each model says. Where the tool gives a definite answer that the text does not give, it is wrong. There are
-eight areas: requirement values, proofs, bounds, refinement, actions, values over a run, state machines, and the walk over
-all states. The seeds are named beside the figures, so that anybody can draw the same models again.
+nineteen areas: requirement values, proofs, bounds, refinement, promises further down, actions, values over a run, state
+machines, the walk over all states, the load on links, rules written in other forms (constraints with parameters, sums over
+several parts, the ends of an interface), fault trees, which requirements are covered, ports in ports, interface ends that a part
+or a special has otherwise, designs left open, and three on the ends of a value: of one thing among several, as limited by
+what is said elsewhere, and of parts that may be absent, are one of several variants or stand in no package. "Promises further
+down" and the last nine are new with the fourth release. The seeds are named beside the figures, so that anybody can draw the same models again.
 
 What it does not say:
 
-- The random models are small and use the part of the language the second reader knows. Links, items, interfaces, variants,
-  fault trees and views are not drawn. No wrong answer here means none of these kinds was found, not that there is none.
+- The random models are small and use the part of the language the second reader knows. Variants and views, for example, are
+  not drawn. No wrong answer here means none of these kinds was found, not that there is none.
 - The second reader can be wrong too. Each disagreement was settled by hand from the standard, and in many of them
   it was the second reader that had to be put right.
 - For proofs, bounds and refinement the second reader looks for a design that breaks the answer, over a grid of values. A
-  wrong answer that only a value between the grid's points shows is missed.
+  wrong answer that only a value between the grid's points shows is missed. The area of designs left open has no such grid:
+  its models hold only sums and multiples, and for those each question is worked out exactly.
 - One fault can give several wrong answers, and a fault of a rare kind of model gives none in most samples.
 - The numeric check may give an answer for a feature with no value, at a value it solved for. Those are counted apart and
   not compared.
@@ -86,10 +135,10 @@ The others are sorted by the first obstacle the tool met:
 
 Only the first obstacle is counted. A formula in the second class may have no value either, and many do.
 
-So the share answered cannot reach 100%. **How many could be answered at all** was judged by hand, by reading all 67
+So the share answered cannot reach 100%. **How many could be answered at all** was judged by hand, by reading all 84
 formulas: one can be when every feature it reads leads, through the values and connections the text writes, to a number the
-text gives. There are 7. The list, with the reason for each, is `scripts/lib/omg-answerable.ts`. The other 60 read a mass, a
-range or a fuel economy that no line gives. Somebody else might count one or two more or fewer; one of the 7 needs
+text gives. There are 7. The list, with the reason for each, is `scripts/lib/omg-answerable.ts`. The other 77 read a mass, a
+range or a fuel economy that no line gives, or state words only. Somebody else might count one or two more or fewer; one of the 7 needs
 `(a length) [mm]` to be read as that length in millimetres.
 
 This is a small sample of teaching examples. It says little about a model written to be checked.
@@ -99,6 +148,9 @@ This is a small sample of teaching examples. It says little about a model writte
 Of the same example files, how many load with no error of their own, each with the files it imports, and give the same model
 when they are saved and read again: the same elements, names, ends and attributes. It does not say that the tool
 understands every line, only that it keeps it.
+
+The comparison does not look at the order in which the elements stand. A separate comparison on 28 December 2026 did: the
+order was the same in all 252 files.
 
 ### 4. Known wrong answers
 

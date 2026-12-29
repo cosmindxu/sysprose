@@ -151,7 +151,7 @@ export const VERIFY_EXIT_CODES = `Exit codes: 0 every obligation discharged non-
  * — so a contract that spoke only of decompositions documented an exit 1 that
  * family cannot produce and an exit 2 cause that is not the one it hits.
  */
-export const REFINE_EXIT_CODES = `Exit codes: 0 every decomposition or derivation chain the --via family reads was shown to refine — for a decomposition, obligation (3) proved and every component assumption discharged; for a derive/refine chain, every derived requirement shown to assume no more than its parent and the set shown to entail the parent's guarantee — over a satisfiable contract set, and there was at least one of them to decide · 1 at least one obligation refuted, with a counterexample this tool re-read and confirmed: the component contracts admit an implementation that breaks the system contract, or the derived requirements admit one that breaks the requirement they were written from · 2 usage/IO error, a degraded model, a model that states no decomposition or derivation chain the --via family can read, or ANY undecided group — a timeout, an absent solver, a clause a gate refused, or a contract set that is vacuous, which is never laundered into a pass. A refinement obligation reads no feature value and there is no --free here`;
+export const REFINE_EXIT_CODES = `Exit codes: 0 every decomposition or derivation chain the --via family reads was shown to refine — for a decomposition, obligation (3) proved and every component assumption discharged; for a derive/refine chain, every derived requirement shown to assume no more than its parent and the set shown to entail the parent's guarantee — over a satisfiable contract set, and there was at least one of them to decide · 1 at least one obligation refuted, with a counterexample this tool re-read and confirmed: the component contracts admit an implementation that breaks the system contract, or the derived requirements admit one that breaks the requirement they were written from · 2 usage/IO error, a degraded model, a model that states no decomposition or derivation chain the --via family can read, or ANY undecided group — a timeout, an absent solver, a clause a gate refused, or a contract set that is vacuous, which is never laundered into a pass. The question is about every part that keeps its promises, not only the one in the file: a number a part gives its own feature is no promise, so it proves nothing, and it does not rule out a counterexample either. How a value is computed, what the system itself asserts, and the numbers a requirement or a package states are read; there is no --free here`;
 
 /**
  * `bounds`'s exit-code contract — a FIFTH one, because this subcommand answers
@@ -230,7 +230,7 @@ export const BEHAVIOUR_EXIT_CODES = `Exit codes: 0 every ASSERTION stated on thi
  * flag that lowered it to 0 would launder the one sentence this command may
  * never write.
  */
-export const FAULT_TREE_EXIT_CODES = `Exit codes: 0 every fault tree the model states was enumerated to its order bound and none of them has a single point of failure — every order-1 check decided and none of them broken — and there was at least one tree to enumerate · 1 at least one sub-contract whose failure ALONE breaks the top requirement, with a counterexample this tool re-read and confirmed, or a top event that is already open with every sub-contract honoured · 2 usage/IO error, a degraded model, a model that states no decomposition to inject a failure into, a state machine whose failure modes this command found none of (or found and does not inject), or ANY undecided check — a timeout, an absent solver, a clause a gate refused, or a contract set that is vacuous, which is reported as vacuous and never as "no cut set". A cut set of order 2 or above is what redundancy looks like from the failure side, so it does not spend the 1; every absence is bounded by the order it was checked to and higher orders are not explored. A cut set reads no feature value: there is no --free here, and no --allow-inconclusive either, because an undecided order-1 check is exactly the state a "no single point of failure" sentence may never be written over`;
+export const FAULT_TREE_EXIT_CODES = `Exit codes: 0 every fault tree the model states was enumerated to its order bound and none of them has a single point of failure — every order-1 check decided and none of them broken — and there was at least one tree to enumerate · 1 at least one sub-contract whose failure ALONE breaks the top requirement, with a counterexample this tool re-read and confirmed, or a top event that is already open with every sub-contract honoured · 2 usage/IO error, a degraded model, a model that states no decomposition to inject a failure into, a state machine whose failure modes this command found none of (or found and does not inject), or ANY undecided check — a timeout, an absent solver, a clause a gate refused, or a contract set that is vacuous, which is reported as vacuous and never as "no cut set". A cut set of order 2 or above is what redundancy looks like from the failure side, so it does not spend the 1; every absence is bounded by the order it was checked to and higher orders are not explored. The question is about every part that keeps its promises, not only the one in the file, so a number a part gives its own feature neither makes nor prevents a cut set: there is no --free here, and no --allow-inconclusive either, because an undecided order-1 check is exactly the state a "no single point of failure" sentence may never be written over`;
 
 /**
  * `icd`'s exit-code contract — an EIGHTH one. The interface control document is
@@ -742,7 +742,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       {
         name: 'with-values',
         kind: 'boolean',
-        doc: 'Ask the weaker question: can the requirements hold together AT THE VALUES THE FILE STATES? By default every feature carrying a literal value is released and only the structural axioms are kept, because a consistency question about a requirement set must not be answered by the values that happen to be in the file. Every verdict line names the mode it was computed in',
+        doc: 'Ask the weaker question: can the requirements hold together AT THE VALUES THE FILE STATES? By default every number the design states is released, because a consistency question about a requirement set must not be answered by the values that happen to be in the file. What a requirement states as a limit and what a package states as a constant stay as written, and so does every equation. Every verdict line names the mode it was computed in',
       },
       {
         name: 'minimize',
@@ -836,7 +836,7 @@ export const COMMANDS: readonly CommandSpec[] = [
         list: true,
         metavar: 'F',
         fallback: 'none — every value the file states is an axiom of the bound',
-        doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every value the file STATES and keeps every equation that says how a quantity is COMPUTED, which is the same rule `consistency` releases under',
+        doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every number the design states and keeps every equation that says how a quantity is COMPUTED, every limit a requirement states and every constant of a package, which is the same rule `consistency` releases under; a limit named here is released',
       },
       {
         name: 'with-requirements',
@@ -1122,7 +1122,7 @@ export function flagsFor(cmd: CommandSpec): FlagSpec[] {
 export function renderTopUsage(): string {
   const width = Math.max(...ALL_COMMANDS.map((c) => c.name.length));
   // EVERY judging contract, in one list: `refine` and `check-behaviour` each
-  // carry their own text (a refinement obligation reads no feature value and a
+  // carry their own text (a refinement obligation is not judged at the model's values and a
   // behavioural property has no solver behind it, so `verify`'s wording fits
   // neither) but both judge just the same, and a reader told only about
   // `verify`'s two would take their exit 1 for a load failure — which is its

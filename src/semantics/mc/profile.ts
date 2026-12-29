@@ -25,7 +25,7 @@
  * OMG's execution semantics, with PSSM, or with anybody else's reading.
  */
 
-import { MAX_COMPLETION } from './config';
+import { MAX_COMPLETION } from './budget';
 
 /** One field of the profile: what this tool does, and what decides it. */
 export interface ProfileField {

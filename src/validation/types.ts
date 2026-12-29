@@ -113,6 +113,8 @@ export interface Diagnostic {
   instance?: string;
   /** The relation a per-instance finding is about (its qualified name). */
   relation?: string;
+  /** The element of that relation, where the finding points at what gives an instance its value: two with no name share theirs. */
+  relationId?: string;
 }
 
 /**

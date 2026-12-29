@@ -3828,14 +3828,15 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
           ['rename Zd2', () => st().updateElement(feature(st().model, 'D2', 0).id, { declaredName: 'K2' })],
         ]));
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
-        // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named.
+        // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
+        // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
         const F = 'F/F/F/X';
         const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
         expect(out).toEqual([
-          { rename: { 'G::c4': ['?/?/?/?', '?/?/?/X'], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
+          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
           { delete: {}, rename: weaker42267, 'raw remove': weaker42267, 'rename N': renamedN42267 },
           { retarget: {}, delete: {}, 'raw rename': {}, 'retarget D2': {} },
           { rename: {}, delete: {}, 'rename Zd2': {} },
@@ -5633,6 +5634,39 @@ describe('google drive', () => {
       expect(st().model.all().some((e) => e.declaredName === 'Relay'), 'the edit is in the model').toBe(true);
       expect(gateway.textOf(id)).toContain('part def Relay;');
       expect(driveDirty(st())).toBe(false);
+    });
+
+    /**
+     * Applied, a text with a syntax error makes the parser's reading of it the model. Drive gets the text as typed;
+     * once the model is edited, what is written is the reading, and the strip says so. The copy in this browser may
+     * be the last good one: Save leaves it.
+     */
+    it('Save over the reading of a faulted text sends the text as typed, and after an edit says the file is only the reading — and leaves this browser’s copy', async () => {
+      const id = await attached();
+      const stored = spyAction('saveProject');
+      stored.spy.mockImplementation(async () => {});
+      try {
+        st().setTextBuffer(FAULTED);
+        st().applyText();
+        await whenLibrarySettled();
+        await runSave();
+        expect(gateway.textOf(id)).toBe(withFinalNewline(FAULTED));
+        expect(drive().notice, 'the file holds the text').toBeNull();
+
+        st().createElement('PartDefinition', st().model.roots().find((r) => r.attrs.isLibrary !== true)!.id, 'Relay');
+        await runSave();
+        expect(gateway.textOf(id)).toContain('part def Relay;');
+        expect(drive().notice?.message).toMatch(
+          /^Saved to Google Drive, but the model is only what could be read of a text with a syntax error at line \d+\./,
+        );
+
+        // Drive holds it: Save is the browser's, which keeps its copy.
+        await runSave();
+        expect(drive().notice?.message).toMatch(/^Not saved in this browser: /);
+        expect(stored.spy).not.toHaveBeenCalled();
+      } finally {
+        stored.restore();
+      }
     });
 
     it('sends nothing for a model the serializer refuses', async () => {
@@ -9266,11 +9300,11 @@ describe('a field’s change over text typed in the Text view and not applied', 
       expect(named('Other') && !named('Kite'), 'applied over the edit').toBe(true);
       expect(note(), 'an SDK edit is no field’s change').toBeNull();
 
-      // A faulted apply: its text is the model's, not typed.
+      // A faulted apply: its text is the model's, not typed, and what Save says is of the model.
       await openText('package Swarm {\n    blok bad;\n}\n', 'sysml');
       expect(st().textDirty).toBe(true);
       await runSave();
-      expect(note(), 'a faulted apply').toBeNull();
+      expect(note()?.message).toBe(DRIVE_MESSAGES.readingNotSaved(2));
 
       // A change over typed text, then that text applied: the next typed text is not one a change was made over.
       relay = await relayModel();
@@ -9342,7 +9376,7 @@ describe('the load health a check is judged under', () => {
     useAppStore.setState({ textBuffer: '', textDirty: false, diagnostics: [], serializeError: null });
   });
 
-  it('a text with a syntax error: Save writes it back, Export writes the recovered model; Simulate does not clear it; an edit regenerates the text', async () => {
+  it('a text with a syntax error: a Drive save writes it back, Export writes the recovered model; Simulate does not clear it; an edit regenerates the text', async () => {
     await apply(BROKEN_PART);
     const h = loadHealth();
     expect(h.saved?.parseErrors, 'Save keeps the text a faulted apply was made from').toBeGreaterThan(0);
@@ -9352,9 +9386,9 @@ describe('the load health a check is judged under', () => {
     expect(h.errors).toBeGreaterThan(0);
     expect(h.unwritable).toBeNull();
 
-    // Simulate replaces the Problems rows. A signal read off them would read 0 now.
+    // Simulate puts its own rows in Problems, beside the parse errors.
     st().simulate();
-    expect(st().diagnostics.some((d) => d.ruleId === 'parse'), 'Problems no longer holds the parse errors').toBe(false);
+    expect(st().diagnostics.some((d) => d.ruleId === 'parse'), 'Problems keeps the parse errors').toBe(true);
     expect(loadHealth().errors, 'the health is measured over the text').toBeGreaterThan(0);
     expect(loadHealth().saved?.parseErrors).toBe(h.saved?.parseErrors);
 

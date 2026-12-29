@@ -8,10 +8,12 @@ import { runActionFlow, executeBehavior, runStateMachine, type BehaviorExecution
 import { SimulationSession, simulateStateMachine } from '../../../src/semantics/simulate';
 import { reachReport } from '../../../src/semantics/mc/explore';
 import { behaviourReport } from '../../../src/semantics/mc/patterns';
-import { drawAction } from '../independent/actions';
+import { drawAction, drawActionWithOwn } from '../independent/actions';
+import { drawInheritedAction } from '../independent/inherited-actions';
 import { drawMachine } from '../independent/machine-models';
 import { TooMany, completionLeftOpen, emit, leaves, reachable, run as outcomesOf, type Machine, type Step } from '../independent/machine-runs';
 import { BESIDE_EVENTS, drawBeside } from '../independent/beside-models';
+import { drawGivenAnew } from '../independent/given-anew';
 import { emitBeside, everyRun, goesRound, type Beside } from '../independent/beside-runs';
 import { drawRegions, eventsOf } from '../independent/region-models';
 import { TooManyOrders, emitRegions, everyOrder } from '../independent/region-runs';
@@ -36,6 +38,30 @@ export async function compareActions(seeds: Seeds): Promise<Compared> {
   return tally.result;
 }
 
+/**
+ * The same with values of their own in the bodies of a loop, an `if`, a step and what a step performs. A run that is not complete shows
+ * no value that is not the one of the end: what it cannot tell it leaves out.
+ */
+export async function compareOwnValues(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('actions');
+  for await (const { model, drawn, idOf } of loaded(seeds, 20, drawActionWithOwn, tally)) {
+    for (const [seed, { text, ref }] of drawn) {
+      const run = runActionFlow(model, idOf(`${packageOf(seed)}::h::ac`));
+      if (run.complete) tally.definite('complete'); else tally.open(ref === 'diverges' ? 'not run to its end, and it has none' : 'not run to its end');
+      if (ref === 'diverges') { if (run.complete) tally.wrong(seed, 'AN END', 'the text gives none', text); continue; }
+      for (const v of ['x', 'g'] as const) {
+        // One that a run not complete does not name is no value it shows.
+        if (!run.valueStore.has(v) && !run.complete) { tally.open('a value left out'); continue; }
+        const got = run.valueStore.has(v) ? run.valueStore.get(v) : 0;
+        if (got === undefined) { tally.open('a value left out'); continue; }
+        tally.definite(run.complete ? 'a value at the end' : 'a value of a run not complete');
+        if (got !== ref[v]) tally.wrong(seed, run.complete ? 'ANOTHER VALUE' : 'A VALUE SHOWN THAT IS NOT TOLD', `${v} is ${String(got)}; the text gives ${ref[v]}${run.complete ? '' : `; ${run.unread?.join('; ')}`}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
 export async function compareRunValues(seeds: Seeds): Promise<Compared> {
   const tally = new Tally('values over a run');
   for await (const { model, drawn, idOf } of loaded(seeds, 20, drawRunOfValues, tally)) {
@@ -46,6 +72,31 @@ export async function compareRunValues(seeds: Seeds): Promise<Compared> {
         tally.definite('a value at the end');
         const got = run.valueStore.get(probe);
         if (got !== value) tally.wrong(seed, 'ANOTHER VALUE', `${probe} is ${String(got)}; the text gives ${value}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
+/**
+ * An action that has its steps from a definition and states some anew. A run that says it is complete ends as the text allows, with no
+ * other end beside it; and one that is not shows no value that is not the one of every end: what it cannot tell it leaves out.
+ */
+export async function compareInheritedActions(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('actions');
+  for await (const { model, drawn, idOf } of loaded(seeds, 20, drawInheritedAction, tally)) {
+    for (const [seed, { text, ends, one }] of drawn) {
+      const run = runActionFlow(model, idOf(`${packageOf(seed)}::h::ac`));
+      if (run.complete) tally.definite('complete'); else tally.open(one ? 'not run to its end, though it has one' : 'not run to its end, and it has several');
+      if (run.complete && !one) tally.wrong(seed, 'COMPLETE BUT ANOTHER ORDER ENDS OTHERWISE', JSON.stringify(ends), text);
+      for (const [name, may] of Object.entries(ends)) {
+        const shown = run.valueStore.has(name);
+        // What a run does not name it has not changed: it is what the text gives it, 0 for all of these.
+        if (!shown && (name.includes('.') || !run.complete)) continue;
+        const got = shown ? run.valueStore.get(name) : 0;
+        if (got === undefined) { tally.open(may.length === 1 && may[0] !== undefined ? 'a value left out that every end has' : 'a value left out that is not told'); continue; }
+        tally.definite(run.complete ? 'a value at the end' : 'a value of a run not complete');
+        if (may.length !== 1 || got !== may[0]) tally.wrong(seed, run.complete ? 'ANOTHER VALUE' : 'A VALUE SHOWN THAT IS NOT TOLD', `${name} is ${String(got)}; the text gives ${may.map(String).join(' or ')}${run.complete ? '' : `; ${run.unread?.join('; ')}`}`, text);
       }
     }
   }
@@ -192,17 +243,71 @@ export async function compareBeside(seeds: Seeds): Promise<Compared> {
       const named = (some: readonly { name: string }[]): string[] => some.map((s) => s.name);
       check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', named(walked.states.unreachable), (n) => all.states.has(n));
       check('dead', 'DEAD BUT A RUN TAKES IT', named(walked.transitions.dead), (n) => all.fired.has(n));
-      const endless = goesRound(b.st);
+      // Nor does an event come where the one beside it never comes to rest.
+      const endless = goesRound(b.st) || (b.other !== undefined && b.by !== undefined && goesRound(b.other));
       if (endless) tally.bump('goes round without an event');
       else if (never) tally.bump('its part is never there');
       else check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', named(walked.states.reachable), (n) => !whileThere.states.has(n));
-      for (const v of ['g', 'y'] as const) {
+      for (const v of b.starts === undefined ? (['g', 'y'] as const) : (['g', 'y', 'q'] as const)) {
         const k = seed % 4;
         const claim = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=${b.inner === true && v === 'g' ? 'i.g' : v} == ${k}` }).properties[0]!.claim;
         if (claim !== 'pass' && claim !== 'fail') { tally.open('property not decided'); continue; }
         tally.definite(`property: ${claim}`);
         if (claim === 'fail' && (endless || never)) continue;
         if (claim === 'fail' ? !whileThere.values[v].has(k) : all.values[v].has(k)) tally.wrong(seed, claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence ${v} == ${k}`, text);
+      }
+    }
+  }
+  return tally.result;
+}
+
+/** What a row says of itself where its values are given anew elsewhere. */
+const ITS_VALUES_ONLY = /for the values read where the machine is written/;
+
+/**
+ * The rows of a machine that several parts have, some with values of their own. The row of the machine as it is written is held to
+ * the runs from the values written there, and, unless it says that it is of those only, to those of every part; a row in a part, to its own.
+ */
+export async function compareGivenAnew(seeds: Seeds): Promise<Compared> {
+  const tally = new Tally('walk');
+  for await (const { model, drawn } of loaded(seeds, 15, drawGivenAnew, tally)) {
+    for (const walked of reachReport(model).machines) {
+      const seed = seedOf(walked.machine.qualifiedName);
+      const { m, text, at, own } = drawn.get(seed)!;
+      if (walked.machine.name !== 'st') continue;
+      const place = walked.instance?.qualifiedName.replace(/^P\d+::/, '');
+      const only = ITS_VALUES_ONLY.test(walked.qualification);
+      const runs = (starts: readonly { g: number; y: number }[]): ReturnType<typeof everyRun>[] => starts.map((start) => everyRun({ st: m, start }, BESIDE_EVENTS));
+      const here = runs([place === undefined ? own : at[place]!]);
+      const negative = [...here, ...(place === undefined && !only ? runs(Object.values(at)) : [])];
+      const what = place === undefined ? (only ? 'as written, and says so' : 'as written') : 'in a part';
+      if (walked.exhaustive) tally.definite(`walked to the end, ${what}`); else tally.open(walked.unsupported.length > 0 ? 'not walked' : 'not walked to the end');
+      const check = (kind: string, fault: string, names: readonly string[], isWrong: (name: string) => boolean): void => {
+        for (const n of names) {
+          tally.definite(`${kind}, ${what}`);
+          if (isWrong(n)) tally.wrong(seed, fault, `${n}, ${what} ${place ?? ''}`, text);
+        }
+      };
+      const named = (some: readonly { name: string }[]): string[] => some.map((s) => s.name);
+      check('unreachable', 'UNREACHABLE BUT A RUN STANDS IN IT', named(walked.states.unreachable), (n) => negative.some((r) => r.states.has(n)));
+      check('dead', 'DEAD BUT A RUN TAKES IT', named(walked.transitions.dead), (n) => negative.some((r) => r.fired.has(n)));
+      if (!goesRound(m)) check('reachable', 'REACHABLE BUT NO RUN STANDS IN IT', named(walked.states.reachable), (n) => !here.some((r) => r.states.has(n)));
+      if (place !== undefined) continue;
+      if (only && Object.values(at).every((v) => v.g === own.g && v.y === own.y)) tally.bump('says so, and no part has another value');
+      const k = seed % 4;
+      for (const v of ['g', 'y'] as const) {
+        const rows = behaviourReport(model, { machineId: walked.machine.id, pattern: `pattern=absence, scope=globally, p=${v} == ${k}` }).properties;
+        for (const row of rows) {
+          const part = / in P\d+::(.*)$/.exec(row.machine.qualifiedName)?.[1];
+          if (row.claim !== 'pass' && row.claim !== 'fail') { tally.open('property not decided'); continue; }
+          const onlyHere = ITS_VALUES_ONLY.test(row.qualification);
+          tally.definite(`property ${row.claim}, ${part === undefined ? (onlyHere ? 'as written, and says so' : 'as written') : 'in a part'}`);
+          if (row.claim === 'fail' && goesRound(m)) continue;
+          const its = runs([part === undefined ? own : at[part]!]);
+          const all = row.claim === 'pass' && part === undefined && !onlyHere ? [...its, ...runs(Object.values(at))] : its;
+          const met = all.some((r) => r.values[v].has(k));
+          if (met !== (row.claim === 'fail')) tally.wrong(seed, row.claim === 'pass' ? 'PASS BUT A RUN BREAKS IT' : 'FAIL BUT NO RUN BREAKS IT', `absence ${v} == ${k} ${part ?? ''}`, text);
+        }
       }
     }
   }

@@ -731,3 +731,24 @@ describe('a module the bridge gives up on has its pending call cancelled', () =>
     expect(fake.cancelled).toHaveLength(1);
   });
 });
+
+/**
+ * The dev server (`npm run dev`) serves the source as it stands, and a page has no `process`; a build replaces
+ * `process.env`, so only the dev server showed it: every solver check ended in `process is not defined`.
+ */
+describe('a check where there is no `process`, as in a page', () => {
+  it('answers', async () => {
+    const z3 = await backend();
+    vi.stubGlobal('process', undefined);
+    let settled: string;
+    try {
+      settled = await z3.check(SCRIPT).then(
+        (r) => r.status,
+        (err: unknown) => String(err),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(settled).toBe('sat');
+  });
+});

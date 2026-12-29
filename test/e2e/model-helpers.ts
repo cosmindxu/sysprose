@@ -124,7 +124,8 @@ export async function setPropValue(page: Page, id: string, value: string): Promi
   const field = page.getByTestId('prop-value');
   await expect(field).toBeVisible();
   await field.fill(value);
-  await expect.poll(() => attrOf(page, id, 'value')).toBe(value);
+  // A number typed is a number in the model, as the text's is.
+  await expect.poll(async () => String(await attrOf(page, id, 'value'))).toBe(value);
 }
 
 /** Select an element and rename it through the Properties "Name" field. */

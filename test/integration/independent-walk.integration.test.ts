@@ -1,6 +1,6 @@
 /** What the walk of a random state machine calls unreachable or dead, against every run of the machine. */
 import { it } from 'vitest';
-import { compareBeside, compareRegions, compareWalk } from '../support/compared/behaviour-answers';
+import { compareBeside, compareGivenAnew, compareRegions, compareWalk } from '../support/compared/behaviour-answers';
 import { holdTo } from '../support/compared/held-to';
 
 it('no run stands in a state called unreachable or takes a transition called dead', async () => {
@@ -17,4 +17,13 @@ it('nor where something beside the machine changes the values it reads', async (
 
 it('nor where it reads them by a path, is there twice itself, or is in a part that a state holds', async () => {
   await holdTo('walk', 225, (seeds) => compareBeside({ ...seeds, from: seeds.from + 1000 }), { comparisons: 1000, definite: 680 });
+}, 180_000);
+
+it('nor where it is a definition that a part in a state exhibits, or that a state is of', async () => {
+  // Seed 60018: only a kind of the machine around it leads back into the state that is of it.
+  await holdTo('walk', 200, (seeds) => compareBeside({ ...seeds, from: seeds.from + 50_000, also: [...(seeds.also ?? []), 60_018] }), { comparisons: 680, definite: 320 });
+}, 180_000);
+
+it('and what a row says where other parts give its values anew holds for all of them, or it says that it does not', async () => {
+  await holdTo('walk', 150, compareGivenAnew, { comparisons: 950, definite: 950 });
 }, 180_000);

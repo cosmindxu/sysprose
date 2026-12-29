@@ -35,7 +35,7 @@
  */
 
 import { noteText } from '../run-value';
-import { anyOf, isRunScope, runScope, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
+import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
@@ -56,7 +56,7 @@ import { resolveFullName } from '../bind';
 // are its result type, and importing them as types keeps this module free of a
 // run-time dependency on the interpreter it was lifted out of.
 import type { PerformedAction, StateFire } from '../execute';
-import { besideSentence, type Outside } from './outside';
+import { besideSentence, parametersFor, type Outside } from './outside';
 
 /* ─────────────────────── store, scope and effects ───────────────────────── */
 
@@ -473,10 +473,21 @@ export function currentInstance(): InstanceContext | undefined {
 export function combinedScope(model: Model, el: ElementRecord): RunScope {
   // Read in an instance, the machine's owner is that instance: its redefinitions are the values the guards read.
   const ownerId = el.ownerId != null && INSTANCE !== undefined && el.ownerId === INSTANCE.owner ? INSTANCE.instance : el.ownerId;
-  if (INSTANCE === undefined) return scopeOver(runScope(model, el.id), ownerId != null ? runScope(model, ownerId) : undefined);
+  const elsewhere = nearerIn(model, el.id);
+  if (INSTANCE === undefined) return scopeOver(runScope(model, el.id), ownerId != null ? runScope(model, ownerId) : undefined, elsewhere);
   // What the machine itself holds is written over the owner's features, and read there with the owner's values.
   const other = otherInInstance(model, INSTANCE);
-  return scopeOver(readInInstance(runScope(model, el.id), other), ownerId == null ? undefined : ownerId === INSTANCE.instance ? runScope(model, ownerId) : readInInstance(runScope(model, ownerId), other));
+  return scopeOver(readInInstance(runScope(model, el.id), other), ownerId == null ? undefined : ownerId === INSTANCE.instance ? runScope(model, ownerId) : readInInstance(runScope(model, ownerId), other), elsewhere);
+}
+
+/** {@link givenNearer} for `owner`, each name once. */
+function nearerIn(model: Model, owner: ElementId): (name: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (name) => {
+    let is = known.get(name);
+    if (is === undefined) known.set(name, (is = givenNearer(model, owner, name)));
+    return is;
+  };
 }
 
 /** The features of the instance's owner, at any depth, that the instance states anew. */
@@ -533,7 +544,7 @@ function cacheFor(model: Model): RegionCache {
   return fresh;
 }
 
-const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, nameOf: () => undefined, isA: () => false, single: () => false, facetsOf: () => ({}) });
+const NO_SCOPE: RunScope = Object.assign(() => undefined, { reading: () => undefined, feature: () => undefined, inside: () => undefined, around: () => undefined, outer: () => undefined, facets: () => undefined, rests: () => ({ on: new Set<ElementId>(), open: false }), joined: () => new Set<ElementId>(), denoted: () => undefined, known: (name: string) => name, mayMeet: () => true, written: () => undefined, starting: () => undefined, nameOf: () => undefined, isA: () => false, among: () => false, single: () => false, facetsOf: () => ({}) });
 
 /** The value scope a region's guards and effects are evaluated in. */
 export function regionScope(model: Model, regionId: ElementId): RunScope {
@@ -546,7 +557,7 @@ export function regionScope(model: Model, regionId: ElementId): RunScope {
   // states and the machine that hold it, as a guard written in it does (SysML v2 name resolution is lexical); the
   // owner's scope is the fallback, so a name the state itself declares still wins.
   const outer = el && el.eClass === 'StateUsage' && el.ownerId != null ? regionScope(model, el.ownerId) : undefined;
-  const scope = scopeOver(own, outer);
+  const scope = scopeOver(own, outer, nearerIn(model, regionId));
   cache.scopes.set(regionId, scope);
   return scope;
 }
@@ -1026,6 +1037,11 @@ function inheritedRegion(model: Model, id: ElementId, chain: readonly ElementId[
   for (const e of baseOut) if (!movedIds.has(e.id) && isUsage(e.eClass) && e.declaredName) taken.add(e.declaredName);
   const clash = ownKept.find((e) => isUsage(e.eClass) && e.declaredName !== undefined && taken.has(e.declaredName));
   if (clash) return refuse('redefined', clash.id, `${name(clash.id)} takes a name its general machine already holds`);
+  // `in x : Integer = 1;` as the first parameter is the first of the general, whatever it is called there (KerML 7.4.7.2). One
+  // under the same name is no other.
+  const otherName = (e: ElementRecord): ElementRecord | undefined => parametersFor(model, e).find((p) => p.declaredName !== e.declaredName);
+  const inPlace = ownKept.find((e) => e.ownerId === id && otherName(e) !== undefined);
+  if (inPlace) return refuse('redefined', inPlace.id, `${name(inPlace.id)} is by its place the parameter ${name(otherName(inPlace)!.id)} of its general machine`);
   // `parallel` is written on the machine, and what its general holds is performed as the general says: together with states or
   // steps of its own, one of the two would be read the other way.
   const together = [
@@ -1210,7 +1226,7 @@ export function seedStore(
     // `assign n := 5;` says what n becomes and declares no n; nor is a feature of an action in a machine one of the machine's.
     if (!isUsage(f.eClass) || f.eClass === 'AssignmentActionUsage' || (machine && insideAction(model, f, behavior.id))) continue;
     // One the behaviour redefines has the name of the one it redefines.
-    const name = f.declaredName ?? (f.ownerId === behavior.id && f.eClass === 'AttributeUsage' ? effectiveNameOf(model, f) : undefined);
+    const name = f.declaredName ?? (f.ownerId === behavior.id && !isActionStep(f) && !isKindOf(f.eClass, 'StateUsage') ? effectiveNameOf(model, f) : undefined);
     if (!name) continue;
     const v = literalValueOf(f);
     if (v !== undefined && replaced.has(f.id) && around.known(name) !== name) continue;
@@ -1219,7 +1235,7 @@ export function seedStore(
     // A step of an action may have a feature of a name that means another one around it. The run holds values by name:
     // the step's is not taken for the other, and where the step uses it neither is known.
     if (outer !== undefined && v !== undefined && f.ownerId !== behavior.id) {
-      const other = own.get(name) ?? outer.feature(name);
+      const other = own.get(name) ?? outer.around(name);
       if (other !== undefined && other.id !== f.id) {
         // One that is run on its own has its features then ({@link enterBehavior} in `../execute.ts`).
         if (apart?.(f.ownerId!) !== true && usesName(model, f.ownerId!, name)) store.set(name, undefined);
@@ -2260,7 +2276,18 @@ export function loopUnread(model: Model, loop: ElementRecord): string | undefine
     const head = (headsReadIn(text) ?? []).find((h) => names.has(h));
     if (head !== undefined) return `its condition \`${text}\` reads a feature of \`${head}\`, the body it goes round, by a path`;
   }
-  return undefined;
+  // One name for a feature of the body and one around it: what a loop asks is written outside the body, and a run has one value for the name.
+  const asked = ['guard', 'while', 'condition', 'until', 'from', 'to', 'step'].map((k) => strAttr(loop, k)).concat(strAttr(loop, 'collection')?.split('..'));
+  const heads = asked.flatMap((text) => headsReadIn(text) ?? []);
+  const owner = loop.ownerId === null ? undefined : model.get(loop.ownerId);
+  if (heads.length === 0 || owner === undefined) return undefined;
+  const bodies = [loop, ...kids.filter((c) => c.attrs.asBody === true)].map((b) => runScope(model, b.id));
+  const outer = combinedScope(model, owner);
+  const twice = heads.find((h) => {
+    const around = outer.feature(h) ?? outer.around(h);
+    return around !== undefined && bodies.some((b) => (b.feature(h) ?? around).id !== around.id);
+  });
+  return twice === undefined ? undefined : `what it asks reads \`${twice}\`, and its body has a \`${twice}\` of its own beside the one around it`;
 }
 
 const refusedHere = (model: Model, x: ElementRecord): string => `${quotedName(model, x)} holds a statement that was refused when the text was read (${String(x.attrs.stateFormRefused)})`;
@@ -2425,12 +2452,28 @@ function changeTriggerUnread(model: Model, machine: ElementRecord, descendants: 
   return undefined;
 }
 
+const isInnerState = (c: ElementRecord): boolean => (c.eClass === 'StateUsage' || c.eClass === 'ExhibitStateUsage') && c.attrs.stateSubaction === undefined;
+
+/** Does the entry, do or exit action `act` change or send something, or is it one that is not read? */
+const hasEffect = (model: Model, act: ElementRecord): boolean =>
+  EFFECTFUL.has(act.eClass) || act.attrs.stateSubactionRef === true || act.attrs.performsUnread !== undefined || model.descendants(act.id).some((d) => EFFECTFUL.has(d.eClass));
+
+/** Has the state `s` a transition or an action with an effect in it, at any depth, or in what it or a state in it is of? */
+function movesInside(model: Model, s: ElementRecord, seen = new Set<ElementId>()): boolean {
+  if (seen.has(s.id)) return false;
+  seen.add(s.id);
+  return (
+    model.children(s.id).some((c) => c.eClass === 'TransitionUsage' || (c.attrs.stateSubaction !== undefined ? hasEffect(model, c) : isInnerState(c) && movesInside(model, c, seen))) ||
+    generalizationsOf(model, s.id).some((g) => STATE_HOLDERS.has(g.eClass) && g.attrs.isLibrary !== true && movesInside(model, g, seen))
+  );
+}
+
 /**
  * Three shapes the interpreter and the explorer would read as a different machine, refused before either starts:
  *
- * - a nested state usage typed by, or subsetting, a state that owns transitions, effectful actions or states: it inherits them (§7.6: a usage
- *   inherits the features of its definition; §7.18.1: a non-parallel state with substates has exactly one active), but
- *   the machine's region holds only the usage's own body, so the state would complete as if it had none;
+ * - a nested state usage typed by, or subsetting, a state in which something moves or has an effect ({@link movesInside}): it
+ *   inherits them (§7.6: a usage inherits the features of its definition; §7.18.1: a non-parallel state with substates has exactly
+ *   one active), but the machine's region holds only the usage's own body, so the state would be walked as if it had none;
  * - two attributes of one name in the machine (one shadowing another in a nested state): the store is keyed by name,
  *   so an assignment to one would be read by a guard over the other (§7.5 resolves a name in its own namespace first);
  * - a transition whose target is neither a state nor an action (§8.3.18.9 validateTransitionUsageSuccession: the
@@ -2447,24 +2490,16 @@ function machineStructureRefusal(model: Model, machine: ElementRecord, descendan
       if (def === undefined || !STATE_HOLDERS.has(def.eClass) || def.attrs.isLibrary === true || def.id === machine.id) continue;
       const kids = model.children(def.id);
       const from = `${name(el)} is ${def.eClass === 'StateDefinition' ? 'typed by' : 'a subset of'} ${name(def)}`;
-      // Its transitions take events before the ones out of the state do (innermost first), and what its entry, do and exit
-      // actions change is read by the guards after them: `state b : BD;` was walked as an empty state, and both were lost.
-      // Where nothing leaves the state, nor one around it, and nothing it inherits has an effect, they stay inside it.
-      const around = new Set<ElementId>([el.id]);
-      for (let up = el.ownerId; up !== null && up !== machine.id; up = model.get(up)?.ownerId ?? null) around.add(up);
-      const left = descendants.some((x) => x.eClass === 'TransitionUsage' && around.has(x.source?.[0] ?? ''));
-      const acting = model.descendants(def.id).some((d) => EFFECTFUL.has(d.eClass) || (d.eClass === 'TransitionUsage' && d.attrs.effect !== undefined) || d.attrs.stateSubactionRef === true || d.attrs.performsUnread !== undefined);
-      if (kids.some((c) => c.eClass === 'TransitionUsage') && (left || acting)) {
-        return `${from}, whose transitions it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
+      // The states inside it are the usage's too: it stands in them, what they do is done, and their transitions take events before
+      // the ones out of it do. Walked as an empty state all of that was lost, and what only it leads to was called unreachable.
+      // Where they neither move nor do anything, the machine around them comes to the same without them, unless it waits for their end.
+      const completesOut = descendants.some((x) => x.eClass === 'TransitionUsage' && x.source?.[0] === el.id && isCompletion(x));
+      if (kids.some((c) => c.eClass === 'TransitionUsage' || (isInnerState(c) && (completesOut || movesInside(model, c))))) {
+        return `${from}, whose ${kids.some((c) => c.eClass === 'TransitionUsage') ? 'transitions' : 'states'} it inherits (SysML v2 §7.6, §7.18.1), and this reading walks only the state's own body; write them in the state to have them walked`;
       }
       const acts = kids.filter((c) => c.attrs.stateSubaction !== undefined);
-      if (acts.some((c) => c.attrs.stateSubactionRef === true || c.attrs.performsUnread !== undefined || model.descendants(c.id).some((d) => EFFECTFUL.has(d.eClass)))) {
+      if (acts.some((c) => hasEffect(model, c))) {
         return `${from}, whose entry, do or exit action it inherits (SysML v2 §7.6, §7.18.2), and this reading performs only the state's own; write it in the state to have it performed`;
-      }
-      // Its states alone move a verdict only through a completion transition, which waits on them.
-      const completesOut = descendants.some((x) => x.eClass === 'TransitionUsage' && x.source?.[0] === el.id && isCompletion(x));
-      if (completesOut && kids.some((c) => c.eClass === 'StateUsage')) {
-        return `${from}, whose states it inherits (SysML v2 §7.6, §7.18.1), and a completion transition leaves it; this reading walks only the state's own body, so it would complete at once`;
       }
     }
   }
@@ -2841,7 +2876,8 @@ function plainTouch(model: Model, x: ElementRecord): PlainTouch {
       out.writes.add('*');
     }
   }
-  if (out.own.size > 0 && x.declaredName !== undefined) out.writes.add(x.declaredName);
+  // Its own features are read by its name, or by that of the step it stands in the place of.
+  if (out.own.size > 0) for (const g of [x, ...redefinedClosure(model, x)]) if (g.declaredName !== undefined) out.writes.add(g.declaredName);
   touches.set(x.id, out);
   return out;
 }
@@ -3134,8 +3170,7 @@ function rootRefusal(model: Model, machineId: ElementId): string | undefined {
 
 /* ──────────────────────────── the configuration ─────────────────────────── */
 
-/** The default completion-chase budget, and the profile's `maxCompletion`. */
-export const MAX_COMPLETION = 64;
+export { MAX_COMPLETION } from './budget';
 
 /**
  * One configuration of a single region: everything the next step depends on.

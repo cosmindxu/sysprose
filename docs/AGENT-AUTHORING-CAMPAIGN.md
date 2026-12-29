@@ -139,7 +139,7 @@ one in this corpus was read and corrected by hand.
 | L4 | Semantic rules **authored as text** rather than built programmatically: duplicate name, blank name, port direction, requirement subject (missing, declared and inherited), specialization cycle, self-typed feature, value-type mismatch, dangling `then`, phantom port, connector with one end, unknown unit (in a value and in a constraint body), connection direction and type, signed literal, unit literal in a constraint body, derived-dimension mismatch, dimension clash, temperature difference, compound / qualified / information units | 24 |
 | L5 | Recovery and cascade: one bad declaration must not cost the other forty; a nested fault keeps the following declarations in their own bodies; an escaped relationship, an alias body and a hidden multi-line note each stay where they were written | 6 |
 | L6 | **Sufficiency invariants over the whole corpus** (see below; thirteen `it(` and one `it.each`, so the figure is the run's own row for `invariants.test.ts`, held by `docs-counts.test.ts` against `TEST-SUMMARY.md`) | 32 assertions (run-measured) |
-| L7 | The command-line contract: **every** exit-code contract, JSON shape, stdin, strict and `--no-library` modes, and every subcommand (`test/campaign/cli.test.ts` + `test/campaign/cli.sysprose.test.ts`) | 150 tests |
+| L7 | The command-line contract: **every** exit-code contract, JSON shape, stdin, strict and `--no-library` modes, and every subcommand (`test/campaign/cli.test.ts` + `test/campaign/cli.sysprose.test.ts`) | 152 tests |
 | L8 | **The verdict corpus**: known-answer models whose golden is the VERDICT, not a diagnostic list — every exit code, and both sides of `--allow-inconclusive` (`test/campaign/verification.test.ts`). Its one member in the fixture corpus above is `L8-evidence-stale`, because a stale verdict is reported by the CHECKER and not by an engine | 37 cases |
 | L9 | **The measurement**: can a model repair the file from the report alone? | `npm run bench` |
 
@@ -3252,19 +3252,15 @@ diagnostic follows. SysML v2 has only the `if` guard form, so there is nothing
 to disambiguate against — but an author who meant the arrow as the transition
 target gets a guard that reads as one and a target taken from the `then`.
 
-**The Properties panel writes a value as raw text.** The Value field calls
-`setAttr(id, 'value', <the typed string>)` (`src/ui/panels/Properties.tsx`), so
-hand-typing `-2.5` there re-creates exactly the string form the textual path
-stopped producing (`L4-signed-literal`): the panel is the one INTERACTIVE
-surface on which `attrs.value` can still arrive as a string rather than a
-number. It is not the only one — `applyChange` in `src/api/rest.ts` writes a
-commit's `attrs` into the model verbatim on both the create and the update path,
-so an API client can post the same string — but that surface is a caller's own
-payload, where the textual and panel paths are ours. Coercing it is
-a separate UI decision rather than an oversight — a value is legitimately
-textual sometimes (an expression, an FMI `INF`) and `setAttr` has one signature
-for every attribute, so the coercion rule has to be written per field, with the
-same care the mapper's bare-number guard needed.
+**A value given to the REST API as text is stored as text.** `applyChange` in
+`src/api/rest.ts` writes a commit's `attrs` into the model verbatim on both the
+create and the update path, so a client that posts `value: "-2.5"` stores the
+string form the textual path stopped producing (`L4-signed-literal`): a commit
+is a caller's own payload, in the shape the elements are stored in. The
+Properties panel's Value box and the SDK (`create`, `update`) no longer do: a
+value given there as text is read by the parser as the model's text would be
+(`src/text/value-text.ts`), a number as a number and its unit apart, and one the
+grammar does not read as a single value is kept as typed.
 
 **A tie no exact reading decides is undecided, and three readings are
 binary64 by definition.** The point evaluators decide a comparison by the
@@ -4616,9 +4612,9 @@ a γ that diverged from `propagateValues` would let a proof rest on an equality
 the rest of the tool does not believe, and every other surface — `checkConstraints`,
 the app, every existing report — honours exactly those two edge kinds.
 
-**A refinement obligation reads no feature value, and a decomposition is read
+**A part's own number neither proves nor refutes a refinement, and a decomposition is read
 off `satisfy`.** Cimatti's (3) and (4) quantify over the component behaviours,
-not over one design point, so `refine` asserts no feature-value axiom and
+not over one design point, so `refine` asserts no part's own number and
 `--free` has no meaning for it: `examples/uav-power-budget.sysml` refines whether
 its design point draws 607 W or 6 W. Which contracts are components of which
 system is likewise not guessed — a contract belongs to a part because the file

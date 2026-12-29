@@ -10,6 +10,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
 import { checkedRead, scopeFor, type Scope } from './evaluate-model';
+import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { evaluate, parseExpr } from './expr';
@@ -47,9 +48,13 @@ export interface RunScope extends Scope {
   joined(f: ElementRecord): ReadonlySet<ElementId>;
   /** The expression the value of `f` is written as, with the feature each name of it means where it is written. */
   written(f: ElementRecord): Written | undefined;
+  /** The same for the one its start value (`:=`) is written as. */
+  starting(f: ElementRecord): Written | undefined;
   nameOf(id: ElementId): string | undefined;
   /** Is `f` the feature `id`, or a redefinition of it? */
   isA(f: ElementRecord, id: ElementId): boolean;
+  /** Is the feature `id`, or one it redefines, among `on`? */
+  among(id: ElementId, on: ReadonlySet<ElementId>): boolean;
   /** Is `f` in no definition, so that every name that means it means one feature of one thing? */
   single(f: ElementRecord): boolean;
   facetsOf(f: ElementRecord): Facets;
@@ -76,10 +81,18 @@ const NO_FACETS: Facets = {};
 
 /** The scope of `contextId`. Every answer is kept: a scope is of one revision of the model. */
 export function runScope(model: Model, contextId: ElementId): RunScope {
-  const plain = scopeFor(model, contextId);
+  // A text this takes over from a definition elsewhere means by a name what it means there.
+  const others = new Map<string, boolean>();
+  const isOther = (name: string): boolean => {
+    let is = others.get(name);
+    if (is === undefined) others.set(name, (is = givenNearer(model, contextId, name)));
+    return is;
+  };
+  const known = <T>(read: (name: string) => T): ((name: string) => T | undefined) => (name) => (isOther(name) ? undefined : read(name));
+  const plain = known(scopeFor(model, contextId));
   const memo: DerivationMemo = new Map();
-  const readings = readingsIn(model, contextId, memo);
-  const defined = readingsIn(model, contextId, memo, true);
+  const readings = known(readingsIn(model, contextId, memo));
+  const defined = known(readingsIn(model, contextId, memo, true));
   const names = sharedDefinitions(model).scope(contextId, 'all');
   const ids = new Map<string, ElementId | undefined>();
   const idOf = (name: string): ElementId | undefined => {
@@ -109,6 +122,8 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     const g = f === undefined ? undefined : statedBy(model, f);
     return g === undefined || g.attrs.defaultValue === true || g.attrs.initialValue === true || typeof g.attrs.value === 'string';
   };
+  /** What the name is a feature of: the part before its last step, or what the scope is of. */
+  const partOf = (name: string): ElementId | undefined => (name.includes('.') ? around(name.slice(0, name.lastIndexOf('.')))?.id : contextId);
   const kept = new Map<string, Reading | undefined>();
   const reading = (name: string): Reading | undefined => {
     if (kept.has(name)) return kept.get(name);
@@ -130,6 +145,12 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
       if (d.q !== undefined) r = { q: d.q };
       else if (d.b !== undefined) r = { b: d.b };
       else r = boundReading(model, f) ?? r;
+    }
+    if (r !== undefined && !('refused' in r) && f !== undefined && subsetElsewise(model, f, partOf(name), r)) r = { refused: 'contradiction' };
+    if (r !== undefined && !('refused' in r) && f !== undefined) {
+      kept.set(name, r); // where two rest on each other
+      const at = partOf(name);
+      if (at !== undefined && restsElsewise(model, f, at, at === contextId ? reading : (n) => runScope(model, at).reading(n))) r = { refused: 'contradiction' };
     }
     if (r !== undefined && !('refused' in r) && id !== undefined && id === names.get(name)) {
       const check = checkedRead(model, contextId, name);
@@ -196,11 +217,66 @@ export function runScope(model: Model, contextId: ElementId): RunScope {
     rests: (f: ElementRecord) => restsOn(model, f.id),
     joined: (f: ElementRecord) => joinedTo(model, f),
     written: (f: ElementRecord) => writtenOf(model, f),
+    starting: (f: ElementRecord) => writtenOf(model, f, true),
     nameOf: (id: ElementId) => effectiveNameOf(model, model.require(id)),
     isA: (f: ElementRecord, id: ElementId) => f.id === id || redefinedClosure(model, f).some((x) => x.id === id),
+    among: (id: ElementId, on: ReadonlySet<ElementId>) => on.has(id) || redefinedClosure(model, model.require(id)).some((x) => on.has(x.id)),
     single: (f: ElementRecord) => !model.ancestors(f.id).some((a) => a.eClass.endsWith('Definition')),
     facetsOf: (f: ElementRecord) => declaredFacetsOf(model, f.id),
   });
+}
+
+/**
+ * Does something that subsets `f`, as the part `at` has it, have another value than `r`? Where `f` has one value, that is the value of
+ * both (KerML §7.3.4.4), and a `default` is not: it binds nothing (KerML §8.4.4.11).
+ */
+function subsetElsewise(model: Model, f: ElementRecord, at: ElementId | undefined, r: Reading): boolean {
+  if (at === undefined) return false;
+  const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
+  for (const g of [f, ...redefinedClosure(model, f)]) {
+    for (const s of valuedSubsets(model, g.id)) {
+      if (!line.has(s.of)) continue;
+      const v = valueDerivation(model, s.by.id, new Map());
+      if (!('b' in r ? v.b === r.b : 'q' in r && v.q !== undefined && near(quantityIn(v.q, undefined)?.magnitude, quantityIn(r.q, undefined)?.magnitude))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Does `f` rest on, or start from, another feature that has no one value in `at` for what subsets it there ({@link subsetElsewise})?
+ * `attribute g = m;` is not the default of m in `part h : H { attribute c :> m = 2; }`.
+ */
+function restsElsewise(model: Model, f: ElementRecord, at: ElementId, read: (name: string) => Reading | undefined): boolean {
+  const { subsets } = restsOf(model);
+  if (subsets.size === 0) return false;
+  const line = new Set([at, ...generalizationsOf(model, at).map((g) => g.id)]);
+  for (const id of new Set([...restsOn(model, f.id).on, ...(startsFrom(model, f.id) ?? [])])) {
+    const x = model.require(id);
+    const name = effectiveNameOf(model, x);
+    if (id === f.id || name === undefined || x.ownerId === null || !line.has(x.ownerId) || !(subsets.get(id) ?? []).some((s) => line.has(s.of))) continue;
+    const r = read(name);
+    if (r !== undefined && 'refused' in r && r.refused === 'contradiction') return true;
+  }
+  return false;
+}
+
+const near = (a: number | undefined, b: number | undefined): boolean => a !== undefined && b !== undefined && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
+/** A feature with a value that subsets one of one value, and the part whose feature it subsets: the one it is written in, or the one its path leads to. */
+export interface ValuedSubset {
+  readonly by: ElementRecord;
+  readonly of: ElementId;
+}
+
+/** The {@link ValuedSubset}s of a feature. */
+export function valuedSubsets(model: Model, id: ElementId): readonly ValuedSubset[] {
+  return restsOf(model).subsets.get(id) ?? [];
+}
+
+/** The asserted constraints that name a feature. */
+export function assertsOf(model: Model, id: ElementId): readonly ElementRecord[] {
+  return (restsOf(model).equations.get(id) ?? []).flatMap((n) => (n.by === undefined ? [] : [n.by]));
 }
 
 /** Does the check read what `r` says; where it reads nothing, may `r` stand (not one taken `from` a definition)? */
@@ -209,8 +285,7 @@ function agrees(r: Reading, check: ReturnType<typeof checkedRead>, from: boolean
   if (!('q' in r)) return true;
   if (check.si === undefined) return !from;
   // The check says it in SI or in the unit the feature declares.
-  const near = (v: number | undefined): boolean => v !== undefined && Math.abs(v - check.si!) <= 1e-9 * Math.max(Math.abs(v), Math.abs(check.si!));
-  return near(quantityIn(r.q, undefined)?.magnitude) || near(r.q.magnitude);
+  return near(quantityIn(r.q, undefined)?.magnitude, check.si) || near(r.q.magnitude, check.si);
 }
 
 /**
@@ -229,7 +304,10 @@ function featureIn(model: Model, holder: ElementId, name: string): ElementId | u
   // `alias xa for x;` is another name of x.
   const alias = [at, ...generalizationsOf(model, at).map((g) => g.id)].flatMap((o) => model.children(o)).find((c) => c.eClass === 'Membership' && c.declaredName === last && c.attrs.targetChain === undefined);
   const of = model.get(alias?.target?.[0] ?? '');
-  return of !== undefined && isUsage(of.eClass) ? of.id : undefined;
+  if (of !== undefined && isUsage(of.eClass)) return of.id;
+  // The name of a step that another stands in the place of here, under a name of its own: the text it inherits calls it by the first.
+  const stand = effectiveFeatures(model, at).filter((f) => f.eClass.endsWith('ActionUsage') && f.eClass !== 'AssignmentActionUsage' && redefinedClosure(model, f).some((g) => g.declaredName === last));
+  return stand.length === 1 ? stand[0]!.id : undefined;
 }
 
 /**
@@ -239,6 +317,12 @@ function featureIn(model: Model, holder: ElementId, name: string): ElementId | u
 function heldFurtherIn(model: Model, holder: ElementId, name: string): boolean {
   const reader = name.includes('.') ? undefined : sharedDefinitions(model).denote(holder).get(name)?.reader;
   return reader !== undefined && reader !== holder && !model.ancestors(holder).some((a) => a.id === reader);
+}
+
+/** Does an import or an alias nearer to `owner` give the first name of `name` to something else than the feature of that name further out? Then nothing further out is asked for it. */
+export function givenNearer(model: Model, owner: ElementId, name: string): boolean {
+  const head = name.split('.')[0]!;
+  return ownerWith(model, owner, head) === undefined && [owner, ...model.ancestors(owner).map((a) => a.id)].some((a) => featureIn(model, a, head) !== undefined);
 }
 
 /** The feature `name` means where it is written in `owner`: of the nearest element around that has its first name (KerML §8.2.3.5). */
@@ -308,8 +392,17 @@ function isOne(model: Model, f: ElementRecord): boolean {
   return typeof m !== 'string' || /^\[?\s*(?:[01]\s*\.\.\s*)?1\s*\]?$/.test(m.trim());
 }
 
+/**
+ * The nearest around `owner` that has a feature `head`; none where an import or an alias nearer still gives the name to something else, in
+ * `owner` or in what it takes its text from: a guard of `state def M` is written where M is.
+ */
 function ownerWith(model: Model, owner: ElementId, head: string): ElementId | undefined {
-  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) if (featureIn(model, at, head) !== undefined) return at;
+  for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
+    const found = featureIn(model, at, head);
+    if (found === undefined) continue;
+    // A general says what it says of the names around itself; one whose text does not say the name has nothing to do with it.
+    return isMeantElsewhere(model, owner, head, at, found) !== undefined ? undefined : at;
+  }
   return undefined;
 }
 
@@ -318,9 +411,9 @@ function statedBy(model: Model, f: ElementRecord): ElementRecord | undefined {
   return [f, ...redefinedClosure(model, f)].find((g) => g.attrs.value !== undefined && g.attrs.value !== null);
 }
 
-function writtenOf(model: Model, f: ElementRecord): Written | undefined {
+function writtenOf(model: Model, f: ElementRecord, start = false): Written | undefined {
   const g = statedBy(model, f);
-  if (g === undefined || g.ownerId === null || typeof g.attrs.value !== 'string' || g.attrs.initialValue === true) return undefined;
+  if (g === undefined || g.ownerId === null || typeof g.attrs.value !== 'string' || (g.attrs.initialValue === true) !== start) return undefined;
   const owner = g.ownerId;
   return {
     text: typeof g.attrs.unit === 'string' ? `(${g.attrs.value}) [${g.attrs.unit}]` : g.attrs.value,
@@ -330,13 +423,13 @@ function writtenOf(model: Model, f: ElementRecord): Written | undefined {
 }
 
 /** {@link restsOn}, and the asserted equations by the features they name, kept for one revision of the model. */
-const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]>; near: Map<ElementId, Near[]>; joined: Map<ElementId, ReadonlySet<ElementId>>; one: Map<ElementId, ReadonlySet<ElementId>> }>();
+const RESTS = new WeakMap<Model, { rev: number; on: Map<ElementId, Rests>; equations: Map<ElementId, Named[]>; bound: Map<ElementId, ElementId[]>; near: Map<ElementId, Near[]>; joined: Map<ElementId, ReadonlySet<ElementId>>; one: Map<ElementId, ReadonlySet<ElementId>>; subsets: Map<ElementId, ValuedSubset[]> }>();
 /** A feature another one subsets, or that subsets it; `same` where the subsetted one has one value, so that both have it (KerML §7.3.4.4). */
 interface Near {
   readonly id: ElementId;
   readonly same: boolean;
 }
-type Named = { ids: ElementId[]; open: boolean };
+type Named = { ids: ElementId[]; open: boolean; by?: ElementRecord };
 
 /** The features the names of `text` mean in `owner`. */
 function namedIn(model: Model, text: string, owner: ElementId): Named {
@@ -357,6 +450,29 @@ function restsOn(model: Model, id: ElementId): Rests {
   if (hit !== undefined) return hit;
   const out = restingOn(model, id, kept);
   kept.on.set(id, out);
+  return out;
+}
+
+/**
+ * What the start value (`:=`) of a feature is worked out from, once, when what has it begins (KerML §7.4.11): the features its
+ * expression names, all they rest on, and what those of them started from that have such a value themselves. `undefined` where it has none.
+ */
+export function startsFrom(model: Model, id: ElementId): ReadonlySet<ElementId> | undefined {
+  const started = (f: ElementRecord | undefined): f is ElementRecord & { ownerId: ElementId } => f?.ownerId != null && f.attrs.initialValue === true && typeof f.attrs.value === 'string';
+  const f = model.get(id);
+  if (!started(f)) return undefined;
+  const out = new Set<ElementId>();
+  const queue = [f];
+  for (const g of queue) {
+    for (const n of namedIn(model, g.attrs.value as string, g.ownerId).ids) {
+      for (const on of restsOn(model, n).on) {
+        if (out.has(on)) continue;
+        out.add(on);
+        const h = model.get(on);
+        if (started(h)) queue.push(h);
+      }
+    }
+  }
   return out;
 }
 
@@ -411,7 +527,7 @@ export function oneWith(model: Model, f: ElementRecord): ReadonlySet<ElementId> 
 function restsOf(model: Model): Kept {
   let kept = RESTS.get(model);
   if (kept === undefined || kept.rev !== model.rev) {
-    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map(), near: new Map(), joined: new Map(), one: new Map() };
+    kept = { rev: model.rev, on: new Map(), equations: new Map(), bound: new Map(), near: new Map(), joined: new Map(), one: new Map(), subsets: new Map() };
     for (const members of bindingEquivalenceClasses(model)) for (const m of members) kept.bound.set(m, members);
     for (const kind of ['Subsetting', 'ReferenceSubsetting']) {
       for (const r of model.ofKind(kind)) {
@@ -422,13 +538,17 @@ function restsOf(model: Model): Kept {
             const same = isOne(model, b);
             kept.near.set(from, [...(kept.near.get(from) ?? []), { id: to, same }]);
             kept.near.set(to, [...(kept.near.get(to) ?? []), { id: from, same }]);
+            if (!same || a.ownerId === null || (statedBy(model, a) === undefined && !kept.bound.has(a.id))) continue;
+            const chain = r.attrs.chain;
+            const of = typeof chain === 'string' && chain.includes('.') ? featureFrom(model, a.ownerId, chain.slice(0, chain.lastIndexOf('.'))) : a.ownerId;
+            kept.subsets.set(to, [...(kept.subsets.get(to) ?? []), { by: a, of: of ?? a.id }]);
           }
         }
       }
     }
     for (const c of model.ofKind('ConstraintUsage')) {
       if (c.attrs.isLibrary === true || c.ownerId === null || typeof c.attrs.expression !== 'string' || !isAsserted(c)) continue;
-      const named = namedIn(model, c.attrs.expression, c.ownerId);
+      const named = { ...namedIn(model, c.attrs.expression, c.ownerId), by: c };
       for (const i of new Set(named.ids)) kept.equations.set(i, [...(kept.equations.get(i) ?? []), named]);
     }
     RESTS.set(model, kept);
@@ -475,30 +595,34 @@ function boundReading(model: Model, f: ElementRecord): Reading | undefined {
 }
 
 /** `first`, then `then` for a name it has nothing for. */
-export function scopeOver(first: RunScope, then: RunScope | undefined): RunScope {
+export function scopeOver(first: RunScope, then: RunScope | undefined, elsewhere: (name: string) => boolean = () => false): RunScope {
   if (then === undefined) return first;
-  const has = (name: string): boolean => first.feature(name) !== undefined || first(name) !== undefined;
+  // A name that an import or an alias nearer gives to something else is not asked of `then`.
+  const its = (name: string) => (elsewhere(name) ? undefined : then.feature(name));
+  const has = (name: string): boolean => elsewhere(name) || first.feature(name) !== undefined || first(name) !== undefined;
   const knowns = new Map<string, string>();
   return Object.assign((name: string) => (has(name) ? first(name) : then(name)), {
     reading: (name: string) => (has(name) ? first.reading(name) : then.reading(name)),
-    feature: (name: string) => first.feature(name) ?? then.feature(name),
-    around: (name: string) => first.feature(name) ?? then.feature(name) ?? first.around(name),
-    denoted: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.denoted(name) : first.denoted(name)),
+    feature: (name: string) => first.feature(name) ?? its(name),
+    around: (name: string) => first.feature(name) ?? its(name) ?? first.around(name),
+    denoted: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.denoted(name) : first.denoted(name)),
     known: (name: string) => {
       let k = knowns.get(name);
-      if (k === undefined) knowns.set(name, (k = first.feature(name) === undefined && then.feature(name) !== undefined ? then.known(name) : first.known(name)));
+      if (k === undefined) knowns.set(name, (k = first.feature(name) === undefined && its(name) !== undefined ? then.known(name) : first.known(name)));
       return k;
     },
-    mayMeet: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.mayMeet(name) : first.mayMeet(name)),
-    outer: (name: string) => (has(name) || then.feature(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
+    mayMeet: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.mayMeet(name) : first.mayMeet(name)),
+    outer: (name: string) => (has(name) || its(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
     stale: (name: string) => (has(name) ? first.stale?.(name) : then.stale?.(name)) === true,
     inside: (name: string) => first.inside(name) ?? then.inside(name),
-    facets: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
+    facets: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
     rests: first.rests,
     joined: first.joined,
     written: first.written,
+    starting: first.starting,
     nameOf: first.nameOf,
     isA: first.isA,
+    among: first.among,
     single: first.single,
     facetsOf: first.facetsOf,
   });
@@ -592,6 +716,17 @@ function changedIn(store: ReadonlyMap<string, unknown>, scope: RunScope): Map<st
 /** The key a store holds for every feature of the last name of `name`, where one of them was changed and which is not told; for every one there is without it. */
 export const anyOf = (name?: string): string => (name === undefined ? '*' : `*.${name.split(/::|\./).at(-1)!}`);
 
+/** The key a store holds for a feature the run has changed while another hides its name: what rests on it is not told there. */
+export const hiddenKey = (id: ElementId): string => `*${id}`;
+
+/** The keys of the features of `names` the run has changed ({@link hiddenKey}). */
+export function hiddenChanges(names: readonly string[], store: ReadonlyMap<string, unknown>, scope: RunScope): string[] {
+  const changed = names.length === 0 ? undefined : changedIn(store, scope);
+  return names.flatMap((n) => (changed?.has(n) === true ? [hiddenKey(changed.get(n)!.id)] : []));
+}
+
+const hiddenIn = (keys: Iterable<string>): ElementId[] => [...keys].filter((n) => n.startsWith('*') && n.length > 1 && !n.startsWith('*.')).map((n) => n.slice(1));
+
 /** Is `name` what one step held, while the store has the one it would mean here by its path (`o` of a second step beside `a.o`)? */
 function leftOver(store: ReadonlyMap<string, unknown>, scope: RunScope, name: string): boolean {
   const g = name.includes('.') || scope.feature(name) !== undefined ? undefined : scope.inside(name);
@@ -601,10 +736,21 @@ function leftOver(store: ReadonlyMap<string, unknown>, scope: RunScope, name: st
   });
 }
 
+/** Has the run changed something the start value of `f` is worked out from? */
+export function startMoved(model: Model, f: ElementRecord, store: ReadonlyMap<string, unknown>, scope: RunScope): boolean {
+  const from = startsFrom(model, f.id);
+  return from !== undefined && ([...changedIn(store, scope).values()].some((g) => [...from].some((id) => scope.isA(g, id))) || hiddenIn(store.keys()).some((id) => scope.among(id, from)));
+}
+
+/** The start value of `f`, which is `name` in `scope`, worked out now: over what the run holds as what has it begins (KerML §7.4.11). */
+export const startInRun = (name: string, f: ElementRecord, store: ReadonlyMap<string, unknown>, scope: RunScope): unknown => readerOf(store, scope).begun(name, f);
+
 interface Reader {
   /** Is the value of `name` the one the run has for it, and not the one of the text? */
   holds(name: string): boolean;
   held(name: string): unknown;
+  /** What `name` starts from, where it begins now. */
+  begun(name: string, f: ElementRecord): unknown;
 }
 
 /**
@@ -636,12 +782,19 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     // What a binding joins to a value the run changed is not what its text says any more (`r default = a / b; bind r = w;`, w set).
     const joined = scope.joined(scope.denoted(name) ?? f);
     if ([...(changed ?? [])].some(([, g]) => [...joined].some((id) => scope.isA(g, id)))) return undefined;
-    const w = following.size < FOLLOW && !following.has(name) ? scope.written(f) : undefined;
-    if (w === undefined) return undefined;
+    return follow(name, scope.written(f));
+  };
+  const follow = (name: string, w: Written | undefined): unknown => {
+    if (w === undefined || following.size >= FOLLOW || following.has(name)) return undefined;
     const dot = name.lastIndexOf('.');
     const here = new Map<string, string>();
     for (const n of quantityRefsIn(w.text) ?? []) {
       const meant = w.meant(n);
+      // The item of the loop it is written in.
+      if (meant === undefined && scope.locals?.has(n) === true && store.has(n)) {
+        here.set(n, n);
+        continue;
+      }
       const inIt = dot < 0 ? undefined : `${name.slice(0, dot)}.${n}`;
       const as = [inIt, dot >= 0 && meant !== undefined && w.beside(meant) ? undefined : n].find((c) => {
         const g = c === undefined ? undefined : scope.around(c);
@@ -686,6 +839,9 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     wild ??= [...store.keys()].filter((n) => n.startsWith('*'));
     if (wild.length === 0) return false;
     const rests = f === undefined ? undefined : scope.rests(scope.denoted(name) ?? f);
+    const hidden = hiddenIn(wild);
+    if (rests !== undefined && hidden.some((id) => rests.open || scope.among(id, rests.on))) return true;
+    if (hidden.length === wild.length) return false;
     return wild.includes(anyOf()) || wild.includes(anyOf(name)) || rests === undefined || rests.open || [...rests.on].some((id) => wild!.includes(anyOf(scope.nameOf(id) ?? '')));
   };
   const holds = (name: string): boolean => {
@@ -721,7 +877,7 @@ function readerOf(store: ReadonlyMap<string, unknown>, scope: RunScope): Reader 
     else settled.add(name);
     return followed.has(name);
   };
-  const reader: Reader = { holds, held: (name) => (followed.has(name) ? followed.get(name) : store.get(name)) };
+  const reader: Reader = { holds, held: (name) => (followed.has(name) ? followed.get(name) : store.get(name)), begun: (name, f) => follow(name, scope.starting(f)) };
   return reader;
 }
 

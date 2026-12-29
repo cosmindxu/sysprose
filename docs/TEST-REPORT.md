@@ -40,16 +40,16 @@ The figures of each release, wrong answers and share answered among them, are in
 | **Unit/integration runner** | Vitest + jsdom + Testing Library |
 | **E2E runner** | Playwright, headless Chromium (four spec files at once on 12 cores or more, one in CI; fullyParallel off) |
 | **App under test (E2E)** | Production build served by `vite preview` at `http://localhost:4173` |
-| **Date** | 2026-12-27 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
-| **Vitest checks** | **9198 passed / 0 failed / 0 skipped** across **249 files** |
-| &nbsp;&nbsp;— unit | 6935 passed across 190 files |
-| &nbsp;&nbsp;— integration | 1555 passed across 42 files |
+| **Date** | 2026-12-29 (this table, §5's totals and §7 are one run — `test/unit/docs-counts.test.ts` holds the four documents that quote it to the same figures) |
+| **Vitest checks** | **11170 passed / 0 failed / 0 skipped** across **295 files** |
+| &nbsp;&nbsp;— unit | 7354 passed across 202 files |
+| &nbsp;&nbsp;— integration | 3106 passed across 76 files |
 | &nbsp;&nbsp;— conformance | 71 passed across 4 files |
 | &nbsp;&nbsp;— server (HTTP/OSLC) | 55 passed across 7 files |
 | &nbsp;&nbsp;— interop | 10 passed across 1 file |
-| &nbsp;&nbsp;— campaign (L6–L8) | 572 passed across 5 files |
-| **E2E scenarios** | **243 passed / 0 failed / 0 flaky / 0 skipped** across **85 spec files** |
-| **Grand total** | **9441 automated checks passed / 0 failed** |
+| &nbsp;&nbsp;— campaign (L6–L8) | 574 passed across 5 files |
+| **E2E scenarios** | **245 passed / 0 failed / 0 flaky / 0 skipped** across **86 spec files** |
+| **Grand total** | **11415 automated checks passed / 0 failed** |
 
 > **Previously the one failure**, now fixed: `conformance › Systems Library/
 > Actions.sysml › parses with 0 errors`. The OMG corpus (an *external,
@@ -274,7 +274,7 @@ wired relationship.
 | Interaction | Covered by | Result | Screenshot |
 |---|---|---|---|
 | Validate flags duplicate name → navigable row | `E validation`; `E panels-problems-text` | PASS | `06b-problem-selected` |
-| Validation engine — all 85 rules (pos/neg) | `U validation.rules` (203 cases); `I pipeline.validate` | PASS | — |
+| Validation engine — all 85 rules (pos/neg) | `U validation.rules` (205 cases); `I pipeline.validate` | PASS | — |
 | Check → constraint-check rows (satisfied/violated) | `E simulate-check`, `E toolbar-lifecycle`; `U semantics.constraints` | PASS | `simcheck-check` |
 | Simulate action flow → ordered trace in Problems | `E simulate`, `E simulate-check` (`ignite`→`accelerate`) | PASS | `simcheck-action` |
 | Simulate state machine → state trace in Problems | `E simulate-check` (`idle`→`running`) | PASS | `simcheck-state` |
@@ -621,23 +621,23 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 <!-- BEGIN GENERATED constraint-classes:test-report (scripts/gen-constraint-classes.ts; npm run classes) -->
 | Cell | Rows | Models | Encoder tests | Decided golden rows | Agreeing table rows (probes) | Table rows against | Battery cells | Level |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `ground` | 1 | 1 | 1 | 0 | 4 (4) | 0 | none | `experimental` |
+| `ground` | 1 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `bool` | 54 | 3 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `lra` | 491 | 73 | 2 | 6 | 785 (348) | 2 | none | `tested` |
+| `lra` | 489 | 72 | 2 | 6 | 797 (353) | 0 | none | `differential-tested` |
 | `lira` | 15 | 13 | 1 | 1 | 0 (0) | 0 | none | `tested` |
 | `nra-poly/pinned` | 6 | 1 | 1 | 0 | 2 (2) | 0 | none | `experimental` |
 | `nra-poly/free` | 1 | 1 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
 | `nra-div/pinned` | 17 | 9 | 1 | 1 | 8 (6) | 0 | none | `tested` |
-| `units` | 103 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
+| `units` | 102 | 41 | 2 | 5 | 28 (15) | 0 | none | `differential-tested` |
 | `text-as-real` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
-| `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 2 | none | `experimental` |
-| `stated-value` | 313 | 79 | 1 | 7 | 739 (315) | 0 | none | `differential-tested` |
-| `defining-equation` | 20 | 15 | 1 | 2 | 69 (42) | 0 | none | `differential-tested` |
-| `bind-equality` | 9 | 5 | 1 | 0 | 237 (141) | 0 | none | `experimental` |
+| `partial-context` | 2 | 2 | 1 | 0 | 0 (0) | 0 | none | `experimental` |
+| `stated-value` | 312 | 78 | 1 | 7 | 751 (320) | 0 | none | `differential-tested` |
+| `defining-equation` | 18 | 14 | 1 | 2 | 68 (41) | 0 | none | `differential-tested` |
+| `bind-equality` | 10 | 6 | 1 | 0 | 236 (141) | 0 | none | `experimental` |
 | `asserted-fact` | 29 | 9 | 1 | 0 | 31 (18) | 0 | none | `experimental` |
-| `requirement-clause` | 239 | 62 | 1 | 7 | 460 (273) | 0 | none | `differential-tested` |
-| `inherited-context` | 2 | 1 | 1 | 0 | 92 (84) | 0 | none | `experimental` |
-| `per-instance` | 1 | 1 | 1 | 0 | 327 (167) | 2 | none | `experimental` |
+| `requirement-clause` | 239 | 62 | 1 | 7 | 464 (274) | 0 | none | `differential-tested` |
+| `inherited-context` | 2 | 1 | 1 | 0 | 95 (87) | 0 | none | `experimental` |
+| `per-instance` | 1 | 1 | 1 | 0 | 333 (169) | 0 | none | `experimental` |
 | `fence/no-formal-clause` | 40 | 7 | 1 | — | — | — | none | `fenced` |
 | `fence/unparseable` | 1 | 1 | 1 | — | — | — | none | `unpinned` |
 | `fence/unresolved-name` | 10 | 4 | 2 | — | — | — | none | `fenced` |
@@ -655,7 +655,7 @@ Fact counts, not test-title counts: each row below is counted with no solver fro
 
 Playwright, headless Chromium, against the built app at `:4173`
 (`test-results/e2e-results.json`; HTML at `playwright-report/index.html`). All
-**243** scenarios across **85** spec files passed (0 flaky, 0 skipped). (The
+**245** scenarios across **86** spec files passed (0 flaky, 0 skipped). (The
 per-row table below is hand-authored and lags the authoritative total; the
 regroup-workbench rows are appended at the end, followed by the
 model-manipulation rows 53–61, the untouched-affordance rows 62–70, the
@@ -1014,9 +1014,9 @@ narrowed subset.
 
 **Bottom line.** With F1–F5 complete **and the full UI interaction surface now
 end-to-end tested**, this tool touches **every pillar** of the OMG
-SysML v2 standard family — all six read **Covered** — with **9441 green automated
-checks** (**9198** unit/integration/conformance/server/interop/campaign across **249 files**,
-**0 skips**, + **243 E2E** across **85 spec files**) and no failures. The report now
+SysML v2 standard family — all six read **Covered** — with **11415 green automated
+checks** (**11170** unit/integration/conformance/server/interop/campaign across **295 files**,
+**0 skips**, + **245 E2E** across **86 spec files**) and no failures. The report now
 **covers all features and all user–tool interactions** (§2): the entire toolbar and
 project lifecycle, keyboard shortcuts, all 17 view switches, the full Explorer
 interaction surface, every Properties field with unit conversion, palette
@@ -1034,12 +1034,12 @@ pilot round-trip is a **representative** exchange, not a full-model migration (�
 
 ---
 
-*End of report. Counts and verdicts derived from a live `vitest run` (9198 passed /
-0 skipped across 249 files) and Playwright (243/243 across 85 spec files), plus
+*End of report. Counts and verdicts derived from a live `vitest run` (11170 passed /
+0 skipped across 295 files) and Playwright (245/245 across 86 spec files), plus
 `scripts/grammar-coverage.ts` (100%, 94/94), `scripts/pilot-roundtrip.ts` (self
 round-trip, EQUIVALENT), `scripts/pilot-write-roundtrip.ts` (the live
 verdict-bearing write probe — see `docs/CONFORMANCE.md` §6.1) and
 `src/library/std/manifest.json` (38,761 elements / 98 packages) — the Vitest and
-Playwright figures re-measured on 2026-10-08, the rest on 2026-09-16; the prose sections below it date from the 2026-07-03 run they
+Playwright figures re-measured on 2026-12-29, the rest on 2026-09-16; the prose sections below it date from the 2026-07-03 run they
 describe. See `docs/CONFORMANCE.md` for the full scorecard and
 `docs/FEATURE-PARITY.md` for the parity matrix vs. mainstream MBSE tools.*

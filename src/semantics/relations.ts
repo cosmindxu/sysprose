@@ -31,7 +31,7 @@
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
 import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
-import { resolveFullName } from './bind';
+import { isGivenNearer, isMeantElsewhere, resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
   boundTo,
@@ -1405,14 +1405,18 @@ export function mergedScope(
   outer: ElementId | undefined,
   inner: ElementId,
   text?: string,
+  /** The element the text is written in, where that is not `outer`: a value a definition states, read in a part of it. */
+  writtenIn?: ElementId,
 ): Map<string, ElementId> {
   const definitions = sharedDefinitions(model);
   const out = outer !== undefined ? new Map(definitions.scope(outer, 'all')) : new Map<string, ElementId>();
-  for (const [k, v] of definitions.scope(inner, 'all')) if (!out.has(k)) out.set(k, v);
+  // A body that was put in is written in the names of the owner: a parameter is none of them ({@link ./constraint-bodies}).
+  const itself = model.get(inner)?.attrs.bodyPutIn !== true || outer === undefined;
+  if (itself) for (const [k, v] of definitions.scope(inner, 'all')) if (!out.has(k)) out.set(k, v);
   if (outer === undefined || text === undefined) return out;
-  const lexical = lexicalPaths(model, definitions, outer, text);
+  const lexical = lexicalPaths(model, definitions, outer, text, writtenIn);
   if (lexical.size === 0) return out;
-  const heads = headsOf(definitions, inner);
+  const heads = itself ? headsOf(definitions, inner) : new Set<string>();
   for (const [k, v] of lexical) if (!heads.has(headOf(k)) && !out.has(k)) out.set(k, v.id);
   return out;
 }
@@ -1464,8 +1468,9 @@ function dottedOf(definitions: Definitions, pkg: ElementId): ReadonlyMap<string,
  * enclosing one), with the package each is read in: `q2.p.x` in q1's body,
  * where q2 is q1's sibling in the package. Only a DOTTED name, whose first
  * segment no nearer scope answers — `outer`'s own, then each owner's on the
- * way up, an enclosing usage's included — so a name of the body's own or its
- * owner's shadows it, and a bare name reads as it did. Only a PACKAGE's: its
+ * way up, an enclosing usage's included, nor an import or an alias there — so
+ * a name of the body's own or its owner's shadows it, and a bare name reads as
+ * it did. Only a PACKAGE's: its
  * usage's feature is one feature wherever it is read, where an enclosing
  * usage's may be another in each instance of it. A path no package answers
  * stays unresolved (`unresolved-name`), and so does one whose value an
@@ -1478,6 +1483,7 @@ function lexicalPaths(
   definitions: Definitions,
   outer: ElementId,
   text: string,
+  writtenIn?: ElementId,
 ): ReadonlyMap<string, { id: ElementId; at: ElementId }> {
   const out = new Map<string, { id: ElementId; at: ElementId }>();
   const near: ReadonlySet<string>[] = [headsOf(definitions, outer)];
@@ -1489,6 +1495,14 @@ function lexicalPaths(
       const denoted = definitions.denote(o);
       for (const [head, entries] of dottedOf(definitions, o)) {
         if (!text.includes(head) || near.some((h) => h.has(head))) continue;
+        // An import or an alias nearer than `o` may give the name and is no feature there: what the loader takes it for decides.
+        const its = definitions.scope(o, 'all').get(head);
+        const by = its === undefined ? undefined : writtenIn === undefined || writtenIn === outer ? isMeantElsewhere(model, outer, head, o, its) : isGivenNearer(model, writtenIn, head, o, its, true) ? writtenIn : undefined;
+        if (by !== undefined) {
+          // Written elsewhere, it is what it is there: read on from that place, where a package there has it.
+          if (by !== outer) for (const [k, v] of lexicalPaths(model, definitions, by, text)) if (headOf(k) === head && !out.has(k)) out.set(k, v);
+          continue;
+        }
         for (const [k, id] of entries) {
           if (out.has(k)) continue;
           // Only a path whose value is its feature's own (the symbol every engine reads it by): one an instance

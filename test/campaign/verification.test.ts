@@ -1452,7 +1452,7 @@ describe('L8 — consistency: a requirement set, and the subset that conflicts',
       'UAVSurveillanceSystem::AirVehicle::mtow',
     );
     expect(released.released).toContain('UAVSurveillanceSystem::AirVehicle::cruisePower');
-    expect(released.groups[0].detail).toContain('every literal feature value released');
+    expect(released.groups[0].detail).toContain('every number the design states released');
     // And the point the solver chose is NOT the model's own, precisely because
     // the model's own values were not asserted.
     const mtow = released.groups[0].witness.find((w) => w.symbol.endsWith('::mtow'));
@@ -2253,7 +2253,7 @@ describe('L8 — the verification-case method gate', () => {
     expect(forgiven.exitCode, '`verification/no-property` is not').toBe(2);
   });
 
-  it('finds both spellings, and says which one a traceability matrix could have seen', async () => {
+  it('finds both spellings, and the traceability matrix has the same links', async () => {
     const model = await modelFor(EXAMPLE);
     const r = await casesOf(EXAMPLE);
     const found = r.cases.cases.flatMap((c) =>
@@ -2264,29 +2264,16 @@ describe('L8 — the verification-case method gate', () => {
       'UAVSurveillanceVerification::linkQualification -objective-> UAVSurveillanceVerification::RangeRequirement',
       'UAVSurveillanceVerification::massBench -relationship-> UAVSurveillanceVerification::MassRequirement',
     ]);
-    // THE CROSS-CHECK, and the reason it is not an equality. `trace --relation
-    // verify` walks source→target pairs; `objective { verify R; }` builds a
-    // `Verify` whose source is EMPTY, because the case OWNS it rather than
-    // being one of its endpoints. So the matrix sees exactly the
-    // `verify R by V;` rows and no others — one link where the file states
-    // three — and that is a property of the matrix, not a defect in it.
+    // THE CROSS-CHECK: `trace --relation verify` reads both spellings too, so
+    // it has the same three links.
     const matrix = traceabilityMatrix(
       model,
       'VerificationCaseUsage',
       'RequirementDefinition',
       'Verify',
     );
-    expect(matrix.links.length).toBe(1);
-    const relationshipRows = found.filter((f) => f.includes('-relationship->'));
-    expect(
-      relationshipRows.length,
-      'every row the matrix can see must be a row this report found',
-    ).toBe(matrix.links.length);
-    const linked = matrix.links.map(
-      (l) =>
-        `${model.qualifiedName(l.from)} -relationship-> ${model.qualifiedName(l.to)}`,
-    );
-    expect(relationshipRows.sort()).toEqual(linked.sort());
+    const linked = matrix.links.map((l) => `${model.qualifiedName(l.from)} -> ${model.qualifiedName(l.to)}`);
+    expect(linked.sort()).toEqual(found.map((f) => f.replace(/-(objective|relationship)->/, '->')).sort());
   });
 
   it('refuses to write a verdict for a case the method gate did not judge', async () => {
@@ -2965,7 +2952,7 @@ describe('L8 — refine: Cimatti’s obligations, in normal form, over the equal
     expect(three.witnessConfirmed).toBe(true);
     // The counterexample is exactly the implementation the plan names: `p`
     // false, both component contracts satisfied, the system guarantee broken.
-    const signal = three.witness.find((w) => w.symbol === 'RefinementMutualSupport::Alpha::signal')!;
+    const signal = three.witness.find((w) => w.symbol === 'RefinementMutualSupport::Loop::alpha::signal')!;
     expect(signal, 'the witness no longer names the quantity p is about').toBeDefined();
     expect(Number(signal.value), 'the witness satisfies the system guarantee it is meant to break').toBeLessThan(1);
     expect(r.exitCode).toBe(1);
@@ -3771,7 +3758,8 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
       const r = await bounds({ measure: 'uav.mtow', sense: 'both' });
       expect(r.toolAbsent).toBe(true);
       expect(r.exitCode).toBe(2);
-      expect(r.measure?.qualifiedName).toBe('BoundsUav::AirVehicle::mtow');
+      // Asked of the part `uav`, not of any one of its type.
+      expect(r.measure?.qualifiedName).toBe('BoundsUav::uav::mtow');
       expect(r.bounds.map((b) => b.code)).toEqual([
         'verification/tool-absent',
         'verification/tool-absent',
@@ -3841,7 +3829,8 @@ describe('L8 — bounds: exact, or honest about not being exact', () => {
         return {
           ...outcome,
           witness: outcome.witness.map((w) =>
-            w.symbol === 'BoundsUav::AirVehicle::payload'
+            // The payload of the one more AirVehicle that is put there for the question.
+            w.symbol.endsWith('::payload')
               ? { ...w, term: '9.0', value: 9 }
               : w,
           ),

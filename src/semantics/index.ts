@@ -281,6 +281,8 @@ export {
 export {
   contractsOf,
   requirementForms,
+  noFormulaSentence,
+  statedClauses,
   contractOf,
   clauseHostOf,
   refusedClausesOf,

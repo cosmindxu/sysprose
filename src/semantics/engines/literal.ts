@@ -66,7 +66,7 @@ import {
 } from '../defining-equation';
 import { effectiveQualifiedName, redefinedClosure } from '../inheritance';
 import { evaluateFeatureValue, featuresWithoutValue, valueAtPath } from '../evaluate-model';
-import { axiomCheckOf, rowElement, type Obligation } from '../obligations';
+import { axiomCheckOf, checksOfRows, rowElement, type Obligation } from '../obligations';
 import {
   type ContractRef,
   type ContractVariable,
@@ -335,7 +335,7 @@ export function judgeLiterally(model: Model, rows: readonly Obligation[]): Liter
   // One sweep of the numeric surface for the whole run: `checkConstraints`
   // walks the model, and calling it per row would walk it once per requirement.
   const swept = checkConstraints(model);
-  const checks = checksByRow(swept);
+  const checks = checksOfRows(checksByRow(swept), rows);
 
   // Premises belong to their requirement, and a row with no requirement (a
   // model-level axiom) has none. Keyed on the requirement's element id, which
@@ -915,11 +915,14 @@ export function readPremise(row: Obligation, checks: ReadonlyMap<ElementId, Cons
     check?.result === 'satisfied' ? 'holds' : check?.result === 'violated' ? 'fails' : 'unknown';
   return {
     clause: row.element,
-    expression: row.expression,
+    // `assume warm;` has no text of its own: it goes by its name, and by why it is not read.
+    expression: row.expression || (row.element.declaredName ?? row.element.qualifiedName),
     holds,
     detail:
       check?.message ??
-      'the check never reached this clause, so nothing is known about it here',
+      (row.expression === '' && row.encodable !== true
+        ? row.encodable.detail
+        : 'the check never reached this clause, so nothing is known about it here'),
   };
 }
 

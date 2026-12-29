@@ -25,7 +25,7 @@ W3C **RDF 1.1** (Turtle / XML Syntax) and **JSON-LD 1.1**, **OpenAPI 3.1**.
 | Dimension | Result |
 |---|---|
 | Conformance suite (`test/conformance`) | **71 passed / 0 failed** across **4 files** |
-| Full automated suite | **9198 passed / 0 failed / 0 skipped** across **249 files** + **243 E2E** across **85 spec files** = **9441 green** (measured 2026-12-27) |
+| Full automated suite | **11170 passed / 0 failed / 0 skipped** across **295 files** + **245 E2E** across **86 spec files** = **11415 green** (measured 2026-12-29) |
 | Command-line surface | **24 subcommands** in one spec table, over **6 shipped example models**, each of which is verified on every push — both figures measured off the tree by `test/unit/docs-counts.test.ts`, never quoted |
 | OMG element-graph JSON Schema validity of our `api-json` exports | **PASS** (all standard models, import→export stable) |
 | Reference XMI standard libraries ingested | **38,761 elements** across **98 packages** (from 109,673 source elements) |
@@ -611,9 +611,11 @@ with the count of what it left out.** `verify` asks whether each requirement
 holds of the design the file describes; `consistency` asks whether the
 requirements on a subject could be met by any design at all, and the two
 disagree by construction on a file whose values break a requirement. By default
-every feature carrying a literal value is RELEASED and only the structural
-axioms are asserted — `assert constraint` bodies, `bind` equalities, the
-defining equations of derived features — because a requirement set is
+every number the design states is RELEASED. Asserted are the structural
+axioms — `assert constraint` bodies, `bind` equalities, the defining
+equations of derived features — and the limits a requirement states and the
+constants of packages, which are what is asked for and no design's to choose —
+because a requirement set is
 inconsistent when nothing satisfies it, and answering that with the values that
 happen to be in the file is a question about one design point;
 `--with-values` re-pins them and asks the weaker question, and every verdict
@@ -1559,8 +1561,8 @@ Every relation the `verify` lane sends to z3, and every one it refuses to send, 
 | Level | Cells | Which |
 |---|---:|---|
 | `experimental` | 10 | `ground`, `bool`, `nra-poly/pinned`, `nra-poly/free`, `text-as-real`, `partial-context`, `bind-equality`, `asserted-fact`, `inherited-context`, `per-instance` |
-| `tested` | 3 | `lra`, `lira`, `nra-div/pinned` |
-| `differential-tested` | 4 | `units`, `stated-value`, `defining-equation`, `requirement-clause` |
+| `tested` | 2 | `lira`, `nra-div/pinned` |
+| `differential-tested` | 5 | `lra`, `units`, `stated-value`, `defining-equation`, `requirement-clause` |
 | `fenced` | 7 | `fence/no-formal-clause`, `fence/unresolved-name`, `fence/dimension-clash`, `fence/offset-arithmetic`, `fence/refused-derivation`, `fence/unsupported-operator`, `fence/non-numeric-operand` |
 | `unpinned` | 2 | `fence/unparseable`, `fence/unit-unresolved` |
 
@@ -1604,7 +1606,7 @@ Sysprose has never been conformance-tested by the OMG or anyone else.
 ```bash
 cd sysprose
 
-# Full unit + integration + conformance suite (9198 pass / 0 skip, 249 files)
+# Full unit + integration + conformance suite (11170 pass / 0 skip, 295 files)
 npm test                    # === npx vitest run
 
 # Just the conformance scorecard suite (71 pass, 4 files)
@@ -1628,6 +1630,6 @@ npx tsx scripts/pilot-write-roundtrip.ts
 # Networked API / OSLC server (manual smoke)
 npm run serve               # then GET /api/... and /oslc/...
 
-# End-to-end (243 tests across 85 spec files)
+# End-to-end (245 tests across 86 spec files)
 npm run test:e2e
 ```

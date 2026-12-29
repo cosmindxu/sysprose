@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseModel, serializeModel } from '@text/index';
 import type { Model } from '@core/index';
+import { parseDocument } from '../../src/text/langium/module';
 
 /** Find the first element matching a predicate. */
 function find(model: Model, pred: (e: ReturnType<Model['all']>[number]) => boolean) {
@@ -224,5 +225,20 @@ describe('parser — diagnostics & recovery', () => {
     const { model } = parseModel(`package Good { part x; } package P { part @@@ `);
     expect(byName(model, 'Good')).toBeTruthy();
     expect(byName(model, 'x')).toBeTruthy();
+  });
+});
+
+describe('a text that breaks the parser', () => {
+  it('takes nothing from the next one', () => {
+    const good = 'package P { part def A; part a : A; }';
+    const whole = parseModel(good).model.all().length;
+    const deep = `package P { attribute x = ${'('.repeat(3000)}1${')'.repeat(3000)}; }`;
+    expect(() => parseDocument(deep)).toThrow(RangeError);
+    // The one after it was refused, and the next read as a good text with nothing in it.
+    for (let i = 0; i < 2; i++) {
+      const { model, diagnostics } = parseModel(good);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(model.all().length).toBe(whole);
+    }
   });
 });

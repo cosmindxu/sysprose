@@ -16,13 +16,14 @@ import { isRelationship, isUsage, unquoteName } from '@core/index';
 import { namesStatementLocal, resolveFullName } from './bind';
 import { declaredKind, featureNamed, holdsOne, isQuantity, kindOf, NotRead, PLAIN, unfit, withArticle, type KindScope, type ValueKind } from './calculation-kinds';
 import { exprRef, refText, type ExprNode } from './expr';
+import { after, argumentsOf, callsSomething, closing, headOf, isLiteral, isSign, NAME, namesOf, operand, partsOf, refsIn, resultText, shown, textOf, tokensOf, unitText, Unread, WORDS, type Token } from './expression-tokens';
 import { effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { parseRelationBody } from './unit-literals';
 
 /** Where an element holds an expression. */
-const FIELDS = ['value', 'expression', 'guard', 'condition', 'until', 'collection', 'from', 'to', 'effect', 'trigger'] as const;
+export const FIELDS = ['value', 'expression', 'guard', 'condition', 'until', 'collection', 'from', 'to', 'effect', 'trigger'] as const;
 /** The longest text a call may become: calculations that each call the next twice double it at every step. */
-const LONGEST = 10_000;
+export const LONGEST = 10_000;
 
 /** The sentences on the calls of a reading that are not read, by the element that writes them. */
 const UNREAD = new WeakMap<Model, { rev: number; of: ReadonlyMap<ElementId, readonly string[]> }>();
@@ -40,14 +41,24 @@ export function unreadCall(model: Model, id: ElementId): string | undefined {
   return all.length === 0 ? undefined : all.join('; ');
 }
 
+/**
+ * How a text needs the value the model states of a feature: the text has that value `in` it, or it says something of several items
+ * once, and by that value they are all `alike`.
+ */
+export type Need = 'in' | 'alike';
+
 /** A text of the model and what it is read as. */
 export interface PutInText {
   id: ElementId;
-  /** Whether it is the value of a feature, which a report writes as `x == …`. */
-  value: boolean;
+  field: (typeof FIELDS)[number];
   written: string;
   formula: string;
+  /** The features whose stated values the formula needs, with the name each has in it. */
+  needs?: ReadonlyMap<ElementId, { how: Need; name: string }>;
 }
+
+/** The words of the file as the text of an element that is not read: no reader of expressions knows of braces. */
+export const unreadText = (written: string): string => `{ ${written} }`;
 
 /** The texts of a reading that calls were put into. */
 const PUT_IN = new WeakMap<Model, readonly PutInText[]>();
@@ -55,6 +66,12 @@ const PUT_IN = new WeakMap<Model, readonly PutInText[]>();
 /** The texts of the reading `model` that calls were put into, with what the author wrote. */
 export function putInTexts(model: Model): readonly PutInText[] {
   return PUT_IN.get(model) ?? [];
+}
+
+/** The text `raw` a row has of the element `id`, or the words of the file where that is not read: nothing is then read as anything else. */
+export function shownOf(model: Model, id: ElementId, raw: string): string {
+  if (unreadCalls(model, id).length === 0) return raw;
+  return putInTexts(model).find((t) => t.id === id && (t.formula === raw || unreadText(t.written) === raw))?.written ?? raw;
 }
 
 /** The texts of the reading `model` that no call was put into: a formula among them is written by hand. */
@@ -89,7 +106,7 @@ export function callsPutIn(model: Model): Model {
       if (read === undefined) continue;
       changes.set(el.id, { ...changes.get(el.id), ...read });
       const written = writtenText(el, field);
-      put.push({ id: el.id, value: field === 'value', written, formula: writtenText({ attrs: { ...el.attrs, ...read } }, field) });
+      put.push({ id: el.id, field, written, formula: writtenText({ attrs: { ...el.attrs, ...read } }, field) });
     } catch (e) {
       if (!(e instanceof Unread)) throw e;
       unread.set(el.id, [...(unread.get(el.id) ?? []), e.message]);
@@ -97,9 +114,25 @@ export function callsPutIn(model: Model): Model {
   }
   // An element read in part would be decided by the part: none of its texts is put in.
   for (const id of unread.keys()) changes.delete(id);
+  return noted(model, changes, unread, put.filter((t) => !unread.has(t.id)));
+}
+
+/**
+ * The reading `model` with `changes` made to it, `model` itself where there are none, and with what is known of it: the
+ * sentences on what is not read, and each text put in beside the words of the file, not beside what an earlier step made of them.
+ */
+export function noted(model: Model, changes: ReadonlyMap<ElementId, Record<string, AttrValue | undefined>>, unread: ReadonlyMap<ElementId, readonly string[]>, put: readonly PutInText[]): Model {
   const reading = changes.size === 0 ? model : model.readingWith(changes);
-  UNREAD.set(reading, { rev: reading.rev, of: unread });
-  if (reading !== model) PUT_IN.set(reading, put.filter((t) => !unread.has(t.id)));
+  const before = UNREAD.get(model);
+  const known = new Map(before?.rev === model.rev ? before.of : []);
+  for (const [id, why] of unread) known.set(id, [...(known.get(id) ?? []), ...why]);
+  const texts = new Map(putInTexts(model).map((t) => [`${t.id} ${t.field}`, t]));
+  for (const t of put) {
+    const was = texts.get(`${t.id} ${t.field}`);
+    texts.set(`${t.id} ${t.field}`, was === undefined ? t : { ...t, written: was.written, needs: new Map([...(was.needs ?? []), ...(t.needs ?? [])]) });
+  }
+  UNREAD.set(reading, { rev: reading.rev, of: known });
+  if (texts.size > 0) PUT_IN.set(reading, [...texts.values()]);
   return reading;
 }
 
@@ -111,80 +144,16 @@ export function callsNotedAs(from: Model, to: Model): void {
   if (put !== undefined) PUT_IN.set(to, put);
 }
 
-/** A clause written in the element `ownerId`, which the model does not hold: with the calls put in, or why one is not read. */
-export function clausePutIn(model: Model, ownerId: ElementId, text: string): { formula: string } | { unread: string } {
-  if (!CALL.test(text)) return { formula: text };
-  const at: ElementRecord = { id: `${ownerId}::clause`, eClass: 'ConstraintUsage', declaredName: undefined, declaredShortName: undefined, ownerId, attrs: { expression: text } };
-  try {
-    return { formula: String(new Calls(model).read(at, 'expression', text)?.expression ?? text) };
-  } catch (e) {
-    if (e instanceof Unread) return { unread: e.message };
-    throw e;
-  }
-}
-
-/** A call that is not read, with the whole sentence. */
-class Unread extends Error {
-  constructor(
-    readonly callee: string,
-    why: string,
-  ) {
-    super(`\`${callee}\` is not read: ${why}`);
-  }
-}
-
-const NAME = String.raw`(?:'(?:\\.|[^'\\])*'|[A-Za-z_]\w*)`;
-const CALL = new RegExp(String.raw`${NAME}\s*\(`);
-const TOKEN = new RegExp(
-  String.raw`(?<string>"(?:\\.|[^"\\])*")|(?<unit>\[[^\]]*\])|(?<name>\$?${NAME}(?:\s*(?:::|\.)\s*\$?${NAME})*)|(?<number>(?:\d+(?:\.(?!\.)\d*)?|\.\d+)(?:[eE][-+]?\d+)?)|(?<space>\s+)|(?<sign>==|!=|<=|>=|\*\*|->|::|\.\.|[^])`,
-  'g',
-);
-/** Is `text` a number, with or without a sign and a unit, a Boolean or a string: a value whatever the model says? */
-const isLiteral = (text: string): boolean => /^(?:[-+]?\s*(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?(?:\s*\[[^\]]*\])?|true|false|"(?:\\.|[^"\\])*")$/.test(text.trim());
-
-/** Words of the notation that a parenthesis may follow. */
-const WORDS = new Set(['if', 'then', 'else', 'and', 'or', 'xor', 'implies', 'not', 'true', 'false', 'null', 'new', 'when', 'as', 'istype', 'hastype', 'meta', 'all']);
-
-interface Token {
-  is: 'string' | 'unit' | 'name' | 'number' | 'space' | 'sign';
-  text: string;
-}
-
-function tokensOf(text: string): Token[] {
-  return [...text.matchAll(TOKEN)].map((m) => {
-    const [is, held] = Object.entries(m.groups!).find(([, v]) => v !== undefined) as [Token['is'], string];
-    return { is, text: held };
-  });
-}
-
-const textOf = (tokens: readonly Token[]): string => tokens.map((t) => t.text).join('');
-const isSign = (t: Token | undefined, sign: string): boolean => t?.is === 'sign' && t.text === sign;
-/** The next token after `i` that is no space. */
-function after(tokens: readonly Token[], i: number): number {
-  let j = i + 1;
-  while (tokens[j]?.is === 'space') j++;
-  return j;
-}
-
-/** `text` as an operand: in parentheses, but for a name, a string or a number with no sign and no unit. */
-const operand = (text: string): string => {
-  const tokens = tokensOf(text.trim());
-  return tokens.length === 1 && tokens[0]!.is !== 'sign' ? text.trim() : `(${text.trim()})`;
-};
+/** `text`, written at `at`, with its calls put in. Throws {@link Unread} where one is not read. */
+export const withCalls = (model: Model, at: ElementRecord, text: string): string => (CALL.test(text) ? String(new Calls(model).read(at, 'expression', text)?.expression ?? text) : text);
 
 /** The text of a field as the reports print it. */
-function writtenText(el: { attrs: Record<string, unknown> }, field: string): string {
+export function writtenText(el: { attrs: Record<string, unknown> }, field: string): string {
   const text = field === 'value' && typeof el.attrs.valueText === 'string' ? el.attrs.valueText : String(el.attrs[field]);
-  return field === 'value' && typeof el.attrs.unit === 'string' ? `${text} [${el.attrs.unit}]` : text;
+  return field === 'value' && typeof el.attrs.unit === 'string' ? `${text} [${unitText(el.attrs.unit)}]` : text;
 }
 
-/** A value or a result as an expression: `(e) [kg]` is e times one kilogram. */
-function resultText(el: ElementRecord): string {
-  const { value, valueText, unit } = el.attrs;
-  const text = typeof valueText === 'string' && Number(valueText) === value ? valueText : String(value);
-  if (typeof unit !== 'string' || unit === '') return text;
-  return typeof value === 'number' ? `${text} [${unit}]` : `(${text}) * 1.0 [${unit}]`;
-}
+const CALL = new RegExp(String.raw`${NAME}\s*\(`);
 
 /** An expression that must be of a declared type where the call stands: an argument, or a result. */
 interface Claim {
@@ -614,19 +583,7 @@ class Calls {
   }
 }
 
-/** The names a text reads, without quotes. */
-const namesOf = (text: string): ReadonlySet<string> => new Set(tokensOf(text).flatMap((t) => (t.is === 'name' ? [unquoteName(t.text)!] : [])));
-
 const isCalculation = (el: ElementRecord): boolean => el.eClass === 'CalculationDefinition' || el.eClass === 'CalculationUsage';
-
-/** The names of `A::b.c`, as they are written. */
-const partsOf = (name: string): string[] => name.match(new RegExp(String.raw`\$|${NAME}`, 'g')) ?? [name];
-
-/** `A::b.c` as the feature it starts from, `A::b`, and the path from there, `.c`. */
-function headOf(name: string): [string, string] {
-  const at = name.replace(/'(?:\\.|[^'\\])*'/g, (q) => '_'.repeat(q.length)).indexOf('.');
-  return at < 0 ? [name, ''] : [name.slice(0, at), name.slice(at)];
-}
 
 /** A name for the result of the i-th call that `text` does not use. */
 function resultName(text: string, i: number): string {
@@ -639,8 +596,6 @@ function resultName(text: string, i: number): string {
 function literalAttrs(text: string, unit: string | undefined): Record<string, AttrValue> {
   return { value: Number(text), ...(String(Number(text)) === text ? {} : { valueText: text }), ...(unit === undefined ? {} : { unit }) };
 }
-
-const shown = (text: string): string => (text.length > 60 ? `${text.slice(0, 57)}…` : text);
 
 /** The statements of an effect, `x = 1; y = 2`. */
 function statementsOf(text: string): string[] {
@@ -665,46 +620,6 @@ function itemsOf(text: string): string[] {
   return out;
 }
 
-/** Where the parenthesis at `open` closes; `undefined` where it does not, as in a text half typed. */
-function closing(tokens: readonly Token[], open: number): number | undefined {
-  let depth = 0;
-  for (let i = open; i < tokens.length; i++) {
-    if (isSign(tokens[i], '(')) depth++;
-    else if (isSign(tokens[i], ')') && --depth === 0) return i;
-  }
-  return undefined;
-}
-
-/** The arguments between the parentheses of a call. */
-function argumentsOf(tokens: readonly Token[]): Token[][] {
-  const out: Token[][] = [[]];
-  let depth = 0;
-  for (const t of tokens) {
-    if (isSign(t, '(') || isSign(t, '{')) depth++;
-    if (isSign(t, ')') || isSign(t, '}')) depth--;
-    if (depth === 0 && isSign(t, ',')) out.push([]);
-    else out[out.length - 1]!.push(t);
-  }
-  return out.length === 1 && out[0]!.every((t) => t.is === 'space') ? [] : out;
-}
-
-/** Is there a call or an arrow in the expression, neither of which any part of the tool reads? */
-function callsSomething(node: ExprNode): boolean {
-  switch (node.kind) {
-    case 'call':
-    case 'arrow':
-      return true;
-    case 'unary':
-      return callsSomething(node.operand);
-    case 'binary':
-      return callsSomething(node.left) || callsSomething(node.right);
-    case 'if':
-      return callsSomething(node.cond) || callsSomething(node.then) || callsSomething(node.else);
-    default:
-      return false;
-  }
-}
-
 /** The name of `w = 2 [m]` and where what it is given begins; `undefined` for an argument given by its place. */
 function nameOfArgument(tokens: readonly Token[]): { name: string; end: number } | undefined {
   const at = tokens.findIndex((t) => t.is !== 'space');
@@ -713,17 +628,3 @@ function nameOfArgument(tokens: readonly Token[]): { name: string; end: number }
   return { name: unquoteName(tokens[at]!.text)!, end: sign + 1 };
 }
 
-function refsIn(node: ExprNode): Extract<ExprNode, { kind: 'ref' }>[] {
-  switch (node.kind) {
-    case 'ref':
-      return [node];
-    case 'unary':
-      return refsIn(node.operand);
-    case 'binary':
-      return [...refsIn(node.left), ...refsIn(node.right)];
-    case 'if':
-      return [...refsIn(node.cond), ...refsIn(node.then), ...refsIn(node.else)];
-    default:
-      return [];
-  }
-}

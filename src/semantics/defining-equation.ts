@@ -43,13 +43,19 @@ import {
   maskedByName,
   ownFeatures,
   redefinedClosure,
+  subjectTypeOf,
 } from './inheritance';
-import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
+import { constraintsAbove, scopesOf } from './constraint-generals';
+import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
+import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
+import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
+import { callsSomething } from './expression-tokens';
 import { isKindOf } from './metaclasses';
-import { isAbsentValue, isReleasedIn } from './path-values';
+import { isAbsentValue, isReleasedIn, unreadHere } from './path-values';
 import { decimalRational, scaleRational, type Rational } from './smt/encode';
+import { isNonNormativeStatement } from './statement-kind';
 import { NO_MARKERS, parseRelationBody, substituteLiterals, type MarkerDimensions } from './unit-literals';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, quantityKindDimension, resolveUnit, type Dimension } from './units';
 
@@ -346,7 +352,7 @@ export interface ReadOtherwise {
    * as one of what that instance's feature is ({@link
    * DefiningEquations.subsettingOtherwise}).
    */
-  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end';
+  kind: 'satisfy' | 'subject' | 'reference' | 'valueless' | 'subsetting' | 'end' | 'held-back';
   /** The `satisfy` relationship, the requirement usage, the reference, the valueless redefinition, or the subsetting usage. */
   written: ElementRecord;
   /**
@@ -437,6 +443,29 @@ interface WalkedFeature {
   call?: boolean;
 }
 
+/** A clause of a requirement as it is read in others: one written in it, or one of a requirement in it, by its own names ({@link ./requirement-clauses}). */
+export interface ReadClause {
+  /** The clause's id, and those of the requirements it is said through: `<clause>/<requirement>`. */
+  id: string;
+  said: Said;
+  /** The clause itself, or, for one of a requirement in it, that clause as one of its own. */
+  el: ElementRecord;
+  /** The names it reads; none where it is not read. */
+  names: readonly string[];
+}
+
+/** The contexts a relation is read in otherwise than where it is written ({@link DefiningEquations.changingContexts}). */
+interface ContextsRead {
+  /** One for each reading, the first that has it. */
+  listed: ElementRecord[];
+  /** Of those, the ones a feature-only reading lists. */
+  plain: ReadonlySet<ElementId>;
+  /** Every context such a reading tells from the owner, those that read it as one listed does among them. */
+  apart: ReadonlySet<ElementId>;
+  /** How each context that reads it otherwise does: the same for two that read it alike. */
+  keys: ReadonlyMap<ElementId, string>;
+}
+
 /**
  * The defining equations one evaluation pass reads, gathered once per context
  * — with the valueless feature of each name an equation there may define — so
@@ -504,8 +533,16 @@ export class DefiningEquations {
   private specialised?: Map<ElementId, ElementRecord[]>;
   private satisfying?: Map<ElementId, { requirement: ElementRecord; satisfier: ElementRecord }>;
   private readonly clauseContexts = new Map<ElementId, ElementRecord[]>();
+  /** {@link clausesIn} per requirement. */
+  private readonly clauses = new Map<ElementId, readonly ReadClause[]>();
+  /** {@link usageNameOf} per requirement something satisfies. */
+  private usageNames?: Map<ElementId, string>;
+  /** {@link saidThrough}, once asked. */
+  private nested?: Map<ElementId, ReadClause[]>;
+  /** {@link redefinedFor} per requirement. */
+  private readonly redefinedClauses = new Map<ElementId, ReadonlySet<ElementId>>();
   /** {@link changingContexts} per relation and names, with those a feature-only binding reading lists too. */
-  private readonly changing = new Map<string, { listed: ElementRecord[]; plain: ReadonlySet<ElementId> }>();
+  private readonly changing = new Map<string, ContextsRead>();
   /** {@link bindingAround} per context and names (`null`: no binding around it). */
   private readonly bindingAroundMemo = new Map<string, ElementId | null>();
   /** The user elements by the instance a scope rooted at each reads its features in ({@link framesAbove}). */
@@ -613,7 +650,7 @@ export class DefiningEquations {
         if (!requirement || !recorded) continue;
         const satisfier = writtenSatisfier(this.model, rel, recorded) ?? recorded;
         const subject = effectiveFeatures(this.model, requirement.id).find((f) => f.attrs.requirementRole === 'subject');
-        const type = subject ? this.model.typesOf(subject.id)[0] : undefined;
+        const type = subject ? subjectTypeOf(this.model, subject) : undefined;
         if (!type) continue;
         const conforms =
           satisfier.id === type.id || generalizationsOf(this.model, satisfier.id).some((g) => g.id === type.id);
@@ -735,9 +772,24 @@ export class DefiningEquations {
     ) {
       seen.add(cur);
       const end = this.chain([cur], path);
-      if (end && end.feature !== f) return { feature: end.feature, reader: end.via ?? cur, scope: cur, path };
+      if (end && end.feature !== f && (equated || inContext !== undefined || !this.isFurtherOut(f.ownerId!, path, cur))) return { feature: end.feature, reader: end.via ?? cur, scope: cur, path };
     }
-    return undefined;
+    if (equated || inContext !== undefined || f.ownerId == null) return undefined;
+    // The first name is one an import or an alias gives (KerML 8.2.3.5): read on from the feature it means.
+    const [first, ...rest] = path.split('.');
+    const meant = resolveFullName(this.model, first!, f.ownerId);
+    const called = meant === undefined ? undefined : this.nameOf(meant);
+    if (meant?.ownerId == null || called === undefined || !isUsage(meant.eClass)) return undefined;
+    const its = [called, ...rest].join('.');
+    const end = this.chain([meant.ownerId], its);
+    return end && end.feature !== f ? { feature: end.feature, reader: end.via ?? meant.ownerId, scope: meant.ownerId, path: its } : undefined;
+  }
+
+  /** Is the first name of `path`, written in `from`, another than the one `at` has by it ({@link isGivenNearer})? */
+  private isFurtherOut(from: ElementId, path: string, at: ElementId): boolean {
+    const first = path.split('.')[0]!;
+    const has = this.byName(at).get(first);
+    return has !== undefined && isGivenNearer(this.model, from, first, at, has.id);
   }
 
   /**
@@ -811,8 +863,34 @@ export class DefiningEquations {
   instanceNameOf(contextId: ElementId): string {
     const satisfied = this.satisfaction(contextId);
     if (!satisfied) return this.qualifiedNameOf(contextId);
-    const requirement = this.nameOf(satisfied.requirement) ?? this.qualifiedNameOf(satisfied.requirement.id);
-    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::«satisfy ${requirement}»`;
+    return `${this.qualifiedNameOf(satisfied.satisfier.id)}::${this.usageNameOf(satisfied.requirement)}`;
+  }
+
+  /**
+   * What {@link instanceNameOf} calls the usage of `requirement` its satisfier has: by its own name, or by where it is declared
+   * (`«satisfy Q1.D»`) where something satisfies another requirement of that name too: a k of each is not one k.
+   */
+  usageNameOf(requirement: ElementRecord): string {
+    if (this.usageNames === undefined) {
+      const called = new Map<string, ElementRecord[]>();
+      for (const rel of this.model.ofKind('Satisfy')) {
+        const r = rel.attrs.isLibrary === true || rel.target?.[0] === undefined ? undefined : this.model.get(rel.target[0]);
+        const name = r === undefined ? undefined : (this.nameOf(r) ?? '');
+        if (r !== undefined && !(called.get(name!) ?? []).includes(r)) called.set(name!, [...(called.get(name!) ?? []), r]);
+      }
+      this.usageNames = new Map();
+      const taken = new Set<string>();
+      for (const [name, rs] of called) {
+        for (const r of rs) {
+          const long = (rs.length === 1 && name !== '' ? name : this.qualifiedNameOf(r.id)).replaceAll('::', '.');
+          let own = long;
+          for (let n = 2; taken.has(own); n += 1) own = `${long}#${n}`;
+          taken.add(own);
+          this.usageNames.set(r.id, `«satisfy ${own}»`);
+        }
+      }
+    }
+    return this.usageNames.get(requirement.id) ?? `«satisfy ${(this.nameOf(requirement) ?? this.qualifiedNameOf(requirement.id)).replaceAll('::', '.')}»`;
   }
 
   /**
@@ -1022,7 +1100,7 @@ export class DefiningEquations {
         ? { target }
         : { target, at: d.reader };
     }
-    // An asserted equation that defines it answers it, not a value it redefines. TY1: a `default` an asserted
+    // An asserted equation that defines it answers it, not a value it redefines. A `default` an asserted
     // TYPED constraint usage names gives way to the substituted equation ({@link typedAssertNames}), and the
     // scope must still answer the name so a value DERIVED from it (`m2` over `10.0 - load`) is read where the
     // feature is written, as `answerFor` reads the equation there.
@@ -1370,7 +1448,8 @@ export class DefiningEquations {
         const t = this.lexicalTarget(x.id, n);
         if (!t || (target !== undefined && (t.feature !== target.feature || t.owner !== target.owner))) return false;
         target = t;
-        return resolveFullName(this.model, n, x.id)?.id === t.feature.id;
+        // A body that was put in is written in the names of the owner, and what the constraint gives a parameter of that name is none of them.
+        return resolveFullName(this.model, n, x.attrs.bodyPutIn === true ? x.ownerId : x.id)?.id === t.feature.id;
       });
       if (!agree || !target || target.feature.eClass !== 'AttributeUsage') continue;
       const { owner: o, feature: f } = target;
@@ -1419,6 +1498,11 @@ export class DefiningEquations {
       for (const x of this.model.children(id)) {
         if (typeof x.attrs.value === 'string') add(namesOfValue(x.attrs.value), x);
         if (typeof x.attrs.expression === 'string') add(relationNamesOf(x.attrs.expression), x);
+      }
+      // What a requirement in it says is said in it too, by its names: `x` there is what it is here, and no `x` of the subject.
+      const el = this.model.get(id);
+      if (el !== undefined && el.attrs.isLibrary !== true && el.eClass.startsWith('Requirement')) {
+        for (const c of this.clausesIn(id)) if (c.said.through.length > 0 && c.said.refused === undefined && c.said.within === id) add(relationNamesOf(c.said.text), el);
       }
       this.writtenNames.set(id, (hit = out));
     }
@@ -1522,8 +1606,9 @@ export class DefiningEquations {
     const v = f.attrs.value;
     if (typeof v === 'number' || typeof v === 'boolean') return undefined;
     if (typeof v !== 'string') return `${name} states no value`;
-    if (isQuoted(v.trim())) return undefined;
-    for (const m of namesOfValue(v)) {
+    const names = allNamesOfValue(v);
+    if (names === undefined) return `the formula of ${name}'s value is not read`;
+    for (const m of names) {
       if (m.includes('.')) return `${name}'s value reads ${m} through another feature`;
       const g = this.byName(ownerId).get(m);
       if (g) {
@@ -1589,7 +1674,7 @@ export class DefiningEquations {
    */
   private instanceBelow(instance: string, feat: ElementRecord, name: string, atRoot: boolean): string {
     if (atRoot && feat.attrs.requirementRole === 'subject') {
-      const type = this.model.typesOf(feat.id)[0];
+      const type = subjectTypeOf(this.model, feat);
       if (type && !this.saysOwn(feat)) return this.qualifiedNameOf(type.id);
     }
     return `${instance}::${name}`;
@@ -1647,7 +1732,7 @@ export class DefiningEquations {
       seen.add(step.f.id);
       const end = this.instanceStep(step.contextId, step.f, step.at);
       if (!end) return undefined;
-      if (end.feature.id === into.id) return end.bare ? undefined : { instance: end.instance, enclosing: end.enclosing };
+      if (end.feature.id === into.id || (end.feature.attrs.implicit === true && redefinedClosure(this.model, end.feature).some((g) => g.id === into.id))) return end.bare ? undefined : { instance: end.instance, enclosing: end.enclosing };
       // What it lands on stands for another feature in turn ({@link
       // subjectScope}): on from the instance that one is, read in its owner.
       const owner = end.enclosing[end.enclosing.length - 1];
@@ -1714,6 +1799,10 @@ export class DefiningEquations {
       const end = at.instance !== this.instanceNameOf(contextId) ? this.chainFrom(at.instance, at.enclosing, contextId, path, false, true) : undefined;
       if (end) return end;
     }
+    if (inContext === undefined && at && !equated && !satisfied && f.attrs.isRef === true && f.ownerId !== null) {
+      const beside = this.besideInstance(contextId, f.ownerId, at.enclosing, path);
+      if (beside) return beside;
+    }
     const seen = new Set<ElementId>();
     // A plain chain whose first name two places expose where it is written is refused there too, never read by the loader's pick.
     const refused = satisfied && outward === undefined && written !== undefined ? satisfierFirstAmbiguous(this.model, written) : false;
@@ -1725,6 +1814,33 @@ export class DefiningEquations {
       seen.add(cur);
       const end = this.chainFrom(this.instanceNameOf(cur), [], cur, path, true, true);
       if (end) return end;
+    }
+    return undefined;
+  }
+
+  /**
+   * What `path`, written in the usage `writtenIn` and naming a feature beside it, is in the instances that enclose the one read:
+   * the end `y` of E's `interface l : L connect o to i;`, read as `f.l.y` in an F that specialises E, is F's i and not E's. So
+   * it is in F's own `interface ll :>> l;` (`contextId`), which has no end of its own.
+   */
+  private besideInstance(contextId: ElementId, writtenIn: ElementId, frames: readonly InstanceFrame[], path: string): ReturnType<DefiningEquations['chainFrom']> {
+    if (contextId !== writtenIn && !generalizationsOf(this.model, contextId).some((g) => g.id === writtenIn)) return undefined;
+    const head = path.split('.')[0]!;
+    // Read where it is written, a usage stands in the element that has it.
+    const around = frames.length > 0 ? frames : this.model.ancestors(contextId).filter((a) => isUsage(a.eClass) || isDefinition(a.eClass)).map((a) => ({ instance: this.instanceNameOf(a.id), reader: a.id })).reverse();
+    for (let owner = this.model.get(writtenIn)?.ownerId; owner != null; owner = this.model.get(owner)?.ownerId) {
+      const named = this.byName(owner).get(head);
+      if (named === undefined) continue;
+      for (let i = around.length - 1; i >= 0; i--) {
+        const { reader, instance } = around[i]!;
+        const is = reader === owner || generalizationsOf(this.model, reader).some((g) => g.id === owner);
+        const here = is ? this.byName(reader).get(head) : undefined;
+        if (here === undefined) continue;
+        // One it has in place of the one named says what it is itself, unless it is only there for a connection's end to name.
+        if (here !== named && here.attrs.implicit !== true) return undefined;
+        return instance === this.instanceNameOf(owner) ? undefined : this.chainFrom(instance, around.slice(0, i), reader, path, false, true);
+      }
+      return undefined;
     }
     return undefined;
   }
@@ -1817,21 +1933,12 @@ export class DefiningEquations {
   framesAbove(inst: string): readonly InstanceFrame[] | undefined {
     const hit = this.above.get(inst);
     if (hit !== undefined) return hit ?? undefined;
-    if (!this.rootsByInstance) {
-      this.rootsByInstance = new Map();
-      for (const el of this.model.all()) {
-        if (el.attrs.isLibrary === true) continue;
-        const name = this.instanceNameOf(el.id);
-        const list = this.rootsByInstance.get(name);
-        if (list) list.push(el);
-        else this.rootsByInstance.set(name, [el]);
-      }
-    }
+    const roots = this.rootsOf();
     const segments = inst.split('::');
     let found: readonly InstanceFrame[] | null = null;
     for (let k = 1; k < segments.length && found === null; k++) {
       const path = segments.slice(k).join('.');
-      for (const root of this.rootsByInstance.get(segments.slice(0, k).join('::')) ?? []) {
+      for (const root of roots.get(segments.slice(0, k).join('::')) ?? []) {
         const end = this.chainInstance(root.id, path);
         if (end && end.instance === inst) {
           found = end.enclosing;
@@ -1856,14 +1963,11 @@ export class DefiningEquations {
   }
 
   /**
-   * The relation an asserted usage states: its own body, or — for a typed usage no surface used to read — its
-   * constraint definition's body with the values its parameters are given (TY1). `undefined` where neither is read.
+   * The relation an asserted usage states, `undefined` where it has none.
    */
   private assertedBodyOf(c: ElementRecord): string | undefined {
     const expr = c.attrs.expression;
-    if (typeof expr === 'string' && expr.trim() !== '') return expr;
-    const typed = typedExpand(this.model, c, false);
-    return typed !== null && !('refused' in typed) ? typedRelationText(typed.node, typed.literals) : undefined;
+    return typeof expr === 'string' && expr.trim() !== '' ? expr : undefined;
   }
 
   /**
@@ -1909,7 +2013,7 @@ export class DefiningEquations {
   /** The type of the subject of the requirement `requirementId`, if it has one. */
   subjectTypeOf(requirementId: ElementId): ElementRecord | undefined {
     const subject = effectiveFeatures(this.model, requirementId).find((f) => f.attrs.requirementRole === 'subject');
-    return subject ? this.model.typesOf(subject.id)[0] : undefined;
+    return subject ? subjectTypeOf(this.model, subject) : undefined;
   }
 
   /**
@@ -2032,11 +2136,7 @@ export class DefiningEquations {
       if (!names.includes(n)) names.push(n);
     };
     const pending: Array<{ n: string; ofValue: boolean }> = [];
-    for (const c of this.features(written.id)) {
-      const role = c.attrs.requirementRole;
-      if ((role !== 'require' && role !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-      for (const n of relationNamesOf(c.attrs.expression)) pending.push({ n, ofValue: false });
-    }
+    for (const c of this.clausesAt(written.id)) for (const n of c.names) pending.push({ n, ofValue: false });
     const asked = new Set<string>();
     let whole = false;
     while (pending.length > 0 && !whole) {
@@ -2162,6 +2262,48 @@ export class DefiningEquations {
     this.referenceAsked.set(f.id, answer ?? null);
     return answer;
   }
+
+  /**
+   * {@link referenceOtherwise} by what the names below the path read alone, as a subsetting usage itself is asked of ({@link
+   * subsettingsBeingListed}): `part hot :> boat { attribute n = 1; }` says something of its own, and nothing of the lamp. Nor does a
+   * boat with another port that is bound (`bind boat.cmd = cmd;`, {@link equatedThemselves}).
+   */
+  namesOtherwise(f: ElementRecord): ReadOtherwise | undefined {
+    const path = typeof f.attrs.value === 'string' ? valuePathOf(f.attrs.value) : undefined;
+    return path === undefined ? undefined : this.askedByNames(() => this.pathOtherwise(f, path, 'reference', f));
+  }
+
+  /** The usages that are `u` as well and do not stand for it: `spare` in `part spare :> lamp`, and what stands for `spare`. */
+  othersOf(u: ElementRecord): readonly ElementRecord[] {
+    const hit = this.others.get(u.id);
+    if (hit) return hit;
+    const others = this.specialisersOf(u.id).filter((x) => isUsage(x.eClass) && !redefinedClosure(this.model, x).some((y) => y.id === u.id));
+    this.others.set(u.id, others);
+    return others;
+  }
+  private readonly others = new Map<ElementId, readonly ElementRecord[]>();
+
+  /**
+   * Does `x`, which is one of the usage `u`, give `rest` or anything below it another value than `u` has there: `part spare :> lamp { port
+   * :>> in1 { … } }` for `in1`? Without a `rest` it is asked of `u` itself, and a value that `x` states counts.
+   */
+  saysOtherwise(x: ElementRecord, u: ElementRecord, rest: string): boolean {
+    const names = [...this.denote(u.id).keys()].filter((k) => rest === '' || k === rest || k.startsWith(`${rest}.`));
+    return (rest === '' && hasStatedValue(this.model, x)) || this.askedByNames(() => this.contextsOf({ id: `${u.id} another`, ownerId: u.id }, names)).apart.has(x.id);
+  }
+
+  private askedByNames<T>(ask: () => T): T {
+    const listing = subsettingsBeingListed(this.model);
+    SUBSETTINGS_LISTING.add(this.model);
+    this.byNames = true;
+    try {
+      return ask();
+    } finally {
+      this.byNames = false;
+      if (!listing) SUBSETTINGS_LISTING.delete(this.model);
+    }
+  }
+  private byNames = false;
 
   /**
    * {@link referenceOtherwise} for the subject of a requirement usage a value
@@ -2438,7 +2580,7 @@ export class DefiningEquations {
     // It says something of its own by what it declares below it, by a value it states (`attribute y :> x = 50.0;`), or
     // through its type (`part q : Q50 :> p1;` over a Q50 that redefines a feature).
     const inScope = scope !== undefined && !isPackage(scope) && this.features(scope.id).some((x) => x.id === g.id);
-    if (inScope && this.saysOwnOver(f, g)) {
+    if (inScope && this.saysOwnOver(f, g) && !this.saysItsEndsOnly(f)) {
       return { kind: 'subsetting', written: g, scope: scope!, path: path ?? '', instance: isUsage(scope!.eClass) ? scope : undefined, subsetter: f };
     }
     // A subsetter a package declares (`part u3 :> u1 { … }` beside the package's `part u1`) says it of the one usage u1 is.
@@ -2473,7 +2615,7 @@ export class DefiningEquations {
     // What a usage declares below it that is a value, at any depth (a bare redefinition, `attribute :>> M;`, is none).
     const valued = (x: ElementRecord, depth: number): boolean =>
       this.model.children(x.id).some(
-        (c) => c.attrs.isLibrary !== true && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
+        (c) => c.attrs.isLibrary !== true && !isConnectedEnd(c) && (own(c) || (isUsage(c.eClass) && (hasStatedValue(this.model, c) || (depth < 8 && valued(c, depth + 1))))),
       );
     if (strict ? hasStatedValue(this.model, f) || valued(f, 0) : this.saysOwn(f) || hasStatedValue(this.model, f)) return true;
     const typed = (x: ElementRecord): Map<ElementId, ElementRecord> => {
@@ -2529,6 +2671,15 @@ export class DefiningEquations {
     }
     const above = nested ? this.boundAbove(scope.id, names) : undefined;
     return above === undefined ? undefined : { instance: 'pastCap' in above ? undefined : above };
+  }
+
+  /**
+   * Does a connection say what its ends are and nothing else? The reading gives an end the feature it is connected to only
+   * where that is what the connection it is one of connects to it, or one of those ({@link ./connected-ends}).
+   */
+  private saysItsEndsOnly(f: ElementRecord): boolean {
+    const said = this.model.children(f.id).filter((c) => isUsage(c.eClass) || isBindingConnector(c));
+    return said.length > 0 && said.every(isConnectedEnd);
   }
 
   /**
@@ -2612,7 +2763,7 @@ export class DefiningEquations {
    */
   instanceReadings(el: ElementRecord, paths: readonly string[], instance?: string): Map<string, InstanceReading> {
     const out = new Map<string, InstanceReading>();
-    const roots = [el.ownerId, el.id].filter((c): c is ElementId => c != null);
+    const roots = scopesOf(el);
     const rebase = this.rebaseFor(el, instance);
     for (const path of paths) {
       for (const root of roots) {
@@ -2652,7 +2803,7 @@ export class DefiningEquations {
     const out = new Map<string, string>();
     const rebase = this.rebaseFor(el, instance);
     for (const path of paths) {
-      for (const root of [el.ownerId, el.id].filter((c): c is ElementId => c != null)) {
+      for (const root of scopesOf(el)) {
         const d = this.denote(root).get(path);
         if (!d) continue;
         out.set(path, rebase(d.instance, root));
@@ -2666,10 +2817,30 @@ export class DefiningEquations {
   readersOf(el: ElementRecord, paths: readonly string[]): Map<string, InstanceFrame> {
     const out = new Map<string, InstanceFrame>();
     for (const path of paths) {
-      const d = [el.ownerId, el.id].filter((c): c is ElementId => c != null).map((c) => this.denote(c).get(path)).find((x) => x !== undefined);
+      const d = scopesOf(el).map((c) => this.denote(c).get(path)).find((x) => x !== undefined);
       if (d) out.set(path, { instance: d.instance, reader: d.reader });
     }
     return out;
+  }
+
+  /** The user's elements by the name of their own instance. */
+  private rootsOf(): ReadonlyMap<string, readonly ElementRecord[]> {
+    if (!this.rootsByInstance) {
+      this.rootsByInstance = new Map();
+      for (const el of this.model.all()) {
+        if (el.attrs.isLibrary === true) continue;
+        const name = this.instanceNameOf(el.id);
+        const list = this.rootsByInstance.get(name);
+        if (list) list.push(el);
+        else this.rootsByInstance.set(name, [el]);
+      }
+    }
+    return this.rootsByInstance;
+  }
+
+  /** Is `name` the name of a usage or a definition, and not of a package? */
+  private isInstanceName(name: string): boolean {
+    return (this.rootsOf().get(name) ?? []).some((e) => isUsage(e.eClass) || isDefinition(e.eClass));
   }
 
   /** The re-rooting of {@link instanceReadings}: a name read by `el` (from its owner's scope, or its own) for `instance`. */
@@ -2680,7 +2851,15 @@ export class DefiningEquations {
       const from = this.instanceNameOf(own ? root : el.id);
       const to = own ? instance : `${instance}::${effectiveNameOf(this.model, el) ?? el.declaredShortName ?? `«${el.eClass}»`}`;
       if (symbol === from) return to;
-      return symbol.startsWith(`${from}::`) ? `${to}${symbol.slice(from.length)}` : symbol;
+      if (symbol.startsWith(`${from}::`)) return `${to}${symbol.slice(from.length)}`;
+      // What it reads beside itself is of the same instance: the gap of E's l, read for F's l, is that of F's ports.
+      const [theirs, ours] = [from.split('::'), to.split('::')];
+      while (theirs.length > 1 && ours.length > 1 && theirs[theirs.length - 1] === ours[ours.length - 1]) {
+        theirs.pop();
+        ours.pop();
+      }
+      const around = theirs.join('::');
+      return around !== from && symbol.startsWith(`${around}::`) && this.isInstanceName(around) ? `${ours.join('::')}${symbol.slice(around.length)}` : symbol;
     };
   }
 
@@ -2691,7 +2870,8 @@ export class DefiningEquations {
    * states nothing of a value that is ({@link carrier}); a feature an asserted
    * equation defines over such values? A feature with no value, a value a
    * binding holds, and one whose inputs the context changes are not: each
-   * instance has its own ({@link symbolOf}).
+   * instance has its own ({@link symbolOf}). So has each one of a value whose
+   * text is not read whole ({@link allNamesOfValue}).
    */
   pinnedIn(contextId: ElementId, f: ElementRecord): boolean {
     const key = `${contextId} ${f.id}`;
@@ -2728,7 +2908,8 @@ export class DefiningEquations {
     if (typeof v === 'string') {
       const s = v.trim();
       if (f.ownerId == null || (f.ownerId !== contextId && !this.sameIn(contextId, f))) return false;
-      return this.namesPinnedIn(f.ownerId, namesOfValue(s));
+      const names = allNamesOfValue(s);
+      return names !== undefined && this.namesPinnedIn(f.ownerId, names);
     }
     const g = this.carrier(contextId, f);
     if (g !== f) return this.pinnedIn(contextId, g);
@@ -2846,7 +3027,7 @@ export class DefiningEquations {
     // binding, or a value, that equates a part on the path with another part
     // (`bind r = s`: q's r is s, whose x the assert does not define).
     const ends = bindingEndsOf(this.model);
-    // TY1: a `default` an asserted TYPED constraint usage names gives way to the substituted equation, so it is no
+    // A `default` an asserted TYPED constraint usage names gives way to the substituted equation, so it is no
     // value the assert is checked against — the equation defines the feature, here and on the path that reaches it.
     const fixed = (g: ElementRecord): boolean =>
       ends.has(g.id) || (g.attrs.value !== undefined && g.attrs.value !== null && !typedAssertNames(this.model, g));
@@ -3847,7 +4028,9 @@ export class DefiningEquations {
   /**
    * The user contexts that SPECIALISE `typeId` — every usage typed by it and
    * every definition or usage that specialises it, transitively — in model
-   * order. Implicit connector-end copies are no context of their own.
+   * order. Implicit connector-end copies are no context of their own, and nor is
+   * an end that is put in for a connection ({@link ./connected-ends}): it is the
+   * feature it is connected to, which is one.
    */
   specialisersOf(typeId: ElementId): readonly ElementRecord[] {
     if (!this.specialised) {
@@ -3859,7 +4042,7 @@ export class DefiningEquations {
         else out.set(g.id, [x]);
       };
       for (const x of this.model.all()) {
-        if (x.attrs.isLibrary === true || x.attrs.implicit === true) continue;
+        if (x.attrs.isLibrary === true || x.attrs.implicit === true || isAddedForEnds(x)) continue;
         // A `satisfy R by x` specialises R, and what R specialises.
         const satisfied = this.satisfaction(x.id);
         if (satisfied) {
@@ -3902,6 +4085,11 @@ export class DefiningEquations {
     return this.contextsOf(el, names).listed;
   }
 
+  /** Of the contexts that specialise `ownerId`, how each reads `names` that reads them otherwise: the same for two that read them alike. */
+  readingsApart(ownerId: ElementId, names: readonly string[]): ReadonlyMap<ElementId, string> {
+    return this.contextsOf({ id: '~', ownerId }, names).keys;
+  }
+
   /**
    * Is the context `contextId` one `el` is read in ({@link readingContexts})
    * only because a binding member is read there otherwise than where it is
@@ -3921,13 +4109,8 @@ export class DefiningEquations {
     if ((role !== 'require' && role !== 'assume') || el.ownerId == null) {
       return !this.contextsOf(el, names).plain.has(contextId);
     }
-    for (const c of this.model.children(el.ownerId)) {
-      const r = c.attrs.requirementRole;
-      if ((r !== 'require' && r !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-      const body = parseRelationBody(c.attrs.expression);
-      if (body && this.contextsOf(c, refsIn(body.node, body.literals)).plain.has(contextId)) return false;
-    }
-    return true;
+    if (contextId === el.ownerId) return false;
+    return !this.clausesAt(contextId).some((c) => this.contextsOf(c.el, c.names).apart.has(contextId));
   }
 
   /**
@@ -4057,16 +4240,13 @@ export class DefiningEquations {
    * alone lists (`plain`, {@link bindingReadingIn}): a context is listed where
    * either lists it, so none a feature-only reading lists is ever dropped.
    */
-  private contextsOf(
-    el: Pick<ElementRecord, 'id' | 'ownerId'>,
-    names: readonly string[],
-  ): { listed: ElementRecord[]; plain: ReadonlySet<ElementId> } {
+  private contextsOf(el: Pick<ElementRecord, 'id' | 'ownerId'>, names: readonly string[]): ContextsRead {
     // An answer worked out while the subsetting usages are listed reads none of them ({@link
     // subsettingsBeingListed}): it is kept apart from the one read once they are.
     // The walk asks of `el` only whether it is a relation of the model: a question about a scope's names, asked for each of a
     // hundred usages that subset one feature, is one question.
     const asker = this.model.has(el.id) ? el.id : '~';
-    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${subsettingsBeingListed(this.model) ? ' ~listing' : ''}`;
+    const key = `${asker} ${el.ownerId ?? ''} ${names.join(' ')}${this.byNames ? ' ~names' : subsettingsBeingListed(this.model) ? ' ~listing' : openBeingListed(this.model) ? ' ~open' : ''}`;
     const hit = this.changing.get(key);
     if (hit) return hit;
     const answer = this.contextsUncached(el, names);
@@ -4074,13 +4254,12 @@ export class DefiningEquations {
     return answer;
   }
 
-  private contextsUncached(
-    el: Pick<ElementRecord, 'id' | 'ownerId'>,
-    names: readonly string[],
-  ): { listed: ElementRecord[]; plain: ReadonlySet<ElementId> } {
+  private contextsUncached(el: Pick<ElementRecord, 'id' | 'ownerId'>, names: readonly string[]): ContextsRead {
     const plain = new Set<ElementId>();
+    const apart = new Set<ElementId>();
+    const keys = new Map<ElementId, string>();
     const owner = el.ownerId;
-    if (owner == null || names.length === 0) return { listed: [], plain };
+    if (owner == null || names.length === 0) return { listed: [], plain, apart, keys };
     // The context with fewer usages around it first, whatever the text put first: only the first context of a reading is listed, and
     // a renamed redefinition written before its definition (`part p2 :>> p` in an instance of Q, Q declared below)
     // took the place of Q::p, whose group then was never made (e5-renamed, reversed). A stable sort: ties keep the text order.
@@ -4105,7 +4284,7 @@ export class DefiningEquations {
     const contexts = [...this.specialisersOf(owner)].sort(
       (a, b) => usageDepth(a) - usageDepth(b) || Number(inPackage(a)) - Number(inPackage(b)),
     );
-    if (contexts.length === 0) return { listed: [], plain };
+    if (contexts.length === 0) return { listed: [], plain, apart, keys };
     const ownAll = this.scope(owner, 'all');
     const ownValue = this.scope(owner, 'value');
     const reads = this.boundReads(owner, names);
@@ -4128,8 +4307,16 @@ export class DefiningEquations {
     // top.a`, read in `w : W { part :>> top = t50; }`, denotes T0's load in
     // both, but w's through its top, a value no surface reads through. Listed,
     // its row is read per instance and left undecided there; unlisted, W's own
-    // reading (1, through W's top) stood for w's (50).
-    const taint = equatedParts(this.model).unread.length > 0 ? equatedTaint(this.model) : undefined;
+    // reading (1, through W's top) stood for w's (50). So is a name read there
+    // through an end or a reference an instance reads otherwise ({@link
+    // satisfierTaint}): F's `g <= 5.0` over its `assert constraint { g == a.dia }`,
+    // in the i of A that connects a to n — none asked while those are listed.
+    // Not one read through a subject the context has itself: what R reads through
+    // it is asked by {@link satisfierOtherwise}, which knows the names R reads.
+    const unread = equatedParts(this.model).unread.length === 0 ? undefined : this.byNames ? equatedThemselves(this.model) : equatedTaint(this.model);
+    const open = openBeingListed(this.model) ? undefined : satisfierTaint(this.model).taint;
+    const taintsOf = (x?: ElementId): ScopedTaint[] => [unread, open && x !== undefined ? besideSubjectsOf(this.model, open, x) : open].filter((t) => t !== undefined && t.size > 0) as ScopedTaint[];
+    const taints = taintsOf();
     const ownTainted = new Map<string, boolean>();
     // What the relation reads, with what the bindings it reads through read ({@link partnerReads}), once asked.
     let partnered: ReadonlySet<ElementId> | undefined;
@@ -4190,10 +4377,10 @@ export class DefiningEquations {
         // The name as the context spells it (Q's `p.x` is q's `pp.x` over `part pp :>> p`, {@link respelledIn}):
         // read by its spelling alone, every context that renames it read alike, and the first stood for the rest.
         const nx = all.has(n) ? n : respelledIn(this.model, this, x.id, owner, n);
-        if (taint !== undefined) {
+        if (taints.length > 0) {
           let own = ownTainted.get(n);
-          if (own === undefined) ownTainted.set(n, (own = readsTainted(this.model, taint, [owner], n) !== undefined));
-          const there = own ? undefined : readsTainted(this.model, taint, [x.id], nx);
+          if (own === undefined) ownTainted.set(n, (own = taints.some((t) => readsTainted(this.model, t, [owner], n) !== undefined)));
+          const there = own ? undefined : taintsOf(x.id).map((t) => readsTainted(this.model, t, [x.id], nx)).find((b) => b !== undefined);
           // Each such context its own row: read alike with another the
           // source taints too, it read the owner's value (RF's p1, which Q's `r =
           // p1` reaches, beside Q's own r: P's `c` held there unread).
@@ -4208,7 +4395,11 @@ export class DefiningEquations {
         // context's own: one its inputs make other than where it is written.
         const at = valued ? this.readAt(x.id, nx) : undefined;
         const site = valued ? undefined : this.definitionSite(x.id, nx);
-        reading.push(`${n}=${idX ?? ''}:${valued}:${site ?? ''}:${at ?? ''}`);
+        // An equation the owner asserts gives the name its value there, and not here, where something it reads is changed:
+        // what it gives is told by the features it reads here (`b == a` in two usages with an `a` each).
+        const ownSite = valued || site !== undefined ? undefined : this.definitionSite(owner, n);
+        const given = ownSite !== undefined ? this.givenBy(x.id, all, idX, nx, ownSite) : '';
+        reading.push(`${n}=${idX ?? ''}:${valued}:${site ?? ''}:${at ?? ''}:${given}`);
         // A name the context reads in an instance other than the owner's own,
         // re-rooted there ({@link landsElsewhere}): a reference on its path the
         // context rebinds, or a renamed redefinition. W's `pp.load` over `ref
@@ -4273,6 +4464,7 @@ export class DefiningEquations {
         const bound = bindingReadingIn(this.model, owner, x.id, reads);
         const byFeature = bindingReadingIn(this.model, owner, x.id, reads, false);
         const key = [...reading, byFeature ?? ''].join(' ');
+        if (changed || byFeature !== ownPlain) apart.add(x.id);
         if ((changed || byFeature !== ownPlain) && !plainReadings.has(key)) {
           plainReadings.add(key);
           plain.add(x.id);
@@ -4280,11 +4472,16 @@ export class DefiningEquations {
         }
         reading.push(bound ?? '');
         if (bound !== ownBound) changed = true;
-      } else if (changed && !plainReadings.has(reading.join(' '))) {
-        plainReadings.add(reading.join(' '));
-        plain.add(x.id);
+      } else if (changed) {
+        apart.add(x.id);
+        if (!plainReadings.has(reading.join(' '))) {
+          plainReadings.add(reading.join(' '));
+          plain.add(x.id);
+        }
       }
       const key = reading.join(' ');
+      // How the relation is read in x, where that is otherwise than its owner does: the same for two contexts that read it alike.
+      let how = changed || apart.has(x.id) ? key : undefined;
       if (changed && !readings.has(key)) {
         readings.add(key);
         listed = true;
@@ -4305,6 +4502,7 @@ export class DefiningEquations {
         if (bound !== undefined) {
           reading.push(`bound~${bound}`);
           const split = reading.join(' ');
+          how = split;
           if (!readings.has(split)) {
             readings.add(split);
             plain.add(x.id);
@@ -4357,6 +4555,10 @@ export class DefiningEquations {
         } catch {
           asserting = x;
         }
+        if (asserting !== undefined) {
+          how = `${key} ${asserting.id}`;
+          apart.add(x.id);
+        }
         if (asserting !== undefined && !readings.has(`${key} ${asserting.id}`)) {
           readings.add(`${key} ${asserting.id}`);
           plain.add(x.id);
@@ -4371,6 +4573,7 @@ export class DefiningEquations {
       if (!listed && !plain.has(x.id) && !relationIsBinding && this.valuedByBinding(x.id, owner, names)) {
         plain.add(x.id);
         listed = true;
+        how = `${key} valued~${x.id}`;
       }
       // A usage one instance of which a binding written in its own element
       // reads otherwise (A7's q2: `bind p.extra = E` makes q2's p a copy of
@@ -4380,14 +4583,17 @@ export class DefiningEquations {
         if (this.boundInRedefiner(x.id, this.boundReads(x.id, names), names) !== undefined) {
           plain.add(x.id);
           listed = true;
+          how = `${key} bound~${x.id}`;
         }
       }
+      if (plain.has(x.id)) apart.add(x.id);
+      if (how !== undefined) keys.set(x.id, how);
       if ((listed || plain.has(x.id)) && !pos.has(x.id)) {
         pos.set(x.id, out.length);
         out.push(x);
       }
     }
-    return { listed: out, plain };
+    return { listed: out, plain, apart, keys };
   }
 
   /**
@@ -4672,29 +4878,127 @@ export class DefiningEquations {
   /**
    * The contexts a relation is read in besides where it is written: for a
    * clause of a requirement — an `assume` or a `require` — every context ANY
-   * clause of that requirement is read differently in, so the requirement is
-   * read there whole, each goal under its own assumptions (`assume A; require
-   * G` where only G changes in `satisfy R by p` still reads A in p); for any
-   * other relation, its own {@link changingContexts}.
+   * clause of the requirement asked for there is read differently in, so the
+   * requirement is read there whole, each goal under its own assumptions
+   * (`assume A; require G` where only G changes in `satisfy R by p` still
+   * reads A in p), whether A is written in R, in a definition of it or in a
+   * requirement in it ({@link ./requirement-clauses}); for any other relation,
+   * its own {@link changingContexts}.
    */
   readingContexts(el: ElementRecord, names: readonly string[]): ElementRecord[] {
     const role = el.attrs.requirementRole;
     if ((role !== 'require' && role !== 'assume') || el.ownerId == null) return this.changingContexts(el, names);
-    let hit = this.clauseContexts.get(el.ownerId);
-    if (!hit) {
-      const out: ElementRecord[] = [];
-      for (const c of this.model.children(el.ownerId)) {
-        const r = c.attrs.requirementRole;
-        if ((r !== 'require' && r !== 'assume') || typeof c.attrs.expression !== 'string') continue;
-        const body = parseRelationBody(c.attrs.expression);
-        if (!body) continue;
-        for (const x of this.changingContexts(c, refsIn(body.node, body.literals))) {
-          if (!out.includes(x)) out.push(x);
+    const written = this.clausesIn(el.ownerId).find((c) => c.el === el)?.said.through[0]?.id ?? el.id;
+    return this.requirementContexts(el.ownerId).filter((x) => !this.redefinedAt(x.id).has(written));
+  }
+
+  /**
+   * The contexts the clauses written in `ownerId` are read in: those in which one of them is read otherwise, and those in which
+   * another clause of the requirement the context asks for is, wherever that one is written. Two that ask for the same of them,
+   * under the same assumptions, and read all of it alike are one, listed by the first.
+   */
+  private requirementContexts(ownerId: ElementId): readonly ElementRecord[] {
+    const hit = this.clauseContexts.get(ownerId);
+    if (hit) return hit;
+    const own = this.clausesIn(ownerId);
+    const out: ElementRecord[] = [];
+    for (const c of own) for (const x of this.changingContexts(c.el, c.names)) if (!out.includes(x)) out.push(x);
+    const how = (c: ReadClause, x: ElementRecord): string | undefined => this.contextsOf(c.el, c.names).keys.get(x.id);
+    const read = (x: ElementRecord): string => {
+      const gone = this.redefinedAt(x.id);
+      const asked = [...own.filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id)), ...this.clausesAt(x.id).filter((c) => c.said.role === 'assume' && c.el.ownerId !== ownerId)];
+      return asked.map((c) => `${c.id}=${how(c, x) ?? ''}`).join('\n');
+    };
+    const seen = new Set(out.map(read));
+    for (const x of this.specialisersOf(ownerId)) {
+      if (out.includes(x) || !this.clausesAt(x.id).some((c) => how(c, x) !== undefined)) continue;
+      const key = read(x);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(x);
+    }
+    this.clauseContexts.set(ownerId, out);
+    return out;
+  }
+
+  /** The clauses written in `ownerId`, and those of the requirements written in it, by its own names ({@link clausesWrittenIn}). */
+  clausesIn(ownerId: ElementId): readonly ReadClause[] {
+    let hit = this.clauses.get(ownerId);
+    if (hit === undefined) {
+      const owner = this.model.get(ownerId);
+      hit = owner === undefined ? [] : clausesWrittenIn(this.model, owner).map((said) => {
+        const { clause, through } = said;
+        const body = said.refused === undefined ? parseRelationBody(said.text) : undefined;
+        return {
+          id: [clause.id, ...through.map((q) => q.id)].join('/'),
+          said,
+          el: through.length === 0 ? clause : { ...clause, ownerId: said.within, attrs: { ...clause.attrs, expression: said.text } },
+          names: body === undefined || said.within !== ownerId ? [] : [...new Set(refsIn(body.node, body.literals))],
+        };
+      });
+      this.clauses.set(ownerId, hit);
+    }
+    return hit;
+  }
+
+  /** The clause `id` as each requirement that holds the one which says it reads it. */
+  saidThrough(id: ElementId): readonly ReadClause[] {
+    if (this.nested === undefined) {
+      this.nested = new Map();
+      for (const req of this.model.ofKind('RequirementDefinition', 'RequirementUsage')) {
+        if (req.attrs.isLibrary === true || [req, ...this.model.ancestors(req.id)].some((x) => isNonNormativeStatement(this.model, x.id))) continue;
+        for (const c of this.clausesIn(req.id)) {
+          if (c.said.through.length === 0 || c.said.refused !== undefined || c.said.within !== req.id) continue;
+          const list = this.nested.get(c.said.clause.id);
+          if (list) list.push(c);
+          else this.nested.set(c.said.clause.id, [c]);
         }
       }
-      hit = out;
-      this.clauseContexts.set(el.ownerId, hit);
     }
+    return this.nested.get(id) ?? [];
+  }
+
+  /**
+   * Is a clause of a requirement in another read in that one otherwise than where it is written: it names the subject around it,
+   * which the check and the proofs do not read from inside; or the one around binds its subject, or says more of it than it does?
+   */
+  readsAround(c: ReadClause): boolean {
+    const by = c.said.through.at(-1);
+    const around = c.el.ownerId ?? undefined;
+    const subjectOf = (id: ElementId): ElementRecord | undefined => this.features(id).find((f) => f.attrs.requirementRole === 'subject');
+    const theirs = by === undefined || around === undefined ? undefined : subjectOf(around);
+    if (theirs === undefined) return false;
+    const mine = subjectOf(by!.id);
+    const name = this.nameOf(theirs);
+    if (mine === undefined) return c.names.some((n) => n.split('.')[0] === name);
+    const has = new Set([mine.id, ...generalizationsOf(this.model, mine.id).map((g) => g.id)]);
+    return this.bindsSubject(around!) || this.saysOwn(theirs) || generalizationsOf(this.model, theirs.id).some((g) => g.attrs.isLibrary !== true && !has.has(g.id));
+  }
+
+  /** Does the requirement say of what its subject is, by a value of it? */
+  bindsSubject(id: ElementId): boolean {
+    const subject = this.features(id).find((f) => f.attrs.requirementRole === 'subject');
+    return subject !== undefined && this.subjectOf(id, subject) !== undefined;
+  }
+
+  /** What a context asks for: the requirement of a `satisfy`, else itself. */
+  askedAt(contextId: ElementId): ElementId {
+    return this.satisfaction(contextId)?.requirement.id ?? contextId;
+  }
+
+  /** The clauses of the requirement a context asks for: all of them, wherever they are written, but those it redefines. */
+  clausesAt(contextId: ElementId): readonly ReadClause[] {
+    const asked = this.askedAt(contextId);
+    const gone = this.redefinedAt(contextId);
+    return [asked, ...generalizationsOf(this.model, asked).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)]
+      .flatMap((id) => this.clausesIn(id))
+      .filter((c) => !gone.has(c.said.through[0]?.id ?? c.el.id));
+  }
+
+  private redefinedAt(contextId: ElementId): ReadonlySet<ElementId> {
+    const asked = this.askedAt(contextId);
+    let hit = this.redefinedClauses.get(asked);
+    if (hit === undefined) this.redefinedClauses.set(asked, (hit = redefinedFor(this.model, this.model.require(asked))));
     return hit;
   }
 
@@ -4738,7 +5042,7 @@ export class DefiningEquations {
       for (const id of reads) {
         const met = overCap.get(id);
         if (met !== undefined) return { pastCap: met };
-        if (unread.has(id)) return { pastCap: 'outside' };
+        if (unread.has(id) && !this.isBoundOfOthers(contextId, id)) return { pastCap: 'outside' };
       }
     }
     const seen = new Set<ElementId>();
@@ -4758,6 +5062,23 @@ export class DefiningEquations {
     // reads in that element's instances (H5's enclosing rule): each instance
     // reads it otherwise, as under a binding.
     return this.boundInRedefiner(contextId, reads, names) ?? assertedThrough(this.model, contextId, reads);
+  }
+
+  /**
+   * Is `contextId` the one more of a type that a question puts beside the model ({@link ./asked-thing}), and is its value `id` bound
+   * by the name of that type alone, in a whole that this one stands in no more than any other does: `bind Supply::level =
+   * Sink::level;` in a rig, where the model has no Sink? What binds something in the type itself is of this one.
+   */
+  private isBoundOfOthers(contextId: ElementId, id: ElementId): boolean {
+    const { model } = this;
+    // Asked by a requirement, it is what that one is about.
+    const one = this.subjectInstance(contextId)?.bound ?? model.require(contextId);
+    if (one.attrs.asked !== true) return false;
+    const types = new Set(generalizationsOf(model, one.id).map((g) => g.id));
+    const isThing = (el: ElementRecord): boolean => el.id !== one.id && isUsage(el.eClass) && el.ownerId !== null && isPackage(model.require(el.ownerId));
+    return !model.all().some((el) => el.attrs.isLibrary !== true && (el.eClass === 'BindingConnectorAsUsage'
+      ? model.ancestors(el.id).some((a) => types.has(a.id))
+      : isThing(el) && [...this.denote(el.id).values()].some((d) => d.feature.id === id)));
   }
 
   /**
@@ -4943,6 +5264,34 @@ export class DefiningEquations {
     return this.of(contextId, name).length > 0 ? contextId : this.inheritedSite(contextId, name);
   }
 
+  /**
+   * What the asserted equations of `site` give the feature `name` in `contextId`: the features they read, as `names`, the scope of the
+   * context, has them, and what those are given in turn. Two contexts with the same ones read it alike.
+   */
+  private givenBy(contextId: ElementId, names: ReadonlyMap<string, ElementId>, feature: ElementId | undefined, name: string, site: ElementId): string {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const visit = (id: ElementId | undefined, spelled: string): void => {
+      if (seen.has(spelled)) return;
+      seen.add(spelled);
+      const f = id === undefined ? undefined : this.model.get(id);
+      const reads = f && this.readsOf(f, spelled.includes('.') ? [] : [site]);
+      // Not told by names: the context's own.
+      if (!reads) {
+        out.push(`${spelled}~${contextId}`);
+        return;
+      }
+      const above = spelled.slice(0, spelled.lastIndexOf('.') + 1);
+      for (const n of new Set(reads.flatMap((r) => r.names))) {
+        const read = names.get(above + n);
+        out.push(`${above}${n}=${read ?? contextId}`);
+        if (read !== undefined) visit(read, above + n);
+      }
+    };
+    visit(feature, name);
+    return out.join(',');
+  }
+
   /** {@link statedValueOf}, once per feature — and the names a string value reads, once. */
   statedValue(f: ElementRecord): AttrValue | undefined {
     return this.statedOf(f).value;
@@ -4977,6 +5326,65 @@ export class DefiningEquations {
     }
     return out.length === 0 && this.boundFeatures().has(f.id) ? undefined : out;
   }
+
+  /**
+   * Does anything give `name`, read in `contextId`, a value: is it stated or worked out, or bound or in an asserted equation, there or in what a
+   * step of the name is (`in1.voltage == 24` in the lamp, for `lamp.in1.voltage`)? Whether the value can be read is not asked. An equation
+   * between two names gives neither where nobody gives the other: `asked` are the names that are being asked for. After {@link MAX_ASKED}
+   * questions the answer is yes: nothing is then said to be missing.
+   */
+  gives(contextId: ElementId, name: string, asked: readonly string[] = [], questions = { left: MAX_ASKED }): boolean {
+    if (questions.left-- <= 0) return true;
+    const names = name.split('.');
+    const at = endOn(this.model, contextId, name);
+    if (at !== undefined) {
+      // Of an end that is taken back, what was found while it was connected: what stands below it since only says why it is not read.
+      if (endUnread(at.end) !== undefined) return !endValuesToGive(at.end).includes(at.rest);
+      // A connected end is asked for as what it is in this same thing: `battery.out1` of `hot`, for `w.supply` of `hot`. The first `above`
+      // names of `name` lead to what has the connection, where the end's path begins.
+      const path = valuePathOf(String(at.end.attrs.value)) ?? '';
+      const from = featuresAlongValue(this.model, at.end.ownerId!, path)?.scope;
+      const above = names.length - at.rest.split('.').length - 1 - [at.end.ownerId, ...this.model.ancestors(at.end.ownerId!).map((a) => a.id)].findIndex((x) => x === from);
+      if (from !== undefined && above >= 0 && this.gives(contextId, [...names.slice(0, above), path, at.rest].join('.'), [...asked, name], questions)) return true;
+    }
+    const denoted = this.denote(contextId);
+    const d = denoted.get(name);
+    if (d === undefined || this.valueRef(d) !== undefined) return d !== undefined;
+    const { ends, userBindings } = bindingEnds(this.model);
+    const isBound = (f: ElementRecord | undefined): boolean => f !== undefined && [f, ...redefinedClosure(this.model, f)].some((g) => ends.has(g.id));
+    return names.some((_, i) => {
+      const holder = i === 0 ? this.model.get(contextId) : denoted.get(names.slice(0, i).join('.'))?.feature;
+      const rest = names.slice(i).join('.');
+      const isGiven = (n: string): boolean => !denoted.has(n) || (n !== name && !asked.includes(n) && this.gives(contextId, n, [...asked, name], questions));
+      const defines = (e: DefiningEquation): boolean => refsIn(e.definition, e.literals).every((n) => isGiven([...names.slice(0, i), n].join('.')));
+      const all = holder === undefined ? [] : [holder, ...generalizationsOf(this.model, holder.id).filter((g) => g.attrs.isLibrary !== true)];
+      return all.some((x) => this.of(x.id, rest).some(defines) || (userBindings > 0 && isBound(this.denote(x.id).get(rest)?.feature)));
+    });
+  }
+
+  /** {@link valuesNobodyGives} of the feature `f`, if it is a connected end; as it was found while it was one, if it is taken back. */
+  valuesToGive(f: ElementRecord): readonly string[] {
+    if (!isConnectedEnd(f)) return endValuesToGive(f);
+    let names = this.toGive.get(f.id);
+    if (names === undefined) this.toGive.set(f.id, (names = valuesNobodyGives(this.model, f)));
+    return names;
+  }
+  private readonly toGive = new Map<ElementId, readonly string[]>();
+
+  /** The parts and ports whose value names the feature `id`: `ref port plug = lamp.in1 { … }` says of that port what it says of itself. No end of a connection. */
+  referencesTo(id: ElementId): readonly ElementRecord[] {
+    if (this.references === undefined) {
+      this.references = new Map();
+      for (const e of this.model.all()) {
+        if (typeof e.attrs.value !== 'string' || e.attrs.isLibrary === true || e.eClass === 'AttributeUsage' || !isUsage(e.eClass) || isConnectedEnd(e)) continue;
+        const path = valuePathOf(e.attrs.value);
+        const named = path === undefined ? undefined : featuresAlongValue(this.model, e.ownerId!, path)?.links.at(-1);
+        for (const g of named === undefined ? [] : [named, ...redefinedClosure(this.model, named)]) this.references.set(g.id, [...(this.references.get(g.id) ?? []), e]);
+      }
+    }
+    return this.references.get(id) ?? [];
+  }
+  private references?: Map<ElementId, ElementRecord[]>;
 
   /**
    * Is `id`, or a type it specialises, a scope the page leaves unread: an owner of a binding the editor set aside because
@@ -5419,6 +5827,17 @@ function namesOfValue(text: string): string[] {
   return body ? refsIn(body.node, body.literals) : [];
 }
 
+/**
+ * {@link namesOfValue}, where these are all the value rests on: `undefined` for a text no reader takes whole, `sum(w.m)`, `(a, b)`.
+ * Its names say of no such value that it is the same in two places.
+ */
+function allNamesOfValue(text: string): string[] | undefined {
+  const s = text.trim();
+  if (isQuoted(s)) return [];
+  const body = parseRelationBody(s);
+  return body === undefined || callsSomething(body.node) ? undefined : refsIn(body.node, body.literals);
+}
+
 /** The names a node reads, a `[unit]` literal's marker excluded. */
 function refsIn(node: ExprNode, literals: MarkerDimensions): string[] {
   const out: string[] = [];
@@ -5531,19 +5950,7 @@ export function equationsOf(
   const parts = assertConjuncts(model, constraint);
   if (parts.length < 2) {
     const eq = equationOf(constraint);
-    if (eq) return [eq];
-    // TY1: an ASSERT typed by a constraint definition states its body with the values its parameters are given, and
-    // an equation in it defines a name as any asserted equation does (decision 14's bare-name rule).
-    const written = constraint.attrs.expression;
-    if (isAsserted(constraint) && (typeof written !== 'string' || written.trim() === '')) {
-      const expanded = typedExpand(model, constraint, false);
-      if (expanded !== null && !('refused' in expanded) && expanded.node.kind === 'binary' && (expanded.node.op === '==' || expanded.node.op === '=')) {
-        const l = definedName(expanded.node.left, expanded.literals);
-        const r = definedName(expanded.node.right, expanded.literals);
-        if (l !== undefined || r !== undefined) return [{ node: expanded.node, literals: expanded.literals }];
-      }
-    }
-    return [];
+    return eq ? [eq] : [];
   }
   const out: Array<{ node: Extract<ExprNode, { kind: 'binary' }>; literals: MarkerDimensions; part: ClausePart }> = [];
   for (const part of parts) {
@@ -5974,6 +6381,9 @@ const MAX_WEB_STEPS = 2;
  */
 const MAX_LANDS_DEPTH = 16;
 
+/** How many names are asked for in one question whether anything gives a value ({@link DefiningEquations.gives}). */
+const MAX_ASKED = 50;
+
 /** The mark a reading followed past {@link MAX_LANDS_DEPTH} ends in, and the answer it lists a context with. */
 const LANDS_CAP = '…';
 
@@ -6210,7 +6620,7 @@ function isStructuredAttribute(model: Model, e: ElementRecord): boolean {
  * does one whose type is a library scalar's specialisation ({@link
  * isScalarTyped}).
  */
-function isStructuredByType(model: Model, e: ElementRecord): boolean {
+export function isStructuredByType(model: Model, e: ElementRecord): boolean {
   if (e.eClass !== 'AttributeUsage') return false;
   return (
     [e, ...redefinedClosure(model, e)].some((h) =>
@@ -6322,7 +6732,7 @@ function featuresAlongValue(
       links.push(f);
       owner = f.id;
     }
-    if (links.length === path.split('.').length) return { scope: cur, links };
+    if (links.length === path.split('.').length) return isGivenNearer(model, ownerId, path.split('.')[0]!, cur, links[0]!.id) ? undefined : { scope: cur, links };
   }
   return undefined;
 }
@@ -6549,7 +6959,8 @@ function equatedParts(model: Model): NonNullable<ReturnType<typeof EQUATED_PARTS
       // (`in port cap = drone.battery.capacity`, a value only the call reads):
       // then the partner's reading is the whole of it.
       const quiet = silent(e, holder, 0, true);
-      const named = valuePartners(model, e, path)
+      // What a reading says of a value it leaves out names nothing of the model ({@link unreadHere}).
+      const named = (unreadHere(e) !== undefined ? [] : valuePartners(model, e, path))
         .filter(({ partner }) => !quiet || ![...kinds(e)].every((t) => kinds(partner).has(t)))
         .flatMap(({ links: through }) => through);
       if (named.length > 0) partners.set(e.id, [...new Set(named)]);
@@ -6744,6 +7155,7 @@ function spreadTaint(
         grew = true;
       } else if (had.within !== undefined && had.within !== within) {
         taint.set(cur.id, { source: had.source });
+        SAID_OVER.delete(taint);
         grew = true;
       }
       if (holder === undefined) break;
@@ -6786,6 +7198,7 @@ function spreadTaint(
         : [{ a: el, text: el.attrs.expression as string, source: sources.has(el.id) }];
     });
   const narrowing = [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting')];
+  if (stated !== undefined) STATED_APART.set(taint, stated);
   seed(add);
   const endsOf = (b: ElementRecord): ElementRecord[] =>
     [b.source?.[0], b.target?.[0]].flatMap((id) => (id !== undefined ? (model.get(id) ?? []) : []));
@@ -6809,7 +7222,7 @@ function spreadTaint(
     }
     for (const { a, text, source } of asserted) {
       if (source) continue;
-      const roots = [a.ownerId, a.id].filter((x): x is ElementId => x != null);
+      const roots = scopesOf(a);
       const names = relationNamesOf(text);
       const hits = names.map((n) => readsTaintEntry(model, taint, roots, n));
       const found = hits.find((x) => x !== undefined);
@@ -6987,8 +7400,9 @@ function readsTainted(
   roots: readonly ElementId[],
   name: string | undefined,
   at?: { contextId: ElementId; path?: string },
+  all?: ScopedTaint,
 ): ElementRecord | undefined {
-  return readsTaintEntry(model, taint, roots, name, at)?.source;
+  return readsTaintEntry(model, taint, roots, name, at, all)?.source;
 }
 
 /** The scopes a name whose first link is `head` is read in from `roots`: those that denote it, else each namespace enclosing the first root. */
@@ -7014,18 +7428,23 @@ function placedName(model: Model, roots: readonly ElementId[], name: string): bo
   return nameScopes(model, roots, name.split('.')[0]!).some((r) => defs.denote(r).has(name));
 }
 
-/** {@link readsTainted}, with the entry the name is read through. */
+/**
+ * {@link readsTainted}, with the entry the name is read through — or, where it is read through none itself, the one that what is
+ * said of a feature on its way reads there ({@link saidOver}); `all` is what that is asked of, where `taint` leaves some out.
+ */
 function readsTaintEntry(
   model: Model,
   taint: ScopedTaint,
   roots: readonly ElementId[],
   name: string | undefined,
   at?: { contextId: ElementId; path?: string },
+  all: ScopedTaint = taint,
 ): TaintEntry | undefined {
-  if (name === undefined || roots.length === 0) return undefined;
+  if (name === undefined || roots.length === 0 || all.size === 0) return undefined;
   const defs = sharedDefinitions(model);
   const segments = name.split('.');
-  for (const r of nameScopes(model, roots, segments[0]!)) {
+  const scopes = nameScopes(model, roots, segments[0]!);
+  for (const r of scopes) {
     const denoted = defs.denote(r);
     // The features the shorter links landed on: with each link's reader and enclosing instances, the walk ({@link taintReaches}).
     const links: ElementId[] = [];
@@ -7044,7 +7463,281 @@ function readsTaintEntry(
       if (d) links.push(d.feature.id);
     }
   }
+  for (const r of scopes) {
+    const denoted = defs.denote(r);
+    for (let k = 1; k <= segments.length; k++) {
+      const d = denoted.get(segments.slice(0, k).join('.'));
+      const hit = d ? saidOver(model, all, framesOf(model, r, d, at), d.feature).find((x) => taintReaches(model, x.entry, at, () => x.walk)) : undefined;
+      if (hit) return hit.entry;
+    }
+  }
   return undefined;
+}
+
+/** A link of a name, as it is read ({@link linksOf}): the feature it lands on, and the elements that is read in, the outermost first. */
+interface ReadLink {
+  feature: ElementRecord;
+  frames: readonly ElementId[];
+  /** The elements the walk passed below the one the name is read in, and what the feature stands for: where a {@link TaintEntry} counts too. */
+  inside: readonly ElementId[];
+  /** The name goes on below it. */
+  on: boolean;
+  /** Read by a relation that names the feature asked of ({@link linksSaidOf}), or one `below` it; `undefined`: by its value. */
+  by?: 'name' | 'below';
+}
+
+/** An entry of a taint a reading reaches, with the features and the elements on the way there. */
+interface Reached {
+  entry: TaintEntry;
+  walk: readonly ElementId[];
+}
+
+/** What each taint is known to be said over ({@link saidOver}), forgotten when it grows. */
+const SAID_OVER = new WeakMap<ScopedTaint, { size: number; known: Map<string, readonly Reached[]> }>();
+/** The taints that a relation carries past no feature with a value of its own ({@link spreadTaint}'s `stated`), with that test. */
+const STATED_APART = new WeakMap<ScopedTaint, (e: ElementRecord) => boolean>();
+
+/**
+ * What of `taint` is read by what is said of `feature`, as the elements it is read in (`frames`, the outermost first) have it.
+ *
+ * A definition says what a feature of it is by its others: a value (`attribute g = a.dia;`), a calculation, a binding, an asserted
+ * relation. Each element that has the feature from there reads that over its own: in `interface i : F connect n to s;` F's g is
+ * n's dia. So what is said over an end or a reference is as open as the end or the reference is in that element, however many
+ * definitions and features lie between. Read in the definition itself, at the values it has there, it stays what it is: the row
+ * of each element that reads it otherwise is a row of its own.
+ *
+ * An entry that holds everywhere is given alone; one that holds in one instance ({@link TaintEntry}'s `within`) with the way there,
+ * for the reader to place.
+ */
+function saidOver(model: Model, taint: ScopedTaint, frames: readonly ElementId[], feature: ElementRecord): readonly Reached[] {
+  let memo = SAID_OVER.get(taint);
+  if (memo === undefined || memo.size !== taint.size) SAID_OVER.set(taint, (memo = { size: taint.size, known: new Map() }));
+  const { known } = memo;
+  const keyOf = (at: { frames: readonly ElementId[]; feature: ElementRecord }): string => `${at.frames.join(' ')} ${at.feature.id}`;
+  const first = keyOf({ frames, feature });
+  const hit = known.get(first);
+  if (hit !== undefined) return hit;
+  const stated = STATED_APART.get(taint);
+  const found: Reached[] = [];
+  const seen = new Set([first]);
+  const queue: { frames: readonly ElementId[]; feature: ElementRecord; walk: readonly ElementId[] }[] = [{ frames, feature, walk: [...frames, feature.id] }];
+  const answer = (said: readonly Reached[]): readonly Reached[] => {
+    known.set(first, said);
+    return said;
+  };
+  for (const at of queue) {
+    for (const link of linksSaidOf(model, at.frames, at.feature)) {
+      if (link.by !== undefined && stated !== undefined && (link.by === 'below' || stated(at.feature))) continue;
+      const walk = [...at.walk, ...link.frames, link.feature.id];
+      const entry =
+        taintEntryAt(model, taint, link.feature, undefined, undefined, link.on) ??
+        link.inside.map((id) => taintEntryAt(model, taint, model.get(id), undefined, undefined, true)).find((x) => x !== undefined);
+      if (entry !== undefined && entry.within === undefined) return answer([{ entry, walk }]);
+      if (entry !== undefined) found.push({ entry, walk });
+      const key = keyOf(link);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const below = known.get(key);
+      if (below === undefined) queue.push({ ...link, walk });
+      else if (below[0] !== undefined && below[0].entry.within === undefined) return answer([{ entry: below[0].entry, walk: [...walk, ...below[0].walk] }]);
+      else found.push(...below.map((x) => ({ entry: x.entry, walk: [...walk, ...x.walk] })));
+    }
+  }
+  // None of those on the way reads one either.
+  if (found.length === 0) for (const key of seen) known.set(key, found);
+  return answer(found);
+}
+
+/** The elements the feature `d` names is read in, from `r` on, the outermost first ({@link saidOver}). */
+function framesOf(model: Model, r: ElementId, d: Denotation, at?: { contextId: ElementId; path?: string }): ElementId[] {
+  const readers = [...d.enclosing.map((fr) => fr.reader), d.reader];
+  const above = at?.path !== undefined && readers[0] === r && r === at.contextId ? sharedDefinitions(model).framesAbove(at.path)?.map((fr) => fr.reader) : undefined;
+  return framed(above ?? holdersOf(model, readers[0]!), readers);
+}
+
+/** `frames`, and below them `readers`: one met again is the same element, whose features read alike. */
+function framed(frames: readonly ElementId[], readers: readonly ElementId[]): ElementId[] {
+  const out = [...frames];
+  for (const id of readers) {
+    const met = out.indexOf(id);
+    if (met >= 0) out.length = met + 1;
+    else out.push(id);
+  }
+  return out;
+}
+
+/** A binding or an asserted relation of a definition or a usage, as what is said in it ({@link relationsSaidIn}). */
+interface SaidRelation {
+  owner: ElementId;
+  /** The names of the usages from the element it is said in down to `owner`. */
+  path: readonly string[];
+  names: readonly string[];
+  binding: boolean;
+}
+
+/** What {@link linksSaidOf} has read of a model, for its revision. */
+interface SaidIndex {
+  rev: number;
+  links: Map<string, readonly ReadLink[]>;
+  /** By the element it is said in: its own relations, and those of the usages it holds. */
+  relations: ReadonlyMap<ElementId, readonly SaidRelation[]>;
+  /** By an element, and in it by a feature and what that is read in: what the relations its generals state read beside the feature. */
+  beside: Map<ElementId, ReadonlyMap<string, readonly { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]>>;
+}
+const SAID = new WeakMap<Model, SaidIndex>();
+
+function saidIndex(model: Model): SaidIndex {
+  const hit = SAID.get(model);
+  if (hit && hit.rev === model.rev) return hit;
+  const relations = new Map<ElementId, SaidRelation[]>();
+  for (const el of model.all()) {
+    if (el.attrs.isLibrary === true || el.ownerId == null) continue;
+    const binding = isBindingConnector(el);
+    const tied = binding
+      ? [[el.source?.[0], el.target?.[0]].flatMap((id) => bindingEndPath(model, id, el.ownerId!) ?? [])]
+      : isAsserted(el) && typeof el.attrs.expression === 'string' ? assertConjuncts(model, el).map((c) => relationNamesOf(c.text)) : [];
+    const said = tied.filter((names) => names.length > 1).map((names) => ({ owner: el.ownerId!, names, binding }));
+    if (said.length === 0) continue;
+    const path: string[] = [];
+    const seen = new Set<ElementId>();
+    for (let cur = model.get(el.ownerId); cur && !isPackage(cur) && !seen.has(cur.id); cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+      seen.add(cur.id);
+      relations.set(cur.id, [...(relations.get(cur.id) ?? []), ...said.map((x) => ({ ...x, path: [...path] }))]);
+      const name = effectiveNameOf(model, cur);
+      if (!isUsage(cur.eClass) || name === undefined) break;
+      path.unshift(keySegment(name));
+    }
+  }
+  const fresh: SaidIndex = { rev: model.rev, links: new Map(), relations, beside: new Map() };
+  SAID.set(model, fresh);
+  return fresh;
+}
+
+/** The elements whose features `id` has, itself first: what it specialises, and for a `satisfy` its requirement, with what that specialises. */
+function homesOf(model: Model, id: ElementId): ElementId[] {
+  const requirement = sharedDefinitions(model).satisfaction(id)?.requirement;
+  return [id, ...(requirement === undefined ? [] : [requirement.id]), ...generalizationsOf(model, requirement?.id ?? id).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
+}
+
+/**
+ * The links of `name`, written in the element `from`, as it is read in `frames`: outward from there, and each element
+ * around it that one of the frames has the features of is read as that frame.
+ */
+function linksOf(model: Model, frames: readonly ElementId[], from: ElementId | null, name: string): ReadLink[] {
+  const defs = sharedDefinitions(model);
+  const head = name.split('.')[0]!;
+  const seen = new Set<ElementId>();
+  let nested: ReadLink[] = [];
+  for (let o = from; o != null && !seen.has(o); o = model.get(o)?.ownerId ?? null) {
+    seen.add(o);
+    let k = frames.length - 1;
+    while (k >= 0 && !homesOf(model, frames[k]!).includes(o)) k--;
+    const around = k < 0 ? [...holdersOf(model, o), o] : frames.slice(0, k + 1);
+    const d = defs.denote(around[around.length - 1]!).get(head);
+    if (d === undefined) continue;
+    // A feature of its own; what the walk finds further out is read as the frame around has it, and what it finds in a part last.
+    if (d.enclosing.length === 0 && d.reader === around[around.length - 1]) return linksIn(model, around, name);
+    if (d.enclosing.length > 0 && nested.length === 0) nested = linksIn(model, around, name);
+  }
+  return nested;
+}
+
+/** The links of `name` as the last of `frames` reads it. */
+function linksIn(model: Model, frames: readonly ElementId[], name: string): ReadLink[] {
+  const defs = sharedDefinitions(model);
+  const reader = frames[frames.length - 1]!;
+  const denoted = defs.denote(reader);
+  const segments = name.split('.');
+  return segments.flatMap((_, i) => {
+    const d = denoted.get(segments.slice(0, i + 1).join('.'));
+    if (d === undefined) return [];
+    const readers = [...d.enclosing.map((fr) => fr.reader), d.reader];
+    return {
+      feature: d.feature,
+      frames: readers[0] === reader ? framed(frames, readers) : framed(holdersOf(model, readers[0]!), readers),
+      inside: [...readers.filter((x) => x !== reader), ...defs.standsThrough(d.reader, d.feature).map((x) => x.id)],
+      on: i < segments.length - 1,
+    };
+  });
+}
+
+/**
+ * What is said of `feature` where the last of `frames` reads it, as the links of the names it is said by: the names of its value or
+ * calculation, and what a binding or an asserted relation of a general names beside it.
+ */
+function linksSaidOf(model: Model, frames: readonly ElementId[], feature: ElementRecord): readonly ReadLink[] {
+  const index = saidIndex(model);
+  const key = `${frames.join(' ')} ${feature.id}`;
+  const hit = index.links.get(key);
+  if (hit !== undefined) return hit;
+  const out: ReadLink[] = [];
+  const said = [feature, ...redefinedClosure(model, feature)].find((f) => f.attrs.value !== undefined || (f.eClass === 'CalculationUsage' && typeof f.attrs.expression === 'string'));
+  const text = said?.attrs.value ?? said?.attrs.expression;
+  if (said !== undefined && typeof text === 'string') for (const n of namesOfValue(text)) out.push(...linksOf(model, frames, said.ownerId, n));
+  const reader = frames[frames.length - 1]!;
+  frames.forEach((at, k) => {
+    for (const { by, relation, general, names } of besideIn(model, index, at).get(`${reader} ${feature.id}`) ?? []) {
+      const around = frames.slice(0, k + 1);
+      for (const n of names) {
+        const inside = placedIn(model, at, relation.path, n);
+        const links = inside !== undefined ? linksIn(model, around, inside) : linksOf(model, around, model.get(general)?.ownerId ?? null, n);
+        out.push(...links.map((link) => ({ ...link, by })));
+      }
+    }
+  });
+  index.links.set(key, out);
+  return out;
+}
+
+/** `name`, written in the usage at `path` below an element, as `at` reads it, which has that element's features; `undefined` for one from further out. */
+function placedIn(model: Model, at: ElementId, path: readonly string[], name: string): string | undefined {
+  const denoted = sharedDefinitions(model).denote(at);
+  const head = name.split('.')[0]!;
+  for (let k = path.length; k >= 0; k--) {
+    const above = path.slice(0, k).map((x) => `${x}.`).join('');
+    const d = denoted.get(`${above}${head}`);
+    if (d !== undefined && (k > 0 || (d.enclosing.length === 0 && d.reader === at))) return `${above}${name}`;
+  }
+  return undefined;
+}
+
+/** {@link SaidIndex}'s `beside` of the element `at`. */
+function besideIn(model: Model, index: SaidIndex, at: ElementId): ReadonlyMap<string, readonly { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]> {
+  const hit = index.beside.get(at);
+  if (hit !== undefined) return hit;
+  const out = new Map<string, { by: 'name' | 'below'; relation: SaidRelation; general: ElementId; names: readonly string[] }[]>();
+  index.beside.set(at, out);
+  for (const general of homesOf(model, at).slice(1)) {
+    for (const relation of index.relations.get(general) ?? []) {
+      const denoted = sharedDefinitions(model).denote(at);
+      const add = (d: Denotation | undefined, by: 'name' | 'below', n: string): void => {
+        if (d === undefined) return;
+        const key = `${d.reader} ${d.feature.id}`;
+        out.set(key, [...(out.get(key) ?? []), { by, relation, general, names: relation.names.filter((x) => x !== n) }]);
+      };
+      for (const n of relation.names) {
+        const inside = placedIn(model, at, relation.path, n);
+        if (inside === undefined) continue;
+        add(denoted.get(inside), 'name', n);
+        // What an asserted relation says below a feature is said of that feature (as {@link spreadTaint} has it): its first link.
+        if (!relation.binding && n.includes('.')) add(denoted.get(inside.slice(0, inside.length - n.length + n.indexOf('.'))), 'below', n);
+      }
+    }
+  }
+  return out;
+}
+
+/** The usages around `id`, up to and with the first definition, the outermost first. */
+function holdersOf(model: Model, id: ElementId): ElementId[] {
+  const out: ElementId[] = [];
+  const seen = new Set<ElementId>([id]);
+  for (let cur = model.get(id); cur && isUsage(cur.eClass) && cur.ownerId != null && !seen.has(cur.ownerId); ) {
+    cur = model.get(cur.ownerId);
+    if (cur === undefined || isPackage(cur)) break;
+    seen.add(cur.id);
+    out.unshift(cur.id);
+  }
+  return out;
 }
 
 /**
@@ -7141,6 +7834,7 @@ function satisfierTaint(model: Model): SatisfiersOtherwise {
   const hit = SATISFIERS_OTHERWISE.get(model);
   if (hit && hit.rev === model.rev) return hit;
   let fresh: SatisfiersOtherwise;
+  SATISFIERS_LISTING.add(model);
   try {
     fresh = instanceIndexSeam.satisfiersOtherwise(model);
   } catch (e) {
@@ -7153,9 +7847,19 @@ function satisfierTaint(model: Model): SatisfiersOtherwise {
         'the satisfactions, subjects, references and subsetting usages an instance reads otherwise could not be listed: the reading failed ' +
         `(${e instanceof Error ? e.constructor.name : 'error'}); reported, not dropped`,
     };
+  } finally {
+    SATISFIERS_LISTING.delete(model);
   }
   SATISFIERS_OTHERWISE.set(model, fresh);
   return fresh;
+}
+
+/** The models whose {@link satisfierTaint} is being built. */
+const SATISFIERS_LISTING = new WeakSet<Model>();
+
+/** Is {@link satisfierTaint}, or the {@link subsettingTaint} it takes in, being built for `model`? The walk they ask reads neither meanwhile. */
+function openBeingListed(model: Model): boolean {
+  return SATISFIERS_LISTING.has(model) || SUBSETTINGS_LISTING.has(model);
 }
 
 /** {@link satisfierTaint}, worked out — uncontained, and reached only through {@link instanceIndexSeam}. */
@@ -7209,7 +7913,7 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   // :>> top = t50` makes it 50, on all four surfaces since before the branch.
   for (const s of model.ofKind('Redefinition')) {
     const source = s.source?.[0] !== undefined ? model.get(s.source[0]) : undefined;
-    if (!source || taint.has(source.id) || source.attrs.isLibrary === true) continue;
+    if (!source || taint.has(source.id) || source.attrs.isLibrary === true || endUnread(source) !== undefined) continue;
     const copy = source.attrs.implicit === true;
     if ((!copy && source.attrs.isRef !== true) || source.ownerId == null || source.attrs.value !== undefined) continue;
     const valued = redefinedClosure(model, source).find((g) => typeof g.attrs.value === 'string');
@@ -7222,21 +7926,25 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
   const subsetting = subsettingTaint(model);
   for (const [id, entry] of subsetting.taint) if (!taint.has(id)) taint.set(id, entry);
   for (const [id, answer] of subsetting.why) if (!why.has(id)) why.set(id, answer);
-  // An end of a connection the model connects to features (`connection cn : C connect w.p1 to t;`) is the feature it is
-  // connected to, which may state what the end's type does not (w's `p1` redefines `load = 50.0`); the walk reads the end
-  // as its own type has it (`cn.a.load` read T0's default where w's p1 is 50). Every end of the types of such a connection
-  // is read by no relation: weaker than reading the connected feature, never false.
-  for (const c of model.all()) {
-    if (c.attrs.isLibrary === true || !['ConnectionUsage', 'InterfaceUsage', 'FlowUsage'].includes(c.eClass)) continue;
-    if ((c.source?.length ?? 0) === 0 && (c.target?.length ?? 0) === 0) continue;
-    for (const type of model.typesOf(c.id)) {
-      if (type.attrs.isLibrary === true) continue;
-      for (const end of effectiveFeatures(model, type.id)) {
-        if (end.attrs.isEnd !== true || end.attrs.isLibrary === true || taint.has(end.id)) continue;
-        taint.set(end.id, { source: end });
-        if (!why.has(end.id)) why.set(end.id, { kind: 'end', written: c, scope: type, path: effectiveNameOf(model, end) ?? '', instance: undefined, redefined: end });
-      }
+  // An end of a connection is the feature it is connected to, which may state what the end's type does not (w's `p1`
+  // redefines `load = 50.0`); the walk reads the end as its own type has it (`cn.a.load` read T0's default where w's p1
+  // is 50). So no relation reads an end a usage of the connection has, whatever kind of connection it is, however its ends
+  // are written, and through whichever definition it has them: weaker than reading the connected feature, never false.
+  // One the reading says what it is ({@link ./connected-ends}) is a reference like any other.
+  for (const u of usagesWithEnds(model)) {
+    for (const end of u.ends) {
+      if (taint.has(end.id) || endIsRead(model, u, end)) continue;
+      taint.set(end.id, { source: end });
+      const scope = model.get(end.ownerId ?? '') ?? end;
+      if (!why.has(end.id)) why.set(end.id, { kind: 'end', written: u.usage, scope, path: effectiveNameOf(model, end) ?? '', instance: undefined, redefined: end });
     }
+  }
+  for (const f of model.all()) {
+    const kind = endUnread(f) !== undefined ? 'end' : heldBack(f) !== undefined ? 'held-back' : undefined;
+    const holder = f.ownerId === null || kind === undefined ? undefined : model.get(f.ownerId);
+    if (kind === undefined || holder === undefined || taint.has(f.id)) continue;
+    taint.set(f.id, { source: f });
+    why.set(f.id, { kind, written: holder, scope: holder, path: effectiveNameOf(model, f) ?? '', instance: undefined, redefined: f });
   }
   // What subsets one by reference (`ref part r2 ::> r;`) too, as {@link subsettingTaint} follows.
   if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')]);
@@ -7250,16 +7958,16 @@ function satisfiersOtherwise(model: Model): SatisfiersOtherwise {
  * ends of a binding one end of which is one or reads through one, the first link of each other name an asserted
  * relation reads beside one (as {@link spreadTaint}'s step: decision 14, an asserted equation defines what it
  * names), and the source of each of `narrowing` (the redefinitions and subsettings) whose target is one, each with
- * the source of what it reads through.
+ * the source of what it reads through. Without `ties`, no binding and no asserted relation is followed.
  */
-function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrowing: readonly ElementRecord[]): void {
+function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrowing: readonly ElementRecord[], ties = true): void {
   const users = model.all().filter((el) => el.attrs.isLibrary !== true);
   // A calculation's body reads like a value written beside it (`calc m1 { 10.0 - p1.load }` in W).
   const valueText = (el: ElementRecord): string | undefined =>
     typeof el.attrs.value === 'string' ? el.attrs.value : el.eClass === 'CalculationUsage' && typeof el.attrs.expression === 'string' ? el.attrs.expression : undefined;
   const valued = users.filter((el) => isUsage(el.eClass) && valueText(el) !== undefined && el.ownerId != null);
-  const bindings = users.filter((el) => isBindingConnector(el) && el.ownerId != null);
-  const asserted = users.filter((el) => isAsserted(el) && typeof el.attrs.expression === 'string' && el.ownerId != null);
+  const bindings = users.filter((el) => ties && isBindingConnector(el) && el.ownerId != null);
+  const asserted = users.filter((el) => ties && isAsserted(el) && typeof el.attrs.expression === 'string' && el.ownerId != null);
   const defs = sharedDefinitions(model);
   const endsOf = (b: ElementRecord): ElementRecord[] =>
     [b.source?.[0], b.target?.[0]].flatMap((id) => (id !== undefined ? (model.get(id) ?? []) : []));
@@ -7308,7 +8016,8 @@ function spreadOtherwise(model: Model, taint: Map<ElementId, TaintEntry>, narrow
       const target = r.target?.[0] !== undefined ? model.get(r.target[0]) : undefined;
       const source = r.source?.[0] !== undefined ? model.get(r.source[0]) : undefined;
       const hit = target ? taint.get(target.id)?.source : undefined;
-      if (hit && source) join(source, hit);
+      // What redefines a value a connection says more of is said more of, or not, by itself ({@link heldBack}).
+      if (hit && source && !(r.eClass === 'Redefinition' && (isConnectedEnd(source) || heldBack(target!) !== undefined))) join(source, hit);
     }
   }
 }
@@ -7516,7 +8225,63 @@ function satisfierRefusal(
   const { failed } = satisfierTaint(model);
   if (failed !== undefined) return relationNamesOf(expression).length > 0 ? `${failed}, so no relation that may read one is read` : undefined;
   const answer = satisfierAnswer(model, relationId, expression, at, exempt);
-  return answer ? satisfierSentence(model, answer) : undefined;
+  if (answer === undefined) return undefined;
+  // A value the author has yet to write is the first thing to say, and only they can add it.
+  const missing = valuelessThroughEnds(model, at?.contextId ?? model.get(relationId)?.ownerId ?? relationId, expression);
+  const first = missing.length === 0 ? '' : `${missing.map((n) => `\`${n}\``).join(' and ')} ${missing.length === 1 ? 'has' : 'have'} no value here; besides, `;
+  return `${first}${satisfierSentence(model, answer)}`;
+}
+
+/**
+ * {@link equatedPartsRefusal} of a row where `kind` is why: it reads a part that another part is, with a value of its own (`part b1 :>
+ * ba { … }`), or an end of a connection that this tool does not say the feature of.
+ */
+export function refusalOfKind(model: Model, kind: 'subsetting' | 'end', relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
+  if (satisfierTaint(model).failed !== undefined) return equatedPartsRefusal(model, relationId, expression, at);
+  // Each name by itself as well: what is found first of the whole may be read otherwise for another reason.
+  const of = [expression, ...relationNamesOf(expression)].find((x) => satisfierAnswer(model, relationId, x, at)?.kind === kind);
+  return of === undefined ? undefined : equatedPartsRefusal(model, relationId, of, at);
+}
+
+/**
+ * {@link equatedPartsRefusal} of a row that has no value for something it reads, where a connection is why: an end that is not
+ * read, or a value a connection says another of. `undefined` where neither is.
+ */
+export function connectionRefusal(model: Model, relationId: ElementId, expression: string, at?: { contextId: ElementId; path?: string }): string | undefined {
+  const kind = satisfierTaint(model).failed === undefined ? satisfierAnswer(model, relationId, expression, at)?.kind : undefined;
+  return kind === 'end' || kind === 'held-back' ? equatedPartsRefusal(model, relationId, expression, at) : undefined;
+}
+
+/**
+ * The names by which `expression`, read in `contextId`, reads a value that nobody gives through an end of a connection ({@link
+ * valuesNobodyGives}), itself or by the formula of a value that it reads.
+ */
+function valuelessThroughEnds(model: Model, contextId: ElementId, expression: string): string[] {
+  const defs = sharedDefinitions(model);
+  const around = [contextId, ...model.ancestors(contextId).map((a) => a.id)];
+  const missing: string[] = [];
+  // It grows as it is read: what a formula reads is asked for as well.
+  const names = new Set(relationNamesOf(expression));
+  for (const n of names) {
+    const at = endOn(model, contextId, n);
+    if (at !== undefined && defs.valuesToGive(at.end).includes(at.rest)) missing.push(n);
+    const d = at === undefined ? around.map((x) => defs.denote(x).get(n)).find((x) => x !== undefined) : undefined;
+    const value = d && defs.valueRef(d)?.target.attrs.value;
+    for (const m of typeof value === 'string' ? namesOfValue(value) : []) names.add([...n.split('.').slice(0, -1), m].join('.'));
+  }
+  return missing;
+}
+
+/** The first end of a connection that `name`, read in `contextId` or outward, goes through, and the rest of the name; `undefined` where there is none. */
+export function endOn(model: Model, contextId: ElementId, name: string): { end: ElementRecord; rest: string } | undefined {
+  const defs = sharedDefinitions(model);
+  const names = name.split('.');
+  const scope = [contextId, ...model.ancestors(contextId).map((a) => a.id)].find((x) => defs.denote(x).has(names[0]!));
+  for (let i = 1; scope !== undefined && i < names.length; i++) {
+    const f = defs.denote(scope).get(names.slice(0, i).join('.'))?.feature;
+    if (f !== undefined && (isConnectedEnd(f) || endUnread(f) !== undefined)) return { end: f, rest: names.slice(i).join('.') };
+  }
+  return undefined;
 }
 
 /**
@@ -7538,18 +8303,267 @@ function satisfierAnswer(
   const inGroup =
     at !== undefined &&
     (at.path !== undefined || instanceGroups(model).some((g) => g.expanded && g.relationId === relationId && g.usageId === at.contextId));
-  const taint = inGroup ? without(groupedEvery, exempt) : all;
-  if (taint.size === 0) return undefined;
   const rel = model.get(relationId);
+  // What the ends of a connection are is said by that connection, whatever another one it is one of, or is one with, says
+  // of its own beside them: a relation over its ends alone reads the features they are connected to, wherever it stands.
+  const byEnds = at !== undefined && overEndsOf(model, at.contextId, expression);
+  const own = byEnds ? new Set([at.contextId]) : undefined;
+  const taint = without(inGroup ? without(groupedEvery, exempt) : all, own);
   const context = at ? model.get(at.contextId) : rel;
   const roots = [at ? at.contextId : rel?.ownerId, relationId].filter((x): x is ElementId => x != null);
   const b =
     relationNamesOf(expression)
-      .map((n) => readsTainted(model, taint, roots, n, at))
+      .map((n) => readsTainted(model, taint, roots, n, at, inGroup ? without(all, own) : taint))
       .find((x) => x !== undefined) ??
     taintedAt(model, taint, context, at) ??
     subsettingAround(model, at ? context : rel?.ownerId != null ? model.get(rel.ownerId) : undefined, at);
   return b ? why.get(b.id) : undefined;
+}
+
+/**
+ * Why the reference `r` is not the same, with the same values, in all that has it: {@link equatedPartsRefusal} without what is so of a
+ * relation only. A binding or an asserted relation that ties a feature to one an instance has otherwise (`supply.voltage >= load.voltage`)
+ * says of the two that they hold together, and no less of the one that is what it is everywhere. Nor is a part another one because a port
+ * of it is bound (`bind engine.cmd = cmd`), or because a usage that is this one says something of it (`part spare :> lamp { … }`), where
+ * `r` reads nothing of that. What counts is what `r` goes through, what it names, and all below that.
+ */
+export function referenceRefusal(model: Model, r: ElementRecord): string | undefined {
+  const every = satisfierTaint(model);
+  const failed = every.failed ?? equatedParts(model).failed;
+  if (failed !== undefined) return failed;
+  const equated = equatedThemselves(model);
+  const steps = equated.size + every.taint.size > 0 ? stepsOf(model, r) : [];
+  const source = referencesOtherwise(model, every).get(r.id)?.source ?? steps.map(({ f, rest }) => (rest === '' ? equated.get(f.id)?.source : undefined)).find((x) => x !== undefined);
+  const answer = every.why.get(source?.id ?? '') ?? steps.map((step) => saidByAnother(model, every, step)).find((x) => x !== undefined);
+  if (answer !== undefined) return satisfierSentence(model, answer);
+  return source === undefined ? undefined : `${equatedSentence(model, source)}, so no relation that may read a value it carries is read`;
+}
+
+/**
+ * The values below what the end `r` of a connection is connected to that nobody gives, by their names there. Only the author can add one, so a
+ * relation that reads it says that first ({@link satisfierRefusal}). One is given ({@link DefiningEquations.gives}) by the definition that has
+ * the connection, by a usage or special that has this same one and none of its own for it, or by another usage that is one on the way.
+ */
+export function valuesNobodyGives(model: Model, r: ElementRecord): string[] {
+  const defs = sharedDefinitions(model);
+  const written = { from: r.ownerId!, path: valuePathOf(String(r.attrs.value)) ?? '' };
+  const named = pastReferences(model, written.from, written.path);
+  // One that is said to be another by a binding (`bind lamp.in1 = cmd;`) may have it from there, and which of the two gives it is not read.
+  const equated = equatedThemselves(model);
+  if (named === undefined || stepsOf(model, r).some(({ f }) => equated.has(f.id))) return [];
+  const isGivenAt = ({ from, path }: { from: ElementId; path: string }, rest: string): boolean => {
+    const way = featuresAlongValue(model, from, `${path}.${rest}`);
+    if (way === undefined) return true;
+    const end = bindingEndPath(model, r.id, way.scope);
+    const things = havingConnection(model, r.ownerId!, way.scope);
+    return isGivenIn(model, things, way.links) || (end !== undefined && things.some((x) => defs.gives(x, `${end}.${rest}`)));
+  };
+  const isValue = (f: ElementRecord): boolean =>
+    f.attrs.isLibrary !== true && !isKindOf(f.eClass, 'OccurrenceUsage') && effectiveFeatures(model, f.id).every((x) => x.attrs.isLibrary === true);
+  return [...defs.denote(named.from)]
+    .flatMap(([k, { feature }]) => (k.startsWith(`${named.path}.`) && isValue(feature) ? [k.slice(named.path.length + 1)] : []))
+    .filter((rest) => ![written, named].some((at) => isGivenAt(at, rest)) && !defs.gives(r.ownerId!, `${effectiveNameOf(model, r)}.${rest}`));
+}
+
+/** Where `path`, read from `from` outward, starts, and what it is past the references on it: `lamp.in1` for `near.in1`, where `ref part near = lamp`. */
+function pastReferences(model: Model, from: ElementId, path: string, passed: readonly ElementId[] = []): { from: ElementId; path: string } | undefined {
+  const way = featuresAlongValue(model, from, path);
+  const i = way?.links.findIndex((f) => typeof f.attrs.value === 'string' && valuePathOf(f.attrs.value) !== undefined && !passed.includes(f.id)) ?? -1;
+  if (way === undefined || i < 0) return way && { from: way.scope, path };
+  const f = way.links[i]!;
+  return pastReferences(model, f.ownerId!, [valuePathOf(String(f.attrs.value)), ...path.split('.').slice(i + 1)].join('.'), [...passed, f.id]);
+}
+
+/** `scope`, which has the connection `w`, and its usages and specials that have that same one, and none of their own for it or as one of it. */
+function havingConnection(model: Model, w: ElementId, scope: ElementId): ElementId[] {
+  const defs = sharedDefinitions(model);
+  const instances = defs.specialisersOf(scope);
+  const ids = new Set([scope, ...instances.map((x) => x.id)]);
+  const withOwn = new Set(defs.specialisersOf(w).map((y) => model.ancestors(y.id).find((a) => ids.has(a.id))?.id));
+  return [scope, ...instances.filter((x) => ![x, ...generalizationsOf(model, x.id)].some((g) => g.id !== scope && withOwn.has(g.id))).map((x) => x.id)];
+}
+
+/** Is the value at the end of `way`, a feature below the one before, given in one of `things`, or by another usage that is one on the way? */
+function isGivenIn(model: Model, things: readonly ElementId[], way: readonly ElementRecord[]): boolean {
+  const defs = sharedDefinitions(model);
+  // By what each redefines and not by its name: `port plug :>> in1` in a usage's lamp is the port `in1` of it.
+  const line = (f: ElementRecord): ElementId[] => [f.id, ...redefinedClosure(model, f).map((g) => g.id)];
+  const namesIn = (at: ElementId, [first, ...rest]: readonly ElementRecord[]): string[] => {
+    const same = defs.features(at).filter((x) => line(x).some((id) => first !== undefined && line(first).includes(id)));
+    return same.flatMap((x) => (rest.length === 0 ? [''] : namesIn(x.id, rest).map((n) => `.${n}`)).map((n) => `${defs.nameOf(x)}${n}`));
+  };
+  const givenIn = (at: ElementId, below: readonly ElementRecord[]): boolean => {
+    const names = namesIn(at, below);
+    return names.length === 0 || names.some((n) => defs.gives(at, n));
+  };
+  if (things.some((x) => givenIn(x, way))) return true;
+  // By its name in what holds it too, which may assert it (`plug.voltage == 24`).
+  const givenBy = (y: ElementRecord, below: readonly ElementRecord[]): boolean => {
+    const name = defs.nameOf(y);
+    return givenIn(y.id, below) || (name !== undefined && namesIn(y.id, below).some((n) => defs.gives(y.ownerId!, `${name}.${n}`)));
+  };
+  // Another usage that is `f`, or that is what `f` redefines (`port plug :> lamp.in1` is the port of the definition of a lamp); but no one that
+  // an unrelated definition has: what a raft has for the port of its own lamp is none of a boat's.
+  const around = new Set([...things, ...way.map((f) => f.id)].flatMap((x) => [x, ...generalizationsOf(model, x).map((g) => g.id)]));
+  const isOfThese = (y: ElementRecord): boolean => {
+    const holders = model.ancestors(y.id).filter((a) => isUsage(a.eClass) || isDefinition(a.eClass));
+    return holders.length === 0 || holders.some((a) => around.has(a.id));
+  };
+  const others = (f: ElementRecord): ElementRecord[] => line(f).flatMap((id) => defs.othersOf(model.require(id))).filter(isOfThese);
+  const references = (f: ElementRecord): ElementRecord[] => line(f).flatMap((id) => defs.referencesTo(id).flatMap((y) => [y, ...defs.specialisersOf(y.id)])).filter(isOfThese);
+  return (
+    others(way.at(-1)!).some((y) => hasStatedValue(model, y)) ||
+    way.slice(0, -1).some((f, i) => [...others(f), ...references(f)].some((y) => givenBy(y, way.slice(i + 1))))
+  );
+}
+
+/** A usage that the value of a reference goes through, what has it, and the path from it to what the reference names: none there, nor below. */
+interface Step {
+  f: ElementRecord;
+  within: ElementId;
+  rest: string;
+}
+
+/**
+ * What the value of the reference `r` goes through, what it names, and all below that; and what the value of one of these goes through in
+ * turn. A value met again on its own way (`ref a = b.c; ref b = a.d`) is not followed a second time: such a circle names nothing.
+ */
+function stepsOf(model: Model, r: ElementRecord): Step[] {
+  const { standsFor } = equatedParts(model);
+  const named = (f: ElementRecord): Array<{ path: string; from: ElementId }> => {
+    const value = f.attrs.value;
+    if (typeof value !== 'string') return standsFor.has(f.id) ? [standsFor.get(f.id)!] : [];
+    const path = valuePathOf(value);
+    return (path === undefined ? namesOfValue(value) : [path]).map((n) => ({ path: n, from: f.ownerId! }));
+  };
+  const out: Step[] = [];
+  const seen = new Set<string>();
+  const ways = named(r).map((way) => ({ ...way, by: [r.id] }));
+  for (const { path, from, by } of ways) {
+    const way = seen.has(`${from} ${path}`) ? undefined : featuresAlongValue(model, from, path);
+    seen.add(`${from} ${path}`);
+    if (way === undefined) continue;
+    const names = path.split('.');
+    const steps: Step[] = way.links.map((f, i) => ({ f, within: i === 0 ? way.scope : way.links[i - 1]!.id, rest: names.slice(i + 1).join('.') }));
+    for (let i = steps.length - 1; i < steps.length; i++) {
+      const within = steps[i]!.f.id;
+      for (const f of effectiveFeatures(model, within)) {
+        if (f.attrs.isLibrary === true || seen.has(f.id)) continue;
+        seen.add(f.id);
+        steps.push({ f, within, rest: '' });
+      }
+    }
+    for (const { f, rest } of steps) {
+      if (!by.includes(f.id)) for (const next of named(f)) ways.push({ path: rest === '' ? next.path : `${next.path}.${rest}`, from: next.from, by: [...by, f.id] });
+    }
+    out.push(...steps);
+  }
+  return out;
+}
+
+/**
+ * What {@link satisfierTaint} says of the usage of a step, or of what stands for it here or in an instance, where that is another usage as
+ * well, with another value on the rest of the way: `part spare :> lamp { port :>> in1 { … } }` for `lamp.in1`. Not where the other one is
+ * had by another thing of the same definition: a second boat's spare lamp is no lamp of this one.
+ */
+function saidByAnother(model: Model, every: SatisfiersOtherwise, { f, within, rest }: Step): ReadOtherwise | undefined {
+  const marks = marksOfOthers(model, every);
+  const defs = sharedDefinitions(model);
+  const isA = (x: ElementId, y: ElementId | null): boolean => x === y || generalizationsOf(model, x).some((g) => g.id === y);
+  const isHere = (x: ElementId): boolean => isA(within, x) || defs.specialisersOf(within).some((z) => isA(z.id, x));
+  const same = marks.size === 0 ? [] : [...(marks.get(f.id) ?? []), ...redefinedClosure(model, f).filter((g) => marks.get(g.id)?.includes(g))];
+  const u = same.find((x) => defs.othersOf(x).some((y) => y.ownerId !== null && (!isA(y.ownerId, x.ownerId) || isHere(y.ownerId)) && defs.saysOtherwise(y, x, rest)));
+  return u && every.why.get(every.taint.get(u.id)!.source.id);
+}
+
+/** The usages {@link satisfierTaint} holds because another usage is one of them, by each feature they stand for, themselves first. */
+function marksOfOthers(model: Model, every: SatisfiersOtherwise): ReadonlyMap<ElementId, readonly ElementRecord[]> {
+  const hit = MARKS_OF_OTHERS.get(every);
+  if (hit !== undefined) return hit;
+  const out = new Map<ElementId, ElementRecord[]>();
+  for (const [id, { source }] of every.taint) {
+    const f = every.why.get(source.id)?.kind === 'subsetting' ? model.get(id) : undefined;
+    if (f === undefined) continue;
+    for (const g of [f, ...redefinedClosure(model, f)]) {
+      const list = out.get(g.id);
+      if (list) list.push(f);
+      else out.set(g.id, [f]);
+    }
+  }
+  MARKS_OF_OTHERS.set(every, out);
+  return out;
+}
+const MARKS_OF_OTHERS = new WeakMap<SatisfiersOtherwise, ReadonlyMap<ElementId, readonly ElementRecord[]>>();
+
+/**
+ * {@link equatedTaint} of what is equated itself, the two ends of a binding, a feature valued with another one, and their partners; and of
+ * what reads through one by its value. A part that holds such a one is none, nor is what a relation compares with it.
+ */
+function equatedThemselves(model: Model): ScopedTaint {
+  const parts = equatedParts(model);
+  const hit = EQUATED_THEMSELVES.get(parts);
+  if (hit !== undefined) return hit;
+  const taint = new Map<ElementId, TaintEntry>();
+  // An asserted equation over a `default` says a value of an attribute, and equates no parts.
+  for (const b of parts.unread.filter((x) => !isAsserted(x))) {
+    const ends = isBindingConnector(b) ? [b.source?.[0], b.target?.[0]] : [b.id];
+    const partners = parts.partners.get(b.id) ?? [];
+    // `port p = car.engine.drive { … }` equates p with that port, and with none of what is on the way there.
+    const named = partners.length === 0 || typeof b.attrs.value !== 'string' ? [] : valuePartners(model, b, b.attrs.value);
+    const others = partners.filter((p) => !named.some(({ links }) => links.includes(p)));
+    for (const id of [...ends, ...[...others, ...named.map(({ partner }) => partner)].map((p) => p.id)]) if (id !== undefined && !taint.has(id)) taint.set(id, { source: b });
+  }
+  spreadToReferences(model, taint);
+  EQUATED_THEMSELVES.set(parts, taint);
+  return taint;
+}
+const EQUATED_THEMSELVES = new WeakMap<ReturnType<typeof equatedParts>, ScopedTaint>();
+
+/** Follow `taint` to what reads through one of it by its value, and to what is one of one, but over no relation. */
+function spreadToReferences(model: Model, taint: Map<ElementId, TaintEntry>): void {
+  STATED_APART.set(taint, () => true);
+  if (taint.size > 0) spreadOtherwise(model, taint, [...model.ofKind('Redefinition'), ...model.ofKind('Subsetting', 'ReferenceSubsetting')], false);
+}
+
+/**
+ * What {@link satisfierTaint} holds of a reference itself, what is equated itself, and what reads through one by its value ({@link
+ * referenceRefusal}). That another usage is one of this one and says something of its own (`part hot :> boat { … }`) is no mark here: it
+ * has all that this one has, so what it says is found by the names it reads ({@link DefiningEquations.namesOtherwise}). That this one is
+ * one of a usage an instance has otherwise is a mark: there it is said elsewhere.
+ */
+function referencesOtherwise(model: Model, every: SatisfiersOtherwise): ScopedTaint {
+  const hit = OF_REFERENCES.get(every);
+  if (hit !== undefined) return hit;
+  // Listed before the names are asked for, which read it.
+  const equated = equatedThemselves(model);
+  const defs = sharedDefinitions(model);
+  const elsewhere = ({ kind, redefined, bridge }: ReadOtherwise): boolean => kind === 'subsetting' && (redefined !== undefined || bridge !== undefined);
+  const oneOf = new Map([...every.taint].filter(([, { source }]) => elsewhere(every.why.get(source.id)!)));
+  const isMark = ([id, { source }]: [ElementId, TaintEntry]): boolean => {
+    const answer = every.why.get(source.id)!;
+    if (id !== source.id || answer.kind === 'subsetting') return id === source.id && elsewhere(answer);
+    if (answer.kind !== 'reference' || defs.namesOtherwise(source) !== undefined) return true;
+    return oneOf.size > 0 && defs.specialisersOf(answer.scope.id).some((x) => taintedAt(model, oneOf, x) !== undefined);
+  };
+  const taint = new Map([...every.taint].filter(isMark));
+  for (const [id, entry] of equated) if (!taint.has(id)) taint.set(id, entry);
+  spreadToReferences(model, taint);
+  OF_REFERENCES.set(every, taint);
+  return taint;
+}
+const OF_REFERENCES = new WeakMap<SatisfiersOtherwise, ScopedTaint>();
+
+/** Does `expression`, read in the usage `contextId`, read nothing but features below ends that usage itself connects ({@link ./connected-ends})? */
+export function overEndsOf(model: Model, contextId: ElementId, expression: string): boolean {
+  const names = relationNamesOf(expression);
+  const denoted = sharedDefinitions(model).denote(contextId);
+  return (
+    names.length > 0 &&
+    names.every((n) => {
+      const end = n.includes('.') ? denoted.get(n.split('.')[0]!)?.feature : undefined;
+      return end !== undefined && isConnectedEnd(end) && end.ownerId === contextId;
+    })
+  );
 }
 
 /**
@@ -7604,8 +8618,37 @@ interface SubsettingRereads {
   exempt: ReadonlyMap<ElementId, ReadonlySet<ElementId>>;
   /** Per asserted relation read through such a usage that no reread covers, the sentence why it is not read in every instance it holds in. */
   unread: ReadonlyMap<ElementId, string>;
-  /** A subsetting usage that states a value of its own while an instance reads the feature it subsets otherwise, if any: the model may state two values for one feature there. */
-  values?: { name: string; sentence: string };
+  /** The subsetting usages that state a value of their own while an instance reads the feature they subset otherwise: the model may state two values for one feature there. */
+  values: readonly UnreadStatement[];
+}
+
+/** Something the model says that the axioms leave out: whether they hold together with it is unknown. */
+export interface UnreadStatement {
+  name: string;
+  sentence: string;
+  /** What it is about ({@link statementAbout}); absent where that is not known, and it may be about anything. */
+  about?: ReadonlySet<ElementId>;
+  /** The asserted relation it is, where it is one: it is about what that reads, too, in every instance. */
+  relation?: ElementId;
+}
+
+/**
+ * What a statement over `features` is about, for {@link isAbout}: they, the part or definition each is a feature of, the
+ * instance `at` it is made for, every instance and special of these, and what each of those is one of. A package is no
+ * instance, and a feature of the library (`scalarQuantities`, of which every quantity is one) is no one feature with a value.
+ */
+export function statementAbout(model: Model, features: readonly (ElementRecord | undefined)[], at?: ElementRecord): ReadonlySet<ElementId> {
+  const defs = sharedDefinitions(model);
+  const own = (e: ElementRecord | undefined): e is ElementRecord => e !== undefined && e.attrs.isLibrary !== true && !isPackage(e);
+  const held = [at, ...features.filter(own).flatMap((e) => [e, e.ownerId === null ? undefined : model.get(e.ownerId)])].filter(own);
+  const instances = [...held, ...held.flatMap((e) => defs.specialisersOf(e.id))];
+  return new Set([...instances, ...instances.flatMap((e) => generalizationsOf(model, e.id).filter(own))].map((e) => e.id));
+}
+
+/** Is the element `id`, or what it is in, among what `statement` is about? */
+export function isAbout(model: Model, statement: UnreadStatement, id: ElementId): boolean {
+  const { about } = statement;
+  return about === undefined || about.has(id) || model.ancestors(id).some((a) => about.has(a.id));
 }
 const SUBSETTING_REREADS = new WeakMap<Model, SubsettingRereads>();
 /** The models whose {@link SubsettingRereads} are being worked out: their own gates read every row as written meanwhile. */
@@ -7627,13 +8670,13 @@ const SUBSETTING_REREADING = new WeakSet<Model>();
  * nothing of its own ({@link DefiningEquations.saysOwnOver}), redefined and subsetted by nothing, subsetting that one
  * feature alone; the subsetted feature subsetting and redefining nothing, and subsetted by nothing else (a sibling
  * that says something of its own makes its values two). Any other relation read through such a usage is listed in
- * `unread`, with its sentence: the SMT engine claims nothing beside it ({@link Obligation.consistencyUnread} of
- * ./obligations), since whether its axioms hold together is unknown. A throw lists every asserted relation (A.2.9).
+ * `unread`, with its sentence: the SMT engine claims nothing about what it is about ({@link isAbout}), since whether the
+ * axioms hold together there is unknown. A throw makes that everything.
  */
 function subsettingRereads(model: Model): SubsettingRereads {
   const hit = SUBSETTING_REREADS.get(model);
   if (hit && hit.rev === model.rev) return hit;
-  const empty: SubsettingRereads = { rev: model.rev, byRelation: new Map(), exempt: new Map(), unread: new Map() };
+  const empty: SubsettingRereads = { rev: model.rev, byRelation: new Map(), exempt: new Map(), unread: new Map(), values: [] };
   if (SUBSETTING_REREADING.has(model) || subsettingsBeingListed(model)) return empty;
   SUBSETTING_REREADING.add(model);
   let fresh: SubsettingRereads;
@@ -7641,7 +8684,7 @@ function subsettingRereads(model: Model): SubsettingRereads {
     fresh = subsettingRereadsUncached(model);
   } catch (e) {
     const sentence = failedReadingSentence('the asserted relations read through a usage that subsets a feature an instance reads otherwise', 'their instances', e);
-    fresh = { ...empty, values: { name: 'the subsetting usages', sentence } };
+    fresh = { ...empty, values: [{ name: 'the subsetting usages', sentence }] };
   } finally {
     SUBSETTING_REREADING.delete(model);
   }
@@ -7654,9 +8697,10 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
   const byRelation = new Map<ElementId, Map<ElementId, SubsettingReread>>();
   const exemptOf = new Map<ElementId, Set<ElementId>>();
   const unread = new Map<ElementId, string>();
-  const out: SubsettingRereads = { rev: model.rev, byRelation, exempt: exemptOf, unread };
+  const values: UnreadStatement[] = [];
+  const out: SubsettingRereads = { rev: model.rev, byRelation, exempt: exemptOf, unread, values };
   const { taint, why, failed } = satisfierTaint(model);
-  if (failed !== undefined) return { ...out, values: { name: 'the subsetting usages', sentence: failed } };
+  if (failed !== undefined) return { ...out, values: [{ name: 'the subsetting usages', sentence: failed }] };
   const subsetting = subsettingTaint(model);
   if (subsetting.taint.size === 0) return out;
   const defs = sharedDefinitions(model);
@@ -7674,13 +8718,13 @@ function subsettingRereadsUncached(model: Model): SubsettingRereads {
     const fName = `\`${defs.nameOf(f) ?? `«${f.eClass}»`}\``;
     const gName = `\`${defs.nameOf(g) ?? `«${g.eClass}»`}\``;
     const who = answer?.instance ? defs.qualifiedNameOf(answer.instance.id) : 'an instance';
-    out.values = {
+    values.push({
       name: defs.qualifiedNameOf(f.id),
+      about: statementAbout(model, [f, g], answer?.instance),
       sentence:
         `${fName} in ${f.ownerId != null ? defs.qualifiedNameOf(f.ownerId) : 'its owner'} subsets ${gName} and says something of its own, while ${who} ` +
         `reads ${gName} otherwise: each of its ${fName} is one of its ${gName}, so the model may state two values for one feature, which this tool does not read`,
-    };
-    break;
+    });
   }
   const isSubsetting = (s: ReadOtherwise | undefined): boolean => s?.kind === 'subsetting';
   for (const el of model.ofKind('ConstraintUsage')) {
@@ -8014,6 +9058,28 @@ function without(taint: ScopedTaint, exempt: ReadonlySet<ElementId> | undefined)
   return new Map([...taint].filter(([k]) => !exempt.has(k)));
 }
 
+/** The subjects a taint has a source in, and that taint without what is read through those of one element ({@link besideSubjectsOf}). */
+const SUBJECT_SOURCES = new WeakMap<ScopedTaint, { size: number; subjects: readonly ElementRecord[]; beside: Map<string, ScopedTaint> }>();
+
+/** `taint` without what is read through a subject `x` has, itself or from the requirement usage it specialises. */
+function besideSubjectsOf(model: Model, taint: ScopedTaint, x: ElementId): ScopedTaint {
+  let known = SUBJECT_SOURCES.get(taint);
+  if (known === undefined || known.size !== taint.size) {
+    const subjects = [...new Set([...taint.values()].map((e) => e.source))].filter((e) => e.attrs.requirementRole === 'subject');
+    SUBJECT_SOURCES.set(taint, (known = { size: taint.size, subjects, beside: new Map() }));
+  }
+  if (known.subjects.length === 0) return taint;
+  const homes = new Set(homesOf(model, x));
+  const own = known.subjects.filter((s) => s.ownerId !== null && homes.has(s.ownerId)).map((s) => s.id);
+  if (own.length === 0) return taint;
+  const key = own.join(' ');
+  const hit = known.beside.get(key);
+  if (hit !== undefined) return hit;
+  const rest: ScopedTaint = new Map([...taint].filter(([, e]) => !own.includes(e.source.id)));
+  known.beside.set(key, rest);
+  return rest;
+}
+
 /** The {@link SubsettingReread}s of the asserted relation `relationId`, by context; empty for any other. */
 export function subsettingRereadsOf(model: Model, relationId: ElementId): ReadonlyMap<ElementId, SubsettingReread> {
   return subsettingRereads(model).byRelation.get(relationId) ?? new Map();
@@ -8021,13 +9087,13 @@ export function subsettingRereadsOf(model: Model, relationId: ElementId): Readon
 
 /**
  * What a model whose axioms are read through a usage that subsets a feature an instance reads otherwise leaves unread
- * ({@link subsettingRereads}): the asserted relations no reread covers, each with its sentence, and a subsetting
- * usage that states a value of its own there. The SMT engine claims nothing beside either: whether the model's axioms
- * hold together is unknown.
+ * ({@link subsettingRereads}): the asserted relations no reread covers, and the subsetting usages that state a value of
+ * their own there. The SMT engine claims nothing about what either is about ({@link isAbout}): whether the model's axioms
+ * hold together there is unknown.
  */
-export function subsettingUnread(model: Model): { relations: ReadonlyMap<ElementId, string>; values?: { name: string; sentence: string } } {
-  const r = subsettingRereads(model);
-  return { relations: r.unread, ...(r.values ? { values: r.values } : {}) };
+export function subsettingUnread(model: Model): readonly UnreadStatement[] {
+  const { values, unread } = subsettingRereads(model);
+  return [...values, ...[...unread].map(([id, sentence]) => ({ name: sharedDefinitions(model).qualifiedNameOf(id), sentence, about: statementAbout(model, [model.get(id)]), relation: id }))];
 }
 
 /** The {@link SubsettingReread} a row of `relationId` read at `at` is, or `undefined`. */
@@ -8099,20 +9165,35 @@ function satisfierMeasureRefusal(model: Model, featureId: ElementId, symbol: str
   const { taint, why, failed } = satisfierTaint(model);
   if (failed !== undefined) return `${failed}, so no bound of a value read through one is claimed`;
   if (taint.size === 0) return undefined;
-  let b = taintedAt(model, taint, model.get(featureId));
+  const b = measureTainted(model, taint, featureId, symbol, spelled);
+  const answer = b ? why.get(b.id) : undefined;
+  return answer ? satisfierSentence(model, answer, true) : undefined;
+}
+
+/**
+ * What of `taint` a measure is read through ({@link equatedPartsMeasureRefusal}): its own feature, the path it is spelled by, an
+ * instance it is read in, or what is said of it there ({@link saidOver}).
+ */
+function measureTainted(model: Model, taint: ScopedTaint, featureId: ElementId, symbol: string, spelled?: string): ElementRecord | undefined {
+  const defs = sharedDefinitions(model);
+  const feature = model.get(featureId);
+  let b = taintedAt(model, taint, feature);
+  const packages = spelled === undefined ? [] : model.all().filter((p) => p.attrs.isLibrary !== true && p.attrs.implicit !== true && isPackage(p));
   if (!b && spelled !== undefined && spelled.includes('.')) {
-    const defs = sharedDefinitions(model);
-    for (const p of model.all()) {
-      if (b || p.attrs.isLibrary === true || p.attrs.implicit === true || !isPackage(p) || !defs.denote(p.id).has(spelled)) continue;
+    for (const p of packages) {
+      if (b || !defs.denote(p.id).has(spelled)) continue;
       b = readsTainted(model, taint, [p.id], spelled);
     }
   }
-  b ??= sharedDefinitions(model)
-    .framesAbove(symbol)
-    ?.map((fr) => taintedAt(model, taint, model.get(fr.reader)))
-    .find((x) => x !== undefined);
-  const answer = b ? why.get(b.id) : undefined;
-  return answer ? satisfierSentence(model, answer, true) : undefined;
+  // An instance spelled by its qualified name (`M::one::i::e`) is that one, though its value is every F's (`M::F::e`).
+  const names = spelled?.includes('::') === true ? [symbol, spelled, ...packages.map((p) => `${defs.qualifiedNameOf(p.id)}::${spelled}`)] : [symbol];
+  for (const name of new Set(names)) {
+    const frames = b ? undefined : defs.framesAbove(name)?.map((fr) => fr.reader);
+    if (frames === undefined) continue;
+    b = frames.map((id) => taintedAt(model, taint, model.get(id))).find((x) => x !== undefined);
+    if (!b && feature !== undefined) b = saidOver(model, taint, framed([], frames), feature)[0]?.entry.source;
+  }
+  return b;
 }
 
 /** {@link equatedPartsMeasureRefusal} for what {@link equatedParts} leaves unread. */
@@ -8120,19 +9201,7 @@ function unreadMeasureRefusal(model: Model, featureId: ElementId, symbol: string
   const { unread, failed } = equatedParts(model);
   if (failed !== undefined) return `${failed}, so no bound of a value one may give is claimed`;
   if (unread.length === 0) return undefined;
-  const taint = equatedTaint(model);
-  let b = taintedAt(model, taint, model.get(featureId));
-  if (!b && spelled !== undefined && spelled.includes('.')) {
-    const defs = sharedDefinitions(model);
-    for (const p of model.all()) {
-      if (b || p.attrs.isLibrary === true || p.attrs.implicit === true || !isPackage(p) || !defs.denote(p.id).has(spelled)) continue;
-      b = readsTainted(model, taint, [p.id], spelled);
-    }
-  }
-  if (!b) {
-    const frames = sharedDefinitions(model).framesAbove(symbol);
-    b = frames === undefined ? unread[0] : frames.map((fr) => taintedAt(model, taint, model.get(fr.reader))).find((x) => x !== undefined);
-  }
+  const b = measureTainted(model, equatedTaint(model), featureId, symbol, spelled) ?? (sharedDefinitions(model).framesAbove(symbol) === undefined ? unread[0] : undefined);
   return b ? `${equatedSentence(model, b)}, so no bound of a value it may carry is claimed` : undefined;
 }
 
@@ -8165,11 +9234,10 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
     return `${what}: this tool reads it as a fresh instance of its type, never as what \`${s.path}\` names${so('no relation that reads through it')}`;
   }
   if (s.kind === 'end') {
-    const connection = effectiveNameOf(model, s.written) ?? s.written.id;
-    return (
-      `\`${connection}\` connects features to the end \`${s.path}\` of ${where}: the end is the feature it is connected to, which may state what ` +
-      `the end's type does not, and this tool reads it as ${where} has it${so(`no relation that reads through \`${s.path}\``)}`
-    );
+    const reason = s.redefined === undefined ? undefined : endUnread(s.redefined);
+    if (reason !== undefined) return `the end \`${s.path}\` of ${where} is not read: ${reason}${so(`no relation that reads through \`${s.path}\``)}`;
+    const u = usagesWithEnds(model).find((x) => x.usage.id === s.written.id);
+    return `${u === undefined ? '' : endUnreadBecause(model, u, s.path, where)}${so(`no relation that reads through \`${s.path}\``)}`;
   }
   const who = s.instance ? effectiveQualifiedName(model, s.instance.id) : `an instance of ${where}`;
   if (s.kind === 'subsetting' && s.bridge) {
@@ -8182,6 +9250,7 @@ function satisfierSentence(model: Model, s: ReadOtherwise, measure = false): str
       ? `\`${name}\` in ${where} says something of its own, and ${nm(via)} subsets more than one usage, which joins it with the others: ${reads}, never as one of them${rows}`
       : `\`${name}\` in ${where} is one usage with ${nm(sayer)}, which says something of its own (${nm(via)} subsets more than one usage, which joins them): ${reads}, never as the ${nm(sayer)} it is${rows}`;
   }
+  if (s.kind === 'held-back' && s.redefined) return `${heldBack(s.redefined)}${so('no relation that reads it')}`;
   if (s.kind === 'subsetting' && s.chain && s.subsetter) {
     const name = effectiveNameOf(model, s.written) ?? s.written.id;
     const nm = (e: ElementRecord): string => `\`${effectiveNameOf(model, e) ?? `«${e.eClass}»`}\``;
@@ -9311,7 +10380,7 @@ export function contradictedSideReadsAnother(model: Model, set: ContradictedDefi
       if (!t) index.taintOf!.set(o, (t = instanceIndexSeam.spreadContradiction(model, index, [o])));
       return t;
     });
-    const roots = [site.at, site.equation.constraint.id];
+    const roots = site.equation.constraint.attrs.bodyPutIn === true ? [site.at] : [site.at, site.equation.constraint.id];
     return refsIn(site.equation.definition, site.equation.literals).some((n) =>
       taints.some((t) => readsTainted(model, t, roots, n) !== undefined),
     );
@@ -10738,11 +11807,9 @@ const NO_DEFAULTS: ReadonlySet<ElementId> = new Set();
  * DefiningEquations.lexicalNames}: a `default` an assert names is the one
  * value it is there, LP1, SLD) — so that an opt-in tag that lets an assertion
  * adjust a written number, held until a model needs one (TODO.md), would
- * answer here alone. Typed asserts
- * are another matter: where {@link typedAssertReads} the check and the numeric
- * surface read the substituted equation, so a `default` one defines is read
- * there; only the proof lane leaves it unread, until TY2 files it
- * ({@link typedAssertHolding}).
+ * answer here alone. An assert whose body is written elsewhere is read as one
+ * with the body in it ({@link ./constraint-bodies}), so its `default`s stand
+ * as well; where that body is not read, they give way ({@link typedAssertHolding}).
  */
 export function replaceableDefaults(_model: Model): ReadonlySet<ElementId> {
   return NO_DEFAULTS;
@@ -10761,8 +11828,7 @@ export function replaceableDefaults(_model: Model): ReadonlySet<ElementId> {
  */
 export function writesStandingDefault(model: Model, f: ElementRecord): boolean {
   const g = [f, ...redefinedClosure(model, f)].find((x) => x.attrs.value !== undefined && x.attrs.value !== null);
-  // A default an assert typed by an equation's definition makes give way is no standing default either (TY1): the
-  // assert now states the equation, and the default is read nowhere, as when the typed assert held it alone.
+  // Nor is one that gives way to an assert whose body is not read ({@link typedAssertHolding}).
   return g !== undefined && g.attrs.defaultValue === true && !replaceableDefaults(model).has(g.id) && !assertHeld(model).has(g.id);
 }
 
@@ -11031,8 +12097,8 @@ export function typedAssertHolding(model: Model, f: ElementRecord): ElementRecor
  * Is `f` itself a feature an assert typed by an equation's definition may
  * define ({@link typedAssertHolding})? The numeric surface reads such a
  * feature as no design freedom: the model states what it is, and the check and
- * the numeric surface read the equation that does where {@link
- * typedAssertReads}; only the proof lane leaves it unread, until TY2 files it.
+ * the numeric surface read the equation that does; an equation put in is
+ * read as if it were written here and is not counted here.
  */
 export function typedAssertNames(model: Model, f: ElementRecord): boolean {
   return assertHeldIndex(model).typedBy.has(f.id);
@@ -11103,438 +12169,14 @@ function typedBodySubject(model: Model, el: ElementRecord): TypedBodySubject | u
   return { label: name !== undefined ? `\`${name}\`` : role === undefined ? 'This constraint' : 'This assert', kind, typeName };
 }
 
-/** The sentence a genuine unread-body refusal files: this tool reads no body of it. */
-function unreadTypedBodyText(subject: TypedBodySubject): string {
-  return `${subject.label} is ${subject.kind} \`${subject.typeName}\`, whose body this tool does not read with the parameters' values`;
-}
-
 /**
- * The sentence an assert or a plain constraint typed by a constraint definition files as its own row: where
- * {@link expandTypedConstraint} reads the definition's body with the values its parameters are given (TY1), the body is
- * read — the check and the numeric surface judge it, and only the proof lane files no relation of it (TY2), so the
- * sentence says that lane's limit; a genuine refusal keeps the sentence that this tool reads no body of it, byte for
- * byte. `undefined` for any other element: one with a body of its own is read as written, and one whose types state no
- * body asserts nothing this tool sees.
+ * The sentence for an assert or a plain constraint typed by a constraint definition, in a model whose bodies nothing put in:
+ * the reading every command takes ({@link ./path-values}) gives each such constraint its body, or a text and a reason of its
+ * own ({@link ./constraint-bodies}). `undefined` for one with a body of its own, and one whose types state none.
  */
 export function unreadTypedBodySentence(model: Model, el: ElementRecord): string | undefined {
   const subject = typedBodySubject(model, el);
-  if (subject === undefined) return undefined;
-  const rel = typedConstraintRelation(model, el);
-  if (rel !== undefined && !('refused' in rel)) {
-    return `${subject.label} is ${subject.kind} \`${subject.typeName}\`, whose body the check and the numeric surface read with the parameters' values; the proof lane files no relation of it`;
-  }
-  return unreadTypedBodyText(subject);
-}
-
-/** A typed constraint usage's body, with the values its parameters are given substituted by position (TY1). */
-export interface TypedConstraintExpansion {
-  /** The definition's body, every parameter ref replaced by its value (a value that is no ref only where the ref stands alone). */
-  node: ExprNode;
-  /** The `[unit]` literals the body and the values carry, lowered ({@link ./unit-literals}). */
-  literals: MarkerDimensions;
-  /** The definition's parameter names, in declaration order, each with the value node given it here. */
-  params: ReadonlyMap<string, ExprNode>;
-}
-
-/**
- * A typed constraint's parameter values in the context it is written in: the body with them substituted, or why not.
- * `clause` names the usage and the definition with its parameters in position order, for a decided message:
- * ``nl : Newton, with f = force, m = mass, a = accel``.
- */
-export type TypedConstraintRelation =
-  | { text: string; params: ReadonlyMap<string, ExprNode>; clause: string }
-  | { refused: string };
-
-/** The directed own features of `el` — a definition's or a usage's parameters — in declaration order. */
-function directedOwn(model: Model, el: ElementRecord): ElementRecord[] {
-  return ownFeatures(model, el.id).filter((f) => {
-    const d = f.attrs.direction;
-    return d === 'in' || d === 'out' || d === 'inout';
-  });
-}
-
-/**
- * The nearest general of `el` that STATES a constraint body this tool may read with the usage's values: the nearest
- * `ConstraintDefinition` with a non-empty, non-library `attrs.expression`. A usage it specialises is no body of its
- * own (`constraint c2 :> c1` over c1's body is c1's row, already judged), so only a definition supplies one; an
- * asserted usage still reaches the definition through such a usage (`assert constraint ea :> e0` over `e0 : Eq`), and
- * takes e0's parameter values ({@link typedValueSource}).
- */
-function typedConstraintBodyOf(model: Model, el: ElementRecord): ElementRecord | undefined {
-  for (const t of generalizationsOf(model, el.id)) {
-    if (t.attrs.isLibrary === true || t.eClass !== 'ConstraintDefinition') continue;
-    const text = t.attrs.expression;
-    if (typeof text === 'string' && text.trim() !== '') return t;
-  }
-  return undefined;
-}
-
-/** The element whose owned parameters give the values: `el` itself, or the nearest usage it specialises that owns one. */
-function typedValueSource(model: Model, el: ElementRecord): ElementRecord {
-  if (directedOwn(model, el).length > 0) return el;
-  for (const t of generalizationsOf(model, el.id)) {
-    if (t.attrs.isLibrary === true || !isUsage(t.eClass)) continue;
-    if (directedOwn(model, t).length > 0) return t;
-  }
-  return el;
-}
-
-/** The user bindings, by each end feature: `bind nl.f = force` files both `nl.f → force` and `force → nl.f`. */
-interface TypedBindingIndex {
-  rev: number;
-  byEnd: Map<ElementId, Array<{ binding: ElementRecord; other: ElementId }>>;
-}
-
-const TYPED_BINDINGS = new WeakMap<Model, TypedBindingIndex>();
-
-function typedBindingIndex(model: Model): TypedBindingIndex {
-  const hit = TYPED_BINDINGS.get(model);
-  if (hit && hit.rev === model.rev) return hit;
-  const byEnd = new Map<ElementId, Array<{ binding: ElementRecord; other: ElementId }>>();
-  for (const el of model.all()) {
-    if (el.attrs.isLibrary === true || !isBindingConnector(el)) continue;
-    const [s, t] = [el.source?.[0], el.target?.[0]];
-    if (s === undefined || t === undefined || s === t) continue;
-    for (const [end, other] of [[s, t], [t, s]] as const) {
-      const list = byEnd.get(end);
-      if (list) list.push({ binding: el, other });
-      else byEnd.set(end, [{ binding: el, other }]);
-    }
-  }
-  const fresh = { rev: model.rev, byEnd };
-  TYPED_BINDINGS.set(model, fresh);
-  return fresh;
-}
-
-/** The value feature a binding gives `p` (the parameter or a feature it redefines), or `undefined`. */
-function typedBindingPartnerOf(model: Model, p: ElementRecord): { binding: ElementRecord; other: ElementRecord } | undefined {
-  const { byEnd } = typedBindingIndex(model);
-  const ends = [p, ...redefinedClosure(model, p)];
-  for (const end of ends) {
-    for (const { binding, other } of byEnd.get(end.id) ?? []) {
-      if (ends.some((g) => g.id === other)) continue;
-      const f = model.get(other);
-      if (f !== undefined) return { binding, other: f };
-    }
-  }
-  return undefined;
-}
-
-/** The path from below `ancestorId` to `id`, dotted — or `undefined` where `id` is not below it. */
-function pathBelow(model: Model, ancestorId: ElementId, id: ElementId): string | undefined {
-  const a = model.qualifiedName(ancestorId);
-  const q = model.qualifiedName(id);
-  if (a === undefined || q === undefined || !q.startsWith(`${a}::`)) return undefined;
-  return q.slice(a.length + 2).split('::').map(keySegment).join('.');
-}
-
-/**
- * The value `p` is given, as the text the usage's scope spells the value feature in (or the value as written, its unit
- * beside it — {@link writtenValue}: `in x = 1000.0 [g]` states a mass, and the substituted relation must carry the
- * dimension or it reads a different claim).
- */
-function typedValueTextOf(model: Model, usage: ElementRecord, p: ElementRecord, deep: boolean): string | undefined {
-  const written = p.attrs.value;
-  if (written !== undefined && written !== null) {
-    // A `default` on a definition's parameter is no value an assertion gives way to.
-    if (p.attrs.defaultValue === true) return undefined;
-    // A value the surfaces read nowhere — a `:>>` redefinition the definition's own value contradicts (XS2's 100
-    // against `Lim`'s 1), or one a binding joins to a differing value — is unbound, and the refusal keeps the S4
-    // sentence byte for byte (the corpus reads XS2 nowhere, and a reading here would move its verdict).
-    if (deep && sharedDefinitions(model).contradiction(p) !== undefined) return undefined;
-    return writtenValue(p);
-  }
-  const bound = typedBindingPartnerOf(model, p);
-  if (bound === undefined) return undefined;
-  const { other } = bound;
-  if (deep) {
-    const definitions = sharedDefinitions(model);
-    if (definitions.contradiction(other) !== undefined || statedAgainstBoundSomewhere(model, other)) return undefined;
-  }
-  const owner = usage.ownerId;
-  const spelled = owner != null ? pathBelow(model, owner, other.id) : undefined;
-  if (spelled !== undefined) return spelled;
-  // The end is not below the usage's owner, so no path from there names it. Spelling it as a bare effective name
-  // would let a same-named feature in the usage's scope win (a false verdict for a model that binds the outer one),
-  // so carry the end's qualified spelling instead: parseRelationBody resolves it as the `in f = B::force` form does.
-  return effectiveQualifiedName(model, other.id);
-}
-
-/** Does `p`, a usage's parameter, redefine `q`, a definition's parameter at the same position, or carry its name? */
-function typedParameterPairs(model: Model, p: ElementRecord, q: ElementRecord): boolean {
-  if (redefinedClosure(model, p).some((g) => g.id === q.id)) return true;
-  const [a, b] = [effectiveNameOf(model, p), effectiveNameOf(model, q)];
-  return a !== undefined && a === b;
-}
-
-/** `1st`, `2nd`, `3rd`, `4th`, … */
-function ordinal(n: number): string {
-  const mod100 = n % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
-  const last = n % 10;
-  return `${n}${last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'}`;
-}
-
-/**
- * The sentence a typed constraint files where a usage's parameter and its position name different parameters of the
- * definition: KerML binds the i-th owned parameter to the definition's i-th (kerml.txt:10662-10670), and this tool
- * refuses rather than read a relation by a name alone that the positional rule points elsewhere (decision 22).
- */
-function typedPositionRefusal(model: Model, usage: ElementRecord, p: ElementRecord, position: number, def: ElementRecord, q: ElementRecord): string {
-  const label = usage.declaredName ?? usage.declaredShortName ?? 'this constraint';
-  const name = def.declaredName ?? def.declaredShortName ?? 'the definition';
-  return `\`${label}\`'s parameter \`${effectiveNameOf(model, p) ?? '?'}\` is its ${ordinal(position)}, and KerML binds it to ${name}'s ${ordinal(position)} parameter \`${effectiveNameOf(model, q) ?? '?'}\` (a parameter redefines the one at its position): the name and the position disagree, so \`${label}\` is not read`;
-}
-
-/** A relation node's text, every `[unit]` marker spelled back as the literal it lowered from. */
-export function typedRelationText(node: ExprNode, literals: MarkerDimensions = NO_MARKERS): string {
-  const atom = (n: ExprNode): string => {
-    const t = typedRelationText(n, literals);
-    return n.kind === 'ref' || n.kind === 'num' || n.kind === 'str' || n.kind === 'bool' || n.kind === 'null' ? t : `(${t})`;
-  };
-  switch (node.kind) {
-    case 'ref': {
-      if (node.path.length === 1) {
-        const m = literals.get(node.path[0]!);
-        if (m !== undefined) return `${m.magnitude} [${m.unit}]`;
-      }
-      const path = node.path.map(keySegment).join('.');
-      return node.qualifier !== undefined ? `${node.qualifier}::${path}` : path;
-    }
-    case 'num':
-      return node.text ?? String(node.value);
-    case 'bool':
-      return String(node.value);
-    case 'null':
-      return 'null';
-    case 'str':
-      return JSON.stringify(node.value);
-    case 'unary':
-      return `${node.op === 'not' ? 'not ' : node.op}${atom(node.operand)}`;
-    case 'binary':
-      return `${atom(node.left)} ${node.op} ${atom(node.right)}`;
-    case 'if':
-      return `if ${atom(node.cond)} then ${atom(node.then)} else ${atom(node.else)}`;
-    case 'call':
-      return `${node.name}(${node.args.map(atom).join(', ')})`;
-    case 'arrow':
-      return `${atom(node.left)}${node.text}`;
-  }
-}
-
-/** Every reference path the body reads, so the non-parameter names can be checked against both scopes. */
-function typedBodyHeads(node: ExprNode, out: Set<string>): void {
-  switch (node.kind) {
-    case 'ref':
-      out.add(node.path[0]!);
-      return;
-    case 'unary':
-      typedBodyHeads(node.operand, out);
-      return;
-    case 'binary':
-      typedBodyHeads(node.left, out);
-      typedBodyHeads(node.right, out);
-      return;
-    case 'if':
-      typedBodyHeads(node.cond, out);
-      typedBodyHeads(node.then, out);
-      typedBodyHeads(node.else, out);
-      return;
-    case 'call':
-      for (const a of node.args) typedBodyHeads(a, out);
-      return;
-    default:
-      return;
-  }
-}
-
-interface TypedExpansionMemo {
-  rev: number;
-  byUsage: Map<string, TypedConstraintExpansion | { refused: string } | null>;
-}
-
-const TYPED_EXPANSION = new WeakMap<Model, TypedExpansionMemo>();
-
-function typedExpand(model: Model, usage: ElementRecord, deep = true): TypedConstraintExpansion | { refused: string } | null {
-  let memo = TYPED_EXPANSION.get(model);
-  if (memo === undefined || memo.rev !== model.rev) {
-    memo = { rev: model.rev, byUsage: new Map() };
-    TYPED_EXPANSION.set(model, memo);
-  }
-  // The shallow form ({@link equationsOf}'s) skips the checks that read the model's shared definitions, which are
-  // being built when the equations are; the deep form (the check and numeric surfaces') asks them.
-  const key = deep ? usage.id : `${usage.id}#shallow`;
-  const hit = memo.byUsage.get(key);
-  if (hit !== undefined) return hit;
-  const answer = typedExpandUncached(model, usage, deep);
-  memo.byUsage.set(key, answer);
-  return answer;
-}
-
-/**
- * The relation a typed constraint usage states, its definition's body with the values its parameters are given
- * substituted BY POSITION (KerML 7.3.4.5 / SysML 7.20.2; decision 22): `constraint nl : Newton { in f = force; … }`,
- * `bind nl.f = force`, or an asserted usage specialising one (`assert constraint ea :> e0` takes e0's values).
- *
- * A usage and a definition pair their OWN directed features index by index; each usage parameter must redefine the
- * definition's parameter at its position or carry its name (INV-K). The value is the parameter's own `attrs.value`
- * text (a FeatureValue; kerml.txt:14129), else the feature a `bind` joins it to, spelled in the usage's scope. A body
- * name that is no parameter is read in the definition's scope and must name the same feature from the usage's scope,
- * so a name only the definition sees refuses (planted bugs 17/38/39).
- *
- * Every refusal but the name/position disagreement keeps {@link unreadTypedBodySentence} byte for byte. `undefined`
- * where the usage states a body of its own or no constraint definition supplies one; callers then read nothing.
- */
-export function expandTypedConstraint(model: Model, usage: ElementRecord): TypedConstraintExpansion | { refused: string } | null {
-  return typedExpand(model, usage);
-}
-
-/**
- * Is `f` a feature an asserted typed constraint usage this tool READS defines ({@link typedAssertHolding} whose body
- * {@link typedConstraintRelation} gives a relation)? Such a feature is no longer unreadable to any surface: the
- * equation the assert states is read, and gives it the value it has.
- */
-export function typedAssertReads(model: Model, f: ElementRecord): boolean {
-  const a = typedAssertHolding(model, f);
-  if (a === undefined) return false;
-  const rel = typedConstraintRelation(model, a);
-  return rel !== undefined && !('refused' in rel);
-}
-
-/** {@link expandTypedConstraint}'s relation as the text the check and the numeric surface judge (TY1's half). */
-export function typedConstraintRelation(model: Model, usage: ElementRecord): TypedConstraintRelation | undefined {
-  const expanded = typedExpand(model, usage);
-  if (expanded === null) return undefined;
-  if ('refused' in expanded) return { refused: expanded.refused };
-  const body = typedConstraintBodyOf(model, usage);
-  const label = usage.declaredName ?? usage.declaredShortName;
-  const typeName = body?.declaredName ?? body?.declaredShortName ?? 'the definition';
-  const withs = [...expanded.params].map(([name, node]) => `${name} = ${typedRelationText(node, expanded.literals)}`);
-  const clause = `${label !== undefined ? `${label} : ` : ''}${typeName}${withs.length > 0 ? `, with ${withs.join(', ')}` : ''}`;
-  return { text: typedRelationText(expanded.node, expanded.literals), params: expanded.params, clause };
-}
-
-function typedExpandUncached(model: Model, usage: ElementRecord, deep: boolean): TypedConstraintExpansion | { refused: string } | null {
-  const role = usage.attrs.requirementRole;
-  if (usage.eClass !== 'ConstraintUsage' || usage.attrs.isLibrary === true) return null;
-  // A typed `require` / `assume` clause files no row yet.
-  if (role !== 'assert' && role !== undefined) return null;
-  const own = usage.attrs.expression;
-  if (typeof own === 'string' && own.trim() !== '') return null;
-  const body = typedConstraintBodyOf(model, usage);
-  if (body === undefined) return null;
-  // A genuine refusal, so the sentence is the unread one; asking {@link unreadTypedBodySentence} here would ask this
-  // expansion whether it reads the body it is refusing.
-  const subject = typedBodySubject(model, usage);
-  const refused = (): { refused: string } => ({
-    refused:
-      subject !== undefined
-        ? unreadTypedBodyText(subject)
-        : `\`${usage.declaredName ?? 'this constraint'}\` is typed by a constraint definition, whose body this tool does not read with the parameters' values`,
-  });
-
-  const bodyText = body.attrs.expression;
-  const bodyBody = typeof bodyText === 'string' ? parseRelationBody(bodyText) : undefined;
-  if (bodyBody === undefined || (bodyBody.hadUnit && !bodyBody.resolved)) return refused();
-
-  const defParams = directedOwn(model, body);
-  const source = typedValueSource(model, usage);
-  const usageParams = directedOwn(model, source);
-  if (usageParams.length > defParams.length) return refused();
-  for (let i = 0; i < usageParams.length; i++) {
-    if (!typedParameterPairs(model, usageParams[i]!, defParams[i]!)) {
-      return { refused: typedPositionRefusal(model, usage, usageParams[i]!, i + 1, body, defParams[i]!) };
-    }
-  }
-
-  const literals = new Map(bodyBody.literals);
-  const params = new Map<string, ExprNode>();
-  for (let i = 0; i < defParams.length; i++) {
-    const q = defParams[i]!;
-    const name = effectiveNameOf(model, q);
-    if (name === undefined) return refused();
-    const p = usageParams[i];
-    // A definition's parameter with no value and no binding is the unbound case: a body name the surfaces read nowhere.
-    const text = p !== undefined ? typedValueTextOf(model, usage, p, deep) : undefined;
-    if (text === undefined) return refused();
-    const value = parseRelationBody(text);
-    if (value === undefined || (value.hadUnit && !value.resolved)) return refused();
-    for (const [k, v] of value.literals) literals.set(k, v);
-    params.set(name, value.node);
-  }
-
-  // A name the body reads that is no parameter is read in the DEFINITION's scope, never at the usage: it must name
-  // the same feature from both (R1 must_fix 4's conservative alternative).
-  const heads = new Set<string>();
-  typedBodyHeads(bodyBody.node, heads);
-  for (const head of heads) {
-    if (params.has(head) || literals.has(head)) continue;
-    const inDef = resolveFullName(model, head, body.ownerId ?? body.id);
-    const inUsage = resolveFullName(model, head, usage.ownerId ?? usage.id);
-    if (inDef === undefined || inUsage === undefined || inDef.id !== inUsage.id) return refused();
-  }
-
-  const node = substituteTypedParams(model, bodyBody.node, params, (message) => message);
-  if (typeof node === 'string') return { refused: node };
-  return { node, literals, params };
-}
-
-/**
- * {@link expandTypedConstraint}'s substitution over the body AST: a bare parameter ref becomes its value node; one used
- * as a path head becomes the value's path plus the rest (the value must be a ref); any other use of a parameter whose
- * value is no ref refuses, in `refuse`'s sentence.
- */
-function substituteTypedParams(
-  model: Model,
-  node: ExprNode,
-  params: ReadonlyMap<string, ExprNode>,
-  refuse: (message: string) => string,
-): ExprNode | string {
-  const walk = (n: ExprNode): ExprNode | string => {
-    switch (n.kind) {
-      case 'ref': {
-        const head = n.path[0]!;
-        const value = params.get(head);
-        if (value === undefined) return n;
-        if (n.path.length === 1) return value;
-        if (value.kind !== 'ref') {
-          return refuse(`\`${head}\` is read as a path here, and the value it is given is no name: this tool does not read that`);
-        }
-        return { kind: 'ref', path: [...value.path, ...n.path.slice(1)], ...(value.qualifier !== undefined ? { qualifier: value.qualifier } : {}) };
-      }
-      case 'unary': {
-        const operand = walk(n.operand);
-        return typeof operand === 'string' ? operand : { ...n, operand };
-      }
-      case 'binary': {
-        const left = walk(n.left);
-        if (typeof left === 'string') return left;
-        const right = walk(n.right);
-        return typeof right === 'string' ? right : { ...n, left, right };
-      }
-      case 'if': {
-        const cond = walk(n.cond);
-        if (typeof cond === 'string') return cond;
-        const thenN = walk(n.then);
-        if (typeof thenN === 'string') return thenN;
-        const elseN = walk(n.else);
-        return typeof elseN === 'string' ? elseN : { ...n, cond, then: thenN, else: elseN };
-      }
-      case 'call': {
-        const args: ExprNode[] = [];
-        for (const a of n.args) {
-          const w = walk(a);
-          if (typeof w === 'string') return w;
-          args.push(w);
-        }
-        return { ...n, args };
-      }
-      default:
-        return n;
-    }
-  };
-  void model;
-  return walk(node);
+  return subject && `${subject.label} is ${subject.kind} \`${subject.typeName}\`, whose body this tool does not read with the parameters' values`;
 }
 
 /**
@@ -11599,14 +12241,15 @@ function assertHeldIndex(model: Model): NonNullable<ReturnType<typeof ASSERT_HEL
     if (el.attrs.isLibrary === true) continue;
     if (isAsserted(el) && el.ownerId != null) {
       owners.add(el.ownerId);
-      const types = generalizationsOf(model, el.id).filter((t) => {
+      // One whose body was put in is read as any other ({@link ./constraint-bodies}).
+      const types = (el.attrs.bodyPutIn === true ? [] : constraintsAbove(model, el)).filter((t) => {
         if (t.attrs.isLibrary === true || typeof t.attrs.expression !== 'string' || t.attrs.expression.trim() === '') return false;
         const node = parseRelationBody(t.attrs.expression.trim())?.node;
         return node === undefined || holdsEquation(node);
       });
       if (types.length > 0) typedAsserts.push({ a: el, types });
       // The same assert's inequality-only definitions define nothing, and constrain all the same ({@link typedAssertHeldOnly}).
-      const inequalities = generalizationsOf(model, el.id).filter((t) => {
+      const inequalities = (el.attrs.bodyPutIn === true ? [] : constraintsAbove(model, el)).filter((t) => {
         if (t.attrs.isLibrary === true || typeof t.attrs.expression !== 'string' || t.attrs.expression.trim() === '') return false;
         const node = parseRelationBody(t.attrs.expression.trim())?.node;
         return node !== undefined && !holdsEquation(node);
@@ -11719,7 +12362,7 @@ function assertHeldIndex(model: Model): NonNullable<ReturnType<typeof ASSERT_HEL
       // Where its parameters are given values: the assert, and each constraint
       // usage it specialises (`constraint e0 : Eq { in x = p.load; }` under
       // `assert constraint ea :> e0;`), each resolved from its own owner.
-      const givers = [a, ...generalizationsOf(model, a.id).filter((g) => g.attrs.isLibrary !== true && isUsage(g.eClass) && g.ownerId != null)];
+      const givers = [a, ...constraintsAbove(model, a).filter((g) => g.attrs.isLibrary !== true && isUsage(g.eClass) && g.ownerId != null)];
       // A feature of the assert's own, of a usage it specialises, or of its definitions: a parameter.
       const own = new Set([...givers.map((g) => g.id), ...types.map((t) => t.id)]);
       const parameter = (e: ElementRecord): boolean => {
@@ -14303,6 +14946,7 @@ function abstentionSentence(
       const v = f && rootEl ? endValue(model, f, rootEl, path) : undefined;
       if (v?.kind !== 'default') return path;
       const g = v.source;
+      if (unreadHere(g) !== undefined) return `${path} (not read)`;
       const text = typeof g.attrs.valueText === 'string' ? g.attrs.valueText : String(g.attrs.value).trim();
       const unit = typeof g.attrs.unit === 'string' && g.attrs.unit !== '' ? ` [${g.attrs.unit}]` : '';
       return `${path} (default ${text}${unit})`;
@@ -16968,6 +17612,15 @@ function groupsOf(model: Model): InstanceGroup[] {
               if (element !== undefined && element.id !== usage.id && definitions.instanceNameOf(element.id) === instance) {
                 standsFor.set(instance, element.id);
               }
+              // Where a name is inherited twice no one element stands for the instance (Q3's p). A usage written there
+              // (Q3's own `part :>> p;`) is still that instance: where what it reads is left open too, this row says
+              // it, and no second one. One that states what the relation reads itself keeps its own answer.
+              if (element === undefined && crossed.has(instance) && 'contexts' in walked) {
+                const { taint } = satisfierTaint(model);
+                const open = (x: ElementRecord): boolean => names.some((n) => readsTainted(model, taint, [x.id], n) !== undefined);
+                const same = walked.contexts.find((x) => isUsage(x.eClass) && !usages.includes(x) && definitions.instanceNameOf(x.id) === instance && open(x));
+                if (same !== undefined) standsFor.set(instance, same.id);
+              }
               const verdict = instanceReadsOtherwise(definitions, el, usage, instance, own, names, read, caches);
               if (verdict === undefined) continue;
               if ('element' in verdict) readIn.set(instance, verdict.element.id);
@@ -17669,6 +18322,7 @@ function writtenName(model: Model, f: ElementRecord): string {
 
 /** A feature's value as written, its unit beside it. */
 function writtenValue(f: ElementRecord): string {
+  if (unreadHere(f) !== undefined) return 'a value that is not read';
   const text = typeof f.attrs.valueText === 'string' ? f.attrs.valueText : String(f.attrs.value);
   return typeof f.attrs.unit === 'string' && f.attrs.unit !== '' ? `${text} [${f.attrs.unit}]` : text;
 }
@@ -17766,7 +18420,8 @@ export function isParameterisedCalculation(model: Model, el: ElementRecord): boo
  * is one is no premise a proof may stand on.
  */
 export function shadowedNamesOf(model: Model, el: ElementRecord, names: Iterable<string>): string[] {
-  if (el.ownerId == null) return [];
+  // A body that was put in is written in the names of the owner ({@link ./constraint-bodies}).
+  if (el.ownerId == null || el.attrs.bodyPutIn === true) return [];
   const definitions = sharedDefinitions(model);
   let own: ReadonlyMap<string, ElementRecord> | undefined;
   const out: string[] = [];
@@ -18127,4 +18782,49 @@ export function headBindingSentence(model: Model, c: HeadBindingConflict): strin
     `${writtenName(model, c.stated)} = ${writtenValue(c.stated)} where ${writtenName(model, c.other)} = ${writtenValue(c.other)} — a binding holds ` +
     'in every instance, as a value written with `=` does, so the model states both values'
   );
+}
+
+/**
+ * The feature a binding end is read as: the end itself, or — for a redefinition that states nothing, the implicit copy a
+ * `bind cap = cell.x` creates of Cell's `x` — the feature whose value it reads ({@link DefiningEquations.carrier}), the one
+ * symbol every relation over `cell.x` already reads. Bound to the copy, the equality met no relation: `refine` read CellReq's
+ * `c.x <= 1.0` on `Cell::x` and γ on `Pack::cell::x`, and called a decomposition that holds "not refined"; and the numeric
+ * reader solved for a variable nothing fixes, and read P's `len default = 2.0 [km]` as 2 m.
+ *
+ * Below a reference that is given another feature (`bind g = r.m` over `ref port r : P = p`, in the element `holder`), it is
+ * the feature `r.m` names there, p's m: the copy in r redefines P's m, whose default g was given.
+ */
+export function carriedEnd(model: Model, id: ElementId | undefined, holder: ElementId | null): ElementId | undefined {
+  const end = id !== undefined ? model.get(id) : undefined;
+  if (!end || end.ownerId == null) return id;
+  if (holder !== null && end.ownerId !== holder && givenAbove(model, end, holder)) {
+    const path = pathBelow(model, end.id, holder);
+    const named = path === undefined ? undefined : sharedDefinitions(model).scope(holder, 'all').get(path);
+    if (named !== undefined && named !== end.id) return named;
+  }
+  return sharedDefinitions(model).carrier(end.ownerId, end).id;
+}
+
+/** Does a feature between `f` and `holder` have its value from another one, itself or by what it redefines? */
+function givenAbove(model: Model, f: ElementRecord, holder: ElementId): boolean {
+  for (const a of model.ancestors(f.id)) {
+    if (a.id === holder) return false;
+    if ([a, ...redefinedClosure(model, a)].some((g) => typeof g.attrs.value === 'string')) return true;
+  }
+  return false;
+}
+
+/** The dotted path of feature `id` below `ownerId`, by effective names — `undefined` when it is not below it. */
+export function pathBelow(model: Model, id: ElementId | undefined, ownerId: ElementId): string | undefined {
+  const segments: string[] = [];
+  const seen = new Set<ElementId>();
+  for (let cur = id !== undefined ? model.get(id) : undefined; cur; cur = cur.ownerId != null ? model.get(cur.ownerId) : undefined) {
+    if (cur.id === ownerId) return segments.length > 0 ? segments.join('.') : undefined;
+    if (seen.has(cur.id)) return undefined;
+    seen.add(cur.id);
+    const name = effectiveNameOf(model, cur);
+    if (name === undefined) return undefined;
+    segments.unshift(name);
+  }
+  return undefined;
 }

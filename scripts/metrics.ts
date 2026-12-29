@@ -23,10 +23,18 @@ import { fileURLToPath } from 'node:url';
 import { obligationsReport, verifyModel } from '../src/api/verification';
 import { loadModelText } from '../src/text/load';
 import { saveRoundTripLosses } from '../src/text/save-roundtrip';
+import { compareAskedThings, comparePartsInDoubt, compareSaidFromElsewhere } from '../test/support/compared/asked-thing-answers';
 import { compareActions, compareMachines, compareRunValues, compareWalk } from '../test/support/compared/behaviour-answers';
 import { AREAS, type Area, type Compared, type Seeds } from '../test/support/compared/compared';
 import { compareBounds, compareProofs } from '../test/support/compared/design-answers';
+import { compareCoverage } from '../test/support/compared/coverage-answers';
+import { compareDeep } from '../test/support/compared/deep-answers';
+import { compareFaults } from '../test/support/compared/fault-answers';
+import { compareDesigns } from '../test/support/compared/linear-answers';
 import { compareLinks } from '../test/support/compared/link-answers';
+import { compareForms } from '../test/support/compared/form-answers';
+import { compareEnds } from '../test/support/compared/end-answers';
+import { comparePorts } from '../test/support/compared/port-answers';
 import { compareRefinement } from '../test/support/compared/promise-answers';
 import { compareValues } from '../test/support/compared/requirement-answers';
 import { ANSWERABLE } from './lib/omg-answerable';
@@ -37,7 +45,9 @@ const DASHBOARD = join(ROOT, 'scripts', 'todo-dashboard');
 
 const COMPARE: Record<Area, (seeds: Seeds) => Promise<Compared>> = {
   values: compareValues, proofs: compareProofs, bounds: compareBounds, refinement: compareRefinement,
-  actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks,
+  actions: compareActions, 'values over a run': compareRunValues, 'state machines': compareMachines, walk: compareWalk, links: compareLinks, forms: compareForms,
+  'fault trees': compareFaults, 'promises further down': compareDeep, coverage: compareCoverage, 'nested ports': comparePorts, 'ends of a definition': compareEnds, 'open designs': compareDesigns,
+  'ends of one thing': compareAskedThings, 'ends said from elsewhere': compareSaidFromElsewhere, 'ends of parts in doubt': comparePartsInDoubt,
 };
 
 // ── the figures ─────────────────────────────────────────────────────────────

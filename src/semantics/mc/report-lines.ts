@@ -35,6 +35,7 @@ import {
   livelockWithheldSentence,
   machineHolding,
   ownsMachine,
+  machinesNotWalked,
   stateMachinesIn,
   transitionLabel,
   type MachineReach,
@@ -498,7 +499,9 @@ export function reachLines(
       ? [
           line(
             'empty',
-            '  this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk',
+            r.notWalked.length > 0
+              ? `  no machine here has transitions of its own, so none is walked; ${r.notWalked.length} that ${r.notWalked.length === 1 ? 'has them from another is' : 'have them from others are'} named below`
+              : '  this file declares no state machine (an element with states that owns a transition), so there is no configuration graph to walk',
           ),
         ]
       : []),
@@ -564,6 +567,8 @@ function noMachine(model: Model, scopeId: ElementId): { message: string; holder:
     machineRegion(model, m.id).descendants.some((d) => d.id === scopeId),
   );
   const holder = holders.find((m) => machineRegion(model, m.id).inheritedFrom(scopeId) === undefined) ?? holders[0];
+  const left = holder ? undefined : machinesNotWalked(model, scopeId).find((x) => x.machine.id === scopeId);
+  if (left !== undefined) return { message: `\`${qname(model, scopeId)}\` is a state machine that is not walked: ${left.why}`, holder: null };
   return {
     message:
       `\`${qname(model, scopeId)}\` holds no state machine` +

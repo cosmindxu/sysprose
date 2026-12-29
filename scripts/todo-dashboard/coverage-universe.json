@@ -1,6 +1,6 @@
 {
  "meta": {
-  "generated": "2026-12-21T04:33:57+01:00",
+  "generated": "2026-12-27T13:45:04+01:00",
   "sources": [
    "scripts/todo-dashboard/coverage-universe-source.json",
    "docs/CONFORMANCE.md",
@@ -126,7 +126,7 @@
    "by_area": {
     "API & services": 0,
     "Block diagrams (structure)": 0,
-    "Constraints & parametrics": 7,
+    "Constraints & parametrics": 6,
     "Graphical notation": 0,
     "Interfaces": 0,
     "KerML kernel": 0,
@@ -148,17 +148,29 @@
    "by_area_register": {
     "Constraints & parametrics": 6
    },
-   "by_area_defects": {
-    "Constraints & parametrics": 1
-   },
-   "defect_count": 1,
-   "defect_ids": [
-    "D-x-pow-neg"
-   ],
+   "by_area_defects": {},
+   "defect_count": 0,
+   "defect_ids": [],
    "defect_unattributed": [],
-   "tier_count": 0,
-   "tier_ids": [],
-   "tier_unattributed": [],
+   "tier_count": 7,
+   "tier_ids": [
+    456,
+    457,
+    458,
+    459,
+    460,
+    461,
+    465
+   ],
+   "tier_unattributed": [
+    456,
+    457,
+    458,
+    459,
+    460,
+    461,
+    465
+   ],
    "tier_touched": {},
    "register_entries": 6,
    "register_by_area": {
@@ -4874,8 +4886,8 @@
    "name": "fence/unsupported-operator",
    "source": "docs/CONSTRAINT-CLASSES.md (class register)",
    "note": "",
-   "state": "partial",
-   "evidence": "class level `fenced-defect`; counted facts: rows 6",
+   "state": "refused",
+   "evidence": "class level `fenced`; counted facts: rows 6",
    "weight": 6,
    "clause_ids": [],
    "clauses": [],
@@ -4930,21 +4942,17 @@
   "decision_rows": 26,
   "decision_decided": 7,
   "decision_coverage": 26.9,
-  "false": 7,
-  "false_defects": 1,
-  "false_defect_ids": [
-   "D-x-pow-neg"
-  ],
-  "false_by_area_defects": {
-   "Constraints & parametrics": 1
-  },
-  "false_tier": 0,
+  "false": 13,
+  "false_defects": 0,
+  "false_defect_ids": [],
+  "false_by_area_defects": {},
+  "false_tier": 7,
   "false_register_entries": 6,
-  "false_unattributed": 0,
+  "false_unattributed": 7,
   "false_by_area": {
    "API & services": 0,
    "Block diagrams (structure)": 0,
-   "Constraints & parametrics": 7,
+   "Constraints & parametrics": 6,
    "Graphical notation": 0,
    "Interfaces": 0,
    "KerML kernel": 0,
