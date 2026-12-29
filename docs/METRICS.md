@@ -28,7 +28,7 @@ Notes on the fourth release (@@DATE@@):
   more kinds of statement. While the release was made, reviews by reading and by hand found wrong answers that the models of
   that day did not draw, some of them in the release before too. The areas were then widened to draw most of them. Two parts
   of one name at different levels are still not drawn; a fault of that kind was found by hand and put right. The last counts of
-  new models found wrong answers of `bounds` in three models, and those are put right; two rules of the second reader were too strict
+  new models found wrong answers of `bounds` in a few models, and those are put right; two rules of the second reader were too strict
   or too lax and are corrected, with the reason beside them. For one model of the row (seed 20119) the tool gives no value where
   one can be worked out. The program lists that among the disagreements; it is a lost answer and no wrong one, and is an item of
   the open list.
@@ -44,6 +44,8 @@ Notes on the fourth release (@@DATE@@):
     whole requirements.
   - `bounds` answers for the one thing that is named. It gives no end where that thing may not exist, is of a variant, has no
     name, or where the subject of a requirement cannot be told.
+  - `bounds` asks a requirement that names what it is about (`subject q : D = w;`) of that one only, also where the name is a reference
+    to it. Where the name is not followed (an alias, a requirement inside another), no end is given.
   - A value that is only a start (`:=`) is no fixed value.
   - One part of several, without `[1]`, may be all of them, and an answer can stay open.
   - A name that an import or an alias gives is read as what it is there. A part of the same name further out was read instead.
