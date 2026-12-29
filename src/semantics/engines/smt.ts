@@ -92,6 +92,7 @@ import {
 import { type ContractVariable, type Refusal, type VarSort } from '../contracts';
 import { idScopeFor, mergeMaps } from '../relations';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf } from '../inheritance';
+import { atTheStartSentence, onlyAtTheStart } from '../mc/outside';
 import { dimToString } from '../units';
 import { evaluateConstraintQuantityDetailed, type DerivationMemo } from '../units-eval';
 import {
@@ -1393,6 +1394,23 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
           `which no surface reads (${(shadowedPremise.row.encodable as Refusal).detail}). Whether it holds at the ` +
           'model, and so whether this pass is vacuous, is undecided, and `--allow-inconclusive` does not forgive it',
         ...bound('none', 'an assumption no surface reads may make the pass vacuous, so nothing is claimed'),
+      };
+    }
+
+    // A VALUE THE FEATURE ONLY STARTS WITH, and that the model's own behaviour
+    // changes, was an axiom of this proof, which then says nothing of the
+    // values after it.
+    const start = onlyAtTheStart(model, contextReach(row, axioms, input.premises, reached).features);
+    if (start !== undefined) {
+      return {
+        ...base,
+        ...point,
+        outcome: 'not-evaluable',
+        axiomCensus: census(),
+        checks,
+        logic,
+        detail: `proof not claimed: A ∧ P ∧ ¬G is unsat with the values the model states, but ${atTheStartSentence(start)}`,
+        ...bound('none', 'the relation is shown for the start of the behaviour alone, so nothing is claimed'),
       };
     }
 
