@@ -52,10 +52,12 @@ A definite answer is one that says true, false, "nothing to show", a value, a bo
 
 Small models are drawn at random. A second reader, written from the text of the standard and sharing no code with the tool,
 works out what each model says. Where the tool gives a definite answer that the text does not give, it is wrong. There are
-fifteen areas: requirement values, proofs, bounds, refinement, promises further down, actions, values over a run, state machines, the walk over
-all states, the load on links, rules written in other forms (constraints with parameters, sums over several parts, the ends
-of an interface), fault trees, which requirements are covered, ports in ports, and designs left open. The last five and "promises further down" are new
-with the fourth release. The seeds are named beside the figures, so that anybody can draw the same models again.
+nineteen areas: requirement values, proofs, bounds, refinement, promises further down, actions, values over a run, state
+machines, the walk over all states, the load on links, rules written in other forms (constraints with parameters, sums over
+several parts, the ends of an interface), fault trees, which requirements are covered, ports in ports, interface ends that a part
+or a special has otherwise, designs left open, and three on the ends of a value: of one thing among several, as limited by
+what is said elsewhere, and of parts that may be absent, are one of several variants or stand in no package. "Promises further
+down" and the last nine are new with the fourth release. The seeds are named beside the figures, so that anybody can draw the same models again.
 
 What it does not say:
 
