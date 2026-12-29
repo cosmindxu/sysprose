@@ -1,0 +1,210 @@
+/**
+ * WHO A REQUIREMENT IS ASKED OF, in one table over `bounds`, `verify` and `consistency`: the part a `satisfy` names, what is of that
+ * part, and nobody else; with no `satisfy`, every one of the subject's type.
+ *
+ * Every answer is worked out by hand from the text of the model. `bounds` is asked with the requirements: an end, `none` where there is
+ * no end on that side, `vacuous` where there can be no such thing, `open` where it is not told. `verify` is what it says of each
+ * goal, by the part it is asked of. `sets` is the answer for the requirements on a type together, with the values released and at them.
+ */
+import { describe, expect, it } from 'vitest';
+import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
+import type { Model } from '../../src/core';
+import { loadModelText } from '../../src/text/load';
+
+type End = number | 'none' | 'vacuous' | 'open';
+type Set = 'consistent' | 'inconsistent' | 'inconclusive';
+interface Case {
+  says: string;
+  model: string;
+  bounds: Record<string, [End, End]>;
+  /** What is said of each part, `P::r in P::w`, or of any one of the type, `P::r`. */
+  verify: Record<string, string>;
+  /** By the type of the subject: released, and at the values of the model. */
+  sets: Record<string, [Set, Set]>;
+}
+
+const load = async (body: string): Promise<Model> => (await loadModelText(`package P { private import ScalarValues::*; ${body} }`)).model!;
+const LIGHT = 'requirement r { subject d : D; require constraint { d.m <= 5.0 } }';
+const D = 'part def D { attribute m : Real; }';
+const D3 = 'part def D { attribute m : Real default 3.0; }';
+const D9 = 'part def D { attribute m : Real default 9.0; }';
+const LOW = 'requirement r1 { subject d : D; require constraint { d.m <= 3.0 } }';
+const HIGH = 'requirement r2 { subject d : D; require constraint { d.m >= 5.0 } }';
+const OPEN: [Set, Set] = ['inconclusive', 'inconclusive'];
+const CAN: [Set, Set] = ['consistent', 'consistent'];
+const CANNOT: [Set, Set] = ['inconsistent', 'inconsistent'];
+const FREE: [End, End] = ['none', 'none'];
+const UPTO5: [End, End] = ['none', 5];
+const NEVER: [End, End] = ['vacuous', 'vacuous'];
+
+const CASES: readonly Case[] = [
+  {
+    says: 'the part named, by a requirement of a definition: another of its type is free',
+    model: `${D} part w : D; part w2 : D; requirement def R { subject d : D; require constraint { d.m <= 5.0 } } satisfy requirement a0 : R by w;`,
+    bounds: { 'w.m': UPTO5, 'w2.m': FREE, 'P::D::m': FREE },
+    verify: { 'P::R': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'the part named has a value of its own, and the default of its type and another part break the requirement',
+    model: `${D9} part w : D { attribute :>> m = 3.0; } part w2 : D { attribute :>> m = 7.0; } ${LIGHT} satisfy r by w;`,
+    bounds: { 'w.m': [3, 3], 'w2.m': [7, 7], 'P::D::m': [9, 9] },
+    verify: { 'P::r in P::w': 'proved' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'what is named breaks it, and the default of its type does not',
+    model: `${D3} part w : D { attribute :>> m = 9.0; } part w2 : D; ${LIGHT} satisfy r by w;`,
+    bounds: { 'w.m': NEVER, 'w2.m': [3, 3] },
+    verify: { 'P::r in P::w': 'refuted' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
+    says: 'a special of the part named, and none of another',
+    model: `${D} part w : D; part w3 :> w; part w2 : D; ${LIGHT} satisfy r by w;`,
+    bounds: { 'w.m, w3.m': UPTO5, 'w2.m': FREE },
+    verify: { 'P::r': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'a part by its path: not its neighbour, nor the same part of another whole, nor that of any',
+    model: `${D} part def S { part d : D; part e : D; } part s : S; part t : S; ${LIGHT} satisfy r by s.d;`,
+    bounds: { 's.d.m': UPTO5, 's.e.m, t.d.m, P::S::d::m, P::D::m': FREE },
+    verify: { 'P::r in P::s::d': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'a definition: each of it, at its own value',
+    model: `${D3} part def D2 :> D; part w : D { attribute :>> m = 8.0; } part w2 : D2 { attribute :>> m = 7.0; } ${LIGHT} satisfy r by D2;`,
+    bounds: { 'w.m': [8, 8], 'w2.m': NEVER, 'P::D2::m': [3, 3] },
+    verify: { 'P::r': 'proved', 'P::r in P::w2': 'refuted' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
+    says: 'a part of a definition: that part in each',
+    model: `${D} part def S { part d : D; part e : D; } part s : S; part w : D; ${LIGHT} satisfy r by S::d;`,
+    bounds: { 's.d.m, P::S::d::m': UPTO5, 's.e.m, w.m': FREE },
+    verify: { 'P::r': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'said inside a type of its own part',
+    model: `${D} ${LIGHT} part def S { part d : D; part e : D; satisfy r by d; } part s : S; part w : D;`,
+    bounds: { 's.d.m, P::S::d::m': UPTO5, 's.e.m, w.m': FREE },
+    verify: { 'P::r': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'by the part that holds it',
+    model: `${D} ${LIGHT} part w : D { satisfy r; } part w2 : D;`,
+    bounds: { 'w.m': UPTO5, 'w2.m': FREE },
+    verify: { 'P::r': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'by a reference: the part that is given',
+    model: `${D3} part w : D { attribute :>> m = 9.0; } part w2 : D { attribute :>> m = 8.0; } part h { ref part x : D = w; } ${LIGHT} satisfy r by h.x;`,
+    bounds: { 'w.m': NEVER, 'w2.m': [8, 8] },
+    verify: { 'P::r in P::w': 'refuted' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
+    says: 'by a reference of a type, which a usage gives: the part given there',
+    model: `${D3} part w : D { attribute :>> m = 9.0; } part w2 : D { attribute :>> m = 8.0; } part def H { ref part x : D; satisfy r by x; } part h : H { ref part :>> x = w; } ${LIGHT}`,
+    bounds: { 'w.m': NEVER, 'w2.m': [8, 8] },
+    verify: { 'P::r in P::H::x': 'inconclusive' },
+    sets: { 'P::D': OPEN },
+  },
+  {
+    says: 'several: each of them',
+    model: `${D9} part w : D { attribute :>> m = 3.0; } part w2 : D { attribute :>> m = 4.0; } part w4 : D; ${LIGHT} satisfy r by w; satisfy r by w2;`,
+    bounds: { 'w.m': [3, 3], 'w2.m': [4, 4], 'w4.m': [9, 9] },
+    verify: { 'P::r in P::w': 'proved', 'P::r in P::w2': 'proved' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'two that contradict each other, each asked of a part of its own',
+    model: `${D} part w : D; part w2 : D; ${LOW} ${HIGH} satisfy r1 by w; satisfy r2 by w2;`,
+    bounds: { 'w.m': ['none', 3], 'w2.m': [5, 'none'], 'P::D::m': FREE },
+    verify: { 'P::r1': 'inconclusive', 'P::r2': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'the same two, of one part',
+    model: `${D} part w : D; part w2 : D; ${LOW} ${HIGH} satisfy r1 by w; satisfy r2 by w;`,
+    bounds: { 'w.m': NEVER, 'w2.m': FREE },
+    verify: { 'P::r1': 'inconclusive', 'P::r2': 'inconclusive' },
+    sets: { 'P::D': CANNOT },
+  },
+  {
+    says: 'one of a part and one of every one: that part has to meet both',
+    model: `${D} part w : D; part w2 : D; ${LOW} ${HIGH} satisfy r1 by w;`,
+    bounds: { 'w.m': NEVER, 'w2.m, P::D::m': [5, 'none'] },
+    verify: { 'P::r1': 'inconclusive', 'P::r2': 'inconclusive' },
+    sets: { 'P::D': CANNOT },
+  },
+  {
+    says: 'none said to satisfy it: every one, at its own value',
+    model: `${D3} part w : D { attribute :>> m = 7.0; } ${LIGHT}`,
+    bounds: { 'w.m': NEVER, 'P::D::m': [3, 3] },
+    verify: { 'P::r': 'proved' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
+    says: 'a subject that is given by name, beside one of every one',
+    model: `${D9} part w : D { attribute :>> m = 3.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } } requirement r : R { subject d = w; } requirement s { subject d : D; require constraint { d.m >= 2.0 } }`,
+    bounds: { 'w.m': [3, 3], 'P::D::m': [9, 9] },
+    verify: { 'P::R in P::r': 'proved', 'P::s': 'proved' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'one inside another is asked with it',
+    model: `${D9} part w : D { attribute :>> m = 3.0; } requirement q { subject d : D; requirement inner { require constraint { d.m <= 5.0 } } } satisfy q by w;`,
+    bounds: { 'w.m': [3, 3], 'P::D::m': [9, 9] },
+    verify: { 'P::q::inner in P::w': 'proved', 'P::q': 'inconclusive' },
+    sets: { 'P::D': CAN },
+  },
+  {
+    says: 'what is named is not of the type of the subject: not told, and not what the type has',
+    model: 'part def Tank { attribute level : Real = 1.0; } part def Pump { attribute level : Real = 9.0; } part pump : Pump; requirement def R { subject t : Tank; require constraint { t.level <= 5.0 } } requirement r : R; satisfy r by pump;',
+    bounds: { 'pump.level': ['open', 'open'] },
+    verify: { 'P::R in P::pump': 'inconclusive' },
+    sets: { 'P::Tank': OPEN },
+  },
+  {
+    says: 'what is named is not there',
+    model: `${D3} part w : D; ${LIGHT} satisfy r by nobody;`,
+    bounds: { 'w.m': ['open', 'open'] },
+    verify: { 'P::r in nobody': 'inconclusive' },
+    sets: { 'P::D': OPEN },
+  },
+];
+
+const endOf = (b: { outcome: string; value: number | null }): End => (b.outcome === 'unbounded' ? 'none' : b.outcome === 'vacuous' ? 'vacuous' : b.outcome === 'inconclusive' ? 'open' : b.value!);
+/** One word for what `verify` says: a goal that is not decided is that, whatever the reason. */
+const claimOf = (claim: string): string => (['proved', 'refuted'].includes(claim) ? claim : 'inconclusive');
+
+describe('a requirement is asked of the part that is said to satisfy it, by every command alike', () => {
+  for (const { says, model: body, bounds, verify, sets } of CASES) {
+    it(says, async () => {
+      const model = await load(body);
+      const ends: Record<string, End[]> = {};
+      for (const names of Object.keys(bounds)) for (const measure of names.split(', ')) ends[measure] = (await boundsReport(model, { measure, sense: 'both', withRequirements: true, timeoutMs: 5_000 })).bounds.map(endOf);
+      expect(ends).toEqual(Object.fromEntries(Object.entries(bounds).flatMap(([names, e]) => names.split(', ').map((n) => [n, e]))));
+
+      const claims = (await verifyModel(model, { engine: 'smt' })).results.map((r) => [r.requirement!.qualifiedName, claimOf(r.claim)] as const);
+      expect(Object.fromEntries(claims)).toEqual(verify);
+
+      const found: Record<string, [string, string]> = {};
+      const [released, atValues] = [await consistencyReport(model, {}), await consistencyReport(model, { withValues: true })];
+      for (const [i, g] of released.groups.entries()) found[g.subject!.typeQualifiedName!] = [g.outcome, atValues.groups[i]!.outcome];
+      expect(found).toEqual(sets);
+
+      // No two of them contradict each other: what is refuted of a part cannot be met, by it or by the set.
+      const isRefuted = claims.some(([, claim]) => claim === 'refuted');
+      if (isRefuted) expect(Object.values(found).some(([, at]) => at === 'consistent')).toBe(false);
+      if (Object.values(ends).some((e) => e.includes('vacuous'))) expect(Object.values(found).every(([, at]) => at === 'consistent')).toBe(false);
+      if (Object.values(found).every(([, at]) => at === 'consistent')) expect(Object.values(ends).some((e) => e.includes('vacuous'))).toBe(false);
+    }, 60_000);
+  }
+});
