@@ -119,3 +119,30 @@ describe('save keeps which part a `satisfy` names', () => {
     expect(requirementLinks(await own(saved), 'Satisfy').length).toBe(by === 'S::c' ? 0 : 1);
   });
 });
+
+describe('a requirement declared in the `verify` of an objective (§7.24.2)', () => {
+  // c1 has 5.0: it keeps q0 and breaks Bad.
+  const judged = async (objective: string) => {
+    const m = await load(`part def C { attribute m : Real = 5.0; } requirement def Bad { subject c : C; require constraint { c.m <= 1.0 } } part c1 : C;
+      requirement q0 { subject c = c1; require constraint { c.m <= 10.0 } } requirement q1 { subject c = c1; require constraint { c.m <= 2.0 } }
+      verification w { subject v = c1; objective { ${objective} } }`);
+    return (await verifyModel(m, { engine: 'smt' })).cases.cases[0]!;
+  };
+  it('is a requirement, and is said not to be read', async () => {
+    const w = await judged('verify requirement q2 : Bad;');
+    expect(w.verdict).toBe('inconclusive');
+    expect(w.detail).toContain('`q2` is declared in the `verify` itself');
+    expect(w.detail).not.toContain('is not a requirement');
+  });
+  it('keeps the case from passing by the others', async () => {
+    const w = await judged('verify q0; verify requirement q2 : Bad;');
+    expect([w.verdict, w.facet, w.code]).toEqual(['inconclusive', 'inconclusive', 'verification/no-property']);
+    expect(w.detail).toContain('1 obligation(s) discharged, and 1 `verify` statement(s) on it not checked');
+  });
+  it('and not from failing by them', async () => {
+    expect((await judged('verify q1; verify requirement q2 : Bad;')).verdict).toBe('fail');
+  });
+  it('and a case all of whose requirements are read passes', async () => {
+    expect((await judged('verify q0;')).verdict).toBe('pass');
+  });
+});
