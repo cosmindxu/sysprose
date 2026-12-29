@@ -82,6 +82,22 @@ describe('a default that another place gives another value', () => {
     expect((await verifyModel(inPart, { engine: 'smt' })).results.map((r) => r.claim)).toEqual([DEFAULT, DEFAULT, 'refuted']);
   }, 60_000);
 
+  it('of two parts of one type, a requirement about the changed one alone', async () => {
+    const two = 'part def Ba { attribute v : Real default 12.0; attribute w : Real = v * 2.0; } part def Boat { part b1 : Ba; part b2 : Ba; attribute sum : Real = b1.v + 1.0; } part left : Boat { part :>> b1 { attribute :>> v = 10.0; } }';
+    const asks = (what: string): string => `${two} requirement r { subject b : Boat; require constraint { ${what} } }`;
+    for (const what of ['b.b2.v >= 9.0', 'b.b2.w >= 9.0']) {
+      expect(await both(asks(what)), what).toEqual(['r proved']);
+      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual(['r proved']);
+    }
+    const AT = `r ${DEFAULT} Ba::v=12.0 not left=10.0`;
+    for (const what of ['b.b1.v >= 9.0', 'b.b1.w >= 9.0', 'b.sum >= 9.0', 'b.b2.v + b.b1.v >= 9.0']) {
+      expect(await both(asks(what)), what).toEqual([`${AT}?`]);
+      expect(await both(`${asks(what)} satisfy r by left;`), what).toEqual([AT, 'r in left proved']);
+    }
+    const bound = `${two.replace('part left : Boat { part :>> b1 { attribute :>> v = 10.0; } }', 'part left : Boat; part src { attribute w : Real = 10.0; } bind left.b1.v = src.w;')}`;
+    expect((await both(`${bound} requirement r { subject b : Boat; require constraint { b.b1.v >= 9.0 } }`))[0]).toContain(DEFAULT);
+  }, 180_000);
+
   it('names for each default the parts where a binding gives that one another value, and calls none unasked that has a row', async () => {
     const P1 = 'part def P1 { attribute load : Real default 1.0; attribute lim : Real default 10.0; constraint c { load <= lim } }';
     const Q = (l: string): string => `part def Q { attribute L : Real default ${l}; part p : P1; bind p.load = L; } part q : Q { attribute :>> L = 4.0; }`;

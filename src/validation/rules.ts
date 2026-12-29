@@ -15,6 +15,7 @@ import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
 import { drain, isStatementLabel, type Steps } from '@core/index';
+import { takenForAnother } from '@semantics/requirement-clauses';
 import {
   type AttrValue,
   type ElementId,
@@ -1785,14 +1786,10 @@ export function unevaluatedConstraintFinding(
  * and not for that subject, and nothing else says so.
  */
 function requirementsNotTaken(model: Model): { clause: string; message: string }[] {
-  return model.ofKind('ConstraintUsage').flatMap((c) => {
-    if (c.attrs.refers !== true || (c.attrs.requirementRole !== 'require' && c.attrs.requirementRole !== 'assume')) return [];
-    if (isLibraryElement(c) || c.attrs.implicit === true || c.ownerId === null || isNonNormativeStatement(model, c.ownerId)) return [];
-    const subject = model.children(c.id).find((s) => s.attrs.requirementRole === 'subject' && typeof s.attrs.value === 'string');
-    if (subject === undefined) return [];
-    const name = c.declaredName ?? 'it';
-    return [{ clause: c.id, message: `Constraint could not be evaluated: \`${label(model, model.get(c.ownerId)!)}\` takes in \`${name}\` for a subject of its own, \`${String(subject.attrs.value)}\`, and this tool judges \`${name}\` where it is written alone.` }];
-  });
+  return takenForAnother(model).map(({ clause, by, name, subject }) => ({
+    clause: clause.id,
+    message: `Constraint could not be evaluated: \`${label(model, by)}\` takes in \`${name}\` for a subject of its own, \`${subject}\`, and this tool judges \`${name}\` where it is written alone.`,
+  }));
 }
 
 /** What the constraints of the model last swept came to, at the revision it was swept at. */
