@@ -105,3 +105,38 @@ it('a start value a special gives by a name of its own is read, though a library
   const { properties } = behaviourReport(model!, { machineId: model!.all().find((e) => e.declaredName === 'st')!.id, pattern: 'pattern=absence, scope=globally, p=g == 3' });
   expect(properties.map((r) => r.claim)).toEqual(['pass', 'fail']); // Of H itself, and of the special.
 });
+
+describe('a name in a text that is used elsewhere is what it is where it is written', () => {
+  const LAMP = 'private import ScalarValues::*; part def Lamp { attribute w : Real default 5.0; }';
+  const claimsOf = async (body: string): Promise<string[]> => (await verifyModel((await loadModelText(`package P { ${LAMP} ${body} }`)).model!, {})).results.map((r) => r.claim);
+  it('in a requirement of a definition of another package', async () => {
+    const of = (w: string): string => `part lamp : Lamp { attribute :>> w = 9.0; } package Q { part lamp : Lamp { attribute :>> w = 24.0; } requirement def R { subject s : Lamp; require constraint { s.w <= lamp.w } } }
+      part big : Lamp { attribute :>> w = ${w}; } requirement r4 : Q::R { subject s = big; }`;
+    // Of R by itself, whose lamp has 5 by default, and of r4.
+    expect(await claimsOf(of('12.0'))).toEqual(['proved', 'proved']);
+    expect(await claimsOf(of('30.0'))).toEqual(['proved', 'refuted']);
+  });
+  const last = async (text: string, name: string): Promise<{ at: string | undefined; run: string }> => {
+    const { model } = await loadModelText(text);
+    const run = runStateMachine(model!, model!.all().find((e) => e.declaredName === name)!.id);
+    return { at: model!.get(run.visited.at(-1)!)?.declaredName, run: JSON.stringify(run) };
+  };
+  const M = (guard: string): string => `state def M { entry; then a; state a; state b; transition first a if ${guard} then b; }`;
+  it('in the guard of a machine, which does not go on by a value further out', async () =>
+    expect((await last(`package P { private import ScalarValues::*; attribute x : Real = 9.0; package Q { attribute x : Real = 24.0; ${M('x <= 10.0')} } state st1 : Q::M; }`, 'st1')).at).toBe('a'));
+  // `state def Modes` says nothing of it, so that what the name is beside Modes is no matter.
+  it.each([
+    ['speed', 'private import ISQ::*;'],
+    ['m', 'private import SI::*;'],
+    ['limit', 'attribute limit : ScalarValues::Real = 5.0;'],
+  ])('%s, said by a machine itself, is what its part has: beside its definition `%s`', async (name, beside) => {
+    const text = `package P { private import ScalarValues::*; package D { ${beside} state def Modes; }
+      part def Drone { attribute ${name} : Real = 30.0; state st1 : D::Modes { entry; then a; state a; state b; transition first a if ${name} > 10.0 then b; } } }`;
+    expect((await last(text, 'st1')).at).toBe('b');
+  });
+  it.each(['private import Other::lamp2; ref part r2 : Lamp = lamp2', 'alias l2 for Other::lamp2; ref part r2 : Lamp = l2'])('what a reference says of the thing an import or an alias gives it: %s', async (ref) => {
+    const claims = await claimsOf(`package Other { part lamp2 : Lamp { attribute :>> w default 24.0; } constraint k2 { lamp2.w <= 10.0 } } package Q { ${ref} { attribute :>> w = 7.0; } }`);
+    expect(claims.length).toBeGreaterThan(0);
+    expect(claims).not.toContain('refuted');
+  });
+});

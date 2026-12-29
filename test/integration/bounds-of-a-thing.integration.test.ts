@@ -778,6 +778,8 @@ describe('one thing beside another that cannot be', () => {
     ['said by the other itself', 'part k { attribute a : Real; assert constraint { a >= 0.0 and a <= -1.0 } } assert constraint { k.a + top < 100.0 }'],
   ])('nor where the constant has no value: %s', (_title, k) =>
     holds(`${k} attribute top : Real; assert constraint { top >= 0.0 and top <= 2.0 } part s { attribute n : Real; assert constraint { n >= 0.0 and n <= top } }`, ['s.n', ['open', 'open']]), 60_000);
+  it('nor where it reads a number of a third', () =>
+    holds('attribute top : Real; assert constraint { top <= 3.0 } part k { attribute a : Real; assert constraint { a >= 0.0 } } assert constraint { k.a + 105.0 + top < 100.0 } assert constraint { top >= 0.0 } part g { attribute w : Real = 2.0; } part s { attribute n : Real; assert constraint { n <= top } assert constraint { n >= g.w } }', ['s.n', ['open', 'open']]), 60_000);
 });
 
 describe('a value named by its type, which an equation in the type makes one number', () => {

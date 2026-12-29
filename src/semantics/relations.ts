@@ -31,7 +31,7 @@
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
 import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
-import { isGivenNearer, resolveFullName } from './bind';
+import { isGivenNearer, isMeantElsewhere, resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
   boundTo,
@@ -1483,7 +1483,7 @@ function lexicalPaths(
   definitions: Definitions,
   outer: ElementId,
   text: string,
-  writtenIn: ElementId = outer,
+  writtenIn?: ElementId,
 ): ReadonlyMap<string, { id: ElementId; at: ElementId }> {
   const out = new Map<string, { id: ElementId; at: ElementId }>();
   const near: ReadonlySet<string>[] = [headsOf(definitions, outer)];
@@ -1497,7 +1497,12 @@ function lexicalPaths(
         if (!text.includes(head) || near.some((h) => h.has(head))) continue;
         // An import or an alias nearer than `o` may give the name and is no feature there: what the loader takes it for decides.
         const its = definitions.scope(o, 'all').get(head);
-        if (its !== undefined && isGivenNearer(model, writtenIn, head, o, its)) continue;
+        const by = its === undefined ? undefined : writtenIn === undefined || writtenIn === outer ? isMeantElsewhere(model, outer, head, o, its) : isGivenNearer(model, writtenIn, head, o, its, true) ? writtenIn : undefined;
+        if (by !== undefined) {
+          // Written elsewhere, it is what it is there: read on from that place, where a package there has it.
+          if (by !== outer) for (const [k, v] of lexicalPaths(model, definitions, by, text)) if (headOf(k) === head && !out.has(k)) out.set(k, v);
+          continue;
+        }
         for (const [k, id] of entries) {
           if (out.has(k)) continue;
           // Only a path whose value is its feature's own (the symbol every engine reads it by): one an instance

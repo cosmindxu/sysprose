@@ -242,8 +242,8 @@ export interface Facts<S extends Statement> {
   isOfOther(symbol: string): boolean;
   /** Is it a number of no thing, with a value or without: of a package itself, or of a requirement? */
   isOfNobody(symbol: string): boolean;
-  /** Does the one asked about read a number of another, or a constant that is given one? */
-  readsOther: boolean;
+  /** Is it a number of one that the one asked about reads a number of, by itself, by a constant that is given one, or by what such another says of itself? */
+  isNeeded(symbol: string): boolean;
   /** May `statement`, which is not read and would reach `reach`, be about any of these? */
   concerns: (statement: S, reach: RefusalReach) => boolean;
   /** The parts these need not have (`part e : D[0..1]`, or one of several variants), and the one asked for is not in, that `statement` is about. */
@@ -882,16 +882,24 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   }
   // What the thing reads, and what gives a constant it reads its value: `n <= c`, and `c == g.w` said by a package.
   const readByIt = new Set([...held].flatMap((st) => symbolsIn(st.rows)).filter(isOwn));
-  for (let before = -1; before !== readByIt.size; ) {
-    before = readByIt.size;
+  const needed = new Set<ElementId>();
+  for (let before = -1; before !== readByIt.size + needed.size; ) {
+    before = readByIt.size + needed.size;
     for (const st of held) {
       const reads = symbolsIn(st.rows);
-      if (reads.some(isOwn) || reads.some((x) => readByIt.has(x) && (definedBy(st.rows[0]!) === x || isGiven(st.rows[0]!, x)))) for (const x of reads) readByIt.add(x);
+      const place = placeOf(model, st.rows[0]!);
+      if (!reads.some(isOwn) && !needed.has((tops.of(place) ?? tops.of(`${place}::_`))?.id ?? '') && !reads.some((x) => readByIt.has(x) && (definedBy(st.rows[0]!) === x || isGiven(st.rows[0]!, x)))) continue;
+      for (const row of st.rows) for (const v of row.vars) {
+        readByIt.add(v.qualifiedName);
+        // A value a type's things share is that of the one named: `x <= g.w`, where g has the default of its type.
+        const whose = holderOf(row, v);
+        if (whose !== undefined && isThing(whose) && whose.id !== r.roots[0] && !isOfNobody(v.qualifiedName)) needed.add(whose.id);
+      }
     }
   }
-  const readsOther = [...readByIt].some(isOfOther);
+  const isNeeded = (name: string): boolean => needed.has(tops.of(name)?.id ?? '');
   const others = symbolsIn(rows).filter((s) => one.has(s) && !isOfThing(s));
   const readsNumbers = near === undefined && others.some((s) => !isConstant(s) || [...statements, ...unread.map((u) => u.s)].some((st) => isGiven(st.rows[0]!, s)));
   if (near !== undefined) for (const t of near.silent) if (!silent.some((x) => x.symbol === t.symbol && x.why === t.why)) silent.push(t);
-  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, isOfOther, isOfNobody, readsOther, concerns, absent: absentOf, isIn: (name) => [...absent].some((within) => isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
+  return { ...(near === undefined ? { more, read: [] } : { more: [], read: more }), held, roots, symbols, readsNumbers, isOfThing, isOfOther, isOfNobody, isNeeded, concerns, absent: absentOf, isIn: (name) => [...absent].some((within) => isIn(name, within)), readAbsent, alongside: [...alongside, ...(near?.alongside ?? [])], lenders: [...lenders], limitsOutside: ({ rows: [row] }) => isOfNoThing(row!) && isLimited(row!), silent };
 }

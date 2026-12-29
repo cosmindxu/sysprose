@@ -3001,4 +3001,8 @@ Small additions that rest on what exists:
 - [ ] **A lost answer: an end of a connection that a part writes again**, where a special of that part says anything of what the end is
       joined to (`hot :>> w connect … to bay.lamp.in1;` and `hotter :> hot` with `bay.lamp.colour` of its own), has no value in `hot` either.
 - [ ] **`bounds` says "there can be none" of a thing where one sentence says something of it and of another that cannot be**
-      (`assert constraint { s.n <= top and k.a + 5.0 + top < 1.0 }`), or where the type of the other reads the shared constant. As two sentences, the first has its bounds.
+      (`assert constraint { s.n <= top and k.a + 5.0 + top < 1.0 }`), or where the type of the other reads the shared constant. As two sentences, the first has its bounds. So it is where the other cannot be for what it says
+      of a third that this one reads too (`a <= g.w` in k, `n >= g.w` in s).
+- [ ] **A state usage that has a value of its own of the name a guard of its definition reads** (`state st1 : Q::M { attribute x = 9.0; }`, where Q has the `x`
+      the guard means) takes its own.
+- [ ] **A lost answer: `bounds --measure P::Q::lamp.w`** where Q has `lamp` by a public import, and an end of a thing that contradicts itself where another cannot be either.

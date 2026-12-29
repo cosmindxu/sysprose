@@ -404,9 +404,12 @@ function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [
 function startOf(model: Model, owner: ElementId | null, names: readonly string[] | undefined): Below | undefined {
   for (let scope = owner; names !== undefined && scope !== null; scope = model.get(scope)?.ownerId ?? null) {
     const head = featureNamed(model, scope, names[0]!);
-    if (head !== undefined) return isGivenNearer(model, owner!, names[0]!, scope, head.id) ? undefined : { from: head.id, path: names.slice(1) };
+    if (head !== undefined && !isGivenNearer(model, owner!, names[0]!, scope, head.id)) return { from: head.id, path: names.slice(1) };
+    if (head !== undefined) break;
   }
-  return undefined;
+  // What an import or an alias gives is read on from the feature it means.
+  const meant = names === undefined || owner === null ? undefined : resolveFullName(model, /^[A-Za-z_]\w*$/.test(names[0]!) ? names[0]! : `'${names[0]!.replace(/(['\\])/g, '\\$1')}'`, owner);
+  return meant !== undefined && isUsage(meant.eClass) && meant.attrs.isLibrary !== true ? { from: meant.id, path: names!.slice(1) } : undefined;
 }
 
 /** What `usage` itself connects, whichever end it is for. */

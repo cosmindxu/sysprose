@@ -10,7 +10,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
 import { checkedRead, scopeFor, type Scope } from './evaluate-model';
-import { isGivenNearer } from './bind';
+import { isMeantElsewhere } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { evaluate, parseExpr } from './expr';
@@ -322,7 +322,7 @@ function heldFurtherIn(model: Model, holder: ElementId, name: string): boolean {
 /** Does an import or an alias nearer to `owner` give the first name of `name` to something else than the feature of that name further out? Then nothing further out is asked for it. */
 export function givenNearer(model: Model, owner: ElementId, name: string): boolean {
   const head = name.split('.')[0]!;
-  return ownerWith(model, owner, head) === undefined && model.ancestors(owner).some((a) => featureIn(model, a.id, head) !== undefined);
+  return ownerWith(model, owner, head) === undefined && [owner, ...model.ancestors(owner).map((a) => a.id)].some((a) => featureIn(model, a, head) !== undefined);
 }
 
 /** The feature `name` means where it is written in `owner`: of the nearest element around that has its first name (KerML §8.2.3.5). */
@@ -400,10 +400,8 @@ function ownerWith(model: Model, owner: ElementId, head: string): ElementId | un
   for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
     const found = featureIn(model, at, head);
     if (found === undefined) continue;
-    // What `owner` has itself is meant by what it says, whatever the name is where a general is written: a `kg` of its own is no kilogram.
-    if (at === owner) return at;
-    const writtenIn = [owner, ...generalizationsOf(model, owner).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
-    return writtenIn.some((from) => isGivenNearer(model, from, head, at!, found)) ? undefined : at;
+    // A general says what it says of the names around itself; one whose text does not say the name has nothing to do with it.
+    return isMeantElsewhere(model, owner, head, at, found) !== undefined ? undefined : at;
   }
   return undefined;
 }

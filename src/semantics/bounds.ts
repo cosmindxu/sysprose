@@ -912,7 +912,7 @@ function gather(
       (free.size > 0 ? undefined : twoValuesAmong(model, kept.flatMap((a) => a.rows)));
     const readsNone = (is: (symbol: string) => boolean) => (a: Assertion): boolean => a.rows.every((r) => r.row.vars.every((x) => !is(x.qualifiedName)));
     const ofConstants = assertions.filter(readsNone((x) => !facts.isOfNobody(x)));
-    const withOthers = assertions.filter(readsNone((x) => !facts.isOfNobody(x) && !facts.isOfOther(x)));
+    const withOthers = assertions.filter(readsNone((x) => !facts.isOfNobody(x) && (!facts.isOfOther(x) || facts.isNeeded(x))));
     return {
       measure,
       symbol: measureName,
@@ -929,7 +929,7 @@ function gather(
       nonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.nonlinear === true)),
       syntacticNonlinear: kept.some((a) => a.rows.some((r) => r.encoded?.syntacticNonlinear === true)),
       beside: { assertions: beside, variables: variablesOf(beside), refusals: listed(false) },
-      elsewhere: { withOthers: !facts.readsOther && withOthers.length > ofConstants.length ? withOthers : [], ofConstants },
+      elsewhere: { withOthers: withOthers.length > ofConstants.length ? withOthers : [], ofConstants },
       ...(read.named === undefined ? {} : { named: read.named }),
     };
   };
