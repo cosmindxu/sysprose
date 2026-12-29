@@ -1252,6 +1252,10 @@ textarea:focus-visible,
   border-bottom: 1px solid var(--bg-muted);
 }
 
+.problem-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .problem-row:hover {
   background: var(--hover);
 }

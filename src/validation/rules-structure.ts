@@ -199,7 +199,7 @@ function show(r: Range): string {
   return r.lo === r.hi ? `[${hi}]` : `[${r.lo}..${hi}]`;
 }
 
-function qualifiedLabel(model: Model, el: ElementRecord): string {
+export function qualifiedLabel(model: Model, el: ElementRecord): string {
   const parts: string[] = [];
   const seen = new Set<string>();
   let cur: ElementRecord | undefined = el;
@@ -350,7 +350,7 @@ function allDeclaredTypes(model: Model, featureId: ElementId): ElementId[] {
   return out;
 }
 
-const isUserElement = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
+export const isUserElement = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
 
 /**
  * BD3 `subset-type-conformance`.
@@ -1949,6 +1949,48 @@ const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
   ['isMember', 'member', 'a member that is not a feature of its owner (§7.5)'],
   ['isSufficient', 'all', 'a sufficient type, classifying every instance with its features (KerML §7.3.2)'],
 ];
+
+const valueOf = (el: ElementRecord): unknown => el.attrs.valueText ?? el.attrs.value ?? el.attrs.defaultValue ?? el.attrs.initialValue;
+
+/**
+ * The value of `require constraint c = m < 4;`: the parser reads it as a nameless feature after the constraint, which has
+ * no body then. (`assume` and `assert` too.)
+ */
+function valueBeside(model: Model, el: ElementRecord): unknown {
+  if (el.attrs.declares !== 'constraint' || el.attrs.expression !== undefined || model.children(el.id).length > 0) return undefined;
+  const siblings = el.ownerId === null ? [] : model.children(el.ownerId);
+  const next = siblings[siblings.findIndex((s) => s.id === el.id) + 1];
+  if (next === undefined || next.declaredName !== undefined || next.attrs.keywordless !== true) return undefined;
+  return valueOf(next);
+}
+
+/**
+ * `constraint-value-not-read` — `constraint c = m < 4;`. The value of a constraint is not its condition: a check, a proof
+ * and a report read the expression in its body. Said, for the text looks like a condition that is judged. Info.
+ */
+export const constraintValueNotRead: ValidationRule = {
+  id: 'constraint-value-not-read',
+  description: 'A constraint has its condition written as a value (`constraint c = m < 4;`), which no check reads.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !(el.eClass === 'ConstraintUsage' || el.eClass === 'ConstraintDefinition')) continue;
+      // An actor and a stakeholder are read as constraints of that role: theirs is a value.
+      if (el.attrs.requirementRole === 'actor' || el.attrs.requirementRole === 'stakeholder') continue;
+      const value = valueOf(el) ?? valueBeside(model, el);
+      if (value === undefined || value === '') continue;
+      out.push({
+        id: `constraint-value-not-read#${out.length}`,
+        ruleId: 'constraint-value-not-read',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} has a value, \`${String(value)}\`, and no check reads the value of a constraint: a check reads what its body says, \`{ ${String(value)} }\`.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
 
 /**
  * `modifier-not-read` — a usage written with a modifier the tool accepts and keeps but does not read in any check:

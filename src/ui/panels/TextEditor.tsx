@@ -109,6 +109,7 @@ export function TextEditor(): JSX.Element {
         <textarea
           className="text-editor"
           data-testid="text-editor"
+          aria-label="The model as text"
           spellCheck={false}
           wrap="off"
           value={textBuffer}
