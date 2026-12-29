@@ -94,6 +94,8 @@ export function connect(doc: Y.Doc, opts: ConnectOptions): CollabConnection {
   const provider = new WebsocketProvider(opts.url, opts.room, doc, {
     awareness,
     connect: true,
+    // The relay answers each, which is how the page knows that it is there ({@link watchRelay}).
+    resyncInterval: RELAY_ASK_MS,
     ...(opts.token ? { params: { token: opts.token } } : {}),
   });
 
@@ -154,28 +156,21 @@ export function readPeers(awareness: Awareness): Peer[] {
   return peers.sort((a, b) => a.clientId - b.clientId);
 }
 
-/** How often a page looks, how often it asks the relay for a sign of life, and how long it waits for one before it says there is none. */
-const RELAY_LOOK_MS = 1_000;
+/** How often the page asks the relay for what it lacks, how often it looks for an answer, and how long it waits for one. */
 const RELAY_ASK_MS = 4_000;
+const RELAY_LOOK_MS = 1_000;
 const RELAY_SILENCE_MS = 10_000;
 
 /**
  * Tell `onAnswers` when the relay stops answering, and when it does again. The transport itself closes a silent connection
- * after 30 seconds and calls it open until then. The page sends its presence every few seconds; a relay sends each presence
- * to all in the room, the sender too, so each of them is answered. A relay that has never answered one is not judged so.
+ * after 30 seconds and calls it open until then. The page asks for what it lacks every few seconds ({@link connect}), and
+ * every relay answers that: one from which nothing comes for longer is out of reach.
  * The browser's own word that it is offline counts at once, but for a relay on this computer, which needs no network.
  */
-export function watchRelay(conn: Pick<CollabConnection, 'provider' | 'awareness'>, onAnswers: (answers: boolean) => void): () => void {
-  const { provider, awareness } = conn;
+export function watchRelay(conn: Pick<CollabConnection, 'provider'>, onAnswers: (answers: boolean) => void): () => void {
+  const { provider } = conn;
   const local = /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(`${provider.url ?? ''}/`);
   let answers = true;
-  /** The relay answers presences: seen once. */
-  let answered = false;
-  /** When the presence that waits for an answer was sent; null when none does. */
-  let waiting: number | null = null;
-  let sent = 0;
-  /** The first ones go out every second, so that a page cut off just after joining is told too. */
-  let first = 5;
   let silent = 0;
   const say = (now: boolean): void => {
     if (now === answers) return;
@@ -184,28 +179,15 @@ export function watchRelay(conn: Pick<CollabConnection, 'provider' | 'awareness'
   };
   const look = (): void => {
     if (!local && typeof navigator !== 'undefined' && navigator.onLine === false) return say(false);
-    if (provider.wsconnected !== true) {
-      waiting = null; // the transport says so itself, and tries again
-      return;
-    }
-    const now = Date.now();
-    if (waiting !== null && provider.wsLastMessageReceived >= waiting) {
-      answered = true;
-      waiting = null;
-    }
-    if (waiting === null || !answered) {
+    if (provider.wsconnected !== true) return; // the transport says so itself, and tries again
+    if (Date.now() - provider.wsLastMessageReceived <= RELAY_SILENCE_MS) {
       silent = 0;
       say(true);
-    } else if (now - waiting > RELAY_SILENCE_MS) {
-      // Not at the first look: after a long piece of work the page may not have read an answer that is here.
-      silent += 1;
-      if (silent > 1) say(false);
+      return;
     }
-    if (now - sent < RELAY_ASK_MS && (answered || first <= 0)) return;
-    first -= 1;
-    waiting ??= now;
-    sent = now;
-    awareness.setLocalState(awareness.getLocalState());
+    // Not at the first look: after a long piece of work the page may not have read an answer that is here.
+    silent += 1;
+    if (silent > 1) say(false);
   };
   const timer = setInterval(look, RELAY_LOOK_MS);
   const net = typeof window === 'undefined' ? null : window;

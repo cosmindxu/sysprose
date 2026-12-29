@@ -108,7 +108,8 @@ describe('one list of machines', () => {
     useAppStore.setState({ model: m, selectionId: s1, selectionIds: [s1], activeView: 'state' });
     useAppStore.getState().simulate();
     expect(useAppStore.getState().diagnostics[0]!.message).toContain('st');
-    expect(useAppStore.getState().diagnostics.map((d) => d.message).join(' ')).not.toContain('other');
+    // The rows of the run: those about the model stay below them.
+    expect(useAppStore.getState().diagnostics.filter((d) => d.ruleId === 'simulate').map((d) => d.message).join(' ')).not.toContain('other');
     useAppStore.getState().simStart(s1);
     expect(machinesToRun(m).map((x) => x.id)).toContain(useAppStore.getState().simTargetId);
   });

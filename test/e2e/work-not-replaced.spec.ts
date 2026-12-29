@@ -59,7 +59,7 @@ test('text typed and not applied survives a box placed, and Undo gives it back w
   const editor = page.getByTestId('text-editor');
   await expect(page.getByText('in sync with model')).toBeVisible();
   // The box placed is in the text before anything is typed.
-  await expect.poll(async () => (await editor.inputValue()).match(/part (?!def)/g)?.length ?? 0).toBeGreaterThan(0);
+  await expect(editor).toHaveValue(/^ +part;$/m);
   const text = await editor.inputValue();
   await editor.fill(`${text}\npackage Typed {\n    part def TypedPart;\n}\n`);
   await page.getByTestId('tb-undo').click();

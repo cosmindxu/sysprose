@@ -306,47 +306,52 @@ describe('the watch over the relay', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function watched(url: string, answers: () => boolean) {
-    const awareness = new Awareness(new Y.Doc());
+  /** The transport, which asks every 4 seconds (`resyncInterval`), and a relay that answers while `up` says so. */
+  function watched(url: string, up: () => boolean) {
     const provider = { url, wsconnected: true, wsLastMessageReceived: Date.now() };
-    awareness.on('update', () => {
-      if (answers()) setTimeout(() => (provider.wsLastMessageReceived = Date.now()), 50);
-    });
+    const asks = setInterval(() => up() && setTimeout(() => (provider.wsLastMessageReceived = Date.now()), 50), 4_000);
     const said: boolean[] = [];
-    const stop = watchRelay({ provider, awareness } as never, (now) => said.push(now));
-    return { said, stop, provider, awareness };
+    const stop = watchRelay({ provider } as never, (now) => said.push(now));
+    return { said, provider, stop: () => (stop(), clearInterval(asks)) };
   }
 
-  it('says within 15 seconds that the relay stopped answering, and when it answers again', () => {
-    let up = true;
-    const { said, stop, awareness } = watched('ws://relay.example:1234/r', () => up);
-    vi.advanceTimersByTime(60_000);
-    expect(said).toEqual([]);
-    up = false;
-    vi.advanceTimersByTime(15_000);
-    expect(said).toEqual([false]);
-    up = true;
-    vi.advanceTimersByTime(6_000);
-    expect(said).toEqual([false, true]);
-    stop();
-    awareness.destroy();
+  it('says within 15 seconds that the relay stopped answering, also just after joining, and when it answers again', () => {
+    for (const before of [0, 60_000]) {
+      let up = true;
+      const { said, stop } = watched('ws://relay.example:1234/r', () => up);
+      vi.advanceTimersByTime(before);
+      expect(said).toEqual([]);
+      up = false;
+      vi.advanceTimersByTime(15_000);
+      expect(said).toEqual([false]);
+      up = true;
+      vi.advanceTimersByTime(6_000);
+      expect(said).toEqual([false, true]);
+      stop();
+    }
   });
 
-  it('does not call a relay that never answers a presence silent, and takes the browser’s word that it is offline, but not for this computer’s relay', () => {
+  it('leaves a closed connection to the transport, which says so itself', () => {
+    const { said, stop, provider } = watched('ws://relay.example:1234/r', () => false);
+    provider.wsconnected = false;
+    vi.advanceTimersByTime(60_000);
+    expect(said).toEqual([]);
+    stop();
+  });
+
+  it('takes the browser’s word that it is offline, but not for this computer’s relay', () => {
     const online = vi.spyOn(navigator, 'onLine', 'get');
-    const far = watched('ws://relay.example:1234/r', () => false);
+    const far = watched('ws://relay.example:1234/r', () => true);
     const near = watched('ws://localhost:1234/r', () => true);
     vi.advanceTimersByTime(60_000);
-    expect(far.said).toEqual([]);
     online.mockReturnValue(false);
     window.dispatchEvent(new Event('offline'));
     expect(far.said).toEqual([false]);
     expect(near.said).toEqual([]);
     online.mockReturnValue(true);
     window.dispatchEvent(new Event('online'));
-    vi.advanceTimersByTime(4_000);
     expect(far.said).toEqual([false, true]);
-    for (const w of [far, near]) { w.stop(); w.awareness.destroy(); }
+    for (const w of [far, near]) w.stop();
     online.mockRestore();
   });
 });

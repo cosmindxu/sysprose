@@ -116,8 +116,7 @@ export function TextEditor(): JSX.Element {
           // before the first key: typed over the text it replaces, the typing
           // would not hold it, and could not be applied first at the next
           // field's change (`typedTextFirst` in the store). Not over text
-          // typed and standing: that edit's recompute would replace it, and a
-          // key typed first still keeps it, as before.
+          // typed and standing, which is not the model's to replace.
           onFocus={() => {
             if (forcedRecomputePending() && !useAppStore.getState().textDirty) flushRecompute();
           }}
