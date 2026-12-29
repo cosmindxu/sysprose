@@ -284,6 +284,20 @@ describe('what is asserted is a fact of those that say it', () => {
   }, 60_000);
 });
 
+describe('a set of requirements that is asked of several', () => {
+  // It gave the numbers of what is asked of any D, with a v of p's that p's own requirement forbids.
+  it('is met by a design in which each has its own numbers', async () => {
+    const m = await load(`${D} part p : D; part q : D; requirement r1 { subject d : D; require constraint { d.m <= 4.5 } } requirement r2 { subject d : D; require constraint { d.m >= 1.0 } } requirement r3 { subject d : D; require constraint { d.m >= 2.0 } } satisfy r2 by p; satisfy r3 by q;`);
+    for (const withValues of [false, true]) {
+      const [group] = (await consistencyReport(m, { withValues })).groups;
+      expect(group!.outcome).toBe('consistent');
+      const of = (name: string): number[] => group!.witness.filter((w) => w.symbol === `${name}::m`).map((w) => Number(w.value));
+      expect(of('P::p').map((v) => v >= 1 && v <= 4.5)).toEqual([true]);
+      expect(of('P::q').map((v) => v >= 2 && v <= 4.5)).toEqual([true]);
+    }
+  });
+});
+
 describe('the evidence a run writes', () => {
   // The record of the part that is of another type was refused: it was "produced against a different file", and the requirement was `pass`.
   it('is taken back by the model it was written of, and what is not told of one part is not told', async () => {

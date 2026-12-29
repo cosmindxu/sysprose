@@ -1396,6 +1396,8 @@ interface JudgeInput {
   contracts: readonly Contract[];
   /** The parts these are asked of, where that is not any one of the subject's type. */
   at?: readonly string[];
+  /** The parts that are asked by themselves: their numbers are no part of this design. */
+  others?: readonly string[];
   clausesOf: ReadonlyMap<ElementId, EncodedRow[]>;
   axiomUnits: readonly Unit[];
   axiomsRefused: readonly RefusedRelation[];
@@ -1502,7 +1504,8 @@ function refusedSentence(refused: readonly RefusedRelation[]): string {
 async function judgeGroup(run: ClassRollup, members: readonly Contract[], untold: ReadonlyMap<ElementId, string>, sets: readonly JudgeInput[]): Promise<ConsistencyGroup> {
   const rollup = new ClassRollup('consistency', run);
   const judged: { input: JudgeInput; group: ConsistencyGroup }[] = [];
-  for (const input of sets) judged.push({ input, group: await judgeGroupInner({ ...input, rollup }) });
+  const named = sets.flatMap((x) => x.at ?? []);
+  for (const input of sets) judged.push({ input, group: await judgeGroupInner({ ...input, rollup, others: named.filter((name) => input.at?.includes(name) !== true) }) });
   const group = sets.length === 1 && sets[0]!.at === undefined ? judged[0]!.group : together(judged, members, untold);
   return attachClasses(
     group,
@@ -1531,11 +1534,15 @@ function together(judged: readonly { input: JudgeInput; group: ConsistencyGroup 
     checks: all.reduce((n, g) => n + g.checks, 0),
   };
   const open = [...requirements.values()].flatMap((r) => untold.get(r.id) ?? []);
-  if (by.group.outcome !== 'consistent' || open.length === 0) {
-    const who = by.group.outcome === 'consistent' ? `each asked of whom it is asked of (${judged.map(({ input, group }) => `${whom(input)}: ${group.requirements.map((r) => r.qualifiedName).join(', ')}`).join('; ')})` : `asked of ${whom(by.input)}`;
-    return { ...by.group, ...shared, detail: `${who}: ${by.group.detail}` };
+  // The design is all of these: what any other has, and each part that is asked by itself.
+  const rest = by.group.outcome !== 'consistent' ? [] : judged.filter((x) => x !== by).map(({ input, group }) => ({ who: whom(input), own: group.witness.filter((w) => input.at?.some((name) => w.symbol.startsWith(`${name}::`)) === true) }));
+  const known = new Set(by.group.witness.map((w) => w.symbol));
+  const group = { ...by.group, ...shared, witness: [...by.group.witness, ...rest.flatMap(({ own }) => own.filter((w) => !known.has(w.symbol)))] };
+  if (group.outcome !== 'consistent' || open.length === 0) {
+    const who = group.outcome === 'consistent' ? `each asked of whom it is asked of (${judged.map(({ input, group: g }) => `${whom(input)}: ${g.requirements.map((r) => r.qualifiedName).join(', ')}`).join('; ')})` : `asked of ${whom(by.input)}`;
+    return { ...group, detail: `${who}: ${group.detail}${rest.map(({ who: name, own }) => ` Of ${name}: witness ${witnessSentence(own)}.`).join('')}` };
   }
-  return { ...by.group, ...shared, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(shared.refused)}` };
+  return { ...group, outcome: 'inconclusive', code: 'verification/not-evaluable', witnessConfirmed: false, detail: `${[...new Set(open)].join('; ')}, so the set has not been shown consistent. ${refusedSentence(shared.refused)}` };
 }
 
 const listed = (names: readonly string[]): string => (names.length <= 4 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
@@ -1857,6 +1864,7 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     };
   }
 
+  const witness = outcome.witness.filter((w) => input.others?.some((name) => w.symbol.startsWith(`${name}::`)) !== true);
   // One about a thing it names is asked of that one, and the others of any: the point found has two of them, each with its own numbers.
   const named = input.at !== undefined ? [] : requirements.filter((r) => r.asserted > 0 && aboutOneNamed(input.model, r.id));
   if (named.length > 0 && requirements.some((r) => r.asserted > 0 && !named.includes(r)))
@@ -1879,11 +1887,11 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     checks,
     code: null,
     unengageable: engagement.unengageable,
-    witness: outcome.witness,
+    witness,
     witnessConfirmed: true,
     detail:
       `${requirements.length} requirement(s) can hold together ${mode(input.withValues)}: ` +
-      `${fragmentWord(script.fragment)}, witness ${witnessSentence(outcome.witness)} (stored magnitudes), ` +
+      `${fragmentWord(script.fragment)}, witness ${witnessSentence(witness)} (stored magnitudes), ` +
       `re-read in process. ${refusedSentence(refused)}` +
       // The prose-only count travels with the word "consistent" for the same
       // reason the refused count does: it is how many of the N above this run

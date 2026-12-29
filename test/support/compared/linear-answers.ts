@@ -115,13 +115,16 @@ async function compareRows(model: Model, drawn: ReadonlyMap<number, DrawnDesigns
     for (const r of d.asked.flatMap((one) => [one, ...one.within])) {
       // A definition is proved with its own limit, where the requirement gives another.
       const heads = [r.name, ...(r.name.includes('::') || r.limits.length > 0 ? [] : [`A${r.name.slice(1)}`, `B${r.name.slice(1)}`])].filter((n) => n !== r.wider).map((n) => `${pkg}::${n}`);
-      const by = r.by ?? d.asked.find((x) => x.within.includes(r))?.by;
+      const around = d.asked.find((x) => x.within.includes(r));
+      const by = r.by ?? around?.by;
       const place = d.places.find((p) => p.name === (by ?? r.of))!;
       for (const { text, is } of r.written) {
         const its = rows.filter((row) => { const [owner, at] = row.requirement!.qualifiedName.split(' in '); return squash(row.expression) === squash(text) && (at === undefined ? heads.includes(owner!) : heads.includes(at) || (at === `${pkg}::${by}` && heads.includes(owner!))); });
         if (its.length === 0) { tally.open('a clause: no row'); continue; }
-        const broken = mayHold({ all: [...place.facts, ...place.given, ...r.limits, ...r.assumes, not(is)] });
         for (const row of its) {
+          // In the requirement around it, or in what satisfies that one, it is owed where that one's assumptions hold: they imply all that it has.
+          const isInIt = row.requirement!.qualifiedName.includes(' in ');
+          const broken = mayHold({ all: [...place.facts, ...place.given, ...r.limits, ...r.assumes, ...(isInIt ? (around?.assumes ?? []) : []), not(is)] });
           if (row.claim !== 'proved' && row.claim !== 'holds-at-default' && row.claim !== 'vacuous' && row.claim !== 'refuted') { tally.open(`a clause: open, and it is ${broken ? 'not ' : ''}met by every design`); continue; }
           tally.definite(`a clause: ${row.claim}`);
           if ((row.claim === 'refuted') !== broken) tally.wrong(seed, broken ? 'PROVED, AND A DESIGN BREAKS IT' : 'REFUTED, AND EVERY DESIGN MEETS IT', `${row.requirement!.qualifiedName} \`${row.expression}\`: ${row.claim}`, d.text);
