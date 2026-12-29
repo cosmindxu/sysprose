@@ -1748,7 +1748,7 @@ function valueEquation(
     onRefused?.();
     return undefined;
   }
-  const nameToId = mergedScope(model, context.id, feature.id, s);
+  const nameToId = mergedScope(model, context.id, feature.id, s, source.ownerId ?? undefined);
   nameToId.set(name, feature.id);
   const identity = body.node.kind === 'ref' && !body.hadUnit;
   const lhs: ExprNode = { kind: 'ref', path: [name] };

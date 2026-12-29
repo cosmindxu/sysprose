@@ -47,7 +47,7 @@ import {
 } from './inheritance';
 import { constraintsAbove, scopesOf } from './constraint-generals';
 import { clausesWrittenIn, redefinedFor, type Said } from './requirement-clauses';
-import { resolveFullName, unreadScopes, type UnreadScope } from './bind';
+import { isGivenNearer, resolveFullName, unreadScopes, type UnreadScope } from './bind';
 import { endIsRead, endUnread, endUnreadBecause, endValuesToGive, heldBack, isAddedForEnds, isConnectedEnd, usagesWithEnds } from './connected-ends';
 import { evaluateDecided } from './exact';
 import { exprEqual, exprRefusal, keySegment, refText, writtenChains, type ExprNode } from './expr';
@@ -772,9 +772,24 @@ export class DefiningEquations {
     ) {
       seen.add(cur);
       const end = this.chain([cur], path);
-      if (end && end.feature !== f) return { feature: end.feature, reader: end.via ?? cur, scope: cur, path };
+      if (end && end.feature !== f && (equated || inContext !== undefined || !this.isFurtherOut(f.ownerId!, path, cur))) return { feature: end.feature, reader: end.via ?? cur, scope: cur, path };
     }
-    return undefined;
+    if (equated || inContext !== undefined || f.ownerId == null) return undefined;
+    // The first name is one an import or an alias gives (KerML 8.2.3.5): read on from the feature it means.
+    const [first, ...rest] = path.split('.');
+    const meant = resolveFullName(this.model, first!, f.ownerId);
+    const called = meant === undefined ? undefined : this.nameOf(meant);
+    if (meant?.ownerId == null || called === undefined || !isUsage(meant.eClass)) return undefined;
+    const its = [called, ...rest].join('.');
+    const end = this.chain([meant.ownerId], its);
+    return end && end.feature !== f ? { feature: end.feature, reader: end.via ?? meant.ownerId, scope: meant.ownerId, path: its } : undefined;
+  }
+
+  /** Is the first name of `path`, written in `from`, another than the one `at` has by it ({@link isGivenNearer})? */
+  private isFurtherOut(from: ElementId, path: string, at: ElementId): boolean {
+    const first = path.split('.')[0]!;
+    const has = this.byName(at).get(first);
+    return has !== undefined && isGivenNearer(this.model, from, first, at, has.id);
   }
 
   /**
@@ -6717,7 +6732,7 @@ function featuresAlongValue(
       links.push(f);
       owner = f.id;
     }
-    if (links.length === path.split('.').length) return { scope: cur, links };
+    if (links.length === path.split('.').length) return isGivenNearer(model, ownerId, path.split('.')[0]!, cur, links[0]!.id) ? undefined : { scope: cur, links };
   }
   return undefined;
 }

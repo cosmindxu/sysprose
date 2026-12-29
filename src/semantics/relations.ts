@@ -31,7 +31,7 @@
 import { isUsage, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { definedSideOf, hasStatedValue, sharedDefinitions, statedAgainstBoundSomewhere, statedValueOf, unreadTypedBodySentence } from './defining-equation';
 import { literalExponent, mapExpr, refKey, refText, type ExprNode } from './expr';
-import { resolveFullName } from './bind';
+import { isGivenNearer, resolveFullName } from './bind';
 import { redefinedClosure } from './inheritance';
 import {
   boundTo,
@@ -1405,6 +1405,8 @@ export function mergedScope(
   outer: ElementId | undefined,
   inner: ElementId,
   text?: string,
+  /** The element the text is written in, where that is not `outer`: a value a definition states, read in a part of it. */
+  writtenIn?: ElementId,
 ): Map<string, ElementId> {
   const definitions = sharedDefinitions(model);
   const out = outer !== undefined ? new Map(definitions.scope(outer, 'all')) : new Map<string, ElementId>();
@@ -1412,7 +1414,7 @@ export function mergedScope(
   const itself = model.get(inner)?.attrs.bodyPutIn !== true || outer === undefined;
   if (itself) for (const [k, v] of definitions.scope(inner, 'all')) if (!out.has(k)) out.set(k, v);
   if (outer === undefined || text === undefined) return out;
-  const lexical = lexicalPaths(model, definitions, outer, text);
+  const lexical = lexicalPaths(model, definitions, outer, text, writtenIn);
   if (lexical.size === 0) return out;
   const heads = itself ? headsOf(definitions, inner) : new Set<string>();
   for (const [k, v] of lexical) if (!heads.has(headOf(k)) && !out.has(k)) out.set(k, v.id);
@@ -1481,6 +1483,7 @@ function lexicalPaths(
   definitions: Definitions,
   outer: ElementId,
   text: string,
+  writtenIn: ElementId = outer,
 ): ReadonlyMap<string, { id: ElementId; at: ElementId }> {
   const out = new Map<string, { id: ElementId; at: ElementId }>();
   const near: ReadonlySet<string>[] = [headsOf(definitions, outer)];
@@ -1493,8 +1496,8 @@ function lexicalPaths(
       for (const [head, entries] of dottedOf(definitions, o)) {
         if (!text.includes(head) || near.some((h) => h.has(head))) continue;
         // An import or an alias nearer than `o` may give the name and is no feature there: what the loader takes it for decides.
-        const meant = resolveFullName(model, head, outer);
-        if (meant !== undefined && meant.id !== definitions.scope(o, 'all').get(head)) continue;
+        const its = definitions.scope(o, 'all').get(head);
+        if (its !== undefined && isGivenNearer(model, writtenIn, head, o, its)) continue;
         for (const [k, id] of entries) {
           if (out.has(k)) continue;
           // Only a path whose value is its feature's own (the symbol every engine reads it by): one an instance

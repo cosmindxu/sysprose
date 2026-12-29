@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Model } from '../../src/core/index';
 import { ModelApi } from '../../src/api/sdk';
-import { runActionFlow, runStateMachine } from '../../src/semantics/index';
+import { runActionFlow, runStateMachine, solveFeasible } from '../../src/semantics/index';
 import { verifyModel } from '../../src/api/verification';
 import { loadModelText } from '../../src/text/load';
 
@@ -41,18 +41,21 @@ describe('a path whose first name an import or an alias gives', () => {
 
 describe('a guard and an assignment whose first name an import gives', () => {
   const load = async (body: string): Promise<Model> => (await loadModelText(`package P { ${LAMPS} ${body} }`)).model!;
-  const machine = async (body: string): Promise<string | undefined> => {
+  const machine = async (body: string, name = 'M'): Promise<string | undefined> => {
     const model = await load(body);
-    const { visited } = runStateMachine(model, model.all().find((e) => e.eClass === 'StateDefinition' && e.declaredName === 'M')!.id);
+    const { visited } = runStateMachine(model, model.all().find((e) => e.declaredName === name && e.eClass.startsWith('State'))!.id);
     return model.get(visited[visited.length - 1] ?? '')?.declaredName;
   };
   const M = (guard: string): string => `state def M { entry; then a; state a; state b; transition first a if ${guard} then b; } state m : M;`;
 
-  it.each([
+  it.each<[title: string, body: string, name?: string]>([
     ['a path', `part lamp : Lamp; package Q { private import Other::*; ${M('lamp.w <= 10.0')} }`],
     ['one name', `attribute x : Real = 9.0; package Far { attribute x : Real = 24.0; } package Q { private import Far::x; ${M('x <= 10.0')} }`],
-  ])('the machine does not go on by the value further out: %s', async (_title, body) => {
-    expect(await machine(body)).toBe('a');
+    ['in a state def that is used where nothing is imported', `part lamp : Lamp; package Q { private import Other::*; ${M('lamp.w <= 10.0')} } state m2 : Q::M;`, 'm2'],
+    ['in a state usage', `part lamp : Lamp; package Q { private import Other::*; state n { entry; then a; state a; state b; transition first a if lamp.w <= 10.0 then b; } }`, 'n'],
+    ['in a state within a state', `part lamp : Lamp; package Q { private import Other::*; state n { entry; then o; state o { entry; then a; state a; state b; transition first a if lamp.w <= 10.0 then b; } } }`, 'n'],
+  ])('the machine does not go on by the value further out: %s', async (_title, body, name) => {
+    expect(await machine(body, name)).toBe('a');
   });
   it('the machine goes on where nothing nearer has the name', async () => {
     expect(await machine(`part lamp : Lamp; package Q { ${M('lamp.w <= 10.0')} }`)).toBe('b');
@@ -62,4 +65,24 @@ describe('a guard and an assignment whose first name an import gives', () => {
     const { valueStore } = runActionFlow(model, model.all().find((e) => e.eClass === 'ActionDefinition' && e.declaredName === 'A')!.id);
     expect(valueStore.get('r')).not.toBe(9);
   });
+});
+
+describe('what stands for a thing that an import gives is that thing', () => {
+  const of = async (text: string): Promise<string[]> => (await verifyModel((await loadModelText(text)).model!, {})).results.map((r) => r.claim);
+  it.each([
+    ['the subject of a requirement', 'requirement r { subject s : Lamp = lamp; require constraint { s.w <= 10.0 } }'],
+    ['a reference', 'ref part t : Lamp = lamp; constraint k { t.w <= 10.0 }'],
+  ])('%s', async (_title, body) => {
+    for (const nearer of ['', 'part lamp : Lamp;']) expect(await of(`package P { ${LAMPS} ${nearer} package Q { private import Other::*; ${body} } }`)).toEqual(['refuted']);
+  });
+  it('a reference at the end of a connection', async () => {
+    const claims = await of(`package P { private import ScalarValues::*; port def Plug { attribute v : Real default 5.0; } part def Dev { port p : Plug; } interface def Cable { end a : Plug; end z : Plug; constraint k { a.v <= 10.0 } }
+      package Other { part dev : Dev { port :>> p { attribute :>> v = 24.0; } } } package Q { private import Other::*; part load : Dev { port :>> p { attribute :>> v = 1.0; } } ref part s : Dev = dev; interface c : Cable connect s.p to load.p; } }`);
+    expect(claims).toContain('refuted');
+  });
+});
+
+it('the numeric solver reads a value a definition gives where the definition is written', async () => {
+  const { model } = await loadModelText(`package P { ${LAMPS} part lamp : Lamp; part def Boat { private import Other::*; attribute v : Real = lamp.w; } part b : Boat; constraint k { b.v >= 20.0 } }`);
+  expect(solveFeasible(model!).feasible).not.toBe(false);
 });

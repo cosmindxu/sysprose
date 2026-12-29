@@ -35,7 +35,7 @@
  */
 
 import { noteText } from '../run-value';
-import { anyOf, isRunScope, runScope, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
+import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
@@ -473,10 +473,21 @@ export function currentInstance(): InstanceContext | undefined {
 export function combinedScope(model: Model, el: ElementRecord): RunScope {
   // Read in an instance, the machine's owner is that instance: its redefinitions are the values the guards read.
   const ownerId = el.ownerId != null && INSTANCE !== undefined && el.ownerId === INSTANCE.owner ? INSTANCE.instance : el.ownerId;
-  if (INSTANCE === undefined) return scopeOver(runScope(model, el.id), ownerId != null ? runScope(model, ownerId) : undefined);
+  const elsewhere = nearerIn(model, el.id);
+  if (INSTANCE === undefined) return scopeOver(runScope(model, el.id), ownerId != null ? runScope(model, ownerId) : undefined, elsewhere);
   // What the machine itself holds is written over the owner's features, and read there with the owner's values.
   const other = otherInInstance(model, INSTANCE);
-  return scopeOver(readInInstance(runScope(model, el.id), other), ownerId == null ? undefined : ownerId === INSTANCE.instance ? runScope(model, ownerId) : readInInstance(runScope(model, ownerId), other));
+  return scopeOver(readInInstance(runScope(model, el.id), other), ownerId == null ? undefined : ownerId === INSTANCE.instance ? runScope(model, ownerId) : readInInstance(runScope(model, ownerId), other), elsewhere);
+}
+
+/** {@link givenNearer} for `owner`, each name once. */
+function nearerIn(model: Model, owner: ElementId): (name: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (name) => {
+    let is = known.get(name);
+    if (is === undefined) known.set(name, (is = givenNearer(model, owner, name)));
+    return is;
+  };
 }
 
 /** The features of the instance's owner, at any depth, that the instance states anew. */
@@ -546,7 +557,7 @@ export function regionScope(model: Model, regionId: ElementId): RunScope {
   // states and the machine that hold it, as a guard written in it does (SysML v2 name resolution is lexical); the
   // owner's scope is the fallback, so a name the state itself declares still wins.
   const outer = el && el.eClass === 'StateUsage' && el.ownerId != null ? regionScope(model, el.ownerId) : undefined;
-  const scope = scopeOver(own, outer);
+  const scope = scopeOver(own, outer, nearerIn(model, regionId));
   cache.scopes.set(regionId, scope);
   return scope;
 }

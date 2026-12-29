@@ -10,7 +10,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { isUsage } from '@core/index';
 import { isAsserted, readsContradictedDefinition, sharedDefinitions } from './defining-equation';
 import { checkedRead, scopeFor, type Scope } from './evaluate-model';
-import { resolveFullName } from './bind';
+import { isGivenNearer } from './bind';
 import { bindingClassOf, bindingEquivalenceClasses, propagateValues } from './connectors';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedClosure } from './inheritance';
 import { evaluate, parseExpr } from './expr';
@@ -81,10 +81,18 @@ const NO_FACETS: Facets = {};
 
 /** The scope of `contextId`. Every answer is kept: a scope is of one revision of the model. */
 export function runScope(model: Model, contextId: ElementId): RunScope {
-  const plain = scopeFor(model, contextId);
+  // A text this takes over from a definition elsewhere means by a name what it means there.
+  const others = new Map<string, boolean>();
+  const isOther = (name: string): boolean => {
+    let is = others.get(name);
+    if (is === undefined) others.set(name, (is = givenNearer(model, contextId, name)));
+    return is;
+  };
+  const known = <T>(read: (name: string) => T): ((name: string) => T | undefined) => (name) => (isOther(name) ? undefined : read(name));
+  const plain = known(scopeFor(model, contextId));
   const memo: DerivationMemo = new Map();
-  const readings = readingsIn(model, contextId, memo);
-  const defined = readingsIn(model, contextId, memo, true);
+  const readings = known(readingsIn(model, contextId, memo));
+  const defined = known(readingsIn(model, contextId, memo, true));
   const names = sharedDefinitions(model).scope(contextId, 'all');
   const ids = new Map<string, ElementId | undefined>();
   const idOf = (name: string): ElementId | undefined => {
@@ -311,6 +319,12 @@ function heldFurtherIn(model: Model, holder: ElementId, name: string): boolean {
   return reader !== undefined && reader !== holder && !model.ancestors(holder).some((a) => a.id === reader);
 }
 
+/** Does an import or an alias nearer to `owner` give the first name of `name` to something else than the feature of that name further out? Then nothing further out is asked for it. */
+export function givenNearer(model: Model, owner: ElementId, name: string): boolean {
+  const head = name.split('.')[0]!;
+  return ownerWith(model, owner, head) === undefined && model.ancestors(owner).some((a) => featureIn(model, a.id, head) !== undefined);
+}
+
 /** The feature `name` means where it is written in `owner`: of the nearest element around that has its first name (KerML §8.2.3.5). */
 function featureFrom(model: Model, owner: ElementId, name: string): ElementId | undefined {
   const at = ownerWith(model, owner, name.split('.')[0]!);
@@ -378,15 +392,16 @@ function isOne(model: Model, f: ElementRecord): boolean {
   return typeof m !== 'string' || /^\[?\s*(?:[01]\s*\.\.\s*)?1\s*\]?$/.test(m.trim());
 }
 
-/** The nearest around `owner` that has a feature `head`; none where an import or an alias nearer still gives the name to something else. */
+/**
+ * The nearest around `owner` that has a feature `head`; none where an import or an alias nearer still gives the name to something else, in
+ * `owner` or in what it takes its text from: a guard of `state def M` is written where M is.
+ */
 function ownerWith(model: Model, owner: ElementId, head: string): ElementId | undefined {
   for (let at: ElementId | null = owner; at !== null; at = model.get(at)?.ownerId ?? null) {
     const found = featureIn(model, at, head);
     if (found === undefined) continue;
-    const meant = at === owner ? undefined : resolveFullName(model, head, owner);
-    if (meant === undefined || meant.id === found) return at;
-    const lines = [meant.id, found].map((id) => [id, ...redefinedClosure(model, model.require(id)).map((g) => g.id)]);
-    return lines[0]!.some((id) => lines[1]!.includes(id)) ? at : undefined;
+    const writtenIn = [owner, ...generalizationsOf(model, owner).filter((g) => g.attrs.isLibrary !== true).map((g) => g.id)];
+    return writtenIn.some((from) => isGivenNearer(model, from, head, at!, found)) ? undefined : at;
   }
   return undefined;
 }
@@ -580,25 +595,27 @@ function boundReading(model: Model, f: ElementRecord): Reading | undefined {
 }
 
 /** `first`, then `then` for a name it has nothing for. */
-export function scopeOver(first: RunScope, then: RunScope | undefined): RunScope {
+export function scopeOver(first: RunScope, then: RunScope | undefined, elsewhere: (name: string) => boolean = () => false): RunScope {
   if (then === undefined) return first;
-  const has = (name: string): boolean => first.feature(name) !== undefined || first(name) !== undefined;
+  // A name that an import or an alias nearer gives to something else is not asked of `then`.
+  const its = (name: string) => (elsewhere(name) ? undefined : then.feature(name));
+  const has = (name: string): boolean => elsewhere(name) || first.feature(name) !== undefined || first(name) !== undefined;
   const knowns = new Map<string, string>();
   return Object.assign((name: string) => (has(name) ? first(name) : then(name)), {
     reading: (name: string) => (has(name) ? first.reading(name) : then.reading(name)),
-    feature: (name: string) => first.feature(name) ?? then.feature(name),
-    around: (name: string) => first.feature(name) ?? then.feature(name) ?? first.around(name),
-    denoted: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.denoted(name) : first.denoted(name)),
+    feature: (name: string) => first.feature(name) ?? its(name),
+    around: (name: string) => first.feature(name) ?? its(name) ?? first.around(name),
+    denoted: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.denoted(name) : first.denoted(name)),
     known: (name: string) => {
       let k = knowns.get(name);
-      if (k === undefined) knowns.set(name, (k = first.feature(name) === undefined && then.feature(name) !== undefined ? then.known(name) : first.known(name)));
+      if (k === undefined) knowns.set(name, (k = first.feature(name) === undefined && its(name) !== undefined ? then.known(name) : first.known(name)));
       return k;
     },
-    mayMeet: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.mayMeet(name) : first.mayMeet(name)),
-    outer: (name: string) => (has(name) || then.feature(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
+    mayMeet: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.mayMeet(name) : first.mayMeet(name)),
+    outer: (name: string) => (has(name) || its(name) !== undefined || then.inside(name) !== undefined ? undefined : first.outer(name)),
     stale: (name: string) => (has(name) ? first.stale?.(name) : then.stale?.(name)) === true,
     inside: (name: string) => first.inside(name) ?? then.inside(name),
-    facets: (name: string) => (first.feature(name) === undefined && then.feature(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
+    facets: (name: string) => (first.feature(name) === undefined && its(name) !== undefined ? then.facets(name) : first.facets(name) ?? then.facets(name)),
     rests: first.rests,
     joined: first.joined,
     written: first.written,

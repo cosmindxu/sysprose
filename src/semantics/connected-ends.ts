@@ -15,7 +15,7 @@
  */
 import type { AttrValue, ElementId, ElementRecord, Model } from '@core/index';
 import { isDefinition, isSpecialization, isUsage, refSegments } from '@core/index';
-import { resolveFullName } from './bind';
+import { isGivenNearer, resolveFullName } from './bind';
 import { typeOf } from './calculation-kinds';
 import { referenceRefusal, valuesNobodyGives } from './defining-equation';
 import { isKindOf } from './metaclasses';
@@ -404,7 +404,7 @@ function valuedBelow(model: Model, f: ElementRecord, path: readonly string[] = [
 function startOf(model: Model, owner: ElementId | null, names: readonly string[] | undefined): Below | undefined {
   for (let scope = owner; names !== undefined && scope !== null; scope = model.get(scope)?.ownerId ?? null) {
     const head = featureNamed(model, scope, names[0]!);
-    if (head !== undefined) return { from: head.id, path: names.slice(1) };
+    if (head !== undefined) return isGivenNearer(model, owner!, names[0]!, scope, head.id) ? undefined : { from: head.id, path: names.slice(1) };
   }
   return undefined;
 }

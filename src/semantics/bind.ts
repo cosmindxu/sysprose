@@ -225,6 +225,22 @@ function descendMatchIn(
   return found;
 }
 
+const GIVES_NAMES = /Import$|^Membership$/;
+
+/**
+ * Does an import or an alias give `name`, written in `from`, to something else than `found`, a feature that `at` further out has by that
+ * name? The nearer one is meant (KerML §8.2.3.5), and a walk outwards over features alone comes past it. Whoever walks so asks this.
+ */
+export function isGivenNearer(model: Model, from: ElementId, name: string, at: ElementId, found: ElementId): boolean {
+  let gives = false;
+  for (let a: ElementId | null = from; !gives && a !== null && a !== at; a = model.get(a)?.ownerId ?? null) gives = model.children(a).some((c) => GIVES_NAMES.test(c.eClass));
+  if (!gives) return false;
+  const meant = resolveFullName(model, /^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`, from);
+  if (meant === undefined || meant.id === found) return false;
+  const line = new Set([meant.id, ...redefinedClosure(model, meant).map((g) => g.id)]);
+  return ![found, ...redefinedClosure(model, model.require(found)).map((g) => g.id)].some((id) => line.has(id));
+}
+
 /**
  * Resolve a (possibly qualified or dotted) reference written in `scopeId`,
  * following KerML full resolution. Returns the denoted element, or `undefined`.
