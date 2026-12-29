@@ -694,6 +694,11 @@ describe('what is asked of one and said of others', () => {
     // And so it is asked of the other type it names.
     await holds(`${D.replace('part p : E;', 'part p : E { assert constraint { x >= 4.0 } }')} part w : D;`, ['P::E::x', ['open', 'open']], ['p.x, w.u, P::D::u', ['vacuous', 'vacuous']]);
   }, 60_000);
+  it('and where the model has two of it, both with one number', async () => {
+    const D = 'part def D { attribute u : Real = 3.0; } part def E { attribute x : Real; attribute y : Real; assert constraint { y <= x } } part p : E; part w1 : D; bind D::u = p.x;';
+    await holds(`${D} part w2 : D;`, ['p.x, w1.u, P::D::u', [3, 3]], ['p.y', ['none', 3]]);
+    await holds(`${D} part w2 : D { assert constraint { u >= 4.0 } }`, ['p.y, w1.u', ['open', 'open']], ['w2.u', ['vacuous', 'vacuous']]);
+  }, 60_000);
   it('a usage of a usage has the values it has by it, though they are not read', async () => {
     const model = await load('part def E { attribute x : Real; } part base : E { assert constraint { x <= 3.0 } } part one :> base { assert constraint { x >= 1.0 } }');
     for (const measure of ['P::one::x', 'one.x']) expect([measure, ...endsOf(await report(model, measure))]).toEqual([measure, 'open', 'open']);

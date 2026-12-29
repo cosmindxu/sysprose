@@ -700,6 +700,8 @@ export function prepareBounds(
     /** The worklist read at revision `rowsRev`, as {@link BoundsOptions.rows}. */
     rows?: readonly Obligation[];
     rowsRev?: number;
+    /** It is asked only whether there can be this thing, beside another ({@link Prepared.alongside}). */
+    isAlongside?: boolean;
   },
 ): Prepared {
   // A caller's rows are used only if they are this model's own default worklist
@@ -753,7 +755,7 @@ export function prepareBounds(
     const read = { ...asked, model: reading, rows: readByType({ ...asked, model: reading }, rows), free: run?.free ?? names };
     const prepared = gather(model, stated, read, place, contracts, opts, released);
     if (prepared.more.length + prepared.read.length === 0) {
-      const others = prepared.others.map((id) => prepareBounds(model, { ...opts, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
+      const others = (opts.isAlongside === true ? [] : prepared.others).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
       return others.length === 0 ? prepared : { ...prepared, alongside: others };
     }
     others.push(...prepared.more);
