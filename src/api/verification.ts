@@ -54,6 +54,7 @@ import {
   type Refusal,
 } from '../semantics/contracts';
 import { releasedRows } from '../semantics/released-values';
+import { flowSentence, flowsAsEqualities } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
@@ -1498,6 +1499,11 @@ export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promi
   return withWritten(reading, await verifyReading(reading, opts));
 }
 
+/** `r` with no word, for the reason `why`. */
+function undecidedBy(r: ObligationVerdict, why: string): ObligationVerdict {
+  return { ...r, claim: 'inconclusive', verdict: 'inconclusive', discharged: false, tautology: false, code: 'verification/not-evaluable', core: [], detail: `${why}. This is a limit of this tool, not a defect in the relation` };
+}
+
 const isDecided = (r: ObligationVerdict): boolean => r.claim !== 'inconclusive';
 
 /**
@@ -1615,6 +1621,18 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
       requireClauses: opts.requireClauses === true,
     })
   ).map((r) => (rows === stated || !asStated.has(r.clause.id) ? r : { ...r, obligationDigest: obligationDigest(asStated.get(r.clause.id)!) }));
+
+  // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
+  const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const its = obligationsOf(equal, scope);
+    const over = releasedRows(equal, its, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+    const claims = new Map((await judge({ model: equal, rows: [...over.rows], engine, load, free: over.free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true })).map((r) => [r.clause.id, r.claim]));
+    for (const [i, r] of judged.entries()) {
+      if (r.claim === 'inconclusive' || claims.get(r.clause.id) === r.claim) continue;
+      judged[i] = undecidedBy(r, flowSentence(model, { rows: over.rows.filter((x) => x.element.id === r.clause.id), all: over.rows }));
+    }
+  }
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.
   // A case's verdict stands on obligations that stand on the model's own

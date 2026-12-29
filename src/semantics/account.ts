@@ -1057,7 +1057,8 @@ export function accountOf(reading: Model, rows: readonly Obligation[], asserted 
         if (nearer !== undefined) { if (rests.has(id) && (!a.bearing.facts.has(nearer) || read.has(nearer))) say('A3', a.place, id, 'replaces', inPlaceOf(model, id, nearer), r); continue; }
         const its = model.require(id);
         const by = its.ownerId === null ? undefined : model.get(its.ownerId);
-        // An assertion of one thing, read by a symbol of every thing of the type.
+        // An assertion of one thing, read by a symbol of every thing of the type. A check takes no value of one that gives none.
+        if (asserted && !/(?<![<>!=])==(?!=)/.test(String(its.attrs.expression ?? ''))) continue;
         if (rests.has(id) && isAsserted(its) && by !== undefined && isUsage(by.eClass) && things.generalsOf(by).length > 1) say('A3', a.place, id, 'replaces', `it rests on ${spoken(model, id)}, which is said of ${effectiveQualifiedName(model, by.id)} alone`, r);
       }
     }

@@ -106,6 +106,7 @@ import { generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
 import { listedNumberRows } from './listed-numbers';
+import { flowSentence, flowsAsEqualities } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -132,6 +133,7 @@ import {
 import { rereadPoint, type CheckOutcome, type WitnessValue, type Z3Backend } from './smt/z3-bridge';
 import {
   attachClasses,
+  classesOf,
   classifyRow,
   ClassRollup,
   pinnedSymbolsOf,
@@ -1165,6 +1167,27 @@ export async function checkConsistency(
     });
     checks += judged.checks;
     out.push(judged);
+  }
+
+  // A set that holds, or does not, only while a flow has carried nothing: the same is asked with it as an equality.
+  const equal = out.some((g) => g.outcome !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
+  if (equal !== undefined) {
+    const keyOf = (g: ConsistencyGroup): string => [g.subject?.typeId, ...g.requirements.map((r) => r.id)].join(' ');
+    const others = await checkConsistency(equal, opts);
+    checks += others.checks;
+    const outcomes = new Map(others.groups.map((g) => [keyOf(g), g.outcome]));
+    let all: readonly Obligation[] | undefined;
+    const why = (g: ConsistencyGroup): string => {
+      all ??= obligationsOf(equal);
+      const its = new Set(g.requirements.map((r) => r.id));
+      return flowSentence(model, { all, rows: all.filter((r) => its.has(r.instance?.requirementId ?? r.requirement?.id ?? '')) });
+    };
+    for (const [i, g] of out.entries()) {
+      if (g.outcome === 'inconclusive' || outcomes.get(keyOf(g)) === g.outcome) continue;
+      const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${why(g)}. ${refusedSentence(g.refused)}` };
+      const classes = classesOf(g);
+      out[i] = classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
+    }
   }
 
   const refused = [...axiomsRefused];

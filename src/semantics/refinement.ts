@@ -150,6 +150,7 @@ import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizat
 import { featureNamed, STEP_KINDS } from './path-values';
 import { isRequirementElement } from './requirement-clauses';
 import { isWholeRow, wholeContract } from './whole-contract';
+import { flowsCounted } from './value-flows';
 import { asOne, doubted, featureAt, isOf, mayBeAbsent, partsMissing, promisedBeside, severalAmong, twoVariants, variantsRead, variationsIn, type Missing, type Several } from './whole-system';
 import { FactIndex, meeting, type Fact, type ReadName, type Says, type Stated } from './system-facts';
 import {
@@ -3643,7 +3644,7 @@ function gammaSentence(
   const flows = gamma.filter((g) => g.kind === 'flow').length;
   const connections = gamma.filter((g) => g.kind === 'connection').length;
   return (
-    `${binds} bind equalit${binds === 1 ? 'y' : 'ies'} and ${flows} item flow(s)` +
+    `${binds} bind equalit${binds === 1 ? 'y' : 'ies'} and ${flowsCounted(flows)}` +
     (connectionsAsEqualities
       ? `, plus ${connections} connection equalit${connections === 1 ? 'y' : 'ies'} — ${CONNECTIONS_AS_EQUALITIES_NOTE}` +
         // The opt-in does NOT empty this list: it reads `connect`, and an

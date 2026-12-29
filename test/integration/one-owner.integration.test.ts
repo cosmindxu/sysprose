@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
-import { consistencyReport, verifyModel } from '../../src/api/verification';
+import { consistencyReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { obligationsOf } from '../../src/semantics/obligations';
 import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
@@ -186,5 +186,42 @@ describe('`consistency` finds no design where there is none', () => {
     const deep = 'requirement q { subject u : T; require constraint { u.s.e.y <= 2.5 } }';
     expect(await consistent(`${e} requirement r { subject u : S; require constraint { u.e.y >= 3.0 } }`, true)).toEqual(['inconsistent']);
     expect(await asked(`${e} ${deep}`)).toEqual({ q: 'proved' });
+  }, 60_000);
+});
+
+describe('a flow between two values', () => {
+  // u begins at 1, and is 3 once the flow has carried: `low` holds before alone, `any` always, and `source` reads no flow.
+  const FLOW = 'part def A { out attribute y : Real = 3.0; } part def B { in attribute u : Real default = 1.0; } part def S { part a : A; part b : B; flow from a.y to b.u; }';
+  const LOW = 'requirement low { subject s : S; require constraint { s.b.u <= 2.0 } }';
+  const REST = 'requirement any { subject s : S; require constraint { s.b.u >= 0.0 } } requirement source { subject s : S; require constraint { s.a.y >= 2.0 } }';
+  const NAMED = '`flow from P::S::a::y to P::S::b::u` carries a value here';
+
+  it('keeps the word that is the same with it as an equality; another one is undecided and names the flow', async () => {
+    expect(await asked(`${FLOW} ${LOW} ${REST}`)).toEqual({ low: 'inconclusive', any: 'proved', source: 'proved' });
+    expect((await told(`${FLOW} ${LOW}`, 'low::«ConstraintUsage»')).detail).toContain(NAMED);
+    expect(await checked(`${FLOW} ${LOW} ${REST}`)).toMatchObject({ low: 'unknown', any: 'satisfied', source: 'satisfied' });
+    expect(validate(await load(`${FLOW} ${LOW}`)).filter((d) => d.ruleId === 'constraint-violation' && d.message.includes(NAMED))).toHaveLength(1);
+  }, 60_000);
+
+  it('names the flow that reaches what is asked, and no other', async () => {
+    const other = 'part def T { part a : A; part b : B; flow from a.y to b.u; }';
+    const { detail } = await told(`${FLOW} ${other} ${LOW}`, 'low::«ConstraintUsage»');
+    expect(detail).toContain(NAMED);
+    expect(detail).not.toContain('P::T');
+  }, 60_000);
+
+  it('a set of requirements that holds only before it has carried', async () => {
+    // y is at least 2.5 and u at most 2.
+    const set = `${LOW} requirement most { subject s : S; require constraint { s.a.y >= 2.5 } }`;
+    expect(await consistent(`${FLOW} ${set}`)).toEqual(['inconclusive']);
+    expect((await consistencyReport(await load(`${FLOW} ${set}`))).groups[0]!.detail).toContain(NAMED);
+    expect(await consistent(`${FLOW} ${REST}`)).toEqual(['consistent']);
+  }, 60_000);
+
+  it('`refine` says that it takes one as an equality', async () => {
+    const parts = 'part def Src { out attribute v : Real; } part def Load { in attribute v : Real; } part def Sys { part s : Src; part l : Load; flow from s.v to l.v; }';
+    const said = 'requirement top { subject y : Sys; require constraint { y.l.v <= 5.0 } } requirement src { subject x : Src; require constraint { x.v <= 4.0 } } satisfy top by Sys; satisfy src by Sys::s;';
+    const { groups } = await refinementReport(await load(`${parts} ${said}`));
+    expect(JSON.stringify(groups)).toContain('1 item flow(s), taken as equalities');
   }, 60_000);
 });
