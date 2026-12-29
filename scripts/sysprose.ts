@@ -4020,6 +4020,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // A budget that is not one is an answer about the command line, and
       // loading a model to say so costs a second of parsing and binding.
       consistencyMaxCore(args);
+      verifyTimeout(args);
       return;
     case 'refine':
       // A `--via` outside the four families is an answer about the command line,
@@ -4032,6 +4033,7 @@ function precheckArgs(cmd: CommandSpec, args: ParsedArgs): void {
       // it had nothing to bound.
       boundsMeasure(args);
       boundsSense(args);
+      verifyTimeout(args);
       return;
     case 'fault-tree':
       // A bound that is not a bound is an answer about the command line, and
