@@ -117,7 +117,7 @@ describe('an edit over text that is typed and not applied', () => {
     expect(results()).toEqual(['violated']);
   });
   it('tells what a deletion leaves in what was typed', () => {
-    st().removeElement(id('P::A::limit'));
+    st().deleteElement(id('P::A::limit'));
     expect(saved()).toContain('attribute x = 50.0; assert constraint { x <= limit }');
     expect(notice()).toContain('`limit` in P::A');
   });
