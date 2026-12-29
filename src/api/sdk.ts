@@ -432,7 +432,8 @@ export class ModelApi {
    * Gradient-free optimization of the objective feature `objectiveId` over the
    * bounded design variables `variableIds` (coordinate descent + golden-section
    * line search), re-solving the constraint system at each trial. `sense`
-   * selects minimise (default) / maximise.
+   * selects minimise (default) / maximise. The result is the best point that
+   * search found, never one proved to be the best ({@link OptimizeResult.notes}).
    */
   optimize(objectiveId: ElementId, variableIds: ElementId[], opts?: OptimizeOptions): OptimizeResult {
     return semOptimize(this.model, objectiveId, variableIds, opts);

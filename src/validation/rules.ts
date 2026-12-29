@@ -11,6 +11,7 @@
  * Because every rule id is unique, diagnostic ids are unique model-wide.
  */
 
+import { ownUnitsPutIn, ownUnitWritten } from '@semantics/own-units';
 import { pathValuesNested, writtenElement, writtenModel } from '@semantics/path-values';
 import { said, withWritten } from '@semantics/written-text';
 import { drain, isStatementLabel, type Steps } from '@core/index';
@@ -1909,6 +1910,16 @@ function* takeSweep(model: Model): Steps<Sweep> {
  * registry holds no conversion for (`55.8 [Da]`, `35 [mi / gal]`). It is written right, and no value of it is worked out.
  */
 function namesElement(model: Model, el: ElementRecord, unit: string): Diagnostic | undefined {
+  const own = ownUnitWritten(unit);
+  if (own !== undefined) {
+    return {
+      id: `unknown-unit#${el.id} ${unit}`,
+      ruleId: 'unknown-unit',
+      severity: 'info',
+      message: `${label(model, el)}: \`[${own}]\` names a unit this model declares itself, and this tool holds another unit under that name. It does not read the model's own conversion, so the value is compared with no other unit.`,
+      elementId: el.id,
+    };
+  }
   const known = (n: string): boolean => resolveFullName(model, n, el.id) !== undefined || (model.hasLibrary && findLibraryType(model, n.replace(/'/g, '')) !== undefined);
   // A lone unit is held without the quotes it was written in (`5 ['%']`, `3 ['pound-force per square inch (psi)']`), so each
   // step gets them back; it is asked whole first, as its name may hold a `/`, then the factors of a product or a quotient.
@@ -1942,7 +1953,8 @@ const unknownUnit: ValidationRule = {
   id: 'unknown-unit',
   description: "A value, expression or guard carries a unit symbol the unit registry does not know.",
   severity: 'warning',
-  run(model) {
+  run(asWritten) {
+    const model = ownUnitsPutIn(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const el of model.all()) {

@@ -316,9 +316,14 @@ export interface SolveResult {
    * and no relation fixes. The solve stopped at one point along it; that point
    * is a choice, not an answer, so none of these is in {@link values}. Read
    * from the rank of the equations at that point, so it is LOCAL: each of two
-   * isolated roots (`x * x == 4.0`) reads as determined.
+   * isolated roots (`x * x == 4.0`) reads as determined, and is in {@link severalRoots}.
    */
   free: ElementId[];
+  /**
+   * The {@link values} that come from an equation that may have more than one root, each with those equations: with `x * x == 4.0`
+   * the solve gives 2, and -2 is as much a value of x. Left out where there is none.
+   */
+  severalRoots?: Map<ElementId, string[]>;
 }
 
 /** One evaluated measure of effectiveness. */
@@ -333,6 +338,8 @@ export interface MeasureResult {
   unit?: string;
   /** Human-readable physical dimension (e.g. `L·M·T⁻²`), when known. */
   dimension?: string;
+  /** The equations {@link value} comes from that may have more than one root: it is one of the values they allow. */
+  severalRoots?: string[];
 }
 
 /** The sense of an {@link optimize} objective. */
@@ -345,7 +352,8 @@ export interface OptimizeOptions {
   /**
    * Inclusive `[lo, hi]` search bounds per variable id, in the variable's
    * STORAGE unit (see {@link SolveOptions.fixed}) — a `[km]` feature is bounded
-   * in kilometres.
+   * in kilometres. A variable without bounds is searched from 0 to 1, and
+   * {@link OptimizeResult.notes} says so.
    */
   bounds?: Map<ElementId, [number, number]> | Record<ElementId, [number, number]>;
   /** Maximum coordinate-descent sweeps (default 40). */
@@ -354,22 +362,26 @@ export interface OptimizeOptions {
   tol?: number;
   /**
    * Respect the model's inequality constraints ({@link gatherInequalities}): a
-   * large penalty is added for any violation so the returned optimum is feasible
-   * (or as close to feasible as the bounds allow).
+   * large penalty is added for any violation, and a point the search leaves just
+   * outside a limit is brought back onto it.
    */
   constraints?: boolean;
 }
 
-/** Result of {@link optimize}. */
+/** Result of {@link optimize}: the best point the search found, which is not proved to be the best there is. */
 export interface OptimizeResult {
-  /** variableId → optimal value. */
+  /** variableId → its value at the best point found. */
   best: Map<ElementId, number>;
   /** The objective value at {@link best}. */
   value: number;
   /** The sense that was optimized. */
   sense: OptimizeSense;
+  /** The search moves one variable at a time and stops where no such move helps: another point may be better. Never a proof. */
+  isProved: false;
+  /** What a reader of the point has to know, as sentences: how it was found, and the ranges searched that nobody gave. */
+  notes: string[];
   /**
-   * Whether the optimum satisfies every model inequality (within tolerance). Only
+   * Whether the point satisfies every model inequality (within tolerance). Only
    * populated when `opts.constraints` was set; `undefined` otherwise — and
    * whenever a bound has no value to be read at the optimum (over a feature
    * {@link free} there, or one nothing gives a value) and no bound is known to
@@ -1760,7 +1772,11 @@ function valueEquation(
  * FEATURE but which this one instance reads as its value (F8, A.4 Part 2):
  * the literal equation `feature@instance = <value>`, beside
  * {@link valueEquation}. `defaultStandsIn` names the standing default's
- * feature; a value carrying a unit is left out (the instance variable would
+ * feature; so is `source`, the default this instance reads where the binding
+ * that replaces it is another part's (`bind left.r = left.g` in one car makes
+ * the type's `r default 4.0` give way there, and `w.r` of another is 4 all the
+ * same: left a freedom, an assert over it moved it to 6, and a constraint it
+ * meets was reported violated). A value carrying a unit is left out (the instance variable would
  * need the gates' scale map — a gap, never a false verdict).
  */
 function instanceStandingDefaultEquation(
@@ -1768,8 +1784,10 @@ function instanceStandingDefaultEquation(
   feature: ElementRecord,
   reading: InstanceReading,
   name: string,
+  read: ElementRecord | undefined,
 ): Equation | undefined {
-  const source = defaultStandsIn(model, reading.symbol);
+  const isHere = read !== undefined && [feature, read, ...redefinedClosure(model, feature)].every((g) => !defaultGivesWayIn(model, g, reading.symbol));
+  const source = defaultStandsIn(model, reading.symbol) ?? (isHere && (read.id === feature.id || read.attrs.unit === undefined) ? read : undefined);
   if (!source) return undefined;
   const raw = source.attrs.value;
   if (typeof raw !== 'number') return undefined;
@@ -1972,7 +1990,7 @@ function buildInstanceSystem(model: Model, scopeId?: ElementId): InstanceSystem 
       // component reads as its value (F8, {@link defaultStandsIn}): the
       // instance variable is the literal there.
       if (name !== undefined) {
-        const stand = instanceStandingDefaultEquation(model, feature, reading, name);
+        const stand = instanceStandingDefaultEquation(model, feature, reading, name, source);
         if (stand) {
           system.eqs.push(stand);
           enqueue(stand);
@@ -2314,12 +2332,14 @@ export function* solveSteps(model: Model, opts: SolveOptions = {}): Steps<SolveR
     }
     for (const id of withheld) values.delete(id);
   }
+  const severalRoots = new Map([...core.curved].filter(([id]) => values.has(id) && !core.given.has(id)));
   return {
     values,
     converged: core.converged,
     iterations: core.iterations,
     residual: core.residual,
     free: [...core.free],
+    ...(severalRoots.size > 0 ? { severalRoots } : {}),
   };
 }
 
@@ -6001,6 +6021,8 @@ export function* evaluateMoEsSteps(model: Model): Steps<MeasureResult[]> {
       q?.unit ?? facets.unit ?? (dimension && inSI ? siSymbolOf(dimension) : undefined);
     if (unit) res.unit = unit;
     if (dimension) res.dimension = dimToString(dimension);
+    const roots = fromSolver ? solved.severalRoots?.get(el.id) : undefined;
+    if (roots !== undefined) res.severalRoots = roots;
     out.push(res);
   }
   return out;
@@ -6080,6 +6102,9 @@ export function optimize(
   const ineqs = opts.constraints ? gatherInequalities(model) : [];
 
   const best = new Map<ElementId, number>();
+  const notes = ['The search moves one variable at a time and stops where no such move helps. Another point may be better.'];
+  const unbounded = variableIds.filter((id) => !bounds.has(id));
+  if (unbounded.length > 0) notes.push(`No bounds were given for ${unbounded.map((id) => (model.has(id) ? `\`${model.qualifiedName(id)}\`` : id)).join(', ')}: searched from 0 to 1 only.`);
   const moves = new Set(variableIds);
   const seeds: DerivationMemo = new Map();
   for (const id of variableIds) {
@@ -6123,7 +6148,7 @@ export function optimize(
   // scored the `b` a least-squares step happened to leave.
   const probe = solveCore(model, { fixed: best });
   const loose = [...probe.free].some((id) => id === objectiveId || ineqs.some((iq) => iq.vars.includes(id)));
-  if (loose) return { best, value: Number.NaN, sense, free: [...probe.free] };
+  if (loose) return { best, value: Number.NaN, sense, isProved: false, notes, free: [...probe.free] };
 
   let bestScore = scoreOf(best);
 
@@ -6141,8 +6166,10 @@ export function optimize(
     if (!improved) break;
   }
 
+  if (ineqs.length > 0) broughtBack(best, variableIds, (id) => bounds.get(id) ?? [0, 1], (at) => violationAt(model, ineqs, at), scoreOf);
+
   const value = objectiveValue(model, objectiveId, best) ?? Number.NaN;
-  const result: OptimizeResult = { best, value, sense };
+  const result: OptimizeResult = { best, value, sense, isProved: false, notes };
   if (opts.constraints) {
     const fin = solveCore(model, { fixed: best });
     const at = determinedValues(fin);
@@ -6183,6 +6210,56 @@ export function optimize(
     else if (readsFree) result.free = [...fin.free];
   }
   return result;
+}
+
+/** The greatest amount by which the values `fixed` leave one of `ineqs`, 0 where they meet each that has a value there. */
+function violationAt(model: Model, ineqs: readonly Inequality[], fixed: Map<ElementId, number>): number {
+  const at = determinedValues(solveCore(model, { fixed }));
+  return Math.max(0, ...ineqs.map((iq) => inequalityResidual(iq, at) ?? 0));
+}
+
+/**
+ * The penalty of {@link optimize} is a slope, so its search settles a little outside a limit that holds the best point back
+ * (`x <= 3.0` at 3.000002), where the value is better than any design has. `best` is moved from there onto the limits: along the
+ * one variable, and the way, that leaves the best score. A point no single variable brings back stays, and is told infeasible.
+ */
+function broughtBack(
+  best: Map<ElementId, number>,
+  ids: readonly ElementId[],
+  rangeOf: (id: ElementId) => readonly [number, number],
+  outside: (at: Map<ElementId, number>) => number,
+  score: (at: Map<ElementId, number>) => number,
+): void {
+  if (outside(best) === 0) return;
+  let found: { id: ElementId; x: number; score: number } | undefined;
+  for (const id of ids) {
+    const [lo, hi] = [...rangeOf(id)].sort((a, b) => a - b) as [number, number];
+    const from = best.get(id)!;
+    const isMet = (x: number): boolean => outside(new Map(best).set(id, x)) === 0;
+    for (const way of [-1, 1]) {
+      const end = way < 0 ? lo : hi;
+      let out = from;
+      let met: number | undefined;
+      for (let step = 1e-9 * (hi - lo) + Number.EPSILON; out !== end; step *= 4) {
+        const x = way < 0 ? Math.max(lo, from - step) : Math.min(hi, from + step);
+        if (isMet(x)) {
+          met = x;
+          break;
+        }
+        out = x;
+      }
+      if (met === undefined) continue;
+      for (let i = 0; i < 60 && met !== out; i++) {
+        const mid: number = (met + out) / 2;
+        if (mid === met || mid === out) break;
+        if (isMet(mid)) met = mid;
+        else out = mid;
+      }
+      const at = score(new Map(best).set(id, met));
+      if (found === undefined || at < found.score) found = { id, x: met, score: at };
+    }
+  }
+  if (found !== undefined) best.set(found.id, found.x);
 }
 
 /**
@@ -7173,9 +7250,9 @@ function* numericRowsSteps(
       const joined: ExprNode = { kind: 'binary', op: '==', left: { kind: 'ref', path: [el.declaredName] }, right: body.node };
       const own = new Map(scope).set(el.declaredName, el.id);
       const identity = body.node.kind === 'ref' && !body.hadUnit;
-      read = readRefusalOf(model, el, joined, own, body.literals, memo, { operands: false, identity, unread });
+      read = readRefusalOf(model, el, joined, own, body.literals, memo, { operands: false, identity, unread, unknownUnit: body.hadUnit && !body.resolved });
     } else if (body !== undefined) {
-      read = readRefusalOf(model, el, body.node, scope, body.literals, memo, { unread });
+      read = readRefusalOf(model, el, body.node, scope, body.literals, memo, { unread, unknownUnit: body.hadUnit && !body.resolved });
     }
 
     // The validation surface's scalar path reads exactly what the MODEL states;
@@ -7315,7 +7392,8 @@ function* numericRowsSteps(
       !read &&
       detailed.verdict === 'unknown' &&
       !isRefusalReason(detailed.reason) &&
-      body !== undefined &&
+      // A literal whose unit is not read is kept as its number alone: `2.0 [bar]` and `2.0 [Btu]` would be one expression.
+      body?.resolved === true &&
       node?.kind === 'binary' &&
       sidesAgreeInDimension(model, el, node.left, node.right, uaOpts, body.literals) &&
       identicallyEqual(

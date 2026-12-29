@@ -561,9 +561,8 @@ function atomUnit(atom: string): Unit | undefined {
   return unitByName(local) ?? unitBySymbol(local);
 }
 
-/** Words the library uses where a unit expression would use an operator. */
-const WORD_OPERATORS: Record<string, string> = {
-  per: '/',
+/** Words the library uses where a unit expression would use a power. */
+const WORD_POWERS: Record<string, string> = {
   squared: '^2',
   cubed: '^3',
 };
@@ -571,29 +570,40 @@ const WORD_OPERATORS: Record<string, string> = {
 /**
  * Rewrite a spelled-out unit name as a unit expression: `metre per second` →
  * `metre/second`, `watt hour` → `watt*hour`, `metre squared` → `metre^2`.
- * Adjacent words are a product, as they are in the library's own long names.
+ * Adjacent words are a product, as they are in the library's own long names, and
+ * all that follows a `per` is divided by: `joule per kilogram kelvin` is
+ * J/(kg*K), and `joule per kilogram per kelvin` the same. A product or a
+ * quotient written in signs beside a `per` says neither, and is read as no unit.
  */
 function wordFormExpr(given: string): string {
   // `m * s` is `m*s`: a space beside an operator joins no words.
   const src = given.replace(/\s*([*/^()⋅·])\s*/g, '$1');
   const words = src.split(/\s+/).filter((w) => w !== '');
   if (words.length < 2) return src;
+  if (words.includes('per') && /[*/⋅·]/.test(src)) return given;
   const out: string[] = [];
   let afterAtom = false;
+  let divisor = false;
   for (const w of words) {
-    const op = WORD_OPERATORS[w];
-    if (op !== undefined) {
-      out.push(op);
-      // `squared`/`cubed` bind to the atom before them, so a following word is
-      // still a product (`metre squared second` → `metre^2*second`).
-      afterAtom = op.startsWith('^');
+    if (w === 'per') {
+      out.push(divisor ? ')/(' : '/(');
+      divisor = true;
+      afterAtom = false;
+      continue;
+    }
+    const power = WORD_POWERS[w];
+    if (power !== undefined) {
+      // Binds to the atom before it, so a following word is still a product
+      // (`metre squared second` → `metre^2*second`).
+      out.push(power);
+      afterAtom = true;
       continue;
     }
     if (afterAtom) out.push('*');
     out.push(w);
     afterAtom = true;
   }
-  return out.join('');
+  return `${out.join('')}${divisor ? ')' : ''}`;
 }
 
 /* ── The unit-expression parser (`kg*m/s^2`, `J/(kg⋅K)`, `m²`) ── */
