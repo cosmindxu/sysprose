@@ -129,7 +129,7 @@ import {
   type ScopedStaleness,
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
-import { askedReading, satisfiedByStrangers } from '../semantics/asked-of';
+import { askedReadingSteps, satisfiedByStrangers } from '../semantics/asked-of';
 import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { answerOfConstraint } from '../semantics/answer';
@@ -1754,7 +1754,7 @@ const constraintViolation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = askedReading(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1819,7 +1819,7 @@ const targetBySpecialisation: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = askedReading(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     const decided = decidedSelectionConstraints(model);
@@ -1892,7 +1892,7 @@ const constraintByInstance: ValidationRule = {
     return drain(this.steps!(asWritten));
   },
   *steps(asWritten) {
-    const model = askedReading(asWritten);
+    const model = yield* askedReadingSteps(asWritten);
     const mk = diagBuilder(this.id, this.severity);
     const out: Diagnostic[] = [];
     for (const check of yield* takeSweep(model)) {

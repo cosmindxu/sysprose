@@ -66,7 +66,7 @@
  * arguments.
  */
 
-import { type ElementId, type ElementRecord, type Model, isDefinition, isRequirement, isUsage } from '@core/index';
+import { drain, type ElementId, type ElementRecord, type Model, type Steps, isDefinition, isRequirement, isUsage } from '@core/index';
 import { isBindingEdge } from './connectors';
 import {
   cacheReadings,
@@ -770,6 +770,11 @@ function statusOf(encodable: Encodable): ObligationStatus {
  * measure.
  */
 export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefused = false): Obligation[] {
+  return drain(obligationsSteps(model, opts, unrefused));
+}
+
+/** The same in steps, for a page that goes on meanwhile. */
+export function* obligationsSteps(model: Model, opts: ObligationOptions = {}, unrefused = false): Steps<Obligation[]> {
   const inScope = scopeFilter(model, opts.scopeId);
   const memo: DerivationMemo = new Map();
   // A relation read for several instances is kept from its second read on, and copied per instance.
@@ -799,6 +804,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     // readings have to agree with `contractsOf`, which drops the whole
     // requirement.
     if (isNonNormativeStatement(model, el.id) || underNonNormativeStatement(model, el)) continue;
+    yield;
     const raw = el.attrs.expression;
     if (typeof raw !== 'string' || raw.trim() === '') {
       // Its body is written elsewhere, and this model is no reading that has it put in: an assert is then an axiom this
@@ -930,6 +936,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
 
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
+    yield;
     const row = featureValueAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingRows(model, el, memo));
@@ -938,23 +945,32 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // included — reads the value it redefines in its own context.
   for (const el of model.all()) {
     if (el.attrs.isLibrary === true || !inScope(el)) continue;
+    yield;
     const row = redefinedValueAxiom(model, el, memo);
     if (row) out.push(row);
   }
+  yield;
   out.push(...clashRows(model, memo, inScope));
+  yield;
 
   for (const el of model.all()) {
     if (!isUserModelElement(model, el) || !inScope(el)) continue;
     if (!isBindingEdge(el)) continue;
+    yield;
     const row = bindAxiom(model, el, memo);
     if (row) out.push(row);
     out.push(...bindingInstanceRows(model, el, memo));
   }
+  yield;
   out.push(...wholeRequirementRows(model, out, read, byId, memo, inScope));
+  yield;
   // What is asked of an instance may be asked of another in turn, by what holds there.
+  yield;
   let held = instanceRelationRows(model, out, memo, opts.whole ?? []);
+  yield;
   const placeBudget = { left: opts.places === true ? goalBudget.max : -1, max: goalBudget.max };
   for (;;) {
+    yield;
     const more = rowsElsewhere(model, out, held, read, byId, memo, placeBudget);
     if (more.length === 0) break;
     out = besideTheirOwn(out, more);
@@ -964,6 +980,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {
+    yield;
     if (withClause.has(contract.id)) continue;
     // A usage whose DEFINITION carries the clauses has a body; it simply does
     // not own it. Filing it as `no-formal-clause` would say something false
@@ -1004,6 +1021,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // this tool, not a defect in the relation (`unread-binding`). Axioms stay
   // facts.
   for (const o of out) {
+    yield;
     if (o.role === 'axiom' || o.encodable !== true) continue;
     const equated = equatedPartsRefusal(model, o.instance?.baseId ?? o.element.id, o.expression, o.instance);
     if (equated === undefined) continue;
@@ -1012,6 +1030,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   }
   // But for what is asserted over an end or a reference: nothing that reads the other end is refused for the part this one stands for.
   for (const o of out) {
+    yield;
     if (o.role !== 'axiom' || o.encodable !== true || o.instance === undefined || o.instance.text !== undefined) continue;
     const beside = besideRefusal(model, o);
     const usage = beside === undefined ? model.get(o.instance.contextId) : undefined;
@@ -1024,6 +1043,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
   // would limit nothing in the parts, nor what the constraints say. So would a value that is a constraint, `ok = levelOk`, and what is
   // required so: a design is found beside it that has none of it.
   for (const o of out) {
+    yield;
     if (o.encodable !== true) continue;
     const isValue = o.source === 'feature-value' || o.source === 'bind';
     if (isValue && !o.vars.some((v) => v.featureId !== o.element.id && isConstraintUsage(model, v.featureId))) continue;
@@ -1033,7 +1053,9 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     o.encodable = refused;
     o.status = statusOf(o.encodable);
   }
+  yield;
   tellWhatIsUnread(model, out, opts.scopeId === undefined);
+  yield;
   // The meeting facts come from the whole model: a scoped worklist sees only its own axiom rows, and would carry a
   // bound the whole-model verify refuses as meeting a partner outside the scope.
   if (!unrefused) {

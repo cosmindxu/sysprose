@@ -15,11 +15,12 @@
  * The places are those of {@link ./promises}. A part that is reached by a reference is one of another thing, which no path from the
  * thing that holds the reference leads to: it is promised there as if it had been named ({@link followed}).
  */
-import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
+import { isRequirement, type ElementId, type ElementRecord, type Model, type Steps } from '@core/index';
 import { isPackage, isPlainName, isType, Named, namesIn, pathOf, spelled, stepsOf, subjectOf } from './asked-names';
 import { assertedBy, isThing, onTypes, whereNamed } from './asked-thing';
+import { resolveFullName } from './bind';
 import { conforms } from './conformance';
-import { contractsOf, type Contract } from './contracts';
+import { contractsOf, contractsSteps, type Contract } from './contracts';
 import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
@@ -450,6 +451,21 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
   return { model: readingBeside(model, [...more.values()]), of, untold };
 }
 
+/**
+ * What each `assert not satisfy r by p;` names, by requirement: p, or nothing where that is not found. No check reads such a statement, and
+ * none judges r for p (`mapper/negated-assert-unread`).
+ */
+function deniedIn(model: Model): ReadonlyMap<ElementId, ReadonlySet<ElementId | undefined>> {
+  const out = new Map<ElementId, Set<ElementId | undefined>>();
+  for (const e of model.ofKind('ConstraintUsage')) {
+    if (e.attrs.negated !== true || typeof e.attrs.unparsedText !== 'string') continue;
+    const [, r, p] = /\bsatisfy\s+(?:requirement\s+)?((?:'(?:\\.|[^'\\])*'|[\w$.:])+)\s+by\s+((?:'(?:\\.|[^'\\])*'|[\w$.:])+)/.exec(e.attrs.unparsedText) ?? [];
+    const requirement = r === undefined ? undefined : resolveFullName(model, r, e.ownerId);
+    if (requirement !== undefined) out.set(requirement.id, (out.get(requirement.id) ?? new Set()).add(resolveFullName(model, p!, e.ownerId)?.id));
+  }
+  return out;
+}
+
 /** The reading `model` with what is asked of every one of a type asked of each part that has a value of its own ({@link askedRows} files no other). */
 export function askedOfEach(model: Model): Model {
   const more: ElementRecord[] = [];
@@ -460,11 +476,24 @@ export function askedOfEach(model: Model): Model {
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
   const isHeld = (id: ElementId): boolean => inOthers.has(id) || model.ancestors(id).some((a) => isRequirement(a.eClass));
+  const denied = deniedIn(model);
   for (const c of onTypes(model, contracts)) {
-    if (isHeld(c.id)) continue;
-    for (const u of parts) if (conforms(model, u.id, c.subject!.typeId!)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
+    const not = denied.get(c.id);
+    if (isHeld(c.id) || not?.has(undefined)) continue;
+    for (const u of parts) if (!not?.has(u.id) && conforms(model, u.id, c.subject!.typeId!) && !model.has(`every::${c.id}::${u.id}`)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);
+}
+
+/** {@link askedReading} in steps, for a page that goes on meanwhile: what its relations read is told one requirement after another. */
+export function* askedReadingSteps(model: Model): Steps<Model> {
+  const from = satisfiedReading(model);
+  if (asked.get(from)?.rev !== from.rev) {
+    yield;
+    yield* contractsSteps(from);
+    yield;
+  }
+  return askedReading(model);
 }
 
 /** So many places are asked for being of a type, in one run; what is past them is one row for each relation, which says how many. */

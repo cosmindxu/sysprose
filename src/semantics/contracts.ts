@@ -46,10 +46,12 @@
 import { DIMENSIONLESS, dimEqual } from './units';
 import {
   REQUIREMENT_KINDS,
+  drain,
   isTypingSpecialization,
   type ElementId,
   type ElementRecord,
   type Model,
+  type Steps,
 } from '@core/index';
 import { isBindingEdge } from './connectors';
 import { unreadCall } from './calculation-calls';
@@ -2086,6 +2088,11 @@ function rollUp(clauses: readonly ContractClause[]): Fragment {
  * or a body of its own, because an objective with nothing in it states nothing.
  */
 export function contractsOf(model: Model): Contract[] {
+  return drain(contractsSteps(model));
+}
+
+/** The same in steps, for a page that goes on meanwhile. */
+export function* contractsSteps(model: Model): Steps<Contract[]> {
   const memo: DerivationMemo = new Map();
   const out: Contract[] = [];
   for (const el of model.all()) {
@@ -2094,6 +2101,7 @@ export function contractsOf(model: Model): Contract[] {
     const isCase = CASE_KINDS.has(el.eClass);
     if (!isRequirement && !isCase) continue;
     if (isRequirement && isNonNormativeStatement(model, el.id)) continue;
+    yield;
     const clauses = clausesOf(model, el, memo);
     if (isCase && clauses.length === 0) continue;
     out.push(assemble(model, el, clauses, isCase, memo));

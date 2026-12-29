@@ -182,6 +182,13 @@ describe('what is asked of every one of a type is asked of each part that has a 
       expect(await asked(`${both} ${every}`)).toMatchObject({ Lit: 'holds-at-default', 'Lit in slow': 'refuted', 'Lit in fast': 'proved' });
   }, 60_000);
 
+  it('but of none that is said not to satisfy it, which no check reads', async () => {
+    const said = `${BOAT} ${SLOW} part tired : Boat { attribute :>> v = 9.0; } assert not satisfy lit by slow;`;
+    const rows = await asked(said);
+    expect(Object.keys(rows)).not.toContain('lit in slow');
+    expect(rows).toMatchObject({ 'lit in tired': 'refuted' });
+  }, 60_000);
+
   it('so many parts in one run, and past them one line with the number', async () => {
     const model = await load(`${BOAT} ${[1, 2, 3, 4, 5].map((i) => `part s${i} : Boat { attribute :>> v = ${i}.0; }`).join(' ')}`);
     const rows = (max?: number) => obligationsReport(model, max === undefined ? {} : { maxInstanceGoals: max }).obligations.filter((r) => r.element.qualifiedName.includes(' in '));

@@ -108,7 +108,7 @@ function judge(seed: number, text: string, readings: readonly Ctx[], said: reado
   // a place where the text makes a clause false, that no row of the proof names, while the rows there are all pass
   const proofs = said.filter((s) => s.reader === 'smt');
   for (const c of readings) {
-    if (c.truth !== 'F' || c.role !== 'require' || c.generic) continue;
+    if (c.truth !== 'F' || c.role !== 'require' || c.generic || c.mayBeLeftOut === true) continue;
     const rows = proofs.filter((s) => s.owner === c.owner && (s.expr === c.expr || s.expr === c.here));
     if (rows.length > 0 && rows.every((s) => s.truth === 'T') && !rows.some((s) => s.place !== null && c.keys.includes(s.place))) {
       wrong('A FALSE READING LEFT OUT', `${c.owner} read in ${c.keys.join(' / ')}: ${c.expr} is false; rows: ${rows.map((s) => `${s.place ?? 'itself'} ${s.raw}`).join(', ')}`);

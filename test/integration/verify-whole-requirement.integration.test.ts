@@ -19,8 +19,8 @@ const load = async (body: string) => {
   return model!;
 };
 const rowsOf = async (body: string) => (await verifyModel(await load(body))).results.map((r) => ({ of: r.requirement?.qualifiedName ?? '', clause: r.clause.qualifiedName, text: r.expression, claim: r.claim, detail: r.detail }));
-/** What is said of the clauses at `place`, each once. */
-const at = async (body: string, place = 'P::c1') => (await rowsOf(body)).filter((r) => r.clause.endsWith(` in ${place}`));
+/** What is said of the clauses of R, or of another requirement a `satisfy` names, at `place`, each once. A definition no requirement is of is asked of every one, and that is not the question here. */
+const at = async (body: string, place = 'P::c1') => (await rowsOf(body)).filter((r) => r.clause.endsWith(` in ${place}`) && !/^P::[DE] in /.test(r.of));
 const claims = async (body: string, place?: string): Promise<string[]> => (await at(body, place)).map((r) => r.claim).sort();
 /** Those `check` finds at `place`, by what it reads. */
 const checked = async (body: string, place = 'c1'): Promise<string[]> => checkConstraints(pathValuesNested(await load(body))).flatMap((c) => (c.instances ?? []).filter((i) => i.context === place).map((i) => i.result)).sort();

@@ -7,7 +7,7 @@
 import { drain, type Model, type Steps } from '@core/index';
 import { misreadSteps } from './account';
 import { checkConstraintsSteps, checkRowId, checksByRow, type ConstraintCheck } from './evaluate-model';
-import { obligationsOf, type Obligation } from './obligations';
+import { obligationsOf, obligationsSteps, type Obligation } from './obligations';
 import { flowSentence, flowsAsEqualities } from './value-flows';
 
 type Reading = NonNullable<ConstraintCheck['instances']>[number];
@@ -32,7 +32,7 @@ export function* withheldChecksSteps(model: Model, checks: ConstraintCheck[]): S
 
 function* withheld(model: Model, checks: ConstraintCheck[]): Steps<ConstraintCheck[]> {
   yield;
-  const rows = obligationsOf(model, {}, true);
+  const rows = yield* obligationsSteps(model, {}, true);
   yield;
   const why = yield* misreadSteps(model, rows, true);
   yield;
