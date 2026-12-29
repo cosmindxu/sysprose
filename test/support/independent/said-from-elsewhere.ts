@@ -140,7 +140,7 @@ function drawNumberRead(d: Draw): { text: string[]; asked: AskedEnd[] } {
     for (let grew = true; grew; ) {
       grew = false;
       for (const t of told) {
-        if (held.has(t) || (t.required && !requirements) || (t.byReader && !loose) || (t.worksOut !== undefined && !loose && !reached.has(t.worksOut)) || !t.of.some((name) => reached.has(name))) continue;
+        if (held.has(t) || (t.required && !requirements) || (t.byReader && !loose) || (t.worksOut !== undefined && !reached.has(t.worksOut)) || !t.of.some((name) => reached.has(name))) continue;
         held.add(t);
         for (const name of t.of) reached.add(name);
         grew = true;

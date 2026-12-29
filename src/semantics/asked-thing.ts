@@ -370,6 +370,8 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
   const definitions = sharedDefinitions(model);
   let tops: readonly ElementRecord[] | undefined;
   const known = new Map<ElementId, Map<string, Denotation>>();
+  /** Those of these features that several things have. */
+  const ofSeveral = new Set<ElementId>();
   /** The values of the feature `id` that things of `type` have, each by its symbol. */
   const valuesOf = (type: ElementId, id: ElementId): Map<string, Denotation> => {
     let hit = known.get(id);
@@ -378,7 +380,10 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
     tops ??= model.all().filter((el) => isWritten(el) && isThing(el) && isPackage(model.get(el.ownerId ?? '')));
     const own = tops.filter((t) => r.roots[0] === t.id && t.attrs.asked === true && conforms(model, t.id, type));
     for (const t of own.length > 0 ? own : tops) {
-      for (const d of definitions.denote(t.id).values()) if (redefinedLine(model, d.feature.id).includes(id) && conforms(model, d.reader, type)) hit.set(definitions.symbolOf(d), d);
+      for (const d of definitions.denote(t.id).values()) if (redefinedLine(model, d.feature.id).includes(id) && conforms(model, d.reader, type)) {
+        if (hit.size > 0) ofSeveral.add(id);
+        hit.set(definitions.symbolOf(d), d);
+      }
     }
     return hit;
   };
@@ -404,7 +409,8 @@ export function readByType(r: AskedReading, rows: readonly Obligation[]): readon
       const type = v.instance === undefined ? typeNamed(el, v) : undefined;
       if (type === undefined || model.ancestors(el.id).some((a) => conforms(model, a.id, type.id))) return v;
       const values = [...valuesOf(type.id, v.featureId)];
-      if (values.length > 1) isOpen = true;
+      // One symbol for several is one number where a value is given with `=`. By an equation each has it for what else is said of that one.
+      if (values.length > 1 || (ofSeveral.has(v.featureId) && values.some(([, d]) => d.feature.attrs.value === undefined))) isOpen = true;
       if (values.length !== 1 || values[0]![0] === v.qualifiedName) return v;
       const [symbol, d] = values[0]!;
       return { ...v, qualifiedName: symbol, instance: { path: d.instance, reader: d.reader, enclosing: d.enclosing } };
@@ -476,12 +482,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
    * The things whose value `D::u` in `st` is, by the symbol all things of the type share: the one the model has. Asked of one more of the
    * type it is that one's, and of several with one number it is no matter whose; that the others can be is then not said.
    */
-  /** Values several of a type have alike by an equation the type asserts, read by the type's name: what the type says of these alone is said of the one read. */
-  const alike = new Set<string>();
   const joinNamed = (st: Statement, type: ElementRecord): boolean => {
     if (!isMade) return join(effectiveQualifiedName(model, type.id), true);
     const holders = holdersOf(type);
-    if (holders.length > 1) for (const s of symbolsIn(st.rows)) if (tops.of(s)?.id === type.id) alike.add(s);
     if (isAskedOf(type) || holders.length > 1) { if (isOneValue(st.rows[0]!)) for (const el of holders) alongside.add(el.id); return false; }
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
@@ -604,7 +607,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (isOfAnother(st)) return false;
       // What is asked of every one of a type is asked of these by name.
       if (isMade && r.onEvery.has(contract.id) && (context === undefined || r.onEvery.has(context) || isOfThing(place))) return !isOfThing(place) && (reads.some(isOfThing) || namesOne(st));
-    } else if (isOfThing(place) || isAsked(context) || (isOfType(place) && reads.length > 0 && reads.every((s) => alike.has(s)))) return true;
+    } else if (isOfThing(place) || isAsked(context)) return true;
     // A value counts as what limits it would, said of what it is worked out from.
     const of = definedBy(rows[0]!);
     if (of !== undefined && (symbols.has(of) || isTwoNumbers(rows[0]!) || !isLimited(rows[0]!))) return symbols.has(of) || isTwoNumbers(rows[0]!);
@@ -701,6 +704,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       // So it does where a value is named by its type ({@link readByType}).
       for (const s of symbolsIn(st.rows)) if (!one.has(s) && named.types(st).includes(tops.of(s)!)) joined = joinNamed(st, tops.of(s)!) || joined;
       for (const type of named.types(st)) if (isAskedOf(type)) joinNamed(st, type);
+      // An equation in the type, `bind u = E::x`, is said of the others of it as well, and of the same x: they have to be there too.
+      if (st.contract === undefined && symbolsIn(st.rows).some((s) => !one.has(s) && isOfThing(s) && !isOwn(s) && !isOfType(s))) for (const s of symbolsIn(st.rows)) if (!one.has(s) && isOfType(s) && isAskedOf(tops.of(s)!)) for (const el of holdersOf(tops.of(s)!)) alongside.add(el.id);
       // `q.w`, which an equation in the type of q gives one value, has a symbol of that type: whose it is tells the name.
       for (const row of st.rows) {
         for (const v of row.vars) {
@@ -888,6 +893,9 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
     for (const st of held) {
       const reads = symbolsIn(st.rows);
       const place = placeOf(model, st.rows[0]!);
+      // What a package works out from a number of this one is nothing this one needs.
+      const of = definedBy(st.rows[0]!);
+      if (of !== undefined && isOfNone(st.rows[0]!) && !readByIt.has(of)) continue;
       if (!reads.some(isOwn) && !needed.has((tops.of(place) ?? tops.of(`${place}::_`))?.id ?? '') && !reads.some((x) => readByIt.has(x) && (definedBy(st.rows[0]!) === x || isGiven(st.rows[0]!, x)))) continue;
       for (const row of st.rows) for (const v of row.vars) {
         readByIt.add(v.qualifiedName);

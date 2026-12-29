@@ -782,11 +782,24 @@ describe('one thing beside another that cannot be', () => {
     holds('attribute top : Real; assert constraint { top <= 3.0 } part k { attribute a : Real; assert constraint { a >= 0.0 } } assert constraint { k.a + 105.0 + top < 100.0 } assert constraint { top >= 0.0 } part g { attribute w : Real = 2.0; } part s { attribute n : Real; assert constraint { n <= top } assert constraint { n >= g.w } }', ['s.n', ['open', 'open']]), 60_000);
 });
 
-describe('a value named by its type, which an equation in the type makes one number', () => {
+describe('a value of several things, named by their type', () => {
   const D = 'part def D { attribute u : Real; }';
-  const E = (more = ''): string => `part def E { attribute x : Real; assert constraint { x == 3.5 }${more} } part p : E; part p2 : E;`;
-  // There are two of E, and each has 3.5: it is no matter which is meant. The equation was left out, and u had no end.
-  it('of one more of the type it is bound to', () => holds(`${D} ${E()} bind D::u = E::x;`, ['P::D::u', [3.5, 3.5]]), 60_000);
-  it('of the one there is', () => holds(`${D} part w : D; ${E()} bind D::u = E::x;`, ['w.u', [3.5, 3.5]], ['P::D::u', [3.5, 3.5]]), 60_000);
-  it('and with another limit it cannot keep there is none', () => holds(`${D} ${E(' assert constraint { x >= 5.0 }')} bind D::u = E::x;`, ['P::D::u', ['vacuous', 'vacuous']]), 60_000);
+  const E = (x: string): string => `part def E { attribute y : Real; attribute x : Real${x} } part p : E;`;
+  const TWO = 'part p2 : E; bind D::u = E::x;';
+  // The equation was left out, and u had no end. Which of the two is meant is not told, and no end is given.
+  it.each(['; assert constraint { x == 3.5 }', '; assert constraint { x == y * 2.0 } assert constraint { y == 1.0 }', '; assert constraint { x == 3.5 } assert constraint { x >= 5.0 }'])('is not read where an equation makes it one number: attribute x : Real%s', (x) =>
+    holds(`${D} part w : D; ${E(x)} ${TWO}`, ['w.u, P::D::u', ['open', 'open']]), 60_000);
+  it('is read where it is given with `=`', () => holds(`${D} part w : D; ${E(' = 3.5;')} ${TWO}`, ['w.u, P::D::u', [3.5, 3.5]]), 60_000);
+  // The u of w2 is the same x: where w2 cannot be, or it is not known, p cannot be as it is, which every D is bound to.
+  it.each([
+    ['a requirement', 'requirement low { require constraint { NumericalFunctions::max(w2.u, 1.0) == 3.5 } }'],
+    ['the package', 'assert constraint { NumericalFunctions::max(w2.u, 1.0) == 3.5 }'],
+  ])('and what is not read of one of a type counts for all that the type binds to one value: said by %s', (_title, says) =>
+    holds(`part def E { attribute x : Real; assert constraint { x >= 7.0 } } part p : E; part def D { attribute u : Real; bind u = E::x; } part w2 : D; ${says}`, ['P::D::u, w2.u, p.x', ['open', 'open'], REQ]), 60_000);
+  it('and where there is only one of them', () => holds(`${D} part w : D; ${E('; assert constraint { x == y * 2.0 } assert constraint { y == 1.0 }')} bind D::u = E::x;`, ['w.u, P::D::u', [2, 2]]), 60_000);
 });
+it('what a package works out from a number of one is nothing that one needs', async () => {
+  const of = (n: string): string => `part def N { attribute w : Real; } part g : N { assert constraint { w >= 1.0 and w <= 4.0 } } part q : N { assert constraint { w >= ${n} } } attribute c : Real = 3.0; attribute y : Real = g.w * 2.0 + c;
+    assert constraint { c == q.w * 2.0 } part def H { attribute v : Real; assert constraint { v <= y } } part h : H;`;
+  await holds(of('5.0'), ['g.w', ['open', 'open']]); // q cannot be, and g has nothing to do with it.
+}, 60_000);
