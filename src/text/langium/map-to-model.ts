@@ -40,6 +40,7 @@ import {
   isSpecialization,
   globalName,
   plainChain,
+  qualifiedSegments,
   refSegments,
   TEXTUAL_KEYWORD,
   unquoteName,
@@ -73,7 +74,7 @@ import {
   PROPERTY_PATTERN_DEFINITION,
   PROPERTY_PATTERN_QUALIFIED_NAME,
 } from '@semantics/verification-vocabulary';
-import { resolveName } from '@semantics/resolve-names';
+import { resolveMember } from '@semantics/resolve-names';
 import { RM_METADATA_NAME, VERIFICATION_METHOD_VALUES, negatedClauseExpression } from '@semantics/requirements';
 import { VERIFICATION_METHOD_DEF } from '@semantics/verify';
 import type { AstNode, CstNode } from 'langium';
@@ -95,6 +96,7 @@ import {
   refineParserError,
   renderHint,
 } from './diagnostic-codes';
+import { keywordsAsNames, type KeywordAsName } from './keyword-names';
 import type {
   AcceptClause,
   Body,
@@ -628,7 +630,7 @@ function resolveChainEnd(
   // Every LATER segment stays with walkChain for the same reason: it prefers
   // containment and materialises per inherited hop.
   for (const s of scopes) {
-    const hit = resolveName(model, s, head);
+    const hit = resolveMember(model, s, head);
     if (!hit) continue;
     const scopeEl = s === null ? undefined : model.get(s);
     const inherited =
@@ -1004,6 +1006,8 @@ class Mapper {
    * different dimension — the lexer error itself is still reported.
    */
   source = '';
+  /** Where a keyword stands in the place of a name; it has been said of each. */
+  private readonly keywordOffsets = new Set<number>();
   lexerErrorOffsets: number[] = [];
 
   /**
@@ -2636,13 +2640,15 @@ class Mapper {
     const declaredName = this.bareVerifyClauses.get(el.id);
     if (declaredName === undefined) return true;
     if (isRequirementKind(target.eClass)) return true;
+    // `verify Deep::near;` names it by a path, where `verify 'a::b';` does by one name.
+    const byPath = typeof el.attrs.targetRef === 'string' && qualifiedSegments(el.attrs.targetRef).length > 1;
     this.model.update(el.id, {
       eClass: 'ConstraintUsage',
       declaredName,
       source: [],
       target: [],
     });
-    this.model.setAttrs(el.id, { targetRef: undefined, requirementRole: 'verify' });
+    this.model.setAttrs(el.id, { targetRef: undefined, requirementRole: 'verify', ...(byPath ? { byPath } : {}) });
     return false;
   }
 
@@ -2758,6 +2764,7 @@ class Mapper {
         this.create('Comment', {
           ownerId: ownerId ?? undefined,
           declaredName: unquoteName(cm.name),
+          ...(cm.shortName !== undefined ? { declaredShortName: unquoteName(cm.shortName) } : {}),
           attrs: cmAttrs,
         });
         return;
@@ -2778,6 +2785,7 @@ class Mapper {
         this.create('TextualRepresentation', {
           ownerId: ownerId ?? undefined,
           declaredName: unquoteName(tr.name),
+          ...(tr.shortName !== undefined ? { declaredShortName: unquoteName(tr.shortName) } : {}),
           attrs: trAttrs,
         });
         return;
@@ -2962,7 +2970,7 @@ class Mapper {
     const owner = ownerId != null ? this.model.get(ownerId) : undefined;
     // The first unnamed `doc` is the requirement's statement; a named one, or a second, is a note of its own beside it.
     const ofRequirement = owner?.eClass === 'RequirementUsage' || owner?.eClass === 'RequirementDefinition';
-    if (owner && ofRequirement && node.name === undefined && owner.attrs.text === undefined && body !== '') {
+    if (owner && ofRequirement && node.name === undefined && node.shortName === undefined && owner.attrs.text === undefined && body !== '') {
       this.model.setAttrs(owner.id, { text: body, ...(node.locale !== undefined ? { textLocale: node.locale } : {}) });
     } else {
       // F-follow-up: `doc name /* … */` carries an optional name — preserve it
@@ -2971,6 +2979,7 @@ class Mapper {
       this.create('Documentation', {
         ownerId: ownerId ?? undefined,
         declaredName: docName,
+        ...(node.shortName !== undefined ? { declaredShortName: unquoteName(node.shortName) } : {}),
         attrs: { body, ...(ofRequirement ? { note: true } : {}), ...(node.locale !== undefined ? { locale: node.locale } : {}) },
       });
     }
@@ -3010,6 +3019,70 @@ class Mapper {
       code,
       found: form,
       hint: hint ?? renderHint(code, { found: form }),
+      ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
+    });
+  }
+
+  /** Say where a member ends with no `;`: what follows it is read as one of its own, a value cut short among them (`= 2 t;`). */
+  sayUnended(ast: AstNode): void {
+    if (this.lexerErrorOffsets.length > 0) return;
+    const queue: AstNode[] = [ast];
+    for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
+      for (const [key, held] of Object.entries(node)) {
+        if (key.startsWith('$')) continue;
+        const inside = (Array.isArray(held) ? held : [held]).filter((c): c is AstNode => typeof c === 'object' && c !== null && '$type' in c);
+        queue.push(...inside);
+        if (key === 'members') inside.forEach((c, i) => this.sayIfUnended(c, inside[i + 1]));
+        // `enum def E { red; blue }`: the last name is no result, for only a calculation, a constraint or an action has one.
+        const of = node.$container as Definition | undefined;
+        if (node.$type === 'Body' && key === 'expr' && of?.$type === 'Definition' && OF_NO_RESULT.has(of.keyword ?? '') && /^(?:\w+|'[^']*')$/.test(inside[0]?.$cstNode?.text ?? '')) this.sayIfUnended(inside[0]!, undefined);
+      }
+    }
+  }
+
+  /** A keyword where a name is to be ({@link keywordsAsNames}). */
+  sayKeyword({ word, offset }: KeywordAsName, severity: 'error' | 'warning'): void {
+    this.keywordOffsets.add(offset);
+    const before = this.source.slice(0, offset).split('\n');
+    const start = { line: before.length, column: before[before.length - 1]!.length + 1, offset };
+    const code = 'mapper/keyword-as-name';
+    this.diagnostics.push({
+      message: `\`${word}\` is a keyword here, so it is not read as a name. In quotes it is one: \`'${word}'\`.`,
+      line: start.line,
+      column: start.column,
+      severity,
+      source: 'mapper',
+      code,
+      found: word,
+      hint: renderHint(code, { found: word }),
+      range: { start, end: { line: start.line, column: start.column + word.length, offset: offset + word.length } },
+    });
+  }
+
+  private sayIfUnended(node: AstNode, next: AstNode | undefined): void {
+    const written = node.$cstNode;
+    if (next?.$cstNode !== undefined && this.keywordOffsets.has(next.$cstNode.offset)) return;
+    if (written === undefined || /(?:[;}]|\*\/)$/.test(this.source.slice(Math.max(written.offset, written.end - 2), written.end)) || endedByTheNext(node, next, this.source)) return;
+    if (node.$type === 'Definition' && this.ownedCrossPair(node as Definition)?.head === node) return;
+    const code = 'mapper/no-semicolon';
+    const one = (n: AstNode): string => (n.$cstNode?.text ?? '').replace(/\s+/g, ' ');
+    const text = one(node);
+    const rest = next === undefined ? '' : one(next);
+    const said = text.length > 80 ? `… ${text.slice(-78)}` : text;
+    const number = /=\s*([-+]?\d[\d.]*(?:[eE][-+]?\d+)?)$/.exec(text)?.[1];
+    const unit =
+      number === undefined || next === undefined || !/^\w+;?$/.test(rest)
+        ? ''
+        : written.end === next.$cstNode?.offset
+          ? ' A number is written in decimal digits, with nothing between them.'
+          : ` A unit is written in brackets: \`${number} [${rest.replace(';', '')}]\`.`;
+    this.diagnostics.push({
+      message: `No \`;\` stands after \`${said}\`${next === undefined ? '' : `, so \`${rest.length > 40 ? `${rest.slice(0, 38)}…` : rest}\` is read as a declaration of its own`}.${unit}`,
+      ...posOf(node),
+      severity: 'warning',
+      source: 'mapper',
+      code,
+      hint: renderHint(code, {}),
       ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
     });
   }
@@ -4425,7 +4498,7 @@ class Mapper {
       return (
         a.keyword === undefined && !a.isDef && a.name !== undefined && a.shortName === undefined &&
         (a.prefixes ?? []).length === 1 && a.prefixes[0] === 'end' && a.prefixMeta.length === 0 &&
-        a.body === undefined && a.specializations.length === 0 && a.valueOp === undefined && a.preMult.length === 0 &&
+        a.body === undefined && a.valueOp === undefined && a.preMult.length === 0 &&
         a.endMult.length === 0 && a.$cstNode?.text?.trimEnd().endsWith(';') === false &&
         !b.isDef && b.name !== undefined && b.succession === undefined && b.endMult.length === 0 &&
         // `end inCart [0..1] item cart : ShoppingCart [1];` has a kind keyword there (§8.2.2.7: any usage may follow the prefix).
@@ -4809,7 +4882,9 @@ class Mapper {
       const cm = readableMultiplicities(head.multiplicity);
       if (cm.length) crossAttrs.multiplicity = cm[cm.length - 1]!;
       if (head.modifiers.length) crossAttrs.modifiers = [...head.modifiers];
-      this.create('ReferenceUsage', { ownerId: el.id, declaredName: unquoteName(head.name), attrs: crossAttrs });
+      const cross = this.create('ReferenceUsage', { ownerId: el.id, declaredName: unquoteName(head.name), attrs: crossAttrs });
+      // `end c : T1 ref e : U;`: the end is the e, and the c is what crosses to it (SysML v2 §8.2.2.7 EndUsagePrefix).
+      for (const spec of head.specializations) this.applySpecialization(cross, spec);
     }
 
     // Specializations (resolved against the model built so far).
@@ -5214,6 +5289,19 @@ function negationKeepsMember(m: Member): boolean {
 
 /* ───────────────────────────── public entry ─────────────────────────────── */
 
+/** What has no result, so that a name at the end of its body is a declaration. */
+const OF_NO_RESULT: ReadonlySet<string> = new Set(['enum', 'part', 'item', 'attribute', 'port', 'occurrence', 'connection', 'interface', 'allocation', 'metadata']);
+
+/** Is `node` a part of a statement that `next` goes on with, as the grammar cuts it: `accept S` `then on;`, `action a` `send x;`? */
+function endedByTheNext(node: AstNode, next: AstNode | undefined, source: string): boolean {
+  if (next?.$cstNode === undefined) return false;
+  const head = source.slice(node.$cstNode!.offset, node.$cstNode!.end);
+  const then = /^\w*/.exec(source.slice(next.$cstNode.offset))![0];
+  if (/^(?:(?:public|private|protected)\s+)?accept\b/.test(head)) return then === 'then';
+  if (/^(?:then\s+)?(?:#?[\w:.]+\s+)*?action\b/.test(head)) return /^(?:send|accept|assign|if|while|loop|for|terminate)$/.test(then);
+  return /^frame$/.test(head.trim()) && then === 'concern';
+}
+
 /**
  * Parse SysML v2 textual notation into a {@link Model} with diagnostics, using
  * the Langium grammar + this AST->Model mapper. Drop-in replacement for the
@@ -5326,7 +5414,14 @@ export function astToModel(text: string): ParseResult {
     parserErrors.length > 1
       ? parserErrors.filter((e) => e.name !== 'NotAllInputParsedException')
       : parserErrors;
-  for (const e of meaningfulParserErrors.length > 0 ? meaningfulParserErrors : parserErrors) {
+  // `attribute class;`: one sentence of the word in place of what the parser made of it.
+  const inPlaceOfNames = keywordsAsNames(text);
+  for (const k of inPlaceOfNames) mapper.sayKeyword(k, parserErrors.length > 0 ? 'error' : 'warning');
+  const ofAKeyword = (offset: number | undefined): boolean => inPlaceOfNames.some((k) => k.offset === offset);
+  const others = (meaningfulParserErrors.length > 0 ? meaningfulParserErrors : parserErrors).filter(
+    (e) => !ofAKeyword(e.token?.startOffset) && !ofAKeyword((e as { previousToken?: TokenSpan }).previousToken?.startOffset),
+  );
+  for (const e of others) {
     const tok = e.token;
     const code = codeForParserError(e.name);
     const expected = expectedFromMessage(e.message);
@@ -5394,6 +5489,7 @@ export function astToModel(text: string): ParseResult {
   // faulty declaration's text begins (the parser stops one token PAST the
   // mistake), which is the only handle on the text recovery skipped —
   // `resyncedTokens` is always empty.
+  if (parserErrors.length === 0) mapper.sayUnended(ast);
   const faultErrors = parserErrors
     .map((e) => ({
       tokenOffset: e.token?.startOffset,

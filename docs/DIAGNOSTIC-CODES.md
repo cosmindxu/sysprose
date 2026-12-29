@@ -197,6 +197,20 @@ The tokens form a legal declaration, but the model this tool builds has nowhere 
 - **Fires when:** A statement is legal SysML v2, and no check of this tool uses it: what a view exposes (`expose vehicle::**;`, §7.26), a filter condition (`filter @Safety;` or in the brackets of an import, §7.5.4), an allocation with no ends or with more than two (§7.15), or the kind that a user-defined keyword gives a definition with no reserved word (`#situation def Failure;`, §7.27.4). It is written back unchanged on save. The message says what follows from leaving it out: a filter, say, hides no member here.
 - **Hint given:** Nothing has to change. No verdict rests on {found}: read the results as if the statement were not there.
 
+### `mapper/keyword-as-name`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A word that is a keyword of this tool or of KerML stands where a name is to be (`attribute class;`).
+- **Hint given:** Write the word in quotes: `'{found}'`. It is the same name, and every SysML v2 tool reads it.
+
+### `mapper/no-semicolon`
+
+- **Severity:** warning
+- **Source:** mapper
+- **Fires when:** A declaration or a statement ends without the `;` that SysML v2 asks for. It is read as if the `;` were there, so what follows on the line is a declaration of its own: `attribute load : MassValue = 2 t;` is a load of 2 and a feature called `t`, and `= 1_000;` is 1.
+- **Hint given:** Write a `;` where the declaration ends. A unit is written in brackets after its number: `2 [t]`.
+
 ### `mapper/satisfy-declares`
 
 - **Severity:** warning
@@ -772,6 +786,20 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Fires when:** A variation usage is typed by a variation definition (`variation part e : EngineChoices`), or subsets, reference-subsets or redefines a variation definition or a variation usage (`variation part e :> base`, `variation part :>> base`); a `variant x;` reference form is not read. SysML v2 §8.4.2.3 forbids a variation usage to specialize a variation definition; Annex A.12 writes the form but contradicts the normative text, and Sysprose follows the text.
 - **Hint given:** Type the usage by a non-variation definition and list the variants in the usage, or make it a plain usage typed by the variation definition.
 
+### `validation/one-subject`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A requirement or a case declares more than one subject. SysML v2 allows one (§8.3.21.8).
+- **Hint given:** Keep one `subject`. Something else a requirement is about may be a feature of the subject, an `actor` or a `stakeholder`.
+
+### `validation/satisfy-no-requirement`
+
+- **Severity:** warning
+- **Source:** validation
+- **Fires when:** A `satisfy` statement names something that is not a requirement.
+- **Hint given:** Name a requirement: `satisfy <requirement> by <part>;`. The requirement stands first.
+
 ### `validation/requirement-subject`
 
 - **Severity:** warning
@@ -820,6 +848,13 @@ The file parsed, but the model it describes breaks a rule. Each code matches a r
 - **Source:** validation
 - **Fires when:** A connector endpoint does not resolve to a feature.
 - **Hint given:** Connect features (parts, ports, attributes), not definitions.
+
+### `validation/number-not-kept`
+
+- **Severity:** info
+- **Source:** validation
+- **Fires when:** A number is too large or too small for this tool to calculate with (`1e400`).
+- **Hint given:** Nothing is wrong with the file. Use another unit or scale if the checks are to work with the number.
 
 ### `validation/value-type-mismatch`
 
@@ -1644,4 +1679,4 @@ The palette's own status rows (`src/ui/checks.ts`). These are NOT derived from s
 
 ---
 
-*221 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*
+*226 codes. Generated from `src/text/langium/diagnostic-codes.ts`.*

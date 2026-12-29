@@ -70,7 +70,7 @@ export function placeLineComments(
   const cst = root.$cstNode;
   if (cst === undefined) return { placed, notKept: [] };
   const comments = [...CstUtils.streamCst(cst)].filter(
-    (n): n is LeafCstNode => 'hidden' in n && n.hidden === true && 'tokenType' in n && /^(SL_COMMENT|ML_NOTE)$/.test((n as LeafCstNode).tokenType.name),
+    (n): n is LeafCstNode => 'hidden' in n && n.hidden === true && 'tokenType' in n && /^(SL_COMMENT|ML_NOTE|ML_COMMENT)$/.test((n as LeafCstNode).tokenType.name),
   );
   if (comments.length === 0) return { placed, notKept: [] };
   const source = cst.root.fullText;
@@ -91,7 +91,8 @@ export function placeLineComments(
     for (let i = lo; i < comments.length && comments[i].end <= to; i++) if (left.has(comments[i])) out.push(comments[i]);
     return out;
   };
-  const text = (c: LeafCstNode): string => c.text.trimEnd();
+  // A `/* … */` between two words of a statement, which is no element there, stands above it as a note, or it would become one.
+  const text = (c: LeafCstNode): string => (c.tokenType.name === 'ML_COMMENT' ? `/${c.text}` : c.text.trimEnd());
 
   const walk = (list: AstNode[], from: number, to: number, owner: ElementId | undefined): void => {
     let cursor = from;
@@ -99,6 +100,11 @@ export function placeLineComments(
     let carried: LeafCstNode[] = [];
     const take = (gap: LeafCstNode[]): void => {
       for (const c of gap) {
+        // One inside the result of a body (`{ x <= //* limit */ 3.0 }`) is in the text of that.
+        if (owner !== undefined && holds(owner, c.text.trimEnd())) {
+          left.delete(c);
+          continue;
+        }
         // On the line the last member ends on, and the only one there: it is about that member.
         const behind = previous !== undefined && carried.length === 0 && slot(previous).after === undefined && !source.slice(cursor, c.offset).includes('\n');
         if (behind) {
@@ -121,7 +127,7 @@ export function placeLineComments(
         // What the bodies inside left: a comment between two words of this statement.
         for (const c of between(mc.offset, mc.end)) {
           // One in an expression kept as its own text (`= ( //* ... */ );`) is there already.
-          if (!holds(id, text(c))) slot(id).before = [...(slot(id).before ?? []), text(c)];
+          if (!holds(id, c.text.trimEnd())) slot(id).before = [...(slot(id).before ?? []), text(c)];
           left.delete(c);
         }
         previous = id;

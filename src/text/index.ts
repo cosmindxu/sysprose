@@ -13,8 +13,7 @@
  */
 
 // Parser: Langium grammar + AST->Model mapper.
-export { astToModel as parseModel } from './langium/map-to-model';
-export { astToModel as parseModelLangium } from './langium/map-to-model';
+export { parseModel, parseModel as parseModelLangium } from './parse-model';
 
 // Post-type-binding connector endpoint pass: call AFTER resolveTypeReferences
 // so chains through library-bound types resolve too (see the UI store).
@@ -61,5 +60,5 @@ export { lex } from './lexer';
 export type { Token, TokenKind } from './lexer';
 
 // Convenience aliases matching the architecture-plan §4 short names.
-export { astToModel as parse } from './langium/map-to-model';
+export { parseModel as parse } from './parse-model';
 export { serializeModel as serialize } from './serializer';
