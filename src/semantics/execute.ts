@@ -46,6 +46,7 @@ import { quantityRefsIn } from './units-eval';
 // §3.8); the interpreter imports them back and takes the FIRST enabled
 // transition, which is the tie-break it always had.
 import { rootConfig, regionsAllFinal } from './mc/parallel';
+import { RunNumber, plainOf, sameHeldValue, showPlain } from './run-number';
 import { type Orders, entryOrders, inputOrders, regionsAfter, stepOrders, storeKey } from './mc/region-orders';
 import {
   SUCCESSION_KINDS,
@@ -294,14 +295,14 @@ export function runActionFlow(
   for (const n of [...valueStore.keys()]) if (anyOf(n) === n || n === anyOf() || model.get(n.slice(1)) !== undefined) valueStore.delete(n);
   // One value is shown once, under the name its step has here.
   const shown = combinedScope(model, action);
-  for (const n of [...valueStore.keys()]) if (n.includes('.') && shown.known(n) !== n && valueStore.has(shown.known(n)) && Object.is(valueStore.get(n), valueStore.get(shown.known(n)))) valueStore.delete(n);
+  for (const n of [...valueStore.keys()]) if (n.includes('.') && shown.known(n) !== n && valueStore.has(shown.known(n)) && sameHeldValue(valueStore.get(n), valueStore.get(shown.known(n)))) valueStore.delete(n);
   return {
     steps: res.steps,
     edgesFired: res.edgesFired,
     complete: res.complete && ctx.unread.length === 0,
     ...(ctx.unread.length > 0 ? { unread: ctx.unread } : {}),
-    valueStore,
-    valueById,
+    valueStore: showPlain(valueStore),
+    valueById: showPlain(valueById),
     iterations: ctx.iterations,
     depth: ctx.maxReachedDepth,
   };
@@ -1117,7 +1118,7 @@ function ownsIn(model: Model, el: ElementRecord, members: readonly ElementRecord
       hidden = hiddenChanges(elsewhere, store, scope).filter((k) => !store.has(k));
       for (const [n, f] of own) {
         budget.lost.delete(n);
-        const v = brought.has(n) ? (passes > 0 && budget.brought.get(f.id) === false ? undefined : brought.get(n)) : literalValueOf(f) === undefined ? undefined : inside(n);
+        const v = brought.has(n) ? (passes > 0 && budget.brought.get(f.id) === false ? undefined : brought.get(n)) : literalOr(f, () => inside(n));
         if (v !== undefined || brought.has(n)) store.set(n, v);
         else store.delete(n);
       }
@@ -1502,6 +1503,12 @@ function enterBehavior(ctx: WalkContext, around: RunScope, step: ElementRecord, 
 /** The names a step is called by: its own, and those of the steps it stands in the place of. */
 const namesOfStep = (model: Model, step: ElementRecord): string[] => [...new Set([step, ...redefinedClosure(model, step)].flatMap((g) => g.declaredName ?? []))];
 
+/** The number written for `f`, where the double is not all of it; else what `read` gives it, where it has a literal. */
+function literalOr(f: ElementRecord, read: () => unknown): unknown {
+  const v = literalValueOf(f);
+  return v === undefined || v instanceof RunNumber ? v : read();
+}
+
 /** Seed the FEATURE-ID value store from the literal pin/feature values in `behavior`. */
 function seedStoreById(
   model: Model,
@@ -1806,7 +1813,8 @@ function propagateFlows(ctx: WalkContext, flows: FlowEdge[], scope: RunScope): v
 
 /** Coerce a value to a number, or `undefined` when it is not numeric. */
 function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  const n = plainOf(v);
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
 }
 
 /** Kahn topological sort; leftover (cycle) nodes appended in declaration order. */
@@ -2196,7 +2204,7 @@ function runStateMachineChecked(
     visited: res.visited,
     fired: res.fired,
     performed,
-    valueStore,
+    valueStore: showPlain(valueStore),
     activeStates: res.finalState !== null ? [res.finalState] : [],
     finalState: res.finalState,
     completionBudgetHit: res.completionBudgetHit,
@@ -2737,7 +2745,7 @@ function runHierMachine(
     visited,
     fired,
     performed,
-    valueStore: store,
+    valueStore: showPlain(store),
     activeStates: leaves.filter((s): s is ElementId => s !== null),
     finalState: leaves[0] ?? null,
     clock: clockRef.clock,

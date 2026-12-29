@@ -35,11 +35,13 @@
  */
 
 import { noteText } from '../run-value';
+import { evaluateDecided, statedRational, type DecidedResult } from '../exact';
+import { errOf, exactOf, kept as keptNumber, plainOf } from '../run-number';
 import { anyOf, isRunScope, runScope, givenNearer, scopeOver, readInInstance, valueInRun, withNames, type RunScope } from '../run-scope';
 import { isKindOf } from '../metaclasses';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, redefinedBy, redefinedClosure } from '../inheritance';
 import { type ElementId, type ElementRecord, type Model, isUsage, unquoteName } from '@core/index';
-import { parseExpr, evaluate, readQuotedName, type ExprNode } from '../expr';
+import { parseExpr, readQuotedName, type ExprNode } from '../expr';
 import { namesReadIn } from '../relations';
 import { quantityRefsIn } from '../units-eval';
 import type { Scope } from '../evaluate-model';
@@ -127,7 +129,7 @@ export const CONTROL_EDGE_KINDS: ReadonlySet<string> = new Set([
 
 /** A store-aware {@link Scope}: the store (by name) shadows the static scope. */
 export function storeScope(store: ReadonlyMap<string, unknown>, scope: Scope): Scope {
-  return (name: string) => (store.has(name) ? store.get(name) : scope(name));
+  return (name: string) => plainOf(store.has(name) ? store.get(name) : scope(name));
 }
 
 /** Evaluate an expression string against the store, or `undefined` if unknown; a number in the unit of `into`, the name that takes it. */
@@ -137,12 +139,14 @@ export function evalStr(raw: unknown, store: ReadonlyMap<string, unknown>, scope
   if (s === '') return undefined;
   try {
     if (isRunScope(scope)) return valueInRun(s, store, scope, into);
-    const r = evaluate(parseExpr(s), storeScope(store, scope));
-    return 'value' in r ? r.value : undefined;
+    return keptOf(evaluateDecided(parseExpr(s), storeScope(store, scope), (name) => exactOf(store.has(name) ? store.get(name) : scope(name)), { errs: (name) => errOf(store.get(name)) }));
   } catch {
     return undefined;
   }
 }
+
+/** What an expression comes to, as a run holds it. */
+const keptOf = (r: DecidedResult): unknown => (!('value' in r) ? undefined : typeof r.value === 'number' ? keptNumber(r.value, r.exact, r.err) : r.value);
 
 /**
  * `(1, 2, 3)` / `(a, b + 1)` — a sequence literal (KerML §8.4.4.10): its top-level comma-separated items, each
@@ -391,7 +395,8 @@ export function applyAssignment(
   const written = el.attrs.value ?? strAttr(el, 'expression');
   if (!target || written === undefined) return undefined;
   // `assign m := 2 [kg];` keeps its number and its unit apart.
-  const raw = typeof el.attrs.unit === 'string' ? `${typeof written === 'string' ? `(${written})` : String(written)} [${el.attrs.unit}]` : written;
+  const number = typeof written === 'number' ? keptNumber(written, statedRational(written, el.attrs.valueText)) : written;
+  const raw = typeof el.attrs.unit === 'string' ? `${typeof written === 'string' ? `(${written})` : String(written)} [${el.attrs.unit}]` : number;
   // A name two features share ({@link seedStore}) stays unknown. One whose earlier value was `lost` is given a new one.
   const kept = nameKept(store, scope, target);
   if (store.has(kept) && store.get(kept) === undefined && lost?.has(kept) !== true) return undefined;
@@ -1122,7 +1127,8 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   if (!feat) return undefined;
   const raw = feat.attrs.value;
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' || typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return keptNumber(raw, statedRational(raw, feat.attrs.valueText));
+  if (typeof raw === 'boolean') return raw;
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim();
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
@@ -1130,8 +1136,7 @@ export function literalValueOf(feat: ElementRecord | undefined): unknown {
   }
   // A self-contained literal expression (e.g. "5", "true") with no references.
   try {
-    const r = evaluate(parseExpr(s), () => undefined);
-    return 'value' in r ? r.value : undefined;
+    return keptOf(evaluateDecided(parseExpr(s), () => undefined));
   } catch {
     return undefined;
   }

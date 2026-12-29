@@ -42,6 +42,7 @@ import { runScope, scopeOver } from './run-scope';
 import { isNonNormativeStatement } from './statement-kind';
 import { solve } from './solver';
 import { reportedValues } from './run-value';
+import { heldIn } from './run-number';
 import { afterDuration, evalStr, isThing, machineRegion, regionScope } from './mc/config';
 import { ownsMachine } from './mc/explore';
 import { effectiveNameOf } from './inheritance';
@@ -554,9 +555,10 @@ function snapshotValues(store: Map<string, unknown>): { values: Record<string, S
 function checkConstraintsWithStore(
   model: Model,
   behaviorId: ElementId,
-  store: ReadonlyMap<string, unknown>,
+  shown: ReadonlyMap<string, unknown>,
   solved: ReadonlyMap<ElementId, number>,
 ): SimConstraintStatus[] {
+  const store = heldIn(shown);
   const inScope = new Set<ElementId>(model.descendants(behaviorId).map((e) => e.id));
   inScope.add(behaviorId);
   const out: SimConstraintStatus[] = [];
