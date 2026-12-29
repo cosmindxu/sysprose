@@ -219,10 +219,17 @@ function placesOf(model: Model, owner: ElementRecord, named: readonly ElementRec
 /** A path from the owner of a usage to the feature an end is connected to. */
 interface Connected { path: string; to: ElementId; }
 
-/** `lamp.i` for the `P::Fast::lamp.i` of a connection in P::Fast: Save writes a path so where a general has a feature of the first name too. */
+/**
+ * `lamp.i` for the `P::Fast::lamp.i` of a connection in P::Fast: Save writes a path so where a general has a feature of the first name
+ * too. Left as it is where something nearer has a feature of that name, which `lamp.i` would then be of.
+ */
 function fromHere(model: Model, u: ElementRecord, chain: string): string {
-  const around = model.ancestors(u.id).map((a) => `${effectiveQualifiedName(model, a.id)}::`).find((name) => chain.startsWith(name));
-  return around === undefined ? chain : chain.slice(around.length);
+  const around = model.ancestors(u.id).find((a) => chain.startsWith(`${effectiveQualifiedName(model, a.id)}::`));
+  if (around === undefined) return chain;
+  const rest = chain.slice(effectiveQualifiedName(model, around.id).length + 2);
+  const first = namesOf(rest)?.[0];
+  const nearest = first === undefined ? undefined : model.ancestors(u.id).find((a) => featureNamed(model, a.id, first) !== undefined);
+  return nearest?.id === around.id ? rest : chain;
 }
 
 /** What `u` itself connects to the end at each place; an empty list where it connects nothing there. */

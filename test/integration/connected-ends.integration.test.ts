@@ -173,6 +173,16 @@ describe('what a connection connects at each end, for a report that lists what i
 });
 
 describe('an interface written again in a special', () => {
+  // With the name of what is around it cut off, the path was that of the nearer one: 4.0, and `low` was proved.
+  it.each([
+    ['of its own', 'part x : B { port :>> p { attribute :>> dia = 14.0; } } part def Boat { part x : B { port :>> p { attribute :>> dia = 4.0; } } part y : B; interface i : F connect M::x.p to y.p; } part b : Boat;'],
+    ['it inherits', 'part x : B { port :>> p { attribute :>> dia = 14.0; } } part def Hull { part x : B { port :>> p { attribute :>> dia = 4.0; } } } part def Boat :> Hull { part y : B; interface i : F connect M::x.p to y.p; } part b : Boat;'],
+  ])('a path by the name of the package is not that of a nearer part of the name: %s', async (_name, body) => {
+    const text = `package M { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } ${body} assert constraint own { b.i.a.dia <= 5.0 } }`;
+    for (const { code } of (await verifyModel((await loadModelText(text)).model!, {})).results) expect(code).not.toBeNull();
+    const own = `package M { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } ${body.replace(/M::x/, 'z').replace('part x : B { port :>> p { attribute :>> dia = 14.0; } }', 'part z : B { port :>> p { attribute :>> dia = 14.0; } }')} constraint own { b.i.a.dia <= 5.0 } }`;
+    expect((await verifyModel((await loadModelText(own)).model!, {})).results.map((r) => r.code)).toContain('verification/refuted');
+  });
   it('is read as before once the model is saved and loaded again', async () => {
     // Save writes `P::Fast::x.p`, and the end was then not followed.
     const text = `package P { private import ScalarValues::*; port def NP { attribute dia : Real; } part def B { port p : NP; } interface def F { end a : NP; end b : NP; } part def Boat { part x : B; part y : B; interface i : F connect x.p to y.p; } part def Fast :> Boat { part :>> x { port :>> p { attribute :>> dia = 6.0; } } interface :>> i : F connect x.p to y.p; } part f : Fast; constraint own { f.i.a.dia <= 5.0 } }`;
