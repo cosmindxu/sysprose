@@ -459,6 +459,8 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   };
   const holdersOf = (type: ElementRecord): ElementRecord[] =>
     tops.all().filter((el) => isThing(el) && el.attrs.asked !== true && (conforms(model, el.id, type.id) || [...definitions.denote(el.id).values()].some((d) => conforms(model, d.reader, type.id))));
+  /** Is it one more of `type` that is asked about? */
+  const isAskedOf = (type: ElementRecord): boolean => model.require(r.roots[0]!).attrs.asked === true && conforms(model, r.roots[0]!, type.id);
   const alongside = new Set<ElementId>();
   /**
    * The things whose value `D::u` in `st` is, by the symbol all things of the type share: the one the model has. Asked of one more of the
@@ -467,8 +469,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
   const joinNamed = (st: Statement, type: ElementRecord): boolean => {
     if (!isMade) return join(effectiveQualifiedName(model, type.id), true);
     const holders = holdersOf(type);
-    const isOfAsked = model.require(r.roots[0]!).attrs.asked === true && conforms(model, r.roots[0]!, type.id);
-    if (isOfAsked || holders.length > 1) { if (isOneValue(st.rows[0]!)) for (const el of holders) alongside.add(el.id); return false; }
+    if (isAskedOf(type) || holders.length > 1) { if (isOneValue(st.rows[0]!)) for (const el of holders) alongside.add(el.id); return false; }
     return join(effectiveQualifiedName(model, (holders[0] ?? type).id), true);
   };
   const named = new Named(model);
@@ -671,6 +672,7 @@ function factsAbout<S extends Statement>(r: AskedReading, measure: string, measu
       if (st.contract === undefined && isSaidElsewhere(st) && isAboutThese(st)) joined = joinAll(placeOf(model, st.rows[0]!)) || joined;
       // So it does where a value is named by its type ({@link readByType}).
       for (const s of symbolsIn(st.rows)) if (!one.has(s) && named.types(st).includes(tops.of(s)!)) joined = joinNamed(st, tops.of(s)!) || joined;
+      for (const type of named.types(st)) if (isAskedOf(type)) joinNamed(st, type);
       for (const s of symbolsIn(st.rows)) symbols.add(s);
       if (isMadeOfThese(st)) make(st);
       grew = true;

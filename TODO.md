@@ -2655,6 +2655,8 @@ every reader, which is why comparing the readers never showed them.
       src/semantics/path-values.ts gives the part that text as a value, and `factsAbout` takes it for a reference it cannot follow).
 - [ ] **`bounds` reads a variation as one thing, and leaves it open where its variants say something of their own** (2026-12-29): with one
       reading for each variant the ends would be the widest of theirs, and a value beside it (`car.z`) would keep its own.
+- [ ] **`bounds` gives no end for a usage that specialises a usage** (2026-12-29, published version too): `part base : E { assert constraint {
+      x <= 3.0 } } part one :> base { assert constraint { x >= 1.0 } }`: `one.x` is from 1 to 3. The answer is undecided, and says so.
 - [ ] **A name at the root of a file, in no package, is not read in the relations there** (2026-12-29): with `part p : E;` and `attribute
       top : Real = 7.0;` in no package, `assert constraint { p.x <= top }` is `unresolved-name` in `verify`. `bounds` reads such a file as
       if it stood in one package (`inOnePackage` in src/semantics/bounds.ts), which the other commands could do as well.

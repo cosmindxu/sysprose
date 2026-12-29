@@ -691,6 +691,8 @@ describe('what is asked of one and said of others', () => {
     await holds(`${D} part w : D;`, ['P::D::u, P::E::x, p.x, w.u', [0, 0]]);
     await holds(`${D} part w : D { assert constraint { u >= 4.0 } }`, ['P::D::u', ['open', 'open']], ['p.x, w.u, P::E::x', ['vacuous', 'vacuous']]);
     expect((await report(await load(`${D} part w : D { assert constraint { u >= 4.0 } }`), 'P::D::u')).bounds[1]!.detail).toContain('`P::w`');
+    // And so it is asked of the other type it names.
+    await holds(`${D.replace('part p : E;', 'part p : E { assert constraint { x >= 4.0 } }')} part w : D;`, ['P::E::x', ['open', 'open']], ['p.x, w.u, P::D::u', ['vacuous', 'vacuous']]);
   }, 60_000);
   it('a usage of a usage has the values it has by it, though they are not read', async () => {
     const model = await load('part def E { attribute x : Real; } part base : E { assert constraint { x <= 3.0 } } part one :> base { assert constraint { x >= 1.0 } }');
