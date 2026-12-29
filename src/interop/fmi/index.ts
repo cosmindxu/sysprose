@@ -16,6 +16,7 @@ export { exportFmu, type FmuExport } from './export';
 export { zipStore, unzipStored, crc32, type ZipEntry } from './zip';
 export {
   parseModelDescription,
+  notImported,
   importFmiBlock,
   importFmiXml,
   readModelDescriptionFromFmu,

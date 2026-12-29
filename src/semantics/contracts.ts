@@ -1005,7 +1005,11 @@ function readBody(
     identity = body.node.kind === 'ref' && !body.hadUnit;
   }
   // A calculation's value body is a value, read as a feature's value is.
-  const readBy = { el, operands: assignTo === undefined, binding };
+  // A value that is a number alone (`load == 1`, for a default written `1.0 [g]` and read in an instance) is the amount the
+  // feature stores, in the unit it stores it in, as a literal's own row has it: no bare number beside a quantity.
+  const number = body.node.kind === 'unary' ? body.node.operand : body.node;
+  const isStored = assignTo !== undefined && number.kind === 'num' && !body.hadUnit;
+  const readBy = { el, operands: assignTo === undefined, binding: binding || isStored };
   const reading = gateRelation(model, node, nameToId, body.literals, body.hadUnit, memo, identity, shown, readBy);
   // A body that reads a name its own element declares is read by no surface
   // (shadowedNamesOf). Refused whatever the gates said, it keeps the variables

@@ -572,7 +572,7 @@ const CODES = [
     code: 'validation/modifier-not-read',
     source: 'validation',
     severity: 'info',
-    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Said so that no verdict is read as having taken it into account.',
+    when: 'A usage is written with a modifier the tool keeps and saves but no check or analysis reads: `portion`, `derived`, `var`, `event`, `member`, or `all` (sufficient, also on a definition). Or a usage has a definition written `abstract`, and a check reads one of its values at the default given there, which a special may replace. Said so that no verdict is read as having taken it into account.',
     hint: 'Nothing to fix if the keyword is meant; the checks judge the model as if it were absent.',
   },
   {
@@ -581,6 +581,20 @@ const CODES = [
     severity: 'info',
     when: 'A setting the tool keeps and saves but no check or analysis reads: the `to` target of a `send` or `perform` action or a `send … to` usage, an import filter (`import P::*[@M];`, names resolved as if unfiltered), a `first` prefix, or a `then` prefix with no action member before it to follow. Said so that no verdict is read as having taken it into account.',
     hint: 'Nothing to fix if the setting is meant; the checks judge the model as if it were absent.',
+  },
+  {
+    code: 'validation/constraint-value-not-read',
+    source: 'validation',
+    severity: 'info',
+    when: 'A constraint has its condition written as a value: `constraint c = m < 4;`. The text is kept and saved. A check, a proof and a report read the expression in the body of a constraint, so this one is judged by none.',
+    hint: 'Write the condition in the body: `constraint c { m < 4 }`.',
+  },
+  {
+    code: 'validation/name-looks-alike',
+    source: 'validation',
+    severity: 'warning',
+    when: 'A name can be taken for another: it holds characters that show nothing or turn the direction of the text (U+202E and its like, zero-width spaces; the joiners of scripts that write them are left alone), or a word of it mixes Latin letters with Cyrillic or Greek ones of the same shape, or two names of the model look the same and are not. Legal: a quoted name may hold any letter. The Greek letters of formulas (Δ, μ, Ω, ρ, ν, …) are not taken for Latin ones.',
+    hint: 'Type the name again with letters of one script, and in every place that uses it. The message gives the code of each character.',
   },
   {
     code: 'validation/library-name-not-imported',

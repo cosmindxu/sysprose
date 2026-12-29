@@ -38,6 +38,7 @@ export {
   whereUsed,
   impactClosure,
   promptsFor,
+  coveragePercent,
   orphanReport,
   CONNECTION_KINDS,
   connectivityReport,
@@ -283,6 +284,7 @@ export {
   scopedStaleness,
   sha256Hex,
   toolVersion,
+  toolLabel,
   verdictFor,
   // The file half of the lane: what is written into a model, what is read back
   // out of it, and whether it still holds (plan §3.10).

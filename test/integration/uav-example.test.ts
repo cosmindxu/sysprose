@@ -372,7 +372,10 @@ describe('examples/uav-isr.sysml — the reports say what they cannot see', () =
     expect(unit.quantityKind).toBe('ISQ::MassValue');
 
     const closure = impactClosure(model, mtow.id, 4);
-    expect(closure.impacted, 'still nothing to reach — the graph has no edge').toEqual([]);
+    // No edge says it, and the mass requirement reads `uav.mtow <= 25.0 [kg]` all the same.
+    expect(closure.impacted.filter((i) => i.depth === 1).map((i) => [i.element.qualifiedName, i.via])).toEqual([
+      ['UAVSurveillanceSystem::MassRequirement', 'Expression'],
+    ]);
     expect(closure.libraryExcluded, 'and nothing was dropped: the zero was true').toBe(0);
     expect(closure.unresolvedTypings, 'but ONE type could not be followed').toBe(1);
 

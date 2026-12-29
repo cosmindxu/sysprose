@@ -49,8 +49,9 @@ import { evaluate, parseExpr } from '../semantics/expr';
 import { configurationsSelecting, familyConfigurations, solveCutAny, variantGuard } from '../semantics/variability';
 import type { ExprNode } from '../semantics/expr';
 import { effectiveFeaturesWithLibrary } from '../semantics/featuring';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
+import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, isEnumeratedValue, redefinedBy, redefinedClosure } from '../semantics/inheritance';
 import { DIRECT_SUPERTYPES, isKindOf } from '../semantics/metaclasses';
+import { textReferencesTo } from '../semantics/text-references';
 import type { Diagnostic, ValidationRule } from './types';
 
 /** A feature's declared type element (a name in `attrs.type`/`typeRef`, else its FeatureTyping), `undefined` when absent or unresolved. */
@@ -199,7 +200,7 @@ function show(r: Range): string {
   return r.lo === r.hi ? `[${hi}]` : `[${r.lo}..${hi}]`;
 }
 
-function qualifiedLabel(model: Model, el: ElementRecord): string {
+export function qualifiedLabel(model: Model, el: ElementRecord): string {
   const parts: string[] = [];
   const seen = new Set<string>();
   let cur: ElementRecord | undefined = el;
@@ -350,7 +351,7 @@ function allDeclaredTypes(model: Model, featureId: ElementId): ElementId[] {
   return out;
 }
 
-const isUserElement = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
+export const isUserElement = (el: ElementRecord): boolean => el.attrs.isLibrary !== true && el.attrs.implicit !== true;
 
 /**
  * BD3 `subset-type-conformance`.
@@ -1940,6 +1941,14 @@ export const assignmentToConstant: ValidationRule = {
   },
 };
 
+/** The definitions `el` is typed by itself, not those above them: a special that is not abstract may stand for itself. */
+const definitionsAbove = (model: Model, el: ElementRecord): ElementRecord[] =>
+  model
+    .edgesFrom(el.id)
+    .filter((e) => e.eClass === 'FeatureTyping' && e.attrs.implicit !== true)
+    .flatMap((e) => (e.target ?? []).map((t) => model.get(t)))
+    .filter((d): d is ElementRecord => d !== undefined);
+
 /** Modifiers the parser keeps and Save writes back, and no check or analysis reads — each said, never dropped. */
 const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
   ['isPortion', 'portion', 'a portion of an occurrence (§7.9.2)'],
@@ -1950,6 +1959,48 @@ const UNREAD_MODIFIERS: ReadonlyArray<[string, string, string]> = [
   ['isMember', 'member', 'a member that is not a feature of its owner (§7.5)'],
   ['isSufficient', 'all', 'a sufficient type, classifying every instance with its features (KerML §7.3.2)'],
 ];
+
+const valueOf = (el: ElementRecord): unknown => el.attrs.valueText ?? el.attrs.value ?? el.attrs.defaultValue ?? el.attrs.initialValue;
+
+/**
+ * The value of `require constraint c = m < 4;`: the parser reads it as a nameless feature after the constraint, which has
+ * no body then. (`assume` and `assert` too.)
+ */
+function valueBeside(model: Model, el: ElementRecord): unknown {
+  if (el.attrs.declares !== 'constraint' || el.attrs.expression !== undefined || model.children(el.id).length > 0) return undefined;
+  const siblings = el.ownerId === null ? [] : model.children(el.ownerId);
+  const next = siblings[siblings.findIndex((s) => s.id === el.id) + 1];
+  if (next === undefined || next.declaredName !== undefined || next.attrs.keywordless !== true) return undefined;
+  return valueOf(next);
+}
+
+/**
+ * `constraint-value-not-read` — `constraint c = m < 4;`. The value of a constraint is not its condition: a check, a proof
+ * and a report read the expression in its body. Said, for the text looks like a condition that is judged. Info.
+ */
+export const constraintValueNotRead: ValidationRule = {
+  id: 'constraint-value-not-read',
+  description: 'A constraint has its condition written as a value (`constraint c = m < 4;`), which no check reads.',
+  severity: 'info',
+  run(model) {
+    const out: Diagnostic[] = [];
+    for (const el of model.all()) {
+      if (!isUserElement(el) || !(el.eClass === 'ConstraintUsage' || el.eClass === 'ConstraintDefinition')) continue;
+      // An actor and a stakeholder are read as constraints of that role: theirs is a value.
+      if (el.attrs.requirementRole === 'actor' || el.attrs.requirementRole === 'stakeholder') continue;
+      const value = valueOf(el) ?? valueBeside(model, el);
+      if (value === undefined || value === '') continue;
+      out.push({
+        id: `constraint-value-not-read#${out.length}`,
+        ruleId: 'constraint-value-not-read',
+        severity: 'info',
+        message: `${qualifiedLabel(model, el)} has a value, \`${String(value)}\`, and no check reads the value of a constraint: a check reads what its body says, \`{ ${String(value)} }\`.`,
+        elementId: el.id,
+      });
+    }
+    return out;
+  },
+};
 
 /**
  * `modifier-not-read` — a usage written with a modifier the tool accepts and keeps but does not read in any check:
@@ -1985,6 +2036,15 @@ export const modifierNotRead: ValidationRule = {
       // An abstract usage: its values are values of features that subset it (§7.6.3). A variation is abstract already, and a
       // connector may leave out its ends for it (`connector-endpoints`).
       if (el.attrs.isAbstract === true && el.attrs.isVariation !== true) say('abstract', 'its values are those of features that subset it, §7.6.3', 'the checks read it as they read one that is not');
+      else if (['PartUsage', 'ItemUsage', 'PortUsage'].includes(el.eClass)) {
+        const of = definitionsAbove(model, el).find((d) => d.attrs.isAbstract === true && d.attrs.isVariation !== true && isUserElement(d));
+        const at = of === undefined ? [] : effectiveFeatures(model, el.id).filter((f) => f.attrs.defaultValue === true && isUserElement(f) && textReferencesTo(model, f.id).references.length > 0);
+        if (of !== undefined && at.length > 0) {
+          const names = at.map((f) => `\`${effectiveNameOf(model, f)}\``);
+          const named = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+          out.push({ id: `modifier-not-read#${n++}`, ruleId: 'modifier-not-read', severity: 'info', message: `${qualifiedLabel(model, of)} is written \`abstract\`, so what ${qualifiedLabel(model, el)} stands for is of a special of it (KerML §7.3.2); the checks read ${named} at the default given there, which a special may replace.`, elementId: el.id });
+        }
+      }
       const words = Array.isArray(el.attrs.modifiers) ? el.attrs.modifiers.map(String) : [];
       if (words.includes('ordered')) say('ordered', 'its values have an order, §7.6.3', 'no check or analysis reads the order');
       if (words.includes('nonunique')) say('nonunique', 'a value may occur more than once, §7.6.3', 'it is checked against the feature it subsets and on an individual, and every count takes its values as distinct');

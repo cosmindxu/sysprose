@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useAppStore } from '../store';
+import { sayFmiNotes, useAppStore } from '../store';
 import { useRovingMenu } from './useRovingMenu';
 import { Collaborate } from './Collaborate';
 import { DriveMenu } from './DriveMenu';
@@ -439,6 +439,7 @@ export function Toolbar(): JSX.Element {
     try {
       const fmu = exportFmu(model, target);
       downloadBytes(fmu.fileName, fmu.data, 'application/octet-stream');
+      sayFmiNotes(fmu.description.notes);
     } catch (err) {
       console.error('FMU export failed', err);
     }
@@ -450,6 +451,7 @@ export function Toolbar(): JSX.Element {
     try {
       const md = fmiModelDescription(model, target);
       downloadText('modelDescription.xml', md.xml, 'application/xml;charset=utf-8');
+      sayFmiNotes(md.notes);
     } catch (err) {
       console.error('FMI description export failed', err);
     }

@@ -93,6 +93,8 @@ import {
 // re-export barrel never pulls in the Node-only "ws" relay (scripts/collab-server.ts).
 import {
   bindModelToDoc,
+  docHoldsModel,
+  watchRelay,
   connect as collabConnect,
   setLocalSelection,
   readPeers,
@@ -188,6 +190,9 @@ import {
   importModel as ioImportModel,
   loadDriveConfig,
   MIME_BY_EXTENSION,
+  ProjectInTheWay,
+  stampOf,
+  withStamp,
   type DriveFileRef,
   type ModelFormat,
   type ProjectStore,
@@ -222,7 +227,7 @@ import { resolveFullName } from '@semantics/bind';
 import { followNames, namesReadOtherwise, type NameReadOtherwise } from '@text/follow-names';
 import { quoteName } from '@text/serializer';
 import { said } from '@semantics/written-text';
-import { parseModelDescription, importFmiBlock } from '@interop/index';
+import { parseModelDescription, importFmiBlock, notImported } from '@interop/index';
 import { GENERATOR_ID, LEGACY_STORAGE_DB } from '../branding';
 import {
   fetchLinkedModel,
@@ -241,6 +246,7 @@ import {
   withFinalNewline,
   type DriveActions,
   type DriveNotice,
+  type DrivePrompt,
   type DriveState,
 } from './store.drive';
 
@@ -257,8 +263,15 @@ export type CollabPeer = Peer;
 
 /** Live collaboration state exposed to the panels. */
 export interface CollabState {
-  /** True once the WebSocket transport reports a live connection. */
+  /** True while this page is in the room and the relay answers: edits go to the room and come from it. */
   connected: boolean;
+  /**
+   * `joining`: asked to join, and the page does not know yet what the room holds, so nothing of the model is shared.
+   * `in`: the model on screen is the room's, also while the relay is out of reach (`connected` is false then).
+   */
+  phase?: 'joining' | 'in';
+  /** How many elements of the room this page cannot read, and left out. */
+  unread?: number;
   /** The room / document name currently joined (empty when disconnected). */
   room: string;
   /** The WebSocket relay base URL in use / to use. */
@@ -469,6 +482,11 @@ export interface AppState extends DriveActions {
    * in the repository. `browserDirty` does not read it; the tab's question does.
    */
   savedInVersions: boolean;
+  /**
+   * Where `savedText` is kept for good: in this browser (Save, Open ▾), in Google Drive, or nowhere — the model a session
+   * starts with, New, a link. For the word beside Save ({@link saveState}).
+   */
+  savedIn: 'browser' | 'drive' | null;
   projectName: string;
   queryResult: QueryResult | null;
   /** Bumps on every model mutation; selector hook for model-backed panels. */
@@ -718,7 +736,12 @@ export interface AppState extends DriveActions {
   regenerateText(): void;
 
   newProject(name?: string): void;
-  saveProject(name?: string): Promise<void>;
+  /**
+   * Store the project in this browser. Over a copy of that name this page neither opened nor saved, or one saved from
+   * another tab since, nothing is stored: the strip asks (`answerSaveOver`), and the call rejects with
+   * `ProjectInTheWay`. `over` is the stamp of the copy the user agreed to replace.
+   */
+  saveProject(name?: string, opts?: { over?: string }): Promise<void>;
   loadProject(name: string): Promise<void>;
   listProjects(): Promise<string[]>;
 
@@ -1394,6 +1417,9 @@ function solveUnknowns(model: Model, unknowns: AnalysisUnknown[]): Diagnostic[] 
   return out;
 }
 
+/** What a reader has to know of a value that is one root of several, or nothing. */
+const rootNote = (roots: string[] | undefined): string => (roots === undefined ? '' : ` (one root of ${roots.map((r) => `\`${r}\``).join(', ')}, which may have others)`);
+
 /** The value rows: an instance value folds per feature past five, keeping the first three paths. */
 function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
   const out: Diagnostic[] = [];
@@ -1408,7 +1434,7 @@ function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
         id: `solve#value#${out.length}`,
         ruleId: 'solve',
         severity: 'info',
-        message: `value: ${v.element.declaredName || v.element.qualifiedName || v.element.id} = ${v.value}`,
+        message: `value: ${v.element.declaredName || v.element.qualifiedName || v.element.id} = ${v.value}${rootNote(v.severalRoots)}`,
         elementId: v.element.id,
       });
     }
@@ -1420,7 +1446,7 @@ function solveValues(model: Model, values: SolvedValue[]): Diagnostic[] {
           id: `solve#value#${out.length}`,
           ruleId: 'solve',
           severity: 'info',
-          message: `value: ${v.element.qualifiedName} = ${v.value}`,
+          message: `value: ${v.element.qualifiedName} = ${v.value}${rootNote(v.severalRoots)}`,
           elementId: v.element.id,
         });
       }
@@ -1516,7 +1542,7 @@ function analysisDiagnostics(model: Model, report: AnalysisReport): Diagnostic[]
     severity: 'info',
     message: `MoE: ${mo.name || mo.id} = ${mo.value ?? '(unknown)'}${
       mo.unit ? ` [${mo.unit}]` : ''
-    }${mo.dimension ? ` {${mo.dimension}}` : ''}`,
+    }${mo.dimension ? ` {${mo.dimension}}` : ''}${rootNote(mo.severalRoots)}`,
     elementId: mo.id,
   }));
   // An unjudged relation is not a satisfied one: saying "all satisfied" beside
@@ -1852,14 +1878,20 @@ function collabDefaultsFromUrl(): { url: string; room: string | null } {
 /** Live transport handles kept OUTSIDE React state (never serialized / snapshotted). */
 interface CollabRuntime {
   doc: Y.Doc;
-  binding: ModelDocBinding;
+  /** Null until the page knows what the room holds: the model on screen is not the room's before. */
+  binding: ModelDocBinding | null;
   conn: CollabConnection;
   onAwareness: () => void;
   onStatus: (e: { status: string }) => void;
-  /** Unsubscribe the model listener that refreshes panels on remote CRDT applies. */
-  unsubModelRev: () => void;
+  /** Unsubscribe the model listener that refreshes panels on remote CRDT applies, and the watch over the relay. */
+  unsubscribe: Array<() => void>;
 }
 let collabRuntime: CollabRuntime | null = null;
+
+/** The model on screen is a room's: other people change it, and get what is changed here. */
+function modelIsRooms(): boolean {
+  return collabRuntime !== null && collabRuntime.binding !== null;
+}
 
 /* ─────────────────────────────── Store factory ──────────────────────────── */
 
@@ -1876,7 +1908,7 @@ const initialServer = new SysmlApiServer(initialModel);
 /** The sample's text: the Text view's first contents, and the text the session starts saved at. */
 const initialText = textView(initialModel, '');
 
-// Coalesce the per-mutation RECOMPUTE — validation (88 rules), textual
+// Coalesce the per-mutation RECOMPUTE — validation (90 rules), textual
 // re-serialization, and the ELK diagram rebuild — into a single pass after a
 // burst of edits settles, instead of running all three synchronously on every
 // edit (findings C4, C5, L6 — the dominant large-model cost). `rev` is bumped
@@ -2040,6 +2072,53 @@ const savesBeingStored = new Set<{ saved: string | null }>();
  * while the file downloaded (`driveOpen`).
  */
 let sdkEditCount = 0;
+
+/**
+ * The project this page works on, as this browser holds it: the name it was opened or saved under here, and the stamp of
+ * that copy; nulls for one this page has not stored. Save overwrites that copy alone ({@link AppState.saveProject}). One
+ * object for as long as the project is the same: New, Open, Import, a link and a file begin another ({@link workOn}), and
+ * the Undo of one of them brings the object back with the model, as its later saves left it.
+ */
+interface ProjectInHand {
+  name: string | null;
+  stamp: string | null;
+  /** The stamps of this page's own saves of it the browser has not answered yet. */
+  storing?: string[];
+}
+let inHand: ProjectInHand = { name: null, stamp: null };
+/** The project an Undo or Redo snapshot is of. */
+const inHandOfSnapshot = new WeakMap<object, ProjectInHand>();
+/** How many changes came from a room this session, and how many had when an Undo or Redo snapshot was taken. */
+let changesOfRoom = 0;
+const roomChangesAtSnapshot = new WeakMap<object, number>();
+/** The project a commit of this session is of, for the branch switch that loads it. */
+const inHandOfCommit = new Map<string, ProjectInHand>();
+
+/** The model on screen is of `project` now: a question about saving the one before is over. */
+function workOn(project: ProjectInHand = { name: null, stamp: null }): void {
+  if (project === inHand) return;
+  inHand = project;
+  if (useAppStore.getState().drive.prompt?.kind === 'save-over') {
+    useAppStore.setState((s) => ({ drive: { ...s.drive, prompt: null } }));
+  }
+}
+
+/** A mark no other save has: of the time and of chance (`crypto.randomUUID` is missing on a plain `http:` address). */
+function newStamp(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
+/** Rows of a run, of Solve or of a refused import, which the next command replaces; the others are of the model. */
+const COMMAND_ROWS: ReadonlySet<string> = new Set(['simulate', 'solve', 'fmi-import', 'parse']);
+
+/**
+ * The rows about the model a command that adds rows of its own leaves standing: what validation, or Check, found of the
+ * model as it is. What is violated stays listed while it is true. The parse rows are not among them: the caller puts
+ * those that stand first ({@link standingParseRows}).
+ */
+function modelRows(rows: readonly Diagnostic[]): Diagnostic[] {
+  return rows.filter((d) => !COMMAND_ROWS.has(d.ruleId));
+}
 
 /**
  * Run the recompute an edit is still waiting on NOW, with the force flag that
@@ -2319,7 +2398,7 @@ export const useAppStore = create<AppState>((set, get) => {
           // changes it directly. Settled where it ends. Not in a room: a peer's edit arrives here too, and its sender
           // settles it (the settle's moves come as edits, docs/USER-GUIDE.md). Nor the binding of references an open or a
           // library merge does ({@link whileBindingReferences}).
-          if (collabRuntime !== null || bindingReferences > 0) return;
+          if (modelIsRooms() || bindingReferences > 0) return;
           settleNow(
             model,
             events.filter((ev) => ev.type !== 'reset' && ev.type !== 'order' && ev.element?.attrs.isLibrary !== true),
@@ -2387,6 +2466,8 @@ export const useAppStore = create<AppState>((set, get) => {
         ? withPins(user, opts.pins ? get().diagramPins : undefined, get().projectName)
         : user;
     keepReadingOf(snap, model);
+    inHandOfSnapshot.set(snap, inHand);
+    roomChangesAtSnapshot.set(snap, changesOfRoom);
     const next = [...undoStack, snap];
     if (next.length > UNDO_LIMIT) next.splice(0, next.length - UNDO_LIMIT);
     set({ undoStack: next, redoStack: [] });
@@ -2576,7 +2657,9 @@ export const useAppStore = create<AppState>((set, get) => {
         const step = job.steps.next();
         if (step.done) {
           analysis = null;
-          set({ diagnostics: [...standingParseRows(model), ...step.value], analysisRunning: null });
+          // Solve says what its own relations came to; what else is violated stays beside it.
+          const kept = job.kind === 'solve' ? modelRows(get().diagnostics) : [];
+          set({ diagnostics: [...standingParseRows(model), ...step.value, ...kept], analysisRunning: null });
           return;
         }
         if (job.gaveWay < GIVES_WAY && taskEnds(step.value, performance.now() - started)) {
@@ -2638,15 +2721,15 @@ export const useAppStore = create<AppState>((set, get) => {
    * goes where Save writes it, as a terminal and every copy list it; nothing
    * to do after an edit that added or moved nothing), bump `rev` immediately so
    * model-backed panels refresh, then schedule the coalesced recompute
-   * (diagnostics + text + diagram). The text buffer is force-refreshed,
-   * discarding any unapplied text edits (historical behavior) — but for
-   * `keepTyped`: a field's change that could not apply the text typed in the
-   * Text view first leaves it standing ({@link typedTextFirst}).
+   * (diagnostics + text + diagram). The text buffer is force-refreshed — but
+   * for `keepTyped`: a change that could not apply the text typed in the Text
+   * view first leaves it standing ({@link typedTextFirst}). New and Open, which
+   * asked before, refresh it.
    */
   function afterMutation(keepTyped = false): void {
     get().model.adoptSerialOrder();
     settleEdit(get().model);
-    if (keepTyped) fieldOverTyped = true;
+    if (keepTyped) changesOverTyped++;
     set({ rev: get().rev + 1 });
     scheduleRecompute(!keepTyped);
   }
@@ -2686,7 +2769,7 @@ export const useAppStore = create<AppState>((set, get) => {
     get().model.adoptSerialOrder();
     settleEdit(get().model);
     if (autoRecomputeSuppressed) return;
-    if (collabRuntime !== null) {
+    if (modelIsRooms()) {
       if (!typed) scheduleRecompute(true);
       return;
     }
@@ -2700,14 +2783,14 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 
   /**
-   * Before a field's change goes in — a Properties box, a rename, a
-   * Requirements table cell, the Documentation box's first keystroke — with
-   * text typed in the Text view and not applied: that text is the user's too,
+   * Before a change goes in — a Properties box, a rename, a Requirements table
+   * cell, an element placed, drawn, moved, pasted or deleted — with text typed
+   * in the Text view and not applied: that text is the user's too,
    * and the change must not replace it. It is applied first, as Apply text →
    * model does, when the elements the change names (`ids`) survive it: the
    * apply keeps the id of each element the text has under the same qualified
    * name and kind ({@link carriedIds}), the change then goes in over the
-   * typed text — the caller runs again on the model it made — and the Text
+   * typed text — the model is the same object, and holds it — and the Text
    * view shows both. Two Undo steps: the change's, then the apply's. The
    * project's name stays, as a save's apply leaves it.
    *
@@ -2725,7 +2808,7 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!typedTextUnapplied()) return null;
     const { model, textBuffer, projectName, expandedIds } = get();
     const over = typedFrom !== null && typedFrom.model === model && typedFrom.modelRev === model.rev;
-    if (!over || collabRuntime !== null) return 'kept';
+    if (!over || modelIsRooms()) return 'kept';
     const result = parseModel(textBuffer);
     if (result.diagnostics.some((d) => d.severity === 'error')) return 'kept';
     const carried = carriedIds(model, result.model);
@@ -2757,6 +2840,7 @@ export const useAppStore = create<AppState>((set, get) => {
     // name, and this step's Undo puts back the ones the old ids had.
     pushUndo({ pins: true });
     const pinnedBefore = Object.keys(diagramPins).length > 0 ? userElementsByName(model) : null;
+    const nameBefore = deriveProjectName(model);
     // Replace the live model's contents in place (keeps api/server bound). A
     // carried apply keeps the standard library standing and binds the text's
     // references to it at once, as the merge below would: the field's change
@@ -2773,6 +2857,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const pins = pinnedBefore ? carryPins(diagramPins, pinnedBefore, userElementsByName(model)) : {};
     const parseDiags = result.diagnostics.map(parseDiagToDiagnostic);
     const validationDiags = safeValidate(model);
+    const nameNow = deriveProjectName(model);
     set((s) => ({
       diagnostics: [...parseDiags, ...validationDiags],
       textDirty: false,
@@ -2783,7 +2868,8 @@ export const useAppStore = create<AppState>((set, get) => {
       // apply that just succeeded.
       serializeError: null,
       rev: s.rev + 1,
-      projectName: deriveProjectName(model),
+      // A text that renames the first package renames the project; any other leaves the name it was saved under.
+      ...(nameNow === nameBefore ? {} : { projectName: nameNow }),
       ...validSelection(s, model),
       expandedIds: new Set(userRootIds(model)),
       diagramPins: pins,
@@ -2796,6 +2882,36 @@ export const useAppStore = create<AppState>((set, get) => {
     // bind type references asynchronously so the (potentially large) library
     // never blocks the edit.
     void loadStandardLibraryAsync();
+  }
+
+  /**
+   * Undo with text typed in the Text view and not applied, and nothing changed in the app since: the typing is the last
+   * thing done, so it is what goes. The model stays. Redo brings the text back as it was typed.
+   */
+  function undoTyping(): void {
+    const { model, textBuffer, redoStack } = get();
+    const here = model.toJSONWhere(isUserEl);
+    keepReadingOf(here, model);
+    inHandOfSnapshot.set(here, inHand);
+    typedSteps.set(here, textBuffer);
+    set({ ...textView(model, textBuffer), redoStack: [...redoStack, here].slice(-UNDO_LIMIT) });
+    sayLibraryNote(DRIVE_MESSAGES.typingUndone);
+  }
+
+  /** The typed text an Undo took out ({@link undoTyping}), back in the Text view, not applied. */
+  function redoTyping(text: string): void {
+    flushRecompute();
+    get().setTextBuffer(text);
+  }
+
+  /**
+   * The changes made over the typed text are all undone: where the model writes the text the typing began over, the
+   * text is typed over this model again, and the next change applies it first ({@link typedTextFirst}).
+   */
+  function typedOverModelAgain(): void {
+    const { model } = get();
+    if (typedFrom === null || typedFrom.model !== model) return;
+    if (textView(model, typedFrom.text).textBuffer === typedFrom.text) typedFrom = { ...typedFrom, modelRev: model.rev };
   }
 
   // Every method of the SDK on `window.sysml` runs through a check of the
@@ -2900,6 +3016,7 @@ export const useAppStore = create<AppState>((set, get) => {
         : null,
     savedPins: pinsMark({}),
     savedInVersions: false,
+    savedIn: null,
     projectName: deriveProjectName(initialModel),
     queryResult: null,
     rev: 0,
@@ -2981,6 +3098,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const { model, selectionIds } = get();
       const ids = selectionIds.filter((id) => model.has(id));
       if (ids.length === 0) return;
+      const typed = typedTextFirst(ids);
       pushUndo();
       // Removing an ancestor cascades its descendants; the has-guard skips ids
       // already removed by an earlier cascade.
@@ -2988,7 +3106,7 @@ export const useAppStore = create<AppState>((set, get) => {
         for (const id of ids) if (model.has(id)) model.remove(id);
       });
       set(singleSel(null));
-      afterMutation();
+      afterMutation(typed === 'kept');
     },
 
     duplicateSelection() {
@@ -3002,6 +3120,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return !model.ancestors(id).some((a) => selected.has(a.id));
       });
       if (ids.length === 0) return;
+      const typed = typedTextFirst(ids);
       const redoBefore = get().redoStack;
       pushUndo();
       const newRoots: ElementId[] = [];
@@ -3017,11 +3136,11 @@ export const useAppStore = create<AppState>((set, get) => {
         const snap = undoStack[undoStack.length - 1];
         if (snap) withCommandMutation(() => model.resetPreserving(snap, isLibraryEl));
         set({ undoStack: undoStack.slice(0, -1), redoStack: redoBefore });
-        afterMutation();
+        afterMutation(typed === 'kept');
         return;
       }
       set({ selectionId: newRoots[newRoots.length - 1] ?? null, selectionIds: newRoots });
-      afterMutation();
+      afterMutation(typed === 'kept');
     },
 
     copySelection() {
@@ -3048,6 +3167,7 @@ export const useAppStore = create<AppState>((set, get) => {
       // elements go where they are asked, as a moved one does).
       const ofUser = clipboard.records.some((r) => clipboard.rootIds.includes(r.id) && r.attrs.isLibrary !== true);
       const placed = ofUser ? userOwner(model, target) : { ownerId: target, refused: false };
+      const typed = typedTextFirst([placed.ownerId]);
       const redoBefore = get().redoStack;
       pushUndo();
       let roots: ElementId[];
@@ -3058,7 +3178,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const snap = undoStack[undoStack.length - 1];
         if (snap) withCommandMutation(() => model.resetPreserving(snap, isLibraryEl));
         set({ undoStack: undoStack.slice(0, -1), redoStack: redoBefore });
-        afterMutation();
+        afterMutation(typed === 'kept');
         return [];
       }
       if (roots.length === 0) {
@@ -3068,7 +3188,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const snap = undoStack[undoStack.length - 1];
         if (snap) withCommandMutation(() => model.resetPreserving(snap, isLibraryEl));
         set({ undoStack: undoStack.slice(0, -1), redoStack: redoBefore });
-        afterMutation();
+        afterMutation(typed === 'kept');
         return [];
       }
       set((s) => {
@@ -3076,7 +3196,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (placed.ownerId) expandedIds.add(placed.ownerId);
         return { expandedIds, selectionId: roots[roots.length - 1], selectionIds: roots };
       });
-      afterMutation();
+      afterMutation(typed === 'kept');
       if (placed.refused) sayNotIntoLibrary(roots.length);
       return roots;
     },
@@ -3241,6 +3361,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     applyRegroup() {
       const { model, regroupConfig } = get();
+      const typed = typedTextFirst(Object.keys(regroupConfig.membership));
       // Fresh pre-validation against the CURRENT model (the cached plan could
       // predate a collab/remote edit). Errors ⇒ refuse with zero mutation.
       let plan: RegroupApplyPlan;
@@ -3267,7 +3388,7 @@ export const useAppStore = create<AppState>((set, get) => {
         model.transaction(() => applyRegroupOps(model, plan));
         // The config is consumed: the next preview starts fresh over the new shape.
         set({ regroupConfig: defaultRegroupConfig() });
-        afterMutation();
+        afterMutation(typed === 'kept');
       } catch (err) {
         console.error('applyRegroup failed', err);
         // Multi-step mutation may have partially landed: restore the snapshot
@@ -3284,7 +3405,7 @@ export const useAppStore = create<AppState>((set, get) => {
           undoStack: s.undoStack.slice(0, -1),
           redoStack: redoBefore,
           diagnostics: safeValidate(model),
-          ...textView(model, s.textBuffer),
+          ...(typed === 'kept' ? {} : textView(model, s.textBuffer)),
           rev: s.rev + 1,
           regroupApply: {
             ...plan,
@@ -3456,13 +3577,13 @@ export const useAppStore = create<AppState>((set, get) => {
       // The Documentation box in Properties makes an element's documentation
       // on its first keystroke: a field's change. The box shows its element's
       // first doc or comment, so one the typed text gave it is the one written.
-      const typed = opts?.field ? typedTextFirst([ownerArg]) : null;
-      if (typed === 'applied') {
+      const typed = typedTextFirst([ownerArg]);
+      if (typed === 'applied' && opts?.field) {
         const doc =
           eClass === 'Documentation' && ownerArg
             ? model.children(ownerArg).find((c) => c.eClass === 'Documentation' || c.eClass === 'Comment')
             : undefined;
-        return doc?.id ?? get().createElement(eClass, ownerId, name, opts);
+        if (doc) return doc.id;
       }
       pushUndo();
       const el = model.create(eClass, {
@@ -3485,8 +3606,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!el) return;
       // Not a change — a box or a cell left as it was: nothing to apply, nor to undo.
       if ((Object.keys(patch) as Array<keyof typeof patch>).every((key) => el[key] === patch[key])) return;
-      // A field writes a name; a relationship's ends are the canvas's edit.
-      const typed = 'source' in patch || 'target' in patch ? null : typedTextFirst([id]);
+      const typed = typedTextFirst([id, ...(patch.source ?? []), ...(patch.target ?? [])]);
       if (typed === 'applied') return get().updateElement(id, patch);
       pushUndo();
       const renames = isUserEl(el) && (('declaredName' in patch && patch.declaredName !== undefined) || ('declaredShortName' in patch && patch.declaredShortName !== undefined));
@@ -3738,6 +3858,7 @@ export const useAppStore = create<AppState>((set, get) => {
     deleteElement(id) {
       const { model } = get();
       if (!model.has(id)) return;
+      const typed = typedTextFirst([id]);
       pushUndo();
       let removed: ElementId[] = [];
       following(model, () => void (removed = model.remove(id)));
@@ -3750,7 +3871,7 @@ export const useAppStore = create<AppState>((set, get) => {
             : (selectionIds[selectionIds.length - 1] ?? null);
         return { selectionId, selectionIds };
       });
-      afterMutation();
+      afterMutation(typed === 'kept');
     },
 
     duplicateElement(id) {
@@ -3761,6 +3882,7 @@ export const useAppStore = create<AppState>((set, get) => {
       // redundant parallel edge. The node context menu already forbids this
       // (node-only); keep the Ctrl/⌘+D path consistent.
       if (isRelationship(root.eClass)) return null;
+      const typed = typedTextFirst([id]);
       const redoBefore = get().redoStack;
       pushUndo();
       let newRootId: ElementId | null;
@@ -3775,16 +3897,17 @@ export const useAppStore = create<AppState>((set, get) => {
         const snap = undoStack[undoStack.length - 1];
         if (snap) withCommandMutation(() => model.resetPreserving(snap, isLibraryEl));
         set({ undoStack: undoStack.slice(0, -1), redoStack: redoBefore });
-        afterMutation();
+        afterMutation(typed === 'kept');
         return null;
       }
       if (!newRootId) return null;
       set((s) => {
         const expandedIds = new Set(s.expandedIds);
-        if (root.ownerId) expandedIds.add(root.ownerId);
+        const ownerId = model.get(newRootId)?.ownerId;
+        if (ownerId) expandedIds.add(ownerId);
         return { expandedIds, ...singleSel(newRootId) };
       });
-      afterMutation();
+      afterMutation(typed === 'kept');
       return newRootId;
     },
 
@@ -3806,6 +3929,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (placed.refused) sayNotIntoLibrary(1);
       if (placed.refused && el.ownerId === null) return;
       const to = placed.ownerId;
+      const typed = typedTextFirst([id, to]);
       const redoBefore = get().redoStack;
       try {
         pushUndo();
@@ -3813,7 +3937,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // Listed as Undo, Save and the checks worker rebuild it (D-1).
         model.adoptSerialOrder();
         if (to) get().expand(to, true);
-        afterMutation();
+        afterMutation(typed === 'kept');
       } catch (err) {
         // Illegal reparent (cycle / self): roll the snapshot back off the stack
         // and restore the redo stack pushUndo cleared (don't destroy redo history).
@@ -3846,6 +3970,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (refused > 0) sayNotIntoLibrary(refused);
       const targets = roots.filter((id) => model.get(id)?.ownerId !== ownerFor(id));
       if (targets.length === 0) return;
+      const typed = typedTextFirst([...targets, ownerId]);
       // Capture redo so a fully-failed call doesn't destroy the user's redo
       // history (pushUndo clears it) — matches duplicateSelection/duplicateElement.
       const redoBefore = get().redoStack;
@@ -3871,7 +3996,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       model.adoptSerialOrder(); // as in `reparent`
       if (ownerId && targets.some((id) => ownerFor(id) === ownerId)) get().expand(ownerId, true);
-      afterMutation();
+      afterMutation(typed === 'kept');
     },
 
     connect(sourceId, targetId, kind) {
@@ -3879,12 +4004,13 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!model.has(sourceId) || !model.has(targetId)) {
         throw new Error('connect: source or target does not exist');
       }
+      const typed = typedTextFirst([sourceId, targetId]);
       if (kind === 'IncludeUseCaseUsage' && isUserEl(model.require(sourceId))) {
         pushUndo();
         let include = '';
         withCommandMutation(() => (include = includeOf(model, sourceId, targetId)));
         set(singleSel(include));
-        afterMutation();
+        afterMutation(typed === 'kept');
         return include;
       }
       pushUndo();
@@ -3906,13 +4032,15 @@ export const useAppStore = create<AppState>((set, get) => {
         target: [targetId],
       });
       set(singleSel(edge.id));
-      afterMutation();
+      afterMutation(typed === 'kept');
       if (placed.refused) sayNotIntoLibrary('new');
       return edge.id;
     },
 
     connectPorts(kind, from, to) {
       const { model } = get();
+      const ends = [from.port, from.owner, to.port, to.owner];
+      const typed = ends.every((id) => id == null || model.has(id)) ? typedTextFirst(ends) : null;
       const partOf = (e: PortEnd): ElementRecord | undefined => model.get(e.owner ?? model.get(e.port)?.ownerId ?? '');
       const a = partOf(from);
       const b = partOf(to);
@@ -3957,7 +4085,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }),
       );
       set(singleSel(edgeId));
-      afterMutation();
+      afterMutation(typed === 'kept');
       return edgeId;
     },
 
@@ -3989,7 +4117,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     /**
      * Simulate the active behavior and surface its trace in the Problems list as
-     * navigable info rows (each row selects the underlying action/state element).
+     * navigable info rows (each row selects the underlying action/state element),
+     * above the rows about the model, which stay: a violated requirement is still violated.
      *
      * Target selection: the current selection when it is itself a runnable action
      * flow or state machine; otherwise the first candidate matching the active
@@ -4012,6 +4141,7 @@ export const useAppStore = create<AppState>((set, get) => {
           diagnostics: [
             ...standingParseRows(model),
             { id: 'simulate#err', ruleId: 'simulate', severity: 'error', message: 'Simulation failed.' },
+            ...modelRows(get().diagnostics),
           ],
         });
         return;
@@ -4049,14 +4179,14 @@ export const useAppStore = create<AppState>((set, get) => {
           },
         ];
       }
-      set({ diagnostics: [...standingParseRows(model), ...diags] });
+      set({ diagnostics: [...standingParseRows(model), ...diags, ...modelRows(get().diagnostics)] });
     },
 
     /**
      * Solve the model's numeric parametric constraints and evaluate its measures
      * of effectiveness ({@link analysisReport}, which runs the semantics solver),
      * surfacing the solved values / MoE results in the Problems list as navigable
-     * info rows (each selects its underlying feature). Drives the parametric
+     * info rows (each selects its underlying feature), above the rows about the model. Drives the parametric
      * view's "Solve" affordance and mirrors the REST `/analytics/analysis` route.
      */
     solveParametric() {
@@ -4221,6 +4351,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().driveDetach(); // the attached Drive file no longer holds this model
       forgetParseResult(); // the new model did not come from the open text
       takeDownLibraryNote(true); // it names an element of the model replaced
+      workOn();
       // Clear the USER model but keep the already-loaded standard library in
       // place (so `mass : Real` still resolves in the fresh project, and an
       // undo of New restores the prior user model beside the same library — C6).
@@ -4237,12 +4368,14 @@ export const useAppStore = create<AppState>((set, get) => {
       afterMutation();
       // A new, empty model has nothing to lose: the next New, Open or Import
       // does not ask about it.
-      set({ savedText: savedTextNow(), savedPins: pinsMark({}) });
+      set({ savedText: savedTextNow(), savedPins: pinsMark({}), savedIn: null });
     },
 
-    async saveProject(name) {
+    async saveProject(name, opts = {}) {
       const { model, projectName } = get();
       const target = name ?? projectName;
+      const project = inHand;
+      const stamp = newStamp();
       // Saved as of the click: the text is the model's as it is written, and
       // an edit made while the browser stores it reads unsaved. A command that
       // would replace the model meanwhile waits for the browser's answer
@@ -4250,22 +4383,35 @@ export const useAppStore = create<AppState>((set, get) => {
       const before = get().savedText;
       const pinsBefore = get().savedPins;
       const inVersionsBefore = get().savedInVersions;
+      const inBefore = get().savedIn;
       const mark = { saved: savedTextNow() };
-      set({ savedText: mark.saved, savedPins: pinsMark(get().diagramPins), savedInVersions: false });
+      set({ savedText: mark.saved, savedPins: pinsMark(get().diagramPins), savedInVersions: false, savedIn: 'browser' });
       savesBeingStored.add(mark);
+      // The boxes moved by hand go beside the model, as of the click too;
+      // the text knows nothing of them.
+      const data = withStamp(withPins(model.toJSON(), get().diagramPins), stamp);
+      const own = project.name === target && project.stamp !== null;
+      // A copy this page is still storing is this project's own too.
+      const over = opts.over !== undefined ? [opts.over] : [...(own ? [project.stamp!] : []), ...(project.storing ?? [])];
+      project.storing = [...(project.storing ?? []), stamp];
       const storing = (async (): Promise<void> => {
         try {
-          // The boxes moved by hand go beside the model, as of the click too;
-          // the text knows nothing of them.
-          await projectStore.saveProject(target, withPins(model.toJSON(), get().diagramPins));
+          await projectStore.saveProject(target, data, { over });
+          project.name = target;
+          project.stamp = stamp;
         } catch (err) {
-          // The browser refused to store it: it is not saved after all.
-          if (get().savedText === mark.saved) set({ savedText: before, savedPins: pinsBefore, savedInVersions: inVersionsBefore });
+          // The browser refused to store it, or holds another copy: it is not saved after all.
+          if (get().savedText === mark.saved) {
+            set({ savedText: before, savedPins: pinsBefore, savedInVersions: inVersionsBefore, savedIn: inBefore });
+          }
+          if (err instanceof ProjectInTheWay && project === inHand) await askSaveOver(err, own ? 'changed' : 'other');
           throw err;
         } finally {
+          project.storing = project.storing?.filter((s) => s !== stamp);
           savesBeingStored.delete(mark);
         }
-        set({ projectName: target });
+        // Not of a model that took its place while the browser stored it (a script's call; the app's commands wait).
+        if (project === inHand) set({ projectName: target });
       })();
       const settled = storing.then(
         () => true,
@@ -4287,6 +4433,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().driveDetach(); // the attached Drive file no longer holds this model
       forgetParseResult(); // the loaded model did not come from the open text
       takeDownLibraryNote(true);
+      workOn({ name, stamp: stampOf(data) });
       model.reset(data);
       // Stored by this build or an earlier one, which listed a model in the order its elements were added: listed in
       // the order its text gives it, as a terminal over the text it saves reads it (`Model.adoptSerialOrder`).
@@ -4303,7 +4450,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
       afterMutation();
       // The project as stored: what this browser holds.
-      set((s) => ({ savedText: savedTextNow(), savedPins: pinsMark(s.diagramPins) }));
+      set((s) => ({ savedText: savedTextNow(), savedPins: pinsMark(s.diagramPins), savedIn: 'browser' }));
       // (Re)load the library when the saved project predates library support
       // (a no-op merge when it already carries one) and bind references — done
       // asynchronously so a large library never blocks the load.
@@ -4325,6 +4472,7 @@ export const useAppStore = create<AppState>((set, get) => {
       takeDownLibraryNote(true);
       pushUndo({ pins: true });
       get().driveDetach(); // the attached Drive file no longer holds this model
+      workOn();
       withCommandMutation(() => {
         model.reset(result.model.toJSON());
         // A model JSON or an element graph lists the model in whatever order it was written in; a parse is in the
@@ -4351,7 +4499,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     importFmi(xml) {
       const parsed = parseModelDescription(xml);
-      if (!parsed.valid) {
+      const why = notImported(parsed);
+      if (why !== undefined) {
         stopAnalysis(); // its rows would replace this one
         // Not a real FMI modelDescription — don't silently create a junk block.
         set({
@@ -4361,19 +4510,25 @@ export const useAppStore = create<AppState>((set, get) => {
               id: 'fmi-import#invalid',
               ruleId: 'fmi-import',
               severity: 'error',
-              message: 'Not a valid FMI modelDescription.xml (no <fmiModelDescription> root).',
+              message: why,
             },
+            ...modelRows(get().diagnostics),
           ],
         });
         return;
       }
       const { model } = get();
+      const typed = typedTextFirst([]);
       const redoBefore = get().redoStack;
       try {
         pushUndo();
         const id = importFmiBlock(model, parsed); // ADDS a block (does not replace)
         set(singleSel(id));
-        afterMutation();
+        afterMutation(typed === 'kept');
+        if (parsed.notRead.length > 0) {
+          const message = `Not imported: ${parsed.notRead.map((n) => `${n.name} (${n.why})`).join(', ')}.`;
+          set((s) => ({ diagnostics: [...s.diagnostics, { id: 'fmi-import#not-read', ruleId: 'fmi-import', severity: 'warning', message, elementId: id }] }));
+        }
       } catch (err) {
         console.error('FMI import failed', err);
         endEdit();
@@ -4423,7 +4578,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const trimmed = roomName(room).trim();
       if (!trimmed) return;
       const secret = token?.trim() || (new URLSearchParams(room.split('?')[1] ?? '').get('token') ?? '');
-      const { model, collab } = get();
+      const { collab } = get();
       const useUrl = (url && url.trim()) || collab.url || 'ws://localhost:1234';
       if (!url?.trim() && useUrl !== collab.agreed && relayOf(useUrl) !== null && !/^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(relayOf(useUrl)!)) {
         set((s) => ({ collab: { ...s.collab, invite: { room: trimmed, url: useUrl, ...(secret ? { secret } : {}) } } }));
@@ -4433,14 +4588,13 @@ export const useAppStore = create<AppState>((set, get) => {
       const self = collab.self;
 
       let doc: Y.Doc;
-      let binding: ModelDocBinding;
       let conn: CollabConnection;
       try {
         doc = new Y.Doc();
-        binding = bindModelToDoc(model, doc);
         conn = collabConnect(doc, { url: useUrl, room: trimmed, user: self, ...(secret ? { token: secret } : {}) });
       } catch (err) {
         console.error('connectCollab failed', err);
+        sayLibraryNote(DRIVE_MESSAGES.roomNotJoined(trimmed));
         return;
       }
 
@@ -4454,74 +4608,186 @@ export const useAppStore = create<AppState>((set, get) => {
       };
       conn.awareness.on('change', onAwareness);
 
+      let open = Boolean((conn.provider as { wsconnected?: boolean }).wsconnected);
+      let answers = true;
+      const rt: CollabRuntime = { doc, binding: null, conn, onAwareness, onStatus: () => {}, unsubscribe: [] };
+      collabRuntime = rt;
+
       // Transport status → connected flag. Connected — again, after the relay
       // was out of reach — the room's peers change the model from now on: a
       // Drive file attached meanwhile lets go of it, as joining does below
       // (the Drive commands refuse to attach one while connected).
-      const onStatus = (e: { status: string }) => {
-        const connected = e.status === 'connected';
+      const showConnected = (): void => {
+        const connected = open && answers && rt.binding !== null;
+        if (connected === get().collab.connected) return;
         set((s) => ({ collab: { ...s.collab, connected } }));
         if (connected) get().driveDetach();
       };
-      conn.provider.on('status', onStatus);
+      rt.onStatus = (e: { status: string }) => {
+        open = e.status === 'connected';
+        showConnected();
+      };
+      conn.provider.on('status', rt.onStatus);
+      rt.unsubscribe.push(
+        watchRelay(conn, (now) => {
+          answers = now;
+          showConnected();
+        }),
+      );
       // 1008: the relay does not know the secret. Asking again every few seconds would not change that.
       conn.provider.on('connection-close', (e: { code?: number } | null) => {
         if (e?.code !== 1008) return;
         conn.provider.disconnect();
-        set((s) => ({ collab: { ...s.collab, connected: false, refused: true } }));
+        open = false;
+        set((s) => ({ collab: { ...s.collab, connected: false, refused: true, ...(rt.binding === null ? { phase: undefined } : {}) } }));
       });
 
-      // Remote CRDT applies mutate the shared Model directly (via the doc→model
-      // observer inside bindModelToDoc) WITHOUT going through a store command, so
-      // they never bump `rev`. Subscribe to the model so any change — local OR
-      // remote — refreshes the model-backed panels (Explorer tree, Properties,
-      // remote-selection rings). Cheap (a counter bump); the doc observer batches
-      // each remote update into a single model transaction → one event batch here.
-      const unsubModelRev = model.subscribe(() => {
-        // A remote (or non-command) change may have removed a selected element;
-        // re-validate so `selectionIds`/`selectionId` never retain a dead id.
-        // Preserve a deliberately-empty selection (don't force-select a root),
-        // and rely on validSelection's identity-stable no-op path to avoid churn.
-        set((s) =>
-          s.selectionId == null && s.selectionIds.length === 0
-            ? { rev: s.rev + 1 }
-            : { rev: s.rev + 1, ...validSelection(s, model) },
+      /** The model on screen becomes the room's: the model the room holds, or, in an empty room, the one on screen. */
+      const enter = (): void => {
+        if (rt !== collabRuntime || rt.binding !== null) return;
+        const { model } = get();
+        const theirs = docHoldsModel(doc);
+        // The project on screen joined this room before: the room's model is that project, further on.
+        const same = theirs && userRootIds(model).some((id) => doc.getMap('elements').has(id));
+        const own = theirs ? model.toJSONWhere(isUserEl) : null;
+        if (theirs) {
+          stopAnalysis(); // of the model this replaces
+          if (get().simSession) get().simStop();
+          forgetParseResult();
+          takeDownLibraryNote(true);
+        }
+        try {
+          rt.binding = bindModelToDoc(model, doc, {
+            onUnread: (ids) => {
+              set((s) => ({ collab: { ...s.collab, unread: ids.length } }));
+            },
+            onError: (err) => {
+              console.error('collab: a change of the room could not be taken in', err);
+              // Out of the transport's own call first.
+              queueMicrotask(() => {
+                if (rt !== collabRuntime) return;
+                get().disconnectCollab();
+                sayLibraryNote(DRIVE_MESSAGES.roomLeft(trimmed));
+              });
+            },
+          });
+        } catch (err) {
+          console.error('collab: the room could not be joined', err);
+          if (own !== null) withCommandMutation(() => model.resetPreserving(own, isLibraryEl));
+          get().disconnectCollab();
+          sayLibraryNote(DRIVE_MESSAGES.roomNotJoined(trimmed));
+          return;
+        }
+        // The room's peers change the model from now on: the attached Drive file
+        // can no longer be said to hold it.
+        get().driveDetach();
+        if (theirs) {
+          if (!same) workOn();
+          const root = userRootIds(model).map((id) => model.get(id)).find((el) => el?.declaredName);
+          set((s) => ({
+            ...(same ? {} : { projectName: root?.declaredName ?? s.projectName, diagramPins: {}, savedIn: null }),
+            ...rootSelection(model),
+            expandedIds: new Set(userRootIds(model)),
+            queryResult: null,
+            // Of the model before, and of an Undo that is not there any more.
+            drive: s.drive.notice?.kind === 'info' ? { ...s.drive, notice: null } : s.drive,
+            // What stood before is another model: an Undo to it would put it over the room's, for everyone there.
+            undoStack: [],
+            redoStack: [],
+            rev: s.rev + 1,
+          }));
+          afterMutation();
+          if (!same) {
+            set((s) => ({ savedText: savedTextNow(), savedPins: pinsMark(s.diagramPins) }));
+            sayLibraryNote(DRIVE_MESSAGES.roomModelOpened(trimmed));
+          }
+        }
+
+        // Remote CRDT applies mutate the shared Model directly (via the doc→model
+        // observer inside bindModelToDoc) WITHOUT going through a store command, so
+        // they never bump `rev`. Subscribe to the model so any change — local OR
+        // remote — refreshes the model-backed panels (Explorer tree, Properties,
+        // remote-selection rings). Cheap (a counter bump); the doc observer batches
+        // each remote update into a single model transaction → one event batch here.
+        rt.unsubscribe.push(
+          model.subscribe(() => {
+            // A remote (or non-command) change may have removed a selected element;
+            // re-validate so `selectionIds`/`selectionId` never retain a dead id.
+            // Preserve a deliberately-empty selection (don't force-select a root),
+            // and rely on validSelection's identity-stable no-op path to avoid churn.
+            set((s) =>
+              s.selectionId == null && s.selectionIds.length === 0
+                ? { rev: s.rev + 1 }
+                : { rev: s.rev + 1, ...validSelection(s, model) },
+            );
+            // Remote (or local-non-command) applies changed the model → refresh the
+            // derived views too, coalesced. `false`: never clobber unapplied text
+            // edits (C5/L6 — replaces the old TextEditor regenerate-on-rev effect).
+            // Suppressed while a command owns its derived state (D2).
+            if (!autoRecomputeSuppressed) scheduleRecompute(false);
+            // No command of this page's is under way: the change is a peer's.
+            if (!autoRecomputeSuppressed && !editOpen) {
+              changesOfRoom++;
+              if (typedTextUnapplied()) peerOverTyped = true;
+            }
+          }),
         );
-        // Remote (or local-non-command) applies changed the model → refresh the
-        // derived views too, coalesced. `false`: never clobber unapplied text
-        // edits (C5/L6 — replaces the old TextEditor regenerate-on-rev effect).
-        // Suppressed while a command owns its derived state (D2).
-        if (!autoRecomputeSuppressed) scheduleRecompute(false);
-      });
+        set((s) => ({ collab: { ...s.collab, phase: 'in' }, rev: s.rev + 1 }));
+        showConnected();
+      };
 
-      collabRuntime = { doc, binding, conn, onAwareness, onStatus, unsubModelRev };
-      // The room's peers change the model from now on: the attached Drive file
-      // can no longer be said to hold it.
-      get().driveDetach();
-
-      // Publish our current selection to peers immediately.
-      setLocalSelection(conn.awareness, get().selectionId);
-
+      // Nothing of the model goes into the room before the page knows what the room holds. A room that holds a model
+      // opens it here, and a page that put its own beside it gave everyone both. So it waits for the relay's first answer,
+      // or for this browser's copy of the room; work begun meanwhile is asked about, as before joining.
+      const { model: before, textBuffer: textBefore, undoStack: undoBefore } = get();
+      let copyRead = conn.persistence === null;
+      let synced = (conn.provider as { synced?: boolean }).synced === true;
+      let asked = false;
+      const look = (): void => {
+        if (rt !== collabRuntime || rt.binding !== null || asked) return;
+        const theirs = docHoldsModel(doc);
+        if (!theirs && !(synced && copyRead)) return;
+        const now = get();
+        if (theirs && (now.model !== before || now.undoStack !== undoBefore || now.textBuffer !== textBefore)) {
+          asked = true;
+          now.driveGuard('Join room', 'dirty', enter);
+        } else enter();
+      };
       set((s) => ({
         collab: {
           ...s.collab,
           room: trimmed,
           url: useUrl,
-          connected: Boolean((conn.provider as { wsconnected?: boolean }).wsconnected),
+          connected: false,
+          phase: 'joining',
+          unread: 0,
           peers: readPeers(conn.awareness),
         },
         rev: s.rev + 1,
       }));
+      // Publish our current selection to peers immediately.
+      setLocalSelection(conn.awareness, get().selectionId);
+      conn.provider.on('sync', (is: boolean) => {
+        synced ||= is;
+        look();
+      });
+      void conn.offlineCopyRead?.then(() => {
+        copyRead = true;
+        look();
+      });
+      look();
     },
 
     disconnectCollab() {
       const rt = collabRuntime;
       collabRuntime = null;
       if (rt) {
-        try {
-          rt.unsubModelRev();
-        } catch {
-          /* ignore */
+        for (const stop of rt.unsubscribe) {
+          try {
+            stop();
+          } catch {
+            /* ignore */
+          }
         }
         try {
           rt.conn.awareness.off('change', rt.onAwareness);
@@ -4539,7 +4805,7 @@ export const useAppStore = create<AppState>((set, get) => {
           /* ignore */
         }
         try {
-          rt.binding.unbind();
+          rt.binding?.unbind();
         } catch {
           /* ignore */
         }
@@ -4550,7 +4816,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
       set((s) => ({
-        collab: { ...s.collab, connected: false, peers: [] },
+        collab: { ...s.collab, connected: false, phase: undefined, unread: 0, peers: [] },
         rev: s.rev + 1,
       }));
     },
@@ -4586,6 +4852,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const count = repo.listCommits(api.projectId, branchId).length;
       const commit = repo.commit(api.projectId, branchId, get().model, description ?? `Snapshot ${count}`);
       get().refreshVersions();
+      inHandOfCommit.set(commit.id, inHand);
       // Of a text with a syntax error the commit holds what could be read, and not the rest: nothing is held by it.
       const reading = readingOf(get().model);
       if (reading !== null) {
@@ -4628,6 +4895,8 @@ export const useAppStore = create<AppState>((set, get) => {
       get().driveDetach(); // another branch's model is not what the attached Drive file holds
       forgetParseResult(); // the branch head did not come from the open text
       takeDownLibraryNote(true);
+      // A commit of another project of this session is that project again; the first one, and a merge's, are of this one.
+      workOn(inHandOfCommit.get(branch.headCommitId) ?? inHand);
       withCommandMutation(() => {
         model.reset(api.repository.getModelAtCommit(branch.headCommitId).toJSON());
         // A commit lists the model as it stood when it was made (`Model.adoptSerialOrder`).
@@ -4681,9 +4950,13 @@ export const useAppStore = create<AppState>((set, get) => {
     /* ──────────────────────────── Undo / redo ─────────────────────────── */
 
     undo() {
-      const { model, undoStack, redoStack } = get();
-      if (undoStack.length === 0) return;
+      if (get().undoStack.length === 0) return;
       takeDownLibraryNote();
+      if (typedTextUnapplied() && forcedRecomputePending()) flushRecompute();
+      if (typedTextUnapplied() && changesOverTyped === 0) return undoTyping();
+      // Typed text a change was made over stays: the change is what goes.
+      const typed = typedTextUnapplied();
+      const { model, undoStack, redoStack } = get();
       cancelRecompute();
       const snapshot = undoStack[undoStack.length - 1];
       // A step that replaced the hand-placed boxes (New, Open, Import) puts
@@ -4696,27 +4969,41 @@ export const useAppStore = create<AppState>((set, get) => {
           ? withPins(user, pins ? get().diagramPins : undefined, name === undefined ? undefined : get().projectName)
           : user;
       keepReadingOf(current, model);
+      inHandOfSnapshot.set(current, inHand);
+      roomChangesAtSnapshot.set(current, changesOfRoom);
       withCommandMutation(() => model.resetPreserving(snapshot, isLibraryEl));
       faultyReading = readingOfSnapshot.get(snapshot) ?? null; // what the model put back was
+      workOn(inHandOfSnapshot.get(snapshot) ?? inHand);
       set((s) => ({
         undoStack: undoStack.slice(0, -1),
         redoStack: [...redoStack, current].slice(-UNDO_LIMIT),
         diagnostics: safeValidate(model),
-        ...textView(model, s.textBuffer),
+        ...(typed ? {} : textView(model, s.textBuffer)),
         ...(name === undefined ? {} : { projectName: name }),
         ...validSelection(s, model),
         ...(pins ? { diagramPins: pins } : {}),
         rev: s.rev + 1,
       }));
+      if (typed && --changesOverTyped === 0) typedOverModelAgain();
+      if (modelIsRooms() && roomChangesAtSnapshot.get(snapshot) !== changesOfRoom) sayLibraryNote(DRIVE_MESSAGES.roomUndone('Undo'));
       void get().rebuildDiagram();
     },
 
     redo() {
-      const { model, undoStack, redoStack } = get();
-      if (redoStack.length === 0) return;
+      if (get().redoStack.length === 0) return;
       takeDownLibraryNote();
-      cancelRecompute();
+      if (typedTextUnapplied() && forcedRecomputePending()) flushRecompute();
+      const typed = typedTextUnapplied();
+      const { model, undoStack, redoStack } = get();
       const snapshot = redoStack[redoStack.length - 1];
+      const step = typedSteps.get(snapshot);
+      if (step !== undefined) {
+        // Text typed since stands, and is not replaced.
+        if (!typed) redoTyping(step);
+        set({ redoStack: redoStack.slice(0, -1) });
+        return;
+      }
+      cancelRecompute();
       const pins = pinsOf(snapshot);
       const name = projectNameOf(snapshot);
       const user = model.toJSONWhere(isUserEl);
@@ -4725,18 +5012,23 @@ export const useAppStore = create<AppState>((set, get) => {
           ? withPins(user, pins ? get().diagramPins : undefined, name === undefined ? undefined : get().projectName)
           : user;
       keepReadingOf(current, model);
+      inHandOfSnapshot.set(current, inHand);
+      roomChangesAtSnapshot.set(current, changesOfRoom);
       withCommandMutation(() => model.resetPreserving(snapshot, isLibraryEl));
       faultyReading = readingOfSnapshot.get(snapshot) ?? null; // what the model put back was
+      workOn(inHandOfSnapshot.get(snapshot) ?? inHand);
       set((s) => ({
         redoStack: redoStack.slice(0, -1),
         undoStack: [...undoStack, current].slice(-UNDO_LIMIT),
         diagnostics: safeValidate(model),
-        ...textView(model, s.textBuffer),
+        ...(typed ? {} : textView(model, s.textBuffer)),
         ...(name === undefined ? {} : { projectName: name }),
         ...validSelection(s, model),
         ...(pins ? { diagramPins: pins } : {}),
         rev: s.rev + 1,
       }));
+      if (typed) changesOverTyped++;
+      if (modelIsRooms() && roomChangesAtSnapshot.get(snapshot) !== changesOfRoom) sayLibraryNote(DRIVE_MESSAGES.roomUndone('Redo'));
       void get().rebuildDiagram();
     },
   };
@@ -4876,6 +5168,7 @@ if (
           savedText: savedTextNow(),
           savedPins: pinsMark(useAppStore.getState().diagramPins),
           savedInVersions: false,
+          savedIn: null,
         });
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
@@ -4902,6 +5195,8 @@ if (
  * Either way it lays out afresh, as Import does: a file carries no boxes moved
  * by hand, and those of the model it replaced are not its own, though the
  * apply alone would carry them over by name. Its Undo step puts them back.
+ * It is another project, too ({@link workOn}) — but for the attached Drive
+ * file read again (`sameProject`).
  *
  * There is deliberately no recompute after it. The refresh already rewrote the
  * buffer — or, with a parse error standing, kept the text as given and marked
@@ -4911,7 +5206,7 @@ if (
  * Callers wait for the BOOT library first (`whenLibraryReady`), so the text
  * replaces a fully initialized model, never one mid-merge.
  */
-export async function openText(text: string, fmt: ModelFormat): Promise<void> {
+export async function openText(text: string, fmt: ModelFormat, opts: { sameProject?: boolean } = {}): Promise<void> {
   const st = useAppStore.getState();
   if (fmt === 'sysml') {
     st.setTextBuffer(text);
@@ -4921,8 +5216,10 @@ export async function openText(text: string, fmt: ModelFormat): Promise<void> {
     // replaced — comes down; an apply refused leaves the model, its boxes and
     // that note as they were.
     if (useAppStore.getState().undoStack !== st.undoStack) {
-      useAppStore.setState({ diagramPins: {} });
+      // Named by its own first package, whatever the project before was saved as.
+      useAppStore.setState((s) => ({ diagramPins: {}, projectName: deriveProjectName(s.model) }));
       takeDownLibraryNote(true);
+      if (opts.sameProject !== true) workOn();
     }
   } else {
     st.importModel(text, fmt);
@@ -4979,15 +5276,26 @@ let lastApplied: { text: string; model: Model; modelRev: number } | null = null;
 let typedFrom: { text: string; model: Model; modelRev: number } | null = null;
 
 /**
- * A field's change went into the model over text typed in the Text view and
+ * How many changes went into the model over text typed in the Text view and
  * not applied, which stayed ({@link typedTextFirst}'s `'kept'`): applying that
- * text later — a Save or an Export ▾ → SysML does — puts it over the change.
- * It is read by {@link applyTypedTextToSave}, which says so, and it is forgotten
- * as soon as no typed text stands (see below). Not set by an SDK edit, a peer's
- * edit or a faulted apply: those never go through a field's change, and each
- * has its own rule for the text ({@link afterSdkEdit}).
+ * text later — Apply, a Save, an Export ▾ → SysML — puts it over them, and each
+ * says so ({@link applyTypedText}, {@link applyTypedTextToSave}). It is forgotten
+ * as soon as no typed text stands (see below). An SDK edit or a faulted apply
+ * does not count: each has its own rule for the text ({@link afterSdkEdit}).
+ *
+ * Undo takes the last of them back and leaves the text; with none, the typed
+ * text is the last thing done, and Undo takes that out ({@link typedSteps}).
  */
-let fieldOverTyped = false;
+let changesOverTyped = 0;
+/** A peer in the room changed the model while typed text stood: applying the text puts it over that change too. */
+let peerOverTyped = false;
+
+/**
+ * The typed text an Undo took out of the Text view, by the Redo snapshot that
+ * brings it back: the text as typed, syntax errors and all. The model of that
+ * snapshot is the one it was typed over.
+ */
+const typedSteps = new WeakMap<object, string>();
 
 /**
  * The text the live model was last applied from, or null once the model has
@@ -5414,7 +5722,10 @@ function typedTextUnapplied(): boolean {
 // the model's own text, or the model replaced — so the next typed text is not
 // one a change was made over.
 useAppStore.subscribe(() => {
-  if (fieldOverTyped && !typedTextUnapplied()) fieldOverTyped = false;
+  if ((changesOverTyped > 0 || peerOverTyped) && !typedTextUnapplied()) {
+    changesOverTyped = 0;
+    peerOverTyped = false;
+  }
 });
 
 /** Where the first syntax error of a text typed in the Text view is: what a save that kept the text back names. */
@@ -5644,17 +5955,41 @@ export function applyTypedTextToSave(opts: { replacing?: boolean } = {}): TypedT
   if (!typedTextUnapplied()) return readingFault();
   const fault = typedTextFault();
   if (fault !== null) return readingFault() ?? fault;
-  if (collabRuntime !== null && opts.replacing !== true) return readingFault() ?? 'room';
-  const over = fieldOverTyped;
+  if (modelIsRooms() && opts.replacing !== true) return readingFault() ?? 'room';
+  const over = changesOverTyped > 0;
   const { projectName, applyText } = useAppStore.getState();
   applyText();
   useAppStore.setState({ projectName });
   return over ? 'over-changes' : null;
 }
 
-/** Typed text stands over a field's change ({@link fieldOverTyped}): applying it, as a Drive save does, drops the change. */
+/** Typed text stands over a change made since ({@link changesOverTyped}): applying it, as a Drive save does, drops the change. */
 function typedOverChanges(): boolean {
-  return fieldOverTyped && typedTextUnapplied();
+  return changesOverTyped > 0 && typedTextUnapplied();
+}
+
+/** **Apply text → model**: the text wins over changes made in the app since the typing began, and the strip says so. */
+export function applyTypedText(): void {
+  const over = typedOverChanges() || (peerOverTyped && typedTextUnapplied());
+  useAppStore.getState().applyText();
+  if (over) sayTypedTextOverChanges();
+}
+
+/**
+ * Another copy is stored under the name a save asked for ({@link ProjectInTheWay}): the strip asks what to do, and
+ * proposes a name nothing is stored under.
+ */
+async function askSaveOver(err: ProjectInTheWay, why: 'other' | 'changed'): Promise<void> {
+  let taken: string[] = [];
+  try {
+    taken = await projectStore.listProjects();
+  } catch {
+    // The name proposed may be taken too: the save then asks again.
+  }
+  let n = 2;
+  while (taken.includes(`${err.project} ${n}`)) n++;
+  const prompt: DrivePrompt = { kind: 'save-over', name: err.project, why, stamp: err.stamp, suggested: `${err.project} ${n}` };
+  useAppStore.setState((s) => ({ drive: { ...s.drive, prompt } }));
 }
 
 /**
@@ -6088,3 +6423,11 @@ async function loadStandardLibraryAsync(): Promise<void> {
 // the app is interactive with the user sample first and gains the full library
 // (and resolved types) a moment later.
 void loadStandardLibraryAsync();
+
+/** Say in the problem list what an FMI export left out ({@link FmiModelDescription.notes}), as the import does. */
+export function sayFmiNotes(notes: readonly string[]): void {
+  const id = 'fmi-export#left-out';
+  useAppStore.setState((s) => ({
+    diagnostics: [...s.diagnostics.filter((d) => d.id !== id), ...(notes.length > 0 ? [{ id, ruleId: 'fmi-export', severity: 'warning' as const, message: notes.join(' ') }] : [])],
+  }));
+}

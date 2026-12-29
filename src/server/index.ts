@@ -30,6 +30,9 @@ const server = app.listen(PORT, HOST, () => {
       `  OSLC     ${base}/oslc/catalog`,
     ].join('\n'),
   );
+  if (!process.env.SYSML_API_TOKEN && !/^(127\.|localhost$|::1$)/.test(HOST)) {
+    console.warn(`  WARNING  anyone who can reach ${HOST} may read, change and delete every project: set SYSML_API_TOKEN, or HOST=127.0.0.1`);
+  }
 });
 
 // Graceful shutdown on the usual signals.

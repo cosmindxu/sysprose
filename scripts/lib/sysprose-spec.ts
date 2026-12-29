@@ -757,6 +757,13 @@ export const COMMANDS: readonly CommandSpec[] = [
         doc: 'The deletion loop\u2019s budget, in core members — minimising costs one solver check per member. A core larger than N is reported in full and left unreduced, and the line says the budget was why',
       },
       {
+        name: 'timeout',
+        kind: 'value',
+        metavar: 'MS',
+        fallback: '5000 ms per check',
+        doc: 'The budget of each solver check in milliseconds. The limit is time, so on another computer a question may be answered or not that was the other way here; there is no spelling for "no timeout"',
+      },
+      {
         name: 'allow-inconclusive',
         kind: 'boolean',
         doc: 'Lower exit 2 to 0 for the UNDECIDED codes only — verification/timeout and verification/unsupported-construct. Never for an absent solver, never over an inconsistency, and never over a run in which nothing at all was decided',
@@ -837,6 +844,13 @@ export const COMMANDS: readonly CommandSpec[] = [
         metavar: 'F',
         fallback: 'none — every value the file states is an axiom of the bound',
         doc: 'Release a feature value (qualified name, dotted path, or `all`) so the bound may range over it. With nothing released every value is pinned and the bound is the value in the file; `all` releases every number the design states and keeps every equation that says how a quantity is COMPUTED, every limit a requirement states and every constant of a package, which is the same rule `consistency` releases under; a limit named here is released',
+      },
+      {
+        name: 'timeout',
+        kind: 'value',
+        metavar: 'MS',
+        fallback: '5000 ms per check',
+        doc: 'The budget of each solver check in milliseconds. The limit is time, so on another computer a question may be answered or not that was the other way here; there is no spelling for "no timeout"',
       },
       {
         name: 'with-requirements',

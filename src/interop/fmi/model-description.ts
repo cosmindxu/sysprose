@@ -6,8 +6,11 @@
  *  - the block itself           → the FMU model (modelName / modelIdentifier);
  *  - a feature's `attrs.direction` `in`/`out`  → causality `input`/`output`;
  *    `inout` → `local` (FMI has no bidirectional causality);
- *  - a directionless AttributeUsage → `parameter` (a fixed design value);
+ *  - a directionless AttributeUsage → `parameter` (a fixed design value); one whose value is worked out from other features of
+ *    the block is no value to set: `calculatedParameter`, or `local` where an input is among them, with `initial="approx"`;
  *  - a directionless PortUsage      → `local`;
+ *  - what the block inherits is its own too, at the value of the nearest redefinition;
+ *  - a port that has features of its own is no number: it is left out, and {@link FmiModelDescription.notes} says so;
  *  - the feature's declared type    → FMI type (Real→Float64, Integer→Int64,
  *    Boolean→Boolean, String→String; default Float64);
  *  - `attrs.value`                  → the variable `start` (none for a feature two
@@ -26,8 +29,9 @@ import { hasOtherNames } from '@semantics/reading-names';
 import { pathValuesNested, inItsNames } from '@semantics/path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { propagateValues } from '@semantics/connectors';
-import { readsContradictedDefinition } from '@semantics/defining-equation';
-import { storageScaleOf } from '@semantics/relations';
+import { readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
+import { effectiveFeatures, effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
+import { relationScope, storageScaleOf } from '@semantics/relations';
 import { dimensionalFacets, type DerivationMemo } from '@semantics/units-eval';
 import { DIMENSIONLESS, dimEqual, resolveUnit, siSymbolOf, type Dimension } from '@semantics/units';
 import { PRODUCT_NAME } from '../../branding';
@@ -42,7 +46,7 @@ export interface FmiVariable {
   name: string;
   valueReference: number;
   type: FmiType;
-  causality: 'parameter' | 'input' | 'output' | 'local';
+  causality: 'parameter' | 'calculatedParameter' | 'input' | 'output' | 'local';
   variability: 'fixed' | 'continuous' | 'discrete';
   /** Start value (always present for parameter/input; omitted for calculated outputs). */
   start?: string;
@@ -58,8 +62,8 @@ export interface FmiVariable {
    * back as NaN until the master or the caller sets it.
    */
   startDefaulted?: true;
-  /** Explicit `initial` — set to `exact` only for a `local` that carries a start. */
-  initial?: 'exact';
+  /** Explicit `initial` — `exact` for a `local` that carries a start, `approx` for one that is worked out from others. */
+  initial?: 'exact' | 'approx';
   /** Referenced Unit name (Float64 only). */
   unit?: string;
   description?: string;
@@ -87,6 +91,8 @@ export interface FmiModelDescription {
   variables: FmiVariable[];
   units: FmiUnit[];
   xml: string;
+  /** What of the block is not in the description, as sentences; they are in the file as well. */
+  notes: string[];
 }
 
 /** Options for {@link fmiModelDescription}. */
@@ -157,18 +163,18 @@ function withholdsStart(model: Model, feat: ElementRecord): boolean {
  * The description of a variable whose `start` is the type's default only because FMI requires one
  * ({@link FmiVariable.startWithheld}): a reader of the XML must not take it for a value of the model.
  */
-const START_WITHHELD_NOTE =
+export const START_WITHHELD_NOTE =
   'start is the type default, not a model value: asserted equations give this feature, or one it is tied to, two values';
 
 /** The description of a variable whose `start` is the type's default because the model states none ({@link FmiVariable.startDefaulted}). */
-const START_DEFAULTED_NOTE = 'start is the type default, not a model value: the model states none this tool reads';
+export const START_DEFAULTED_NOTE = 'start is the type default, not a model value: the model states none this tool reads';
 
 /** Format a feature's value as an FMI `start` string for the given type, or undefined. */
 function startOf(model: Model, feat: ElementRecord, type: FmiType): string | undefined {
   // What a binding carries to a feature without a value is its value too (`bind x = b;` with b at 9).
   const v = propagateValues(model, { flows: false }).get(feat.id);
   if (type === 'Boolean') return v === true ? 'true' : v === false ? 'false' : undefined;
-  if (type === 'String') return typeof v === 'string' ? v : undefined;
+  if (type === 'String') return typeof v === 'string' && !(typeof feat.attrs.value === 'string' && !writesLiteral(feat) && v === feat.attrs.value) ? v : undefined;
   if (typeof v === 'number' && Number.isFinite(v)) {
     // An Int64 start is integral: a value that is not (`n : Integer = 7 / 2`) has none, for 4 is not the 3.5 the model gives.
     return type !== 'Int64' || Number.isInteger(v) ? String(v) : undefined;
@@ -202,23 +208,51 @@ function causalityOf(feat: ElementRecord): FmiVariable['causality'] {
 
 /** The FMI variability for a (type, causality) pair. */
 function variabilityOf(type: FmiType, causality: FmiVariable['causality']): FmiVariable['variability'] {
-  if (causality === 'parameter') return 'fixed';
+  if (causality === 'parameter' || causality === 'calculatedParameter') return 'fixed';
   return type === 'Float64' ? 'continuous' : 'discrete';
 }
 
 /**
- * Interface features of a block: its direct Attribute/Port usages, and its directed reference features (a keyword-less
- * `in x : Real;` is a ReferenceUsage with a direction, SysML v2 §8.2.2.6 DefaultReferenceUsage).
+ * Interface features of a block: its Attribute/Port usages, and its directed reference features (a keyword-less
+ * `in x : Real;` is a ReferenceUsage with a direction, SysML v2 §8.2.2.6 DefaultReferenceUsage), those it inherits included.
  */
 function interfaceFeatures(model: Model, blockId: ElementId): ElementRecord[] {
-  return model
-    .children(blockId)
-    .filter(
-      (c) =>
-        c.eClass === 'AttributeUsage' ||
+  return effectiveFeatures(model, blockId).filter(
+    (c) =>
+      c.attrs.isLibrary !== true &&
+      (c.eClass === 'AttributeUsage' ||
         c.eClass === 'PortUsage' ||
-        (c.eClass === 'ReferenceUsage' && typeof c.attrs.direction === 'string' && c.attrs.isEnd !== true),
-    );
+        (c.eClass === 'ReferenceUsage' && typeof c.attrs.direction === 'string' && c.attrs.isEnd !== true)),
+  );
+}
+
+/** Is it a port with features of its own? Such a port is no number, and what it carries is not in the description. */
+const isStructured = (model: Model, f: ElementRecord): boolean =>
+  f.eClass === 'PortUsage' && effectiveFeatures(model, f.id).some((g) => g.attrs.isLibrary !== true);
+
+/** Is the value of `feat` worked out from other `features` of the block, and from an input among them? */
+function workedOutFrom(model: Model, feat: ElementRecord, features: readonly ElementRecord[]): 'input' | 'parameters' | undefined {
+  const line = (f: ElementRecord): ElementId[] => [f.id, ...[...redefinedClosure(model, f)].map((g) => g.id)];
+  const own = new Set(line(feat));
+  const inputs = new Set(features.filter((f) => f.attrs.direction === 'in' || f.attrs.direction === 'inout').flatMap(line));
+  const others = new Set(features.flatMap(line).filter((id) => !own.has(id)));
+  const seen = new Set<ElementId>();
+  let found: 'input' | 'parameters' | undefined;
+  const visit = (f: ElementRecord): void => {
+    if (seen.has(f.id) || typeof f.attrs.value !== 'string' || writesLiteral(f)) return;
+    seen.add(f.id);
+    const scope = relationScope(model, f);
+    for (const name of relationNamesOf(f.attrs.value)) {
+      const id = scope.get(name);
+      if (id === undefined) continue;
+      if (inputs.has(id)) found = 'input';
+      else if (others.has(id)) found ??= 'parameters';
+      const read = model.get(id);
+      if (read !== undefined) visit(read);
+    }
+  };
+  visit(feat);
+  return found;
 }
 
 /**
@@ -228,12 +262,13 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
   if (hasOtherNames(model)) return inItsNames(model, fmiVariablesOf, blockId);
   model = pathValuesNested(model);
   const out: FmiVariable[] = [];
+  const features = interfaceFeatures(model, blockId);
   const memo: DerivationMemo = new Map();
   let vr = 0;
   const seen = new Set<string>();
-  for (const feat of interfaceFeatures(model, blockId)) {
-    const rawName = feat.declaredName?.trim() || feat.declaredShortName?.trim();
-    if (!rawName) continue;
+  for (const feat of features) {
+    const rawName = effectiveNameOf(model, feat)?.trim() || feat.declaredShortName?.trim();
+    if (!rawName || isStructured(model, feat)) continue;
     // FMI variable names must be unique; suffix collisions deterministically.
     let name = rawName;
     let i = 2;
@@ -241,13 +276,17 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
     seen.add(name);
 
     const type = fmiTypeOf(model, feat);
-    const causality = causalityOf(feat);
+    const isInherited = feat.ownerId !== blockId;
+    const from = feat.attrs.direction === undefined ? workedOutFrom(model, feat, features) : undefined;
+    const causality = from === undefined ? causalityOf(feat) : from === 'input' ? 'local' : 'calculatedParameter';
     const variability = variabilityOf(type, causality);
     // FMI 3.0: outputs are calculated (no start); parameter & input REQUIRE a
     // start (fall back to a type default); a local carries a start only when the
     // feature has a value, and then needs an explicit initial="exact".
     const withheld = causality !== 'output' && withholdsStart(model, feat);
-    let start = causality === 'output' || withheld ? undefined : startOf(model, feat, type);
+    // An inherited value worked out from others is another one here where the block redefines one of them.
+    const readElsewhere = isInherited && from !== undefined;
+    let start = causality === 'output' || withheld || readElsewhere ? undefined : startOf(model, feat, type);
     // Not the type's default as a value: the model states none (or none this reads), so a co-simulation holds none.
     const startDefaulted = start === undefined && !withheld && (causality === 'parameter' || causality === 'input');
     if (start === undefined && (causality === 'parameter' || causality === 'input')) {
@@ -255,7 +294,7 @@ export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] 
     }
     // The start FMI requires, in place of one the model does not state: marked, and said so in the description.
     const startWithheld = withheld && (causality === 'parameter' || causality === 'input');
-    const initial = causality === 'local' && start !== undefined ? ('exact' as const) : undefined;
+    const initial = start === undefined ? undefined : from !== undefined ? ('approx' as const) : causality === 'local' ? ('exact' as const) : undefined;
     const unit = type === 'Float64' ? unitOf(model, feat.id, memo) : undefined;
     out.push({
       featureId: feat.id,
@@ -315,6 +354,12 @@ function baseUnitExponents(dim: Dimension): string {
   return parts.join(' ');
 }
 
+/** What of the block its variables leave out: the ports with features of their own. */
+function leftOut(model: Model, blockId: ElementId): string[] {
+  const ports = interfaceFeatures(model, blockId).filter((f) => isStructured(model, f)).map((f) => effectiveNameOf(model, f) ?? 'a port without a name');
+  return ports.length === 0 ? [] : [`Not in this description: what the ports ${ports.join(', ')} carry. A variable is written for a feature of the block itself only.`];
+}
+
 /**
  * Generate the FMI 3.0 `modelDescription.xml` for the block `blockId`.
  */
@@ -359,6 +404,10 @@ export function fmiModelDescription(
       `canHandleVariableCommunicationStepSize="true"/>`,
   );
 
+  const notes = leftOut(model, blockId);
+  // Two hyphens end a comment.
+  for (const n of notes) lines.splice(1, 0, `<!-- ${xmlEscape(n).replace(/-(?=-|$)/g, '- ')} -->`);
+
   if (units.length > 0) {
     lines.push('  <UnitDefinitions>');
     for (const u of units) {
@@ -389,20 +438,24 @@ export function fmiModelDescription(
     ];
     if (v.initial) attrs.push(`initial="${v.initial}"`);
     if (v.description) attrs.push(`description="${xmlEscape(v.description)}"`);
-    if (v.start !== undefined) attrs.push(`start="${xmlEscape(v.start)}"`);
+    // The start of a String is a child element: an attribute holds a list, and a text has no separator of its own.
+    const text = v.type === 'String' ? v.start : undefined;
+    if (v.start !== undefined && text === undefined) attrs.push(`start="${xmlEscape(v.start)}"`);
     if (v.unit) attrs.push(`unit="${xmlEscape(v.unit)}"`);
-    lines.push(`    <${v.type} ${attrs.join(' ')}/>`);
+    lines.push(text === undefined ? `    <${v.type} ${attrs.join(' ')}/>` : `    <String ${attrs.join(' ')}><Start value="${xmlEscape(text)}"/></String>`);
   }
   lines.push('  </ModelVariables>');
 
-  // ModelStructure: every output is an Output and an initial unknown.
+  // ModelStructure: every output is an Output and an initial unknown, and so is a calculated parameter.
   const outputs = variables.filter((v) => v.causality === 'output');
   lines.push('  <ModelStructure>');
   for (const v of outputs) lines.push(`    <Output valueReference="${v.valueReference}"/>`);
-  for (const v of outputs) lines.push(`    <InitialUnknown valueReference="${v.valueReference}"/>`);
+  for (const v of variables) {
+    if (v.causality === 'output' || v.causality === 'calculatedParameter') lines.push(`    <InitialUnknown valueReference="${v.valueReference}"/>`);
+  }
   lines.push('  </ModelStructure>');
 
   lines.push('</fmiModelDescription>');
 
-  return { modelName, modelIdentifier, variables, units, xml: lines.join('\n') + '\n' };
+  return { modelName, modelIdentifier, variables, units, notes, xml: lines.join('\n') + '\n' };
 }

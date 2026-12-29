@@ -10,7 +10,7 @@ import { loadModelText } from '../../src/text/load';
 
 vi.mock('../../src/library/full-library', () => ({ loadFullStandardLibrary: () => {}, preloadFullLibrary: async () => {} }));
 vi.mock('../../src/library/standard-library', () => ({ loadCuratedLibrary: () => {} }));
-import { useAppStore } from '../../src/ui/store';
+import { flushRecompute, openText, useAppStore } from '../../src/ui/store';
 
 const st = () => useAppStore.getState();
 const id = (path: string): string => st().model.resolveQualifiedName(path)!.id;
@@ -100,5 +100,30 @@ describe('a move or a deletion that makes a name mean another feature', () => {
     load(T);
     st().deleteElement(id('P::B'));
     expect(notice()).toBe('');
+  });
+});
+
+describe('an edit over text that is typed and not applied', () => {
+  const TEXT = 'package P { part def A { attribute limit = 5.0; } use case u1; use case u2; }';
+  const typed = 'attribute limit = 5.0; attribute x = 50.0; assert constraint { x <= limit }';
+  beforeEach(async () => {
+    await openText(TEXT, 'sysml');
+    flushRecompute();
+    st().setTextBuffer(TEXT.replace('attribute limit = 5.0;', typed));
+  });
+  it('writes the new name in what was typed as well', () => {
+    rename('P::A::limit', 'top');
+    expect(saved()).toContain('attribute top = 5.0; attribute x = 50.0; assert constraint { x <= top }');
+    expect(results()).toEqual(['violated']);
+  });
+  it('tells what a deletion leaves in what was typed', () => {
+    st().removeElement(id('P::A::limit'));
+    expect(saved()).toContain('attribute x = 50.0; assert constraint { x <= limit }');
+    expect(notice()).toContain('`limit` in P::A');
+  });
+  it('adds an include to it', () => {
+    st().connect(id('P::u1'), id('P::u2'), 'IncludeUseCaseUsage');
+    expect(saved()).toContain('x <= limit');
+    expect(saved()).toContain('use case u1 { include u2; }');
   });
 });

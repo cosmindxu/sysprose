@@ -66,6 +66,7 @@ export function RegroupScenarios(): JSX.Element {
       <div className="scenario-save">
         <input
           data-testid="scenario-name"
+          aria-label="Scenario name"
           placeholder="Scenario name…"
           value={name}
           onChange={(e) => setName(e.target.value)}

@@ -361,14 +361,12 @@ describe('two different physical dimensions are refused, not judged by raw magni
     expect(checkConstraintsNumeric(ne).map((r) => r.result)).toEqual(['unknown']);
   });
 
-  it('but a DIMENSIONLESS side is the bare-literal contract, for `==` exactly as for `<=` and `>=`', async () => {
-    // `n == km` used to answer `violated` from "dimensions differ ⇒ values
-    // differ", while `n <= km` and `n >= km` — the same pair, read in the
-    // kilometres `km` declares — were both satisfied, the solver solved a
-    // valueless `n` from `n == km` to 5, and SMT proved it. Both surfaces now
-    // read the equality the way they read the orderings.
-    const m = await bound(`package P {
-    attribute km : ISQ::LengthValue = 5.0 [km];
+  it('but a DIMENSIONLESS side is read as a bare number is, for `==` exactly as for `<=` and `>=`', async () => {
+    // Beside metres, the coherent SI unit, 5 is five metres; beside kilometres it says no one length, and nothing is
+    // judged. `n == km` once answered `violated` where `n <= km` and `n >= km`, the same pair, were satisfied.
+    const words = async (unit: string) => {
+      const m = await bound(`package P {
+    attribute km : ISQ::LengthValue = 5.0 [${unit}];
     attribute n : Real = 5.0;
     constraint c { n == km }
     constraint le { n <= km }
@@ -376,10 +374,12 @@ describe('two different physical dimensions are refused, not judged by raw magni
     constraint ne { n != km }
 }
 `);
-    expect(checkConstraints(m).map((c) => c.result)).toEqual(['satisfied', 'satisfied', 'satisfied', 'violated']);
-    // `!=` has no residual on the numeric surface, so only the first three
-    // rows are read there (as an `and` body is not).
-    expect(checkConstraintsNumeric(m).map((r) => r.result).slice(0, 3)).toEqual(['satisfied', 'satisfied', 'satisfied']);
+      // `!=` has no residual on the numeric surface, so only the first three
+      // rows are read there (as an `and` body is not).
+      return [checkConstraints(m).map((c) => c.result), checkConstraintsNumeric(m).map((r) => r.result).slice(0, 3)];
+    };
+    expect(await words('m')).toEqual([['satisfied', 'satisfied', 'satisfied', 'violated'], ['satisfied', 'satisfied', 'satisfied']]);
+    expect(await words('km')).toEqual([['unknown', 'unknown', 'unknown', 'unknown'], ['unknown', 'unknown', 'unknown']]);
   });
 
   it('a refusal inside a CONJUNCTION wins from either side', async () => {

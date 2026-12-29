@@ -54,7 +54,7 @@ const mergeBody = {
     target: { type: 'string' },
     sourceBranch: { type: 'string' },
     targetBranch: { type: 'string' },
-    strategy: { type: 'string' },
+    strategy: { type: 'string', enum: ['ours', 'theirs', 'manual'] },
   },
   additionalProperties: false,
 } as const;

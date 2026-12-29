@@ -170,16 +170,18 @@ describe('solved VALUES carry the conversion, not only the verdict', () => {
   });
 });
 
-describe('the bare-literal contract survives', () => {
-  it('(e) `range = 5 [km]` against a bare `<= 10.0` stays satisfied on both surfaces', () => {
+describe('a bare literal beside a quantity is read in the coherent SI unit alone', () => {
+  it('(e) `range = 5 [km]` against a bare `<= 10.0` is undecided on both surfaces, and 5 [m] is satisfied', () => {
     const m = parse(req('        attribute range : ISQ::LengthValue = 5.0 [km];', 'v.range <= 10.0'));
-    expect(unitAware(m)).toEqual(['satisfied']);
-    const row = only(m);
+    // 10.0 [km] or 10.0 [m]: the same length written `5000.0 [m]` would be violated.
+    expect(unitAware(m)).toEqual(['unknown']);
+    expect(only(m).result).toBe('unknown');
+    expect(only(m).reason).toMatch(/^a bare number stands beside `v\.range`/);
+    const si = parse(req('        attribute range : ISQ::LengthValue = 5.0 [m];', 'v.range <= 10.0'));
+    expect(unitAware(si)).toEqual(['satisfied']);
+    const row = only(si);
     expect(row.result).toBe('satisfied');
-    // Unscaled: the literal is read in the feature's declared unit, so the
-    // slack is 5 km and carries no SI label.
     expect(row.slack).toBeCloseTo(5, 9);
-    expect(row.slackUnit).toBeUndefined();
   });
 });
 
@@ -507,39 +509,29 @@ describe('two different dimensions are not a comparison the solver may answer', 
     expect(analysisReport(m).unknowns).toHaveLength(1);
   });
 
-  it('an equality joining a plain Real to a dimensioned value is not SI-scaled', () => {
-    // The `==` is itself in the gate set, so the gate has to see the JOIN, not
-    // the two sides apart: unscaled, `n` reads the 5 the model wrote.
-    //
-    // This is also where gate (c) is still OBSERVED at the scale level. A
-    // DIMENSIONLESS side is not a clash, so the relation stays in the set and
-    // stays unscaled, and the solved value is the difference: 5, not 5000.
-    // (The two-different-dimensions half of gate (c) can no longer be watched
-    // through a solved value — such a relation is dropped before scaling —
-    // which is why the clash tests above assert the DROP instead.)
-    const m = parse(`package P {
-    attribute km : ISQ::LengthValue = 5.0 [km];
+  it('an equality joining a plain Real to a dimensioned value is read in the coherent SI unit alone', () => {
+    // `n` is 5 where the length is 5 [m]; beside 5 [km] it might be 5 or 5000, and gets no value.
+    const m = (unit: string) => parse(`package P {
+    attribute l : ISQ::LengthValue = 5.0 [${unit}];
     attribute n : Real;
-    constraint c { n == km }
+    constraint c { n == l }
 }
 `);
-    expect(solvedOf(m, 'n')).toBeCloseTo(5, 9);
+    expect(solvedOf(m('m'), 'n')).toBeCloseTo(5, 9);
+    expect(solvedOf(m('km'), 'n')).toBeUndefined();
   });
 
-  it('and the same statement written with a value agrees on both surfaces — and with the solved value', () => {
-    // The 5 the solver finds above is the value that satisfies `n == km`
-    // stated outright. Units-eval used to answer `violated` here ("dimensions
-    // differ ⇒ values differ"), so a value the solver had just solved for
-    // failed its own equation; the equality is now the bare-literal contract,
-    // as an ordering of the same pair is.
-    const m = parse(`package P {
-    attribute km : ISQ::LengthValue = 5.0 [km];
+  it('and the same statement written with a value agrees on both surfaces', () => {
+    const m = (unit: string) => parse(`package P {
+    attribute l : ISQ::LengthValue = 5.0 [${unit}];
     attribute n : Real = 5.0;
-    constraint c { n == km }
+    constraint c { n == l }
 }
 `);
-    expect(unitAware(m)).toEqual(['satisfied']);
-    expect(numeric(m)).toEqual(['satisfied']);
+    expect(unitAware(m('m'))).toEqual(['satisfied']);
+    expect(numeric(m('m'))).toEqual(['satisfied']);
+    expect(unitAware(m('km'))).toEqual(['unknown']);
+    expect(numeric(m('km'))).toEqual(['unknown']);
   });
 });
 

@@ -39,6 +39,7 @@ import {
   DriveNetworkError,
   DriveNotFoundError,
   DriveRateLimitError,
+  ProjectInTheWay,
   createGisPopupAuth,
   createGooglePicker,
   createRestDriveGateway,
@@ -52,6 +53,7 @@ import {
   type DriveFileRef,
   type DriveGateway,
   type DrivePicker,
+  type DriveRevision,
   type DriveSession,
   type ModelFormat,
 } from '@persistence/index';
@@ -118,12 +120,15 @@ export interface DriveNotice {
  * with unsaved Drive changes (`dirty`), with work no save holds before a
  * Drive open (`open`), or, with no Drive file attached (or one gone from
  * Drive), with work no save holds (`browser`: Save is the save in this
- * browser, and `refused` says the browser just refused it). The `browser`
- * question is asked on every deployment, Google Drive or not.
+ * browser, and `refused` says the browser just refused it) — or, when Save met
+ * another copy under the project's name in this browser, whether to replace it
+ * (`save-over`: `stamp` is that copy's, `suggested` a free name). The `browser`
+ * and `save-over` questions are asked on every deployment, Google Drive or not.
  */
 export type DrivePrompt =
   | { kind: 'saveas'; suggested: string; asCopy: boolean }
   | { kind: 'rewrite' }
+  | { kind: 'save-over'; name: string; why: 'other' | 'changed'; stamp: string; suggested: string }
   | { kind: 'guard'; label: string; variant: 'dirty' | 'open' | 'browser'; refused?: boolean };
 
 /**
@@ -243,6 +248,8 @@ export interface DriveActions {
    * `info` notice says the typed text was kept back (as Save says it).
    */
   driveSaveLocal(): Promise<void>;
+  /** Save in this browser once the typed text was seen to (`kept` is what came of it), and say what the copy lacks, or that there is none. */
+  saveTypedInBrowser(kept: TypedTextNote | null): Promise<void>;
   /**
    * Without `name`, open the Save-as form; with it, write the model to a new
    * file of that name in the root of My Drive and attach it. `asCopy` marks a
@@ -285,6 +292,11 @@ export interface DriveActions {
    * first), discard, keep editing, or open anyway.
    */
   driveRunPending(how: 'save' | 'discard' | 'keep' | 'open-anyway'): Promise<void>;
+  /**
+   * Answer "another copy is stored under this name": replace it, save under `name` instead, or save nothing. A command
+   * that waited for the save (the guard's Save and continue) goes on once it is stored.
+   */
+  answerSaveOver(how: 'replace' | 'rename' | 'cancel', name?: string): Promise<void>;
   /** "Sign in and continue": sign in (this click opens the window) and run the pending action. */
   driveResume(): Promise<void>;
   /** Run the action a retryable notice names again. */
@@ -471,6 +483,20 @@ export function browserDirty(
 }
 
 /**
+ * Where the model as it stands is kept, for the word beside Save: `unsaved` when it has work nothing holds, `none` for one
+ * nothing holds and nothing was changed in (the sample, New, a link's), `versions` for one only a Versions commit holds,
+ * which goes with the tab.
+ */
+export type SaveState = 'unsaved' | 'none' | 'versions' | 'browser' | 'drive';
+
+export function saveState(
+  s: Pick<AppState, 'savedText' | 'textBuffer' | 'serializeError' | 'diagramPins' | 'savedPins' | 'savedInVersions' | 'savedIn'>,
+): SaveState {
+  if (browserDirty(s)) return 'unsaved';
+  return s.savedInVersions ? 'versions' : (s.savedIn ?? 'none');
+}
+
+/**
  * The link that reopens the attached file in this app — this page with
  * `?drive=<id>`, and `&resourcekey=<key>` when the file has one — or null
  * when no file is attached.
@@ -621,6 +647,7 @@ export const DRIVE_MESSAGES = {
     "Leave the collaboration room to open or save a file in Google Drive: in a room, the room's peers change this model too.",
   browserSaveFailed:
     'The copy in this browser was not saved: the browser refused to store the project (its storage may be full, or blocked for this site).',
+  browserNotSaved: 'Not saved: the browser refused to store the project (its storage may be full, or blocked for this site).',
   browserRefused: 'The browser refused to store the project (its storage may be full, or blocked for this site).',
   typedTextKeptBack: (line: number) =>
     `Saved in this browser without the text typed in the Text view: it has a syntax error at line ${line}. Fix it, then save again.`,
@@ -634,6 +661,22 @@ export const DRIVE_MESSAGES = {
     `Exported, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then export again.`,
   readingInDrive: (line: number) =>
     `Saved to Google Drive, but the model is only what could be read of a text with a syntax error at line ${line}. Undo, or apply a text without one, then save again.`,
+  saveOver: (name: string, why: 'other' | 'changed') =>
+    why === 'changed'
+      ? `Not saved: ${name} was saved from another tab or window since this page opened or saved it. Saving over it would lose that version.`
+      : `Not saved: this browser already holds another project named ${name}. Saving over it would lose that project.`,
+  roomModelOpened: (room: string) =>
+    `The room ${room} had a model already, and it is open now. The one you had open was not put into the room.`,
+  roomNotJoined: (room: string) => `The room ${room} could not be joined. Your model was not shared.`,
+  roomLeft: (room: string) =>
+    `A change in the room ${room} could not be taken in, so this page left the room. Your model is as it was here, and what you change now stays on this page.`,
+  roomUndone: (command: 'Undo' | 'Redo') =>
+    `${command} put the whole model back as it was at that step, for everyone in the room: what the others changed since is taken back too. ${command === 'Undo' ? 'Redo' : 'Undo'} brings it back.`,
+  typingUndone: 'Undo took the text you had typed out of the Text view. Redo brings it back.',
+  savedOverAnother: (name: string, by: string | undefined, when: string) =>
+    `Saved, but another save of ${name} reached Drive just before yours (${by ? `${by}, ` : ''}${when}), and yours replaced it. Drive keeps that version for about 30 days, under Manage versions.`,
+  saveOrderUnknown: (name: string) =>
+    `Saved, but Sysprose could not check whether another save reached Drive at the same moment and was replaced. Manage versions of ${name} in Drive lists them.`,
   typedTextOverChanges:
     'Saved in this browser with the text typed in the Text view applied over changes made in the app since you began typing: where the two differ, the text won. Undo brings those changes back.',
   typedTextAppliedOverChanges:
@@ -849,7 +892,7 @@ export const DRIVE_RECENT_LIMIT = 20;
 /** The store-side helpers the actions stand on, handed in by `store.ts`. */
 export interface DriveInternals {
   /** Replace the model with a file's text and resolve once the library has settled. */
-  openText(text: string, fmt: ModelFormat): Promise<void>;
+  openText(text: string, fmt: ModelFormat, opts?: { sameProject?: boolean }): Promise<void>;
   /** Resolve once the boot-time library load has settled. */
   whenLibraryReady(): Promise<void>;
   /** Resolve once no library load is running. */
@@ -926,8 +969,17 @@ export function createDriveActions(
   // not used again, and the next action signs in afresh. A note about the
   // token, never the token.
   let refusedBy: DriveAuth | null = null;
+  // What the last save said of another save it replaced, or may have: a command that follows it at once leaves that standing.
+  let raceNote: string | null = null;
+  const standingRaceNote = (): DriveNotice | null => {
+    const notice = get().drive.notice;
+    return raceNote !== null && notice?.message.includes(raceNote) === true ? notice : null;
+  };
   // What a standing guard prompt runs once the user goes on.
   let guarded: { prompt: Extract<DrivePrompt, { kind: 'guard' }>; run: () => void | Promise<void> } | null = null;
+
+  // The command that waits for the answer to a `save-over` question.
+  let afterSaveOver: { prompt: DrivePrompt; run: () => void | Promise<void> } | null = null;
 
   const configured = (): boolean => get().drive.configStatus === 'ready' && get().drive.config !== null;
   const services = (): DriveServices => servicesFor(get().drive.config as DriveConfig);
@@ -1121,7 +1173,7 @@ export function createDriveActions(
     // unless this is the same action run again.
     const parked = get().drive.pending;
     const supersedes = parked !== null && what.again !== undefined && what.again.op === parked.op;
-    patch({ busy, notice: null, ...(supersedes ? { pending: null } : {}), ...start });
+    patch({ busy, notice: busy === 'opening' ? standingRaceNote() : null, ...(supersedes ? { pending: null } : {}), ...start });
     return (async () => {
       try {
         if (session) await session;
@@ -1173,14 +1225,16 @@ export function createDriveActions(
    * attached, the offline row's Save). Resolves with whether the browser kept
    * it — see {@link browserSaveFailed} for when it did not. A model that is only
    * what could be read of a text with a syntax error is not stored over the copy
-   * there, and the browser refused nothing: the caller says so.
+   * there, and the browser refused nothing: the caller says so. `asked`: another
+   * copy is stored under that name, nothing was stored, and the strip asks.
    */
-  const browserSave = async (): Promise<boolean> => {
+  const browserSave = async (name?: string, over?: string): Promise<boolean | 'asked'> => {
     if (internals.readingFault() !== null) return true;
     try {
-      await get().saveProject();
+      await get().saveProject(name, over === undefined ? {} : { over });
       return true;
     } catch (err) {
+      if (err instanceof ProjectInTheWay) return 'asked';
       console.warn('Saving in this browser did not complete', errorText(err));
       return false;
     }
@@ -1193,17 +1247,21 @@ export function createDriveActions(
    */
   const browserSaveFailed = (): void => {
     const notice = get().drive.notice;
-    patch({
-      notice:
-        notice?.kind === 'error'
-          ? { ...notice, message: `${notice.message} ${DRIVE_MESSAGES.browserSaveFailed}` }
-          : { kind: 'error', message: DRIVE_MESSAGES.browserSaveFailed, retryable: false },
-    });
+    // Without Google Drive here the strip has no error row (that one names its privacy page).
+    if (!configured()) patch({ notice: { kind: 'info', message: DRIVE_MESSAGES.browserNotSaved, retryable: false } });
+    else
+      patch({
+        notice:
+          notice?.kind === 'error'
+            ? { ...notice, message: `${notice.message} ${DRIVE_MESSAGES.browserSaveFailed}` }
+            : { kind: 'error', message: DRIVE_MESSAGES.browserSaveFailed, retryable: false },
+      });
   };
 
   /** {@link browserSave}, saying so when the browser refused it. */
   const saveInBrowser = async (): Promise<void> => {
-    if (!(await browserSave())) browserSaveFailed();
+    const kept = await browserSave();
+    if (kept === false) browserSaveFailed();
     else if (internals.readingFault() !== null) internals.sayWhatTheBrowserKept(internals.readingFault());
   };
 
@@ -1276,6 +1334,48 @@ export function createDriveActions(
   };
 
   /**
+   * After an upload: say so when another save reached Drive between the look at the file and the upload, for Drive has
+   * no write that asks first. Drive's `version` moves with every change, so one step up means there was none. Otherwise
+   * the file's history tells: a content after the one this save meant to replace (`base`) and before this one (`ours`),
+   * and like neither of them. Where it cannot be told, that is said.
+   */
+  const sayWhatWasReplaced = async (
+    svc: DriveServices,
+    call: Call,
+    gen: number,
+    base: DriveFileMeta,
+    ours: DriveFileMeta,
+  ): Promise<void> => {
+    if (Number(ours.version) === Number(base.version) + 1) return;
+    let revisions: DriveRevision[] | null = null;
+    try {
+      revisions = await call(() => svc.gateway.revisions(refOf(ours)));
+    } catch (err) {
+      console.warn('Google Drive: could not read the versions of the file', errorText(err));
+    }
+    if (attachment !== gen) return;
+    const say = (message: string): void => {
+      raceNote = message;
+      patch({ notice: { kind: 'info', message, retryable: false } });
+    };
+    const before = revisions?.find((rev) => rev.id === base.headRevisionId);
+    const mine = revisions?.find((rev) => rev.id === ours.headRevisionId);
+    if (!revisions || !before || !mine) return say(DRIVE_MESSAGES.saveOrderUnknown(ours.name));
+    const at = (rev: DriveRevision): number => Date.parse(rev.modifiedTime);
+    const lost = revisions.filter(
+      (rev) =>
+        rev !== before &&
+        rev !== mine &&
+        at(rev) >= at(before) &&
+        at(rev) <= at(mine) &&
+        // The same text again (this upload, sent twice after a server failure) is no loss.
+        (rev.md5Checksum === undefined || (rev.md5Checksum !== ours.md5Checksum && rev.md5Checksum !== base.md5Checksum)),
+    );
+    const last = lost.sort((a, b) => at(a) - at(b)).pop();
+    if (last) say(DRIVE_MESSAGES.savedOverAnother(ours.name, last.by, driveTime(last.modifiedTime)));
+  };
+
+  /**
    * Step 5 of a save: write `payload` over the attached file — after checking
    * Drive's copy is still the one this app knows, unless the user chose to
    * overwrite. A file gone, or no longer editable, is marked so; one changed
@@ -1292,6 +1392,8 @@ export function createDriveActions(
     const known = get().drive.file;
     if (known === null || attachment !== gen) return; // the model is no longer the file's
     const ref = refOf(known);
+    // The version this save means to replace: the one the check finds, or the one the user chose to overwrite.
+    let replaces: DriveFileMeta = get().drive.conflict?.remote ?? known;
     try {
       if (check) {
         const remote = await call(() => svc.gateway.get(ref));
@@ -1302,6 +1404,7 @@ export function createDriveActions(
           patch({ conflict: { remote } });
           return;
         }
+        replaces = remote;
       }
       let meta: DriveFileMeta;
       try {
@@ -1325,8 +1428,10 @@ export function createDriveActions(
       set((s) => ({
         savedText: payload,
         savedInVersions: false,
+        savedIn: 'drive',
         drive: { ...s.drive, file: { ...withMeta(file, meta), savedText: payload, rewrites: false }, conflict: null },
       }));
+      await sayWhatWasReplaced(svc, call, gen, replaces, meta);
     } catch (err) {
       if (err instanceof DriveNotFoundError) return markFile(gen, { trashed: true });
       if (err instanceof DriveForbiddenError && err.reason === 'insufficientFilePermissions') {
@@ -1359,7 +1464,7 @@ export function createDriveActions(
     const inBrowser = async (): Promise<void> => {
       savedInBrowser = true;
       keptBack = internals.readingFault() !== null;
-      if (!(await browserSave())) browserRefused = true;
+      if ((await browserSave()) === false) browserRefused = true;
     };
     const saving = attempt(
       'saving',
@@ -1409,13 +1514,14 @@ export function createDriveActions(
         // No pushUndo here: applying the text pushes its one step itself, and
         // a second would snapshot the same model twice. An edit made while
         // the file downloaded is in that step too.
-        await internals.openText(text, 'sysml');
+        await internals.openText(text, 'sysml', { sameProject: true });
         const current = get().drive.file;
         if (current === null || attachment !== gen) return;
         const opened = asOpened(text);
         set((s) => ({
           savedText: opened.savedText,
           savedPins: pinsMark(s.diagramPins),
+          savedIn: 'drive',
           drive: { ...s.drive, file: { ...withMeta(current, meta), ...opened }, conflict: null },
         }));
       },
@@ -1500,7 +1606,12 @@ export function createDriveActions(
       if (saving !== null || browserDirty(s)) prompt = { kind: 'guard', label, variant: 'open' };
     } else if (saving !== null) {
       // Decided once the browser has kept the save, or refused it.
-      return saving.then((kept) => guard(label, variant, run, !kept));
+      return saving.then((kept) => {
+        const prompt = get().drive.prompt;
+        // Another copy has the project's name: that question first, then this command's.
+        if (prompt?.kind === 'save-over') afterSaveOver = { prompt, run: () => guard(label, variant, run) };
+        else return guard(label, variant, run, !kept);
+      });
     } else if (browserDirty(s)) {
       prompt = { kind: 'guard', label, variant: 'browser', ...(refused ? { refused } : {}) };
     }
@@ -1522,12 +1633,12 @@ export function createDriveActions(
    * has replaced the model, in words that do not promise one Undo
    * (`typedTextSavedOverChangesThenReplaced`: it takes two).
    */
-  const saveBeforeReplacing = async (replacing: { over: boolean }): Promise<boolean> => {
+  const saveBeforeReplacing = async (replacing: { over: boolean }): Promise<boolean | 'asked'> => {
     const note = internals.applyTypedTextToSave({ replacing: true });
     if (note !== null && note !== 'over-changes') return false;
     if (note === 'over-changes') replacing.over = true;
     const kept = await browserSave();
-    if (kept) internals.sayWhatTheBrowserKept(null);
+    if (kept === true) internals.sayWhatTheBrowserKept(null);
     return kept;
   };
 
@@ -1717,9 +1828,14 @@ export function createDriveActions(
       // error: the parser's recovery of it is not what is on screen, and the
       // model is kept as it stands (the editor still reads "not yet applied"),
       // as Save and Ctrl/Cmd+S keep it; the strip then says so.
-      const kept = internals.applyTypedTextToSave();
-      if (await browserSave()) internals.sayWhatTheBrowserKept(kept);
-      else browserSaveFailed();
+      await get().saveTypedInBrowser(internals.applyTypedTextToSave());
+    },
+
+    async saveTypedInBrowser(kept) {
+      const saved = await browserSave();
+      if (saved === false) browserSaveFailed();
+      // Nothing stored yet: only that the typed text went over a change is true already.
+      else if (saved === true || kept === 'over-changes') internals.sayWhatTheBrowserKept(saved === true ? kept : null);
     },
 
     driveSaveAs(name, opts = {}) {
@@ -1756,6 +1872,7 @@ export function createDriveActions(
             linkedModel: null,
             savedText: payload,
             savedInVersions: false,
+            savedIn: 'drive',
             drive: {
               ...s.drive,
               file: { ...meta, savedText: payload, rewrites: false, rewriteAcknowledged: false, openedFrom: 'save-as' },
@@ -1878,7 +1995,7 @@ export function createDriveActions(
             // Opened, not attached: saving JSON back would be another format.
             // Still, the model is the file Drive holds — unless it was edited
             // while the library settled over it.
-            if (untouched) set((s) => ({ savedText: internals.savedTextNow(), savedPins: pinsMark(s.diagramPins) }));
+            if (untouched) set((s) => ({ savedText: internals.savedTextNow(), savedPins: pinsMark(s.diagramPins), savedIn: 'drive' }));
             patch({
               notice: { kind: 'info', message: DRIVE_MESSAGES.openedJson(meta.name), retryable: false },
               ...(link ? { link: null } : {}),
@@ -1892,6 +2009,7 @@ export function createDriveActions(
           set((s) => ({
             savedText: opened.savedText,
             savedPins: pinsMark(s.diagramPins),
+            savedIn: 'drive',
             drive: {
               ...s.drive,
               file: {
@@ -1979,7 +2097,11 @@ export function createDriveActions(
         // What was about the file goes with it; an open of another stays.
         pending: parkedAcrossSwitch(d.pending),
         prompt: d.prompt?.kind === 'saveas' && !d.prompt.asCopy ? d.prompt : null,
-        notice: { kind: 'info', message: DRIVE_MESSAGES.closed(d.file.name), retryable: false },
+        notice: {
+          kind: 'info',
+          message: [standingRaceNote()?.message, DRIVE_MESSAGES.closed(d.file.name)].filter(Boolean).join(' '),
+          retryable: false,
+        },
       });
     },
 
@@ -2027,7 +2149,15 @@ export function createDriveActions(
         // saved: the command waits, and the question stands again, saying
         // why when the browser refused.
         const faulted = internals.typedTextFaulted() || internals.readingFault() !== null;
-        if (!(await saveBeforeReplacing(replacing))) {
+        const saved = await saveBeforeReplacing(replacing);
+        if (saved === 'asked') {
+          // Another copy has the name: the strip asks about it, and the command goes on once this one is stored.
+          const over = get().drive.prompt;
+          if (over?.kind === 'save-over') afterSaveOver = { prompt: over, run: standing.run };
+          if (replacing.over) internals.sayTypedTextOverChanges();
+          return;
+        }
+        if (!saved) {
           if (get().drive.prompt === null) ask({ ...standing.prompt, refused: !faulted }, standing.run);
           // The command waits and the text is in the model: the plain note.
           if (replacing.over) internals.sayTypedTextOverChanges();
@@ -2051,6 +2181,31 @@ export function createDriveActions(
       // The command has replaced the model: the text was saved over a field's change, and Undo is two steps away.
       // Joining a room pushes no undo step of its own: one Undo takes the apply back, as the plain note says.
       if (replacing.over) internals.sayTypedTextOverChanges(standing.prompt.label === 'Join room' ? undefined : standing.prompt.label);
+    },
+
+    async answerSaveOver(how, name) {
+      const prompt = get().drive.prompt;
+      if (prompt?.kind !== 'save-over') return;
+      const then = afterSaveOver?.prompt === prompt ? afterSaveOver.run : null;
+      afterSaveOver = null;
+      patch({ prompt: null });
+      if (how === 'cancel') return;
+      // Text typed since the question is saved as Save saves it.
+      const kept = internals.applyTypedTextToSave();
+      if (kept !== null && kept !== 'over-changes' && then !== null) {
+        internals.sayWhatTheBrowserKept(kept);
+        return; // the command would lose what the save leaves out
+      }
+      const target = name?.trim();
+      const saved = how === 'replace' ? await browserSave(prompt.name, prompt.stamp) : await browserSave(target === '' ? undefined : target);
+      if (saved === 'asked') {
+        const again = get().drive.prompt;
+        if (then !== null && again?.kind === 'save-over') afterSaveOver = { prompt: again, run: then };
+        return;
+      }
+      if (saved === false) return browserSaveFailed();
+      internals.sayWhatTheBrowserKept(kept);
+      if (then !== null) await then();
     },
 
     driveResume() {

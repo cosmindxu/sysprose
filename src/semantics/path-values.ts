@@ -39,6 +39,7 @@ import { askedOf, namesBack, namesOfOnePiece } from './reading-names';
 import { fileRead } from './file-read';
 import { namesPutIn } from './names-put-in';
 import { numbersPutIn } from './numbers-put-in';
+import { ownUnitsPutIn } from './own-units';
 import { listsPutIn } from './written-lists';
 
 export { isAbsentValue };
@@ -98,10 +99,10 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  // The ends first: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
-  // those of the place it is put in.
-  // Before them the names, which mean what they mean where they are written.
-  const named = namesPutIn(numbersPutIn(namesOfOnePiece(fileRead(model))));
+  // First what means what it means where it is written, for a text may be put in elsewhere: the file, a unit the model declares, a
+  // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
+  // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
+  const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
   const ends = connectedEndsPutIn(read(named));
   if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
