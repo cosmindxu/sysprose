@@ -44,8 +44,10 @@ const msgLabelStyle: CSSProperties = {
   cursor: 'pointer',
 };
 
+const noteStyle: CSSProperties = { fontFamily: 'system-ui, sans-serif', fontSize: 11, fill: 'var(--node-muted)' };
+
 export function SequenceView({ sequence, onSelect }: SequenceViewProps): JSX.Element {
-  const { lifelines, messages } = sequence;
+  const { lifelines, messages, note } = sequence;
 
   // Column centre-x per lifeline id.
   const centreX = new Map<string, number>();
@@ -53,7 +55,7 @@ export function SequenceView({ sequence, onSelect }: SequenceViewProps): JSX.Ele
 
   const ordered = [...messages].sort((a, b) => a.order - b.order);
   const height = FIRST_MSG_Y + ordered.length * ROW_H + BOTTOM_PAD;
-  const width = MARGIN_X * 2 + Math.max(1, lifelines.length) * COL_W;
+  const width = Math.max(MARGIN_X * 2 + Math.max(1, lifelines.length) * COL_W, note === undefined ? 0 : MARGIN_X * 2 + note.length * 6);
 
   const select = (id?: string): void => {
     if (id && onSelect) onSelect(id);
@@ -107,6 +109,12 @@ export function SequenceView({ sequence, onSelect }: SequenceViewProps): JSX.Ele
           </g>
         );
       })}
+
+      {note === undefined ? null : (
+        <text data-testid="sequence-note" x={MARGIN_X} y={height - BOTTOM_PAD / 3} style={noteStyle}>
+          {note}
+        </text>
+      )}
 
       {/* Messages: horizontal arrows top→bottom by order. */}
       {ordered.map((msg, i) => {

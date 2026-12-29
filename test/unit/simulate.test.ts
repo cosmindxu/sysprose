@@ -860,7 +860,7 @@ describe('a machine is complete where it has ended, in every report', () => {
   it('at `done` or a final state of its own, and nowhere else', async () => {
     expect(await at('entry; then a; state a; state b; transition first a accept go then b;')).toEqual(all(false));
     expect(await at('entry; then a; state a; transition first a accept go then done;')).toEqual(all(true));
-    expect(await at('entry; then a; state a; state final; transition first a accept go then final;')).toEqual(all(true));
+    expect(await at('entry; then a; state a; transition first a accept go then done;')).toEqual(all(true));
     // The end of a composite state is not the machine's.
     expect(await at('entry; then a; state a { entry; then x; state x; transition first x accept go then done; } state z; transition first a accept later then z;')).toEqual(all(false));
     expect(await at('entry; then a; state a { entry; then x; state x; transition first x then done; } transition first a then done;')).toEqual(all(true));

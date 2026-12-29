@@ -9683,9 +9683,9 @@ describe('the load health never vouches for a text that does not load (review 20
   });
 
   /* B's probes: a transition's free text, typed in Properties. */
-  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition go first a accept go then b;\n    transition b then final;\n  }\n}\n';
-  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state final"; }\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
-  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    state final;\n    transition t1 first a then b;\n    transition t2 first b then final;\n  }\n}\n';
+  const TERM = 'package T {\n  state def M {\n    state a;\n    state b;\n    transition go first a accept go then b;\n    transition b then done;\n  }\n}\n';
+  const CARRIER = 'package F {\n  state def M {\n    @SysproseVerification::PropertyPattern { attribute pattern = "cover"; attribute scope = "globally"; attribute p = "state b"; }\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
+  const PLAIN = 'package G {\n  state def M {\n    state a;\n    state b;\n    transition t1 first a then b;\n    transition t2 first b then done;\n  }\n}\n';
   const TRANSITION_TEXT: Array<[string, string, string, string]> = [
     // S2: a triggered machine.
     [TERM, 'go', 'trigger', 'go now'],
@@ -10189,9 +10189,8 @@ describe('the load health never vouches for a text that does not load (review 20
   state def M {
     state s1;
     state s2;
-    state final;
     transition t1 first s1 then s2;
-    transition t2 first s2 then final;
+    transition t2 first s2 then done;
   }
   part def Pump { attribute rate = 2; }
   constraint def Lim { in attribute lim; lim <= 10 }
@@ -10223,7 +10222,7 @@ describe('the load health never vouches for a text that does not load (review 20
     ...['k\ng', 'kg]', 'kg; part def Z'].map((v): [string, () => void] => [`unit ${JSON.stringify(v)} (API)`, setRaw('rate', { unit: v })]),
     ...['1..', '1 2', '1]', '*..*'].map((v): [string, () => void] => [`multiplicity ${JSON.stringify(v)}`, setIn('p', 'multiplicity', v)]),
     ...['sideways', 'in out'].map((v): [string, () => void] => [`direction ${JSON.stringify(v)} (API)`, setRaw('lim', { direction: v })]),
-    ...['Pu\nmp', '', 'done', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
+    ...['Pu\nmp', '', 'then', "a'b", 'part', 'Pump Two', 'Pump;'].map((v): [string, () => void] => [`name ${JSON.stringify(v)}`, renamed('Pump', v)]),
     ...['s\n2', 'state'].map((v): [string, () => void] => [`state name ${JSON.stringify(v)}`, renamed('s2', v)]),
   ];
   it('a mutation fuzz of every verbatim field: 0 errors only over texts a terminal loads as the model on screen, and Reachability never `holds` over one it rejects', async () => {
