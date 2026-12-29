@@ -54,7 +54,7 @@ import {
   type Refusal,
 } from '../semantics/contracts';
 import { releasedRows } from '../semantics/released-values';
-import { flowSentence, flowsAsEqualities } from '../semantics/value-flows';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from '../semantics/value-flows';
 import { requirementStatement } from '../semantics/requirements';
 import {
   foreignKeyword,
@@ -1625,13 +1625,19 @@ async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<Ve
   // A word that is another one with a flow between two values as an equality is none ({@link flowsAsEqualities}).
   const equal = judged.some((r) => r.claim !== 'inconclusive') ? flowsAsEqualities(model) : undefined;
   if (equal !== undefined) {
-    const its = obligationsOf(equal, scope);
-    const over = releasedRows(equal, its, freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
-    const claims = new Map((await judge({ model: equal, rows: [...over.rows], engine, load, free: over.free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true })).map((r) => [r.clause.id, r.claim]));
-    for (const [i, r] of judged.entries()) {
-      if (r.claim === 'inconclusive' || claims.get(r.clause.id) === r.claim) continue;
-      judged[i] = undecidedBy(r, flowSentence(model, { rows: over.rows.filter((x) => x.element.id === r.clause.id), all: over.rows }));
-    }
+    const over = async (reading: Model): Promise<{ rows: readonly Obligation[]; claims: Map<ElementId, ObligationVerdict['claim']> }> => {
+      const { rows: its, free } = releasedRows(reading, obligationsOf(reading, scope), freed?.qualifiedNames ?? new Set<string>(), { worklist: scope });
+      const words = await judge({ model: reading, rows: [...its], engine, load, free, timeoutMs, strictVacuity, allowInconclusive, requireClauses: opts.requireClauses === true });
+      return { rows: its, claims: new Map(words.map((r) => [r.clause.id, r.claim])) };
+    };
+    const { rows: all, claims } = await over(equal);
+    const askedOf = (r: ObligationVerdict): FlowsAsked => ({ all, rows: all.filter((x) => x.element.id === r.clause.id) });
+    const changed = judged.filter((r) => r.claim !== 'inconclusive' && claims.get(r.clause.id) !== r.claim);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = (await over(reading)).claims;
+      return (r) => again.get(r.clause.id) === r.claim;
+    }));
+    for (const [i, r] of judged.entries()) if (other.has(r)) judged[i] = undecidedBy(r, flowSentence(model, askedOf(r)));
   }
 
   // THE CASES ARE JUDGED FROM THE WHOLE RUN, and the report is narrowed after.

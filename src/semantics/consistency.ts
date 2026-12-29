@@ -106,7 +106,7 @@ import { generalizationsOf, subjectTypeOf } from './inheritance';
 import { standsOutright } from './requirement-clauses';
 import { limitsStated } from './stated-limits';
 import { listedNumberRows } from './listed-numbers';
-import { flowSentence, flowsAsEqualities } from './value-flows';
+import { changedByFlows, flowSentence, flowsAsEqualities, type FlowsAsked } from './value-flows';
 import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
@@ -1177,14 +1177,21 @@ export async function checkConsistency(
     checks += others.checks;
     const outcomes = new Map(others.groups.map((g) => [keyOf(g), g.outcome]));
     let all: readonly Obligation[] | undefined;
-    const why = (g: ConsistencyGroup): string => {
+    const askedOf = (g: ConsistencyGroup): FlowsAsked => {
       all ??= obligationsOf(equal);
       const its = new Set(g.requirements.map((r) => r.id));
-      return flowSentence(model, { all, rows: all.filter((r) => its.has(r.instance?.requirementId ?? r.requirement?.id ?? '')) });
+      return { all, rows: all.filter((r) => its.has(r.instance?.requirementId ?? r.requirement?.id ?? '')) };
     };
+    const changed = out.filter((g) => g.outcome !== 'inconclusive' && outcomes.get(keyOf(g)) !== g.outcome);
+    const other = new Set(await changedByFlows(model, changed, askedOf, async (reading) => {
+      const again = await checkConsistency(reading, opts);
+      checks += again.checks;
+      const its = new Map(again.groups.map((g) => [keyOf(g), g.outcome]));
+      return (g) => its.get(keyOf(g)) === g.outcome;
+    }));
     for (const [i, g] of out.entries()) {
-      if (g.outcome === 'inconclusive' || outcomes.get(keyOf(g)) === g.outcome) continue;
-      const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${why(g)}. ${refusedSentence(g.refused)}` };
+      if (!other.has(g)) continue;
+      const open: ConsistencyGroup = { ...g, outcome: 'inconclusive', code: 'verification/not-evaluable', core: [], minimized: false, coreLabel: coreLabelOf(false), witnessConfirmed: false, detail: `${flowSentence(model, askedOf(g))}. ${refusedSentence(g.refused)}` };
       const classes = classesOf(g);
       out[i] = classes === undefined ? open : attachClasses(open, { ...classes, basis: 'none' });
     }

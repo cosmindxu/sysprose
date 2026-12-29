@@ -210,6 +210,13 @@ describe('a flow between two values', () => {
     expect(detail).not.toContain('P::T');
   }, 60_000);
 
+  it('one between two values that are stated and not the same takes no answer it has nothing to do with', async () => {
+    // As an equality 3 = 1: no such T at all. The source of S, and what u is at least, are what they are.
+    const odd = 'part def C { out attribute p : Real = 3.0; } part def D { in attribute q : Real = 1.0; } part def T { part c : C; part d : D; flow from c.p to d.q; } requirement odd { subject t : T; require constraint { t.d.q <= 2.0 } }';
+    expect(await asked(`${FLOW} ${odd} ${LOW} ${REST}`)).toEqual({ odd: 'inconclusive', low: 'inconclusive', any: 'proved', source: 'proved' });
+    expect((await consistencyReport(await load(`${FLOW} ${odd} ${REST}`), { withValues: true })).groups.map((g) => g.outcome).sort()).toEqual(['consistent', 'inconclusive']);
+  }, 60_000);
+
   it('a set of requirements that holds only before it has carried', async () => {
     // y is at least 2.5 and u at most 2.
     const set = `${LOW} requirement most { subject s : S; require constraint { s.a.y >= 2.5 } }`;
