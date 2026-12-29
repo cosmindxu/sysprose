@@ -35,6 +35,10 @@ import { connectedEndsPutIn, endsReadOtherwise, relationsPutBack, stoodInFor, ta
 import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
+import { askedOf, dotsBack, dotsPutBy } from './dots-in-names';
+import { fileRead } from './file-read';
+import { namesPutIn } from './names-put-in';
+import { numbersPutIn } from './numbers-put-in';
 import { listsPutIn } from './written-lists';
 
 export { isAbsentValue };
@@ -48,6 +52,12 @@ const isLeaf = (e: ElementRecord): boolean => e.eClass === 'AttributeUsage' || (
 const readings = new WeakMap<Model, { rev: number; reading: Model }>();
 const families = new WeakMap<Model, { rev: number; reading: Model }>();
 const written = new WeakMap<Model, Model>();
+
+/** What `run` says of the reading of a model with dots in its names, with the dots ({@link ./dots-in-names}); `asked` is what it is asked. */
+export function withDots<A extends unknown[], T>(model: Model, run: (reading: Model, ...asked: A) => T, ...asked: A): T {
+  const reading = pathValuesNested(model);
+  return dotsBack(reading, run(reading, ...askedOf(reading, asked)));
+}
 
 /** The model `m` is a reading of, or `m` itself. */
 export function writtenModel(m: Model): Model {
@@ -90,7 +100,10 @@ export function familyReading(model: Model): Model {
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
   // The ends first: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
   // those of the place it is put in.
-  const ends = connectedEndsPutIn(read(model));
+  // Before them the names, which mean what they mean where they are written.
+  const named = namesPutIn(numbersPutIn(dotsPutBy(fileRead(model))));
+  const ends = connectedEndsPutIn(read(named));
+  if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);

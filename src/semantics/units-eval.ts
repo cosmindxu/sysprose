@@ -92,7 +92,7 @@ import { isBindingEdge } from './connectors';
 import { scopesOf } from './constraint-generals';
 import { redefinedClosure } from './inheritance';
 import { unreleasedOf } from './path-values';
-import { connective, DOUBLE_DIGITS, keySegment, readQuotedName, refText, remainderOf, significantDigitsOf, type ExprNode, type Tri } from './expr';
+import { connective, DOUBLE_DIGITS, keySegment, NOTE, readQuotedName, refText, remainderOf, significantDigitsOf, type ExprNode, type Tri } from './expr';
 import {
   addRationals,
   compareRationals,
@@ -593,6 +593,11 @@ function lexQ(src: string): QTok[] {
       i++;
       continue;
     }
+    // A note inside an expression says nothing of its value, and a comment there is read as one.
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      i += NOTE.exec(src.slice(i))![0].length;
+      continue;
+    }
     if (c === '(') {
       toks.push({ t: 'lparen' });
       i++;
@@ -941,6 +946,7 @@ class QParser {
  *  - `not-boolean` / `not-quantity` — the wrong value kind where the other
  *    was needed;
  *  - `division-by-zero`;
+ *  - `beyond-storage` — a REFUSAL: a result past what 64 bits hold (`1e300 * 1e300`);
  *  - `contradiction` — a REFUSAL: the feature's value contradicts a binding
  *    it redefines (`contradictedBindingOf` of ./defining-equation), so the
  *    model states two values for it and neither is read; `detail` is the
@@ -976,6 +982,7 @@ export type QReason =
   | 'not-boolean'
   | 'not-quantity'
   | 'division-by-zero'
+  | 'beyond-storage'
   | 'empty'
   | 'contradiction'
   | 'shadowed'
@@ -1019,6 +1026,8 @@ export function describeReason(reason: QReason, detail?: string): string {
       return 'a boolean was used where a quantity was needed';
     case 'division-by-zero':
       return 'division by zero: the divisor evaluates to zero';
+    case 'beyond-storage':
+      return `a result in it is too ${detail ?? 'large'} for a number this tool keeps`;
     case 'empty':
       return 'the expression is empty';
     case 'contradiction':
@@ -1059,6 +1068,7 @@ export function isRefusalReason(reason: QReason | undefined): boolean {
   return (
     reason === 'offset' ||
     reason === 'mismatch' ||
+    reason === 'beyond-storage' ||
     reason === 'dimension-clash' ||
     reason === 'dimension-fault' ||
     reason === 'depth' ||
@@ -1321,8 +1331,21 @@ function worseUnknown(l: QEval, r: QEval): QEval {
   return absorbableQ(u) && !absorbableQ(u === lu ? ru : lu) ? opaqueQ(u) : u;
 }
 
-/** Apply an arithmetic/comparison operator to two evaluated operands. */
+/** The operators whose result may be too small to be kept, and is zero then though no operand is. */
+const MAY_VANISH: ReadonlySet<QBinOp> = new Set(['*', '/', '^']);
+
+/** Apply an arithmetic/comparison operator to two evaluated operands: a result the storage does not hold (`1e300 * 1e300`) is none. */
 function combineQ(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
+  const out = combined(op, l, r, tol);
+  if (isQUnknown(out) || !('q' in out) || isQUnknown(l) || !('q' in l)) return out;
+  const { magnitude, exact } = out.q;
+  if (!Number.isFinite(magnitude)) return Number.isNaN(magnitude) ? out : unknownQ('beyond-storage', 'large');
+  const base = siValue(l.q);
+  return magnitude === 0 && exact?.num !== 0n && MAY_VANISH.has(op) && base !== undefined && base !== 0 && !isZero(r) ? unknownQ('beyond-storage', 'small') : out;
+}
+const isZero = (r: QEval): boolean => 'q' in r && siValue(r.q) === 0;
+
+function combined(op: QBinOp, l: QEval, r: QEval, tol: DecideOptions): QEval {
   // A refusal on either side wins, for the same reason it does in `and`/`or`:
   // which operand happened to be written first must not decide whether the
   // caller may fall back to raw magnitudes.

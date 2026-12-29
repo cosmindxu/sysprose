@@ -3795,19 +3795,20 @@ export function checkedRead(model: Model, contextId: ElementId, name: string): C
   const key = `${contextId} ${name}`;
   let hit = kept.of.get(key);
   if (hit === undefined) {
-    const expression = `${name} == ${name}`;
+    const said = /['#()[\]]/.test(name) ? name : exprRef(name); // `max load` has no quotes here, and a formula needs them
+    const expression = `${said} == ${said}`;
     const el: ElementRecord = { id: `${contextId}~read`, eClass: 'ConstraintUsage', ownerId: contextId, attrs: { expression } };
     if (usageOwnedRefusal(model, el, [name]) !== undefined) hit = { refused: true };
     else {
       const judged = judgeConstraint(model, el, expression, kept.pass);
       const si = judged.reads?.find((r) => r.path === name)?.value;
       // A temperature in [°C] has no `==`, and is ordered all the same.
-      const ordered = `${name} <= ${name}`;
+      const ordered = `${said} <= ${said}`;
       const refused =
         judged.result === 'unknown' && !judged.gap && judgeConstraint(model, { ...el, attrs: { expression: ordered } }, ordered, kept.pass).result === 'unknown';
       hit = { refused, ...(typeof si === 'number' ? { si } : {}) };
-      const itself = { ...el, attrs: { expression: name } };
-      if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, name, kept.pass).result);
+      const itself = { ...el, attrs: { expression: said } };
+      if (!refused) hit.holds = () => ((r) => (r === 'unknown' ? undefined : r === 'satisfied'))(judgeConstraint(model, itself, said, kept.pass).result);
     }
     kept.of.set(key, hit);
   }

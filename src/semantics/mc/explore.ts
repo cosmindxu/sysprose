@@ -92,7 +92,8 @@
  * which bounds.
  */
 
-import { pathValuesNested } from '../path-values';
+import { hasDots } from '../dots-in-names';
+import { pathValuesNested, withDots } from '../path-values';
 import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -1832,6 +1833,7 @@ export function exploreMachine(
   machineId: ElementId,
   opts: ExploreOptions = {},
 ): ExploreResult {
+  if (hasDots(model)) return withDots(model, exploreMachine, machineId, opts);
   model = pathValuesNested(model);
   const key = [
     machineId,
@@ -4321,6 +4323,7 @@ export function instanceContextsOf(model: Model, machine: ElementRecord, asked: 
 const OF_ITS_VALUES: ReadonlySet<string> = new Set([DEADLOCK_CODE, UNRECOVERABLE_MODE_CODE, COMPLETION_LIVELOCK_CODE, NONDETERMINISTIC_CHOICE_CODE]);
 
 export function reachReport(model: Model, opts: ReachOptions = {}): ReachReport {
+  if (hasDots(model)) return withDots(model, reachReport, opts);
   model = pathValuesNested(model);
   const { scopeId, ...explore } = opts;
   const roots = stateMachinesIn(model, scopeId);

@@ -37,6 +37,7 @@
  * answer the same kind of question.
  */
 
+import { askedOf } from '@semantics/dots-in-names';
 import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
@@ -134,7 +135,6 @@ import {
 import { FAULT_HYPOTHESIS_QUALIFIED_NAME } from '../semantics/verification-vocabulary';
 import {
   checkBounds,
-  inOnePackage,
   namedByType,
   prepareBounds,
   AXIOMS_ONLY_NOTE,
@@ -465,7 +465,7 @@ export function keywordUsesOf(model: Model, id: ElementId): KeywordUse[] {
  */
 export function contractReport(model: Model, opts: ContractReportOptions = {}): ContractReport {
   const reading = pathValuesNested(model);
-  return withWritten(reading, contractsRead(reading, opts));
+  return withWritten(reading, contractsRead(reading, askedOf(reading, opts)));
 }
 
 function contractsRead(model: Model, opts: ContractReportOptions = {}): ContractReport {
@@ -580,7 +580,7 @@ export interface ObligationReport {
  */
 export function obligationsReport(model: Model, opts: ObligationOptions = {}): ObligationReport {
   const reading = pathValuesNested(model);
-  return withWritten(reading, obligationsRead(reading, opts));
+  return withWritten(reading, obligationsRead(reading, askedOf(reading, opts)));
 }
 
 function obligationsRead(model: Model, opts: ObligationOptions = {}): ObligationReport {
@@ -1495,7 +1495,7 @@ function freeableSentence(rows: readonly Obligation[]): string {
  */
 export async function verifyModel(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
   const reading = pathValuesNested(model);
-  return withWritten(reading, await verifyReading(reading, opts));
+  return withWritten(reading, await verifyReading(reading, askedOf(reading, opts)));
 }
 
 async function verifyReading(model: Model, opts: VerifyOptions = {}): Promise<VerifyReport> {
@@ -2309,7 +2309,7 @@ export interface ConsistencyReport {
  */
 export async function consistencyReport(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
   const reading = pathValuesNested(model);
-  return withWritten(reading, await consistencyRead(reading, opts));
+  return withWritten(reading, await consistencyRead(reading, askedOf(reading, opts)));
 }
 
 async function consistencyRead(model: Model, opts: ConsistencyReportOptions = {}): Promise<ConsistencyReport> {
@@ -2651,7 +2651,7 @@ export interface RefinementReport {
  */
 export async function refinementReport(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
   const reading = everyValueReading(pathValuesNested(model));
-  return withWritten(reading, await refinementRead(reading, opts));
+  return withWritten(reading, await refinementRead(reading, askedOf(reading, opts)));
 }
 
 async function refinementRead(model: Model, opts: RefinementReportOptions = {}): Promise<RefinementReport> {
@@ -2973,17 +2973,8 @@ export interface BoundsReport {
  * exists.
  */
 export async function boundsReport(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
-  const packaged = inOnePackage(model);
-  if (packaged !== undefined) {
-    try {
-      const report = await boundsReport(packaged.model, { ...opts, measure: packaged.within(opts.measure), ...(opts.free === undefined ? {} : { free: [...opts.free].map(packaged.within) }) });
-      return { ...packaged.without(report), modelVersion: modelVersionOf(model, opts.sourceText) };
-    } catch (e) {
-      throw e instanceof VerifyOptionError ? new VerifyOptionError(packaged.without(e.message)) : e;
-    }
-  }
   const reading = pathValuesNested(model);
-  return withWritten(reading, await boundsRead(reading, opts));
+  return withWritten(reading, await boundsRead(reading, askedOf(reading, opts)));
 }
 
 async function boundsRead(model: Model, opts: BoundsReportOptions): Promise<BoundsReport> {
@@ -3363,7 +3354,7 @@ export interface FaultTreeReport {
  */
 export async function faultTreeReport(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
   const reading = everyValueReading(pathValuesNested(model));
-  return withWritten(reading, await faultTreeRead(reading, opts));
+  return withWritten(reading, await faultTreeRead(reading, askedOf(reading, opts)));
 }
 
 async function faultTreeRead(model: Model, opts: FaultTreeReportOptions = {}): Promise<FaultTreeReport> {
@@ -3765,7 +3756,7 @@ export interface ComposeReport {
 
 export async function composeReport(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
   const reading = everyValueReading(pathValuesNested(model));
-  return withWritten(reading, await composeRead(reading, opts));
+  return withWritten(reading, await composeRead(reading, askedOf(reading, opts)));
 }
 
 async function composeRead(model: Model, opts: ComposeReportOptions = {}): Promise<ComposeReport> {
