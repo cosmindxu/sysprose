@@ -13,6 +13,7 @@ import { render, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { Model, ModelFactory } from '@core/index';
 import { buildSequence, SequenceView } from '@diagram/index';
+import { loadModelText } from '@text/load';
 
 /** A model whose actions exchange named SuccessionFlow messages a→b→c→a. */
 function flowModel(): { m: Model; a: string; b: string; c: string } {
@@ -99,6 +100,38 @@ describe('buildSequence — fallback to Successions & scoping', () => {
     expect(scoped.lifelines.map((l) => l.label)).toEqual(['p', 'q']);
     expect(scoped.messages).toHaveLength(1);
     expect(scoped.messages[0].label).toBe('m1');
+  });
+});
+
+describe('buildSequence — the order the model states', () => {
+  const drawn = async (body: string): Promise<{ order: string; lifelines: string; note?: string }> => {
+    const { model } = await loadModelText(`package P { item def X; ${body} }`, { fileName: 'm.sysml' });
+    const seq = buildSequence(model!);
+    return { order: seq.messages.map((x) => x.label).join(' '), lifelines: seq.lifelines.map((x) => x.label).join(' '), note: seq.note };
+  };
+  const between = (rest: string): string => `occurrence def S { ref part a; ref part b; ${rest} }`;
+
+  it('is that of the successions between the messages, however they are written', async () => {
+    const text = 'message m2 of X from b to a; message m3 of X from a to b; message m1 of X from a to b;';
+    expect(await drawn(between(`${text} first m1 then m3; first m3 then m2;`))).toEqual({ order: 'm1 m3 m2', lifelines: 'a b', note: undefined });
+    expect(await drawn(between('message m1 of X from a to b; then message m2 of X from b to a; message m0 of X from a to b; first m0 then m1;'))).toMatchObject({ order: 'm0 m1 m2', note: undefined });
+  });
+
+  it('is that of their events, which stand on the lifeline of their part', async () => {
+    const parts = 'part a { event occurrence a1; then event occurrence a2; } part b { event occurrence b1; then event occurrence b2; }';
+    expect(await drawn(`occurrence def S { ${parts} message m2 of X from b.b2 to a.a2; message m1 of X from a.a1 to b.b1; }`)).toEqual({ order: 'm1 m2', lifelines: 'a b', note: undefined });
+  });
+
+  it('is said to be none of the model where it states none, or one that goes round', async () => {
+    const text = 'message m2 of X from b to a; message m1 of X from a to b;';
+    expect(await drawn(between(text))).toMatchObject({ order: 'm2 m1', note: expect.stringContaining('states no order') });
+    expect(await drawn(between(`${text} first m1 then m2; first m2 then m1;`))).toMatchObject({ order: 'm2 m1', note: expect.stringContaining('cannot be drawn') });
+  });
+
+  it('shows the note under the messages', async () => {
+    const { model } = await loadModelText(`package P { item def X; ${between('message m2 of X from b to a; message m1 of X from a to b;')} }`, { fileName: 'm.sysml' });
+    const { getByTestId } = render(React.createElement(SequenceView, { sequence: buildSequence(model!) }));
+    expect(getByTestId('sequence-note').textContent).toContain('stand as they are written');
   });
 });
 
