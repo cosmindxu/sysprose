@@ -3788,6 +3788,13 @@ something it refers to cannot exist as described. A part that may be absent
 counts only when it is asked for itself. The range of a type counts too: a
 `Natural` is not negative.
 
+Some ends are left undecided, and the row names what they depend on: a part that
+is one of several variants, where the variants say something of their own (ask
+for the value inside one variant); a part that may be absent, where a relation
+reads it and the ends would not be the same without it; a value a binding ties
+to that of a type (`bind D::u = …`), where not every part of that type can
+exist; and a value that is only a start (`:=`).
+
 **Exact, or honest about not being exact.** Four answers, and they are not the
 same sentence:
 
