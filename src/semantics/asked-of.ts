@@ -8,7 +8,7 @@
  *     never the other way: what is asked of a part says nothing of another of its type.
  *  3. One that several satisfy is asked of each of them.
  *  4. One that nothing is named for is asked of every one of its subject's type; one that says which its subject is, `subject d = w`, of
- *     that one. What a definition says is asked by the requirements of it.
+ *     that one. What a definition says is asked by the requirements of it; one that has none is asked itself, as a requirement is.
  *  5. Where it is not told, it is undecided, with the reason: what is named is not found, or is not of the subject's type, or is named
  *     `a::c`, which is a's c and by the letter that of every one of a's type.
  *

@@ -153,6 +153,13 @@ const CASES: readonly Case[] = [
     sets: { 'P::D': ['consistent', 'inconsistent'] },
   },
   {
+    says: 'a definition that has no requirement of it is asked itself, of every one',
+    model: `${D3} part w : D { attribute :>> m = 7.0; } part w2 : D { attribute :>> m = 2.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } }`,
+    bounds: { 'w.m': NEVER, 'w2.m': [2, 2], 'P::D::m': [3, 3] },
+    verify: { 'P::R': 'holds-at-default', 'P::R in P::w': 'refuted', 'P::R in P::w2': 'proved' },
+    sets: { 'P::D': ['consistent', 'inconsistent'] },
+  },
+  {
     says: 'a subject that is given by name, beside one of every one',
     model: `${D9} part w : D { attribute :>> m = 3.0; } requirement def R { subject d : D; require constraint { d.m <= 5.0 } } requirement r : R { subject d = w; } requirement s { subject d : D; require constraint { d.m >= 2.0 } }`,
     bounds: { 'w.m': [3, 3], 'P::D::m': [9, 9] },
