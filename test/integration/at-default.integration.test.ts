@@ -87,6 +87,19 @@ describe('a default that another place gives another value', () => {
     expect(alone.results[0]!.detail).toContain('it is not asked of P::slow here');
   }, 60_000);
 
+  it('a constraint that is false only at the default of an abstract definition is false of nothing, as `check` says', async () => {
+    const BASE = 'abstract part def Base { attribute v : Real default 0.0; constraint pos { v >= 1.0 } } part def A :> Base { attribute :>> v = 5.0; }';
+    for (const engine of ['smt', 'literal'] as const) {
+      const every = await verifyModel(await load(BASE), { engine });
+      expect([every.exitCode, every.results.map((r) => r.claim)], engine).toEqual([2, ['inconclusive', engine === 'smt' ? 'proved' : 'holds-at-values']]);
+      expect(every.results[0]!.detail).toContain('which is abstract');
+      // One that keeps the default breaks it, and so does a definition that is not abstract.
+      for (const broken of [`${BASE} part def B :> Base;`, BASE.replace('abstract ', '')]) {
+        expect((await verifyModel(await load(broken), { engine })).results[0], broken).toMatchObject({ claim: 'refuted', answer: 'no' });
+      }
+    }
+  }, 60_000);
+
   it('the record says it, stays current, and writes no `pass`; the case passes by it', async () => {
     const model = await load(`${ASKED} ${SLOW} verification def V { subject b : Boat; objective { verify lit; } }`);
     const report = await verifyModel(model, { engine: 'smt' });

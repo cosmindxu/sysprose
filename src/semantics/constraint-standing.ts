@@ -35,6 +35,13 @@ function specialsReadApart(model: Model, check: ConstraintCheck): string[] | und
 
 const someOf = (names: readonly string[]): string => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
 
+/** Why a constraint that is false where an abstract definition writes it is false of nothing: `check` and `verify` say the same. */
+export function falseAtAbstractDefault(model: Model, check: ConstraintCheck): string | undefined {
+  const specials = specialsReadApart(model, check);
+  if (specials === undefined) return undefined;
+  return `it is false at the default of \`${model.get(check.ownerId!)?.declaredName ?? 'its owner'}\`, which is abstract: each special gives another value and is judged by itself (${someOf(specials)})`;
+}
+
 /** The checks, with each relation that is false and not asked for `unknown`, and why ({@link ConstraintCheck.notAsked}). */
 export function asAsked(model: Model, checks: ConstraintCheck[]): ConstraintCheck[] {
   const violated = (c: ConstraintCheck): boolean => c.result === 'violated' || (c.instances ?? []).some((i) => i.result === 'violated');
@@ -71,10 +78,7 @@ export function asAsked(model: Model, checks: ConstraintCheck[]): ConstraintChec
     });
     let own = c.result === 'violated' ? why(c.id) : undefined;
     if (own === undefined && c.result === 'violated') {
-      const specials = specialsReadApart(model, c);
-      if (specials !== undefined) {
-        own = `it is false at the default of \`${model.get(c.ownerId!)?.declaredName ?? 'its owner'}\`, which is abstract: each special gives another value and is judged by itself (${someOf(specials)})`;
-      }
+      own = falseAtAbstractDefault(model, c);
     }
     return { ...c, ...(own !== undefined ? { result: 'unknown' as const, message: own, notAsked: true as const } : {}), ...(instances !== undefined ? { instances } : {}) };
   });

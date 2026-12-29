@@ -37,6 +37,8 @@
  * answer the same kind of question.
  */
 
+import { falseAtAbstractDefault } from '../semantics/constraint-standing';
+import { checkConstraints } from '../semantics/evaluate-model';
 import { atDefaultSentence, DefaultsRestedOn, valueRowOf, type AtDefault } from '../semantics/at-default';
 import { everyValueReading, pathValuesNested, writtenModel } from '@semantics/path-values';
 import { withWritten, writtenBeside } from '@semantics/written-text';
@@ -1904,7 +1906,13 @@ async function judgeOverDefaults(input: Parameters<typeof judge>[0]): Promise<Ob
       for (const r of await judge({ ...input, rows: open })) if (r.claim === 'proved') resting.delete(r.clause.id);
     }
   }
+  // Of nothing that exists: the default of an abstract definition which every special replaces ({@link falseAtAbstractDefault}).
+  const refuted = judged.some((r) => r.claim === 'refuted' && rowOf.get(r.clause.id)?.instance === undefined);
+  const checks = refuted ? new Map(checkConstraints(input.model).map((c) => [c.id, c] as const)) : undefined;
   return judged.map((r) => {
+    const check = r.claim === 'refuted' ? checks?.get(r.clause.id) : undefined;
+    const ofNothing = check === undefined ? undefined : falseAtAbstractDefault(input.model, check);
+    if (ofNothing !== undefined) return { ...r, claim: 'inconclusive', verdict: verdictFor('inconclusive'), code: 'verification/not-evaluable', detail: ofNothing, witness: [], core: [] };
     const atDefault = resting.get(r.clause.id);
     if (atDefault === undefined) return r;
     return { ...r, claim: 'holds-at-default', verdict: verdictFor('holds-at-default'), detail: `${atDefaultSentence(atDefault)}; ${r.detail}`, atDefault: [...atDefault] };
