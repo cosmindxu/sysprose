@@ -164,12 +164,11 @@ import {
   type StateRef,
   type TransitionRef,
   type UnsupportedConstruct,
-  goesRound,
 } from './explore';
 import { SEMANTIC_PROFILE, type ProfileField } from './profile';
-import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasNestedParallel, isParallelRoot, openConfigs, transitionsOf, type ParCandidates } from './parallel';
+import { advanceConfig, candidatesOf, eventBeforeDone, firesApplied, hasCoupledRegions, hasNestedParallel, isParallelRoot, openConfigs, transitionsOf, type ParCandidates } from './parallel';
 import { besideSentence, onlyWhile, outsideOf, type Meeting, type Outside } from './outside';
-import { ordersSpent, withinOrders } from './region-orders';
+import { MAX_WALK_ORDER_STATES_BETWEEN, ordersSpent, withinOrders } from './region-orders';
 import { carriersOn } from '../keywords';
 // The interpreter, for ONE reader: every witness this file publishes is replayed
 // through it first (`replayWitness`). A copy of its driving rules would be a
@@ -192,7 +191,7 @@ import {
   publishabilityOf,
   walkIsExact,
   type FailedClause,
-  EVENT_IN_A_CHASE,
+  EVENT_BETWEEN,
 } from './publishable';
 // Component arithmetic over the retained relation, for the avoiding cycle.
 // `./scc` decides nothing about what may be published; `modalityOf` asks the
@@ -1298,7 +1297,7 @@ interface ProductNode {
   readonly macro?: { readonly ids: readonly string[]; readonly declaration: boolean };
   /** Some step to here, or the opening, takes the regions in another order than they are written in: no run of the interpreter. */
   readonly otherOrder: boolean;
-  /** Some step to here takes an event where the budget stopped a chase, or where one goes round: whether it is ever taken SysML does not say. */
+  /** Some step to here takes an event with a step due that needs none: whether it is taken there SysML does not say. */
   readonly inAChase?: boolean;
   /** Which of the property's atoms hold here, for the trace. */
   readonly holds: readonly string[];
@@ -1384,10 +1383,11 @@ function search(
   chaseKeyed: boolean,
   budgetEndsRun: boolean,
   live?: LiveGraph,
-  /** Offer the events as well wherever a chase goes round (`goesRound`, `./explore`). */
+  /** Offer the events as well wherever a step that needs none is due (`./dispatch`, 9). */
   anyEvent = false,
 ): SearchResult {
   const stepMonitor = live === undefined ? monitorStep : liveStep;
+  const coming = anyEvent ? bounds.alphabet : [];
   const COMPLETION: StepInput = { kind: 'completion' };
   const triggers: StepInput[] = bounds.alphabet.map((trigger): StepInput => ({ kind: 'trigger', trigger }));
   const inputs: StepInput[] = [COMPLETION, ...triggers];
@@ -1395,7 +1395,7 @@ function search(
   const machineEl = model.get(machineId);
   if (machineEl) seedStore(model, machineEl, seeded);
   const beside = besideOf(model, machineId, property);
-  const { openings } = openConfigs(model, machineId, { store: seeded }, beside);
+  const { openings } = openConfigs(model, machineId, { store: seeded }, beside, coming);
   // An atom reads what another beside the machine changes: what it says is so only as long as that one cannot have moved.
   const unsure = (config: MachineConfig): boolean => beside?.asked !== undefined && config.beside?.moved === true;
   // The walk's key: the history map only where a composite resumes from it.
@@ -1438,7 +1438,7 @@ function search(
   const completionAt = (config: MachineConfig, hash: string): ParCandidates => {
     let found = completionCache.get(hash);
     if (found === undefined) {
-      found = candidatesOf(model, config, COMPLETION);
+      found = candidatesOf(model, config, COMPLETION, false, coming);
       completionCache.set(hash, found);
     }
     return found;
@@ -1447,10 +1447,10 @@ function search(
   // and where that did not reach the end of them ({@link withinOrders}) neither is claimed to.
   const triggerCache = new Map<string, ParCandidates['enabled']>();
   const enabledAt = (here: ProductNode, input: Extract<StepInput, { kind: 'trigger' }>): ParCandidates['enabled'] => {
-    if (here.config.par === undefined) return candidatesOf(model, here.config, input).enabled;
+    if (here.config.par === undefined) return candidatesOf(model, here.config, input, false, coming).enabled;
     const key = `${input.trigger}|${here.hash}`;
     let found = triggerCache.get(key);
-    if (found === undefined) triggerCache.set(key, (found = candidatesOf(model, here.config, input).enabled));
+    if (found === undefined) triggerCache.set(key, (found = candidatesOf(model, here.config, input, false, coming).enabled));
     return found;
   };
   // The walk's key rule: the chase position joins the key only where the walk
@@ -1461,7 +1461,6 @@ function search(
       ? `${hash}|${monitorKey(monitor)}#${run}`
       : `${hash}|${monitorKey(monitor)}`;
 
-  const round = goesRound(model, history, completionAt, bounds.maxConfigs);
   const seen = new Set<string>();
   const queue: ProductNode[] = [];
   for (const root of roots) {
@@ -1500,12 +1499,12 @@ function search(
     if (live !== undefined && stopped) {
       live.cut.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     }
-    // An event at a configuration a chase goes round through: taken or not, SysML does not say (the note in `./explore`).
-    const inARound = due && triggers.length > 0 && (anyEvent || live !== undefined) && round(here.config, here.hash);
-    if (live !== undefined && inARound && triggers.some((t) => t.kind === 'trigger' && enabledAt(here, t).length > 0)) live.round.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
+    // An event where a step that needs none is due: taken or not, SysML does not say (the note in `./explore`).
+    const early = due && !eventBeforeDone(model, completion.enabled);
+    if (live !== undefined && early && !anyEvent && triggers.some((t) => t.kind === 'trigger' && enabledAt(here, t).length > 0)) live.between.add(keyOf(here.config, here.hash, here.monitor, here.completionRun));
     const offeredInputs: StepInput[] = stopped
       ? triggers
-      : anyEvent && inARound
+      : anyEvent && early
       ? inputs
       : (due && !eventBeforeDone(model, completion.enabled)) || undecidedNow(completion.undetermined)
         ? [COMPLETION]
@@ -1565,7 +1564,7 @@ function search(
                 input,
                 transition: choice.transition,
                 ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
-                inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && inARound))),
+                inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && early))),
                 otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
                 holds: valued.holds,
               };
@@ -1627,7 +1626,7 @@ function search(
           input,
           transition: choice.transition,
           ...(choice.macro === undefined && choice.outcome === undefined ? {} : { macro: firesApplied(choice) }),
-          inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && inARound))),
+          inAChase: here.inAChase === true || (input.kind === 'trigger' && (stopped || (anyEvent && early))),
           otherOrder: here.otherOrder || (due && !stopped && input.kind === 'trigger') || (choice.macro === undefined && choice.outcome === undefined ? false : !firesApplied(choice).declaration),
           holds: valued.holds,
         };
@@ -1724,8 +1723,8 @@ interface LiveGraph {
    * total ({@link monitorSaturated}).
    */
   readonly cut: Set<string>;
-  /** The states a chase goes round through where an event would be accepted: it may be taken there, or never. */
-  readonly round: Set<string>;
+  /** The states where an event would be accepted with a step due that needs none: it may be taken there, or not. */
+  readonly between: Set<string>;
 }
 
 /**
@@ -2492,7 +2491,13 @@ function checkPropertyRow(
   // function for the `unsupported` conjunct of `seenWhole`, and BEFORE the
   // search, which must never run for it. The walk exists here; two lines
   // higher it would not.
-  if (property.pattern.kind === 'branching') return recoveryRow(model, walk, property, row, bounds);
+  if (property.pattern.kind === 'branching') {
+    const told = recoveryRow(model, walk, property, row, bounds);
+    // Told of a machine with waits alone: one may be over before the steps that need nothing are done (`./dispatch`, 9).
+    if (!walk.between || (told.claim !== 'pass' && told.claim !== 'fail')) return told;
+    if (recoveryRow(model, exploreMachine(model, machineId, { ...opts, eventsBetween: true }), property, row, bounds).claim === told.claim) return told;
+    return { ...told, claim: 'inconclusive', code: BEHAVIOUR_UNSUPPORTED_CODE, detail: `inconclusive: \`${row.sentence}\` is so or not ${EVENT_BETWEEN}. No flag decides it.`, exhaustive: false, qualification: 'nothing was decided: a wait may be over between two steps that need no event' };
+  }
   // NOTHING FOLLOWS A CHASE THE BUDGET STOPS on a machine that names no
   // trigger and steps on no dwell: no event moves a stopped run on, and no
   // clock advance enables a transition. A dwell is excluded even where it
@@ -2505,12 +2510,12 @@ function checkPropertyRow(
   // is looked for on the runs that go on, each chase to its end, before an absence is told: a state the hundredth step of a loop
   // comes to is reached though another chase of the machine goes round for ever.
   //
-  // AND WHAT IT FOUND ONLY BY AN EVENT TAKEN IN SUCH A CHASE is neither claimed nor denied (`EVENT_IN_A_CHASE`), be that where the
-  // budget stopped it or anywhere on its way round.
+  // AND WHAT IT FOUND ONLY BY AN EVENT BETWEEN TWO STEPS THAT NEED NONE is neither claimed nor denied (`EVENT_BETWEEN`), be that where
+  // the budget stopped a chase or anywhere before one is done: where nothing broke the property without, it is looked for with one.
   let doubt: ProductNode | null = null;
-  if (walk.chaseCut && found.refusal === null && (found.violation === null || found.violation.inAChase === true)) {
+  if ((walk.chaseCut || walk.between) && found.refusal === null && (found.violation === null || found.violation.inAChase === true)) {
     const near = found;
-    const far = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false));
+    const far = walk.chaseCut ? withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false)) : near;
     if (far.violation !== null) {
       bounds = { ...bounds, maxCompletion: Math.max(bounds.maxCompletion, longestChaseOf(traceOf(model, far.violation))) };
       found = far;
@@ -2523,8 +2528,8 @@ function checkPropertyRow(
         boundHit: near.boundHit !== 'none' && near.boundHit !== 'completion' ? near.boundHit : far.boundHit,
       };
       doubt = near.violation;
-      if (doubt === null && far.refusal === null && bounds.alphabet.length > 0) {
-        const any = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false, undefined, true));
+      if (doubt === null && far.refusal === null && walk.between) {
+        const any = withinOrders(() => search(model, machineId, property, { ...bounds, maxCompletion: Infinity }, false, false, undefined, true), MAX_WALK_ORDER_STATES_BETWEEN);
         doubt = any.violation;
         found = {
           ...found,
@@ -2605,9 +2610,9 @@ function checkPropertyRow(
       code: BEHAVIOUR_UNSUPPORTED_CODE,
       detail:
         `inconclusive: ${isCover ? 'the only runs that show it' : 'the only runs that break it'} come to \`${leafNameOf(model, doubt.config)}\` ` +
-        `${EVENT_IN_A_CHASE}. No flag decides it: put a trigger or a guard on a transition of the cycle, so that the machine rests there.`,
+        `${EVENT_BETWEEN}. No flag decides it: give the transition that needs no event a trigger, so that the machine rests there.`,
       exhaustive: false,
-      qualification: 'nothing was decided: an event may be taken where steps without one go round for ever',
+      qualification: 'nothing was decided: an event may be taken between two steps that need none',
       witness: [],
     };
   }
@@ -2952,7 +2957,8 @@ function livenessRow(
   });
   if (unclocked) return refuse(`Timing is over-approximated here: ${DWELL_SENTENCE}`);
   const budgetEndsRun = bounds.alphabet.length === 0 && walk.timedTransitions.size === 0;
-  const graph: LiveGraph = { nodes: new Map(), order: [], edges: [], cut: new Set(), round: new Set() };
+  const newGraph = (): LiveGraph => ({ nodes: new Map(), order: [], edges: [], cut: new Set(), between: new Set() });
+  const graph = newGraph();
   const found = withinOrders(() => search(model, machineId, property, bounds, walk.chaseKeyed, budgetEndsRun, graph));
   const exhaustive = publishabilityOf(walk, found).decreasingOk;
   // A cut-graph decided row names the fenced states in its qualification; a cut-free one is byte-identical
@@ -3031,20 +3037,18 @@ function livenessRow(
       );
     }
   }
-  // The same of an event taken on the way round a chase that never rests: the run that takes it is not in this graph.
-  for (const k of graph.round) {
-    const node = graph.nodes.get(k);
-    if (node === undefined || monitorSaturated(property, node.monitor)) continue;
-    return {
-      ...base,
-      claim: 'inconclusive',
-      code: BEHAVIOUR_UNSUPPORTED_CODE,
-      detail: `inconclusive: at \`${leafNameOf(model, node.config)}\` the property is not settled, and another run goes on from there ${EVENT_IN_A_CHASE}. No flag decides it.`,
-      exhaustive: false,
-      qualification: 'nothing was decided: an event may be taken where steps without one go round for ever',
-      witness: [],
-    };
-  }
+  // The same of an event taken before the steps that need none are done: the run that takes it is not in this graph.
+  const early = (hasCoupledRegions(model, machineId) && bounds.alphabet.length > 0 ? graph.order : [...graph.between]).map((k) => graph.nodes.get(k)).find((n) => n !== undefined && !monitorSaturated(property, n.monitor));
+  const openBetween = (node: ProductNode): PropertyVerdict => ({
+    ...base,
+    claim: 'inconclusive',
+    code: BEHAVIOUR_UNSUPPORTED_CODE,
+    detail: `inconclusive: at \`${leafNameOf(model, node.config)}\` the property is not settled, and what is said of every run is broken ${EVENT_BETWEEN}. No flag decides it.`,
+    exhaustive: false,
+    qualification: 'nothing was decided: an event may be taken between two steps that need none',
+    witness: [],
+  });
+  if (early !== undefined && walk.chaseCut) return openBetween(early);
   const sentence = row.sentence;
   const notReplayed = (witness: readonly TraceStep[], what: string, reason: string): PropertyVerdict => ({
     ...base,
@@ -3113,6 +3117,13 @@ function livenessRow(
   // and no stuck configuration owes it", which the owed run of this graph contradicts. Refuse instead —
   // a finite close-while-owed has already failed above, so this reaches only an owed-forever run.
   if (owedRun !== null && lasso === null) return scopeRefusal();
+  // No run breaks it that takes the steps without an event first. A run that takes one between them is asked too.
+  if (early !== undefined) {
+    const wide = newGraph();
+    const far = withinOrders(() => search(model, machineId, property, bounds, false, false, wide, true), MAX_WALK_ORDER_STATES_BETWEEN);
+    if (far.refusal !== null || far.boundHit !== 'none') return refuse(`The product search did not finish — ${boundSentence(far.boundHit) || 'an atom could not be evaluated'}.`);
+    if (far.violation !== null || owedRunOf(wide) !== null || far.activated !== found.activated || (name === 'response' && far.pSeen !== found.pSeen)) return openBetween(early);
+  }
   // A VACUOUS ROW IS A CLAIM ABOUT THE WHOLE MACHINE ("no run ever opens the scope", "P holds on no
   // run"), and the cut relation cannot support it: the run may open the scope past the cut (a chain's
   // Q one state past the budget), and `--strict-vacuity` would raise the false sentence to an error.

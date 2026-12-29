@@ -62,6 +62,13 @@ const MACHINES: Record<string, { src: string; effects?: Record<string, string> }
   },
 };
 
+/** What a run does not come to by itself: it gives the event two regions wait for to the first one written, and the other could take it. */
+const OTHER_TAKER: Record<string, string[]> = {
+  'two regions on one event': ['P::M::r1::a1 | P::M::r2::b2'],
+  'a region guarded by an attribute nobody writes': ['P::M::r1::a1 | P::M::r2::b2'],
+  'a nested composite inside a region': ['P::M::r1::a1::x1 | P::M::r2::b2'],
+};
+
 const EVENTS = ['e', 'f', 'g'];
 const sequences = (len: number): string[][] => {
   let out: string[][] = [[]];
@@ -113,7 +120,7 @@ describe('a parallel machine root: the explorer agrees with the interpreter', ()
         expect(got.store, `${name} store after ${seq.join(',')}`).toEqual(Object.fromEntries(run.valueStore));
       }
     });
-    it(`${name}: the walk's configurations are exactly the interpreter's reachable leaf sets`, async () => {
+    it(`${name}: the walk's configurations are exactly the leaf sets a run comes to, with either region taking an event both wait for`, async () => {
       const model = await load(src, effects);
       const id = find(model, 'P::M').id;
       const walk = exploreMachine(model, id);
@@ -125,7 +132,7 @@ describe('a parallel machine root: the explorer agrees with the interpreter', ()
         run.add(key(runStateMachine(model, id, seq).activeStates.map((s: string) => model.qualifiedName(s))));
       }
       for (const k of run) expect(walked.has(k), `the walk lacks ${k}`).toBe(true);
-      if (!name.includes('trigger-less')) expect([...walked].sort()).toEqual([...run].sort());
+      if (!name.includes('trigger-less')) expect([...walked].sort()).toEqual([...run, ...(OTHER_TAKER[name] ?? [])].sort());
     });
   }
 
@@ -172,10 +179,12 @@ describe('a parallel machine root: what the interpreter does', () => {
     expect(q(runStateMachine(model, id, ['g', 'f']))).toEqual(q(run));
   });
 
-  it('one event taken by two regions fires both, in declaration order', async () => {
+  it('one event two regions wait for is taken by the first one written, the next by the other', async () => {
     const model = await load(MACHINES['two regions on one event'].src);
     const run = runStateMachine(model, find(model, 'P::M').id, ['f']);
-    expect(run.fired.map((x: any) => model.qualifiedName(x.transitionId))).toEqual(['P::M::r1::t_r1', 'P::M::r2::t_r2']);
+    expect(run.fired.map((x: any) => model.qualifiedName(x.transitionId))).toEqual(['P::M::r1::t_r1']);
+    const both = runStateMachine(model, find(model, 'P::M').id, ['f', 'f']);
+    expect(both.fired.map((x: any) => model.qualifiedName(x.transitionId))).toEqual(['P::M::r1::t_r1', 'P::M::r2::t_r2']);
   });
 
   it('the old reading is gone: events reach the regions one at a time, not region by region over the script', async () => {
@@ -242,7 +251,7 @@ describe('a parallel machine root: what stays refused, with a reason', () => {
     const walk = exploreMachine(model, id);
     expect(walk.exhaustive).toBe(true);
     expect(walk.unsupported).toEqual([]);
-    expect(runStateMachine(model, id, ['f']).activeStates.map((s: string) => model.qualifiedName(s)).sort()).toEqual(['P::M::r1::a2', 'P::M::r2::b2']);
+    expect(runStateMachine(model, id, ['f', 'f']).activeStates.map((s: string) => model.qualifiedName(s)).sort()).toEqual(['P::M::r1::a2', 'P::M::r2::b2']);
     expect(reachReport(model, { scopeId: id }).machines[0].qualification).not.toMatch(/not explored/);
   });
 
@@ -312,7 +321,9 @@ describe('a parallel machine root: what stays refused, with a reason', () => {
     expect(run.refused?.from).toBe(a.id);
     expect(run.fired).toHaveLength(1);
     expect(refusalStopsRun(m, par.id, run)).toBe(true);
-    expect(simulationAtRest(new SimulationSession(m, par.id).inject('go'))).toBe(true);
+    const session = new SimulationSession(m, par.id);
+    session.inject('go');
+    expect(simulationAtRest(session.inject('go'))).toBe(true);
   });
 });
 

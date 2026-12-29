@@ -23,6 +23,9 @@
  * compared (the walk is restricted to A). A state's own entry/exit actions are inherited with the state, so they
  * differ between the two machines only where a state is redefined, which the machine view refuses.
  *
+ * AN EVENT BETWEEN TWO STEPS THAT NEED NONE may come or not (`./dispatch`, 9). Where one can, the check is made both ways, and what comes
+ * out differently is `inconclusive`.
+ *
  * WHAT STAYS UNSAID. Both walks must be exhaustive and whole: a cut walk, a guard nobody decided, a dwell offered
  * without a clock, a parallel state, a chase the budget stops or a construct the walk does not explore makes the row
  * `inconclusive` with the reason, never a pass. The comparison reads active states, event labels and the actions of
@@ -37,6 +40,7 @@ import { dimEqual } from '../units';
 import { effectiveFeatures, generalizationsOf } from '../inheritance';
 import { directedFeaturesOf, declaredDefinitions } from '../port-conformance';
 import { samePort } from './interfaces';
+import { EVENT_BETWEEN } from './publishable';
 import { exploreMachine, type StepActs, type ExploreOptions, type ExploreResult } from './explore';
 
 /** One step of the `Y` trace `X` cannot follow: the label offered and the active stack of `Y` after it. */
@@ -304,6 +308,23 @@ function unfit(walk: ExploreResult): { reason: string; bound: boolean } | null {
  * of `pass`, `fail` (with the witness) and `inconclusive` (with the reason).
  */
 export function checkConformance(model: Model, machineId: ElementId, opts: ExploreOptions = {}): ConformanceOutcome {
+  const told = conformanceOver(model, machineId, opts);
+  if ((told.outcome.kind !== 'pass' && told.outcome.kind !== 'fail') || !told.between) return told.outcome;
+  // Whether an event comes between two steps that need none is left open (`./dispatch`, 9): the row stands where it is so both ways.
+  const other = conformanceOver(model, machineId, { ...opts, eventsBetween: true }).outcome;
+  if (other.kind === told.outcome.kind) return told.outcome;
+  const { general, alphabet } = told.outcome;
+  if (other.kind === 'inconclusive') return other;
+  return { kind: 'inconclusive', general, alphabet, reason: `no conformance claimed: a run of one machine parts from the other ${EVENT_BETWEEN}`, bound: false };
+}
+
+/** {@link checkConformance} over the walks `opts` asks for, and whether an event may come between two steps of either that need none. */
+function conformanceOver(model: Model, machineId: ElementId, opts: ExploreOptions): { outcome: ConformanceOutcome; between: boolean } {
+  const seen = { between: false };
+  return { outcome: compareWalks(model, machineId, opts, seen), between: seen.between };
+}
+
+function compareWalks(model: Model, machineId: ElementId, opts: ExploreOptions, seen: { between: boolean }): ConformanceOutcome {
   model = pathValuesNested(model);
   const view = machineRegion(model, machineId);
   const general = view.bases[0] ?? (view.refused !== undefined ? model.typesOf(machineId).find((g) => g.eClass === 'StateDefinition' && g.attrs.isLibrary !== true)?.id : undefined);
@@ -319,6 +340,7 @@ export function checkConformance(model: Model, machineId: ElementId, opts: Explo
   if (machineRegion(model, general).refused !== undefined) return stop(machineRegion(model, general).refused!.sentence);
   const yw = exploreMachine(model, general, opts);
   const xw = exploreMachine(model, machineId, opts);
+  seen.between = yw.between || xw.between;
   const alphabet = yw.bounds.alphabet;
   for (const [who, w] of [
     ['the general machine', yw],

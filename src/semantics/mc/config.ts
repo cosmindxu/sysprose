@@ -1397,7 +1397,7 @@ export function afterDuration(tr: ElementRecord): number | undefined {
  * that takes it. Read as one event, the composite's never fired and what it leads to was called unreachable.
  */
 export function priorityLevel(enabled: readonly EnabledTransition[]): number {
-  return Math.max(-1, ...enabled.filter((e) => afterDuration(e.transition) === undefined).map((e) => e.level));
+  return Math.max(-1, ...enabled.filter((e) => e.maybe !== true && afterDuration(e.transition) === undefined).map((e) => e.level));
 }
 
 /** The outermost state (usage or definition) that holds an element: the machine its dwells are counted in. */
@@ -3290,6 +3290,8 @@ export interface EnabledTransition {
    * (`./region-orders`): what it comes to in that order. No run of the interpreter takes it.
    */
   readonly outcome?: StepResult;
+  /** Its guard cannot be told, and it is followed as if it held, beside what is so if it does not ({@link followingBothWays}). It beats nothing. */
+  readonly maybe?: true;
 }
 
 /** What a walk knows of the values that something else than the steps of the machine changes. */
@@ -3557,6 +3559,18 @@ export interface StepCandidates {
  * acts on); {@link enabledTransitions} throws the rows away and must not pay
  * for them.
  */
+/** Is a guard that cannot be told followed as if it held, and as if it did not? Asked by a walk that has to miss nothing (`./dispatch`, 9), never by a run. */
+let bothWays = false;
+export function followingBothWays<T>(find: () => T): T {
+  const before = bothWays;
+  bothWays = true;
+  try {
+    return find();
+  } finally {
+    bothWays = before;
+  }
+}
+
 export function stepCandidates(
   model: Model,
   cfg: MachineConfig,
@@ -3582,12 +3596,20 @@ export function stepCandidates(
       const meets = outside ?? (tr.attrs.changeTrigger === true && verdict === 'holds' ? undefined : cfg.beside?.of.doing?.guard(tr, cfg.beside.active, cfg.beside.open));
       if (meets !== undefined) {
         const stands = !(outside !== undefined && cfg.beside!.moved) && verdict !== 'undetermined' && why === undefined;
+        if (bothWays) {
+          enabled.push({ transition: tr, level, label: labelFor(tr, input), ...(stands && verdict === 'holds' ? {} : { maybe: true as const }) });
+          continue;
+        }
         undetermined.push({ transition: tr, guard: guardTextOf(tr)!, level, unresolved: [], why: besideSentence(meets), ...(stands ? { stands } : {}) });
         if (!stands) from = Math.max(from, level);
         else if (verdict === 'holds') enabled.push({ transition: tr, level, label: labelFor(tr, input) });
         continue;
       }
       if (verdict === 'undetermined' || why !== undefined) {
+        if (bothWays) {
+          enabled.push({ transition: tr, level, label: labelFor(tr, input), maybe: true as const });
+          continue;
+        }
         const guard = guardTextOf(tr)!;
         undetermined.push({
           transition: tr,

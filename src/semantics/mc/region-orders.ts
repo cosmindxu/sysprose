@@ -21,9 +21,11 @@
  *
  * A REGION DOES NOT WAIT FOR ANOTHER. One that has done its part of the step, or has none in it, may take a transition that needs no
  * event while another is still between two of its actions: nothing in the text holds it back, so a guard may read a value the other
- * holds for that moment only. It may wait as well. Both are followed. An event is accepted only by a state that was active when it
- * came ("must end (arrive) during the transitionLinkSource", 9.2.11.1), so a region that goes on first leaves the event to the states
- * it stays in.
+ * holds for that moment only. It may wait as well. Both are followed.
+ *
+ * AN EVENT IS TAKEN BY ONE REGION (`./dispatch`), each that can in turn: it takes it as it comes, and the others only go on beside it.
+ * The end of a wait is each region's own. It is accepted only by a state that was active when it came ("must end (arrive) during the
+ * transitionLinkSource", 9.2.11.1), so a region that goes on first leaves it to the states it stays in.
  *
  * WHAT IS NOT FOLLOWED, AND SAID. A region that may go on while the state around it is already being left; a guard asked before
  * states further in are left, where the entry of another region changes what it reads; an action of several steps that another region
@@ -34,6 +36,7 @@
  */
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import type { Scope } from '../evaluate-model';
+import { goesToOne } from './dispatch';
 import {
   EffectNotApplied,
   type EnabledTransition,
@@ -69,6 +72,8 @@ import {
   touchesMeet,
   triggerEquals,
   undecidedNow,
+  followingBothWays,
+  hashConfig,
 } from './config';
 
 /** The most states of one step, between two of its small steps, that are looked at. */
@@ -78,6 +83,8 @@ export const MAX_ORDER_STATES = 1_000;
  * answer is the same on every machine. (Of the machines drawn to try this, none that was followed to its end took more than 12,000.)
  */
 export const MAX_WALK_ORDER_STATES = 20_000;
+/** The same of a walk where events may come between the small steps ({@link withEvents}): there are more orders, each looked at once. */
+export const MAX_WALK_ORDER_STATES_BETWEEN = 2_000;
 let left = Infinity;
 
 /** Run `walk`, one walk or search over the steps of a machine, within {@link MAX_WALK_ORDER_STATES}. */
@@ -93,6 +100,38 @@ export function withinOrders<T>(walk: () => T, most = MAX_WALK_ORDER_STATES): T 
 
 /** Has the walk under way looked at as many as it may? */
 export const ordersSpent = (): boolean => left <= 0;
+
+/**
+ * What one wider walk (`./dispatch`, 9) has followed: the states between two small steps, in all its steps together, for what comes of one is
+ * the same whichever step led to it. A step that comes to one already followed ends there, and what it did until then is kept here.
+ * So everything a step comes to has to be gone on from by whoever asks first, the question of a step without an event among them, and
+ * the key of a state holds all that decides what comes of it. `once` is false beside another machine, where what was done on the way
+ * decides too: there each step is followed by itself.
+ */
+export interface Followed {
+  readonly once: boolean;
+  readonly seen: Set<string>;
+  readonly fired: Set<ElementId>;
+  readonly visited: Set<ElementId>;
+}
+export const nothingFollowed = (once: boolean): Followed => ({ once, seen: new Set(), fired: new Set(), visited: new Set() });
+
+/** The events that may come while a region is between two of its actions, none in a run; and what the walk has followed, where it asks for states alone. */
+let coming: readonly string[] = [];
+let followed: Followed | undefined;
+/** Is what a step comes to told once only, so that no one who asks may leave any of it out? */
+export const toldOnce = (): boolean => followed !== undefined;
+
+/** Run `find`, which asks for orders, with `events` coming at any moment of the step but during an entry. */
+export function withEvents<T>(events: readonly string[], known: Followed | undefined, find: () => T): T {
+  const before = [coming, followed] as const;
+  [coming, followed] = [events, known?.once === true ? known : undefined];
+  try {
+    return known === undefined ? find() : followingBothWays(find);
+  } finally {
+    [coming, followed] = before;
+  }
+}
 
 type Phase = 'entry' | 'do' | 'exit';
 type Performed = StepResult['effects']['performed'][number][];
@@ -317,13 +356,27 @@ const viewOf = (cfg: MachineConfig, r: ParRegion, store: ReadonlyMap<string, unk
   ...(cfg.beside === undefined ? {} : { beside: cfg.beside }),
 });
 
-/** The regions of `p` as they are offered `input`: each asks its own transitions, or passes the input to the regions it ends in. */
-function offering(model: Model, cfg: MachineConfig, p: ParConfig, input: StepInput, path: string): Prog {
+/** Where the regions of `p` stand whose own transitions wait for `input`, in declaration order. */
+function waiting(model: Model, p: ParConfig, input: Extract<StepInput, { kind: 'trigger' }>, path: string): string[] {
+  return p.regs.flatMap((r, i) => [
+    ...(regionTransitions(model, r.id).some((tr) => r.stack.includes(tr.source![0]!) && triggerEquals(tr, input.trigger)) ? [`${path}${i}`] : []),
+    ...(r.par === undefined ? [] : waiting(model, r.par, input, `${path}${i}.`)),
+  ]);
+}
+
+/**
+ * The regions of `p` as they are offered `input`: each asks its own transitions, or passes the input to the regions it ends in. With
+ * `taker`, only the region that stands there does, and the others have no part in the step.
+ */
+function offering(model: Model, cfg: MachineConfig, p: ParConfig, input: StepInput, path: string, taker?: string): Prog {
   return par(
     p.regs.map((r) => r.id),
     p.regs.map((r, i) => {
       const here = `${path}${i}`;
       const after = (x: ParRegion): Prog => restOf(model, x, here);
+      if (taker !== undefined && taker !== here) {
+        return taker.startsWith(`${here}.`) ? seq([offering(model, cfg, r.par!, input, `${here}.`, taker), after(r)]) : idleRegion(model, r, here);
+      }
       const asks = asking(model, cfg, r, input, here, after);
       // A region's own transitions and those of the regions it ends in never take one event (`parallelRefusal`), and it goes on
       // with none only once those are all final.
@@ -376,15 +429,19 @@ const idleRegion = (model: Model, r: ParRegion, path: string, how: Pick<Rest, 'l
  * of their own, beside it.
  */
 function restOf(model: Model, region: ParRegion, path: string, how: Pick<Rest, 'fresh' | 'leaving'> = {}): Prog {
-  const next = chaseTouches(model, region);
+  const next = chaseTouches(model, region, how.leaving);
   return next.length === 0 ? NOTHING : { t: 'rest', path, region, next, ...how };
 }
 
-/** Everything a region may come to read and change from where it stands with no event at all, one transition after the other. */
-function chaseTouches(model: Model, region: ParRegion): readonly Touch[] {
+/**
+ * Everything a region may come to read and change from where it stands with no event at all, one transition after the other; with the
+ * events that are `coming` too, unless `alone`.
+ */
+function chaseTouches(model: Model, region: ParRegion, alone = false): readonly Touch[] {
   const scope = regionScope(model, region.id);
-  return kept(scope, `chase ${region.stack.join(' ')}`, () => {
-    const transitions = regionTransitions(model, region.id).filter(isCompletion);
+  const withAny = coming.length > 0 && !alone;
+  return kept(scope, `chase ${withAny ? 'any ' : ''}${region.stack.join(' ')}`, () => {
+    const transitions = regionTransitions(model, region.id).filter((tr) => withAny || isCompletion(tr));
     const { parentOf } = machineRegion(model, region.id);
     const standing = new Set(region.stack);
     const out: Touch[] = [];
@@ -444,6 +501,11 @@ function pending(p: Prog): readonly Touch[] {
   }
   return known;
 }
+/** Where a region stands, as text. */
+const shapeOf = (r: ParRegion): string => `${r.id}[${r.stack.join(' ')}${r.par === undefined ? '' : `{${r.par.regs.map(shapeOf).join(' ')}}`}]`;
+/** What is left to do in `p`, as text. */
+const leftOf = (p: Prog): string =>
+  p.t === 'small' ? p.id : p.t === 'rest' ? `rest ${p.path} ${p.fresh === true ? 'fresh ' : ''}${p.leaving === true ? 'leaving ' : ''}${shapeOf(p.region)}` : p.t === 'choose' ? `choose ${p.path} ${p.input.kind === 'trigger' ? p.input.trigger : p.input.kind} ${[...p.ways.keys()].join(' ')} ${shapeOf(p.region)}` : `${p.t}(${p.xs.map(leftOf).join(',')})`;
 /** Is anything of the step itself left in `p`? */
 const acts = (p: Prog): boolean => p.t === 'small' || p.t === 'choose' || ((p.t === 'seq' || p.t === 'par') && p.xs.some(acts));
 
@@ -565,13 +627,15 @@ interface Extent {
   readonly tell?: boolean;
 }
 
-function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, tell = false }: Extent = {}): Orders {
+function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, tell = false }: Extent = {}, what = ''): Orders {
   const outcomes = new Map<string, OrderOutcome>();
   const seen = new Set<string>();
   const undetermined: UndeterminedGuard[] = [];
   let met: string | undefined;
   let unread: string | undefined;
   const todo: Under[] = [{ prog, store: new Map(cfg.store), performed: [], fired: [], visited: [], became: new Map(), passed: undefined, open: new Set(), early: new Map(), done: '' }];
+  // Where the machine stood, for the states between: those of one place are the same whatever the step (`whole`, above all what was left).
+  const from = followed === undefined ? '' : `${hashConfig({ ...cfg, store: new Map() })}~${what}`;
   // Steps and stores by number: the same few are met again and again, and their names are long.
   const steps = new Map<string, number>();
   const stores = new Map<string, number>();
@@ -588,10 +652,24 @@ function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, t
     while (i > 0 && done[i - 1]! > c) i--;
     return done.slice(0, i) + c + done.slice(i);
   };
+  const placeOf = (u: Under): string => `${leftOf(u.prog)}#${[...u.became].map(([k, x]) => `${k}:${shapeOf(x)}`).sort().join('|')}`;
   const add = (u: Under): void => {
+    if (followed !== undefined) {
+      // States alone are asked for: what was done on the way is noted at once, and where the regions stand is all that is followed.
+      for (const f of u.fired) followed.fired.add(f.transition.id);
+      for (const v of u.visited) followed.visited.add(v);
+      const whole = `${from}#${storeKey(u.store)}#${[...u.open].sort().join(' ')}#${placeOf(u)}`;
+      if (followed.seen.has(whole)) return;
+      followed.seen.add(whole);
+      seen.add(whole);
+      todo.push({ ...u, fired: u.fired.slice(0, 1), visited: [], performed: [], done: '' });
+      return;
+    }
     let store = storeOf.get(u.store);
     if (store === undefined) storeOf.set(u.store, (store = numberIn(stores, storeKey(u.store))));
-    const key = `${store}#${[...u.open].map((o) => numberIn(steps, o)).join(' ')}#${u.done}`;
+    // With events coming a region may go round in the step, and what it has done has no end: where it stands and what it took once has.
+    const did = coming.length === 0 ? u.done : `${placeOf(u)}#${[...new Set(u.fired.map((f) => numberIn(steps, `>${f.transition.id}`)))].sort().join(' ')}`;
+    const key = `${store}#${[...u.open].map((o) => numberIn(steps, o)).join(' ')}#${did}`;
     if (seen.has(key)) return;
     seen.add(key);
     todo.push(u);
@@ -643,7 +721,7 @@ function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, t
     const ways = first ? open.slice(0, 1) : open;
     const out = taken(u, r, h, ways, alone);
     // A wait of one region need not be over with another's (`candidatesOf`).
-    if (ways.length === 0 || (!first && h.input.kind === 'trigger' && isDwellLabel(h.input.trigger))) {
+    if (ways.every((e) => e.maybe === true) || (!first && h.input.kind === 'trigger' && isDwellLabel(h.input.trigger))) {
       out.push({ ...u, prog: r.then(idleRegion(model, h.region, h.path)), done: and(u.done, `${h.path}>`) });
     }
     return out;
@@ -661,30 +739,38 @@ function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, t
     const h = r.head as Rest | Choose;
     const asked = h.t === 'choose' ? h.input : undefined;
     const region = nowOf(u, h.region, h.path);
-    const found = stepCandidates(model, viewOf(cfg, region, u.store), { kind: 'completion' });
-    if (found.enabled.length === 0 && !undecidedNow(found.undetermined)) return [];
     const leaving = h.t === 'rest' && h.leaving === true;
-    if (leaving || undecidedNow(found.undetermined)) {
-      unread ??= `${say()}, and ${quoted(model, h.region.id)} may go on with no event before ${leaving ? 'the state around it is left' : 'the other has done its part of the step'}`;
-      return [];
+    const out: Under[] = [];
+    // (A region that is being left takes no event any more: one that came before is one it took before.)
+    for (const input of [{ kind: 'completion' } as const, ...(leaving ? [] : coming.map((trigger) => ({ kind: 'trigger', trigger }) as const))]) {
+      const found = stepCandidates(model, viewOf(cfg, region, u.store), input);
+      if (found.enabled.length === 0 && !undecidedNow(found.undetermined)) continue;
+      if (leaving || undecidedNow(found.undetermined)) {
+        unread ??= `${say()}, and ${quoted(model, h.region.id)} may go on with ${input.kind === 'completion' ? 'no event' : 'an event'} before ${leaving ? 'the state around it is left' : 'the other has done its part of the step'}`;
+        continue;
+      }
+      const rests = (x: ParRegion): Prog => restOf(model, x, h.path);
+      const asks = asking(model, cfg, region, input, h.path, (x, stayed) => (asked === undefined ? undefined : asking(model, cfg, x, asked, h.path, rests, stayed)) ?? rests(x));
+      if (asks === undefined) continue;
+      met ??= say();
+      const priority = priorityLevel(found.enabled);
+      const open = found.enabled.filter((e) => e.level >= priority);
+      out.push(...taken(u, r, asks, first ? open.slice(0, 1) : open, false, h.t === 'rest' && h.fresh === true));
     }
-    met ??= say();
-    const rests = (x: ParRegion): Prog => restOf(model, x, h.path);
-    const asks = asking(model, cfg, region, { kind: 'completion' }, h.path, (x, stayed) => (asked === undefined ? undefined : asking(model, cfg, x, asked, h.path, rests, stayed)) ?? rests(x))!;
-    const priority = priorityLevel(found.enabled);
-    const open = found.enabled.filter((e) => e.level >= priority);
-    return taken(u, r, asks, first ? open.slice(0, 1) : open, false, h.t === 'rest' && h.fresh === true);
+    return out;
   };
 
-  while (todo.length > 0) {
-    const u = todo.pop()!;
-    if (seen.size > MAX_ORDER_STATES || (met !== undefined && seen.size > left)) {
-      unread ??= `${met ?? 'its regions meet'}, and there are more orders than are followed (${seen.size > MAX_ORDER_STATES ? `${MAX_ORDER_STATES} states of one step` : `${MAX_WALK_ORDER_STATES} states over all the steps of one walk`})`;
+  const most = followed !== undefined ? MAX_WALK_ORDER_STATES_BETWEEN : MAX_ORDER_STATES;
+  // (Where a region may go round in the step, the shortest way to each state is looked at first.)
+  for (let at = 0; coming.length > 0 ? at < todo.length : todo.length > 0; at++) {
+    const u = coming.length > 0 ? todo[at]! : todo.pop()!;
+    if (seen.size > most || (met !== undefined && seen.size > left)) {
+      unread ??= `${met ?? 'its regions meet'}, and there are more orders than are followed (${seen.size > most ? `${most} states of one step` : `${coming.length > 0 ? MAX_WALK_ORDER_STATES_BETWEEN : MAX_WALK_ORDER_STATES} states over all the steps of one walk`})`;
       break;
     }
     const now = ready(u.prog).filter((r) => r.head.t !== 'rest' || r.beside.some((b) => acts(b.prog)));
     if (now.length === 0) {
-      const key = `${storeKey(u.store)}#${u.fired.map((f) => f.transition.id).sort().join('|')}#${[...u.became.keys()].sort().join('|')}`;
+      const key = `${storeKey(u.store)}#${u.fired.map((f) => f.transition.id).sort().join('|')}#${coming.length > 0 ? placeOf(u) : [...u.became.keys()].sort().join('|')}`;
       if (!outcomes.has(key)) outcomes.set(key, { store: u.store, performed: u.performed, fired: u.fired, visited: u.visited, became: u.became, ...(u.passed === undefined ? {} : { passed: u.passed }) });
       if (tell && outcomes.size > 1) break;
       continue;
@@ -734,15 +820,30 @@ function follow(model: Model, cfg: MachineConfig, prog: Prog, { first = false, t
 
 /**
  * The regions of `cfg` offered one input, in every order: every outcome, one in which none took anything among them. Where a region
- * has several transitions each is followed, or, with `first`, only the first, which is the one a run takes.
+ * has several transitions each is followed, or, with `first`, only the first, which is the one a run takes. One event is taken by one
+ * region, each in turn, or with `first` by the first that can.
  */
 export function inputOrders(model: Model, cfg: MachineConfig, input: StepInput, extent: Extent = {}): Orders {
+  if (input.kind === 'trigger' && goesToOne(input.trigger)) {
+    const all: { outcomes: OrderOutcome[]; undetermined: UndeterminedGuard[]; met?: string; unread?: string } = { outcomes: [], undetermined: [] };
+    for (const taker of waiting(model, cfg.par!, input, '')) {
+      const one = follow(model, cfg, offering(model, cfg, cfg.par!, input, '', taker), extent);
+      const takes = one.outcomes.filter((o) => o.fired.length > 0);
+      all.undetermined.push(...one.undetermined);
+      if (takes.length === 0) continue;
+      all.outcomes.push(...takes);
+      all.met ??= one.met;
+      all.unread ??= one.unread;
+      if (extent.first === true) break;
+    }
+    return all;
+  }
   return follow(model, cfg, offering(model, cfg, cfg.par!, input, ''), extent);
 }
 
 /** `choice`, a transition around the regions of `cfg` or into a parallel state, with what those regions do in every order. */
 export function stepOrders(model: Model, cfg: MachineConfig, choice: EnabledTransition, extent: Extent = {}): Orders {
-  return follow(model, cfg, taking(model, cfg, choice, '', '').does, extent);
+  return follow(model, cfg, taking(model, cfg, choice, '', '').does, extent, choice.transition.id);
 }
 
 /** The regions of the parallel state that ends the stack of `cfg`, entered in every order. */
