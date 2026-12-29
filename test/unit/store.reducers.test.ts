@@ -2640,7 +2640,8 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
   constraint a { r0.L == 14.0 }
   constraint b { r0.p.load == 14.0 }
 }`);
-        st().updateElement(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id, { declaredName: 'Zz' });
+        // A raw call: the command writes the new name where the old one was said (names-follow-an-edit.test.ts).
+        st().model.update(st().model.children(byName('Q').id).find((c) => c.declaredName === 'L')!.id, { declaredName: 'Zz' });
         const renamed = await surfaces(st().model);
         const reopenedFile = await surfaces(reopened(st().model));
         expect(renamed['RN::a'], 'page: imposed (t) through the stale copy').toBe('?/?/t/?');
@@ -2939,7 +2940,8 @@ describe('useAppStore — typing by name, and who owns a drawn typing', () => {
 }`);
         const sub = st().model.all().find((e) => e.eClass === 'Subclassification' && e.source![0] === byName('D2').id)!;
         st().updateElement(sub.id, { target: [byName('Q0').id] });
-        st().updateElement(byName('K').id, { declaredName: 'N' });
+        // A raw call, which leaves the K of c3 as it was.
+        st().model.update(byName('K').id, { declaredName: 'N' });
         const page = await surfaces(st().model);
         const file = await surfaces(reopened(st().model));
         expect(file['G::c3'], 'file: K names nothing').toBe('?/?/?/?');
@@ -3830,13 +3832,14 @@ package UE { part x : TE::B; constraint c1 { x.v == 2.0 } constraint c2 { x.v ==
         // Weaker only: the page abstains where the file decides, never the other way (`X`: the file's SMT axioms are
         // inconsistent). 32180 c6 and 42267 c6 are the cells the TODO named. 32180 c4 (`u1.M == 21.0`): what D2 has of M is
         // the copy its binding made, which says nothing, so u1 has D3's `:>> M default = 14.0`, and the file reads that.
+        // 32180 c5 (`u1.N == …`): the rename writes the new name in it, so the file decides nothing of it and says only that its axioms are.
         const F = 'F/F/F/X';
         const weaker42267 = { 'G::c1': ['?/?/?/?', F], 'G::c2': ['?/?/?/?', '?/?/?/X'], 'G::c3': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', '?/?/F/X'], 'G::c7': ['?/?/?/?', F] };
         // After K takes N's name, `u0.K` (c1) is read through D2's renamed redefinition `M2 :>> K` on the page as the
         // file reads it (closing-readings RN-1): the page no longer abstains there.
         const { 'G::c1': _c1, ...renamedN42267 } = weaker42267;
         expect(out).toEqual([
-          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
+          { rename: { 'G::c4': ['?/?/?/?', F], 'G::c5': ['?/?/?/?', '?/?/?/X'], 'G::c6': ['?/?/?/?', F] }, 'rename D3': {} },
           { delete: {}, rename: weaker42267, 'raw remove': weaker42267, 'rename N': renamedN42267 },
           { retarget: {}, delete: {}, 'raw rename': {}, 'retarget D2': {} },
           { rename: {}, delete: {}, 'rename Zd2': {} },
@@ -9996,8 +9999,9 @@ describe('the load health never vouches for a text that does not load (review 20
     expect(serializeUserModelSignals(st().model).faults, 'the comment holds the faulty line').toBe(0);
     let h = loadHealth();
     let r = await terminal(withFinalNewline(st().textBuffer));
-    expect(h.saved).toMatchObject({ basis: 'parse', parseErrors: parseErrorsIn(r) });
-    expect(h.errors === 0).toBe(r.ok);
+    // The comment, read as a note in the middle of a value, leaves a text that loads: `attribute r1 = 1;`, which is another model.
+    expect(r.ok).toBe(true);
+    expect(h.saved).toMatchObject({ basis: 'parse', parseErrors: 0, otherModel: true });
     // A line note in the type before the value: the line reads `attribute r2 : Real`, which parses — to another model.
     reset();
     await apply(PUMP);

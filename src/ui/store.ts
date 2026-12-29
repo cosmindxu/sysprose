@@ -77,6 +77,7 @@ import {
   duplicateSubtree,
   collectSubtrees,
   pasteSubtrees,
+  isDefinition,
   isRelationship,
   isRequirement,
   type AttrValue,
@@ -217,6 +218,9 @@ import {
   type StatementKind,
   type SimSample,
 } from '@semantics/index';
+import { resolveFullName } from '@semantics/bind';
+import { followNames, namesReadOtherwise, type NameReadOtherwise } from '@text/follow-names';
+import { quoteName } from '@text/serializer';
 import { said } from '@semantics/written-text';
 import { parseModelDescription, importFmiBlock } from '@interop/index';
 import { GENERATOR_ID, LEGACY_STORAGE_DB } from '../branding';
@@ -1584,6 +1588,29 @@ function randomSelf(): { name: string; color: string } {
   return { name, color };
 }
 
+/** The nearest element that holds both, or `null` for the top level of the model. */
+function commonOwner(model: Model, a: ElementId, b: ElementId): ElementId | null {
+  const above = new Set(model.ancestors(b).map((e) => e.id));
+  return model.ancestors(a).find((e) => above.has(e.id))?.id ?? null;
+}
+
+/**
+ * `include u2;` in the use case a line is drawn from, as the parser makes it: by the name where that reaches the use case, and
+ * by a reference to it (`include Q::u2;`) where it does not. One of a definition is typed by it (`include use case : D;`).
+ */
+function includeOf(model: Model, sourceId: ElementId, targetId: ElementId): ElementId {
+  const target = model.require(targetId);
+  const attrs = { actionKind: 'include' };
+  const make = (): ElementId => {
+    const byName = !isDefinition(target.eClass) && target.declaredName !== undefined && resolveFullName(model, quoteName(target.declaredName), sourceId)?.id === targetId;
+    if (byName) return model.create('IncludeUseCaseUsage', { ownerId: sourceId, declaredName: target.declaredName, attrs: { ...attrs, byName: true } }).id;
+    const include = model.create('IncludeUseCaseUsage', { ownerId: sourceId, attrs }).id;
+    model.create(isDefinition(target.eClass) ? 'FeatureTyping' : 'ReferenceSubsetting', { ownerId: include, source: [include], target: [targetId] });
+    return include;
+  };
+  return model.transaction(make);
+}
+
 /** Relationships the parser makes their source own (see `connect`). */
 const OWNED_BY_SOURCE = new Set([
   'FeatureTyping',
@@ -1849,7 +1876,7 @@ const initialServer = new SysmlApiServer(initialModel);
 /** The sample's text: the Text view's first contents, and the text the session starts saved at. */
 const initialText = textView(initialModel, '');
 
-// Coalesce the per-mutation RECOMPUTE — validation (85 rules), textual
+// Coalesce the per-mutation RECOMPUTE — validation (88 rules), textual
 // re-serialization, and the ELK diagram rebuild — into a single pass after a
 // burst of edits settles, instead of running all three synchronously on every
 // edit (findings C4, C5, L6 — the dominant large-model cost). `rev` is bumped
@@ -2310,6 +2337,13 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 
   watchModelImpl = watchModel;
+
+  /** Make a rename, a move or a deletion with the names in the model's texts following it ({@link followNames}), and say of which none could. */
+  function following(model: Model, change: () => void, renamed?: { id: ElementId; to: (string | undefined)[] }): void {
+    let otherwise: NameReadOtherwise[] = [];
+    withCommandMutation(() => (otherwise = followNames(model, change, renamed)));
+    if (otherwise.length > 0) sayLibraryNote(namesReadOtherwise(model, otherwise));
+  }
 
   /** Start listening to `model` for the changes of the command that is beginning. */
   function beginEdit(model: Model): void {
@@ -2950,7 +2984,9 @@ export const useAppStore = create<AppState>((set, get) => {
       pushUndo();
       // Removing an ancestor cascades its descendants; the has-guard skips ids
       // already removed by an earlier cascade.
-      for (const id of ids) if (model.has(id)) model.remove(id);
+      following(model, () => {
+        for (const id of ids) if (model.has(id)) model.remove(id);
+      });
       set(singleSel(null));
       afterMutation();
     },
@@ -3453,7 +3489,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const typed = 'source' in patch || 'target' in patch ? null : typedTextFirst([id]);
       if (typed === 'applied') return get().updateElement(id, patch);
       pushUndo();
-      model.update(id, patch);
+      const renames = isUserEl(el) && (('declaredName' in patch && patch.declaredName !== undefined) || ('declaredShortName' in patch && patch.declaredShortName !== undefined));
+      if (renames) following(model, () => void model.update(id, patch), { id, to: [patch.declaredName, patch.declaredShortName] });
+      else model.update(id, patch);
       afterMutation(typed === 'kept');
     },
 
@@ -3701,7 +3739,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const { model } = get();
       if (!model.has(id)) return;
       pushUndo();
-      const removed = model.remove(id);
+      let removed: ElementId[] = [];
+      following(model, () => void (removed = model.remove(id)));
       const removedSet = new Set(removed);
       set((s) => {
         const selectionIds = s.selectionIds.filter((x) => !removedSet.has(x));
@@ -3770,7 +3809,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const redoBefore = get().redoStack;
       try {
         pushUndo();
-        model.reparent(id, to);
+        following(model, () => model.reparent(id, to));
         // Listed as Undo, Save and the checks worker rebuild it (D-1).
         model.adoptSerialOrder();
         if (to) get().expand(to, true);
@@ -3812,15 +3851,17 @@ export const useAppStore = create<AppState>((set, get) => {
       const redoBefore = get().redoStack;
       pushUndo();
       let moved = 0;
-      for (const id of targets) {
-        try {
-          model.reparent(id, ownerFor(id));
-          moved++;
-        } catch (err) {
-          // Skip an individual illegal move (self / cycle); the rest still apply.
-          console.error('reparent failed', err);
+      following(model, () => {
+        for (const id of targets) {
+          try {
+            model.reparent(id, ownerFor(id));
+            moved++;
+          } catch (err) {
+            // Skip an individual illegal move (self / cycle); the rest still apply.
+            console.error('reparent failed', err);
+          }
         }
-      }
+      });
       if (moved === 0) {
         // Nothing actually changed — drop the snapshot we just pushed and
         // restore the redo stack pushUndo cleared.
@@ -3838,17 +3879,26 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!model.has(sourceId) || !model.has(targetId)) {
         throw new Error('connect: source or target does not exist');
       }
+      if (kind === 'IncludeUseCaseUsage' && isUserEl(model.require(sourceId))) {
+        pushUndo();
+        let include = '';
+        withCommandMutation(() => (include = includeOf(model, sourceId, targetId)));
+        set(singleSel(include));
+        afterMutation();
+        return include;
+      }
       pushUndo();
       // A typing or specialization belongs to the element it types / the
       // specific element, as the parser makes it — so a line drawn with the
       // palette saves as `part x : T` / `part def S :> T`, not a separate
-      // statement. Every other relationship goes beside its source. Not
+      // statement. Every other relationship goes beside its source, and a
+      // binding where both its features are reached. Not
       // inside the standard library, which the text leaves out: a line drawn
       // from a library box goes to the top level of the model, as in
       // `createElement`.
       const placed = userOwner(
         model,
-        OWNED_BY_SOURCE.has(kind) ? sourceId : (model.get(sourceId)?.ownerId ?? null),
+        OWNED_BY_SOURCE.has(kind) ? sourceId : kind === 'BindingConnectorAsUsage' ? commonOwner(model, sourceId, targetId) : (model.get(sourceId)?.ownerId ?? null),
       );
       const edge = model.create(kind, {
         ownerId: placed.ownerId,

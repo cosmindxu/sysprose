@@ -32,6 +32,8 @@ import {
   isSpecialization,
   isUsage,
 } from '@core/index';
+import { quoteName } from '@text/serializer';
+import { resolveFullName } from '../semantics/bind';
 import { portConjugated } from '../semantics/port-conformance';
 import { valueCell, valueCellHasOperator } from './grid';
 import type { DiagramEdge, DiagramGraph, DiagramNode, DiagramPartition, DiagramPort, ViewKind } from './types';
@@ -775,6 +777,15 @@ function caseRoleOf(el: ElementRecord): string | undefined {
   return undefined;
 }
 
+/** The use case an include names: its end, what it refers to (`include Q::u2;`), or what its bare name reaches (`include u2;`). */
+function includedCase(model: Model, el: ElementRecord): ElementRecord | undefined {
+  const id = el.target?.[0] ?? model.relationshipsFrom(el.id).find((r) => r.eClass === 'ReferenceSubsetting')?.target?.[0];
+  if (id !== undefined) return model.get(id);
+  if (el.attrs.byName !== true || el.declaredName === undefined) return undefined;
+  const named = resolveFullName(model, quoteName(el.declaredName), el.ownerId, { exclude: el.id });
+  return named?.id === el.id ? undefined : named;
+}
+
 /**
  * Case view ≈ Case / Use-Case diagram: the case defs/usages
  * (Case/UseCase/AnalysisCase/VerificationCase) frame the view; their
@@ -824,8 +835,7 @@ function buildCase(model: Model, scope: Set<ElementId>): DiagramGraph {
   for (const el of model.all()) {
     if (!scope.has(el.id) || el.eClass !== 'IncludeUseCaseUsage') continue;
     const src = el.source?.[0] ?? el.ownerId ?? undefined;
-    const tgt = el.target?.[0];
-    const tgtEl = tgt ? model.get(tgt) : undefined;
+    const tgtEl = includedCase(model, el);
     if (src && tgtEl && scope.has(tgtEl.id) && !isRelationship(tgtEl.eClass)) {
       // Endpoint form: case → included case (both nodes), the include is the edge.
       const srcEl = model.get(src);
