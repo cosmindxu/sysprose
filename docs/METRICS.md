@@ -27,7 +27,11 @@ Notes on the fourth release (@@DATE@@):
 - *Metric 1.* The row is not directly comparable with the last one: ten areas are new, and the models of the older ones hold
   more kinds of statement. While the release was made, reviews by reading and by hand found wrong answers that the models of
   that day did not draw, some of them in the release before too. The areas were then widened to draw most of them. Two parts
-  of one name at different levels are still not drawn; a fault of that kind was found by hand and put right.
+  of one name at different levels are still not drawn; a fault of that kind was found by hand and put right. The last counts of
+  new models found wrong answers of `bounds` in three models, and those are put right; two rules of the second reader were too strict
+  or too lax and are corrected, with the reason beside them. For one model of the row (seed 20119) the tool gives no value where
+  one can be worked out. The program lists that among the disagreements; it is a lost answer and no wrong one, and is an item of
+  the open list.
 - *Metric 2.* `verify` now lists 17 more formulas, those inside a group of requirements or inside one that is satisfied. All 17
   were read, and none can be answered from what the text says. The three new answers are values through the ends of an interface.
 @@M4@@
@@ -42,6 +46,9 @@ Notes on the fourth release (@@DATE@@):
     name, or where the subject of a requirement cannot be told.
   - A value that is only a start (`:=`) is no fixed value.
   - One part of several, without `[1]`, may be all of them, and an answer can stay open.
+  - A name that an import or an alias gives is read as what it is there. A part of the same name further out was read instead.
+  - A name in a guard or a requirement written in one package and used in another is what it is where it is written.
+  - `bounds` does not read a value named by its type (`E::x`) where the model has several of that type, unless it is given with `=`.
   - What is proved of a definition is asked again of each part and special that has something of it otherwise.
   - An end of an interface has no value where a part or a special changes what it is connected to.
   - `refine` does not use a part's own number, unless a formula of that part reads it.
