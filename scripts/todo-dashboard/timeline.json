@@ -7944,9 +7944,9 @@
   "open_raw": 123,
   "open": 123,
   "open_by": {
-   "FALSE": 7,
-   "WEAKER": 41,
-   "POLISH": 73,
+   "FALSE": 13,
+   "WEAKER": 39,
+   "POLISH": 69,
    "HELD": 2
   },
   "new": 21,
@@ -7966,5 +7966,37 @@
   },
   "cum_new": 444,
   "cum_closed": 321
+ },
+ {
+  "idx": 249,
+  "sha": "6444492f",
+  "when": "2026-12-29T16:05:04+01:00",
+  "day": "2026-12-29",
+  "subject": "Merge interfaces-rows: fourth release, values through interface ends, constraints with parameters, and sums",
+  "open_raw": 228,
+  "open": 228,
+  "open_by": {
+   "FALSE": 73,
+   "WEAKER": 42,
+   "POLISH": 111,
+   "HELD": 2
+  },
+  "new": 110,
+  "closed": 5,
+  "narrowed": 0,
+  "new_by": {
+   "FALSE": 69,
+   "WEAKER": 1,
+   "POLISH": 40,
+   "HELD": 0
+  },
+  "closed_by": {
+   "FALSE": 3,
+   "WEAKER": 0,
+   "POLISH": 2,
+   "HELD": 0
+  },
+  "cum_new": 554,
+  "cum_closed": 326
  }
 ]
