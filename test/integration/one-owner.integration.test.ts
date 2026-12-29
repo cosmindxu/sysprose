@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '../../src/api/sdk';
-import { consistencyReport, refinementReport, verifyModel } from '../../src/api/verification';
+import { consistencyReport, obligationsReport, refinementReport, verifyModel } from '../../src/api/verification';
 import { obligationsOf } from '../../src/semantics/obligations';
 import { pathValuesNested } from '../../src/semantics/path-values';
 import { loadModelText } from '../../src/text/load';
@@ -113,13 +113,13 @@ describe('a place that says its own is asked, or the report says that it is not'
     expect(Object.keys(await asked(body)).filter((k) => k.startsWith('G in'))).toHaveLength(1);
     const { detail } = await told(body, 'G::«ConstraintUsage» in a (g)');
     expect(detail).toContain('P::a (g) says `P::a::level` of its own');
-    expect(detail).toContain('It is undecided in 2 more places that say something of their own: P::b (g), P::c (g)');
+    expect(detail).toContain('It is undecided in 2 more places where something may be given otherwise: P::b (g), P::c (g)');
   }, 60_000);
 
   it('a requirement satisfied by a thing of another type', async () => {
     const other = 'part def V { attribute m : Real default = 5.0; } part def X { attribute m : Real default = 50.0; } requirement r { subject v : V; require constraint { v.m <= 10.0 } } part x : X; satisfy r by x;';
     expect(await asked(other)).toEqual({ 'r in x': 'inconclusive' });
-    expect((await told(other, 'r::«ConstraintUsage» in x')).detail).toContain('`x`, which is said to satisfy it, is none');
+    expect((await told(other, 'r::«ConstraintUsage» in x')).detail).toContain('`x`, which is said to satisfy it, is not declared as one');
   }, 60_000);
 
   it('so many places in one run, and past them one line with the number', async () => {
@@ -171,6 +171,23 @@ describe('what is asked of every one of a type is asked of each part that has a 
     expect(await broken(`${BOAT} ${SLOW}`)).toEqual(['slow::b.v = 10 misses a constraint in lit (b.v >= 11.0)']);
     expect(await checked(`${BOAT} ${SLOW}`)).toEqual({ lit: 'satisfied', 'lit in slow': 'violated' });
     expect(await broken(`${BOAT} ${SLOW} part fast : Boat; satisfy lit by fast;`)).toEqual([]);
+  }, 60_000);
+
+  it('and of a definition what its requirements ask, each of its own', async () => {
+    const both = `${BOAT.replace('requirement lit', 'requirement def Lit')} ${SLOW} part fast : Boat { attribute :>> v = 20.0; }`;
+    // Only of fast, or of those that sail: slow is asked nothing.
+    for (const named of ['part def Sail :> Boat; part it : Sail { attribute :>> v = 15.0; } requirement lit : Lit { subject b : Sail; }', 'requirement lit : Lit; satisfy lit by fast;', 'requirement whole { subject b : Boat; requirement lit : Lit; } satisfy whole by fast;'])
+      expect(Object.keys(await asked(`${both} ${named}`))).not.toContain('Lit in slow');
+    for (const every of ['', 'requirement lit : Lit;', 'requirement whole { subject b : Boat; requirement lit : Lit; }'])
+      expect(await asked(`${both} ${every}`)).toMatchObject({ Lit: 'holds-at-default', 'Lit in slow': 'refuted', 'Lit in fast': 'proved' });
+  }, 60_000);
+
+  it('so many parts in one run, and past them one line with the number', async () => {
+    const model = await load(`${BOAT} ${[1, 2, 3, 4, 5].map((i) => `part s${i} : Boat { attribute :>> v = ${i}.0; }`).join(' ')}`);
+    const rows = (max?: number) => obligationsReport(model, max === undefined ? {} : { maxInstanceGoals: max }).obligations.filter((r) => r.element.qualifiedName.includes(' in '));
+    expect(rows()).toHaveLength(5);
+    expect(rows(2).map((r) => r.element.qualifiedName.replace(/.* in /, ''))).toEqual(['P::s1', 'P::s2', '3 more places']);
+    expect(rows(2).at(-1)).toMatchObject({ status: 'not-encodable', encodable: { detail: expect.stringMatching(/^3 places not asked: P::s3, P::s4, P::s5\. /) } });
   }, 60_000);
 });
 

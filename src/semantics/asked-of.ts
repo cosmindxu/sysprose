@@ -20,7 +20,7 @@ import { isPackage, isPlainName, isType, Named, namesIn, pathOf, spelled, stepsO
 import { assertedBy, isThing, onTypes, whereNamed } from './asked-thing';
 import { conforms } from './conformance';
 import { contractsOf, type Contract } from './contracts';
-import { sharedDefinitions } from './defining-equation';
+import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
 import { readingBeside, satisfiedReading } from './path-values';
@@ -453,7 +453,9 @@ export function askedSets(model: Model, groups: readonly { typeId: ElementId | n
 /** The reading `model` with what is asked of every one of a type asked of each part that has a value of its own ({@link askedRows} files no other). */
 export function askedOfEach(model: Model): Model {
   const more: ElementRecord[] = [];
-  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
+  // What a reference is given is a part of its own, and is asked as that.
+  const isGiven = (u: ElementRecord): boolean => u.attrs.isRef === true && u.attrs.value !== undefined;
+  const parts = model.all().filter((u) => u.attrs.isLibrary !== true && u.attrs.implicit !== true && isThing(u) && !isGiven(u) && u.ownerId !== null && !model.ancestors(u.id).some((a) => a.attrs.requirementRole !== undefined || /^(?:Requirement|Constraint|Calculation|Concern)|Case/.test(a.eClass)));
   const contracts = contractsOf(model);
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
@@ -463,6 +465,33 @@ export function askedOfEach(model: Model): Model {
     for (const u of parts) if (conforms(model, u.id, c.subject!.typeId!)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);
+}
+
+/** So many places are asked for being of a type, in one run; what is past them is one row for each relation, which says how many. */
+export function withinBudget(model: Model, rows: readonly Obligation[], max = MAX_INSTANCE_GOALS): readonly Obligation[] {
+  const isOfEvery = (r: Obligation): boolean => r.role === 'obligation' && r.instance !== undefined && model.get(r.instance.contextId)?.attrs.ofEvery === true;
+  if (rows.length <= max) return rows;
+  const past = new Map<ElementId, Obligation[]>();
+  let left = max;
+  const kept = rows.filter((r) => {
+    if (!isOfEvery(r) || left-- > 0) return true;
+    past.set(r.instance!.baseId, [...(past.get(r.instance!.baseId) ?? []), r]);
+    return false;
+  });
+  if (past.size === 0) return rows;
+  const placeOf = (r: Obligation): string => effectiveQualifiedName(model, model.require(r.instance!.contextId).source![0]!);
+  return [...kept, ...[...past].map(([base, its]): Obligation => {
+    const [r, n] = [its[0]!, its.length];
+    const where = `${n} more place${n > 1 ? 's' : ''}`;
+    const detail = `${n} place${n > 1 ? 's' : ''} not asked: ${its.slice(0, 5).map(placeOf).join(', ')}${n > 5 ? ', …' : ''}. Something may be given otherwise there, and one run asks in ${max} such places`;
+    const named = (name: string): string => `${name.slice(0, name.lastIndexOf(' in '))} in ${where}`;
+    return {
+      ...r, node: null, vars: [], sortPerVar: {}, scaled: false, nonlinear: false, evidence: [], encodable: { reason: 'unread-definition', detail }, status: 'not-encodable',
+      requirement: r.requirement === null ? null : { ...r.requirement, qualifiedName: named(r.requirement.qualifiedName) },
+      element: { ...r.element, id: `${base}@places past the budget`, qualifiedName: named(r.element.qualifiedName) },
+      instance: { baseId: base, contextId: base },
+    };
+  })];
 }
 
 const asked = new WeakMap<Model, { rev: number; reading: Model }>();
