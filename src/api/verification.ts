@@ -1532,7 +1532,7 @@ function inOneLine(rows: readonly Obligation[], results: readonly ObligationVerd
     }
     if (decided.has(relation) || said.has(relation)) return [r];
     said.add(relation);
-    return [{ ...r, detail: `${r.detail}. So it is in ${them.length} place${them.length > 1 ? 's' : ''} that say${them.length > 1 ? '' : 's'} something of ${them.length > 1 ? 'their' : 'its'} own: ${names(them)}` }];
+    return [{ ...r, detail: `${r.detail}. It is undecided too in ${them.length} place${them.length > 1 ? 's' : ''} that say${them.length > 1 ? '' : 's'} something of ${them.length > 1 ? 'their' : 'its'} own: ${names(them)}` }];
   });
 }
 
