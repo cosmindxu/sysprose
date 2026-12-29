@@ -2656,6 +2656,8 @@ every reader, which is why comparing the readers never showed them.
       `bounds` says that b is at most 10. With `y = g.w + 1.0` it says `vacuous`. What is not read brings no other part in
       (`factsAbout` in src/semantics/asked-thing.ts), and a relation that one value alone can meet is set aside (`isMetByOne` in
       src/semantics/bounds.ts). To bring in each part such a relation names will leave right answers undecided; count these first.
+      Where a part reads the number by a relation that is read, `assert constraint { x <= g.w }`, and g has a part that cannot be, x is at
+      most 3 too; the same relation in the package gives no end.
 - [ ] **`bounds` gives no end for a thing with a part of multiplicity `[0]`** (2026-12-29, published version too): `part def C { part no : Bad
       [0]; attribute x : Real; assert constraint { x <= 6.0 } }`, where a Bad cannot be: x is at most 6, for there is no such part. The
       answer is undecided, and its reason is an odd sentence on `'no, of which the multiplicity 0 leaves none'` (`withholdAbsent` in
@@ -2873,6 +2875,15 @@ the faults were), a proof checker of our own, and a list of changes no requireme
 - [ ] **Five decisions in the code no test needs**: `proof-contexts.ts` (what a bind tells, the premises followed, the names on the way, the
       answer where no name is found) and `connected-ends.ts` (an owner with no special). Turned around, no answer changed in some hundred
       models. Each gets a model that needs it, or goes.
+- [ ] **Newer versions of the libraries** (2026-12-29): langium 3 to 4, the parser, which brings a repaired lodash-es with it; vitest 2 to 5 and
+      vite, for tests and the build; the smaller ones `npm audit fix` names. The grammar and the time to build the parser are to be
+      measured again with langium 4.
+- [ ] **Paths cut at a dot that is in a name** (2026-12-29, published version too): `part 'b.1'`. `refine` and `fault-tree` read such a name as
+      one; about 150 other places in src/semantics still do `path.split('.')`, most of them in defining-equation.ts. No wrong answer is
+      known from those, but `refine` gave one ("not refined") for this reason. To use `refSegments` everywhere, and let the random models
+      have such names.
+- [ ] **Random models have no two parts of one name at different levels** (2026-12-29): a lamp in the package and one in the boat, and a path
+      that names either. Two wrong proofs of that kind were found by hand and repaired; `../support/independent` never draws one.
 
 ## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
 
