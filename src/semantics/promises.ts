@@ -119,19 +119,28 @@ const stepsOf = (written: string): { sep: string; name: string }[] => {
   return parts.flatMap((name, i) => (name === '::' || name === '.' ? [] : [{ sep: i === 0 ? '' : parts[i - 1]!, name }]));
 };
 
+/** Has a general of `type` a feature called `name` that `type` has redefined away? */
+const hasGone = (model: Model, type: ElementRecord, name: string): boolean =>
+  generalizationsOf(model, type.id).some((g) => model.children(g.id).some((f) => effectiveNameOf(model, f) === name && isRedefinedAway(model, type, f)));
+
 /**
  * The type a `satisfy` names a part of that it does not have, having redefined it away, and the name: S and c for `satisfy R by S::c;`
  * where S has `part c2 :>> c;`, and for `by c` in the body of S. Such a promise is of nothing.
  */
 export function goneFrom(model: Model, s: ElementRecord): { type: ElementRecord; name: string } | undefined {
-  const written = s.attrs.sourceSpelled;
+  // Such a name finds nothing, so it stays as it is written.
+  const written = s.attrs.sourceSpelled ?? s.attrs.sourceRef;
   if (typeof written !== 'string') return undefined;
   let so = '';
   let at: ElementRecord | undefined;
   for (const { sep, name } of stepsOf(written)) {
     so += `${sep}${name}`;
     const next = resolveFullName(model, so, s.ownerId);
-    if (next === undefined) return undefined;
+    if (next === undefined) {
+      const types = at !== undefined ? [at] : s.ownerId === null ? [] : [s.ownerId, ...model.ancestors(s.ownerId).map((a) => a.id)].map((id) => model.require(id));
+      const type = types.find((t) => hasGone(model, t, refSegments(name)[0] ?? name));
+      return type && { type, name };
+    }
     const type = at === undefined ? goneAround(model, s.ownerId, next) : isRedefinedAway(model, at, next) ? at : undefined;
     if (type !== undefined) return { type, name };
     if (isUsage(next.eClass)) return undefined;

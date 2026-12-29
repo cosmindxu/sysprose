@@ -98,7 +98,7 @@ const DEFAULT_EDGE_KIND: Record<ViewKind, string> = {
   state: 'TransitionUsage',
   requirement: 'Satisfy',
   tree: 'Specialization',
-  parametric: 'BindingConnector',
+  parametric: 'BindingConnectorAsUsage',
   geometry: 'Specialization',
   // Case view ≈ use-case diagram: default connector is an include link.
   case: 'IncludeUseCaseUsage',

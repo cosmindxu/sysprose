@@ -82,8 +82,9 @@
  * product-search conjunct it passes in.
  */
 
+import { hasOtherNames } from '../reading-names';
+import { pathValuesNested, inItsNames } from '../path-values';
 import { answerOfProperty, withAnswers, type AnswerCounts, type Answered } from '../answer';
-import { pathValuesNested } from '../path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import type { Diagnostic } from '@validation/types';
 import {
@@ -2320,6 +2321,7 @@ export function checkProperty(
   text: PropertyText,
   opts: ExploreOptions = {},
 ): PropertyVerdict {
+  if (hasOtherNames(model)) return inItsNames(model, checkProperty, machineId, text, opts);
   model = pathValuesNested(model);
   const verdict = checkPropertyRow(model, machineId, text, opts);
   // A DECIDED verdict that reads an attribute the walk seeded from a `default`
@@ -4110,6 +4112,7 @@ export function exitCodeOf(
  * touching the word.
  */
 export function behaviourReport(model: Model, opts: BehaviourOptions): BehaviourReport {
+  if (hasOtherNames(model)) return inItsNames(model, behaviourReport, opts);
   model = pathValuesNested(model);
   const { machineId, pattern, strictVacuity = false, coverRequired = false, conformance = false, ...explore } = opts;
   const machineEl = model.get(machineId);

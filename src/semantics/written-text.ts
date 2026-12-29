@@ -10,6 +10,7 @@
  * the words of the file alone, for they are read as nothing else.
  */
 import type { ElementRecord, Model } from '@core/index';
+import { namesBack } from './reading-names';
 import { formulasByHand, putInTexts, unreadCalls, unreadText, type PutInText } from './calculation-calls';
 
 /** A relation of a report as a person reads it: the words of the file, and the formula they are read as. */
@@ -30,7 +31,7 @@ const SENTENCES: ReadonlySet<string> = new Set(['message', 'detail', 'reason', '
 /** `report`, of the reading `model`, with what the author wrote beside each formula of a call. The same object where there is none. */
 export function withWritten<T>(model: Model, report: T): T {
   const texts = textsOf(model);
-  return texts.length === 0 ? report : (rewritten(report, { of: byElement(texts), sure: surely(model, texts) }, new Map()) as T);
+  return namesBack(model, texts.length === 0 ? report : (rewritten(report, { of: byElement(texts), sure: surely(model, texts) }, new Map()) as T));
 }
 
 /** A text of a reading, with whether it is what stands where nothing is read. */

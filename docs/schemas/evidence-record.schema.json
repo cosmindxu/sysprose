@@ -220,6 +220,11 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "The features `--free` released, resolved to qualified names and sorted — the set every part above was computed under, and `[]` when nothing was released. `flags.free` cannot stand in for it: that records the spellings a person typed (a dotted path, or a bare name), and a recomputation that re-read them would drop different rows and call an unedited file stale."
+        },
+        "askedBy": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Of a requirement: the parts a `satisfy` names for it, by qualified name and sorted; `[]` where none does. Who is asked is part of the question, and a `satisfy` is no axiom, so no other part moves when one is added or deleted. A record of the requirement in one part names that part's `satisfy` alone. OPTIONAL: absent on a record of no requirement and on every record written before the field existed, of which nothing is said. A build older than the field refuses a record that carries it, as with `proofScope`."
         }
       }
     },

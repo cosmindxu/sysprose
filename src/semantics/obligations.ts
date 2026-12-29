@@ -134,6 +134,7 @@ import { DOUBLE_DIGITS, exprRef, keySegment, literalExponent, refKey, refText, s
 import { isConstraint } from './constraint-generals';
 import { standInsFor } from './other-values';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure } from './inheritance';
+import { takenForAnother, type TakenForAnother } from './requirement-clauses';
 import { linksToRequirement } from './requirement-links';
 import { ambiguousKeyword, foreignKeyword, keywordsOnRecord, resolveKeyword } from './keywords';
 import type { ConstraintCheck } from './evaluate-model';
@@ -322,6 +323,39 @@ export interface Obligation {
   };
 }
 
+/** What is said of requirements taken in for a subject of their own: they are not judged for it, and nobody may read that they are. */
+const notForThat = (taken: readonly TakenForAnother[]): string =>
+  taken.map((t) => `it takes in \`${t.name}\` for \`${t.subject}\`, and this tool judges \`${t.name}\` where it is written alone, not for \`${t.subject}\``).join('; ');
+
+/** One row for each requirement taken in for another subject by one that says something itself: that part of it is not judged. */
+function takenForAnotherRows(model: Model, contracts: readonly Contract[], out: readonly Obligation[], inScope: (el: ElementRecord) => boolean): Obligation[] {
+  const seen = new Set(out.map((o) => o.instance?.baseId));
+  return takenForAnother(model).flatMap((taken): Obligation[] => {
+    const contract = contracts.find((c) => c.id === taken.by.id);
+    if (taken.own || contract === undefined || seen.has(taken.clause.id) || !inScope(taken.clause)) return [];
+    return [{
+      requirement: contractRef(contract),
+      shortId: contract.shortId,
+      subject: contract.subject,
+      role: taken.clause.attrs.requirementRole === 'assume' ? 'premise' : 'obligation',
+      source: 'none',
+      element: ref(model, taken.clause),
+      expression: taken.name,
+      node: null,
+      vars: [],
+      sortPerVar: {},
+      scaled: false,
+      encodable: { reason: 'unread-definition', detail: notForThat([taken]) },
+      nonlinear: false,
+      verifiedBy: contract.verifiedBy,
+      method: methodOf(model, contract.id),
+      evidence: [],
+      status: statusOf({ reason: 'unread-definition', detail: '' }),
+      ...claimed(model, contract),
+    }];
+  });
+}
+
 /**
  * Why a requirement that states no `require` or `assume` clause has nothing to encode.
  *
@@ -360,6 +394,8 @@ function noFormalClauseDetail(model: Model, requirementId: ElementId, axioms: re
     const named = own.flatMap((id) => model.children(id)).filter((c) => (c.attrs.requirementRole === 'require' || c.attrs.requirementRole === 'assume') && c.attrs.expression === undefined);
     const names = [...new Set(named.map((c) => effectiveNameOf(model, c)).filter((n): n is string => n !== undefined))];
     if (names.length > 0) {
+      const others = takenForAnother(model).filter((t) => !t.own && owners.has(t.by.id));
+      if (others.length > 0) return `the requirement writes no formula of its own: ${notForThat(others)}, so there is nothing to encode here`;
       return `the requirement writes no formula of its own: it takes in ${names.map((n) => `\`${n}\``).join(', ')}, and what ${names.length === 1 ? 'that states' : 'those state'} is judged where it is written, so there is nothing to encode here`;
     }
     const text = own.some((id) => (typeof model.get(id)?.attrs.text === 'string' && model.get(id)!.attrs.text !== '') || model.children(id).some((c) => c.eClass === 'Documentation' || c.eClass === 'TextualRepresentation'));
@@ -947,6 +983,7 @@ export function obligationsOf(model: Model, opts: ObligationOptions = {}, unrefu
     held = instanceRelationRows(model, out, memo, opts.whole ?? []);
   }
   out.push(...held);
+  out.push(...takenForAnotherRows(model, contracts.filter((c) => withClause.has(c.id)), out, inScope));
   out = withoutUnreadParameters(model, out, opts.measured === undefined ? [] : [opts.measured]);
 
   for (const contract of contracts) {

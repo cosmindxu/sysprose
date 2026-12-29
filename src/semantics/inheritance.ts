@@ -18,7 +18,7 @@
  * order) and never mutate the model.
  */
 
-import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
+import { asSegment, type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 
 /**
  * All direct and transitive general types of `typeId`, via the specialization
@@ -146,6 +146,32 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
     queue.push(...redefinedBy(model, g));
   }
   return out;
+}
+
+/**
+ * Does `typeId`, or a general of it, have another feature in the place of `f`, a feature of the model that `typeId` would inherit? It
+ * does not inherit `f` then (KerML 7.3.4.5), so the name `f` declares is not `f`'s there: the feature in its place has its own.
+ * `asker` is a feature that asks for itself and is not counted.
+ */
+export function isReplacedIn(model: Model, typeId: ElementId, f: ElementRecord, asker?: ElementId): boolean {
+  if (f.attrs.isLibrary === true) return false;
+  const seen = new Set<ElementId>([f.id]);
+  const queue = [f.id];
+  let line: ReadonlySet<ElementId> | undefined;
+  for (let i = 0; i < queue.length; i++) {
+    for (const r of model.relationshipsTo(queue[i]!)) {
+      if (r.eClass !== 'Redefinition') continue;
+      for (const id of r.source ?? []) {
+        const by = model.get(id);
+        if (by === undefined || seen.has(id) || id === asker || by.attrs.implicit === true || by.ownerId === null) continue;
+        line ??= generalIdsOf(model, typeId);
+        if (by.ownerId === typeId || line.has(by.ownerId)) return true;
+        seen.add(id);
+        queue.push(id);
+      }
+    }
+  }
+  return false;
 }
 
 /** What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. */
@@ -353,7 +379,7 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
   let cur = model.get(id);
   while (cur && !visited.has(cur.id)) {
     visited.add(cur.id);
-    parts.unshift(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? `«${cur.eClass}»`);
+    parts.unshift(asSegment(effectiveNameOf(model, cur) ?? cur.declaredShortName ?? `«${cur.eClass}»`));
     cur = cur.ownerId !== null ? model.get(cur.ownerId) : undefined;
   }
   return parts.join('::');

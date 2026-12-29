@@ -25,7 +25,8 @@
  * exportFmu} packages it into the `.fmu` zip.
  */
 
-import { pathValuesNested } from '@semantics/path-values';
+import { hasOtherNames } from '@semantics/reading-names';
+import { pathValuesNested, inItsNames } from '@semantics/path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { propagateValues } from '@semantics/connectors';
 import { readsContradictedDefinition, relationNamesOf } from '@semantics/defining-equation';
@@ -258,6 +259,7 @@ function workedOutFrom(model: Model, feat: ElementRecord, features: readonly Ele
  * Build the FMI variables for a block, assigning sequential value references.
  */
 export function fmiVariablesOf(model: Model, blockId: ElementId): FmiVariable[] {
+  if (hasOtherNames(model)) return inItsNames(model, fmiVariablesOf, blockId);
   model = pathValuesNested(model);
   const out: FmiVariable[] = [];
   const features = interfaceFeatures(model, blockId);
@@ -366,6 +368,7 @@ export function fmiModelDescription(
   blockId: ElementId,
   opts: FmiExportOptions = {},
 ): FmiModelDescription {
+  if (hasOtherNames(model)) return inItsNames(model, fmiModelDescription, blockId, opts);
   model = pathValuesNested(model);
   const block = model.get(blockId);
   const modelName = block?.declaredName?.trim() || model.qualifiedName(blockId) || 'Model';

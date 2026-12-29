@@ -632,6 +632,7 @@ export interface Comment extends langium.AstNode {
     body: string;
     locale?: string;
     name?: Name;
+    shortName?: Name;
 }
 
 export const Comment = 'Comment';
@@ -795,6 +796,7 @@ export interface Doc extends langium.AstNode {
     body: string;
     locale?: string;
     name?: Name;
+    shortName?: Name;
 }
 
 export const Doc = 'Doc';
@@ -1312,6 +1314,7 @@ export interface TextualRep extends langium.AstNode {
     language?: string;
     locale?: string;
     name?: Name;
+    shortName?: Name;
 }
 
 export const TextualRep = 'TextualRep';
@@ -1718,7 +1721,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'about', defaultValue: [] },
                         { name: 'body' },
                         { name: 'locale' },
-                        { name: 'name' }
+                        { name: 'name' },
+                        { name: 'shortName' }
                     ]
                 };
             }
@@ -1849,7 +1853,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                     properties: [
                         { name: 'body' },
                         { name: 'locale' },
-                        { name: 'name' }
+                        { name: 'name' },
+                        { name: 'shortName' }
                     ]
                 };
             }
@@ -2224,7 +2229,8 @@ export class SysMLAstReflection extends langium.AbstractAstReflection {
                         { name: 'body' },
                         { name: 'language' },
                         { name: 'locale' },
-                        { name: 'name' }
+                        { name: 'name' },
+                        { name: 'shortName' }
                     ]
                 };
             }

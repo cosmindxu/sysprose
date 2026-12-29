@@ -62,6 +62,7 @@ import {
   verifyModel,
   type ObligationVerdict,
 } from '@api/index';
+import { ModelApi } from '@api/sdk';
 import {
   checkConstraints,
   checksByRow,
@@ -1120,7 +1121,7 @@ async function verifyOne(
 ): Promise<{ by: (expression: string) => ObligationVerdict; exitCode: number }> {
   const m = await contextModel(text, 'case');
   const report = await verifyModel(m, { sourceText: text, ...opts });
-  const rows = new Map(report.results.map((r) => [r.expression.replace(/\s+/g, ' ').trim(), r]));
+  const rows = new Map(report.results.map((r) => [(r.written ?? r.expression).replace(/\s+/g, ' ').trim(), r]));
   return {
     by: (expression) => {
       const row = rows.get(expression);
@@ -2329,9 +2330,9 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
 });
 
 /*
- * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE DOUBLE IT PARSES TO, on
- * every SMT command: the double does not determine the decimal written there,
- * and it is the number every binary64 surface holds. Read as the shorter
+ * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE NUMBER WRITTEN, on every
+ * command: a Real of the language has no 64 bits. It was once read as the
+ * double it parses to, which PROVED `0.1 + 0.2 >= 0.30000000000000001`. Read as the shorter
  * decimal that double prints as (`0.29999999999999999` as three tenths), it
  * was neither, and beside decimals it PROVED `0.1 + 0.2 <= 0.29999999999999999`,
  * proved `f + 0.2 <= 0.3` at `f = 0.10000000000000001`, called `f + 0.2 > 0.3`
@@ -2340,7 +2341,7 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
  * `[unit]` literal read its text, so `m == 0.30000000000000001 [kg]` was
  * inconsistent with the very value that states it.
  */
-describe('a numeral past 15 significant digits is its double, on every command', () => {
+describe('a numeral past 15 significant digits is the number written, on every command', () => {
   const plain = (pkg: string, attrs: string, goal: string) => `package ${pkg} {
     part def P { ${attrs} }
     part p : P;
@@ -2353,8 +2354,8 @@ describe('a numeral past 15 significant digits is its double, on every command',
     [`${F} = 0.1;`, 'p.f + 0.2 <= 0.29999999999999999', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 <= 0.3', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 > 0.3', 'proved', 0, 'consistent'],
-    // 0.30000000000000001 parses to 0.299999999999999988897…, below three tenths.
-    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'proved', 0, 'consistent'],
+    // Three tenths are less, though the double of 0.30000000000000001 is not above that of 0.3.
+    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'refuted', 1, 'inconsistent'],
     [M, 'p.m == 0.30000000000000001 [kg]', 'proved', 0, 'consistent'],
     [M, 'p.m != 0.30000000000000001 [kg]', 'refuted', 1, 'inconsistent'],
   ];
@@ -2365,7 +2366,7 @@ describe('a numeral past 15 significant digits is its double, on every command',
       const row = r.by(goal);
       expect([row.claim, r.exitCode], `${goal}: ${row.detail}`).toEqual([claim, exitCode]);
       const model = await contextModel(text, `LD${i}`);
-      const check = checkConstraints(model).find((c) => c.expression.replace(/\s+/g, ' ').trim() === goal);
+      const check = new ModelApi(model).checkConstraints().find((c) => (c.written ?? c.expression).replace(/\s+/g, ' ').trim() === goal);
       if (claim === 'proved') expect(check?.result, goal).toBe('satisfied');
       if (claim === 'refuted') expect(check?.result, goal).toBe('violated');
       const c = await consistencyReport(model, { withValues: true, sourceText: text });
@@ -19112,6 +19113,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     // passed over its violation. A scope held for a copy over a diamond of overrides (defs, a definition holds it), for
     // twins in a usage (own), and for twins beside a value over a `default` (twins-default). Each instance is F by hand
     // (load = 50 or 60 > 10).
+    // In defs, S has L = 50 and 60, and its binding ties L to P's load: the literal engine reads neither, as the SMT engine.
     'withheld-instance-defs': probe(`package WID {
         part def P { attribute load default = 1.0; attribute m2 = 10.0 - load; constraint c { m2 >= 0.0 } }
         part def Q { attribute L; part p : P; }
@@ -19120,10 +19122,10 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
         part def S :> Q2, Q3 { bind p.load = L; }
         part s : S;
       }`, {
-      'WID::P::c': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q2::p': ['T/T/T/X', 'T'],
-      'WID::P::c in WID::Q3::p': ['T/T/T/X', 'T'],
+      'WID::P::c': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q2::p': ['T/X/T/X', 'T'],
+      'WID::P::c in WID::Q3::p': ['T/X/T/X', 'T'],
       'WID::P::c in WID::S::p': ['?/?/?/?', 'F'],
       'WID::P::c in WID::s::p': ['?/?/?/?', 'F'],
       'WID::Q3::«AttributeUsage» in WID::S#clash': ['F/-/F/-', 'F'],
@@ -19469,6 +19471,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
     }),
     // no-default twin (`load = 1.0`): its contradiction and SMT X land on the satisfy's row in one order and on r's in
     // the other, so no ref is pinned on the rows the two orders disagree over.
+    // P says load = 1.0 and p says 50.0: the literal engine judges nothing that reads it.
     'a5-hd2-r16': probe(`package R16 {
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
   part p : P { attribute :>> load = 50.0; }
@@ -19477,7 +19480,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   satisfy R by p;
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/T/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['?/?/?/X', null],
     }),
@@ -19489,7 +19492,7 @@ package Defs { part def P { attribute load : ScalarValues::Real default = 1.0; }
   part def P { attribute load : ScalarValues::Real = 1.0; attribute m2 : ScalarValues::Real = 10.0 - load; }
 }`, {
       'R16::p::«AttributeUsage»#binding': ['F/-/F/-', null],
-      'R16::R::«ConstraintUsage»': ['T/T/T/X', null],
+      'R16::R::«ConstraintUsage»': ['T/X/T/X', null],
       'R16::R::«ConstraintUsage» in R16::«Satisfy»': ['?/-/?/-', null],
       'R16::R::«ConstraintUsage» in R16::p': ['-/?/-/X', null],
       'R16::R::«ConstraintUsage» in R16::r': ['-/?/-/X', null],

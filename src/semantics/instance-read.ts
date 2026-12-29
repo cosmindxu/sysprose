@@ -11,6 +11,7 @@ import { isUsage, type ElementRecord, type Model } from '@core/index';
 import { endUnread } from './connected-ends';
 import { defaultGivesWay, defaultGivesWayIn, sharedDefinitions, statedAgainstBoundSomewhere } from './defining-equation';
 import { evaluateFeatureValue } from './evaluate-model';
+import { divideRationals, evaluateDecided, siRational, statedRational, type Rational } from './exact';
 import { evaluate, parseExpr, type ExprNode } from './expr';
 import { effectiveFeatures, namedByVariant, ownFeatures, redefinedClosure } from './inheritance';
 import { DIMENSIONLESS, dimEqual, divideDim, multiplyDim, resolveUnit, type Dimension } from './units';
@@ -88,9 +89,10 @@ function selectedByValue(model: Model, f: ElementRecord, kept: ReadonlySet<strin
  * A value read, with the unit its number is in when it is a quantity. A derivation over quantities whose dimension
  * no operand's unit carries is given in SI with its `dim` and no `unit`; a derivation over plain numbers has neither.
  * So is a number stated without a unit on a feature of a quantity kind (`mass : MassValue = 5` is 5 kg).
- * `written` is a stated number as its author wrote it, which a bare number beside it is read with; a quantity without one is derived.
+ * `written` is a stated number as its author wrote it, which a bare number beside it is read with; a quantity without one is derived,
+ * and has the `exact` number its value rounds, in the same unit, where the derivation gives one.
  */
-export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string; text?: string } } | { refusal: string; /** The model contradicts itself there, so no instance has a value. */ contradicts?: true } | undefined;
+export type InstanceRead = { value: number | boolean; unit?: string; dim?: Dimension; written?: { value: number; unit?: string; text?: string }; exact?: Rational } | { refusal: string; /** The model contradicts itself there, so no instance has a value. */ contradicts?: true } | undefined;
 
 /** The dimension of an expression whose names have the dimensions `dims`, or `null` where two that must agree do not. */
 export function dimensionOf(node: ExprNode, dims: ReadonlyMap<string, Dimension>): Dimension | null {
@@ -158,6 +160,12 @@ export function readPath(model: Model, inst: ElementRecord, segs: readonly strin
   return undefined;
 }
 
+/** The number a value read is, exactly, and the unit that number is in; none for a derivation that has no exact one. */
+export function exactOf(v: Extract<InstanceRead, { value: unknown }>): [exact: Rational | undefined, unit: string | undefined] {
+  const unit = (u: string | undefined): string | undefined => (u === undefined || u === '' ? undefined : u);
+  return v.written === undefined ? [v.exact, unit(v.unit)] : [statedRational(v.written.value, v.written.text), unit(v.written.unit)];
+}
+
 /** The value `f` has in the instance `inst`: a number or a derivation over the instance's own features, in `unit`. */
 export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, unit: string, kept: ReadonlySet<string>, depth = 0): InstanceRead {
   // A value written with `=` binds the feature in every instance (KerML 8.3.4.10.2): another value redefining it
@@ -220,7 +228,7 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
   }
   let refusal: string | undefined;
   // Each operand as read, in its own unit: a derivation over quantities is evaluated in SI, its dimension checked.
-  const operands = new Map<string, { value: number | boolean; unit?: string; dim?: Dimension }>();
+  const operands = new Map<string, Extract<InstanceRead, { value: unknown }>>();
   const readOperand = (name: string) => {
     const g = readPath(model, inst, name.split('.'), '', kept, depth + 1);
     if (g !== undefined && 'refusal' in g) refusal ??= g.refusal;
@@ -254,7 +262,12 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
     }
     const d = dimensionOf(lowered?.node ?? node, dims);
     if (d === null) return { refusal: `the derivation of ${q(model, holder.id)} combines values whose dimensions do not agree` };
-    const r = evaluate(node, (name) => si.get(name));
+    const inSI = (name: string): Rational | undefined => {
+      const o = operands.get(name);
+      const [exact, of] = o === undefined ? [] : exactOf(o);
+      return exact && siRational(exact, of);
+    };
+    const r = evaluateDecided(node, (name) => si.get(name), inSI);
     if (!('value' in r) || typeof r.value !== 'number' || !Number.isFinite(r.value)) return undefined;
     // In the unit asked for, or else in the first operand unit of the result's dimension, or else in SI.
     const target =
@@ -266,12 +279,16 @@ export function valueOf(model: Model, f: ElementRecord, inst: ElementRecord, uni
       if (b === undefined || !dimEqual(b.dimension, d) || b.offsetSI) {
         return { refusal: `the derivation of ${q(model, holder.id)} does not convert to ${target}` };
       }
-      return { value: r.value / b.factorToSI, unit: target };
+      const one = siRational({ num: 1n, den: 1n }, target);
+      const exact = r.exact && one && divideRationals(r.exact, one);
+      return { value: r.value / b.factorToSI, unit: target, ...(exact ? { exact } : {}) };
     }
-    return dimEqual(d, DIMENSIONLESS) ? { value: r.value } : { value: r.value, dim: d };
+    const exact = r.exact === undefined ? {} : { exact: r.exact };
+    return dimEqual(d, DIMENSIONLESS) ? { value: r.value, ...exact } : { value: r.value, dim: d, ...exact };
   }
-  const r = evaluate(node, (name) => operands.get(name)?.value);
-  if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value };
+  const exactly = (name: string): Rational | undefined => (operands.has(name) ? exactOf(operands.get(name)!)[0] : undefined);
+  const r = evaluateDecided(node, (name) => operands.get(name)?.value, exactly);
+  if ('value' in r && typeof r.value === 'number' && Number.isFinite(r.value)) return { value: r.value, ...(r.exact === undefined ? {} : { exact: r.exact }) };
   if ('value' in r && typeof r.value === 'boolean') return { value: r.value };
   // What this walk cannot read (an equation beside the feature) is the evaluator's, where the feature is read where it is
   // declared, and no variant is selected: the evaluator reads the declared values, never the selected ones.

@@ -332,18 +332,25 @@ const PROPERTY: Record<'pass' | 'fail' | 'vacuous' | 'inconclusive' | 'covered' 
 export const answerOfProperty = (row: { claim: keyof typeof PROPERTY; code: string | null; detail: string }): Answered =>
   given(PROPERTY[row.claim], 'walk', row.detail, row.code);
 
-/** A machine of `reach`: `no` names the states or steps; nothing is said of what is missing where the walk was cut short. */
+/**
+ * A machine of `reach`: `no` names the states or steps; nothing is said of what is missing where the walk was cut short.
+ * `howUndecided`: how the states and steps are reached that are neither claimed nor denied.
+ */
 export function answerOfMachine(row: {
   suppressed: boolean;
   exhaustive: boolean;
   qualification: string;
-  states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[] };
-  transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[] };
+  states: { total: number; reachable: readonly unknown[]; unreachable: readonly unknown[]; undecided: readonly { qualifiedName: string }[] };
+  transitions: { total: number; dead: readonly unknown[]; enabledNeverFired: readonly unknown[]; undecided: readonly unknown[] };
   unsupported: readonly { detail: string }[];
-}): Answered {
+}, howUndecided: string): Answered {
   if (row.unsupported.length > 0) return undecided(row.unsupported[0]!.detail, 'verification/behaviour-unsupported-construct');
   if (row.suppressed || !row.exhaustive) return undecided(row.qualification);
-  return row.states.unreachable.length + row.transitions.dead.length + row.transitions.enabledNeverFired.length > 0 ? no('walk') : yes('walk');
+  if (row.states.unreachable.length + row.transitions.dead.length + row.transitions.enabledNeverFired.length > 0) return no('walk');
+  const open = row.states.undecided.length + row.transitions.undecided.length;
+  if (open === 0) return yes('walk');
+  const what = row.states.undecided.length > 0 ? row.states.undecided.map((s) => `\`${s.qualifiedName}\``).join(', ') : `${open} ${open === 1 ? 'transition' : 'transitions'}`;
+  return undecided(`${what}: reached ${howUndecided}`);
 }
 
 /** A machine `reach` names and does not walk. */
@@ -410,12 +417,35 @@ export const answerOfEvaluation = (row: { verdict: keyof typeof EVALUATION; item
 export const answerOfEvaluationIn = (row: { word: keyof typeof EVALUATION_WORD; reason?: string }): Answered =>
   given(EVALUATION_WORD[row.word], 'calculation', row.reason ?? 'it could not be worked out in this configuration');
 
+/** What {@link answerOfFamily} reads of a constraint evaluated in each configuration; `items` lists those it fails in, up to a limit. */
+interface ValuedConstraint {
+  id: string;
+  kind: 'constraint' | 'requirement';
+  configurationId?: string;
+  holds: number;
+  violated: number;
+  undecided: number;
+  items: readonly { configuration: string; word: string }[];
+}
+
+/** Whether a configuration is left in which every one of the constraints holds. */
+function configurationsLeft(evaluations: readonly ValuedConstraint[]): 'some' | 'none' | 'not told' {
+  const all = evaluations.filter((e) => e.kind === 'constraint' && e.configurationId === undefined);
+  if (all.some((e) => e.violated > 0 && e.holds + e.undecided === 0)) return 'none';
+  const total = Math.min(...all.map((e) => e.holds + e.violated + e.undecided));
+  if (all.reduce((n, e) => n + e.violated, 0) < total) return 'some';
+  const failing = all.map((e) => e.items.filter((i) => i.word === 'VIOLATED').map((i) => i.configuration));
+  if (new Set(failing.flat()).size >= total) return 'none';
+  return all.every((e, i) => failing[i]!.length === e.violated) ? 'some' : 'not told';
+}
+
 /** A family of `variability`: some configuration is valid, no connection loses an end, and everything stated was read. */
 export function answerOfFamily(row: {
   status: 'read' | 'not-read';
   reasons: readonly string[];
   points: readonly { configurable: boolean }[];
-  constraints: readonly { read: boolean; name: string; reason?: string }[];
+  constraints: readonly { read: boolean; decided?: true; id: string; name: string; reason?: string }[];
+  evaluations: readonly ValuedConstraint[];
   displaced: readonly { scope: string; name: string; reason: string }[];
   analysis: { established: boolean; reason?: string; void: boolean; connectionBroken: readonly unknown[] } | null;
 }): Answered {
@@ -423,6 +453,10 @@ export function answerOfFamily(row: {
   if (row.analysis.connectionBroken.length > 0 || (row.analysis.established && row.analysis.void)) return no('walk');
   if (!row.analysis.established) return undecided(row.analysis.reason ?? 'the configurations were not all gone through');
   if (!row.points.some((p) => p.configurable)) return undecided('no variation point can be configured');
-  const unread = row.constraints.find((c) => !c.read) ?? row.displaced.find((d) => d.scope === 'family');
+  // A constraint over values, not over what is chosen, takes a configuration out that the selections allow.
+  const left = configurationsLeft(row.evaluations.filter((e) => row.constraints.some((c) => c.decided === true && c.id === e.id)));
+  if (left === 'none') return no('walk');
+  if (left === 'not told') return undecided('constraints over the values of the variants fail in more configurations than are listed, and whether one is left is not told');
+  const unread = row.constraints.find((c) => !c.read && c.decided !== true) ?? row.displaced.find((d) => d.scope === 'family');
   return unread === undefined ? yes('walk') : undecided(`the constraint ${unread.name} is not read: ${unread.reason ?? 'its form is not known'}`);
 }

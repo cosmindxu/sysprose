@@ -24,8 +24,9 @@
  * (`exchange-unallocated`).
  */
 
+import { hasOtherNames } from './reading-names';
+import { pathValuesNested, relationReading, inItsNames } from './path-values';
 import { answerCounts, answered, answerOfInterface, answerOfUnallocated, type AnswerCounts, type Answered } from './answer';
-import { pathValuesNested, relationReading } from './path-values';
 import type { ElementId, ElementRecord, Model } from '@core/index';
 import { endsInheritedFrom, payloadOf } from './connectors';
 import { redefinedClosure } from './inheritance';
@@ -125,6 +126,7 @@ function endOf(model: Model, endId: ElementId | undefined): IcdEnd {
 }
 
 export function icdReport(model: Model, owner?: ElementId): IcdReport {
+  if (hasOtherNames(model)) return inItsNames(model, icdReport, owner);
   model = relationReading(pathValuesNested(model));
   const inScope = (el: ElementRecord) => el.attrs.isLibrary !== true && (owner === undefined || within(model, el, owner));
   const findingsByAlloc = new Map<ElementId, string>();

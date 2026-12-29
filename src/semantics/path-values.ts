@@ -39,6 +39,10 @@ import { isBindingEdge } from './connectors';
 import { ABSENT, isAbsentValue, UNREAD_PATH } from './expression-tokens';
 import { effectiveFeatures, effectiveNameOf, effectiveQualifiedName, generalizationsOf, inheritedNameClashes, namedByVariant, redefinedBy, redefinedClosure, variantGeneral } from './inheritance';
 import { plainNamesPutIn, readAsOneThing } from './one-thing';
+import { askedOf, namesBack, namesOfOnePiece } from './reading-names';
+import { fileRead } from './file-read';
+import { namesPutIn } from './names-put-in';
+import { numbersPutIn } from './numbers-put-in';
 import { ownUnitsPutIn } from './own-units';
 import { listsPutIn } from './written-lists';
 
@@ -53,6 +57,12 @@ const isLeaf = (e: ElementRecord): boolean => e.eClass === 'AttributeUsage' || (
 const readings = new WeakMap<Model, { rev: number; reading: Model }>();
 const families = new WeakMap<Model, { rev: number; reading: Model }>();
 const written = new WeakMap<Model, Model>();
+
+/** What `run` says of the reading of a model with dots in its names, with the dots ({@link ./reading-names}); `asked` is what it is asked. */
+export function inItsNames<A extends unknown[], T>(model: Model, run: (reading: Model, ...asked: A) => T, ...asked: A): T {
+  const reading = pathValuesNested(model);
+  return namesBack(reading, run(reading, ...askedOf(reading, asked)));
+}
 
 /** The model `m` is a reading of, or `m` itself. */
 export function writtenModel(m: Model): Model {
@@ -105,9 +115,12 @@ export function familyReading(model: Model): Model {
   if (written.has(model)) return model;
   const hit = families.get(model);
   if (hit !== undefined && hit.rev === model.rev) return hit.reading;
-  // A unit the model declares first, in the place it is written in, for a text may be put in elsewhere. Then the ends: a list, a call or a body may read through one. A body is put in as it is written, for its lists and calls are
-  // those of the place it is put in.
-  const ends = connectedEndsPutIn(plainNamesPutIn(read(ownUnitsPutIn(model))));
+  // First what means what it means where it is written, for a text may be put in elsewhere: the file, a unit the model declares, a
+  // number, a name. A unit comes before the names, for a private one may get another there. Then the ends: a list, a call or a body
+  // may read through one. A body is put in as it is written, for its lists and calls are those of the place it is put in.
+  const named = namesPutIn(numbersPutIn(ownUnitsPutIn(namesOfOnePiece(fileRead(model)))));
+  const ends = connectedEndsPutIn(plainNamesPutIn(read(named)));
+  if (named !== model && ends !== named) callsNotedAs(named, ends);
   const reading = readAsOneThing(endsTakenBack(bodiesPutIn(callsPutIn(listsPutIn(ends)), ends)));
   families.set(model, { rev: model.rev, reading });
   if (reading !== model) written.set(reading, model);

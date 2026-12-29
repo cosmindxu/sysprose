@@ -125,7 +125,7 @@ const VIEWS: ViewCfg[] = [
   { view: 'action', nodeKind: 'ActionUsage', edgeKind: 'Succession' },
   { view: 'state', nodeKind: 'StateUsage', edgeKind: 'TransitionUsage' },
   { view: 'requirement', nodeKind: 'RequirementUsage', edgeKind: 'Satisfy' },
-  { view: 'parametric', nodeKind: 'ConstraintUsage', edgeKind: 'BindingConnector' },
+  { view: 'parametric', nodeKind: 'ConstraintUsage', edgeKind: 'BindingConnectorAsUsage' },
   { view: 'case', nodeKind: 'UseCaseUsage', edgeKind: 'IncludeUseCaseUsage' },
   { view: 'tree', nodeKind: 'Package' }, // node-only palette
   // NOTE: the 'geometry' view is now a lazily-loaded Three.js/WebGL renderer,
@@ -199,12 +199,13 @@ for (const cfg of VIEWS) {
           (
             window as unknown as {
               sysml: {
-                elementsOfType: (t: string) => { source?: string[]; target?: string[] }[];
+                elementsOfType: (t: string) => { ownerId?: string | null; source?: string[]; target?: string[] }[];
               };
             }
           ).sysml
             .elementsOfType(kind)
-            .some((r) => (r.source ?? []).includes(src) && (r.target ?? []).includes(tgt)),
+            // An include stands in its source and names its target there, as in the text.
+            .some((r) => (kind === 'IncludeUseCaseUsage' ? r.ownerId === src : (r.source ?? []).includes(src) && (r.target ?? []).includes(tgt))),
         { kind: edgeKind, src: srcId, tgt: tgtId },
       );
       expect(wired, `${edgeKind} wired ${srcId}→${tgtId}`).toBe(true);
