@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ModelApi } from '@api/sdk';
 import { resolveFullName } from '@semantics/bind';
-import { solveFeasible } from '@semantics/index';
+import { checkConstraintsNumeric, solveFeasible } from '@semantics/index';
 import { loadModelText } from '@text/load';
 
 const load = async (body: string) => (await loadModelText(`package P { private import ScalarValues::*;\n${body}\n}`, { fileName: 'm.sysml' })).model!;
@@ -21,6 +21,15 @@ describe('solveFeasible', () => {
     expect(r.free).toEqual([]);
     const at = resolveFullName(m, 'P::v::z', null);
     expect(at && r.values.get(at.id)).toBe(z);
+  }, 60_000);
+
+  it('checks an assert against the default that stands in its part, and never puts the assert in its place', async () => {
+    const m = await load(`part def E { attribute r : Real default 4.0; attribute g : Real default 6.0; }
+      part def Car { part left : E; } part a : Car { bind left.r = left.g; }
+      part w : E { assert constraint k { r == 6.0 } } part b : Car { assert constraint kb { left.r == 6.0 } }
+      constraint c1 { w.r == 4.0 } constraint c2 { b.left.r == 4.0 }`);
+    const said = Object.fromEntries(checkConstraintsNumeric(m).map((r) => [m.get(r.id)?.declaredName, r.result]));
+    expect(said).toMatchObject({ k: 'violated', kb: 'violated', c1: 'satisfied', c2: 'satisfied' });
   }, 60_000);
 
   it('does not call a constraint violated that the check says holds, beside one that cannot', async () => {

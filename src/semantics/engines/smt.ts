@@ -1295,6 +1295,8 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
         );
         checks += 1;
         if (without.status === 'sat') {
+          const isAssumed = requestLabels.slice(axiomAssertions.length, axiomAssertions.length + premiseAssertions.length).some((l) => antecedent.core.includes(l));
+          const holders = isAssumed ? 'the axioms and the assumptions' : 'the axioms';
           const divisors = [...new Set(inCore.flatMap((s) => s.variables))];
           return {
             ...base,
@@ -1305,8 +1307,8 @@ async function judgeOneInner(model: Model, input: JudgeInput & { trace: JudgeTra
             logic,
             detail:
               `not evaluable at the model's values: the relation divides by \`${divisors.join('`, `')}\`, which ` +
-              `the axioms ${premiseAssertions.length > 0 ? 'and the assumptions ' : ''}fix at 0 wherever they hold (core: ${coreSentence(antecedent.core)})`,
-            ...bound('none', `the goal is undefined wherever the axioms ${premiseAssertions.length > 0 ? 'and the assumptions ' : ''}hold, so nothing is claimed`),
+              `${holders} fix at 0 wherever they hold (core: ${coreSentence(antecedent.core)})`,
+            ...bound('none', `the goal is undefined wherever ${holders} hold, so nothing is claimed`),
           };
         }
       }

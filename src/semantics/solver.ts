@@ -259,6 +259,8 @@ export interface Equation {
    * through it ({@link closedByDefinitions}).
    */
   states?: ElementId;
+  /** The literal {@link states} is, for a default that stands in one instance ({@link instanceStandingDefaultEquation}). */
+  stands?: number;
   /**
    * An `assert`'s relation — the user's, or one an instance holds of its
    * types: never what fixes a `default` a binding made give way ({@link
@@ -1805,6 +1807,7 @@ function instanceStandingDefaultEquation(
   };
   eq.states = key;
   eq.defines = [key];
+  eq.stands = raw;
   return eq;
 }
 
@@ -2513,6 +2516,13 @@ function* solveUncached(model: Model, opts: SolveOptions): Steps<SolveCore> {
 
   const { eqs, unreadable, relationOf, held: readByAsserts } = yield* gatherSystemSteps(model, opts.scopeId);
   yield;
+  // A default that stands in one instance is a value the model states there, as a literal's is: an assert that says another is
+  // checked against it. Left to the solve, the two were equations that no point meets, and nothing over it was judged.
+  for (const { states, stands } of eqs) {
+    if (states === undefined || stands === undefined || values.has(states)) continue;
+    values.set(states, stands);
+    known.add(states);
+  }
   const defined = definedFeatures(eqs, unreadable);
   // A `default` a binding made give way is fixed by that binding alone, or
   // stays free: never solved from an assert or a check ({@link givenWayDefaults}).
