@@ -56,7 +56,7 @@ package P {
   });
 
   it('one in a file with a syntax error is said not to be kept', async () => {
-    expect((await save('package P {\n  // one\n  part /* x */ def A;\n}')).said).toHaveLength(1);
+    expect((await save('package P {\n  // one\n  part def def A;\n}')).said).toHaveLength(1);
   });
 
   it('a note Save wrote for a statement it left out is not kept as a comment', async () => {

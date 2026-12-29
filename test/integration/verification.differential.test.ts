@@ -62,6 +62,7 @@ import {
   verifyModel,
   type ObligationVerdict,
 } from '@api/index';
+import { ModelApi } from '@api/sdk';
 import {
   checkConstraints,
   checksByRow,
@@ -1120,7 +1121,7 @@ async function verifyOne(
 ): Promise<{ by: (expression: string) => ObligationVerdict; exitCode: number }> {
   const m = await contextModel(text, 'case');
   const report = await verifyModel(m, { sourceText: text, ...opts });
-  const rows = new Map(report.results.map((r) => [r.expression.replace(/\s+/g, ' ').trim(), r]));
+  const rows = new Map(report.results.map((r) => [(r.written ?? r.expression).replace(/\s+/g, ' ').trim(), r]));
   return {
     by: (expression) => {
       const row = rows.get(expression);
@@ -2327,9 +2328,9 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
 });
 
 /*
- * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE DOUBLE IT PARSES TO, on
- * every SMT command: the double does not determine the decimal written there,
- * and it is the number every binary64 surface holds. Read as the shorter
+ * A NUMERAL WRITTEN PAST 15 SIGNIFICANT DIGITS IS THE NUMBER WRITTEN, on every
+ * command: a Real of the language has no 64 bits. It was once read as the
+ * double it parses to, which PROVED `0.1 + 0.2 >= 0.30000000000000001`. Read as the shorter
  * decimal that double prints as (`0.29999999999999999` as three tenths), it
  * was neither, and beside decimals it PROVED `0.1 + 0.2 <= 0.29999999999999999`,
  * proved `f + 0.2 <= 0.3` at `f = 0.10000000000000001`, called `f + 0.2 > 0.3`
@@ -2338,7 +2339,7 @@ describe('0.1 + 0.2 is 0.3 over plain numbers, on every command', () => {
  * `[unit]` literal read its text, so `m == 0.30000000000000001 [kg]` was
  * inconsistent with the very value that states it.
  */
-describe('a numeral past 15 significant digits is its double, on every command', () => {
+describe('a numeral past 15 significant digits is the number written, on every command', () => {
   const plain = (pkg: string, attrs: string, goal: string) => `package ${pkg} {
     part def P { ${attrs} }
     part p : P;
@@ -2351,8 +2352,8 @@ describe('a numeral past 15 significant digits is its double, on every command',
     [`${F} = 0.1;`, 'p.f + 0.2 <= 0.29999999999999999', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 <= 0.3', 'refuted', 1, 'inconsistent'],
     [`${F} = 0.10000000000000001;`, 'p.f + 0.2 > 0.3', 'proved', 0, 'consistent'],
-    // 0.30000000000000001 parses to 0.299999999999999988897…, below three tenths.
-    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'proved', 0, 'consistent'],
+    // Three tenths are less, though the double of 0.30000000000000001 is not above that of 0.3.
+    [`${F} = 0.1;`, 'p.f + 0.2 >= 0.30000000000000001', 'refuted', 1, 'inconsistent'],
     [M, 'p.m == 0.30000000000000001 [kg]', 'proved', 0, 'consistent'],
     [M, 'p.m != 0.30000000000000001 [kg]', 'refuted', 1, 'inconsistent'],
   ];
@@ -2363,7 +2364,7 @@ describe('a numeral past 15 significant digits is its double, on every command',
       const row = r.by(goal);
       expect([row.claim, r.exitCode], `${goal}: ${row.detail}`).toEqual([claim, exitCode]);
       const model = await contextModel(text, `LD${i}`);
-      const check = checkConstraints(model).find((c) => c.expression.replace(/\s+/g, ' ').trim() === goal);
+      const check = new ModelApi(model).checkConstraints().find((c) => (c.written ?? c.expression).replace(/\s+/g, ' ').trim() === goal);
       if (claim === 'proved') expect(check?.result, goal).toBe('satisfied');
       if (claim === 'refuted') expect(check?.result, goal).toBe('violated');
       const c = await consistencyReport(model, { withValues: true, sourceText: text });

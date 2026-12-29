@@ -111,12 +111,11 @@ import { reachReport, stateMachinesIn } from './mc/explore';
 import { EVENT_IN_A_CHASE } from './mc/publishable';
 import { machineRegion } from './mc/config';
 import { connectorEndsOf, payloadOf } from './connectors';
-import { asSelected, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
+import { asSelected, exactOf, featureIn, readPath, valueOf, type InstanceRead } from './instance-read';
 import { bodySays, isOfKind, isType, promisesIn, type WrittenPromise } from './promises';
 import { clausesSaidBy, type Said } from './requirement-clauses';
 import { plainReadingFault, type UnitScale } from './relations';
 import { readText, type Quantity } from './units-eval';
-import { statedRational } from './exact';
 import { evaluate, exprRefusal, parseExpr } from './expr';
 import { parseRelationBody, substituteLiterals } from './unit-literals';
 import { DIMENSIONLESS, resolveUnit } from './units';
@@ -1792,7 +1791,7 @@ function evaluateText(model: Model, id: ElementId, text: string, sc: EvalScope, 
     const quantity: Quantity = { magnitude: value, dimension: known?.dimension ?? v.dim ?? DIMENSIONLESS };
     if (unit !== undefined && unit !== '') quantity.unit = unit;
     if (known?.offsetSI) quantity.absolute = true;
-    const exact = v.written === undefined ? undefined : statedRational(value, v.written.text);
+    const [exact] = exactOf(v);
     if (exact !== undefined) quantity.exact = exact;
     return { q: quantity };
   });
@@ -2328,7 +2327,7 @@ function displacedConstraints(
     if (![...names].some((n) => tokens.has(n)) || namesOthers(model, c, text, names, pointIds)) continue;
     if (requirementHolds(c) && askedWhereSatisfied(c)) continue;
     const name = c.declaredName ?? '<anonymous>';
-    const chain = model.ancestors(c.id); // immediate owner first
+    const chain = model.ancestors(c.id).filter((a) => a.attrs.isFile !== true); // immediate owner first
     const cfg = chain.find((e) => cfgIds.has(e.id));
     if (cfg !== undefined) {
       out.push({

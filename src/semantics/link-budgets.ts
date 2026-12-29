@@ -50,6 +50,7 @@ import {
 } from './evaluate-model';
 import { familyConfigurations, variantGuard } from './variability';
 import { linkInstances, TooManyInstances, valuesOf, type Allocated, type Carrying, type LinkInstance, type LinkInstances, type Maybe } from './link-instances';
+import { asOneNumber } from './numbers-put-in';
 import { featureIn, nameOf, readPath, type InstanceRead } from './instance-read';
 import { effectiveFeatures, generalizationsOf, redefinedClosure, variantGeneral } from './inheritance';
 import {
@@ -229,7 +230,7 @@ let READ: { kept: ReadonlySet<string>; context: ElementRecord | null; scopes: El
 
 /** The element whose value a read of `el` takes: the redefinition the current overlay puts in its place, else itself. */
 function valueHolder(el: ElementRecord): ElementRecord {
-  return OVERLAY?.get(el.id) ?? el;
+  return asOneNumber(OVERLAY?.get(el.id) ?? el);
 }
 
 export function validateLinkBudgetOptions(opts: LinkBudgetOptions): void {

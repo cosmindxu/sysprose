@@ -14,7 +14,7 @@
  * satisfy/allocate, successions) are rendered as their own statements.
  */
 
-import { statementSubject } from '@core/index';
+import { qualifiedSegments, statementSubject } from '@core/index';
 import {
   Model,
   TEXTUAL_KEYWORD,
@@ -31,11 +31,12 @@ import {
 } from '@core/index';
 import { childNamed, definitionNotPackage, endCopyProto, findTypeFeature, leavesOutOverride, redefinitionNameIsOrderDependent, resolveFullName, resolveRedefinedFeature, sharesLineWithSibling } from '@semantics/bind';
 import { refSegments } from '@core/names';
+import { NAME } from '@semantics/expression-tokens';
 import { effectiveNameOf, redefinedClosure } from '@semantics/inheritance';
 import { isKindOf } from '@semantics/metaclasses';
 import { settleInheritedEnds } from './langium/map-to-model';
 import { generalizationsWithImplicit } from '@semantics/featuring';
-import { resolveInherited, resolveName } from '@semantics/resolve-names';
+import { resolveInherited, resolveMember } from '@semantics/resolve-names';
 import { UnwritableNoteBodyError, isWritableNoteBody } from '@semantics/notes';
 import { NOT_SAVED_MARK, type LineComments } from './langium/line-comments';
 import { namesOne } from '@semantics/constraint-generals';
@@ -246,12 +247,13 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   }
 
   // Annotations.
+  const named = [...(el.declaredShortName !== undefined ? [`<${quoteName(el.declaredShortName)}>`] : []), ...(el.declaredName !== undefined ? [quoteName(el.declaredName)] : [])];
   if (el.eClass === 'Documentation') {
-    const name = el.declaredName !== undefined ? ` ${quoteName(el.declaredName)}` : '';
+    const name = named.map((n) => ` ${n}`).join('');
     return `${pad}doc${name}${localeOf(el.attrs.locale)} /* ${noteBody(el, 'body')} */`;
   }
   if (el.eClass === 'Comment') {
-    // Grammar order: `comment (name)? ('about' A, B)? ('locale' STRING)? /* … */`.
+    // Grammar order: `comment (<short name>)? (name)? ('about' A, B)? ('locale' STRING)? /* … */`.
     // The name goes through the same quoting rule as every other declared name
     // because the grammar's `Name` is only `ID | UNRESTRICTED_NAME | SoftKeyword`:
     // a name that is a HARD keyword (`part`, `comment`) or is not a plain
@@ -265,8 +267,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
     // language tag the author wrote, and an empty name is a name the validator
     // reports as blank. Dropping either on save would launder the file exactly
     // the way the missing name/about/locale did.
-    const parts = ['comment'];
-    if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
+    const parts = ['comment', ...named];
     const about = el.attrs.about;
     if (Array.isArray(about) && about.length) parts.push('about', about.map(String).join(', '));
     const locale = el.attrs.locale;
@@ -277,8 +278,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
   if (el.eClass === 'TextualRepresentation') {
     const lang = el.attrs.language;
     if (typeof lang === 'string' && lang.length) {
-      const repName =
-        el.declaredName !== undefined ? `rep ${quoteName(el.declaredName)} ` : '';
+      const repName = named.length > 0 ? `rep ${named.join(' ')} ` : '';
       return `${pad}${repName}language ${quoteString(lang)} /* ${noteBody(el, 'body')} */`;
     }
     return `${pad}/* ${noteBody(el, 'body')} */`;
@@ -291,7 +291,7 @@ function serializeElementOf(model: Model, id: ElementId, indent: number): string
     const filters = Array.isArray(el.attrs.filters)
       ? el.attrs.filters.map((f) => `[${String(f)}]`).join('')
       : '';
-    return renderWithBody(model, el, indent, `${ivis}${el.attrs.isExpose === true ? 'expose' : 'import'} ${el.attrs.importAll === true && el.attrs.isExpose !== true ? 'all ' : ''}${attrStr(el, 'importedName')}${filters}`);
+    return renderWithBody(model, el, indent, `${ivis}${el.attrs.isExpose === true ? 'expose' : 'import'} ${el.attrs.importAll === true && el.attrs.isExpose !== true ? 'all ' : ''}${importedText(model, el)}${filters}`);
   }
 
   // Endpoint-bearing statements. Connection/flow USAGES that carry no endpoints
@@ -400,6 +400,25 @@ export function quoteName(name: string): string {
   return `'${name.replace(/([\\'])/g, '\\$1')}'`;
 }
 
+/** What an import names, as written while that still reads what it imports, and else as the path to it: `Lib::Sub::*`. */
+export function importedText(model: Model, el: ElementRecord): string {
+  const written = attrStr(el, 'importedName');
+  const target = el.target?.[0];
+  if (target === undefined || !model.has(target) || unprintableRef(written)) return written;
+  const stars = /(?:::\*+)+\s*$/.exec(written)?.[0].trim() ?? '';
+  const accept = (hit: ElementRecord): boolean => !isRelationship(hit.eClass);
+  const reads = (ref: string, scope: ElementId | null): ElementRecord | undefined => resolveFullName(model, ref, scope, { exclude: el.id, accept });
+  const name = written.slice(0, written.length - (/(?:::\*+)+\s*$/.exec(written)?.[0].length ?? 0)).trim();
+  const now = reads(name, el.ownerId);
+  // The library an import names is found by its own search; and one that finds nothing where it did is written anew.
+  if (now?.id === target || (now === undefined && model.require(target).attrs.isLibrary === true)) return written;
+  // A bare name that only another import brings in would not outlive that one.
+  const near = refTo(model, target, el.ownerId, reads);
+  const home = model.require(target).ownerId;
+  const path = /[.:]/.test(near) || home === null || model.ancestors(el.id).some((a) => a.id === home) ? near : qualifiedRef(model, target);
+  return path === '' || reads(path, el.ownerId)?.id !== target ? written : `${path}${stars}`;
+}
+
 /**
  * Write a value as a grammar STRING (`"…"`).
  *
@@ -494,6 +513,7 @@ function header(model: Model, el: ElementRecord): string {
       const oc = ownedCrossOf(model, el);
       if (oc?.declaredName !== undefined) {
         parts.push(quoteName(oc.declaredName));
+        parts.push(...specializationFragments(model, oc));
         if (typeof oc.attrs.multiplicity === 'string' && oc.attrs.multiplicity !== '') parts.push(`[${oc.attrs.multiplicity}]`);
         if (Array.isArray(oc.attrs.modifiers)) for (const m of oc.attrs.modifiers) parts.push(String(m));
       }
@@ -1240,7 +1260,7 @@ function requirementClauseLine(model: Model, el: ElementRecord, indent: number):
   else if (CONSTRAINT_CLAUSE_KINDS.has(role)) parts.push(...clauseDeclarator(model, el));
   // `verify requirement q : R;` declares a requirement, `verify q;` refers to one (BNF RequirementVerificationUsage).
   if (role === 'verify' && el.attrs.declares === 'requirement') parts.push('requirement');
-  if (el.declaredName !== undefined) parts.push(quoteName(el.declaredName));
+  if (el.declaredName !== undefined) parts.push(el.attrs.byPath === true ? qualifiedSegments(el.declaredName).map(quoteName).join('::') : quoteName(el.declaredName));
   parts.push(...frags, ...multFragment(el), ...valueClause(el));
   return renderWithBody(model, el, indent, parts.join(' '), negatedBody);
 }
@@ -1785,7 +1805,8 @@ function aliasLine(model: Model, el: ElementRecord, indent: number): string {
 
 /** A transition's effect text: an assignment `x = e` is written `assign x := e` (SysML v2 §7.18.3), an action name as it is. */
 function effectClauseText(effect: string): string {
-  const m = /^('(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*([^]+)$/.exec(effect.trim());
+  // What it assigns may be a path: `do assign lib.x := 5`.
+  const m = new RegExp(String.raw`^(${NAME}(?:(?:\.|::)${NAME})*)\s*=(?!=)\s*([^]+)$`).exec(effect.trim());
   return m === null ? effect : `assign ${m[1]} := ${m[2]}`;
 }
 
@@ -2006,7 +2027,7 @@ function effectiveSegment(model: Model, el: ElementRecord, chain: boolean): stri
   const name = effectiveNameOf(model, el);
   if (name === undefined || el.ownerId === null) return undefined;
   if (chain) return childNamed(model, el.ownerId, name)?.id === el.id ? quoteName(name) : undefined;
-  return resolveName(model, el.ownerId, name)?.id === el.id ? quoteName(name) : undefined;
+  return resolveMember(model, el.ownerId, name)?.id === el.id ? quoteName(name) : undefined;
 }
 
 /**
@@ -2816,10 +2837,14 @@ function relativePath(
 }
 
 function qualifiedRef(model: Model, targetId: ElementId): string {
-  const qn = model.qualifiedName(targetId);
-  // F2 residual: quote each ::-segment so a package named 'my pkg' round-trips
-  // ('my pkg'::Target) instead of emitting an unparseable raw path.
-  return qn.split('::').map((seg) => (seg.startsWith('«') ? seg : quoteName(seg))).join('::');
+  // F2 residual: quote each name so a package named 'my pkg' round-trips
+  // ('my pkg'::Target) instead of emitting an unparseable raw path. Name by name, for one may hold `::` itself.
+  const target = model.get(targetId);
+  if (target === undefined) return '';
+  return [target, ...model.ancestors(targetId)].reverse().map((e) => {
+    const name = e.declaredName ?? e.declaredShortName;
+    return name === undefined ? `«${e.eClass}»` : quoteName(name);
+  }).join('::');
 }
 
 /* ──────────────────────────────── values ──────────────────────────────── */

@@ -1990,7 +1990,8 @@ describe('round-trip — H17 attributes survive serialization (wave 1)', () => {
     expect(kept[0]!.attrs.unparsedText).toBe('assert not x');
     // The save is what base wrote (recorded, not made byte-identical): the clause kept, `> 1.0;` dropped by recovery,
     // a stray `1.0` left after the part def.
-    expect(serializeModel(swallowed.model)).toBe(
+    // Nor has it an error left to tell of that, so it says it was not all.
+    expect(serializeModel(swallowed.model).split('\n').slice(2).join('\n')).toBe(
       'package A {\n    part def P {\n        attribute x = 3.0;\n        assert not x\n    }\n    1.0\n}',
     );
     // A TERMINATED refused clause wrote its name as a name (`assert not constraint c;`), so that one stays declared.

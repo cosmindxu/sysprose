@@ -4,8 +4,10 @@
  * `mapper/parsed-detail-unread` says any parsed property the mapping never READ. A property read and then discarded
  * leaves no element, so Save cannot write it: loading the saved user model again and comparing the two models element
  * by element (metaclass, qualified name, endpoints, every attribute, a redefinition however it is held) shows it.
- * Attributes that record only how a thing was spelled are normalised away; anything else that differs is a loss.
+ * Attributes that record only how a thing was spelled are normalised away; anything else that differs is a loss, and so is
+ * the order of what an element holds: parameters go by their place, and steps, literals and the lines of a list by theirs.
  */
+import type { ElementRecord } from '@core/index';
 import type { Model } from '@core/model';
 import { loadModelText } from './load';
 import { serializeUserModelSignals } from './health';
@@ -45,11 +47,49 @@ function signature(m: Model): Map<string, number> {
   return out;
 }
 
+/** What stands in the head of a declaration, in an order of its own. */
+const IN_THE_HEAD = /^(?:Redefinition|FeatureTyping|Specialization|Subclassification|Subsetting|ReferenceSubsetting|CrossSubsetting|Conjugation)$/;
+
+/** The members of each element and of the file by the name of what holds them, in their order; of two of one name, none. */
+function membersInOrder(m: Model): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const twice = new Set<string>();
+  const put = (holder: string, held: readonly ElementRecord[]): void => {
+    if (out.has(holder)) twice.add(holder);
+    out.set(holder, held.filter((c) => c.attrs.isLibrary !== true && c.attrs.implicit !== true && !IN_THE_HEAD.test(c.eClass)).map((c) => `${c.eClass} ${c.declaredName ?? ''}`.trim()));
+  };
+  put('the file', m.roots());
+  for (const e of m.all()) if (e.attrs.isLibrary !== true) put(`${e.eClass} ${m.qualifiedName(e.id)}`, m.children(e.id));
+  for (const holder of twice) out.delete(holder);
+  return out;
+}
+
+/** The elements whose members come back in another order. */
+export function reordered(before: Model, after: Model): string[] {
+  const again = membersInOrder(after);
+  /** `of` without what `other` does not have as often. */
+  const common = (of: readonly string[], other: readonly string[]): string[] => {
+    const left = [...other];
+    return of.filter((x) => {
+      const at = left.indexOf(x);
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0;
+    });
+  };
+  return [...membersInOrder(before)].flatMap(([holder, was]) => {
+    const is = again.get(holder);
+    if (is === undefined || was.length < 2 || was.join('\n') === is.join('\n')) return [];
+    const [a, b] = [common(was, is), common(is, was)];
+    const at = a.findIndex((x, i) => x !== b[i]);
+    return at < 0 ? [] : [`order in ${holder}: ${a[at]} stood where ${b[at]} stands now`];
+  });
+}
+
 /** The elements of `model` that do not come back, unchanged, from Save and a reload (empty when nothing is lost). */
 export async function saveRoundTripLosses(model: Model): Promise<string[]> {
   const again = await loadModelText(serializeUserModelSignals(model).text);
   if (!again.model) return ['the saved text does not load'];
   const a = signature(model);
   const b = signature(again.model);
-  return [...a].filter(([s, n]) => (b.get(s) ?? 0) < n).map(([s]) => s);
+  return [...[...a].filter(([s, n]) => (b.get(s) ?? 0) < n).map(([s]) => s), ...reordered(model, again.model)];
 }

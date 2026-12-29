@@ -16,6 +16,7 @@ import {
   isSpecialization,
   isTypingSpecialization,
 } from './metamodel';
+import { asSegment, qualifiedSegments } from './names';
 import { newId } from './ids';
 import { GENERATOR_ID } from '../branding';
 
@@ -67,6 +68,9 @@ export interface CreateElementOptions {
   source?: ElementId[];
   target?: ElementId[];
 }
+
+/** Is `el` the file itself, a namespace with no name (SysML v2 §8.2.2.5.1, RootNamespace)? */
+const isFile = (el: ElementRecord): boolean => el.attrs.isFile === true;
 
 export class Model {
   private elements = new Map<ElementId, ElementRecord>();
@@ -292,7 +296,9 @@ export class Model {
   }
 
   roots(): ElementRecord[] {
-    return (this.childrenIndex.get(null) ?? []).map((id) => this.elements.get(id)!).filter(Boolean);
+    const top = (this.childrenIndex.get(null) ?? []).map((id) => this.elements.get(id)!).filter(Boolean);
+    // A reading may have the file as an element (semantics/file-read): what is in it stands at the root as well.
+    return top.some(isFile) ? top.flatMap((el) => (isFile(el) ? [el, ...this.children(el.id)] : [el])) : top;
   }
 
   rootIds(): ElementId[] {
@@ -375,7 +381,7 @@ export class Model {
    * declaredName then declaredShortName at each step.
    */
   resolveQualifiedName(qname: string): ElementRecord | undefined {
-    const segments = qname.split('::').map((s) => s.trim()).filter(Boolean);
+    const segments = qualifiedSegments(qname);
     if (segments.length === 0) return undefined;
     let candidates = this.roots();
     let found: ElementRecord | undefined;
@@ -387,7 +393,7 @@ export class Model {
     return found;
   }
 
-  /** Fully-qualified name of an element (`Root::Owner::name`). */
+  /** Fully-qualified name of an element (`Root::Owner::name`); a name that holds `::` stands in quotes, for it is no path. */
   qualifiedName(id: ElementId): string {
     const el = this.elements.get(id);
     if (!el) return '';
@@ -396,8 +402,8 @@ export class Model {
     let cur: ElementRecord | undefined = el;
     while (cur && !visited.has(cur.id)) {
       visited.add(cur.id); // cycle-safe on malformed containment
-      parts.unshift(cur.declaredName ?? cur.declaredShortName ?? `«${cur.eClass}»`);
-      cur = cur.ownerId !== null ? this.elements.get(cur.ownerId) : undefined;
+      parts.unshift(asSegment(cur.declaredName ?? cur.declaredShortName ?? `«${cur.eClass}»`));
+      cur = cur.ownerId === null ? undefined : this.elements.get(cur.ownerId);
     }
     return parts.join('::');
   }
