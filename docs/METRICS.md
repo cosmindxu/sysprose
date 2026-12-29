@@ -21,6 +21,35 @@ The two pages are files: open them in a browser from a copy of the repository.
 | `c1f66425` | 2026-12-26 | 7.2 (40 of 5,571; seeds 20000 to 20199) | 1 of 67, where 7 could be | 252 of 252 | 4 | 1,428 ms; 407 ms (load average 8 to 9 on 16 processors) | not measured | 75 / 21 / 16 / 30 of 157, on 2026-12-21 |
 | the third, the commit that adds this row | 2026-12-27 | 0 (0 of 5,878; seeds 20000 to 20199), and 0 of 5,968 over new models (seeds 30000 to 30199) | 1 of 67, where 7 could be | 252 of 252 | 7 | 1,345 ms; 72 ms (load average 4 to 7 on 16 processors) | not measured | 75 / 20 / 17 / 30 of 157, on 2026-12-27 |
 
+Notes on the fourth release (@@DATE@@):
+
+- *What is new.* Values are read through the ends of an interface, constraints with parameters, and sums over several parts.
+- *Metric 1.* The row is not directly comparable with the last one: ten areas are new, and the models of the older ones hold
+  more kinds of statement. While the release was made, reviews by reading and by hand found wrong answers that the models of
+  that day did not draw, some of them in the release before too. The areas were then widened to draw most of them. Two parts
+  of one name at different levels are still not drawn; a fault of that kind was found by hand and put right.
+- *Metric 2.* `verify` now lists 17 more formulas, those inside a group of requirements or inside one that is satisfied. All 17
+  were read, and none can be answered from what the text says. The three new answers are values through the ends of an interface.
+@@M4@@
+@@M5@@
+@@M7@@
+- *Answers that can change with this release.* A model that got a definite answer before may now be undecided, or the other way:
+  - A plain number beside a quantity with a unit is undecided.
+  - An assertion does not replace a default: the default stands, and the assertion is reported as violated.
+  - `consistency` and `bounds` release the design's own values only, not what requirements and packages state, and they read
+    whole requirements.
+  - `bounds` answers for the one thing that is named. It gives no end where that thing may not exist, is of a variant, has no
+    name, or where the subject of a requirement cannot be told.
+  - A value that is only a start (`:=`) is no fixed value.
+  - One part of several, without `[1]`, may be all of them, and an answer can stay open.
+  - What is proved of a definition is asked again of each part and special that has something of it otherwise.
+  - An end of an interface has no value where a part or a special changes what it is connected to.
+  - `refine` does not use a part's own number, unless a formula of that part reads it.
+  - A verification case over an inherited clause that is not read is inconclusive, not passed.
+  - The last line of `check` says OK only where nothing is violated or left unjudged. Exit codes are as before.
+  - Evidence recorded with the release before is stale once.
+  - A link that names a relay for shared editing asks before it joins.
+
 Notes on the third release (2026-12-27):
 
 - *Metric 1.* No wrong answer in any of the nine areas, on the models of the last row and on models nobody had seen. The readers
@@ -93,10 +122,10 @@ The others are sorted by the first obstacle the tool met:
 
 Only the first obstacle is counted. A formula in the second class may have no value either, and many do.
 
-So the share answered cannot reach 100%. **How many could be answered at all** was judged by hand, by reading all 67
+So the share answered cannot reach 100%. **How many could be answered at all** was judged by hand, by reading all 84
 formulas: one can be when every feature it reads leads, through the values and connections the text writes, to a number the
-text gives. There are 7. The list, with the reason for each, is `scripts/lib/omg-answerable.ts`. The other 60 read a mass, a
-range or a fuel economy that no line gives. Somebody else might count one or two more or fewer; one of the 7 needs
+text gives. There are 7. The list, with the reason for each, is `scripts/lib/omg-answerable.ts`. The other 77 read a mass, a
+range or a fuel economy that no line gives, or state words only. Somebody else might count one or two more or fewer; one of the 7 needs
 `(a length) [mm]` to be read as that length in millimetres.
 
 This is a small sample of teaching examples. It says little about a model written to be checked.
