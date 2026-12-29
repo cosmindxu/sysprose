@@ -2779,7 +2779,7 @@ export function joinedEquality(
 ): { reading: RelationReading; expression: string } {
   const below = (id: ElementId | undefined, symbol: string): Extract<ExprNode, { kind: 'ref' }> => {
     const path = el.ownerId == null ? undefined : pathBelow(model, id, el.ownerId);
-    return { kind: 'ref', path: path !== undefined && path.includes('.') ? path.split('.') : [symbol] };
+    return { kind: 'ref', path: path !== undefined ? path.split('.') : [symbol] };
   };
   const [left, right] = [below(from, '__l'), below(to, '__r')];
   const [l, r] = [refText(left), refText(right)];
