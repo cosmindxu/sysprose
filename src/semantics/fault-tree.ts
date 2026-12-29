@@ -58,7 +58,9 @@ import { type ContractRef, type ContractSubject, type Fragment } from './contrac
 import { ambiguousKeyword, carriersOn, hasKeyword, keywordsOf } from './keywords';
 import { machineStates, stateMachinesIn } from './mc/explore';
 import {
+  clashing,
   faultInjectionTargets,
+  REREAD,
   CONTRACT_SET_VACUOUS_CODE,
   REFINEMENT_FAILED_CODE,
   REFINEMENT_UNDECIDED_CODE,
@@ -966,13 +968,12 @@ async function judgeTargetInner(
   }
 
   // ── step (0): can the sub-contracts, the connections and A hold at all? ────
-  let checks = 1;
-  const zero = await target.baseline(solverOpts);
-  // A step (0) answer that is not one about the contracts the file states
-  // ({@link InjectionTarget.zeroDoubt}): a `sat` found without a refused
+  // A `doubt` is an answer that is not one about the contracts the file states
+  // ({@link InjectionTarget.baseline}): a `sat` found without a refused
   // clause leaves the top event's survival possibly vacuous — checked below,
   // at order 0.
-  const doubt = target.zeroDoubt(zero);
+  const { outcome: zero, of, whole, doubt, beyond, open, checks: before } = await target.baseline(solverOpts);
+  let checks = before;
   if (zero.status === 'unsat') {
     const core = sortedCore(zero.core);
     return {
@@ -982,10 +983,9 @@ async function judgeTargetInner(
       code: CONTRACT_SET_VACUOUS_CODE,
       vacuityCore: core,
       detail:
-        'inconclusive: contract set vacuous — the sub-contracts, the connections and the top ' +
-        'requirement’s assumption cannot hold together ' +
+        `inconclusive: contract set vacuous — ${clashing(core, of)} cannot hold together ` +
         `(core ${core.length > 0 ? core.join(', ') : 'the solver named none'}), so ` +
-        'obligation (3) can never FAIL and no fault set could be a cut set. This is not "no cut ' +
+        `${whole ? 'there is no such system' : 'obligation (3) can never FAIL'} and no fault set could be a cut set. This is not "no cut ` +
         `set": nothing was enumerated. ${target.census}`,
     };
   }
@@ -997,7 +997,7 @@ async function judgeTargetInner(
       code: zero.status === 'unknown' ? 'verification/timeout' : 'verification/not-evaluable',
       detail:
         (zero.status === 'unknown'
-          ? `the solver was asked whether this contract set can hold together at all and did not answer ` +
+          ? `the solver was asked whether ${of} can hold together and did not answer ` +
             `(${zero.reason || 'unknown'} after ${zero.timeoutMs} ms)`
           : `the solver refused the script this tool produced: ${zero.reason}. That is a defect in this ` +
             'tool, not in the model') +
@@ -1005,9 +1005,25 @@ async function judgeTargetInner(
     };
   }
 
+  // A set not known to hold together has no baseline either, whatever obligation (3) comes to.
+  if (open !== undefined) {
+    return { ...base, checks, outcome: 'inconclusive', code: REFINEMENT_UNDECIDED_CODE, detail: `${open}. No cut set is claimed and none is ruled out. ${target.census}` };
+  }
+
   // ── order 0: does the top event hold with every sub-contract honoured? ─────
   const baseline = await target.obligationThree(new Set(), solverOpts);
   checks += baseline.checks;
+  if (baseline.status === 'fails' && typeof beyond === 'string') {
+    return {
+      ...base,
+      checks,
+      logic: baseline.logic,
+      fragment: baseline.fragment,
+      outcome: 'inconclusive',
+      code: REFINEMENT_UNDECIDED_CODE,
+      detail: `the top event was found to occur with every sub-contract honoured, but ${beyond}. No cut set is claimed and none is ruled out. ${target.census}`,
+    };
+  }
   if (baseline.status === 'fails') {
     return {
       ...base,
@@ -1030,10 +1046,10 @@ async function judgeTargetInner(
       logic: baseline.logic,
       fragment: baseline.fragment,
       outcome: 'inconclusive',
-      code: doubt.code,
+      code: REFINEMENT_UNDECIDED_CODE,
       detail:
-        `the top event holds with every sub-contract honoured, but ${doubt.detail}, so there is no baseline ` +
-        `to inject faults against. No cut set is claimed and none is ruled out. ${target.census}`,
+        `the top event holds with every sub-contract honoured, but ${doubt} — so whether it holds vacuously is undecided, ` +
+        `and there is no baseline to inject faults against. No cut set is claimed and none is ruled out. ${target.census}`,
     };
   }
   if (baseline.status === 'undecided') {
@@ -1133,7 +1149,7 @@ async function judgeTargetInner(
               ? `${order === 1 ? 'this event' : 'these events'} occurring (a sub-contract guarantee withdrawn, or a link no longer carrying its equalities) the remaining `
               : `${order === 1 ? 'this guarantee' : 'these guarantees'} withdrawn the remaining `) +
             'sub-contracts and the connections admit an implementation the top requirement ' +
-            'forbids — a counterexample this tool re-read and confirmed before printing it' +
+            `forbids — a counterexample ${REREAD} before it is printed` +
             (minimal
               ? ''
               : '. MINIMALITY NOT ESTABLISHED: a proper subset of this set was not decided, and ' +

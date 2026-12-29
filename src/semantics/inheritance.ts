@@ -18,7 +18,7 @@
  * order) and never mutate the model.
  */
 
-import { type ElementId, type ElementRecord, type Model, isUsage } from '@core/index';
+import { type ElementId, type ElementRecord, type Model, isDefinition, isUsage } from '@core/index';
 
 /**
  * All direct and transitive general types of `typeId`, via the specialization
@@ -146,6 +146,11 @@ export function redefinedClosure(model: Model, f: ElementRecord): ElementRecord[
     queue.push(...redefinedBy(model, g));
   }
   return out;
+}
+
+/** What the subject `f` of a requirement is one of: its type, or that of the subject it redefines, `subject :>> s;`. */
+export function subjectTypeOf(model: Model, f: ElementRecord): ElementRecord | undefined {
+  return [f, ...redefinedClosure(model, f)].flatMap((g) => model.typesOf(g.id)).find((t) => t.attrs.requirementRole !== 'subject');
 }
 
 /**
@@ -290,7 +295,7 @@ export function hiddenByName(
   return found;
 }
 /** A directed feature, or a requirement's subject, actor or stakeholder (a ParameterMembership): it redefines the general's. */
-function isParameter(f: ElementRecord): boolean {
+export function isParameter(f: ElementRecord): boolean {
   return f.attrs.direction !== undefined || f.attrs.requirementRole !== undefined;
 }
 const hiddenCaches = new WeakMap<
@@ -367,17 +372,22 @@ export function effectiveQualifiedName(model: Model, id: ElementId): string {
  * ({@link effectiveNameOf}) already appears. Matching by declared name alone
  * left `P::load` in the effective set of `part p : P { attribute :>> load =
  * 50.0; }` under the name `load`, so every scope read the definition's value.
+ *
+ * A copy that would hide one of its name ({@link hidingCopies}) is no feature of the type, whichever general is listed first:
+ * Z's `connect x.n to s` gives Z's x an n of its own, and that hid the n of A2 from `part :>> x : A2` in a Z.
  */
 export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecord[] {
   const result: ElementRecord[] = [];
   const claimedNames = new Set<string>();
   const seenIds = new Set<ElementId>();
-  const candidates = [...ownFeatures(model, typeId)];
+  let candidates = [...ownFeatures(model, typeId)];
   for (const general of generalizationsOf(model, typeId)) {
     // A variation's variants are its variants, not features its specializations inherit (VariantMembership is no
     // FeatureMembership, §8.4.2.3): a variant reads the variation's features, not its sibling variants.
     candidates.push(...ownFeatures(model, general.id).filter((f) => !isVariantOfVariation(model, f, general) && !isOfOtherVariants(model, f, typeId)));
   }
+  const hiding = hidingCopies(model, candidates);
+  if (hiding.size > 0) candidates = candidates.filter((f) => !hiding.has(f.id));
   // Every feature ANY candidate redefines, before any is contributed: a
   // feature a more specific one redefines is not inherited, whichever general
   // the walk meets first — `part def C :> P, A` met P's `load` before A's `:>>
@@ -397,6 +407,52 @@ export function effectiveFeatures(model: Model, typeId: ElementId): ElementRecor
   return result;
 }
 
+/** Is `f` a copy the loader made for a path to end at (`connect x.n to s;` gives x an n of its own), with nothing below it but copies? */
+export function isEmptyCopy(model: Model, f: ElementRecord): boolean {
+  return f.attrs.implicit === true && f.attrs.value === undefined && model.children(f.id).every((c) => !isUsage(c.eClass) || isEmptyCopy(model, c));
+}
+
+/** Does `f`, or a feature of it, have a reason why its value is not read (the reading of ./connected-ends puts it there)? */
+const holdsBack = (model: Model, f: ElementRecord): boolean => f.attrs.heldBack !== undefined || model.children(f.id).some((c) => isUsage(c.eClass) && holdsBack(model, c));
+
+const NO_COPY: ReadonlySet<ElementId> = new Set();
+
+/**
+ * The copies among `candidates`, the features of a type and of its generals, that say nothing and would hide one that does: a
+ * feature of the copy's name that the copy does not redefine, and no other candidate but a copy does. What a binding gives at
+ * a copy (`bind x.n.dia = w;`) is not lost with it: a binding is read by the path of its end.
+ */
+function hidingCopies(model: Model, candidates: readonly ElementRecord[]): ReadonlySet<ElementId> {
+  const copies = candidates.filter((f) => f.attrs.implicit === true && isEmptyCopy(model, f) && !holdsBack(model, f));
+  if (copies.length === 0) return NO_COPY;
+  const others = candidates.filter((f) => !copies.includes(f));
+  const gone = new Set(others.flatMap((f) => redefinedClosure(model, f).map((g) => g.id)));
+  const out = new Set<ElementId>();
+  for (const copy of copies) {
+    const name = effectiveNameOf(model, copy);
+    const over = redefinedClosure(model, copy);
+    if (name !== undefined && others.some((f) => !gone.has(f.id) && !over.includes(f) && effectiveNameOf(model, f) === name)) out.add(copy.id);
+  }
+  return out;
+}
+
+/**
+ * Is `f` a feature of a general of the type `t` that `t` does not have, having redefined it away: the c of S0 for an S with `part c2
+ * :>> c;`, or with a private one of its own? A redefined feature is not inherited (KerML 7.3.4.5), so `S::c` names nothing, though
+ * the name search finds S0's.
+ */
+export function isRedefinedAway(model: Model, t: ElementRecord, f: ElementRecord): boolean {
+  if (!isDefinition(t.eClass) || f.ownerId === null || f.ownerId === t.id || !isUsage(f.eClass)) return false;
+  const generals = generalizationsOf(model, t.id);
+  return generals.some((g) => g.id === f.ownerId) && [t, ...generals].some((g) => model.children(g.id).some((c) => c.id !== f.id && redefinedClosure(model, c).some((x) => x.id === f.id)));
+}
+
+/** The type around `ownerId` that has redefined `f` away ({@link isRedefinedAway}), so that `f` is not found by its bare name there. */
+export function goneAround(model: Model, ownerId: ElementId | null, f: ElementRecord): ElementRecord | undefined {
+  for (let at = ownerId === null ? undefined : model.get(ownerId); at !== undefined; at = at.ownerId === null ? undefined : model.get(at.ownerId)) if (isRedefinedAway(model, at, f)) return at;
+  return undefined;
+}
+
 /**
  * The features of `typeId` hidden by NAME alone among what it inherits — two
  * features of two of its general types under one name, neither redefining the
@@ -411,12 +467,7 @@ export function inheritedNameClashes(
   typeId: ElementId,
   transparent?: (f: ElementRecord) => boolean,
 ): Map<string, ElementRecord[]> {
-  const own = new Set<string>();
-  for (const f of ownFeatures(model, typeId)) {
-    const n = effectiveNameOf(model, f);
-    if (n !== undefined && transparent?.(f) !== true) own.add(n);
-  }
-  const candidates: ElementRecord[] = [];
+  let candidates: ElementRecord[] = [];
   let contributing = 0;
   for (const general of generalizationsOf(model, typeId)) {
     if (general.attrs.isLibrary === true) continue;
@@ -426,6 +477,14 @@ export function inheritedNameClashes(
   }
   // One general type contributes no two features of one name.
   if (contributing < 2) return new Map();
+  const mine = ownFeatures(model, typeId);
+  const hiding = hidingCopies(model, [...mine, ...candidates]);
+  if (hiding.size > 0) candidates = candidates.filter((f) => !hiding.has(f.id));
+  const own = new Set<string>();
+  for (const f of mine) {
+    const n = effectiveNameOf(model, f);
+    if (n !== undefined && !hiding.has(f.id) && transparent?.(f) !== true) own.add(n);
+  }
   const redefinedIds = new Set<ElementId>();
   for (const f of candidates) for (const g of redefinedClosure(model, f)) redefinedIds.add(g.id);
   const byName = new Map<string, ElementRecord[]>();

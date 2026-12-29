@@ -64,7 +64,7 @@ import {
 import { generalizationsWithImplicit } from '@semantics/featuring';
 import { isKindOf } from '@semantics/metaclasses';
 import { CONTROL_NODE_KINDS } from '@core/metamodel';
-import { effectiveNameOf, generalizationsOf, redefinedClosure } from '@semantics/inheritance';
+import { effectiveNameOf, generalizationsOf, goneAround, isRedefinedAway, redefinedClosure } from '@semantics/inheritance';
 import {
   EVIDENCE_DEFINITION,
   EVIDENCE_QUALIFIED_NAME,
@@ -2223,7 +2223,7 @@ class Mapper {
           // So does a redefinition whose path steps through a type (`:>> cmd.lv = 4;`): its target, C's `lv`, is every C's.
           const landed = req.op === ':>>' && req.ref.includes('.') ? this.model.get(targetId) : undefined;
           const through = landed !== undefined && chainBeyondOwnership(this.model, landed, plainChain(req.ref.trim()), el.ownerId);
-          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : undefined;
+          const chain = (through || req.op === ':>' || req.op === '=>' || req.op === '::>' || naryEnd) && !isDefinition(el.eClass) && req.ref.includes('.') ? { chain: plainChain(req.ref.trim()) } : this.throughUsage(req.ref, req.op, el) ? { chain: req.ref.trim() } : undefined;
           const own = req.conjugated !== undefined && this.typingTildes.get(el.id)?.mixed ? { conjugated: req.conjugated } : undefined;
           const rel = this.create(
             relClassForOp(req.op, isDefinition(el.eClass)),
@@ -2237,6 +2237,18 @@ class Mapper {
       }
       gained = nowGained;
     }
+  }
+
+  /**
+   * `constraint k :> v::c;`: c as `v` has it, which the target, the c every V has, does not say. Kept for a constraint, whose
+   * names are read as the features of what has it.
+   */
+  private throughUsage(ref: string, op: DeferredSpec['op'], el: ElementRecord): boolean {
+    if (el.eClass !== 'ConstraintUsage' || op === ':') return false;
+    const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+    const before = parts.slice(0, Math.max(parts.lastIndexOf('::'), 0)).join('');
+    const owner = before === '' ? undefined : this.resolveRef(before, el.ownerId, el.id);
+    return owner !== undefined && isUsage(owner.eClass);
   }
 
   /**
@@ -2548,7 +2560,8 @@ class Mapper {
           const sourceChain = this.chainKept(r, sref, scope, el.eClass === 'Satisfy');
           this.model.setAttrs(el.id, { sourceRef: undefined, ...(sourceChain ? { sourceChain } : {}) });
           // `satisfy R by a::c` names S0's c by its letter, and a's as `a.c` does: which, the feature alone no longer says.
-          if (el.eClass === 'Satisfy' && this.isThroughUsage(sref, el)) this.model.setAttrs(el.id, { sourceSpelled: sref.trim() });
+          // Nor does it say that `S::c` was written of an S that has redefined c away, and names no part of it.
+          if (el.eClass === 'Satisfy' && this.needsSpelling(sref, el, r)) this.model.setAttrs(el.id, { sourceSpelled: sref.trim() });
           sourceResolved = true;
           // A `:>`-family relationship built while its source name was still
           // unbound defaulted to Subsetting (mapRelationshipStmt). Now that the
@@ -2969,13 +2982,24 @@ class Mapper {
    */
   private readonly keptNodes = new Set<AstNode>();
 
-  private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string): void {
+  private keepAsWritten(node: AstNode, ownerId: ElementId | null, form: string, why: string, hint?: string): void {
     this.keptNodes.add(node);
     this.create('ReferenceUsage', { ownerId: ownerId ?? undefined, attrs: { keywordless: true, keptStatement: form, unparsedText: node.$cstNode?.text ?? '' } });
-    this.sayKept(node, form, why);
+    this.sayKept(node, form, why, hint);
   }
 
-  private sayKept(node: AstNode, form: string, why: string): void {
+  /** What its definition states over its ends is asked of it too, and has no answer there ({@link endUnreadBecause} of `connected-ends`). */
+  private keepAllocation(node: Allocate | Definition, ownerId: ElementId | null): void {
+    const inBody = node.body?.members.some((m) => 'prefixes' in m && (m.prefixes as string[]).includes('end')) === true;
+    const why = inBody
+      ? 'an allocation that names its ends in its body (SysML v2 §7.15); the allocation checks follow `allocate … to …`'
+      : 'source' in node && node.source !== undefined
+        ? 'an allocation among more than two ends (SysML v2 §7.15); the allocation checks follow pairs'
+        : 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here';
+    this.keepAsWritten(node, ownerId, 'allocation', why, 'Nothing has to change. The allocation checks do not follow it, and a constraint that its definition states over its ends is left undecided.');
+  }
+
+  private sayKept(node: AstNode, form: string, why: string, hint?: string): void {
     const code = 'mapper/kept-as-written';
     const text = (node.$cstNode?.text ?? form).replace(/\s+/g, ' ').slice(0, 80);
     this.diagnostics.push({
@@ -2985,7 +3009,7 @@ class Mapper {
       source: 'mapper',
       code,
       found: form,
-      hint: renderHint(code, { found: form }),
+      hint: hint ?? renderHint(code, { found: form }),
       ...(rangeOf(node) ? { range: rangeOf(node) } : {}),
     });
   }
@@ -3620,12 +3644,18 @@ class Mapper {
     return out;
   }
 
-  /** Does `ref` go on with `::` after a usage (`a::c`, `W::n::c`)? */
-  private isThroughUsage(ref: string, el: ElementRecord): boolean {
+  /** Does `ref` go on with `::` after a usage (`a::c`, `W::n::c`), or name what the type it is read in has redefined away? */
+  private needsSpelling(ref: string, el: ElementRecord, found?: ElementRecord): boolean {
     const parts: string[] = ref.trim().match(PATH_PARTS) ?? [];
+    const first = parts.length === 1 ? found : this.resolveRef(parts[0] ?? '', el.ownerId, el.id);
+    if (first !== undefined && goneAround(this.model, el.ownerId, first) !== undefined) return true;
     for (let i = 1, before = ''; i < parts.length; i += 2) {
       before += `${parts[i - 2] ?? ''}${parts[i - 1]!}`;
-      if (parts[i] === '::' && isUsage(this.resolveRef(before, el.ownerId, el.id)?.eClass ?? '')) return true;
+      if (parts[i] !== '::') continue;
+      const at = this.resolveRef(before, el.ownerId, el.id);
+      if (isUsage(at?.eClass ?? '')) return true;
+      const next = i + 1 === parts.length - 1 ? found : this.resolveRef(`${before}::${parts[i + 1]!}`, el.ownerId, el.id);
+      if (at !== undefined && next !== undefined && isRedefinedAway(this.model, at, next)) return true;
     }
     return false;
   }
@@ -3799,7 +3829,7 @@ class Mapper {
 
   private mapAllocate(node: Allocate, ownerId: ElementId | null): void {
     if (node.source === undefined || node.moreEnds.length > 0) {
-      this.keepAsWritten(node, ownerId, 'allocation', node.source === undefined ? 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here' : 'an allocation among more than two ends (SysML v2 §7.15); the allocation checks follow pairs');
+      this.keepAllocation(node, ownerId);
       return;
     }
     const definedBy = node.specializations.filter((sp) => sp.op === ':').flatMap((sp) => sp.types);
@@ -4272,6 +4302,8 @@ class Mapper {
         // `constraint` unconditionally rewrote every reference into a
         // declaration on every save.
         ...(node.declares ? { declares: node.declares } : node.kind === 'verify' && node.isRequirement ? { declares: 'requirement' } : {}),
+        // `assert lim { … }`: the name is that of the constraint it refers to, even where nothing has that name.
+        ...(!node.declares && node.name !== undefined && clausePath === undefined && /^(?:assert|require|assume)$/.test(node.kind) ? { refers: true } : {}),
         ...(node.negated ? { negated: true } : {}),
       },
     });
@@ -4428,7 +4460,7 @@ class Mapper {
     if (node.keyword === 'connect') (node as { keyword: string }).keyword = 'connection';
     // `abstract ref allocation f2l [0..1] { … }`: declared, and given its ends elsewhere.
     if (node.keyword === 'allocation' && !node.isDef) {
-      this.keepAsWritten(node, ownerId, 'allocation', 'an allocation with no ends of its own (SysML v2 §7.15), so nothing is allocated by it here');
+      this.keepAllocation(node, ownerId);
       return;
     }
     if (this.isNamedByKermlWord(node, ownerId)) {
@@ -4783,7 +4815,8 @@ class Mapper {
     // Specializations (resolved against the model built so far).
     for (const spec of node.specializations) this.applySpecialization(el, spec);
 
-    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and no check reads its definition');
+    if (eClass === 'AllocationDefinition') this.sayKept(node, 'allocation def', 'a kind of allocation (SysML v2 §7.15); the allocation checks follow the allocations between elements, and a constraint in its definition is read in each allocation of this kind',
+      'Nothing has to change. A constraint written in it is checked for each allocation typed by it.');
     // Multiplicity — a real `[m..n]` count range, declared BEFORE the value.
     // A unit on the value (`= 1500 [kg]`) is a bracket expression and lands in
     // `attrs.unit` through `splitValueUnit`, never in attrs.multiplicity (the

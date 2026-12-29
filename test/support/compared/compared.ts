@@ -9,7 +9,7 @@ import type { ElementId, Model } from '../../../src/core';
 import { loadModelText } from '../../../src/text/load';
 
 /** What is compared, one entry per kind of question. */
-export const AREAS = ['values', 'proofs', 'bounds', 'refinement', 'actions', 'values over a run', 'state machines', 'walk', 'links'] as const;
+export const AREAS = ['values', 'proofs', 'bounds', 'refinement', 'actions', 'values over a run', 'state machines', 'walk', 'links', 'forms', 'fault trees', 'promises further down', 'coverage', 'nested ports', 'ends of a definition', 'open designs', 'ends of one thing', 'ends said from elsewhere', 'ends of parts in doubt'] as const;
 export type Area = (typeof AREAS)[number];
 
 /** An answer of the tool that the text does not give. `text` is the model of the seed alone. */
@@ -52,7 +52,7 @@ export const seedOf = (qualifiedName: string): number => Number(/^P(\d+)::/.exec
 
 const NAMES = 'private import SI::*; private import ISQ::*; private import ScalarValues::*;';
 /** The model of one seed as a text that loads on its own. */
-export const alone = (seed: number, body: string): string => `package ${packageOf(seed)} { ${NAMES}\n${body}\n}`;
+export const alone = (seed: number, body: string, isBare?: boolean): string => (isBare ? `${NAMES}\n${body}` : `package ${packageOf(seed)} { ${NAMES}\n${body}\n}`);
 
 export interface Loaded<T> {
   model: Model;
@@ -65,14 +65,14 @@ export interface Loaded<T> {
  * The models of the seeds, `size` to a text. A text that does not load is taken apart, and the model at fault is left out and
  * counted: the tests hold that count at none.
  */
-export async function* loaded<T extends { text: string; /** Loaded only with others of the same group; `alone` with none. */ group?: string }>(seeds: Seeds, size: number, draw: (seed: number) => T | undefined, tally: Tally): AsyncGenerator<Loaded<T>> {
+export async function* loaded<T extends { text: string; /** Loaded only with others of the same group; `alone` with none. */ group?: string; /** In no package: one of the group `alone`. */ isBare?: true }>(seeds: Seeds, size: number, draw: (seed: number) => T | undefined, tally: Tally): AsyncGenerator<Loaded<T>> {
   const all: [number, T][] = [];
   for (const seed of new Set([...Array.from({ length: seeds.count }, (_, i) => seeds.from + i), ...(seeds.also ?? [])])) {
     const drawn = draw(seed);
     if (drawn === undefined) tally.bump('drawn, and not of use here'); else all.push([seed, drawn]);
   }
   const load = async (some: [number, T][]): Promise<Loaded<T>[]> => {
-    const { model, report } = await loadModelText(some.map(([seed, d]) => alone(seed, d.text)).join('\n'));
+    const { model, report } = await loadModelText(some.map(([seed, d]) => alone(seed, d.text, d.isBare)).join('\n'));
     const broken = report.diagnostics.filter((d) => d.severity === 'error' && (d.ruleId === 'parse' || String(d.code).startsWith('import/')));
     if (!model || broken.length > 0) {
       if (some.length > 1) return (await Promise.all(some.map((one) => load([one])))).flat();

@@ -218,14 +218,19 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
   for (const s of ref.all((n) => n.ast.k === 'satisfy')) {
     const a = s.ast as Extract<Member, { k: 'satisfy' }>;
     const req = ref.lexical(a.req, s.owner!);
-    if (a.by.length === 0) apps.push({ req, part: { node: s.owner!, static: true }, keys: [qname(s.owner!)] });
-    else { const part = ref.path(a.by, s.owner!, undefined); apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
+    // The subject is bound to what satisfies the requirement, so that has to be of its type: `satisfy B by h;` over `subject t : H2` is no
+    // sound model where h is only an H. What it should come to is not said, and such a one is left out, counted neither way.
+    const subject = ref.subjectOf(req);
+    const fits = (n: Node): boolean => subject === undefined || ref.generals(subject).every((t) => t.ast.k === 'subject' || ref.isA(n, t));
+    // A part that is one of those a `satisfy` is written in has it too.
+    if (a.by.length === 0) for (const part of [s.owner!, ...ref.all((n) => n !== s.owner && n.ast.k === 'part' && s.owner!.ast.k === 'part' && ref.isA(n, s.owner!))].filter(fits)) apps.push({ req, part: { node: part, static: true }, keys: [qname(part)] });
+    else { const part = ref.path(a.by, s.owner!, undefined); if (fits(part.node)) apps.push({ req, part, keys: [qname(part.node), `${pkg}::${a.by.join('::')}`] }); }
   }
   const out: Ctx[] = [];
-  const truthOf = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node }[]): Told => {
+  const truthOf = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node; inst: Inst }[]): Told => {
     let openAssume = false;
     try {
-      if (c.role === 'require') for (const a of assumes) { try { const v = ref.eval(a.c.e, a.owner, inst); if (v.k === 'bool' && !v.b) return { truth: 'V' }; } catch (e) { if (!(e instanceof Unknown)) throw e; openAssume = true; } }
+      if (c.role === 'require') for (const a of assumes) { try { const v = ref.eval(a.c.e, a.owner, a.inst); if (v.k === 'bool' && !v.b) return { truth: 'V' }; } catch (e) { if (!(e instanceof Unknown)) throw e; openAssume = true; } }
       const v = ref.eval(c.e, owner, inst);
       // `result = allTrue(assumptions()) implies allTrue(constraints())` (library Requirements): what holds, holds under an
       // assumption that cannot be told too; what fails is left open by one.
@@ -238,7 +243,7 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
     }
   };
   /** What a clause comes to over values tried for the features that have none: a proof over them says it of every value. */
-  const over = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node }[]): Set<Truth> => {
+  const over = (c: Clause, owner: Node, inst: Inst, assumes: { c: Clause; owner: Node; inst: Inst }[]): Set<Truth> => {
     const got = new Set<Truth>();
     for (const point of TRIED) {
       ref.assign = point;
@@ -246,7 +251,7 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
         let met = true;
         for (const a of assumes) {
           // A ratio over nought has no value, so the assumption that reads it is not met.
-          try { const v = ref.eval(a.c.e, a.owner, inst); if (v.k === 'bool' && !v.b) met = false; } catch (e) { if (e instanceof Unknown && e.message === OVER_NOUGHT) met = false; else throw e; }
+          try { const v = ref.eval(a.c.e, a.owner, a.inst); if (v.k === 'bool' && !v.b) met = false; } catch (e) { if (e instanceof Unknown && e.message === OVER_NOUGHT) met = false; else throw e; }
           if (!met) break;
         }
         if (!met) { got.add('V'); continue; }
@@ -266,30 +271,35 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
     const readers = nestedIn ? [o] : reqs.filter((r) => ref.isA(r, o));
     for (const cn of clauses) {
       const c = cn.ast as Clause;
-      const push = (inst: Inst, keys: string[], generic: boolean, reqNode: Node): void => {
+      const push = (inst: Inst, keys: string[], generic: boolean, reqNode: Node, around?: Node): void => {
         // the assumptions of the requirement read: its own and those it inherits
-        const assumes: { c: Clause; owner: Node }[] = [];
+        const assumes: { c: Clause; owner: Node; inst: Inst }[] = [];
         const seen = new Set<Node>();
-        const gather = (n: Node): void => { if (seen.has(n)) return; seen.add(n); for (const ch of n.children) if (ch.ast.k === 'clause' && ch.ast.role === 'assume') assumes.push({ c: ch.ast, owner: n }); ref.generals(n).forEach(gather); };
-        gather(reqNode);
+        const gather = (n: Node, at: Inst): void => { if (seen.has(n)) return; seen.add(n); for (const ch of n.children) if (ch.ast.k === 'clause' && ch.ast.role === 'assume') assumes.push({ c: ch.ast, owner: n, inst: at }); ref.generals(n).forEach((g) => gather(g, at)); };
+        gather(reqNode, inst);
+        // A requirement in another is one of the constraints that have to hold where the assumptions of that do (`subrequirements :>
+        // constraints` in the library's RequirementCheck, and its result `allTrue(assumptions()) implies allTrue(constraints())`).
+        if (around !== undefined && inst.parent !== undefined) gather(around, inst.parent);
         let t: Told;
-        try { t = truthOf(c, o, inst, nestedIn ? [] : assumes); } catch (e) { if (e instanceof NoSuchName) t = { truth: '-', why: 'name: ' + e.message }; else throw e; }
+        try { t = truthOf(c, o, inst, assumes); } catch (e) { if (e instanceof NoSuchName) t = { truth: '-', why: 'name: ' + e.message }; else throw e; }
         let alone: { truth: Truth; noValue?: boolean };
         try { alone = truthOf(c, o, inst, []); } catch (e) { if (e instanceof NoSuchName) alone = { truth: '-' }; else throw e; }
-        const everywhere = (t.truth === '-' || t.openAssume) && !t.why?.startsWith('name: ') ? over(c, o, inst, nestedIn || c.role === 'assume' ? [] : assumes) : undefined;
-        const [from, to] = [ref.subjectOf(o)?.name, ref.subjectOf(reqNode)?.name];
+        const everywhere = (t.truth === '-' || t.openAssume) && !t.why?.startsWith('name: ') ? over(c, o, inst, c.role === 'assume' ? [] : assumes) : undefined;
+        // One in another that has no subject of its own names that of the one around it, by the name that has where it is read.
+        const [from, to] = [(ref.subjectOf(o) ?? (nestedIn && ref.subjectOf(nestedIn)))?.name, (ref.subjectOf(reqNode) ?? (around && ref.subjectOf(around)))?.name];
         out.push({ owner: qname(o), expr: squashed(c.e), here: squashed(from !== undefined && to !== undefined ? renamed(c.e, from, to) : c.e), role: c.role, keys, generic, truth: t.truth, why: t.why, everywhere, alone: alone.truth, open: alone.truth === '-' ? (alone.noValue ? 'no value' : 'other') : undefined });
       };
       if (nestedIn) {
         // a nested requirement: read on its own, and in what satisfies the one around it
         push({ node: o, parent: { node: nestedIn } }, [], true, o);
         for (const r of reqs.filter((x) => ref.isA(x, nestedIn))) {
-          if (r !== nestedIn) push({ node: o, parent: { node: r } }, [qname(r)], false, o);
+          // Of any part the one around it is of: its subject is what that says of it, and the values it has are those of its type.
+          push({ node: o, parent: { node: r } }, [qname(r)], false, o, r);
           for (const a of apps.filter((x) => x.req === r)) {
-            push({ node: o, parent: { node: r, bound: a.part } }, a.keys, false, o);
+            push({ node: o, parent: { node: r, bound: a.part } }, a.keys, false, o, r);
             // SysML 7.21.2: its subject is bound to that of the one around it "if a subject parameter is not explicitly declared";
             // one it declares itself, with no value, is bound to nothing.
-            if (!o.children.some((x) => x.ast.k === 'subject')) push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o);
+            if (!o.children.some((x) => x.ast.k === 'subject')) push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o, r);
           }
         }
         continue;

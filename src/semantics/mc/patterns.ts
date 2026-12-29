@@ -142,6 +142,7 @@ import {
   constructsOf,
   exploreMachine,
   noEntryNote,
+  givenAnew,
   instanceContextsOf,
   hasChoice,
   livelockFinding,
@@ -832,7 +833,8 @@ export function loneCarriersIn(model: Model, scopeId?: ElementId): ElementRecord
  * `reach` walks — so a refusal never speaks for the other command.
  */
 export function machinesInsideSentence(model: Model, definitionId: ElementId, verb = 'checked'): string {
-  const inside = stateMachinesIn(model, definitionId).map((m) => `\`${model.qualifiedName(m.id) || m.id}\``);
+  // One that has its steps from another is a machine where it is asked for, and is not written inside itself.
+  const inside = stateMachinesIn(model, definitionId).filter((m) => m.id !== definitionId).map((m) => `\`${model.qualifiedName(m.id) || m.id}\``);
   if (inside.length === 0) return '';
   return inside.length === 1
     ? `The machine written inside it, ${inside[0]}, is ${verb} when it is named itself.`
@@ -1236,7 +1238,8 @@ function monitorStep(p: ResolvedProperty, m: Monitor, v: Valuation): Monitor {
       // A RISING EDGE, not an observation. `p.count` bounds the number of times
       // P OCCURS, and a P that persists across a run of configurations occurred
       // once — see {@link Monitor.pHeld}.
-      if (v.p === true && !pHeld) count = Math.min(count + 1, p.count + 1);
+      // An event taken and a transition fired last no longer than the step: two in a row are two.
+      if (v.p === true && (!pHeld || p.atoms.p?.kind === 'trigger' || p.atoms.p?.kind === 'fires')) count = Math.min(count + 1, p.count + 1);
       breach = count > p.count;
       break;
     case 'precedence':
@@ -4062,8 +4065,12 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
   // (`instanceContextsOf`, as `reach` walks it); a row is added where its verdict is not the definition's.
   const fenced: Array<Omit<Diagnostic, 'id' | 'ruleId' | 'source'>> = [];
   if (machine !== null && machineEl !== undefined) {
-    const own = rows.slice(rows.length - texts.length);
-    for (const c of instanceContextsOf(model, machineEl)) {
+    const first = rows.length - texts.length;
+    const own = rows.slice(first);
+    const asked = texts.map((t) => [t.p, t.q, t.r, t.s].filter((x) => x !== undefined));
+    /** Of each property, the instances where it comes to the same or cannot be asked. */
+    const seen = texts.map(() => new Set<ElementId>());
+    for (const c of instanceContextsOf(model, machineEl, asked.flat())) {
       const where = model.qualifiedName(c.holder.id) || c.holder.id;
       if (c.refusal !== undefined) {
         fenced.push({
@@ -4074,17 +4081,25 @@ export function behaviourReport(model: Model, opts: BehaviourOptions): Behaviour
           code: BEHAVIOUR_UNSUPPORTED_CODE,
           hint: 'Nothing is claimed of this machine in that instance: its values contradict each other, so no verdict over them is a reading of the model.',
         });
+        for (const s of seen) s.add(c.holder.id);
         continue;
       }
       inInstance({ owner: c.owner, instance: c.holder.id }, () => {
         texts.forEach((text, k) => {
           const row = checkProperty(model, machineId, text, explore);
           const base = own[k];
-          if (base !== undefined && base.claim === row.claim && base.code === row.code) return;
+          if (base !== undefined && base.claim === row.claim && base.code === row.code) {
+            seen[k]!.add(c.holder.id);
+            return;
+          }
           rows.push({ ...row, machine: { ...row.machine, qualifiedName: `${row.machine.qualifiedName} in ${where}` } });
         });
       });
     }
+    own.forEach((row, k) => {
+      const note = row.claim === 'inconclusive' ? '' : givenAnew(model, machineEl, seen[k]!, asked[k]!);
+      if (note !== '') rows[first + k] = { ...row, qualification: `${row.qualification}${note}`, detail: `${row.detail.replace(/\.$/, '')}${note}.` };
+    });
   }
   if (conformance && machine !== null) {
     const verdict = conformanceVerdict(model, machineId, machine, bounds, explore);

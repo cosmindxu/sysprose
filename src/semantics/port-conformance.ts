@@ -308,9 +308,60 @@ export function directedFeaturesOf(model: Model, portId: ElementId): DirectedFea
   return out;
 }
 
+/** A directed feature of a port or of a port in it, by its path from the port: `i.x`. */
+export interface PortItem {
+  el: ElementRecord;
+  name: string;
+  /** Absent where it is not known which way it goes, for the reason `open`. */
+  direction?: Direction;
+  /**
+   * `contradicts`: the types of a port on the way give it both ways ({@link conjugationConflict}). `readings`: the `~` of a port
+   * around the one that has it turns it by one reading of §7.12.1 and not by the other ({@link effectiveDirection}, {@link portMismatches}).
+   */
+  open?: 'contradicts' | 'readings';
+}
+
+/**
+ * All a port carries: its own directed features and those of the ports in it, which are features of it (§7.12.1), each with the
+ * direction it has seen from outside the port. The two readings of a `~` around a port in a port are both worked out, and a
+ * direction is given where they agree.
+ */
+export function portItemsOf(model: Model, portId: ElementId): PortItem[] {
+  const out: PortItem[] = [];
+  const walk = (id: ElementId, path: string, turned: boolean, bothWays: boolean, above: ReadonlySet<ElementId>, depth: number): void => {
+    const own = featuresByKind(model, id, false);
+    for (const f of own.directed) {
+      const name = `${path}${f.name}`;
+      if (f.contradicts || (bothWays && f.direction !== 'inout')) out.push({ el: f.el, name, open: 'contradicts' });
+      else if (turned && f.direction !== 'inout') out.push({ el: f.el, name, open: 'readings' });
+      else out.push({ el: f.el, name, direction: f.direction });
+    }
+    if (depth >= MAX_NEST) return;
+    // A port in one of its own definition would go on for ever.
+    const types = declaredDefinitions(model, id).map((t) => t.id);
+    if (types.some((t) => above.has(t))) return;
+    for (const n of own.nested) walk(n.el.id, `${path}${n.name}.`, turned !== portConjugated(model, id), bothWays || turnedBothWays(model, id, n.el), new Set([...above, ...types]), depth + 1);
+  };
+  walk(portId, '', false, false, new Set(), 0);
+  return out;
+}
+
+/**
+ * The direction of the feature `id` as {@link portItemsOf} has it of the outermost port it is in (`b.q.i.x`: of q), and `undefined` where
+ * that is not decided. In no port it is as declared.
+ */
+export function directionSeen(model: Model, id: ElementId): Direction | undefined {
+  let port: ElementId | undefined;
+  for (let at = model.get(model.get(id)?.ownerId ?? ''); at !== undefined && isPortLike(model, at); at = model.get(at.ownerId ?? '')) port = at.id;
+  const item = port === undefined ? undefined : portItemsOf(model, port).find((f) => f.el.id === id);
+  return item === undefined ? effectiveDirection(model, id) : item.direction;
+}
+
 export interface PortMismatch {
-  /** The port whose feature found no match. */
+  /** The port whose feature found no match: a nested one, where {@link path} leads into it. */
   port: ElementId;
+  /** The end the path starts at: two ends of one type have the nested port in common. */
+  end: ElementId;
   /** The unmatched feature; `direction` is absent for an undirected feature or a nested port. */
   feature: { el: ElementRecord; name: string; direction?: Direction };
   /**
@@ -440,28 +491,29 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
     if (bothB) B.directed = B.directed.map(eitherWay);
     if (A.directed.length > 0 || B.directed.length > 0) anyDirected = true;
     const side = (port: ElementId, mine: PortFeatures, theirs: PortFeatures) => {
+      const end = mine === A ? a : b;
       for (const f of mine.directed) {
         if (f.contradicts) {
-          out.push({ port, feature: f, reason: 'contradiction', path, ...(path.length > 0 && !directedFeaturesOf(model, port).some((x) => x.contradicts) ? { typed: mine === A ? a : b } : {}) });
+          out.push({ port, end, feature: f, reason: 'contradiction', path, ...(path.length > 0 && !directedFeaturesOf(model, port).some((x) => x.contradicts) ? { typed: end } : {}) });
           continue;
         }
         const conforming = theirs.directed.filter((g) => definitionsConform(model, f.el.id, g.el.id));
         // One the other port has both ways is that port's to say.
         if (conforming.some((g) => g.contradicts || g.direction === conjugateDirection(f.direction))) continue;
-        if (conforming.length > 0) out.push({ port, feature: f, reason: 'direction', other: conforming[0], path });
-        else out.push({ port, feature: f, reason: 'definition', path });
+        if (conforming.length > 0) out.push({ port, end, feature: f, reason: 'direction', other: conforming[0], path });
+        else out.push({ port, end, feature: f, reason: 'definition', path });
       }
       for (const u of mine.undirected) {
         // A same-named DIRECTED feature on the other side is the directed check's finding, not a second one here.
         if (theirs.directed.some((g) => g.name === u.name)) continue;
         const same = theirs.undirected.filter((g) => g.name === u.name);
         if (same.length === 0 || !same.some((g) => definitionsConform(model, u.el.id, g.el.id))) {
-          out.push({ port, feature: u, reason: 'undirected', path });
+          out.push({ port, end, feature: u, reason: 'undirected', path });
         }
       }
       for (const n of mine.nested) {
         if (!theirs.nested.some((g) => g.name === n.name) && hasContent(model, n.el.id, depth + 1)) {
-          out.push({ port, feature: n, reason: 'nested', path });
+          out.push({ port, end, feature: n, reason: 'nested', path });
         }
       }
     };
@@ -492,7 +544,7 @@ export function portMismatches(model: Model, a: ElementId, b: ElementId, conjA =
 /** The end features of the connection/interface definitions typing `connId`, in declaration order. */
 export function definitionEndsOf(model: Model, connId: ElementId): ElementRecord[] {
   for (const def of declaredDefinitions(model, connId)) {
-    const ends = effectiveFeatures(model, def.id).filter((f) => f.attrs.isEnd === true);
+    const ends = definitionEndsFor(model, def.id);
     if (ends.length > 0) return ends;
   }
   return [];
@@ -519,7 +571,7 @@ export function endPairs(
   related.forEach(([rid, endName], i) => {
     if (rid === undefined) return;
     if (typeof endName === 'string') {
-      const e = ends.find((x) => x.declaredName === endName);
+      const e = ends.find((x) => pairedEndName(model, x) === endName);
       if (e) out.push({ end: e, related: rid, written: 'name' });
       return;
     }
@@ -564,9 +616,18 @@ export function endMismatches(model: Model, connId: ElementId): EndMismatch[] {
   return endMismatchesOfPairs(model, endPairs(model, connId));
 }
 
-/** The end features of an interface definition (`defId`), in declaration order. */
+/**
+ * The end features of an interface definition (`defId`), in declaration order. The copy of an end that a path makes in it (`bind
+ * load.voltage = 5;` in a special definition) is that end, at its place: which path is written first says nothing of the order.
+ */
 export function definitionEndsFor(model: Model, defId: ElementId): ElementRecord[] {
-  return effectiveFeatures(model, defId).filter((f) => f.attrs.isEnd === true);
+  const isEnd = (f: ElementRecord): boolean => f.attrs.isEnd === true;
+  const features = effectiveFeatures(model, defId);
+  const ends = features.filter(isEnd);
+  const copied = features.flatMap((f) => (f.attrs.implicit === true && !isEnd(f) ? (redefinedClosure(model, f).find(isEnd) ?? []) : []));
+  if (copied.length === 0) return ends;
+  const has = new Set([...ends, ...copied].map((e) => e.id));
+  return [defId, ...generalizationsOf(model, defId).map((g) => g.id)].flatMap((id) => model.children(id)).filter((f) => has.has(f.id));
 }
 
 /**

@@ -10,7 +10,7 @@
  *   cat model.sysml | npm run check -- -
  *
  * Exit codes are the contract:
- *   0  every file checked clean
+ *   0  no file has errors (or warnings, with --strict); a violated constraint is a warning, and the last line says so
  *   1  at least one file has errors (or warnings, with --strict)
  *   2  usage or I/O problem — nothing was checked
  *
@@ -51,6 +51,9 @@ Options:
                   such as Real then report as unresolved)
   --ranges        Include the element→source-range table (implies richer --json)
   -h, --help      This text
+
+A violated constraint is a warning, so the exit code is 0 without --strict; the
+summary line says OK only where none is violated and none was left unjudged.
 
 ${CHECK_EXIT_CODES}`;
 
@@ -115,6 +118,42 @@ function sort(report: CheckReport, only: ReadonlySet<Concern> | undefined, stric
   return { report: { ...report, diagnostics: kept.map(([d]) => d), summary, ok: summary.errors === 0 && !(strict && summary.warnings > 0) }, concerns: kept.map(([, c]) => c), left, errorsLeft: report.summary.errors - summary.errors, only };
 }
 
+/** The rules that say how a constraint fares: a warning where it is violated, an info where it holds or was not judged. */
+const JUDGES = new Set(['constraint-violation', 'constraint-by-instance', 'target-by-specialisation']);
+
+/** How `check` words what `variability` decides of a constraint over variants (`decidedSelectionConstraints`). */
+const SELECTION = /is a selection constraint over the variation points of /;
+type Finding = CheckReport['diagnostics'][number];
+
+/**
+ * What the constraints of a report came to, for its summary line: `1 constraint violated, 2 not judged`, or nothing. Each counts once,
+ * by the worst that is said of it: a finding is about one part that has it, or about several.
+ */
+function constraintsSaid(report: CheckReport): string {
+  // Whatever is not said to hold was not judged: a wording nobody thought of here must not read as OK.
+  const holds = (d: Finding): boolean =>
+    d.instances !== undefined
+      ? d.instances.unknown + d.instances.unread === 0
+      : SELECTION.test(d.message)
+        ? !/ (PARTIAL|NOT EVALUATED|INVALID selection|HOLDS over the constraints read)\b|no configuration is written/.test(d.message)
+        : / (meets?|holds?) |satisfied/.test(d.message) && !/could not/i.test(d.message);
+  // Of a definition that states no value, what it comes to stands in the rows of those that state one.
+  const words = ['violated', 'not judged', 'judged only where a value is given', 'holds'];
+  const comesTo = (d: Finding): number => (d.severity !== 'info' ? 0 : holds(d) ? 3 : / evaluated per specialisation: /.test(d.message) ? 2 : 1);
+  const worst = new Map<string, number>();
+  for (const d of report.diagnostics) {
+    if (!JUDGES.has(d.ruleId)) continue;
+    const constraint = d.relationId ?? d.elementId ?? d.id;
+    worst.set(constraint, Math.min(worst.get(constraint) ?? 3, comesTo(d)));
+  }
+  return words
+    .slice(0, 3)
+    .map((word, k) => [[...worst.values()].filter((w) => w === k).length, word] as const)
+    .filter(([n]) => n > 0)
+    .map(([n, word], k) => (k > 0 ? `${n} ${word}` : `${n} constraint${n === 1 ? '' : 's'} ${word}`))
+    .join(', ');
+}
+
 /** Human-readable rendering: one `file:line:col: severity code message` per finding. */
 function renderText({ report, concerns, left, errorsLeft, only }: Sorted): string {
   const name = report.fileName ?? '<stdin>';
@@ -135,8 +174,10 @@ function renderText({ report, concerns, left, errorsLeft, only }: Sorted): strin
     if (d.hint) lines.push(`    hint: ${d.hint}`);
   }
   const { errors, warnings, infos } = report.summary;
+  const said = constraintsSaid(report);
+  const outcome = report.ok ? (said === '' ? 'OK' : `loads, but ${said}`) : `FAILED${said === '' ? '' : `, ${said}`}`;
   lines.push(
-    `${name}: ${report.ok ? 'OK' : 'FAILED'}${only ? ` for ${[...only].join(', ')} alone` : ''} — ${errors} error(s), ${warnings} warning(s), ${infos} info(s); ` +
+    `${name}: ${outcome}${only ? ` for ${[...only].join(', ')} alone` : ''} — ${errors} error(s), ${warnings} warning(s), ${infos} info(s); ` +
       `${report.elements.count} element(s)${report.elements.roots.length > 0 ? `, roots: ${report.elements.roots.join(', ')}` : ''}`,
   );
   // Only where there is something to tell apart: a clean file keeps its one line.

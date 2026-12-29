@@ -172,8 +172,9 @@ async function collect(m: Model, f: string): Promise<{ values: Row[]; verdicts: 
   const verdicts: Verdicts = new Map(); const at = new Map<string, string>();
   for (const [n, rs] of V) for (const [id, v] of rs) {
     const bare = id.split(' in ')[0]!;
-    const inst = /^(.+)@([-\w:]+)$/.exec(bare);
-    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + (has(inst[2]!) ? q(inst[2]!) : inst[2]) : id) + '#' + bare;
+    // `clause@context/through/through`: the ids are of this loading, the names are not.
+    const inst = /^(.+)@([-\w:/]+)$/.exec(bare);
+    const k = (has(bare) ? q(bare) + id.slice(bare.length) : inst && has(inst[1]!) ? q(inst[1]!) + ' @ ' + inst[2]!.split('/').map((at) => (has(at) ? q(at) : at)).join('/') : id) + '#' + bare;
     at.set(k, bare); verdicts.set(k, [...(verdicts.get(k) ?? []), [n, v]]);
   }
   return { values, verdicts, at };

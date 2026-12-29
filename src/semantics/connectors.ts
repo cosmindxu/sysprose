@@ -25,6 +25,7 @@
 
 import { isUsage } from '@core/index';
 import { evaluateFeatureValues } from './evaluate-model';
+import { isAddedForEnds } from './connected-ends';
 import { pathValuesNested } from './path-values';
 import { type ElementId, type ElementRecord, type Model } from '@core/index';
 import { defaultGivesWay, hasStatedValue, readsContradictedDefinition } from './defining-equation';
@@ -72,7 +73,7 @@ const END_REFERENCE_KINDS = new Set(['ReferenceSubsetting', 'Subsetting', 'Redef
  * (`end :>> a ::> x` connects `x`; `:>> a` says which definition end it is, §7.13.2), else any of the kinds above.
  */
 function endReferences(model: Model, endId: ElementId): ElementRecord[] {
-  const rels = model.relationshipsFrom(endId).filter((r) => END_REFERENCE_KINDS.has(r.eClass));
+  const rels = model.relationshipsFrom(endId).filter((r) => END_REFERENCE_KINDS.has(r.eClass) && !isAddedForEnds(r));
   const refs = rels.filter((r) => r.eClass === 'ReferenceSubsetting');
   return refs.length > 0 ? refs : rels;
 }
@@ -96,7 +97,7 @@ export function endsInheritedFrom(model: Model, c: ElementRecord): ElementRecord
 function endFeaturesOf(model: Model, id: ElementId): ElementRecord[] {
   const c = model.get(id);
   const from = c === undefined ? undefined : endsInheritedFrom(model, c);
-  return model.children(from?.id ?? id);
+  return model.children(from?.id ?? id).filter((k) => !isAddedForEnds(k));
 }
 
 /**
@@ -143,7 +144,7 @@ export function connectorEndChainsOf(model: Model, connectorId: ElementId): (str
   for (const child of endFeaturesOf(model, connectorId)) {
     const rf = child.attrs.referencedFeature ?? child.attrs.referent;
     if (typeof rf === 'string' && model.has(rf)) {
-      out.push(undefined);
+      out.push(text(child.attrs.referencedChain));
       continue;
     }
     for (const r of endReferences(model, child.id)) {

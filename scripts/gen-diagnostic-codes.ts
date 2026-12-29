@@ -78,7 +78,8 @@ that uses it is in [\`AGENT-AUTHORING-CAMPAIGN.md\`](AGENT-AUTHORING-CAMPAIGN.md
     "listed": ["H2P::q::p"]            // "atLeast": true beside a count that is a lower bound
   },
   "instance": "H2P::q::p",             // a single-instance finding names its instance
-  "relation": "H2P::P::c"              // and the relation it is about
+  "relation": "H2P::P::c",             // and the relation it is about
+  "relationId": "…"                    // the element that relation is
 }
 \`\`\`
 

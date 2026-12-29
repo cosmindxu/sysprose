@@ -191,7 +191,7 @@ import {
 } from '../src/semantics/index';
 import { holdsBackVerdicts } from '../src/text/langium/diagnostic-codes';
 import { said } from '../src/semantics/written-text';
-import { requirementForms } from '../src/semantics/contracts';
+import { noFormulaSentence, requirementForms, statedClauses } from '../src/semantics/contracts';
 import { isAsserted } from '../src/semantics/defining-equation';
 import {
   variabilityLines,
@@ -210,6 +210,8 @@ import {
   type LinkBudgetVerdictCounts,
 } from '../src/semantics/link-budgets';
 import { buildGrid, valueCellHasOperator } from '../src/diagram/grid';
+import { countedByName } from '../src/semantics/case-rows';
+import { derivationsUnread, requirementLinks } from '../src/semantics/requirement-links';
 import { buildRequirementsTable } from '../src/diagram/requirements-table';
 import { loadModelText, type CheckReport } from '../src/text/load';
 import type { Diagnostic, TextRange } from '../src/validation/types';
@@ -808,6 +810,7 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         // own column is the same edge set from the same walk, so it answers
         // here and all five columns come from one source.
         satisfiedBy: st ? st.satisfiers.map(label) : r.refs.satisfiedBy.map((x) => x.label),
+        ...(st?.namesNothing ? { namesNothing: st.namesNothing } : {}),
         verifiedBy: r.refs.verifiedBy.map((x) => x.label),
         refinedBy: r.refs.refinedBy.map((x) => x.label),
         tracedTo: r.refs.tracedTo.map((x) => x.label),
@@ -884,7 +887,8 @@ function reportRequirements(model: Model, name: string, args: ParsedArgs): Repor
         return `  [-] ${number}${r.name}${id} — ${NON_NORMATIVE_NOTE[r.kind]}`;
       }
       const by = r.satisfied ? `satisfy link from ${r.satisfiedBy.join(', ')}` : 'no satisfy link';
-      return `  ${r.satisfied ? '[x]' : '[ ]'} ${number}${r.name}${id} — ${by}`;
+      const nothing = 'namesNothing' in r ? `; ${r.namesNothing!.map((n) => `\`${n}\``).join(', ')} names no part: its type has redefined it` : '';
+      return `  ${r.satisfied ? '[x]' : '[ ]'} ${number}${r.name}${id} — ${by}${nothing}`;
     }),
     `  ${sat.libraryExcluded} bundled library requirement(s) and ${sat.implicitExcluded} re-derived copy/copies are not counted`,
     // Only when there IS one. The exclusion line above is on every report
@@ -926,18 +930,9 @@ function traceAxes(
   model: Model,
   relKinds: readonly string[],
 ): { fromKinds: string[]; toKinds: string[] } {
-  const edges = model.all().filter((el) => relKinds.includes(el.eClass) && isUserElement(model, el));
-  const kindsOn = (end: 'source' | 'target'): string[] => {
-    const seen: string[] = [];
-    for (const e of edges) {
-      for (const id of e[end] ?? []) {
-        const k = model.get(id)?.eClass;
-        if (k && !seen.includes(k)) seen.push(k);
-      }
-    }
-    return seen;
-  };
-  return { fromKinds: kindsOn('source'), toKinds: kindsOn('target') };
+  const links = relKinds.flatMap((kind) => requirementLinks(model, kind)).filter((l) => isUserElement(model, model.require(l.statement)));
+  const kindsOn = (end: 'by' | 'requirement'): string[] => [...new Set(links.flatMap((l) => model.get(l[end])?.eClass ?? []))];
+  return { fromKinds: kindsOn('by'), toKinds: kindsOn('requirement') };
 }
 
 /**
@@ -1033,6 +1028,9 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
     .filter((c) => !rowList.some((r) => linked.has(`${r.id}|${c.id}`)))
     .map(label);
 
+  // A connection that may be a link and is not read as one is said: a list without it would look complete.
+  const unread = relKinds.includes('Derive') ? derivationsUnread(model).map((u) => ({ statement: qname(model, u.statement), why: u.why })) : [];
+
   const payload = {
     relation,
     relationshipKinds: [...relKinds],
@@ -1051,6 +1049,7 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
     libraryExcluded,
     implicitExcluded,
     unresolvedTypings,
+    ...(unread.length > 0 ? { unread } : {}),
     // `allocate` lists every pair and judges none of their kinds here: SysML v2 §7.15.1 / §8.4.11.1 prescribe no
     // kind-compatibility rule for an allocation, so the fence is said on the report rather than left to a note.
     ...(relation === 'allocate' ? { kindsJudged: false, kindsNote: ALLOCATE_KINDS_NOTE } : {}),
@@ -1068,6 +1067,7 @@ function reportTrace(model: Model, name: string, args: ParsedArgs): Report {
       payload.links.map((l) => `${l.fromName} -> ${l.toName}`),
       'no links',
     ),
+    ...unread.map((u) => `  not read as a link: ${u.statement}: ${u.why}`),
     ...(unlinkedColumns.length > 0
       ? [`  nothing links to: ${unlinkedColumns.join(', ')}`]
       : []),
@@ -1412,7 +1412,7 @@ function inheritedClauseLines(contract: Contract): string[] {
 }
 
 /**
- * What a contract with no clause of its own is, which is four different things.
+ * What a contract with no clause of its own is, which is six different things.
  *
  * `requirement massOk : MassLimit;` inherits a `require constraint` from its
  * definition and owns none — it is not prose, and saying so would be false
@@ -1424,7 +1424,10 @@ function inheritedClauseLines(contract: Contract): string[] {
  * does): the assert is a fact of the model that the check judges, so the row
  * says it is that, not that the requirement carries prose. A fourth: it writes a
  * clause this tool refused (`require not constraint c { … }`), which is a body
- * the file states and no surface read — saying it wrote none would deny it.
+ * the file states and no surface read — saying it wrote none would deny it. A
+ * fifth: what it requires holds no formula of its own (`require other;`, or a
+ * requirement in it). A sixth: it redefines an inherited clause by a plain
+ * constraint, which is filed as one.
  */
 function emptyClauseLine(model: Model, contract: Contract): string {
   if (contract.clausesInheritedFrom.length === 0) {
@@ -1448,7 +1451,14 @@ function emptyClauseLine(model: Model, contract: Contract): string {
         'not a clause of the requirement — nothing to encode as one'
       );
     }
-    return '    no formal clause: prose only, nothing to encode';
+    // `constraint :>> c { … }` over a clause it inherits is that clause, and filed as the constraint it is written as.
+    const redefining = statedClauses(model, contract.id).map((c) => c.attrs.expression).filter((x) => typeof x === 'string');
+    if (redefining.length > 0) {
+      const one = redefining.length === 1;
+      return `    no formal clause: its ${redefining.map((x) => `\`${x.replace(/\s+/g, ' ').trim()}\``).join(', ')} ${one ? 'redefines a clause it inherits, and is' : 'redefine clauses it inherits, and are'} judged as ${one ? 'a constraint' : 'constraints'}`;
+    }
+    // `require other;`, `require constraint c;`, a requirement in it: clauses all the same.
+    return `    no formal clause: ${noFormulaSentence(model, contract.id) ?? 'prose only, nothing to encode'}`;
   }
   const where = contract.clausesInheritedFrom.map((d) => d.qualifiedName || label(d)).join(', ');
   return `    no clause of its own: the clauses are on its definition ${where}`;
@@ -2529,7 +2539,7 @@ function consistencyLines(group: ConsistencyReportGroup): string[] {
         (r.clausesUnderTag
           ? ` — ${underTagSentence(r.clausesUnderTag)}`
           : r.asserted + r.refused === 0
-            ? ' — prose only, nothing to encode'
+            ? ` — ${r.noFormula ?? 'prose only, nothing to encode'}`
             : ''),
     ),
   ];
@@ -2581,6 +2591,8 @@ async function reportConsistency(
 
   // Each requirement once: a contract on a supertype is in the set of every subtype.
   const underTag = new Set(r.groups.flatMap((g) => g.requirements.filter((q) => q.clausesUnderTag).map((q) => q.id))).size;
+  const elsewhere = new Set(r.groups.flatMap((g) => g.requirements.filter((q) => q.noFormula).map((q) => q.id))).size;
+  const prose = r.noFormalClause - underTag - elsewhere;
   const rendered = [
     // The two undecided-or-failing figures lead, for the reason §2 gives for
     // `verify`: a line that opened with the green number reads as a pass with a
@@ -2593,9 +2605,9 @@ async function reportConsistency(
       : withValues
         ? '  asked at the model’s own values (`--with-values`): the answer is about this requirement set ' +
           'TOGETHER WITH the design point the file states, which is the weaker of the two questions'
-        : `  asked with every literal feature value released (${r.released.length} of them): a consistency ` +
-          'question about a requirement set is not answered by the values that happen to be in the file — ' +
-          '`--with-values` asks the other one',
+        : `  asked with every number the design states released (${r.released.length} of them), and the limits ` +
+          'of the requirements and the constants of packages as written: whether any design can meet a requirement ' +
+          'set is not answered by the values of the one in the file — `--with-values` asks that one',
     // THE READING, on the run as well as on every verdict line. "Consistent"
     // under `assume ⇒ require` and under `assume ∧ require` are different
     // claims about a model, and this is the one the shipped library states —
@@ -2617,9 +2629,8 @@ async function reportConsistency(
             'since the very relation that was refused may exclude the point found',
         ]
       : []),
-    ...(r.noFormalClause - underTag > 0
-      ? [`  ${r.noFormalClause - underTag} requirement(s) carry prose and no relation — no gate refused them`]
-      : []),
+    ...(prose > 0 ? [`  ${prose} requirement(s) carry prose and no relation — no gate refused them`] : []),
+    ...(elsewhere > 0 ? [`  ${elsewhere} requirement(s) have a clause and no relation of their own — see the line of each`] : []),
     ...(underTag > 0 ? [`  ${underTag} requirement(s) have a clause that a \`#prose\` or \`#prompt\` tag leaves out`] : []),
     ...(r.allowInconclusive
       ? [
@@ -2711,9 +2722,10 @@ function refinementLines(group: RefinementGroup): string[] {
     // Each obligation on its own line, named by which one it is and by the
     // contract it is about: a group whose rows were folded into one sentence is
     // a group a reader cannot act on.
-    ...group.obligations.map(
-      (o) => `      ${kindOf(o)}  ${o.outcome}${o.code !== null ? ` [${o.code}]` : ''}`,
-    ),
+    ...group.obligations.flatMap((o) => [
+      `      ${kindOf(o)}  ${o.outcome}${o.code !== null ? ` [${o.code}]` : ''}`,
+      ...(o.outcome === 'undecided' ? [`        ${o.detail}`] : []),
+    ]),
     ...group.obligations
       .filter((o) => o.witness.length > 0)
       .map(
@@ -2728,6 +2740,9 @@ function refinementLines(group: RefinementGroup): string[] {
           ...group.gamma.map((g) => `      ${g.kind}  ${said(g)}`),
         ]
       : ['    γ asserted no equality at all']),
+    ...(group.facts !== undefined
+      ? [`    ${group.facts.length} fact(s) the model states, read as given:`, ...group.facts.map((f) => `      ${f.expression}  (${f.kind === 'assert' ? 'asserted by' : 'a value of'} ${f.place === '' ? 'the package' : f.place})`)]
+      : []),
     ...(group.notEncoded.length > 0
       ? [
           `    ${group.notEncoded.length} connection(s) not encoded as equalities:`,
@@ -3009,9 +3024,8 @@ async function reportBounds(
       : []),
     ...(r.refused > 0
       ? [
-          `  ${r.refused} relation(s) refused by a gate and not asserted — an axiom that was not ` +
-            'asserted widens the space this bound was computed over, so the bound is looser than the ' +
-            'model’s and never tighter',
+          `  ${r.refused} relation(s) refused by a gate and not asserted, listed below — where one of them may ` +
+            'concern what is asked no end is given and the row names it, and an end that is given does not rest on them',
         ]
       : []),
     ...r.bounds.flatMap(boundLines),
@@ -3496,6 +3510,8 @@ function judgedFromRecords(
     if (qn !== '' && !byName.has(qn)) byName.set(qn, el);
   }
   const readings = perInstanceReadings(model, records, modelRead);
+  // What a record finds of a clause counts for each requirement that says it ({@link countedByName}); a record names its row.
+  const counted = countedByName(model, modelRead.rows);
   const rows: JudgedObligation[] = [];
   for (const [i, record] of records.entries()) {
     const requirement = record.obligation.requirement;
@@ -3525,6 +3541,9 @@ function judgedFromRecords(
         ...read,
         requirement: { id: reading.definition.id, qualifiedName: qname(model, reading.definition.id) },
       });
+    }
+    for (const id of counted(requirement, record.obligation.clause)) {
+      if (id !== req.id && id !== reading?.definition?.id) rows.push({ ...row, ...read, requirement: { id, qualifiedName: qname(model, id) } });
     }
   }
   return rows;

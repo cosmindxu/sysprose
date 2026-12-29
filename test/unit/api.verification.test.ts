@@ -979,10 +979,12 @@ describe('the variables a clause reads, named one per path', () => {
     const rev = model.rev;
     const before = terms(prepareBounds(model, { measureId: y.id }));
     expect(terms(prepareBounds(model, { measureId: y.id, rows, rowsRev: rev }))).toEqual(before);
-    // At its revision the worklist given IS the one read: an emptied one asserts nothing.
+    // At its revision the worklist given IS the one that says which values the file states: an emptied one releases none.
     const emptied = obligationsOf(model);
     emptied.length = 0;
-    expect(prepareBounds(model, { measureId: y.id, rows: emptied, rowsRev: rev }).assertions).toEqual([]);
+    const released = (given: typeof rows, at: number): string[] => prepareBounds(model, { measureId: y.id, rows: given, rowsRev: at, freeAll: true }).released;
+    expect(released(rows, rev)).toEqual(['B::P::x']);
+    expect(released(emptied, rev)).toEqual([]);
 
     const x = model.all().find((el) => model.qualifiedName(el.id) === 'B::P::x')!;
     model.setAttrs(x.id, { value: 4, valueText: '4.0' });
@@ -991,6 +993,7 @@ describe('the variables a clause reads, named one per path', () => {
     // Past it, the stale worklist is read afresh, the empty one with it.
     expect(terms(prepareBounds(model, { measureId: y.id, rows, rowsRev: rev }))).toEqual(after);
     expect(terms(prepareBounds(model, { measureId: y.id, rows: emptied, rowsRev: rev }))).toEqual(after);
+    expect(released(emptied, rev)).toEqual(['B::P::x']);
   }, 60_000);
 
   /**

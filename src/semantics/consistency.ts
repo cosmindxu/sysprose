@@ -102,9 +102,14 @@ import {
 import { isOutsideTheFragment } from './engines/literal';
 import { readOf } from './path-values';
 import { releasedRows } from './released-values';
+import { generalizationsOf, subjectTypeOf } from './inheritance';
+import { standsOutright } from './requirement-clauses';
+import { limitsStated } from './stated-limits';
+import { aboutOneNamed, requirementReadings, requirementReadIn } from './requirement-readings';
 import { checkConstraints, checksByRow, type ConstraintCheck } from './evaluate-model';
 import { rereadRelation, tieSentence, type PointValues } from './exact';
 import {
+  checksOfRows,
   clauseRowIdOf,
   isFreedValueAxiom,
   obligationsOf,
@@ -135,6 +140,7 @@ import {
   type RowClass,
   type ScriptClass,
 } from './smt/classes';
+import { aboutOf } from './unread-reach';
 
 /**
  * The largest core `--minimize` will attempt to reduce, by default.
@@ -689,11 +695,12 @@ function sentOver(
  * the gathered read set of the row's own body, so the question is asked of the
  * relation this lane actually asserts rather than of the bytes it came from.
  *
- * EXPORTED because `bounds --free all` releases exactly this set: "release
- * every value the file STATES, and keep every equation that says how the model
- * COMPUTES a quantity" is one rule, and two implementations of it would let one
- * command bound a measure over a design space the other one called
- * inconsistent.
+ * Of a body no gate or encoder reads, the read set is short: `= sum(w.m)` or
+ * `= max(y, 2.0)` lists nothing but its own feature. Released as a stated value
+ * it was gone, and the sum of two parts of at least 1.5 each had no least. So
+ * the text has to be about no feature either ({@link aboutOf}).
+ *
+ * What a run releases of these is what the design states ({@link isDesignValueAxiom}).
  */
 export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (row.role !== 'axiom' || row.source !== 'feature-value') return false;
@@ -702,7 +709,32 @@ export function isLiteralValueAxiom(model: Model, row: Obligation): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === 'number' || typeof raw === 'boolean') return true;
   if (typeof raw !== 'string' || raw.trim() === '') return false;
-  return row.vars.every((v) => v.qualifiedName === row.element.qualifiedName);
+  if (!row.vars.every((v) => v.qualifiedName === row.element.qualifiedName)) return false;
+  const id = row.instance?.baseId ?? row.element.id;
+  const about = aboutOf(model, id);
+  return about !== undefined && !about.nothing && [...about.features].every((f) => f === id);
+}
+
+/**
+ * Is it a value the DESIGN states, which is what a question about any design releases? A limit a requirement states and a constant of a
+ * package are no design's: `attribute top : Real = 4.0; require constraint { e.m <= top }` asks for 4.0, and a set asked with `top`
+ * released was "consistent" whatever it demands. `consistency` and `bounds --free all` release by this one rule.
+ */
+export function isDesignValueAxiom(model: Model, row: Obligation): boolean {
+  if (!isLiteralValueAxiom(model, row)) return false;
+  const el = model.get(row.instance?.baseId ?? row.element.id);
+  return el === undefined || !standsOutright(model, el);
+}
+
+const heldReadings = new WeakMap<Model, { rev: number; reading: Model }>();
+/** The reading `model`, with the worklist `rows`, for a question that releases what the design states ({@link limitsStated}). */
+export function limitsHeld(model: Model, rows: readonly Obligation[]): Model {
+  const hit = heldReadings.get(model);
+  if (hit !== undefined && hit.rev === model.rev) return hit.reading;
+  const reading = limitsStated(model, new Set(rows.filter((r) => isDesignValueAxiom(model, r)).map((r) => r.instance?.baseId ?? r.element.id)));
+  heldReadings.set(model, { rev: model.rev, reading });
+  if (reading !== model) heldReadings.set(reading, { rev: reading.rev, reading });
+  return reading;
 }
 
 /**
@@ -797,15 +829,18 @@ interface Prepared {
  */
 function prepare(model: Model, withValues: boolean): Prepared {
   const stated = obligationsOf(model);
+  // What a part and a limit have of one definition is let go of for the part alone.
+  const held = withValues ? model : limitsHeld(model, stated);
+  if (held !== model) return prepare(held, withValues);
 
   // THE RELEASE. Everything that carries a literal value goes, unless the
-  // caller asked for the other question — see {@link isLiteralValueAxiom}.
-  const literalRows = stated.filter((r) => isLiteralValueAxiom(model, r));
+  // caller asked for the other question — see {@link isDesignValueAxiom}.
+  const literalRows = stated.filter((r) => isDesignValueAxiom(model, r));
   const released = withValues
     ? []
     : [...new Set(literalRows.map((r) => r.element.qualifiedName))].sort();
   // Each instance's value is its own once released, and what a special or a part asserts of it is of no other ({@link releasedRows}).
-  const { rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
+  const { model: reading, rows, free } = releasedRows(model, stated, new Set(released), { ids: new Set(withValues ? [] : literalRows.map((r) => r.instance?.baseId ?? r.element.id)) });
   const releasedIds = new Set(withValues ? [] : literalRows.map((r) => r.element.id));
 
   const encoded = new Map<Obligation, EncodedRow>();
@@ -838,22 +873,12 @@ function prepare(model: Model, withValues: boolean): Prepared {
   // whose role is `axiom` is context even when it sits inside a requirement
   // body (`assert constraint`), so it is not here: the tracking literals are
   // for what the requirement ASKS, not for what it takes as given.
-  const clausesOf = new Map<ElementId, EncodedRow[]>();
-  for (const row of rows) {
-    // A requirement's clause read in a context that binds its subject (`satisfy
-    // R by p`) is R's too: a set over R's subject answers for p as well.
-    const id = row.instance?.requirementId ?? row.requirement?.id;
-    if (id === undefined || row.role === 'axiom') continue;
-    // The synthetic `no-formal-clause` row is not a relation and no gate
-    // refused it: it is a requirement with prose and no body, counted on its
-    // own further down rather than listed as something a gate turned down.
-    if (row.source === 'none') continue;
-    const e = encoded.get(row);
-    if (!e) continue;
-    const list = clausesOf.get(id);
-    if (list) list.push(e);
-    else clausesOf.set(id, [e]);
-  }
+  // A clause read in a context that binds its subject (`satisfy R by p`) is R's
+  // too: a set over R's subject answers for p as well. The synthetic
+  // `no-formal-clause` row is not a relation and no gate refused it: it is a
+  // requirement with prose and no body, counted on its own further down.
+  const { members, rowsOf } = requirementReadings(reading, contractsOf(model), rows);
+  const clausesOf = new Map([...rowsOf].map(([id, its]) => [id, its.map((row) => encoded.get(row) ?? encodeRow(row, free))]));
 
   return {
     released,
@@ -861,7 +886,7 @@ function prepare(model: Model, withValues: boolean): Prepared {
     axiomsRefused,
     axiomsRefusedReach,
     clausesOf,
-    contracts: contractsOf(model),
+    contracts: members,
     rows: [...rows],
     free,
   };
@@ -1094,7 +1119,7 @@ export async function checkConsistency(
   // conflict found at those values (`--with-values`).
   const readAtValues = (of: Model, rows: readonly Obligation[]): Pick<JudgeInput, 'checksAtValues' | 'violatedAtValues'> => {
     let swept: ReadonlyMap<ElementId, ConstraintCheck> | undefined;
-    const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksByRow(checkConstraints(of)));
+    const checksAtValues = (): ReadonlyMap<ElementId, ConstraintCheck> => (swept ??= checksOfRows(checksByRow(checkConstraints(of)), rows));
     let violated: ReadonlySet<ElementId> | undefined;
     const violatedAtValues = (): ReadonlySet<ElementId> => {
       if (violated === undefined) {
@@ -1212,7 +1237,7 @@ function groupBySubject(
   contracts: readonly Contract[],
   subjectId: ElementId | undefined,
 ): SubjectGroup[] {
-  const narrow = subjectId === undefined ? undefined : subjectTypeOf(model, subjectId);
+  const narrow = subjectId === undefined ? undefined : typeNamed(model, subjectId);
   const typed = contracts.filter((c) => c.subject?.typeId != null);
   const untyped = contracts.filter((c) => c.subject?.typeId == null);
   const keys: string[] = [];
@@ -1272,14 +1297,9 @@ function askedOf(model: Model, groups: readonly SubjectGroup[], prepared: Prepar
  */
 function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<ElementId, EncodedRow[]>): ReadonlyMap<ElementId, EncodedRow[]> {
   const members = new Set(group.contracts.map((c) => c.id));
-  const heirOf = (row: Obligation): ElementId | undefined => {
-    const at = row.instance === undefined ? undefined : model.get(row.instance.contextId);
-    const heir = at?.attrs.requirementRole === 'subject' && at.ownerId != null ? at.ownerId : at?.id;
-    return heir !== undefined && /^Requirement(Definition|Usage)$/.test(model.get(heir)?.eClass ?? '') ? heir : undefined;
-  };
   const asked = (id: ElementId, row: Obligation): boolean => {
-    const heir = heirOf(row);
-    return heir === undefined || heir === id || members.has(heir);
+    const heir = model.get(row.instance?.contextId ?? '')?.eClass === 'Satisfy' ? undefined : requirementReadIn(model, row)?.id;
+    return heir === undefined || heir === id || members.has(heir) || (model.has(id) && generalizationsOf(model, id).some((g) => g.id === heir));
   };
   return new Map([...clausesOf].map(([id, rows]) => [id, rows.filter((e) => asked(id, e.row))]));
 }
@@ -1294,12 +1314,11 @@ function clausesIn(model: Model, group: SubjectGroup, clausesOf: ReadonlyMap<Ele
  * through the usage's declared type is what makes the flag mean what it looks
  * like it means. A REF that is already a type is returned unchanged.
  */
-function subjectTypeOf(model: Model, subjectId: ElementId): ElementId {
+function typeNamed(model: Model, subjectId: ElementId): ElementId {
   const el = model.get(subjectId);
   if (!el) return subjectId;
   if (/Definition$/.test(el.eClass)) return subjectId;
-  const typed = model.typesOf(subjectId)[0];
-  return typed?.id ?? subjectId;
+  return subjectTypeOf(model, el)?.id ?? subjectId;
 }
 
 /* ──────────────────────────── one requirement set ────────────────────────── */
@@ -1391,7 +1410,7 @@ function mode(withValues: boolean): string {
   return (
     (withValues
       ? 'at the model’s own values (`--with-values`)'
-      : 'with every literal feature value released') + `, ${READING}`
+      : 'with every number the design states released, and the limits of the requirements as written') + `, ${READING}`
   );
 }
 
@@ -1672,6 +1691,23 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
     };
   }
 
+  if (engagement.unanswered !== undefined) {
+    const { contract, outcome: open } = engagement.unanswered;
+    return {
+      ...shape,
+      outcome: 'inconclusive',
+      checks,
+      code: open.status === 'unknown' ? 'verification/timeout' : 'verification/not-evaluable',
+      witness: outcome.witness,
+      witnessConfirmed: true,
+      detail:
+        `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)}, but whether ` +
+        `${contract.shortId || contract.qualifiedName} ever applies was not answered (${open.reason || open.status}` +
+        `${open.status === 'unknown' ? ` after ${open.timeoutMs} ms` : ''}). A set that holds only because a requirement in it never ` +
+        `applies is not consistent, so nothing is claimed. ${refusedSentence(refused)}`,
+    };
+  }
+
   // A SATISFYING POINT FOUND WITHOUT A RELATION THE SET REACHES IS NOT ONE.
   // UNSAT survives a dropped relation; SAT does not (module header): a
   // relation nothing asserted may exclude the very point found. `p.g <= 1.0`
@@ -1722,6 +1758,22 @@ async function judgeGroupInner(input: JudgeInput): Promise<ConsistencyGroup> {
         (noFormalClause > 0 ? `, ${noFormalClause} requirement(s) state no relation at all` : ''),
     };
   }
+
+  // One about a thing it names is asked of that one, and the others of any: the point found has two of them, each with its own numbers.
+  const named = requirements.filter((r) => r.asserted > 0 && aboutOneNamed(input.model, r.id));
+  if (named.length > 0 && requirements.some((r) => r.asserted > 0 && !named.includes(r)))
+    return {
+      ...shape,
+      outcome: 'inconclusive',
+      checks,
+      code: 'verification/not-evaluable',
+      unengageable: engagement.unengageable,
+      witness: outcome.witness,
+      detail:
+        `these ${requirements.length} requirement(s) are satisfiable ${mode(input.withValues)} — but ${named.map((r) => r.qualifiedName).join(', ')} ` +
+        `is about a thing its subject names, and the others are about any on this subject: what they ask together of that one was not ` +
+        `asked, so the set has not been shown consistent. ${refusedSentence(refused)}`,
+    };
 
   return {
     ...shape,
@@ -1799,8 +1851,9 @@ function refusedReach(
  * exclusive modes pass — each mode is engaged at its own point, which is the
  * whole reason the conjunction reading is not the one asked.
  *
- * An UNKNOWN or a refused script is not an answer and is not reported as one:
- * only an `unsat` — the requirement demonstrably applies nowhere — is named.
+ * Only an `unsat` — the requirement demonstrably applies nowhere — is named. An
+ * UNKNOWN or a refused script is no answer, and the first of them is given back
+ * as `unanswered`: whether that requirement applies anywhere is then not known.
  * The cost is bounded by the number of conditional requirements, which is zero
  * on the ordinary unconditional set.
  */
@@ -1809,9 +1862,10 @@ async function checkEngagement(
   axioms: readonly Unit[],
   requirementUnits: readonly Unit[],
   conditional: ReadonlyArray<{ contract: Contract; premises: EncodedRow[] }>,
-): Promise<{ unengageable: UnengageableRequirement[]; engaged: Unit[]; checks: number }> {
+): Promise<{ unengageable: UnengageableRequirement[]; engaged: Unit[]; checks: number; unanswered?: { contract: Contract; outcome: CheckOutcome } }> {
   const unengageable: UnengageableRequirement[] = [];
   const engagedUnits: Unit[] = [];
+  let unanswered: { contract: Contract; outcome: CheckOutcome } | undefined;
   let checks = 0;
   for (const { contract, premises } of conditional) {
     // The antecedent, asserted on its own as a fact of this trial: `A ∧ ⋀(A⇒G)`.
@@ -1820,7 +1874,10 @@ async function checkEngagement(
     sentOver(input.rollup, input.model, [...axioms, ...requirementUnits, ...engaged], trial);
     const outcome = await input.backend.check(trial.text, { timeoutMs: input.timeoutMs });
     checks += 1;
-    if (outcome.status !== 'unsat') continue;
+    if (outcome.status !== 'unsat') {
+      if (outcome.status !== 'sat') unanswered ??= { contract, outcome };
+      continue;
+    }
     engagedUnits.push(...engaged);
     unengageable.push({
       id: contract.id,
@@ -1829,7 +1886,7 @@ async function checkEngagement(
       assumptions: premises.map((p) => p.row.expression),
     });
   }
-  return { unengageable, engaged: engagedUnits, checks };
+  return { unengageable, engaged: engagedUnits, checks, ...(unanswered && { unanswered }) };
 }
 
 /** `a conflicting subset`, and the one phrase that may say more. */

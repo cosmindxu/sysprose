@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { Model, ModelFactory } from '@core/index';
 import { scopeFor, evaluateFeatureValue, checkConstraints, instanceRollup, anchorFor, quotePath, foldByVerdictAndCause } from '../../src/semantics/index';
 import { featureIdsFor, unreadValuesOf, valueAtPath, valueKey, withEveryInstanceJudged } from '../../src/semantics/evaluate-model';
+import { pathValuesNested } from '../../src/semantics/path-values';
 import { idScopeFor } from '../../src/semantics/relations';
 import {
   DefiningEquations,
@@ -177,13 +178,13 @@ describe('semantics — the one walk, and the bare-name rule', () => {
     }`).model;
     expect(scopeFor(w, named(w, 'LW::U::B').id)('x')).toBeUndefined();
     expect(scopeFor(w, named(w, 'LW::H::a').id)('y')).toBeUndefined();
-    // An assert typed by a constraint definition names what it gives its parameters (`in a = L`): TY1A reads the
-    // substituted equation at the feature level, so L is 50 and Q's p reads it through the scope too.
+    // An assert typed by a constraint definition is read as the equation it states where the types of its values are
+    // known. L says none here, so the assert is not read, and nothing is read past it.
     const t = parseModel(`package LT {
       constraint def Eq { in a; a == 50.0 }
       part def Q { attribute L default = 1.0; assert constraint e : Eq { in a = L; } part p { attribute y = L; } }
     }`).model;
-    expect(scopeFor(t, named(t, 'LT::Q::p').id)('y')).toBe(50);
+    expect(scopeFor(pathValuesNested(t), named(t, 'LT::Q::p').id)('y')).toBeUndefined();
   });
 
   it('offers a nested bare name only when exactly one feature below has it (xb1)', () => {
@@ -4039,7 +4040,7 @@ describe('checkConstraints — a bound partner is read only where every instance
         // decision), where the assert's own instance and below it stay no design freedom.
         expect([rows.get('H5S::t2')!.result, rows.get('H5S::t2')!.imposed]).toEqual(['satisfied', true]);
         expect(rows.get('H5S::t1')!.result).toBe('unknown');
-        expect(rows.get('H5S::t1')!.reason).toContain('a typed assert');
+        expect(rows.get('H5S::t1')!.reason).toContain('an assert constrains it');
         expect(rows.get('H5S::p::ca')!.result).toBe('unknown');
       }
     });
@@ -4055,7 +4056,7 @@ describe('checkConstraints — a bound partner is read only where every instance
 }`);
       expect([rows.get('H5D::t2')!.result, rows.get('H5D::t2')!.imposed]).toEqual(['satisfied', true]);
       expect(rows.get('H5D::t1')!.result).toBe('unknown');
-      expect(rows.get('H5D::t1')!.reason).toContain('a typed assert');
+      expect(rows.get('H5D::t1')!.reason).toContain('an assert constrains it');
     });
     it('keeps the hold where the assert sits in the definition', async () => {
       for (const text of [
@@ -4080,7 +4081,7 @@ describe('checkConstraints — a bound partner is read only where every instance
         // Every instance reads the definition's L, so neither row is a design freedom: the control that must not move.
         for (const row of ['H5F::t1', 'H5F::t2']) {
           expect([row, rows.get(row)!.result]).toEqual([row, 'unknown']);
-          expect(rows.get(row)!.reason).toContain('a typed assert');
+          expect(rows.get(row)!.reason).toContain('an assert constrains it');
         }
       }
     });
@@ -4096,16 +4097,15 @@ describe('checkConstraints — a bound partner is read only where every instance
       expect([rows.get('H5B::t2')!.result, rows.get('H5B::t2')!.imposed]).toEqual(['satisfied', true]);
       expect(rows.get('H5B::t1')!.result).toBe('unknown');
     });
-    it('keeps a reading below the usage held', async () => {
-      // The assert is read in p, and p.inner's L is read below p: the taint reaches below the instance it holds in.
+    it('leaves a part below the usage free', async () => {
+      // The assert is of p's own L, as one written out is: what p's inner part has is another one.
       const rows = await rowsOf(`package H5G {
   ${cd}
   ${P}
   part p : P { part inner : P; assert constraint ca : Cd { in x = L; } }
   constraint t3 { p.inner.L == 200.0 }
 }`);
-      expect(rows.get('H5G::t3')!.result).toBe('unknown');
-      expect(rows.get('H5G::t3')!.reason).toContain('a typed assert');
+      expect([rows.get('H5G::t3')!.result, rows.get('H5G::t3')!.imposed]).toEqual(['satisfied', true]);
     });
     it('scopes a value a specialised usage writes where that usage writes it', async () => {
       // `ea` specialises the package's `e0`, and e0's `in x = p.load` reads the package's `p` — not qq's own p, which
@@ -4122,7 +4122,7 @@ describe('checkConstraints — a bound partner is read only where every instance
   constraint t1 { p.load == 200.0 }
 }`);
       expect(rows.get('H5SP3::t1')!.result).toBe('unknown');
-      expect(rows.get('H5SP3::t1')!.reason).toContain('a typed assert');
+      expect(rows.get('H5SP3::t1')!.reason).toContain('an assert constrains it');
     });
     it('places each name a value reads, not only a whole path', async () => {
       // `in x = L + 1.0` names L's instance as `in x = L` does, and `in x = p.load + 1.0` names p's: the names
@@ -4137,7 +4137,7 @@ describe('checkConstraints — a bound partner is read only where every instance
 }`);
       expect([usage.get('H5E::t2')!.result, usage.get('H5E::t2')!.imposed]).toEqual(['satisfied', true]);
       expect(usage.get('H5E::t1')!.result).toBe('unknown');
-      expect(usage.get('H5E::t1')!.reason).toContain('a typed assert');
+      expect(usage.get('H5E::t1')!.reason).toContain('an assert constrains it');
       const packageLevel = await rowsOf(`package H5DE {
   ${cd}
   part def P { attribute load : ScalarValues::Real; }
@@ -4149,7 +4149,7 @@ describe('checkConstraints — a bound partner is read only where every instance
 }`);
       expect([packageLevel.get('H5DE::t2')!.result, packageLevel.get('H5DE::t2')!.imposed]).toEqual(['satisfied', true]);
       expect(packageLevel.get('H5DE::t1')!.result).toBe('unknown');
-      expect(packageLevel.get('H5DE::t1')!.reason).toContain('a typed assert');
+      expect(packageLevel.get('H5DE::t1')!.reason).toContain('an assert constrains it');
     });
     it('places a definition-written dotted value on the instance it names', async () => {
       // A definition-written assert still holds every reading where its value names no instance (h5-def above); a
@@ -4167,15 +4167,14 @@ describe('checkConstraints — a bound partner is read only where every instance
 }`);
       for (const row of ['H5DD::t1', 'H5DD::t2']) {
         expect([row, rows.get(row)!.result]).toEqual([row, 'unknown']);
-        expect(rows.get(row)!.reason).toContain('a typed assert');
+        expect(rows.get(row)!.reason).toContain('an assert constrains it');
       }
       for (const row of ['H5DD::t3', 'H5DD::t4']) {
         expect([row, rows.get(row)!.result, rows.get(row)!.imposed]).toEqual([row, 'satisfied', true]);
       }
     });
-    it('widens to the feature-wide hold where two asserts read the feature in different instances', async () => {
-      // `ca` in p and `cb` in p2 read P's L in two instances: the hold reaches both readings, never only the first, so
-      // a sibling p3 stays no design freedom too (the fail-closed direction a regression to first-assert-wins loses).
+    it('holds each instance an assert reads, and not the one none does', async () => {
+      // `ca` in p and `cb` in p2 read P's L in two instances: the hold reaches both readings, never only the first.
       const rows = await rowsOf(`package H5T2 {
   ${cd}
   part def P { attribute L : ScalarValues::Real; }
@@ -4186,9 +4185,10 @@ describe('checkConstraints — a bound partner is read only where every instance
   constraint t2 { p2.L == 200.0 }
   constraint t3 { p3.L == 200.0 }
 }`);
-      for (const row of ['H5T2::t1', 'H5T2::t2', 'H5T2::t3']) {
+      expect([rows.get('H5T2::t3')!.result, rows.get('H5T2::t3')!.imposed]).toEqual(['satisfied', true]);
+      for (const row of ['H5T2::t1', 'H5T2::t2']) {
         expect([row, rows.get(row)!.result]).toEqual([row, 'unknown']);
-        expect(rows.get(row)!.reason).toContain('a typed assert');
+        expect(rows.get(row)!.reason).toContain('an assert constrains it');
       }
     });
     it('keeps a name only the definition’s body reads held in every instance', async () => {
@@ -4210,16 +4210,14 @@ describe('checkConstraints — a bound partner is read only where every instance
 }`);
       for (const row of ['H5BO::t1', 'H5BO::t2']) {
         expect([row, rows.get(row)!.result]).toEqual([row, 'unknown']);
-        expect(rows.get(row)!.reason).toContain('a typed assert');
+        expect(rows.get(row)!.reason).toContain('an assert constrains it');
       }
       // q2's L is a sibling the value `L` is read away from: it is not held (its row abstains for its own reason).
       expect(rows.get('H5BO::t3')!.result).toBe('unknown');
-      expect(rows.get('H5BO::t3')!.reason ?? '').not.toContain('a typed assert');
+      expect(rows.get('H5BO::t3')!.reason ?? '').not.toContain('an assert constrains it');
     });
-    it('places a value read through a part a definition holds in every instance of that part', async () => {
-      // The value names p's q's L, whose reading runs through W's `part q : Q`: a usage a definition holds stands for
-      // every instance of it, so no instance tells p's q from p2's and both are held (the qualified USER-GUIDE
-      // sentence). Only a usage outside a definition places the hold; where none does, it stays feature-wide.
+    it('places a value read through two parts on the one the path names', async () => {
+      // The value names p's q's L, as `p.q.L` written out does: p2's q has an L of its own.
       const rows = await rowsOf(`package H5WI {
   ${cd}
   part def Q { attribute L : ScalarValues::Real; }
@@ -4230,10 +4228,9 @@ describe('checkConstraints — a bound partner is read only where every instance
   constraint t1 { p.q.L == 200.0 }
   constraint t2 { p2.q.L == 200.0 }
 }`);
-      for (const row of ['H5WI::t1', 'H5WI::t2']) {
-        expect([row, rows.get(row)!.result]).toEqual([row, 'unknown']);
-        expect(rows.get(row)!.reason).toContain('a typed assert');
-      }
+      expect(rows.get('H5WI::t1')!.result).toBe('unknown');
+      expect(rows.get('H5WI::t1')!.reason).toContain('an assert constrains it');
+      expect([rows.get('H5WI::t2')!.result, rows.get('H5WI::t2')!.imposed]).toEqual(['satisfied', true]);
     });
     it('places a binding’s dotted end where the end is read, not where the assert is written', async () => {
       // `bind x = p.L` in q names p's L: the end is a usage owned by p, read in p, so the hold reaches p's L and no
@@ -5799,22 +5796,21 @@ describe('checkConstraints — a default stands against an asserted equation (de
     }
   });
 
-  it('works the index out once per revision, and again after an edit (i)', async () => {
-    // The one assert that still holds a default is typed by an equation's definition (an untyped one holds none
-    // since decision 14 was amended): TY1A reads the substituted equation, so L is 5 while Eq holds an equation,
-    // and the default stands again once Eq states an inequality (which defines nothing, U5).
+  it('lets a default stand under an assert typed by an equation, before and after an edit (i)', async () => {
     const { model: m } = await loadModelText(`package HT {
       constraint def Eq { in x : ScalarValues::Real; x == 5.0 }
       attribute L : ScalarValues::Real default = 2.0;
       assert constraint qa : Eq { in x = L; }
       constraint c { L <= 3.0 }
     }`);
-    const L = named(m!, 'HT::L');
-    expect(defaultGivesWay(m!, L)).toBe(true);
-    expect(checkConstraints(m!).find((k) => m!.qualifiedName(k.id) === 'HT::c')!.result).toBe('violated');
-    m!.setAttrs(named(m!, 'HT::Eq').id, { expression: 'x >= 5.0' });
-    expect(defaultGivesWay(m!, L)).toBe(false);
-    expect(checkConstraints(m!).find((k) => m!.qualifiedName(k.id) === 'HT::c')!.result).toBe('satisfied');
+    const said = () => {
+      const read = pathValuesNested(m!);
+      const row = (q: string) => checkConstraints(read).find((k) => m!.qualifiedName(k.id) === q)!.result;
+      return [defaultGivesWay(read, named(m!, 'HT::L')), row('HT::qa'), row('HT::c')];
+    };
+    expect(said()).toEqual([false, 'violated', 'satisfied']);
+    m!.setAttrs(named(m!, 'HT::Eq').id, { expression: 'x >= 1.0' });
+    expect(said()).toEqual([false, 'satisfied', 'satisfied']);
   });
 
   it('reads a valueless feature an enclosing assert defines by its dotted path (S2: B1, B3, with units)', async () => {
@@ -6270,8 +6266,8 @@ describe('checkConstraints — an enclosing assert is checked against a default 
     );
   });
 
-  // CD1: `assert constraint e : Eq { in a = L; }` over Eq's `a == 50.0` makes L 50 (decision 14): TY1A reads the
-  // given-way default and the substituted equation at the feature level, so L is 50 and its readers decide.
+  // CD1: `assert constraint e : Eq { in a = L; }` over Eq's `a == 50.0` says `L == 50.0`. As where that is written out,
+  // L's default stands and the assertion is violated.
   it('reads the default an assert typed by an equation’s definition names (CD1)', async () => {
     const { model: m } = await loadModelText(`package CD1 {
       constraint def Eq { in a : ScalarValues::Real; a == 50.0 }
@@ -6285,28 +6281,25 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       constraint def Le { in a : ScalarValues::Real; a <= 0.5 }
       part def R { attribute M : ScalarValues::Real default = 1.0; assert constraint f : Le { in a = M; } constraint cm { M <= 5.0 } }
     }`);
-    const checks = checkConstraints(m!);
+    const checks = checkConstraints(pathValuesNested(m!));
     const c = (rel: string) => checks.find((x) => m!.qualifiedName(x.id) === rel)!;
-    expect([c('CD1::Q::cl').result, c('CD1::topL').result]).toEqual(['satisfied', 'satisfied']);
-    // The numeric surface reads it too, as a definition and not as a design freedom.
+    expect([c('CD1::Q::e').result, c('CD1::Q::cl').result, c('CD1::topL').result]).toEqual(['violated', 'violated', 'violated']);
+    // The numeric surface reads it so too, and not as a design freedom.
     const cl = checkConstraintsNumeric(m!).find((r) => m!.qualifiedName(r.id) === 'CD1::Q::cl')!;
-    expect([cl.result, cl.imposed]).toEqual(['satisfied', undefined]);
+    expect([cl.result, cl.imposed]).toEqual(['violated', undefined]);
     // An inequality typed body is read the same way (R's Le over M's default of 1: `1.0 <= 0.5` violated), and cm
     // decides at that default.
     expect([c('CD1::R::cm').result, c('CD1::R::f').result]).toEqual(['satisfied', 'violated']);
   });
 
-  // CD13: a design relation that disagrees with the typed equation (`p.load == 5.0`, where L and so load are 50)
-  // decides as written once the substituted equation is read: c F and c2 T at p.m2 = −40, cl F. A typed assert away
-  // from the default it names — in a usage (cd9), with a dotted parameter (cd6), in a package (cd5), with a bound
-  // parameter (cd21), over a valueless feature (cd15) — reads its substituted equation at the feature level too; a
-  // body that is no equation (cd23's conjunction) still defines nothing, and a reading the assert is not written for
-  // (cd4's Q beside q's assert) still abstains, in the sentence {@link typedAssertText} gives it.
+  // Wherever the typed assert is written — in the definition (CD13), a usage (cd9), a package (cd5), over a dotted
+  // parameter (cd6) or a bound one (cd21) — it is checked against the default and gives no reading another value; over a
+  // feature with no value it is what defines it (cd15).
   it('reads what an assert typed by an equation’s definition names, wherever it is written (CD13, cd5–cd15)', async () => {
     const Eq = 'constraint def Eq { in a : ScalarValues::Real; a == 50.0 }';
     const load = async (text: string) => (await loadModelText(text)).model!;
     const rows = (m: Model, which: readonly string[]) => {
-      const checks = checkConstraints(m);
+      const checks = checkConstraints(pathValuesNested(m));
       const numeric = checkConstraintsNumeric(m);
       return which.map((q) => [
         q,
@@ -6331,10 +6324,10 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       constraint top { q.p.m2 >= 0.0 }
     }`);
     expect(rows(cd13, ['CD13::Q::c', 'CD13::Q::c2', 'CD13::Q::cl', 'CD13::top'])).toEqual([
-      ['CD13::Q::c', 'violated', 'violated', false],
-      ['CD13::Q::c2', 'satisfied', 'satisfied', false],
+      ['CD13::Q::c', 'satisfied', 'satisfied', false],
+      ['CD13::Q::c2', 'violated', 'violated', false],
       ['CD13::Q::cl', 'violated', 'violated', false],
-      ['CD13::top', 'violated', 'violated', false],
+      ['CD13::top', 'satisfied', 'satisfied', false],
     ]);
     const cd9 = await load(`package CD9 {
       ${Eq}
@@ -6342,7 +6335,7 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       part q : Q { assert constraint e : Eq { in a = L; } }
       constraint top { q.L == 50.0 }
     }`);
-    expect(rows(cd9, ['CD9::top'])).toEqual([['CD9::top', 'satisfied', 'satisfied', false]]);
+    expect(rows(cd9, ['CD9::top'])).toEqual([['CD9::top', 'violated', 'violated', false]]);
     const cd6 = await load(`package CD6 {
       ${Eq}
       part def P { attribute load : ScalarValues::Real default = 1.0; }
@@ -6350,7 +6343,7 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       part q : Q;
       constraint top { q.p.load <= 10.0 }
     }`);
-    expect(rows(cd6, ['CD6::top'])).toEqual([['CD6::top', 'violated', 'violated', false]]);
+    expect(rows(cd6, ['CD6::top'])).toEqual([['CD6::top', 'satisfied', 'satisfied', false]]);
     const cd5 = await load(`package CD5 {
       ${Eq}
       part def Q { attribute L : ScalarValues::Real default = 1.0; }
@@ -6358,7 +6351,7 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       assert constraint e : Eq { in a = q.L; }
       constraint top { q.L == 50.0 }
     }`);
-    expect(rows(cd5, ['CD5::top'])).toEqual([['CD5::top', 'satisfied', 'satisfied', false]]);
+    expect(rows(cd5, ['CD5::top'])).toEqual([['CD5::top', 'violated', 'violated', false]]);
     // A parameter bound rather than valued holds the feature it is bound to (cd21).
     const cd21 = await load(`package CD21 {
       ${Eq}
@@ -6366,16 +6359,15 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       part q : Q;
       constraint top { q.L == 50.0 }
     }`);
-    expect(rows(cd21, ['CD21::top'])).toEqual([['CD21::top', 'satisfied', 'satisfied', false]]);
+    expect(rows(cd21, ['CD21::top'])).toEqual([['CD21::top', 'violated', 'violated', false]]);
     // A body that reads a parameter's feature (`x.load` over `in x = p`, or `bind x = p`) may define p's load (TP1,
-    // TP5); so may a parameter value a constraint usage the assert specialises gives (TP2's `ea :> e0`). Each read
-    // P's default 1 on all four surfaces, where p's load is 50 (the branch review of per-instance-rest).
-    // TP5's `bind x = p` equates two parts, which this tool refuses (a relation carrying a structured value
+    // TP5); so may a parameter value a constraint usage the assert specialises gives (TP2's `ea :> e0`). P's
+    // default 1 stands in each. TP5's `bind x = p` equates two parts, which this tool refuses (a relation carrying a structured value
     // through a part-part binding is not read), so it stays a sound `?`; the other two decide.
     for (const [name, eq, q, letters] of [
-      ['TP1', 'constraint def Eq { in x : P; x.load == 50.0 }', 'assert constraint e : Eq { in x = p; }', ['violated', 'violated']],
+      ['TP1', 'constraint def Eq { in x : P; x.load == 50.0 }', 'assert constraint e : Eq { in x = p; }', ['satisfied', 'satisfied']],
       ['TP5', 'constraint def Eq { in x : P; x.load == 50.0 }', 'assert constraint e : Eq { bind x = p; }', ['unknown', 'unknown']],
-      ['TP2', 'constraint def Eq { in x : ScalarValues::Real; x == 50.0 }', 'constraint e0 : Eq { in x = p.load; } assert constraint ea :> e0;', ['violated', 'violated']],
+      ['TP2', 'constraint def Eq { in x : ScalarValues::Real; x == 50.0 }', 'constraint e0 : Eq { in x = p.load; } assert constraint ea :> e0;', ['satisfied', 'satisfied']],
     ] as const) {
       const tp = await load(`package ${name} {
         part def P { attribute load : ScalarValues::Real default = 1.0; }
@@ -6389,8 +6381,7 @@ describe('checkConstraints — an enclosing assert is checked against a default 
         [`${name}::top`, letters[1], letters[1], false],
       ]);
     }
-    // A body that is no equation is no definition of the feature: the conjunction's L stays unread (it gives no value
-    // to read), while an inequality over M, whose value stands, decides.
+    // So is a body that is no equation.
     const cd23 = await load(`package CD23 {
       constraint def Eq { in a : ScalarValues::Real; a == 50.0 and a >= 0.0 }
       constraint def Le { in a : ScalarValues::Real; a >= 0.0 and a <= 100.0 }
@@ -6404,7 +6395,7 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       }
     }`);
     expect(rows(cd23, ['CD23::Q::cl', 'CD23::Q::cm'])).toEqual([
-      ['CD23::Q::cl', 'unknown', 'unknown', false],
+      ['CD23::Q::cl', 'violated', 'violated', false],
       ['CD23::Q::cm', 'satisfied', 'satisfied', false],
     ]);
     const cd15 = await load(`package CD15 {
@@ -6415,23 +6406,21 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       ['CD15::Q::cl', 'violated', 'violated', false],
       ['CD15::Q::c', 'satisfied', 'satisfied', false],
     ]);
-    // A reading the assert is not written for still abstains, and says where the equation is read (cd4: q's assert
-    // over Q's default, read in Q).
+    // The default stands beside an assert of one instance as well.
     const cd4 = await load(`package CD4 {
       ${Eq}
       part def Q { attribute L : ScalarValues::Real default = 1.0; constraint cl { L == 50.0 } }
       part q : Q { assert constraint e : Eq { in a = L; } }
       constraint top { q.L == 50.0 }
     }`);
-    expect(checkConstraints(cd4).find((x) => cd4.qualifiedName(x.id) === 'CD4::Q::cl')!.message).toBe(
-      'Could not evaluate: L is not read: its `default = 1.0` is named by `assert constraint e : Eq` in CD4::q, whose equation ' +
-        'this tool reads in the instance its parameters are valued in, and this reading is not that instance',
-    );
+    expect(rows(cd4, ['CD4::Q::cl', 'CD4::top', 'CD4::q::e'])).toEqual([
+      ['CD4::Q::cl', 'violated', 'violated', false],
+      ['CD4::top', 'violated', 'violated', false],
+      ['CD4::q::e', 'violated', 'violated', false],
+    ]);
   });
 
-  // A typed assert written in a DEFINITION is read in each instance of it, so `not that instance` would be false: the
-  // reading that is not carried is the inherited feature's, and the sentence names it (MIN2, the reviewer's probe).
-  it('names the inherited feature a definition-owned typed assert does not carry to (CD8/MIN2)', async () => {
+  it('reads the inherited feature a typed assert of a definition names in each instance of it (CD8/MIN2)', async () => {
     const m = (await loadModelText(`package MIN2 {
       constraint def Eq { in a : Real; a == 50.0 }
       part def Q0 { attribute L : Real default = 1.0; }
@@ -6439,17 +6428,8 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       part q : Q;
       constraint top { q.L == 50.0 }
     }`)).model!;
-    const top = checkConstraints(m).find((x) => m.qualifiedName(x.id) === 'MIN2::top')!;
-    expect(top.result).toBe('unknown');
-    expect(top.message).toContain('reads in each instance of MIN2::Q');
-    expect(top.message).toContain('does not carry it to `L`');
-    expect(top.message).not.toContain('not that instance');
-    const inst = checkConstraints(m).find((x) => m.qualifiedName(x.id) === 'MIN2::Q::e')!.instances!.find(
-      (i) => (i.instance ?? m.qualifiedName(i.contextId)) === 'MIN2::q',
-    )!;
-    expect(inst.result).toBe('unknown');
-    expect(inst.message).toContain('reads in each instance of MIN2::Q');
-    expect(inst.message).not.toContain('not that instance');
+    const said = checkConstraints(pathValuesNested(m));
+    expect(['MIN2::top', 'MIN2::Q::e'].map((q) => said.find((x) => m.qualifiedName(x.id) === q)!.result)).toEqual(['violated', 'violated']);
   });
 
   // A typed usage's `bind` value whose far end is not below the usage's owner is spelled qualified, never as its bare
@@ -6460,22 +6440,18 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       constraint def Newton { in f : Real; f == 2500.0 }
       part car { attribute force : Real = 1000.0; constraint nl : Newton; bind nl.f = TB::force; }
     }`)).model!;
-    const check = checkConstraints(m).find((x) => m.qualifiedName(x.id) === 'TB::car::nl')!;
+    const check = checkConstraints(pathValuesNested(m)).find((x) => m.qualifiedName(x.id) === 'TB::car::nl')!;
     expect(check.result).toBe('satisfied');
     const num = checkConstraintsNumeric(m).find((r) => m.qualifiedName(r.id) === 'TB::car::nl')!;
     expect([num.result, num.imposed]).toEqual(['satisfied', undefined]);
   });
 
-  // a5 S4: a PLAIN `constraint nl : Newton { in f = force; … }` states the body with the parameters' values, as the assert
-  // does, and filed no row on any surface: 2500 against 1000 * 2 was silent (tp1, g5d). TY1A files its own row and reads
-  // it (violated at 2500/2000); the proof surfaces still refuse the typed body (TY2's half) and hold no other row back.
+  // A plain `constraint nl : Newton { in f = force; … }` says the body with the parameters' values, as the same thing written
+  // out does: 2500 against 1000 * 2 was silent once. The check, the solver and the proofs read the one text.
   it('files a row for a plain constraint typed by a constraint definition, and reads it (S4)', async () => {
     const newton = 'constraint def Newton { in f : Real; in m : Real; in a : Real; f == m * a }';
     const attrs = 'attribute mass : Real = 1000.0; attribute accel : Real = 2.0; attribute force : Real = 2500.0;';
-    // The body is read (above), so the proof-lane sentence says so: only this lane leaves it unread (TY2's half).
-    const sentence = (name: string) =>
-      `\`${name}\` is typed by the constraint definition \`Newton\`, whose body the check and the numeric surface read with the parameters' values; the proof lane files no relation of it`;
-    const load = async (text: string) => (await loadModelText(text)).model!;
+    const load = async (text: string) => pathValuesNested((await loadModelText(text)).model!);
     for (const [tag, usage, qn] of [
       ['SA', 'part car { ' + attrs + ' constraint nl : Newton { in f = force; in m = mass; in a = accel; } }', 'SA::car::nl'],
       ['SB', 'part car { ' + attrs + ' constraint nl : Newton; bind nl.f = force; bind nl.m = mass; bind nl.a = accel; }', 'SB::car::nl'],
@@ -6483,32 +6459,20 @@ describe('checkConstraints — an enclosing assert is checked against a default 
     ] as const) {
       const m = await load(`package ${tag} { ${newton} ${usage} constraint k { car.force == 2500.0 } }`);
       const check = checkConstraints(m).find((c) => m.qualifiedName(c.id) === qn)!;
-      const decided = 'Constraint violated: force == (mass * accel) (nl : Newton, with f = force, m = mass, a = accel)';
-      expect([tag, check.result, check.message], tag).toEqual([tag, 'violated', decided]);
+      expect([check.result, check.message], tag).toEqual(['violated', 'Constraint violated: force == mass * accel']);
       const num = checkConstraintsNumeric(m).find((r) => m.qualifiedName(r.id) === qn)!;
-      expect([tag, num.result, num.reason], tag).toEqual([tag, 'violated', undefined]);
-      // On the proof surfaces it is an obligation that cannot be encoded, not an axiom: no other row waits on it.
-      const rows = obligationsOf(m).filter((o) => o.element.qualifiedName === qn);
-      expect(rows.map((o) => [o.role, o.source, o.encodable]), tag).toEqual([
-        ['obligation', 'constraint', { reason: 'unread-definition', detail: sentence('nl') }],
-      ]);
-      expect(obligationsOf(m).find((o) => o.element.qualifiedName === `${tag}::k`)!.encodable, tag).toBe(true);
+      expect([num.result, num.reason], tag).toEqual(['violated', undefined]);
+      // To be proved, and no axiom: no other row waits on it.
+      expect(obligationsOf(m).filter((o) => o.element.qualifiedName === qn).map((o) => [o.role, o.source, o.encodable, o.expression]), tag).toEqual([['obligation', 'constraint', true, 'force == mass * accel']]);
       expect(checkConstraints(m).find((c) => m.qualifiedName(c.id) === `${tag}::k`)!.result, tag).toBe('satisfied');
     }
-    // One with no name of its own says what it is, a constraint and not an assert.
-    const unnamed = await load(`package SU { ${newton} part car { ${attrs} constraint : Newton { in f = force; in m = mass; in a = accel; } } }`);
-    const unnamedRow = obligationsOf(unnamed).find((o) => o.role === 'obligation' && o.encodable !== true && /^This /.test((o.encodable as { detail: string }).detail));
-    expect((unnamedRow!.encodable as { detail: string }).detail).toBe(
-      "This constraint is typed by the constraint definition `Newton`, whose body the check and the numeric surface read with the parameters' values; the proof lane files no relation of it",
-    );
-    // A parameter-free body is as unread (g5d); an asserted one keeps its axiom.
+    // A body without parameters is read too; an asserted one is an axiom.
     const g5d = await load('package G5D { attribute x : Real = 3.0; constraint def K { x >= 1.0 } constraint c : K; assert constraint e : K; constraint t { x == 3.0 } }');
-    const row = (q: string) => checkConstraints(g5d).find((c) => g5d.qualifiedName(c.id) === q)!;
-    expect(row('G5D::c').result).toBe('satisfied');
-    expect(obligationsOf(g5d).find((o) => o.element.qualifiedName === 'G5D::c')).toMatchObject({ role: 'obligation', status: 'not-encodable' });
+    expect(checkConstraints(g5d).find((c) => g5d.qualifiedName(c.id) === 'G5D::c')!.result).toBe('satisfied');
+    expect(obligationsOf(g5d).find((o) => o.element.qualifiedName === 'G5D::c')).toMatchObject({ role: 'obligation', encodable: true });
     expect(obligationsOf(g5d).find((o) => o.element.qualifiedName === 'G5D::e')).toMatchObject({ role: 'axiom', source: 'assert' });
-    // Nothing else files: a body of its own is read as written, a usage that subsets a usage with a body is the row that
-    // usage already has, and a typed `require` clause is not read yet (no row, as before).
+    // A usage that subsets one with a body is the row that one has; one with a body beside its definition's has two, and is
+    // read by neither; a `require` clause is read as any other.
     const quiet = await load(`package QT {
       attribute x : Real = 3.0;
       constraint def K { x >= 1.0 }
@@ -6517,11 +6481,10 @@ describe('checkConstraints — an enclosing assert is checked against a default 
       constraint c2 :> c1;
       requirement def R { require constraint rq : K; }
     }`);
-    const filed = checkConstraints(quiet).map((c) => quiet.qualifiedName(c.id));
-    expect(filed).toContain('QT::own');
-    expect(checkConstraints(quiet).find((c) => quiet.qualifiedName(c.id) === 'QT::own')!.result).toBe('violated');
-    expect(filed).not.toContain('QT::c2');
-    expect(filed).not.toContain('QT::R::rq');
+    const filed = new Map(checkConstraints(quiet).map((c) => [quiet.qualifiedName(c.id), c]));
+    expect(filed.get('QT::own')).toMatchObject({ result: 'unknown', message: expect.stringContaining('it has two bodies, and both hold') });
+    expect(filed.has('QT::c2')).toBe(false);
+    expect(filed.get('QT::R::rq')!.result).toBe('satisfied');
   });
 });
 
@@ -8744,18 +8707,32 @@ describe('the instance index — frames, components, and bound sources', () => {
       part q1 : Q { attribute :>> L = 2.0; }
       part q2 : Q2 { attribute :>> L = 3.0; }
     }`);
-    const clash =
-      'Could not evaluate: extra has no value: G::Q2::p inherits P::extra = 0.0 and P2::extra = 9.5 under the one ' +
-      'name `extra`, and which one an instance has is not decided by reading them, so neither is read';
-    const hc = checkConstraints(h!).find((c) => h!.qualifiedName(c.id) === 'G::P::c')!;
+    // P2 states extra = 9.5 with `=`, and `bind p.extra = X` makes X that: its `default = 0.0` gives way. The extra which that
+    // binding gives Q's p says nothing of its own, so it hides P2's from no p of a Q2. 1 + 9.5 = 10.5 in a Q2 as written, and
+    // 3 + 9.5 = 12.5 in q2, both above 10.
     expect(rowsOf(h!, 'G::P::c')).toEqual([
       'G::P2 violated',
       'generic satisfied',
       'G::q1::p satisfied',
-      'generic unknown',
-      'G::q2::p unknown',
+      'generic violated',
+      'G::q2::p violated',
     ]);
-    for (const i of (hc.instances ?? []).filter((x) => x.result === 'unknown')) expect(i.message).toBe(clash);
+    // A and B each redefine P's extra and neither the other's, and both are defaults: the p of a Q2, which is both, has 5.0 or
+    // 9.5, at which `1 + extra <= 10` holds and does not.
+    const { model: two } = await loadModelText(`package G {
+      ${head}
+      part def A :> P { attribute :>> extra default = 5.0; }
+      part def B :> P { attribute :>> extra default = 9.5; }
+      part def AB :> A, B;
+      part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P; bind p.load = L; }
+      part def Q2 :> Q { part :>> p : AB; }
+      part q2 : Q2 { attribute :>> L = 3.0; }
+    }`);
+    const clash =
+      'Could not evaluate: extra has no value: G::Q2::p inherits A::extra = 5.0 and B::extra = 9.5 under the one ' +
+      'name `extra`, and which one an instance has is not decided by reading them, so neither is read';
+    const read = (checkConstraints(two!).find((c) => two!.qualifiedName(c.id) === 'G::P::c')!.instances ?? []).filter((i) => i.instance?.endsWith('::p') === true || i.generic === true);
+    expect(read.filter((i) => i.result === 'unknown').map((i) => i.message)).toEqual([clash, clash]);
     const { model: b } = await loadModelText(`package G {
       ${head}
       part def Q { attribute L : ScalarValues::Real default = 1.0; part p : P; bind p.load = L; }
@@ -11900,11 +11877,9 @@ constraint kf { Q::x == 9.0 }
     expect(await sentence(`package DF {\npart def Q { attribute x : Real default = 3.0; }\nconstraint k { Q::x == 3.0 }\n}`, 'DF::k')).toContain(
       'the body names `Q::x`, which this lane reads only where the feature states an `=` literal',
     );
-    expect(await sentence(`package DC {\npart def Q { attribute x : Real = 3.0; }\nconstraint k { sum(Q::x) == 3.0 }\n}`, 'DC::k')).toContain(
-      'the body calls `sum(...)`, which this lane does not read',
-    );
+    expect(await sentence(`package DC {\npart def Q { attribute x : Real = 3.0; }\nconstraint k { sum(Q::x) == 3.0 }\n}`, 'DC::k')).toContain('`sum` is not read: the name is not imported here');
     expect(await sentence(`package DA {\npart def Q { attribute xs : Real = 3.0; }\nconstraint k { Q::xs->forAll(x) }\n}`, 'DA::k')).toContain(
-      'the body reads `Q::xs->forAll(x)`, which this lane does not read',
+      '`forAll` is not read: what it asks of each item is not written as `{ in x : T; … }`',
     );
     expect(await sentence(`package DE {\nenum def Mode { on, off }\npart q { attribute m : Mode = Mode::on; }\nconstraint k { q.m == Mode::on }\n}`, 'DE::k')).toContain(
       'the body names `Mode::on`, an enumeration literal, which this lane does not read',

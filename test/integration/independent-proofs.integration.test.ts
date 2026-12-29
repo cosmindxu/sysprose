@@ -3,8 +3,10 @@ import { expect, it } from 'vitest';
 import { compareProofs, redefined } from '../support/compared/design-answers';
 import { holdTo } from '../support/compared/held-to';
 
+/** A design whose witness gives a value of `h : H` and one of any H, by one name: the clause is about h. */
+const OF_BOTH = 400023;
 it('no design breaks a proof, meets a refuted clause, or meets assumptions called empty', async () => {
-  const { tally } = await holdTo('proofs', 45, compareProofs, { comparisons: 230, definite: 90 });
+  const { tally } = await holdTo('proofs', 45, (seeds) => compareProofs({ ...seeds, also: [...(seeds.also ?? []), OF_BOTH] }), { comparisons: 230, definite: 90 });
   for (const claim of ['smt: proved', 'smt: refuted', 'smt: vacuous', 'literal: holds-at-values', 'literal: refuted']) expect(tally[claim] ?? 0, claim).toBeGreaterThan(0);
 }, 180_000);
 

@@ -15,7 +15,8 @@
  *  - §21.9: the items an exchange carries are consistent with those of the
  *    interfaces on the ports it joins — here, the flow's payload is a directed
  *    feature of the port on each side, `out` where it leaves and `in` where it
- *    arrives (§7.12.1, read through `~`, §7.12.3);
+ *    arrives (§7.12.1, read through `~`, §7.12.3). A port in a port is a feature
+ *    of it, so what it carries counts ({@link portItemsOf});
  *  - §19.10–19.11: a physical link carries behavioural exchanges between the
  *    components hosted on its two ends; a physical port is not oriented, so
  *    either order matches.
@@ -40,7 +41,7 @@ import type { ElementId, ElementRecord, Model } from '@core/index';
 import { payloadOf } from '../semantics/connectors';
 import { resolveFullName } from '../semantics/bind';
 import { generalizationsOf } from '../semantics/inheritance';
-import { declaredDefinitions, declaredDirection, conjugationConflict, directedFeaturesOf, payloadDefinition } from '../semantics/port-conformance';
+import { declaredDefinitions, declaredDirection, conjugationConflict, payloadDefinition, portItemsOf, type PortItem } from '../semantics/port-conformance';
 import type { Diagnostic, ValidationRule } from './types';
 
 export const FLOW_KINDS = new Set(['Flow', 'FlowUsage', 'SuccessionFlowUsage', 'ItemFlow', 'SuccessionFlow']);
@@ -71,6 +72,13 @@ function bothWays(model: Model, port: ElementId, name: string): string {
   const types = conjugationConflict(model, port)?.types ?? ['a definition', 'its conjugate'];
   return `typed by ${types.join(' and by ')}: ${name} is \`in\` by one and \`out\` by the other, so it cannot be said to pass there (§7.12.3)`;
 }
+
+/** What a port carries, for a sentence. */
+const carried = (items: readonly PortItem[]): string => items.map((f) => `${f.direction ?? 'in or out'} ${f.name}`).join(', ');
+
+/** Why it is not said which way the item `name` of a port goes. */
+export const openDirection = (name: string): string =>
+  `which way ${name} goes there is not decided: a \`~\` stands on a port around it, and SysML v2 §7.12.1 and §7.12.3 can be read as turning it or not`;
 
 /** The element an exchange end hangs on: the first owner of the end feature that is not itself a port, parameter or item. */
 export function endOwner(model: Model, endId: ElementId | undefined): ElementRecord | undefined {
@@ -193,8 +201,8 @@ export const exchangeAllocation: ValidationRule = {
   run(model) {
     let n = 0;
     const out: Diagnostic[] = [];
-    const mk = (message: string, elementId: ElementId) =>
-      out.push({ id: `exchange-allocation#${n++}`, ruleId: 'exchange-allocation', severity: 'warning', message, elementId });
+    const mk = (message: string, elementId: ElementId, severity: 'warning' | 'info' = 'warning') =>
+      out.push({ id: `exchange-allocation#${n++}`, ruleId: 'exchange-allocation', severity, message, elementId });
     const idx = buildIndex(model);
     const flowTargets = new Map<ElementId, ElementId[]>();
     // Delegation (SysML v2 §7.12.2; Arcadia §20.5): a link that ends on a port of an enclosing component whose only other
@@ -242,21 +250,27 @@ export const exchangeAllocation: ValidationRule = {
         [sendEnd, 'out'],
         [recvEnd, 'in'],
       ] as const) {
-        const feats = directedFeaturesOf(model, port);
+        const feats = portItemsOf(model, port);
         if (feats.length === 0) continue;
         const conforming = feats.filter((f) => conformsTo(model, f.el, pdef));
         const pname = pdef.declaredName ?? payload;
         if (conforming.length === 0) {
           mk(
-            `${what}: the flow carries ${pname}, but port ${label(model, port)} has no feature of that kind (it carries ${feats.map((f) => `${f.direction} ${f.name}`).join(', ')}); the items of an exchange are those of the interfaces on its ports (Arcadia §21.9, SysML v2 §7.12.1).`,
+            `${what}: the flow carries ${pname}, but port ${label(model, port)} has no feature of that kind (it carries ${carried(feats)}); the items of an exchange are those of the interfaces on its ports (Arcadia §21.9, SysML v2 §7.12.1).`,
             anchor,
           );
           break; // the other port says the same thing
-        } else if (!conforming.some((f) => !f.contradicts && (f.direction === want || f.direction === 'inout'))) {
-          const both = conforming.find((f) => f.contradicts);
+        } else if (!conforming.some((f) => f.direction === want || f.direction === 'inout')) {
+          const open = conforming.find((f) => f.open === 'readings');
+          if (open !== undefined) {
+            mk(`${what}: whether the flow's ${pname} passes port ${label(model, port)} is not said; ${openDirection(open.name)}.`, anchor, 'info');
+            continue;
+          }
+          const both = conforming.find((f) => f.open === 'contradicts');
+          const shown = conforming[0]!;
           mk(
             both ? `${what}: the flow's ${pname} passes port ${label(model, port)}, ${bothWays(model, port, both.name)}.` :
-            `${what}: the flow's ${pname} ${want === 'out' ? 'leaves' : 'arrives'} through port ${label(model, port)}, where ${conforming[0]!.name} is \`${conforming[0]!.direction}\`; it must be \`${want}\` there (§7.12.1, read through \`~\`, §7.12.3; Arcadia §21.9).`,
+            `${what}: the flow's ${pname} ${want === 'out' ? 'leaves' : 'arrives'} through port ${label(model, port)}, where ${shown.name} is \`${shown.direction}\`; it must be \`${want}\` there (§7.12.1, read through \`~\`, §7.12.3; Arcadia §21.9).`,
             anchor,
           );
         }
@@ -503,8 +517,8 @@ export const functionPortAllocation: ValidationRule = {
       return typed.get(def.id);
     };
     let n = 0;
-    const mk = (message: string, elementId: ElementId) =>
-      out.push({ id: `function-port-allocation#${n++}`, ruleId: 'function-port-allocation', severity: 'warning', message, elementId });
+    const mk = (message: string, elementId: ElementId, severity: 'warning' | 'info' = 'warning') =>
+      out.push({ id: `function-port-allocation#${n++}`, ruleId: 'function-port-allocation', severity, message, elementId });
     for (const al of model.all()) {
       if (al.attrs.isLibrary === true || !ALLOCATION_KINDS.has(al.eClass)) continue;
       const p = al.source?.[0] ? model.get(al.source[0]) : undefined;
@@ -536,16 +550,21 @@ export const functionPortAllocation: ValidationRule = {
         mk(`${what}: the port is on ${label(model, owner.id)}, but the function runs on ${[...new Set(hosts)].map((h) => label(model, h)).join(' or ')}; a functional port is carried by a port of the component that hosts the function (Arcadia §20.3).`, al.id);
         continue;
       }
-      const feats = directedFeaturesOf(model, q.id);
+      const feats = portItemsOf(model, q.id);
       const dir = declaredDirection(model, p.id);
       const def = declaredDefinitions(model, p.id)[0];
       if (feats.length === 0 || !def || dir === undefined) continue;
       const conforming = feats.filter((f) => conformsTo(model, f.el, def));
       if (conforming.length === 0) {
-        mk(`${what}: the parameter carries ${def.declaredName}, but the port has no feature of that kind (it carries ${feats.map((f) => `${f.direction} ${f.name}`).join(', ')}); a functional port is carried by a port carrying the same item (Arcadia §20.3, §21.9).`, al.id);
-      } else if (conforming.every((f) => f.contradicts)) {
+        mk(`${what}: the parameter carries ${def.declaredName}, but the port has no feature of that kind (it carries ${carried(feats)}); a functional port is carried by a port carrying the same item (Arcadia §20.3, §21.9).`, al.id);
+      } else if (conforming.every((f) => f.open === 'contradicts')) {
         mk(`${what}: the parameter is \`${dir}\`, and the port is one ${bothWays(model, q.id, conforming[0]!.name)}.`, al.id);
-      } else if (dir !== 'inout' && !conforming.some((f) => !f.contradicts && (f.direction === dir || f.direction === 'inout'))) {
+      } else if (dir !== 'inout' && !conforming.some((f) => f.direction === dir || f.direction === 'inout')) {
+        const open = conforming.find((f) => f.open === 'readings');
+        if (open !== undefined) {
+          mk(`${what}: whether the port carries the \`${dir}\` parameter is not said; ${openDirection(open.name)}.`, al.id, 'info');
+          continue;
+        }
         mk(`${what}: the parameter is \`${dir}\` but ${conforming[0]!.name} is \`${conforming[0]!.direction}\` on the port; an \`${dir}\` parameter is carried by a port that carries the item ${dir === 'out' ? 'out' : 'in'} (Arcadia §20.3, SysML v2 §7.12.1).`, al.id);
       }
     }

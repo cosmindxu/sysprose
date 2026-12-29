@@ -50,8 +50,9 @@ import {
   type ElementRecord,
   type Model,
 } from '@core/index';
+import { namesOne } from './constraint-generals';
 import { generalizationsWithImplicit, kindBaseOf } from './featuring';
-import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure } from './inheritance';
+import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, mostSpecificOwned, ownFeatures, redefinedBy, redefinedClosure, effectiveFeatures } from './inheritance';
 import { importedAnswers, isPublic, referencedFeatures, resolveExportedMember, resolveInherited, resolveName, resolveSegment } from './resolve-names';
 
 /** Options for {@link resolveFullName}. */
@@ -222,6 +223,52 @@ function descendMatchIn(
     inside = found.attrs.isLibrary === true || insider.has(found.id);
   }
   return found;
+}
+
+const GIVES_NAMES = /Import$|^Membership$/;
+
+/**
+ * Is `name`, written in `from`, something else than `found`, a feature that `at` further out has by that name? The nearest one is meant
+ * (KerML §8.2.3.5): what an import or an alias gives, which a walk outwards over features alone comes past, and, where that walk did
+ * not begin in `from` (`isElsewhere`), a feature of what stands around `from`. A name every occurrence has from the library is no nearer one.
+ */
+export function isGivenNearer(model: Model, from: ElementId, name: string, at: ElementId, found: ElementId, isElsewhere = false): boolean {
+  const isOther = (meant: ElementId): boolean => {
+    if (meant === found) return false;
+    const line = new Set([meant, ...redefinedClosure(model, model.require(meant)).map((g) => g.id)]);
+    return ![found, ...redefinedClosure(model, model.require(found)).map((g) => g.id)].some((id) => line.has(id));
+  };
+  for (let a: ElementId | null = from; a !== null && a !== at; a = model.get(a)?.ownerId ?? null) {
+    const own = isElsewhere ? effectiveFeatures(model, a).find((f) => f.attrs.isLibrary !== true && effectiveNameOf(model, f) === name) : undefined;
+    if (own !== undefined) return isOther(own.id);
+    if (!model.children(a).some((c) => GIVES_NAMES.test(c.eClass))) continue;
+    const meant = resolveFullName(model, /^[A-Za-z_]\w*$/.test(name) ? name : `'${name.replace(/(['\\])/g, '\\$1')}'`, a);
+    if (meant !== undefined) return isOther(meant.id);
+  }
+  return false;
+}
+
+const WORDS = new WeakMap<Model, { rev: number; of: Map<ElementId, Set<string>> }>();
+/** Does the text written in `id` say `name`? */
+function says(model: Model, id: ElementId, name: string): boolean {
+  let hit = WORDS.get(model);
+  if (hit === undefined || hit.rev !== model.rev) WORDS.set(model, (hit = { rev: model.rev, of: new Map() }));
+  let words = hit.of.get(id);
+  if (words === undefined) {
+    hit.of.set(id, (words = new Set()));
+    for (const el of [model.require(id), ...model.descendants(id)]) if (!/^(Comment|Documentation|TextualRepresentation)$/.test(el.eClass)) for (const v of Object.values(el.attrs)) for (const w of (typeof v === 'string' ? v : v !== null && typeof v === 'object' ? JSON.stringify(v) : '').match(/'(?:[^'\\]|\\.)*'|[A-Za-z_]\w*/g) ?? []) words.add(w.replace(/^'|'$/g, ''));
+  }
+  return words.has(name);
+}
+
+/**
+ * Is `name`, read in `context` and found in `at`, something else where it is written? Then the place it is written in: `context`, or the
+ * general of it whose text says the name; `context` too where both say it, which is no one place.
+ */
+export function isMeantElsewhere(model: Model, context: ElementId, name: string, at: ElementId, found: ElementId): ElementId | undefined {
+  if (at !== context && isGivenNearer(model, context, name, at, found)) return context;
+  const by = generalizationsOf(model, context).filter((g) => g.attrs.isLibrary !== true && says(model, g.id, name) && isGivenNearer(model, g.id, name, at, found, true));
+  return by.length === 0 ? undefined : by.length > 1 || says(model, context, name) ? context : by[0]!.id;
 }
 
 /**
@@ -429,6 +476,8 @@ export function unreadScopes(model: Model): Map<ElementId, UnreadScope> {
     if (!typed(e.ownerId) || e.attrs.isLibrary === true || e.attrs.implicit === true || isRelationship(e.eClass)) continue;
     // `assign got := 1;` is held under the name it sets, and declares no second `got`.
     if (e.eClass === 'AssignmentActionUsage') continue;
+    // `assert lim;` beside `constraint lim { … }` refers to it by its name (SysML v2 §7.20.2), and declares no second `lim`.
+    if (namesOne(model, e)) continue;
     let seen = names.get(e.ownerId);
     for (const n of new Set([e.declaredName, e.declaredShortName])) {
       if (n === undefined || n === '') continue;

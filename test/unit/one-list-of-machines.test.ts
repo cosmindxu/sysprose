@@ -9,6 +9,7 @@ import { executionReport, simulationReport } from '../../src/api/analytics';
 import { isSimulatable, machinesToRun } from '../../src/semantics/simulate';
 import { reachReport, stateMachinesIn } from '../../src/semantics/mc/explore';
 import { useAppStore } from '../../src/ui/store';
+import { machinesInsideSentence } from '../../src/semantics/mc/patterns';
 import { noMachineRefusal } from '../../src/semantics/mc/report-lines';
 
 const load = async (body: string): Promise<any> => (await loadModelText(`package P { private import ScalarValues::*; item def e; item def f; ${body} }`, { fileName: 'm.sysml' })).model;
@@ -72,6 +73,33 @@ describe('one list of machines', () => {
     expect(r.machines[0]!.undeterminedGuards[0]!.why).toMatch(/P::h::st::p::q.*changes `g`/);
     expect(simulationReport(m, 'st').trace!.samples.at(-1)!.undecided!.join()).toMatch(/of this machine alone: .*P::h::st::p::q.*changes `g`/);
     expect(simulationReport(m, 'q').trace!.samples.at(-1)!.undecided).toBeUndefined();
+  });
+
+  it('a machine that has all its steps from others is named, with why it is not walked', async () => {
+    const D = 'state def D { entry; then a; state a; state b; transition t first a accept e then b; }';
+    const of = async (body: string, scope?: string): Promise<[string[], [string, string][], string[]]> => {
+      const m = await load(body);
+      const r = reachReport(m, scope === undefined ? {} : { scopeId: named(m, scope).id });
+      return [r.machines.map((x) => x.machine.name), r.notWalked.map((x) => [x.machine.name, x.why]), r.diagnostics.map((d) => d.message).filter((t) => t.includes('is not walked here'))];
+    };
+    const general = await of(`${D} state def MD :> D;`);
+    expect(general.slice(0, 2)).toEqual([['D'], [['MD', 'all its transitions are those of `P::D`; asked for by its name, it is walked with them']]]);
+    expect(general[2]).toHaveLength(1);
+    expect(await of(`${D} state def MD :> D;`, 'MD')).toEqual([['MD'], [], []]);
+    for (const [body, name] of [[`${D} state def MD { entry; then p; state p : D; }`, 'MD'], [`${D} part h { exhibit state st { entry; then p; state p { state q : D; } } }`, 'st']] as const) {
+      const [machines, left] = await of(body);
+      expect([machines, left.map((x) => x[0])], body).toEqual([['D'], [name]]);
+      expect(left[0]![1]).toMatch(/^no transition is written in it, and its state `P::.*` has those of `P::D`/);
+      const m = await load(body);
+      expect(noMachineRefusal(m, named(m, name).id)!.message).toMatch(/is a state machine that is not walked: no transition/);
+    }
+    // what it says of the machines written inside such a definition does not name the definition
+    const lone = await load(`${D} state def MD :> D { ${machineOf('q').replace('exhibit state', 'state def')} }`);
+    expect(machinesInsideSentence(lone, named(lone, 'MD').id)).toBe('The machine written inside it, `P::MD::q`, is checked when it is named itself.');
+    const plain = await load(`${D} state def MD :> D;`);
+    expect(machinesInsideSentence(plain, named(plain, 'MD').id)).toBe('');
+    // a usage of a machine is reported through that, one with states and no transition anywhere is none, and one of the list is not named twice
+    for (const body of [`${D} part h { exhibit state u1 : D; }`, 'state def N { entry; then a; state a; } state M : N;', `${D} state def MD :> D { state c; transition first b accept e then c; }`]) expect((await of(body))[1], body).toEqual([]);
   });
 
   it('the Simulate button runs the machine that holds the selected state, and the tab starts one of the list', async () => {
