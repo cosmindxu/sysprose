@@ -740,6 +740,11 @@ describe('a requirement that says which thing it is about', () => {
     expect((await report(await load(YARD), 'yard.pl.m', REQ)).bounds[1]!.detail).toContain('`local` says it is about `pl`');
     await holds(`${PLANE} ${HEAVY} part def Yard { part pl : Plane; requirement local : Heavy { subject p = pl; } } part yard : Yard; part plane : Plane;`, ['yard.pl.m', OPEN, REQ], ['plane.m', FREE_ENDS, REQ]);
   }, 60_000);
+  it('in a type, with no type written: it is of the type of what it names, or may be each', async () => {
+    const YARD = (named: string): string => `${PLANE} part def Hall { part pl : Plane; } part def Yard { part pl : Plane; part hall : Hall; attribute n : Real; assert constraint { n <= 5.0 } requirement local { subject p = ${named}; require constraint { p.m <= 90.0 } } } part yard : Yard; part plane : Plane;`;
+    await holds(YARD('pl'), ['yard.pl.m, P::Yard::pl::m, yard.n', OPEN, REQ], ['yard.n', ['none', 5]], ['plane.m', FREE_ENDS, REQ]);
+    await holds(YARD('hall.pl'), ['yard.hall.pl.m', OPEN, REQ], ['plane.m', FREE_ENDS, REQ]);
+  }, 60_000);
   it('in a type, by a part that is given: that one is open', () =>
     holds(`${PLANE} part def Yard { ref part pl : Plane; requirement local { subject p : Plane = pl; require constraint { p.m <= 90.0 } } } part plane : Plane; part yard : Yard { ref part :>> pl = plane; }`, ['plane.m', OPEN, REQ]), 60_000);
   it('in a type, and it asserts: it is a fact whether requirements are asked or not', () =>
@@ -750,5 +755,16 @@ describe('a requirement that says which thing it is about', () => {
     const TWO = (by: string): string => `${PLANE} part plane : Plane; part other : Plane; part third : Plane; ${HEAVY} requirement h : Heavy { subject p = other; } satisfy h by ${by};`;
     await holds(TWO('plane'), ['plane.m', OPEN, REQ], ['other.m', LIGHT_ENDS, REQ], ['third.m', FREE_ENDS, REQ], ['plane.m', FREE_ENDS]);
     await holds(TWO('other'), ['other.m', LIGHT_ENDS, REQ], ['plane.m', FREE_ENDS, REQ]);
+  }, 60_000);
+});
+
+describe('one thing beside another that cannot be', () => {
+  it('a rule of its type, read again by the name another has for it, brings that other in no more than the rule does', () =>
+    holds(`attribute top : Real = 3.0; part def D { attribute u : Real; attribute v : Real; assert constraint { v + top <= 5.0 } } part def E { attribute b : Real; ref part q : D = w; } part def S { part p : E; } part s : S; part w : D;
+      requirement r4 { subject x : E; require constraint { x.b >= 3.0 } } requirement r2 { subject x : D; require constraint { x.v - x.u <= 4.0 } } requirement r1 { subject x : S; require constraint { x.p.b < 0.0 } }`,
+    ['w.u', ['none', 'none'], REQ], ['w.v', ['none', 2], REQ], ['s.p.b', ['vacuous', 'vacuous'], REQ]), 60_000);
+  it('a number of what cannot be is no number', () => {
+    const LENDS = (also: string): string => `part def D { attribute v : Real; } part def F { attribute a : Real; attribute b : Real; assert constraint { a <= 1.5 } ${also} } part l : F { attribute :>> b = 1.5; } part w : D; part z : D; assert constraint { l.b + w.v <= 1.5 } assert constraint { z.v <= 7.0 }`;
+    return Promise.all([holds(LENDS('assert constraint { a >= 5.0 }'), ['w.v', ['open', 'open']], ['z.v', ['none', 7]]), holds(LENDS(''), ['w.v', ['none', 0]]), holds(LENDS('assert constraint { a % 2.0 == 0.0 }'), ['w.v', ['none', 0]])]);
   }, 60_000);
 });

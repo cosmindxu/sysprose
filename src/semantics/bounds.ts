@@ -582,6 +582,8 @@ interface Prepared {
   without?: { parts: readonly string[]; prepared: Prepared };
   /** Things a relation asked here may hold of as well, by its name of their type: where one of them cannot be, it is not told. */
   alongside?: readonly Prepared[];
+  /** The things a number of which a relation of a package reads beside this one. */
+  lenders?: readonly Prepared[];
 }
 
 /** What a check leaves open that is answered with neither yes nor no. */
@@ -758,7 +760,8 @@ export function prepareBounds(
     const isNew = (id: ElementId): boolean => !others.includes(id) && !numbersOf.includes(id);
     if (!prepared.more.some((id) => !others.includes(id)) && !prepared.read.some(isNew)) {
       const others = (opts.isAlongside === true ? [] : prepared.others).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
-      return others.length === 0 ? prepared : { ...prepared, alongside: others };
+      const lenders = (opts.isAlongside === true ? [] : prepared.lending).map((id) => prepareBounds(model, { ...opts, isAlongside: true, measureId: id, measureSymbol: undefined, measureSpelling: spelledName(model, id) }));
+      return { ...prepared, alongside: others, lenders };
     }
     others.push(...prepared.more);
     numbersOf = [...numbersOf, ...prepared.read].filter((id) => !others.includes(id));
@@ -774,7 +777,7 @@ function gather(
   contracts: readonly Contract[],
   opts: { measureId: ElementId; measureSymbol?: string; measureSpelling?: string; withRequirements?: boolean },
   released: string[],
-): Prepared & { more: ElementId[]; read: ElementId[]; others: ElementId[] } {
+): Prepared & { more: ElementId[]; read: ElementId[]; others: ElementId[]; lending: ElementId[] } {
   const { rows, free } = read;
   const definitions = sharedDefinitions(read.model);
   // The measure by the name it has in the thing, once values are released: `h.x` is not every H's x then.
@@ -921,7 +924,7 @@ function gather(
     };
   };
   const parts = [...facts.readAbsent];
-  return { ...over(false), ...(parts.length === 0 ? {} : { without: { parts, prepared: over(true) } }), more: facts.more, read: facts.read, others: facts.alongside };
+  return { ...over(false), ...(parts.length === 0 ? {} : { without: { parts, prepared: over(true) } }), more: facts.more, read: facts.read, others: facts.alongside, lending: facts.lenders };
 }
 
 function twoValuesAmong(model: Model, rows: readonly EncodedRow[]): string | undefined {
@@ -1110,18 +1113,23 @@ async function checkBoundsInner(model: Model, opts: BoundsOptions, rollup: Class
       return b.outcome === 'inconclusive' || (b.outcome === c.outcome && b.term === c.term && b.value === c.value) ? b : open(b, `${parts.map((p) => `\`${p}\``).join(', ')} need not be there, and a relation reads what is in it: with it ${said(b)}, without it ${said(c)}`);
     });
   }
+  /** What holds of another thing, asked by itself: can there be one? */
+  const canBe = async (other: Prepared): Promise<string> => {
+    const of = [...other.assertions, ...other.beside.assertions];
+    if (of.length === 0) return 'sat';
+    const is = (k: 'nonlinear' | 'syntacticNonlinear'): boolean => of.some((a) => a.rows.some((r) => r.encoded?.[k] === true));
+    const script = encodeScript({ variables: variablesOf(of), assertions: of.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
+    checks += 1;
+    return (await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols, witness: false })).status;
+  };
+  const leaveOpen = (why: string): void => void (bounds = bounds.map((b) => (isGiven(b) ? open(b, why) : b)));
   for (const other of bounds.some(isGiven) ? (prepared.alongside ?? []) : []) {
     const refusals = [...other.relevantRefusals, ...other.beside.refusals];
-    const of = [...other.assertions, ...other.beside.assertions];
-    let isKnown = refusals.length === 0 && other.equated === undefined;
-    if (isKnown && of.length > 0) {
-      const is = (k: 'nonlinear' | 'syntacticNonlinear'): boolean => of.some((a) => a.rows.some((r) => r.encoded?.[k] === true));
-      const script = encodeScript({ variables: variablesOf(of), assertions: of.map((a) => a.assertion), nonlinear: is('nonlinear'), syntacticNonlinear: is('syntacticNonlinear') });
-      isKnown = (await opts.backend.check(script.text, { timeoutMs: opts.timeoutMs, variables: script.symbols, witness: false })).status === 'sat';
-      checks += 1;
-    }
-    if (!isKnown) bounds = bounds.map((b) => (isGiven(b) ? open(b, `a relation names a value by its type, which \`${other.thing}\` is or has one of too, and ${refusals.length > 0 ? 'it is not known whether there can be such a thing' : 'there can be none, or it is not known'}: whether the relation holds of that one is not told`) : b));
+    if (refusals.length === 0 && other.equated === undefined && (await canBe(other)) === 'sat') continue;
+    leaveOpen(`a relation names a value by its type, which \`${other.thing}\` is or has one of too, and ${refusals.length > 0 ? 'it is not known whether there can be such a thing' : 'there can be none, or it is not known'}: whether the relation holds of that one is not told`);
   }
+  for (const other of bounds.some(isGiven) ? (prepared.lenders ?? []) : [])
+    if ((await canBe(other)) === 'unsat') leaveOpen(`a relation reads a number of \`${other.thing}\`, and there can be no such thing`);
   return { ...result, bounds, checks };
 }
 
