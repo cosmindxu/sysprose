@@ -606,14 +606,14 @@ describe('attachEvidence — what goes into the file comes back out of it', () =
     const model = await parse(PER_INSTANCE);
     const { records } = await verifyModel(model, { engine: 'literal' });
     const [refuted, met] = records;
-    // The row of a requirement that is asked of every one of the type.
+    // The row of what a `satisfy` names, filed as the requirement's own.
     const { instance: _none, ...own } = { ...met, schema: 'sysprose-evidence/1' as const };
     const empty: EvidenceRecord = {
       ...refuted,
       obligation: { ...refuted.obligation, clause: own.obligation.clause, obligationDigest: own.obligation.obligationDigest },
       instance: { requirement: 'H::LoadReq', reading: '' },
     };
-    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-default', 'refuted']);
+    expect(liveEvidence([own, empty]).map((r) => r.claim)).toEqual(['holds-at-values', 'refuted']);
     expect(summariseEvidence([own, empty])?.verdict).toBe('fail');
   }, 60_000);
 

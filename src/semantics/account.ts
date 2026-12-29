@@ -723,7 +723,8 @@ function bearing(things: Things, asked: ElementRecord, place: Thing, set: boolea
     for (const s of told) {
       // Two fixed values hold both, and contradict each other: only a default gives way.
       if (ofIt(s) && s.value!.attrs.defaultValue === true) {
-        const nearer = values.find((o) => o.id !== s.id && isNearer(things, o.value!, s.value!));
+        const all = values.filter((o) => o.id !== s.id && isNearer(things, o.value!, s.value!));
+        const nearer = all.find((o) => !all.some((x) => x.id !== o.id && isNearer(things, x.value!, o.value!))) ?? all[0];
         if (nearer !== undefined) { givenWay.set(s.id, nearer.id); continue; }
         if (bound) either.add(s.id);
       }
@@ -1081,9 +1082,9 @@ function* accountSteps(reading: Model, rows: readonly Obligation[], asserted: bo
       const isTold = (id: ElementId): boolean => { const v = model.get(id); return v !== undefined && isPlainNumber(v) && told.has(`${things.lineOf(id)} ${numberOf(v)}`); };
       for (const id of a.bearing.facts) if (isTold(id)) read.add(id);
       for (const id of notReached(a.bearing, read, named, new Set([...got.features].map((f) => things.lineOf(written(f)))))) {
-        const stands = [...a.bearing.givenWay].find(([, by]) => by === id);
+        const stands = [...a.bearing.givenWay].find(([of, by]) => by === id && read.has(of));
         if (!filed.has(id)) say('A1', a.place, id, 'adds', `${name(id)} has no row`);
-        else if (stands !== undefined && read.has(stands[0])) say('A3', a.place, id, 'replaces', inPlaceOf(model, stands[0], id), r);
+        else if (stands !== undefined) say('A3', a.place, id, 'replaces', inPlaceOf(model, stands[0], id), r);
         else say('A1', a.place, id, model.get(id) !== undefined && isBindingEdge(model.require(id)) ? 'replaces' : 'adds', `no row the question reaches says ${name(id)}`);
       }
       for (const id of read) {

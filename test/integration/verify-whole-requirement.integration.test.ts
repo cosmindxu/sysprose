@@ -19,8 +19,8 @@ const load = async (body: string) => {
   return model!;
 };
 const rowsOf = async (body: string) => (await verifyModel(await load(body))).results.map((r) => ({ of: r.requirement?.qualifiedName ?? '', clause: r.clause.qualifiedName, text: r.expression, claim: r.claim, detail: r.detail }));
-/** What is said of the clauses of R, or of another requirement a `satisfy` names, at `place`, each once. A definition no requirement is of is asked of every one, and that is not the question here. */
-const at = async (body: string, place = 'P::c1') => (await rowsOf(body)).filter((r) => r.clause.endsWith(` in ${place}`) && !/^P::[DE] in /.test(r.of));
+/** What is said of the clauses at `place`, each once. */
+const at = async (body: string, place = 'P::c1') => (await rowsOf(body)).filter((r) => r.clause.endsWith(` in ${place}`));
 const claims = async (body: string, place?: string): Promise<string[]> => (await at(body, place)).map((r) => r.claim).sort();
 /** Those `check` finds at `place`, by what it reads. */
 const checked = async (body: string, place = 'c1'): Promise<string[]> => checkConstraints(pathValuesNested(await load(body))).flatMap((c) => (c.instances ?? []).filter((i) => i.context === place).map((i) => i.result)).sort();
@@ -123,6 +123,9 @@ describe('a clause of a definition is the requirement\'s too, unless that writes
 describe('a requirement in the requirement is asked of the part too', () => {
   const parts = 'part def C { attribute m : Real default = 1.0; attribute n : Real default = 20.0; attribute t : Real default = 1.0; } part c1 : C { attribute :>> m = 9.0; attribute :>> n = 5.0; }';
   const D = 'requirement def D { subject k : C; attribute lim : Real default = 5.0; require constraint { k.m <= lim } }';
+  /** Of R and what is in it: a definition no requirement is of is asked of every one, and of c1 with its values. */
+  const at = async (body: string, place = 'P::c1') => (await rowsOf(body)).filter((r) => r.clause.endsWith(` in ${place}`) && !/^P::[DE] in /.test(r.of));
+  const claims = async (body: string, place?: string): Promise<string[]> => (await at(body, place)).map((r) => r.claim).sort();
   const model = (inner: string, more = ''): string => `${parts} ${D} ${more} requirement R { ${S} require constraint { c.m <= 50.0 } ${inner} } satisfy R by c1;`;
   it.each([
     ['with no subject of its own', 'requirement b { require constraint { c.m <= 5.0 } }'],

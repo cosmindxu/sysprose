@@ -2339,7 +2339,9 @@ function rowsElsewhere(
   const relationOf = (c: ReadClause): FiledRelation | undefined => (c.said.within === c.el.ownerId ? relationOfClause(c, read, contracts) : undefined);
   for (const { row, context, path } of asked) {
     if (row.requirement !== null) {
-      const clauses = definitions.clausesAt(context.id).flatMap((c) => relationOf(c) ?? []).map((f) => ({ f, rows: rowsOfRelation(model, f, memo, [context]) }));
+      // What the requirement says itself has its row where it is written.
+      const isItsOwn = (f: FiledRelation): boolean => f.el.ownerId === context.id && (f.clause?.said.through.length ?? 0) === 0 && filed.has(f.el.id);
+      const clauses = definitions.clausesAt(context.id).flatMap((c) => relationOf(c) ?? []).filter((f) => !isItsOwn(f)).map((f) => ({ f, rows: rowsOfRelation(model, f, memo, [context]) }));
       for (const c of clauses) for (const r of c.rows) add(r, asIn(c.f, context));
       for (const r of inheritedPremises(model, clauses.flatMap((c) => c.rows), relationOf, memo)) add(r);
       continue;
@@ -3650,8 +3652,9 @@ function instanceBindRow(
   } else {
     const own = left ?? right;
     const one = carriedEnd(model, (left === undefined ? el.source : el.target)?.[0], null);
-    // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already.
-    if (own === undefined || one === undefined || (!byType && !isInDefinition(model, one))) return undefined;
+    // A feature of the package, or of a part in one, is one thing: the binding as it is written says it already. And one an edit left
+    // without a name is none of a type: no name reaches it, and no text says such a binding.
+    if (own === undefined || one === undefined || (!byType && (!isInDefinition(model, one) || effectiveNameOf(model, model.require(one)) === undefined))) return undefined;
     const spelled = spelledIn(definitions, context.id, own);
     const id = definitions.scope(context.id, 'all').get(spelled);
     if (id === undefined) return undefined;

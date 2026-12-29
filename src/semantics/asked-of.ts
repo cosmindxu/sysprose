@@ -22,6 +22,7 @@ import { resolveFullName } from './bind';
 import { conforms } from './conformance';
 import { contractsOf, contractsSteps, type Contract } from './contracts';
 import { MAX_INSTANCE_GOALS, sharedDefinitions } from './defining-equation';
+import { exprRef } from './expr';
 import { effectiveNameOf, effectiveQualifiedName, generalizationsOf, redefinedClosure, subjectTypeOf } from './inheritance';
 import type { Obligation } from './obligations';
 import { readingBeside, satisfiedReading } from './path-values';
@@ -476,10 +477,22 @@ export function askedOfEach(model: Model): Model {
   // One that another holds or takes in is asked of what that one is asked of.
   const { inOthers } = sayers(model, contracts);
   const isHeld = (id: ElementId): boolean => inOthers.has(id) || model.ancestors(id).some((a) => isRequirement(a.eClass));
+  // Nor does a definition ask anything where the model has requirements of it: these do. And one that another names, `require g;`, or
+  // `require g { subject t = p.spare; }`, is asked as that one says.
+  const byIts = new Set([
+    ...contracts.filter((c) => model.get(c.id)?.eClass === 'RequirementUsage').flatMap((c) => generalizationsOf(model, c.id).filter(isType).map((g) => g.id)),
+    ...model.ofKind('ConstraintUsage').flatMap((e) => {
+      if (e.attrs.isLibrary === true || e.ownerId === null || (e.attrs.requirementRole !== 'require' && e.attrs.requirementRole !== 'assume')) return [];
+      const by = model.relationshipsFrom(e.id).flatMap((r) => (r.eClass === 'ReferenceSubsetting' ? (r.target ?? []) : []));
+      if (e.attrs.refers !== true || e.declaredName === undefined) return by;
+      const named = resolveFullName(model, exprRef(e.declaredName), e.ownerId, { exclude: e.id });
+      return named === undefined ? by : [...by, named.id];
+    }),
+  ]);
   const denied = deniedIn(model);
   for (const c of onTypes(model, contracts)) {
     const not = denied.get(c.id);
-    if (isHeld(c.id) || not?.has(undefined)) continue;
+    if (isHeld(c.id) || byIts.has(c.id) || not?.has(undefined)) continue;
     for (const u of parts) if (!not?.has(u.id) && conforms(model, u.id, c.subject!.typeId!) && !model.has(`every::${c.id}::${u.id}`)) more.push({ id: `every::${c.id}::${u.id}`, eClass: 'Satisfy', ownerId: u.ownerId, source: [u.id], target: [c.id], attrs: { ofEvery: true } } as ElementRecord);
   }
   return readingBeside(model, more);

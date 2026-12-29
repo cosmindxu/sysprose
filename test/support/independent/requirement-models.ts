@@ -315,6 +315,11 @@ export function contexts(members: Member[], pkg = 'P'): Ctx[] {
             // one it declares itself, with no value, is bound to nothing.
             if (!o.children.some((x) => x.ast.k === 'subject')) push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o, r);
           }
+          // Where the one around it is asked of each part, so is this: of the subject of that one.
+          if (!o.children.some((x) => x.ast.k === 'subject')) for (const a of each.filter((x) => x.req === r)) {
+            push({ node: o, parent: { node: r, bound: a.part }, bound: a.part }, a.keys, false, o, r);
+            if (!a.must) out.at(-1)!.mayBeLeftOut = true;
+          }
         }
         continue;
       }

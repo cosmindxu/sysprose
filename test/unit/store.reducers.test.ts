@@ -4706,6 +4706,9 @@ describe('google drive — the boot, and opening a file’s text', () => {
       );
 
       it('a second click changes nothing, and another command takes the place of the one under way', () => {
+        // The first one makes the reading of the model, which is kept for the next.
+        CLICK.check();
+        runOut();
         CLICK.check();
         const whole = runOut();
         CLICK.check();
