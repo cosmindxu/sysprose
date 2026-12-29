@@ -115,6 +115,7 @@ import { exchangeAllocation, exchangeUnallocated, functionPortAllocation } from 
 // erased at build time, so this edge exists in one direction at runtime.
 import {
   EVIDENCE_SLICE_DEPTH,
+  askedWorklist,
   evidenceHolders,
   liveEvidence,
   modelVersionOf,
@@ -125,7 +126,7 @@ import {
 } from '../api/evidence';
 import { collapsedText } from '../text/visible-text';
 import { satisfiedByStrangers } from '../semantics/asked-of';
-import { obligationsOf, type Obligation } from '../semantics/obligations';
+import type { Obligation } from '../semantics/obligations';
 import { decidedSelectionConstraints } from '../semantics/variability';
 import { impactClosure } from '../api/analytics';
 
@@ -2250,7 +2251,7 @@ const staleEvidence: ValidationRule = {
     // `--engine literal`, or by a build older than the scope field, never pays
     // for it — and neither does a file with no evidence, which returned above.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     const out: Diagnostic[] = [];
     for (const holder of holders) {
       // ONE RECORD PER OBLIGATION, and only the live one. A requirement may
@@ -2342,7 +2343,7 @@ const requirementReworded: ValidationRule = {
     const diag = diagBuilder(this.id, this.severity);
     // Built once, and only where the words of some record have changed.
     let rows: readonly Obligation[] | undefined;
-    const worklist = (): readonly Obligation[] => (rows ??= obligationsOf(pathValuesNested(model)));
+    const worklist = (): readonly Obligation[] => (rows ??= askedWorklist(model));
     return evidenceHolders(model).flatMap((holder) => {
       const records = reworded(model, holder, worklist);
       if (records.length === 0) return [];

@@ -762,9 +762,10 @@ describe('one thing beside another that cannot be', () => {
     holds(`attribute top : Real = 3.0; part def D { attribute u : Real; attribute v : Real; assert constraint { v + top <= 5.0 } } part def E { attribute b : Real; ref part q : D = w; } part def S { part p : E; } part s : S; part w : D;
       requirement r4 { subject x : E; require constraint { x.b >= 3.0 } } requirement r2 { subject x : D; require constraint { x.v - x.u <= 4.0 } } requirement r1 { subject x : S; require constraint { x.p.b < 0.0 } }`,
     ['w.u', ['none', 'none'], REQ], ['w.v', ['none', 2], REQ], ['s.p.b', ['vacuous', 'vacuous'], REQ]), 60_000);
+  // And where it is not known whether there can be such an l, neither is it known whether w can read it.
   it('a number of what cannot be is no number', () => {
     const LENDS = (also: string): string => `part def D { attribute v : Real; } part def F { attribute a : Real; attribute b : Real; assert constraint { a <= 1.5 } ${also} } part l : F { attribute :>> b = 1.5; } part w : D; part z : D; assert constraint { l.b + w.v <= 1.5 } assert constraint { z.v <= 7.0 }`;
-    return Promise.all([holds(LENDS('assert constraint { a >= 5.0 }'), ['w.v', ['open', 'open']], ['z.v', ['none', 7]]), holds(LENDS(''), ['w.v', ['none', 0]]), holds(LENDS('assert constraint { a % 2.0 == 0.0 }'), ['w.v', ['none', 0]])]);
+    return Promise.all([holds(LENDS('assert constraint { a >= 5.0 }'), ['w.v', ['open', 'open']], ['z.v', ['none', 7]]), holds(LENDS(''), ['w.v', ['none', 0]]), holds(LENDS('assert constraint { a % 2.0 == 0.0 }'), ['w.v', ['open', 'open']], ['z.v', ['none', 7]])]);
   }, 60_000);
   // What the package says of k cannot hold. An S reads `top`, which it says too, and nothing of k: S was then said to be impossible.
   it('what cannot hold of another says nothing of this one, though both read one constant', () =>

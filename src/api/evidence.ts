@@ -35,6 +35,7 @@
  * known-answer test beside it is the smaller price.
  */
 
+import { askedRows } from '@semantics/asked-of';
 import { satisfiedReading, writtenModel } from '@semantics/path-values';
 import { isRequirement, type ElementId, type ElementRecord, type Model } from '@core/index';
 import { PRODUCT_SLUG, PRODUCT_VERSION } from '../branding';
@@ -791,7 +792,7 @@ export function proofScopeOf(
   obligation: Obligation,
   opts: { rows?: readonly Obligation[]; free?: ReadonlySet<string>; asked?: ReadonlySet<string>; pass?: ProofScopePass } = {},
 ): ProofScope {
-  const rows = opts.rows ?? obligationsOf(satisfiedReading(model));
+  const rows = opts.rows ?? askedWorklist(model);
   const free = opts.free ?? new Set<string>();
   const pass = opts.pass;
   const digest = (row: Obligation): ScopeAxiom => {
@@ -1033,7 +1034,7 @@ export function scopedStaleness(
       sentence: '',
     };
   }
-  const rows = opts.rows ?? obligationsOf(satisfiedReading(model));
+  const rows = opts.rows ?? askedWorklist(model);
   // The RESOLVED set the scope was computed under, off the scope itself — see
   // {@link ProofScope.free} for why `flags.free` is the wrong source.
   const free = new Set<string>(recorded.free);
@@ -1215,7 +1216,7 @@ export function evidenceScopeCensus(model: Model): EvidenceScopeCensusRow[] {
   const out: EvidenceScopeCensusRow[] = [];
   for (const holder of holders) {
     for (const record of liveEvidence(holder.records)) {
-      if (record.proofScope !== undefined && rows === undefined) rows = obligationsOf(satisfiedReading(model));
+      if (record.proofScope !== undefined && rows === undefined) rows = askedWorklist(model);
       const s = scopedStaleness(record, model, { graph, ...(rows ? { rows } : {}) });
       out.push({
         requirement: holder.qualifiedName,
@@ -1842,7 +1843,7 @@ const VERDICT_RANK: Record<EvidenceVerdict, number> = { fail: 2, inconclusive: 1
 function movedReadings(
   model: Model,
   holders: readonly { id: ElementId; records: readonly EvidenceRecord[] }[],
-  rows: () => readonly Obligation[] = () => obligationsOf(satisfiedReading(model)),
+  rows: () => readonly Obligation[] = () => askedWorklist(model),
 ): Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }> {
   const out = new Map<ElementId, { records: EvidenceRecord[]; from: Set<ElementId> }>();
   for (const holder of holders) {
@@ -2292,6 +2293,12 @@ export interface ModelReadings {
   rows(): readonly Obligation[];
 }
 
+/** The worklist as `verify` asks it, each requirement of who it is asked of. */
+export function askedWorklist(model: Model): readonly Obligation[] {
+  const reading = satisfiedReading(model);
+  return askedRows(reading, obligationsOf(reading));
+}
+
 /**
  * Every reading this model reads each requirement in, by requirement id — the
  * facets `verify --record` would write ({@link instanceReadingOf}) — computed on
@@ -2303,7 +2310,7 @@ export interface ModelReadings {
 export function modelReadings(model: Model): ModelReadings {
   let byRequirement: Map<ElementId, Set<string>> | undefined;
   let worklist: readonly Obligation[] | undefined;
-  const rows = (): readonly Obligation[] => (worklist ??= obligationsOf(satisfiedReading(model)));
+  const rows = (): readonly Obligation[] => (worklist ??= askedWorklist(model));
   const read = (): ReadonlyMap<ElementId, ReadonlySet<string>> => {
     if (byRequirement === undefined) {
       byRequirement = new Map();

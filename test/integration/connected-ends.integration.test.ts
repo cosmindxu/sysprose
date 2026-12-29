@@ -60,10 +60,10 @@ describe('an end no reader follows is no value', () => {
       constraint def C { in x : F; x.a.dia <= 5.0 }
       part assy { ${N('n', '2.0')} ${N('o', '9.0')} port s : NP; interface i : F connect n to s; interface j : F connect o to s; }
       requirement r : R; satisfy r by assy.i; requirement q : R; satisfy q by assy.j;`);
-    // 1.0 in F, which its ends have by their type; R is asked of i and j alone; 2.0 in i and 9.0 in j. The check names the `satisfy`, the provers what it names.
+    // 1.0 in F, R and C, which their ends have by their type, and by the provers R is asked of i and j alone; 2.0 in i and 9.0 in j. The check names the `satisfy`, the provers what it names.
     expect(Object.fromEntries(rows)).toEqual({
       'F::low': 'TTTT', 'F::low in assy::i': 'TTTT', 'F::low in assy::j': 'FFFF',
-      'R::c': '----', 'R::c in assy::i': '--TT', 'R::c in assy::j': '--FF', 'R::c in «Satisfy»': 'FF--',
+      'R::c': 'TT--', 'R::c in assy::i': '--TT', 'R::c in assy::j': '--FF', 'R::c in «Satisfy»': 'FF--',
     });
   });
 });

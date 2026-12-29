@@ -7,6 +7,7 @@
  * goal, by the part it is asked of. `sets` is the answer for the requirements on a type together, with the values released and at them.
  */
 import { describe, expect, it } from 'vitest';
+import { attachEvidence, evidenceStatus } from '../../src/api/evidence';
 import { boundsReport, consistencyReport, verifyModel } from '../../src/api/verification';
 import type { Model } from '../../src/core';
 import { loadModelText } from '../../src/text/load';
@@ -281,4 +282,15 @@ describe('what is asserted is a fact of those that say it', () => {
     expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } ${HIGH}`)).toEqual(['consistent']);
     expect(await SETS(`attribute m : Real; part def Used { assert constraint { m <= 5.0 } } part u : Used; ${HIGH}`)).toEqual(['inconsistent']);
   }, 60_000);
+});
+
+describe('the evidence a run writes', () => {
+  // The record of the part that is of another type was refused: it was "produced against a different file", and the requirement was `pass`.
+  it('is taken back by the model it was written of, and what is not told of one part is not told', async () => {
+    const m = await load('part def Tank { attribute level : Real = 1.0; } part def Pump { attribute level : Real = 9.0; } part pump : Pump; part tank : Tank; requirement r { subject t : Tank; require constraint { t.level <= 5.0 } } satisfy r by pump; satisfy r by tank;');
+    const { records } = await verifyModel(m, { engine: 'smt' });
+    expect(attachEvidence(m, records)).toMatchObject({ attached: 2, skipped: [] });
+    expect(attachEvidence(m, records)).toMatchObject({ attached: 0, unchanged: 2 });
+    expect(evidenceStatus(m).rows.map((r) => [r.qualifiedName, r.verdict])).toEqual([['P::r', 'inconclusive']]);
+  });
 });
