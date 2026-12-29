@@ -28,7 +28,7 @@ Notes on the fourth release (@@DATE@@):
   more kinds of statement. While the release was made, reviews by reading and by hand found wrong answers that the models of
   that day did not draw, some of them in the release before too. The areas were then widened to draw most of them. Two parts
   of one name at different levels are still not drawn; a fault of that kind was found by hand and put right. The last counts of
-  new models found wrong answers of `bounds` in a few models, and those are put right; two rules of the second reader were too strict
+  new models found wrong answers of `bounds` in a few models, and those are put right; three rules of the comparison were too strict
   or too lax and are corrected, with the reason beside them. For one model of the row (seed 20119) the tool gives no value where
   one can be worked out. The program lists that among the disagreements; it is a lost answer and no wrong one, and is an item of
   the open list.

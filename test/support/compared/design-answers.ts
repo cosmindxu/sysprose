@@ -32,14 +32,19 @@ const releasing = (seed: number, d: Drawn, name: string): string[] =>
 const readable = <T>(f: () => T): T | undefined => { try { return f(); } catch (e) { if (e instanceof NoSuchName || e instanceof Contradiction) return undefined; throw e; } };
 
 type Witness = readonly { symbol: string; value: unknown; term?: unknown }[];
+/** The values the witness gives n itself or, where it gives none, a type of n, the nearest first. */
+function ownOf(world: World, n: Node, witness: Witness): Map<string, Val> {
+  const line = [n, ...world.ref.generals(n).flatMap((g) => [g, ...world.ref.generals(g)])].map(qname);
+  const point = new Map<string, Val>();
+  for (const at of line) for (const [name, v] of witnessOf(witness.filter((x) => x.symbol.startsWith(`${at}::`) && !x.symbol.slice(at.length + 2).includes('::')))) if (!point.has(name)) point.set(name, v);
+  return point;
+}
 /**
  * What `n` asserts and the witness breaks, with the values it gives n itself or, where it gives none, a type of n, the nearest
  * first. A fact of a feature the witness leaves out is not judged.
  */
 function brokenBy(world: World, n: Node, witness: Witness): string | undefined {
-  const line = [n, ...world.ref.generals(n).flatMap((g) => [g, ...world.ref.generals(g)])].map(qname);
-  const point = new Map<string, Val>();
-  for (const at of line) for (const [name, v] of witnessOf(witness.filter((x) => x.symbol.startsWith(`${at}::`) && !x.symbol.slice(at.length + 2).includes('::')))) if (!point.has(name)) point.set(name, v);
+  const point = ownOf(world, n, witness);
   world.ref.assign = point;
   const broken = world.factsOf(n).filter((a) => world.holds(a.e, a.lex, { node: n, static: true }) === false);
   return broken.length === 0 ? undefined : `${showPoint(point)} breaks ${broken.length} of what ${qname(n)} asserts`;
@@ -78,7 +83,8 @@ function faultOf(world: World, r: Reading, row: ObligationVerdict, drawn: Drawn,
     return meets && ['FACTS CALLED INCONSISTENT BUT A DESIGN MEETS THEM', showPoint(meets)];
   }
   if (row.claim !== 'refuted') return undefined;
-  const witness = witnessOf(row.witness);
+  // Of `h : H` it gives h.z = 0 beside a z of any H: the clause is about h.
+  const witness = new Map([...witnessOf(row.witness), ...ownOf(world, r.subject.node, row.witness)]);
   for (const x of row.witness) if (witness.get(x.symbol.split('::').at(-1)!)?.k === 'num' && VARS.find(([n]) => n === x.symbol.split('::').at(-1))?.[1] === 'Integer' && !Number.isInteger(x.value)) return ['A WITNESS THAT IS NO INTEGER', `${x.symbol} = ${x.value}`];
   if (r.open.every(([n]) => witness.has(n))) {
     // every open feature has a value in the witness, or none is open: there the clause is false and the rest holds
