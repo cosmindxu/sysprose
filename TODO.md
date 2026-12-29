@@ -2775,6 +2775,9 @@ the faults were), a proof checker of our own, and a list of changes no requireme
       question is asked, or named as not read. The design starts from what a search finds that takes out one statement at a time
       and looks whether any answer or message changes; it gives at least two ways, one of them to leave it as it is, and is tried
       on real faults before anything is built.
+- [ ] **A nightly list of statements an answer does not depend on**, for a person to read, not a test that fails: change one value of a
+      model so that the answer has to change, and list each statement whose change nobody notices. The first search found a serious fault
+      in 96 models; of what it flagged a third was one, so a list of those already looked at belongs to it.
 
 ## Easier to get and to run (2026-12-28, agreed order; after the fourth release)
 
