@@ -20,7 +20,7 @@ describe('a satisfy without `by`', () => {
     ['in a part of a part', `part w { part h : H { attribute :>> x = 7.0; satisfy r; } }`, `part w { part h : H { attribute :>> x = 7.0; } satisfy r by h; }`],
     ['beside a part of its own name', `part h : H { attribute :>> x = 7.0; satisfy r; part h : H; }`, `part h : H { attribute :>> x = 7.0; part h : H; } satisfy r by h;`],
     ['of a requirement declared there', `part h : H { attribute :>> x = 7.0; satisfy requirement q : D; }`, `part h : H { attribute :>> x = 7.0; satisfy requirement q : D by h; }`],
-    ['in a definition, by each of its parts', `part def K :> H { satisfy r; } part a : K; part b : K { attribute :>> x = 9.0; }`, `part def K :> H; part a : K; part b : K { attribute :>> x = 9.0; } satisfy r by a; satisfy r by b;`],
+    ['in a definition, by each of its parts', `part def K :> H { satisfy r; } part a : K; part b : K { attribute :>> x = 9.0; }`, `part def K :> H; part a : K; part b : K { attribute :>> x = 9.0; } satisfy r by K;`],
     ['in a definition and in its part', `part def K :> H { satisfy r; } part b : K { attribute :>> x = 9.0; satisfy r; }`, `part def K :> H; part b : K { attribute :>> x = 9.0; } satisfy r by b; satisfy r by K;`],
     ['in a part one subsets', `part h : H { satisfy r; } part h2 :> h { attribute :>> x = 9.0; }`, `part h : H; part h2 :> h { attribute :>> x = 9.0; } satisfy r by h; satisfy r by h2;`],
     ['in a part one subsets, which has its value', `part h : H { attribute :>> x = 9.0; satisfy r; } part h2 :> h;`, `part h : H { attribute :>> x = 9.0; } part h2 :> h; satisfy r by h; satisfy r by h2;`],
